@@ -15,7 +15,7 @@
 ### Actual native implementation
 - `Apps/NYC-iOS/NYCGameScreen.swift` owns the full-screen SwiftUI `ZStack`, HUD glass surfaces, transparent safe-area layout and gesture controls.
 - `Apps/NYC-iOS/NYCGameBridge.swift` serializes *only local input commands* and receives `nyc.ready`, `nyc.mode`, `nyc.map`. No cryptographic secrets, peer IDs or VeilLink transport are ever passed to the scene.
-- `Runtime/native-game-contract.js` bridges the native shell to existing movement, vehicle physics, camera and map systems. It refuses unknown actions, non-finite values, or controls while the fullscreen map is open.
+- `Engine/Scene/js/native-game-contract.js` bridges the native shell to existing movement, vehicle physics, camera and map systems. It refuses unknown actions, non-finite values, or controls while the fullscreen map is open.
 - `Runtime/mobile.css` hides duplicate HTML controls **only when the native iOS shell explicitly opts in** and relocates the existing live minimap to top-left, with partial transparency. Standalone web render tests retain the old UI.
 - Existing four modes preserved: walking, taxi/car, bicycle, helicopter. No city geometry, texture, light or shader simplifications.
 

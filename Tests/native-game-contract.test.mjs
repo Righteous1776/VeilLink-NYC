@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installNativeGameHost} from '../Runtime/native-game-contract.js';
+import {installNativeGameHost} from '../Engine/Scene/js/native-game-contract.js';
 
 function setup() {
   const inputs={}; const calls=[]; const messages=[];
