@@ -42,6 +42,7 @@
   
   
   
+  
   <!-- Inter (UI) & Overpass (street-name signs: modelled on Highway Gothic, the US road sign typeface) -->
   
   
@@ -1562,6 +1563,56 @@ body.touch-enabled .camera-switch .icon-btn { min-width: 42px; }
   body.touch-enabled .touch-actions { grid-template-columns: repeat(2, 51px); grid-auto-rows: 51px; }
   body.touch-enabled .touch-action { width: 51px; height: 51px; }
   body.touch-enabled .touch-look-hint { top: calc(max(6px, env(safe-area-inset-top)) + 70px); }
+}
+
+
+/* =====================================================================
+   IPA-native HUD: translucent SwiftUI controls overlay the WebView.
+   The HTML side only renders the city and its live, interactive radar.
+   CSS is packaged locally into Assets/City/index.html; no CDN.
+   ===================================================================== */
+body.native-game-ui .hud-top-left,
+body.native-game-ui .hud-top-right,
+body.native-game-ui .hud-bottom-center,
+body.native-game-ui .hud-bottom-right,
+body.native-game-ui #touch-controls,
+body.native-game-ui .touch-look-hint,
+body.native-game-ui .controls-hint { display: none !important; }
+body.native-game-ui .hud-bottom-left {
+  display: flex !important;
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 7px);
+  left: calc(max(8px, env(safe-area-inset-left)) + 7px);
+  bottom: auto !important;
+  right: auto;
+  z-index: 14;
+  opacity: 1;
+  pointer-events: none;
+  max-width: 164px;
+  transform: none;
+}
+body.native-game-ui .hud-bottom-left .location { display: none !important; }
+body.native-game-ui.touch-enabled .radar,
+body.native-game-ui .radar {
+  display: block !important;
+  width: 152px;
+  height: 100px;
+  border-radius: 17px;
+  border: 1px solid rgba(238,246,255,.24);
+  background: rgba(8,14,22,.52);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 7px 24px rgba(0,0,0,.19), inset 0 0 0 1px rgba(255,255,255,.07);
+  opacity: .86;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+body.native-game-ui .radar-north { background: rgba(8,12,20,.42); }
+body.native-game-ui .radar-key { display: none !important; }
+body.native-game-ui.native-map-open .hud-bottom-left { display: none !important; }
+@media (max-height: 380px) {
+  body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
 
 </style>
@@ -94034,6 +94085,86 @@ var<${access}> ${name} : ${structName};`;
     }
   };
 
+  // Engine/Scene/js/native-game-contract.js
+  var CONTROLS = /* @__PURE__ */ new Set(["forward", "backward", "left", "right", "up", "down", "boost"]);
+  var MODES = /* @__PURE__ */ new Set(["person", "car", "cyclist", "helicopter"]);
+  var TIMES = /* @__PURE__ */ new Set(["golden", "midday", "twilight", "midnight"]);
+  function installNativeGameHost(api, host = globalThis) {
+    if (!host.__NYC_NATIVE_GAME_UI__) return null;
+    const win = host.window || host;
+    const doc = host.document || win.document;
+    doc?.body?.classList?.add("native-game-ui", "touch-enabled");
+    const post = (type, fields = {}) => {
+      const handler = win.webkit?.messageHandlers?.veillinkGame;
+      if (!handler || typeof handler.postMessage !== "function") return;
+      handler.postMessage({ protocol: 1, type, ...fields });
+    };
+    const clear = () => api.controller.clearTouchInput();
+    const command = (request) => {
+      if (!request || request.protocol !== 1 || typeof request.kind !== "string") return false;
+      const kind = request.kind;
+      if (kind === "release") {
+        clear();
+        return true;
+      }
+      if (kind === "control") {
+        if (api.isMapOpen()) return false;
+        if (!CONTROLS.has(request.action) || !Number.isFinite(request.value)) return false;
+        const value = Math.max(0, Math.min(1, request.value));
+        api.controller.setTouchInput(request.action, value);
+        return true;
+      }
+      if (kind === "steer") {
+        if (api.isMapOpen() || !Number.isFinite(request.value)) return false;
+        const steer = Math.max(-1, Math.min(1, request.value));
+        api.controller.setTouchInput("left", Math.max(0, -steer));
+        api.controller.setTouchInput("right", Math.max(0, steer));
+        return true;
+      }
+      if (kind === "mode") {
+        if (!MODES.has(request.mode)) return false;
+        clear();
+        api.onMode(request.mode);
+        return true;
+      }
+      if (kind === "map") {
+        if (typeof request.open !== "boolean") return false;
+        clear();
+        api.onMap(request.open);
+        return true;
+      }
+      if (kind === "camera") {
+        api.onCameraCycle();
+        return true;
+      }
+      if (kind === "reset-camera") {
+        api.onCameraReset();
+        return true;
+      }
+      if (kind === "horn") {
+        if (api.controller.activeMode !== "car") return false;
+        api.onHorn();
+        return true;
+      }
+      if (kind === "time") {
+        if (!TIMES.has(request.preset)) return false;
+        api.onTime(request.preset);
+        return true;
+      }
+      return false;
+    };
+    Object.defineProperty(win, "VeilLinkNYCGame", {
+      value: Object.freeze({ protocol: 1, command }),
+      configurable: false,
+      writable: false
+    });
+    return Object.freeze({
+      ready: (mode) => post("nyc.ready", { mode }),
+      modeChanged: (mode) => post("nyc.mode", { mode }),
+      mapChanged: (open) => post("nyc.map", { open: Boolean(open) })
+    });
+  }
+
   // Engine/Scene/js/gamepad-controls.js
   var DEAD_ZONE2 = 0.15;
   var BUTTON_COUNT = 17;
@@ -98830,6 +98961,7 @@ var<${access}> ${name} : ${structName};`;
       modeSwitch.style.setProperty("--ind-x", `${active.offsetLeft}px`);
       modeSwitch.style.setProperty("--ind-w", `${active.offsetWidth}px`);
     }
+    let nativeGameHost = null;
     function selectMode(mode) {
       controllerManager.setMode(mode);
       touchControls.setMode(controllerManager.activeMode);
@@ -98842,6 +98974,7 @@ var<${access}> ${name} : ${structName};`;
       const ent = controllerManager.getActiveEntity();
       if (elMode) elMode.textContent = ent.label;
       renderControlHints(mode);
+      nativeGameHost?.modeChanged(controllerManager.activeMode);
       const currentCam = cameraSystem.getActivePreset();
       if (currentCam.category !== "follow") {
         selectCamera("chase", false);
@@ -99020,12 +99153,28 @@ var<${access}> ${name} : ${structName};`;
         controllerManager.resetInput();
         touchControls.setEnabled(!open);
         gamepadControls.setEnabled(!open);
+        nativeGameHost?.mapChanged(open);
         const mapHint = document.getElementById("fullmap-hover-info");
         if (open && touchControls.available && mapHint) {
           mapHint.textContent = "Tap to teleport \xB7 Drag to pan \xB7 Use + / \u2212 to zoom";
         }
       },
       onTeleport: teleportTo
+    });
+    nativeGameHost = installNativeGameHost({
+      controller: controllerManager,
+      onMode: selectMode,
+      onCameraCycle: () => cycleCamera(1),
+      onCameraReset: () => {
+        cameraSystem.resetOrbit();
+        selectCamera("chase", true);
+      },
+      onMap: (open) => mapSystem.toggleFullMap(open),
+      isMapOpen: () => mapSystem.isFullMapOpen,
+      onHorn: () => {
+        if (controllerManager.activeMode === "car") audioSystem.honk(controllerManager.getActiveEntity());
+      },
+      onTime: selectTime
     });
     teleportButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -99108,6 +99257,7 @@ var<${access}> ${name} : ${structName};`;
     selectMode(controllerManager.activeMode);
     selectCamera("chase", true);
     selectTime("golden");
+    nativeGameHost?.ready(controllerManager.activeMode);
     if (document.fonts) document.fonts.ready.then(placeModeIndicator);
     markInit("ui");
     if (loadingStatus) {
