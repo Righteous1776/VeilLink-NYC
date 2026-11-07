@@ -3,7 +3,9 @@ import WebKit
 
 /// Self-contained city renderer. Networking is not provided by this wrapper.
 struct NYCWebView: UIViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    @ObservedObject var bridge: NYCGameBridge
+
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -15,13 +17,14 @@ struct NYCWebView: UIViewRepresentable {
         // This does not remove scene geometry, node materials or city data.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 17 ? "true" : "false"
-        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major);"
+        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = true;"
         configuration.userContentController.addUserScript(WKUserScript(
             source: bootstrap,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        bridge.attach(webView)
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = true
         webView.backgroundColor = .black
@@ -41,6 +44,9 @@ struct NYCWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) { }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let bridge: NYCGameBridge
+        init(bridge: NYCGameBridge) { self.bridge = bridge }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "veillinkGame", message.frameInfo.isMainFrame else { return }
             // Authentication, peer identity and packet transmission must be implemented
@@ -50,7 +56,10 @@ struct NYCWebView: UIViewRepresentable {
                   kind.hasPrefix("nyc."),
                   let protocolVersion = packet["protocol"] as? Int,
                   protocolVersion == 1 else { return }
-            // Deliberately no communication or encryption claim in Phase 0.
+            // These are local HUD state messages only. No game networking is implied.
+            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" {
+                bridge.receive(packet)
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

@@ -1,0 +1,116 @@
+import SwiftUI
+import WebKit
+
+enum NYCTravelMode: String, CaseIterable, Identifiable {
+    case person, car, cyclist, helicopter
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .person: return "步行"
+        case .car: return "驾驶"
+        case .cyclist: return "骑行"
+        case .helicopter: return "直升机"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .person: return "figure.walk"
+        case .car: return "car.fill"
+        case .cyclist: return "bicycle"
+        case .helicopter: return "airplane"
+        }
+    }
+}
+
+/// The iOS native HUD only sends local game-control commands.
+/// Encrypted VeilLink networking, identity and private keys never pass here.
+@MainActor
+final class NYCGameBridge: ObservableObject {
+    @Published private(set) var ready = false
+    @Published private(set) var mode: NYCTravelMode = .car
+    @Published private(set) var mapOpen = false
+
+    private weak var webView: WKWebView?
+    private var lastAnalog: [String: Double] = [:]
+    private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
+
+    func attach(_ webView: WKWebView) {
+        self.webView = webView
+        self.ready = false
+        self.mapOpen = false
+        lastAnalog.removeAll()
+    }
+
+    func receive(_ message: [String: Any]) {
+        guard let version = message["protocol"] as? Int, version == 1,
+              let type = message["type"] as? String else { return }
+        switch type {
+        case "nyc.ready":
+            ready = true
+            if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
+                mode = next
+            }
+        case "nyc.mode":
+            if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
+                mode = next
+                lastAnalog.removeAll()
+            }
+        case "nyc.map":
+            if let open = message["open"] as? Bool {
+                mapOpen = open
+                if open { releaseAll() }
+            }
+        default: break
+        }
+    }
+
+    private func command(_ kind: String, _ fields: [String: Any] = [:]) {
+        guard ready, let webView = webView else { return }
+        var object: [String: Any] = ["protocol": 1, "kind": kind]
+        for (key, value) in fields { object[key] = value }
+        guard JSONSerialization.isValidJSONObject(object),
+              let bytes = try? JSONSerialization.data(withJSONObject: object),
+              let json = String(data: bytes, encoding: .utf8) else { return }
+        // JSON serialization prevents accidentally evaluating an interpolated
+        // string as JavaScript code. The receiver still validates every field.
+        webView.evaluateJavaScript("window.VeilLinkNYCGame && window.VeilLinkNYCGame.command(\(json));",
+                                   completionHandler: nil)
+    }
+
+    func steer(_ value: Double) {
+        let normalized = max(-1, min(1, value))
+        if abs(normalized - (lastAnalog["steer"] ?? 0)) < 0.035 && normalized != 0 { return }
+        lastAnalog["steer"] = normalized
+        command("steer", ["value": normalized])
+    }
+
+    func hold(_ action: String, pressed: Bool) {
+        guard holdActions.contains(action) else { return }
+        let value = pressed ? 1.0 : 0.0
+        if lastAnalog[action] == value { return }
+        lastAnalog[action] = value
+        command("control", ["action": action, "value": value])
+    }
+
+    func releaseAll() {
+        lastAnalog.removeAll()
+        command("release")
+    }
+
+    func select(_ next: NYCTravelMode) {
+        releaseAll()
+        mode = next
+        command("mode", ["mode": next.rawValue])
+    }
+
+    func toggleMap() {
+        releaseAll()
+        command("map", ["open": !mapOpen])
+    }
+
+    func nextCamera() { command("camera") }
+    func resetCamera() { command("reset-camera") }
+    func horn() { command("horn") }
+    func setTime(_ preset: String) { command("time", ["preset": preset]) }
+}

@@ -4,9 +4,7 @@ import SwiftUI
 struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
-            NYCWebView()
-                .ignoresSafeArea()
-                .statusBarHidden(true)
+            NYCGameScreen()
         }
     }
 }
