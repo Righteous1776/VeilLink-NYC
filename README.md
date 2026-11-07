@@ -47,7 +47,18 @@ xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
 - [iOS 模拟器初次构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387732105)
 - Swift GameSync Package：本地 Swift 6.2.1 下 3 个测试通过；macOS CI 见 PR #1。
 
-## 五区本地化专项\n\n- [五大行政区离线资源及复现说明](Docs/OFFLINE_FIVE_BOROUGHS.md)\n- [离线资源预打包成功的 Actions](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419)\n- 本地数据与代码已经打包；但脱网真机启动、GPU 帧率及蓝牙多人同步仍必须分别进行实际验证。\n\n## 重要未完成项
+## 五区本地化专项\n\n- [五大行政区离线资源及复现说明](Docs/OFFLINE_FIVE_BOROUGHS.md)\n- [离线资源预打包成功的 Actions](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419)\n- 本地数据与代码已经打包；但脱网真机启动、GPU 帧率及蓝牙多人同步仍必须分别进行实际验证。\n\n## iOS 15 起支持（触控方案）
+
+- 最低部署目标：**iOS / iPadOS 15.0**，以横屏为主。原生 SwiftUI 与 GameSync Swift Package 都已下调最低系统版本。
+- iOS 15/16 在 Three.js `WebGPURenderer` 上明确选用 **WebGL 2 后端**，新系统根据 WebGPU 能力选择后端；保留完整建筑、交通、地理、TSL 材质与原有光照体系，没有按机型删除模型。
+- 左拇指模拟摇杆负责行走/驾驶/骑行/直升机水平运动；右手在城市画布上滑动转视角、双指缩放。
+- 右侧按键按模式显示：冲刺/加速、步行跳跃、直升机上升/下降、汽车鸣笛，并提供重置镜头、切镜头、打开地图。
+- 为 iOS 15 无原生 Popover 功能的 WKWebView 增加兼容层；所有按钮遵守安全区域、触摸释放和后台暂停规则。
+- iOS 15 真机图形兼容、后期特效一致性、发热、帧率和独立签名 IPA 尚需实测。**构建通过不代表真机通过。**
+
+[触控与 iOS 15 兼容设计说明](Docs/IOS15_TOUCH_CONTROLS.md)
+
+## 重要未完成项
 
 1. 将用户后续制作的**手机交互离线增强版 ZIP**的 UI、交互功能与现有源代码合并并回归验证。
 2. 在实际 iPhone 13、iPad Air 4 及对应 iOS 上验证 WKWebView 的 WebGPU/TSL 显示、耗电、内存和稳定性。
