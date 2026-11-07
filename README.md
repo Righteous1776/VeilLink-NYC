@@ -7,7 +7,8 @@
 ## 已实现并提交
 
 - **Engine/Scene**：从用户原始 `纽约城市.zip` 恢复 69 个文件。每个文件均按 Git blob SHA-1 和原始字节数核对，无降模、降贴图或删减建筑。记录见 [source-manifest.tsv](Scripts/source-manifest.tsv)。
-- **Build/City/index.html**：构建时通过 esbuild 把 Three.js 0.187.0、WebGPU/TSL、模型生成 JS、地理数据及 CSS 内联到 HTML。运行时不依赖 CDN；输出在 Actions Artifact，构建产物不进入源码仓库。
+- **Assets/City/index.html**：已直接提交到仓库的完整离线城市 HTML（约 5.44 MB）；构建时将 Three.js 0.187.0、WebGPU/TSL、城市程序化模型、交通及地理数据内联。iOS 项目从此路径打包到 App，启动无需 CDN。
+- **Assets/NYC/Boroughs/**：五大行政区的本地地理边界包与 SHA-256 清单；其中曼哈顿主要区域较为精细，另外四区仍沿用原始程序化建模，并非新增的等精度 3D 实景模型。
 - **Apps/NYC-iOS**：原生 SwiftUI + WKWebView 独立横屏应用，采用本地文件加载，外部网页导航默认禁止。
 - **project.yml**：XcodeGen 项目定义。需要先构建 `Build/City` 资源目录，再生成 Xcode 工程。
 - **Runtime/bridge.js**：用于后续联机的被动游戏 JS API，**不包含实际网络连接和加密密钥**。
@@ -24,7 +25,9 @@
 node Scripts/import-original.mjs
 npm ci --no-audit --no-fund
 npm run build:offline
+npm run pin:offline     # 将完整 HTML 和五区地理边界保存到 Assets/
 npm test
+npm run verify:pinned  # 校验提交前的离线包与新构建一致
 swift test --package-path Packages/VeilLinkCoreAdapter
 
 # 仅在 macOS/Xcode 环境：
@@ -34,7 +37,7 @@ xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-**离线 HTML** 输出位置：`Build/City/index.html`；下载 GitHub Actions 工件也可取得。
+**离线 HTML**：仓库直接保存 `Assets/City/index.html`，XcodeGen 已将它作为 `City` 目录内置到 App；临时构建中间产物仍位于 `Build/City/`。五区本地包在 `Assets/NYC/Boroughs/`。下载 GitHub Actions 工件也可取得。
 
 **iPhone 安装**：普通设备需要开发者签名、Provisioning Profile 以及设备/发行权限。模拟器编译成功 **≠** 可安装 IPA。
 
@@ -44,7 +47,7 @@ xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
 - [iOS 模拟器初次构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387732105)
 - Swift GameSync Package：本地 Swift 6.2.1 下 3 个测试通过；macOS CI 见 PR #1。
 
-## 重要未完成项
+## 五区本地化专项\n\n- [五大行政区离线资源及复现说明](Docs/OFFLINE_FIVE_BOROUGHS.md)\n- [离线资源预打包成功的 Actions](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419)\n- 本地数据与代码已经打包；但脱网真机启动、GPU 帧率及蓝牙多人同步仍必须分别进行实际验证。\n\n## 重要未完成项
 
 1. 将用户后续制作的**手机交互离线增强版 ZIP**的 UI、交互功能与现有源代码合并并回归验证。
 2. 在实际 iPhone 13、iPad Air 4 及对应 iOS 上验证 WKWebView 的 WebGPU/TSL 显示、耗电、内存和稳定性。
