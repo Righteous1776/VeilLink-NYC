@@ -1,0 +1,1 @@
+NO_PATCH: This repo already contains AGENTS.md. The official ZeoStudio unified installer intentionally refuses to overwrite pre-existing governance. The required B/C trusted sources and machine learning gates are not yet installed. Only inert migration drafts are staged in FILES; source/governance changes require a separate Owner-reviewed integration PR.

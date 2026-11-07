@@ -1,0 +1,11 @@
+# Conflict/risk register
+- Existing AGENTS.md is a blocking name collision for official A installer. Do not blindly install.
+- No approved NYC constitution seal, Governor registry, Exchange schema or C learning gate exists; any apparent PASS would be fabricated. Status MIGRATION_PLAN_ONLY/LEARNING_BLOCKED.
+- main GitHub protected=false: a Markdown policy is not platform enforcement. Owner must configure GitHub branch rules.
+- Source VeilLink repository has its own Integration Governor and INBOX_ONLY; new NYC project has no implicit edit rights there.
+- Existing NYC game is a copyright/provenance-sensitive adaptation of Slop New York; keep license, data notices and every verified source hash. Do not silently degrade model detail/graphics.
+- Crypto/privacy: keys, signing secrets and pairing identifiers must never enter WebView, Exchange, Memory or PR artifacts.
+- Full A installation adds many sources and two machine gate families, creates cognitive/CI cost; prefer staged migration and prove benefit through failure-mode tests.
+- Memory sleep summaries M07 only candidates; no silent elevation to project facts or Owner instructions.
+- Rollback: prior main 7f10db9d18e21f54f7165a2d9e8932d73b60d637 remains immutable evidence; only revert later reviewed integration commit if needed, not reset/force-push main.
+- Overlap: AGENTS.md and default branch protection; authority conflicts go HOLD for Owner determination.
