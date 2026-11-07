@@ -1501,19 +1501,69 @@ body.touch-enabled .pop-item { min-height: 44px; }
   }
 }
 
-/* Mobile layout only: preserves original render resolution, geometry and effects. */
-:root{color-scheme:dark}
-html,body{margin:0;width:100%;height:100%;overscroll-behavior:none;touch-action:none}
-body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-canvas{touch-action:none}
-@media (pointer:coarse){
-  button,[role="button"],select{min-height:40px}
-  .panel{max-width:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right))}
+/* iOS 15+ landscape touch HUD. No change to renderer resolution or 3D scene fidelity. */
+body.touch-enabled {
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
 }
-@media (orientation:landscape) and (pointer:coarse){
-  body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+body.touch-enabled .popover[popover] { z-index: 80; }
+body.legacy-popovers .popover[popover] { display: none !important; }
+body.legacy-popovers .popover[popover].is-legacy-open { display: block !important; }
+body.touch-enabled #touch-controls {
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(max(6px, env(safe-area-inset-bottom)) + 57px);
+  align-items: flex-end;
 }
-/* Do not use devicePixelRatio caps, texture reductions, scene LOD overrides. */
+body.touch-enabled #touch-stick { width: 112px; height: 112px; }
+body.touch-enabled .touch-caption { margin-top: 4px; font-size: 10px; }
+body.touch-enabled .touch-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 54px);
+  grid-auto-rows: 54px;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 0;
+}
+body.touch-enabled .touch-action {
+  width: 54px; height: 54px; font-size: 9px;
+  border-radius: 18px; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+body.touch-enabled .touch-action > [aria-hidden] { font-size: 19px; }
+body.touch-enabled .touch-action[hidden] { display: none !important; }
+body.touch-enabled .touch-boost { grid-column: auto; }
+body.touch-enabled .touch-utility { border-color: rgba(255,255,255,.35); }
+body.touch-enabled .touch-utility:active { color: var(--taxi-ink); background: var(--taxi); }
+body.touch-enabled .touch-look-hint {
+  left: 50%; right: auto; transform: translateX(-50%);
+  top: max(7px, env(safe-area-inset-top));
+  max-width: 300px; text-align: center; line-height: 1.35;
+  padding: 4px 8px; background: rgba(0,0,0,.28); border-radius: 10px;
+  pointer-events: none;
+}
+body.touch-enabled .hud-bottom-center { bottom: max(4px, env(safe-area-inset-bottom)); }
+body.touch-enabled .mode-switch { padding: 3px; gap: 1px; }
+body.touch-enabled .mode-btn { width: 57px; height: 45px; }
+body.touch-enabled .mode-label { font-size: 9px; }
+body.touch-enabled .hud-bottom-right { right: max(12px, env(safe-area-inset-right)); top: calc(max(8px, env(safe-area-inset-top)) + 58px); }
+body.touch-enabled .camera-switch .icon-btn { min-width: 42px; }
+@media (max-height: 400px) and (orientation: landscape) {
+  body.touch-enabled #touch-stick { width: 100px; height: 100px; }
+  body.touch-enabled .touch-actions {
+    grid-template-columns: repeat(3, 48px); grid-auto-rows: 48px; gap: 5px;
+  }
+  body.touch-enabled .touch-action { width: 48px; height: 48px; border-radius: 15px; }
+  body.touch-enabled .touch-action > [aria-hidden] { font-size: 16px; }
+  body.touch-enabled .hud-bottom-right { display: none; }
+  body.touch-enabled .hud-bottom-center { bottom: max(3px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 650px) and (orientation: portrait) {
+  body.touch-enabled .touch-actions { grid-template-columns: repeat(2, 51px); grid-auto-rows: 51px; }
+  body.touch-enabled .touch-action { width: 51px; height: 51px; }
+  body.touch-enabled .touch-look-hint { top: calc(max(6px, env(safe-area-inset-top)) + 70px); }
+}
+
 </style>
 </head>
 <body>
@@ -1685,7 +1735,7 @@ canvas{touch-action:none}
       </div>
       <span class="touch-caption">Move &amp; steer</span>
     </div>
-    <p class="touch-look-hint">Drag to look · Pinch to zoom</p>
+    <p class="touch-look-hint">Swipe the right side to look · Pinch to zoom · <span id="touch-backend">GPU</span></p>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
       <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
         <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
@@ -1696,6 +1746,10 @@ canvas{touch-action:none}
       <button class="touch-action touch-boost" data-touch-action="boost" type="button" aria-label="Boost" aria-pressed="false">
         <span aria-hidden="true">↟</span><span data-touch-label="boost">Boost</span>
       </button>
+      <button class="touch-action touch-utility" data-touch-tap="horn" type="button" aria-label="Car horn"><span aria-hidden="true">♫</span><span>Horn</span></button>
+      <button class="touch-action touch-utility" data-touch-tap="reset" type="button" aria-label="Reset chase camera"><span aria-hidden="true">◎</span><span>Reset</span></button>
+      <button class="touch-action touch-utility" data-touch-tap="camera" type="button" aria-label="Next camera"><span aria-hidden="true">◉</span><span>Camera</span></button>
+      <button class="touch-action touch-utility" data-touch-tap="map" type="button" aria-label="Open city map"><span aria-hidden="true">▦</span><span>Map</span></button>
     </div>
   </section>
 
@@ -2187,10 +2241,7 @@ canvas{touch-action:none}
     if (scale3 === void 0) throw new Error("THREE.MathUtils: Invalid component type.");
     return Math.round(value * scale3);
   }
-  var Vector2 = class {
-    static {
-      this.prototype.isVector2 = true;
-    }
+  var _Vector2 = class _Vector2 {
     /**
      * Constructs a new 2D vector.
      *
@@ -2797,6 +2848,8 @@ canvas{touch-action:none}
       yield this.y;
     }
   };
+  _Vector2.prototype.isVector2 = true;
+  var Vector2 = _Vector2;
   var Quaternion = class {
     /**
      * Constructs a new quaternion.
@@ -3414,10 +3467,7 @@ canvas{touch-action:none}
       yield this._w;
     }
   };
-  var Vector3 = class {
-    static {
-      this.prototype.isVector3 = true;
-    }
+  var _Vector3 = class _Vector3 {
     /**
      * Constructs a new 3D vector.
      *
@@ -4320,12 +4370,11 @@ canvas{touch-action:none}
       yield this.z;
     }
   };
+  _Vector3.prototype.isVector3 = true;
+  var Vector3 = _Vector3;
   var _vector$c = /* @__PURE__ */ new Vector3();
   var _quaternion$5 = /* @__PURE__ */ new Quaternion();
-  var Matrix3 = class {
-    static {
-      this.prototype.isMatrix3 = true;
-    }
+  var _Matrix3 = class _Matrix3 {
     /**
      * Constructs a new 3x3 matrix. The arguments are supposed to be
      * in row-major order. If no arguments are provided, the constructor
@@ -4807,6 +4856,8 @@ canvas{touch-action:none}
       return new this.constructor().fromArray(this.elements);
     }
   };
+  _Matrix3.prototype.isMatrix3 = true;
+  var Matrix3 = _Matrix3;
   var _m3 = /* @__PURE__ */ new Matrix3();
   var LINEAR_REC709_TO_XYZ = /* @__PURE__ */ new Matrix3().set(
     0.4123908,
@@ -5440,10 +5491,7 @@ canvas{touch-action:none}
   Texture.DEFAULT_IMAGE = null;
   Texture.DEFAULT_MAPPING = UVMapping;
   Texture.DEFAULT_ANISOTROPY = 1;
-  var Vector4 = class {
-    static {
-      this.prototype.isVector4 = true;
-    }
+  var _Vector4 = class _Vector4 {
     /**
      * Constructs a new 4D vector.
      *
@@ -6172,6 +6220,8 @@ canvas{touch-action:none}
       yield this.w;
     }
   };
+  _Vector4.prototype.isVector4 = true;
+  var Vector4 = _Vector4;
   var RenderTarget = class extends EventDispatcher {
     /**
      * Render target options.
@@ -6457,10 +6507,7 @@ canvas{touch-action:none}
       this.layerUpdates.clear();
     }
   };
-  var Matrix4 = class _Matrix4 {
-    static {
-      this.prototype.isMatrix4 = true;
-    }
+  var _Matrix4 = class _Matrix4 {
     /**
      * Constructs a new 4x4 matrix. The arguments are supposed to be
      * in row-major order. If no arguments are provided, the constructor
@@ -7588,6 +7635,8 @@ canvas{touch-action:none}
       return array2;
     }
   };
+  _Matrix4.prototype.isMatrix4 = true;
+  var Matrix4 = _Matrix4;
   var _v1$7 = /* @__PURE__ */ new Vector3();
   var _m1$2 = /* @__PURE__ */ new Matrix4();
   var _zero = /* @__PURE__ */ new Vector3(0, 0, 0);
@@ -23110,10 +23159,7 @@ canvas{touch-action:none}
     ]
   ];
   var _controlInterpolantsResultBuffer = new Float32Array(1);
-  var Matrix2 = class {
-    static {
-      this.prototype.isMatrix2 = true;
-    }
+  var _Matrix2 = class _Matrix2 {
     /**
      * Constructs a new 2x2 matrix. The arguments are supposed to be
      * in row-major order. If no arguments are provided, the constructor
@@ -23181,6 +23227,8 @@ canvas{touch-action:none}
       return this;
     }
   };
+  _Matrix2.prototype.isMatrix2 = true;
+  var Matrix2 = _Matrix2;
   function getByteLength(width, height, format, type) {
     const typeByteLength = getTextureTypeByteLength(type);
     switch (format) {
@@ -92936,7 +92984,7 @@ var<${access}> ${name} : ${structName};`;
     }
     setCollisionListener(listener) {
       this._collisionListener = typeof listener === "function" ? listener : null;
-      this._collisionEvent ??= { a: null, b: null, kind: "", x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, speed: 0 };
+      this._collisionEvent ?? (this._collisionEvent = { a: null, b: null, kind: "", x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, speed: 0 });
     }
     // Reuse one synchronous event; consumers must copy retained fields. Normal points from b toward a.
     reportCollision(a, b, kind, x, y, z, nx, ny, nz, speed) {
@@ -93535,7 +93583,7 @@ var<${access}> ${name} : ${structName};`;
       }
       const body = collisionBody(this.activeMode, radius, carEntity ? carEntity.heading : 0);
       const { sin: sinH, cos: cosH, extX, extZ } = body;
-      const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
+      const contact = this._buildingContact ?? (this._buildingContact = { nx: 0, nz: 0, depth: 0 });
       const reach = Math.max(extX, extZ) + 6;
       let gx = pos.x;
       let gz = pos.z;
@@ -93819,12 +93867,14 @@ var<${access}> ${name} : ${structName};`;
   var DEAD_ZONE = 0.15;
   var MAX_RADIUS = 44;
   var TouchControls = class {
-    constructor(controllerManager) {
+    constructor(controllerManager, callbacks = {}) {
+      this.callbacks = callbacks;
       this.controller = controllerManager;
       this.root = document.getElementById("touch-controls");
       this.stick = document.getElementById("touch-stick");
       this.knob = document.getElementById("touch-stick-knob");
       this.buttons = this.root ? [...this.root.querySelectorAll("[data-touch-action]")] : [];
+      this.tapButtons = this.root ? [...this.root.querySelectorAll("[data-touch-tap]")] : [];
       this.buttonPointers = /* @__PURE__ */ new Map();
       this.stickPointer = null;
       this.enabled = true;
@@ -93868,6 +93918,21 @@ var<${access}> ${name} : ${structName};`;
           button.addEventListener(type, (event) => this.releaseButton(event.pointerId));
         }
       }
+      const dispatch = {
+        horn: () => this.callbacks.onHorn?.(),
+        reset: () => this.callbacks.onCameraReset?.(),
+        camera: () => this.callbacks.onCycleCamera?.(),
+        map: () => this.callbacks.onOpenMap?.()
+      };
+      for (const button of this.tapButtons) {
+        const name = button.getAttribute("data-touch-tap");
+        if (!Object.prototype.hasOwnProperty.call(dispatch, name)) continue;
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          if (!this.canInteract() || button.hidden) return;
+          dispatch[name]();
+        });
+      }
       this.media.addEventListener("change", () => this.updateAvailability());
       document.addEventListener("pointerdown", (event) => {
         if (event.pointerType !== "touch" || this.touchSeen) return;
@@ -93905,6 +93970,10 @@ var<${access}> ${name} : ${structName};`;
       if (!this.root) return;
       this.mode = mode;
       const labels = { boost: mode === "person" || mode === "cyclist" ? "Sprint" : "Boost", up: mode === "helicopter" ? "Ascend" : "Jump", down: "Descend" };
+      for (const button of this.tapButtons) {
+        const name = button.getAttribute("data-touch-tap");
+        if (name === "horn") button.hidden = mode !== "car";
+      }
       for (const button of this.buttons) {
         const action = button.getAttribute("data-touch-action");
         button.hidden = action === "up" && mode !== "person" && mode !== "helicopter" || action === "down" && mode !== "helicopter";
@@ -98551,8 +98620,10 @@ var<${access}> ${name} : ${structName};`;
     if (loadingStatus) {
       loadingStatus.textContent = `Initializing Three.js r${REVISION} WebGPURenderer & TSL Shaders...`;
     }
+    const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) || !("gpu" in navigator);
     const renderer = new WebGPURenderer({
       antialias: true,
+      forceWebGL: forceWebGL2,
       powerPreference: "high-performance",
       reversedDepthBuffer: true
     });
@@ -98569,6 +98640,11 @@ var<${access}> ${name} : ${structName};`;
       initMark = now;
     };
     await renderer.init();
+    const backendName = renderer.backend.isWebGPUBackend ? "WebGPU" : "WebGL 2";
+    const backendLabel = document.getElementById("touch-backend");
+    if (backendLabel) backendLabel.textContent = backendName;
+    if (loadingStatus) loadingStatus.textContent = "Rendering with " + backendName + " \xB7 building complete NYC world...";
+    console.info("[renderer] " + backendName + " / Three.js r" + REVISION);
     markInit("renderer");
     const scene = new Scene();
     const lightingSystem = new LightingSystem(scene, renderer);
@@ -98606,7 +98682,7 @@ var<${access}> ${name} : ${structName};`;
           controllerManager.setMode(mode);
           controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
         }
-        controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : "car");
+        controllerManager.setMode(Object.prototype.hasOwnProperty.call(controllerManager.entities, saved.activeMode) ? saved.activeMode : "car");
       }
     } catch {
     }
@@ -98623,7 +98699,17 @@ var<${access}> ${name} : ${structName};`;
       }
     }
     const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
-    const touchControls = new TouchControls(controllerManager);
+    const touchControls = new TouchControls(controllerManager, {
+      onHorn: () => {
+        if (controllerManager.activeMode === "car") audioSystem.honk(controllerManager.getActiveEntity());
+      },
+      onCameraReset: () => {
+        cameraSystem.resetOrbit();
+        selectCamera("chase", true);
+      },
+      onCycleCamera: () => cycleCamera(1),
+      onOpenMap: () => mapSystem.toggleFullMap(true)
+    });
     const soundButton = document.getElementById("btn-sound");
     const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails }, {
       onStateChange: updateSoundButton
@@ -98783,10 +98869,40 @@ var<${access}> ${name} : ${structName};`;
     }
     const popovers = document.querySelectorAll(".popover[popover]");
     const supportsPopover = typeof HTMLElement.prototype.togglePopover === "function";
+    if (!supportsPopover) document.body.classList.add("legacy-popovers");
     function closePopovers() {
-      if (!supportsPopover) return;
       popovers.forEach((pop) => {
-        if (pop.matches(":popover-open")) pop.hidePopover();
+        if (supportsPopover) {
+          if (pop.matches(":popover-open")) pop.hidePopover();
+        } else {
+          pop.classList.remove("is-legacy-open");
+          const invoker = document.querySelector('[popovertarget="' + pop.id + '"]');
+          if (invoker) invoker.classList.remove("is-open");
+        }
+      });
+    }
+    if (!supportsPopover) {
+      document.querySelectorAll("[popovertarget]").forEach((button) => {
+        const target = document.getElementById(button.getAttribute("popovertarget"));
+        if (!target || !target.classList.contains("popover")) return;
+        button.addEventListener("click", () => {
+          const wasOpen = target.classList.contains("is-legacy-open");
+          closePopovers();
+          if (wasOpen) return;
+          const rect2 = button.getBoundingClientRect();
+          target.style.right = Math.max(8, innerWidth - rect2.right) + "px";
+          target.style.top = "auto";
+          target.style.bottom = innerHeight - rect2.top + 8 + "px";
+          target.style.maxHeight = Math.max(120, rect2.top - 16) + "px";
+          target.classList.add("is-legacy-open");
+          button.classList.add("is-open");
+        });
+      });
+      document.addEventListener("pointerdown", (event) => {
+        if (!event.target.closest(".popover,[popovertarget]")) closePopovers();
+      });
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closePopovers();
       });
     }
     popovers.forEach((pop) => {
