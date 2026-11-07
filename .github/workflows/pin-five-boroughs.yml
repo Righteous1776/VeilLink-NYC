@@ -10,6 +10,7 @@ on:
       - 'Runtime/mobile.css'
       - 'Scripts/pin-five-borough-offline.mjs'
       - 'Scripts/build-offline.mjs'
+      - 'Scripts/verify-source-integrity.mjs'
       - 'Tests/borough-packs.test.mjs'
       - 'package.json'
       - '.github/workflows/pin-five-boroughs.yml'
@@ -26,6 +27,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Verify original city and approved changes
+        run: node Scripts/verify-source-integrity.mjs
       - name: Install pinned Three.js / TSL / build dependencies
         run: npm ci --no-audit --no-fund
       - name: Build locally self-contained full-resolution city HTML
