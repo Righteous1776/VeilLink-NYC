@@ -60,3 +60,53 @@ body.touch-enabled .camera-switch .icon-btn { min-width: 42px; }
   body.touch-enabled .touch-action { width: 51px; height: 51px; }
   body.touch-enabled .touch-look-hint { top: calc(max(6px, env(safe-area-inset-top)) + 70px); }
 }
+
+
+/* =====================================================================
+   IPA-native HUD: translucent SwiftUI controls overlay the WebView.
+   The HTML side only renders the city and its live, interactive radar.
+   CSS is packaged locally into Assets/City/index.html; no CDN.
+   ===================================================================== */
+body.native-game-ui .hud-top-left,
+body.native-game-ui .hud-top-right,
+body.native-game-ui .hud-bottom-center,
+body.native-game-ui .hud-bottom-right,
+body.native-game-ui #touch-controls,
+body.native-game-ui .touch-look-hint,
+body.native-game-ui .controls-hint { display: none !important; }
+body.native-game-ui .hud-bottom-left {
+  display: flex !important;
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 7px);
+  left: calc(max(8px, env(safe-area-inset-left)) + 7px);
+  bottom: auto !important;
+  right: auto;
+  z-index: 14;
+  opacity: 1;
+  pointer-events: none;
+  max-width: 164px;
+  transform: none;
+}
+body.native-game-ui .hud-bottom-left .location { display: none !important; }
+body.native-game-ui.touch-enabled .radar,
+body.native-game-ui .radar {
+  display: block !important;
+  width: 152px;
+  height: 100px;
+  border-radius: 17px;
+  border: 1px solid rgba(238,246,255,.24);
+  background: rgba(8,14,22,.52);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 7px 24px rgba(0,0,0,.19), inset 0 0 0 1px rgba(255,255,255,.07);
+  opacity: .86;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+body.native-game-ui .radar-north { background: rgba(8,12,20,.42); }
+body.native-game-ui .radar-key { display: none !important; }
+body.native-game-ui.native-map-open .hud-bottom-left { display: none !important; }
+@media (max-height: 380px) {
+  body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
+}
