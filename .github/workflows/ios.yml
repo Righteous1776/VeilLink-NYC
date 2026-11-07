@@ -40,4 +40,17 @@ jobs:
       - name: Generate project containing pinned offline City folder
         run: xcodegen generate --spec project.yml
       - name: Compile for iOS simulator (no signing)
-        run: xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath Build/iOSDerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Verify installed offline world and five boroughs in simulator .app
+        run: |
+          APP="Build/iOSDerivedData/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app"
+          node Scripts/verify-ios-app-bundle.mjs "$APP"
+          /usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist" | grep -E '^15[.]0'
+
+      - name: Archive unsigned simulator .app for engineering inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeilLink-NYC-iOS15-Simulator-Unsigned
+          path: Build/iOSDerivedData/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app
+          if-no-files-found: error
+          retention-days: 7

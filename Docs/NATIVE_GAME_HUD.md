@@ -30,3 +30,10 @@ All image and icon shapes use local SF Symbols / native SwiftUI. No third-party 
 - CI must regenerate `Assets/City/index.html` from the changed scene source and then hash-verify the bundle.
 - macOS Xcode build must compile the SwiftUI HUD and run original source/scene tests.
 - **Not yet proven:** complete gameplay rendering on iOS 15 hardware, performance, native multitouch on two physical devices, signed IPA or VeilLink multiplayer. Don't label simulator compile as device verification.
+
+## Input safety gate (iOS 15 onwards)
+- Both pedals held: **brake takes priority**; releasing brake resumes an already-held throttle. Native transport state does not modify keyboard/gamepad physics.
+- SwiftUI hold buttons receive an input-generation reset after map opening, app resign/return and mode switches, preventing a missing touch-ended event from leaving the button visually held.
+- The embedded game clears inputs on `visibilitychange`/pagehide and rejects new motion when the document is hidden.
+- The SwiftUI controls remain disabled until the city scene reports a **completed first GPU frame**. WebGL2 uses a resolved frame promise when a WebGPU submission queue is absent.
+- Tests cover pedal arbitration, hidden-tab reset, dedicated left steering and loading handshake order.

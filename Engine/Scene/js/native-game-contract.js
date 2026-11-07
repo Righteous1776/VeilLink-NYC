@@ -3,7 +3,7 @@
  * This module has NO access to VeilLink encrypted transport or peer identities.
  * Commands operate only on already-local scene controllers; no network access.
  */
-const CONTROLS = new Set(['forward','backward','left','right','up','down','boost']);
+const CONTROLS = new Set(['forward','backward','up','down','boost']);
 const MODES = new Set(['person','car','cyclist','helicopter']);
 const TIMES = new Set(['golden','midday','twilight','midnight']);
 
@@ -18,7 +18,23 @@ export function installNativeGameHost(api, host = globalThis) {
     if (!handler || typeof handler.postMessage !== 'function') return;
     handler.postMessage({ protocol: 1, type, ...fields });
   };
-  const clear = () => api.controller.clearTouchInput();
+  // Car physics checks forward first. When both pedals are held, give the
+  // brake priority and restore throttle only after brake release.
+  const heldDrive = { forward: 0, backward: 0 };
+  const applyDrive = () => {
+    api.controller.setTouchInput('forward', heldDrive.backward > 0 ? 0 : heldDrive.forward);
+    api.controller.setTouchInput('backward', heldDrive.backward);
+  };
+  const clear = () => {
+    heldDrive.forward = 0;
+    heldDrive.backward = 0;
+    api.controller.clearTouchInput();
+  };
+  // Prevent retained accelerator/steer when WKWebView is backgrounded or
+  // its document is navigated away. This is a second safety layer after
+  // UIKit's willResignActive release message.
+  doc?.addEventListener?.('visibilitychange', () => { if (doc.hidden) clear(); });
+  win?.addEventListener?.('pagehide', clear);
   const command = request => {
     if (!request || request.protocol !== 1 || typeof request.kind !== 'string') return false;
     const kind = request.kind;
@@ -27,14 +43,19 @@ export function installNativeGameHost(api, host = globalThis) {
       return true;
     }
     if (kind === 'control') {
-      if (api.isMapOpen()) return false;
+      if (api.isMapOpen() || doc?.hidden) return false;
       if (!CONTROLS.has(request.action) || !Number.isFinite(request.value)) return false;
       const value = Math.max(0, Math.min(1, request.value));
-      api.controller.setTouchInput(request.action, value);
+      if (request.action === 'forward' || request.action === 'backward') {
+        heldDrive[request.action] = value;
+        applyDrive();
+      } else {
+        api.controller.setTouchInput(request.action, value);
+      }
       return true;
     }
     if (kind === 'steer') {
-      if (api.isMapOpen() || !Number.isFinite(request.value)) return false;
+      if (api.isMapOpen() || doc?.hidden || !Number.isFinite(request.value)) return false;
       const steer = Math.max(-1, Math.min(1, request.value));
       api.controller.setTouchInput('left', Math.max(0, -steer));
       api.controller.setTouchInput('right', Math.max(0, steer));

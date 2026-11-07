@@ -39,3 +39,19 @@ test('independent iOS app packages local five-borough data and uses translucent 
  assert.match(bridge,/window\.VeilLinkNYCGame\.command/);
  assert.doesNotMatch(bridge,/CryptoKit|CoreBluetooth|URLSession|NWConnection/);
 });
+
+test('touch controls reset after background, map and mode switches, only after render ready',()=>{
+ const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ const hud=read('Apps/NYC-iOS/NYCGameScreen.swift');
+ const main=read('Engine/Scene/js/main.js');
+ assert.match(bridge,/inputResetID \+= 1/);
+ assert.match(hud,/\.id\(bridge\.inputResetID\)/);
+ assert.match(hud,/UIApplication\.didBecomeActiveNotification/);
+ assert.match(hud,/UIApplication\.willResignActiveNotification/);
+ assert.match(hud,/\.disabled\(!bridge\.ready\)/);
+ const readyAt=main.indexOf('nativeGameHost?.ready(');
+ const firstFrameAt=main.indexOf("markInit('firstFrame')");
+ assert.ok(readyAt>firstFrameAt, 'native controls must not activate before first GPU frame');
+ assert.match(main,/typeof queue\.onSubmittedWorkDone === 'function'/);
+ assert.match(main,/Promise\.resolve\(\)/);
+});

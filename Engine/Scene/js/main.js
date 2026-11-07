@@ -621,7 +621,7 @@ async function initApp() {
   selectMode(controllerManager.activeMode);
   selectCamera('chase', true);
   selectTime('golden');
-  nativeGameHost?.ready(controllerManager.activeMode);
+  // Native pedals remain inactive until the GPU has completed the first frame.
   // the web fonts change the buttons' widths once they arrive
   if (document.fonts) document.fonts.ready.then(placeModeIndicator);
   markInit('ui');
@@ -782,14 +782,20 @@ async function initApp() {
       markInit('firstFrame');
       // The loading screen stays up until the GPU has got through the first frame (and the pipelines its warm-up
       // compiled), i.e. until the city is actually on screen
-      const device = renderer.backend.device;
-      Promise.resolve(device && device.queue.onSubmittedWorkDone()).catch(() => {}).then(() => {
+      const device = renderer.backend?.device;
+      const queue = device?.queue;
+      // WebGPU exposes queue.onSubmittedWorkDone(); WebGL2 (iOS 15/16)
+      // does not. Never dereference a WebGPU-only queue in fallback mode.
+      const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
+        ? queue.onSubmittedWorkDone() : Promise.resolve();
+      Promise.resolve(completed).catch(() => {}).then(() => {
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
         audioSystem.ready = true;
         setLoadingProgress(1);
+        nativeGameHost?.ready(controllerManager.activeMode);
       });
     }
 
@@ -822,4 +828,10 @@ async function initApp() {
   });
 }
 
-initApp();
+initApp().catch((error) => {
+  console.error('[NYC startup failed]', error);
+  const status = document.getElementById('loading-status');
+  if (status) {
+    status.textContent = 'Could not start the local renderer. This device may lack the required WebGL2 features or available graphics memory.';
+  }
+});
