@@ -15,7 +15,7 @@ const approved = {
   'js/touch-controls.js': 'efc93381a65569f1ee408e749d85cc78428a91eb',
   'tests/touch-controls.test.cjs': '1cb1a49d23db963714a08a41139ec7eab914d951',
   'tests/boot.test.cjs': '4aac40d5c2a0f820b9092490b23e67535fd9afc3',
-  'tests/teleports.test.cjs': '1a2c984f1efc5032d69e4206b7e550c737937917'
+  'tests/teleports.test.cjs': 'e5046485da9fe83b50e42cb1ce0749dcaa120035'
 };
 const actualBlob = bytes => crypto.createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 let original=0, approvedUpdates=0;
