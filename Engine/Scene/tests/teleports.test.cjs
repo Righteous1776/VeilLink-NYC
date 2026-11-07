@@ -44,6 +44,8 @@ test('preset and map teleports share arrival resets and mark the resolved landin
   const environment = {
     TELEPORT_LOCATIONS,
     installNativeGameHost: () => null,
+    selectMode: () => {},
+    selectTime: () => {},
     controllerManager: {
       teleportActiveTo: (...args) => { calls.push(['teleport', ...args]); return landed; }
     },
