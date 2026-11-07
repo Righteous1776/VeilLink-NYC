@@ -45,7 +45,7 @@ jobs:
         run: |
           APP="Build/iOSDerivedData/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app"
           node Scripts/verify-ios-app-bundle.mjs "$APP"
-          /usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist" | grep -E '^15(\\.0)?(\\.0)?
+          /usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist" | grep -E '^15[.]0'
 
       - name: Archive unsigned simulator .app for engineering inspection
         uses: actions/upload-artifact@v4
