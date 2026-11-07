@@ -17,7 +17,8 @@ const mobile=await fs.readFile(path.join(root,'Runtime','mobile.css'),'utf8');
 const result=await build({
   entryPoints:[path.join(scene,'js','main.js')],
   bundle:true,platform:'browser',format:'iife',
-  target:['es2022','safari17'],
+  // Safari 15 / iOS 15 WKWebView must parse the entire embedded engine.
+  target:['es2020','safari15'],
   minify:false,sourcemap:false,metafile:true,write:false,
   outfile:'nyc.js',logLevel:'warning'
 });

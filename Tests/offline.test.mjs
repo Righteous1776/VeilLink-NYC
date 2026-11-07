@@ -4,6 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+test('iOS 15 deployment target, WebGL2 fallback, mobile touch action wiring',()=>{
+  const project=fs.readFileSync(path.join(root,'project.yml'),'utf8');
+  const shell=fs.readFileSync(path.join(root,'Apps/NYC-iOS/NYCWebView.swift'),'utf8');
+  const entry=fs.readFileSync(path.join(root,'Engine/Scene/js/main.js'),'utf8');
+  const touch=fs.readFileSync(path.join(root,'Engine/Scene/js/touch-controls.js'),'utf8');
+  const html=fs.readFileSync(path.join(root,'Engine/Scene/index.html'),'utf8');
+  const build=fs.readFileSync(path.join(root,'Scripts/build-offline.mjs'),'utf8');
+  assert.match(project,/IPHONEOS_DEPLOYMENT_TARGET: "15\.0"/);
+  assert.match(shell,/__NYC_FORCE_WEBGL2__/);
+  assert.match(entry,/forceWebGL: forceWebGL2/);
+  assert.match(build,/safari15/);
+  for(const action of ['horn','reset','camera','map']) {
+    assert.ok(html.includes('data-touch-tap="'+action+'"'));
+    assert.ok(touch.includes(action+':'));
+  }
+});
 test('original city manifest covers 69 files with SHA-1 hashes',()=>{
  const lines=fs.readFileSync(path.join(root,'Scripts','source-manifest.tsv'),'utf8').trim().split('\n');
  assert.equal(lines.length,69);
