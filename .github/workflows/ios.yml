@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'Apps/**'
+      - 'Packages/**'
       - 'project.yml'
       - 'Scripts/**'
       - 'Runtime/**'
@@ -25,8 +26,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node Scripts/import-original.mjs
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build:offline && npm test
+      - name: Validate game-state Swift package
+        run: swift test --package-path Packages/VeilLinkCoreAdapter
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
