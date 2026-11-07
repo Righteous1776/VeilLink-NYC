@@ -94086,7 +94086,7 @@ var<${access}> ${name} : ${structName};`;
   };
 
   // Engine/Scene/js/native-game-contract.js
-  var CONTROLS = /* @__PURE__ */ new Set(["forward", "backward", "left", "right", "up", "down", "boost"]);
+  var CONTROLS = /* @__PURE__ */ new Set(["forward", "backward", "up", "down", "boost"]);
   var MODES = /* @__PURE__ */ new Set(["person", "car", "cyclist", "helicopter"]);
   var TIMES = /* @__PURE__ */ new Set(["golden", "midday", "twilight", "midnight"]);
   function installNativeGameHost(api, host = globalThis) {
@@ -94099,7 +94099,20 @@ var<${access}> ${name} : ${structName};`;
       if (!handler || typeof handler.postMessage !== "function") return;
       handler.postMessage({ protocol: 1, type, ...fields });
     };
-    const clear = () => api.controller.clearTouchInput();
+    const heldDrive = { forward: 0, backward: 0 };
+    const applyDrive = () => {
+      api.controller.setTouchInput("forward", heldDrive.backward > 0 ? 0 : heldDrive.forward);
+      api.controller.setTouchInput("backward", heldDrive.backward);
+    };
+    const clear = () => {
+      heldDrive.forward = 0;
+      heldDrive.backward = 0;
+      api.controller.clearTouchInput();
+    };
+    doc?.addEventListener?.("visibilitychange", () => {
+      if (doc.hidden) clear();
+    });
+    win?.addEventListener?.("pagehide", clear);
     const command = (request) => {
       if (!request || request.protocol !== 1 || typeof request.kind !== "string") return false;
       const kind = request.kind;
@@ -94108,14 +94121,19 @@ var<${access}> ${name} : ${structName};`;
         return true;
       }
       if (kind === "control") {
-        if (api.isMapOpen()) return false;
+        if (api.isMapOpen() || doc?.hidden) return false;
         if (!CONTROLS.has(request.action) || !Number.isFinite(request.value)) return false;
         const value = Math.max(0, Math.min(1, request.value));
-        api.controller.setTouchInput(request.action, value);
+        if (request.action === "forward" || request.action === "backward") {
+          heldDrive[request.action] = value;
+          applyDrive();
+        } else {
+          api.controller.setTouchInput(request.action, value);
+        }
         return true;
       }
       if (kind === "steer") {
-        if (api.isMapOpen() || !Number.isFinite(request.value)) return false;
+        if (api.isMapOpen() || doc?.hidden || !Number.isFinite(request.value)) return false;
         const steer = Math.max(-1, Math.min(1, request.value));
         api.controller.setTouchInput("left", Math.max(0, -steer));
         api.controller.setTouchInput("right", Math.max(0, steer));
@@ -99257,7 +99275,6 @@ var<${access}> ${name} : ${structName};`;
     selectMode(controllerManager.activeMode);
     selectCamera("chase", true);
     selectTime("golden");
-    nativeGameHost?.ready(controllerManager.activeMode);
     if (document.fonts) document.fonts.ready.then(placeModeIndicator);
     markInit("ui");
     if (loadingStatus) {
@@ -99383,8 +99400,10 @@ var<${access}> ${name} : ${structName};`;
       if (!warmedUp) {
         warmedUp = true;
         markInit("firstFrame");
-        const device = renderer.backend.device;
-        Promise.resolve(device && device.queue.onSubmittedWorkDone()).catch(() => {
+        const device = renderer.backend?.device;
+        const queue = device?.queue;
+        const completed = queue && typeof queue.onSubmittedWorkDone === "function" ? queue.onSubmittedWorkDone() : Promise.resolve();
+        Promise.resolve(completed).catch(() => {
         }).then(() => {
           markInit("gpu");
           console.log(`[init] ${initTimings.join(", ")}`);
@@ -99392,6 +99411,7 @@ var<${access}> ${name} : ${structName};`;
           if (loadingOverlay) loadingOverlay.classList.add("hidden");
           audioSystem.ready = true;
           setLoadingProgress(1);
+          nativeGameHost?.ready(controllerManager.activeMode);
         });
       }
       frameCount++;
@@ -99417,7 +99437,13 @@ var<${access}> ${name} : ${structName};`;
       }
     });
   }
-  initApp();
+  initApp().catch((error2) => {
+    console.error("[NYC startup failed]", error2);
+    const status = document.getElementById("loading-status");
+    if (status) {
+      status.textContent = "Could not start the local renderer. This device may lack the required WebGL2 features or available graphics memory.";
+    }
+  });
 })();
 /*! Bundled license information:
 
