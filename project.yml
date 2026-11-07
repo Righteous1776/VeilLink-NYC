@@ -16,6 +16,10 @@ targets:
       - path: Assets/City
         type: folder
         buildPhase: resources
+      # Geographic reference packs for all 5 boroughs, also usable offline by native code.
+      - path: Assets/NYC/Boroughs
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC
