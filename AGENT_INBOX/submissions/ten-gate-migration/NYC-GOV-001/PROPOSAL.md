@@ -27,5 +27,10 @@ Engine/Scene model geometry, city density, full fidelity, shaders and postproces
 6. Authorize Relay and test real Exchange receipts, test crash resume, conflict and duplicate-write detection.
 7. Run game CI & platform branch protection, then gated PR -> main. New governance becomes effective only after authorized merge/readback.
 
+## Source/version and continuity notes
+The installed governance **Skill A/B/C v1.5.0** is a different distribution from the public **ZeoStudio TenGate Python runtime v5.0.0**. The audit pins the latter at `8e089a6f495fa45551cb618e0edaddf93a6f7429`; it is optional and cannot replace A/B/C's dual learning gate. See `FILES/TENGATE_SOURCE_AND_VERSION_BOUNDARY.md`.
+
+If an Agent is interrupted, resume from `FILES/CONTINUITY_HANDOFF.md`, PR #3 and actual remote SHA; do not rebuild or duplicate mutations.
+
 ## Required approval
 See FILES/OWNER_DECISION_AND_GATES.md. This submission deliberately DOES NOT install a new constitution.
