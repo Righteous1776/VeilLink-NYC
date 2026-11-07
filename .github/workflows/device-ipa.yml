@@ -1,0 +1,83 @@
+name: Build unsigned iOS 15 device IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/unsigned-device-ipa-build]
+    paths:
+      - 'Apps/**'
+      - 'Assets/**'
+      - 'Packages/**'
+      - 'Scripts/**'
+      - 'Tests/**'
+      - 'Engine/**'
+      - 'Runtime/**'
+      - 'project.yml'
+      - 'package*.json'
+      - '.github/workflows/device-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-device-ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Check original and reviewed city source hashes
+        run: node Scripts/verify-source-integrity.mjs
+      - name: Install pinned build dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Bundle the complete offline New York city
+        run: |
+          npm run build:offline
+          npm run pin:offline
+          npm test
+          npm run verify:pinned
+      - name: Test native GameSync package
+        run: swift test --package-path Packages/VeilLinkCoreAdapter
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Build unsigned Release ARM64 iPhoneOS .app
+        run: |
+          xcodebuild \
+            -project VeilLinkNYC.xcodeproj \
+            -scheme VeilLinkNYC \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath Build/iOSDeviceDerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            build
+      - name: Verify city and five boroughs inside actual iPhoneOS .app
+        run: |
+          APP='Build/iOSDeviceDerivedData/Build/Products/Release-iphoneos/VeilLinkNYC.app'
+          node Scripts/verify-ios-app-bundle.mjs "$APP"
+      - name: Package standard unsigned device IPA
+        run: |
+          APP='Build/iOSDeviceDerivedData/Build/Products/Release-iphoneos/VeilLinkNYC.app'
+          bash Scripts/package-unsigned-device-ipa.sh "$APP" Build/DeviceIPA
+      - name: Verify ARM64, IPA structure, deployment target and SHA-256
+        run: |
+          python3 Scripts/verify-unsigned-device-ipa.py \
+            Build/DeviceIPA/VeilLinkNYC-unsigned-ios15-arm64.ipa \
+            Build/DeviceIPA/verification.json
+      - name: Upload the unsigned iPhone device IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeilLinkNYC-iOS15-unsigned-device-IPA
+          path: |
+            Build/DeviceIPA/VeilLinkNYC-unsigned-ios15-arm64.ipa
+            Build/DeviceIPA/verification.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
