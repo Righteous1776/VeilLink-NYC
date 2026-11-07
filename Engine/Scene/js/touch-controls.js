@@ -3,12 +3,14 @@ const DEAD_ZONE = 0.15;
 const MAX_RADIUS = 44;
 
 class TouchControls {
-  constructor(controllerManager) {
+  constructor(controllerManager, callbacks = {}) {
+    this.callbacks = callbacks;
     this.controller = controllerManager;
     this.root = document.getElementById('touch-controls');
     this.stick = document.getElementById('touch-stick');
     this.knob = document.getElementById('touch-stick-knob');
     this.buttons = this.root ? [...this.root.querySelectorAll('[data-touch-action]')] : [];
+    this.tapButtons = this.root ? [...this.root.querySelectorAll('[data-touch-tap]')] : [];
     this.buttonPointers = new Map();
     this.stickPointer = null;
     this.enabled = true;
@@ -56,6 +58,23 @@ class TouchControls {
       }
     }
 
+    // Tap-only actions do not hold steering/boost state. Click also supports
+    // assistive touch and external pointer devices on iOS 15.
+    const dispatch = {
+      horn: () => this.callbacks.onHorn?.(),
+      reset: () => this.callbacks.onCameraReset?.(),
+      camera: () => this.callbacks.onCycleCamera?.(),
+      map: () => this.callbacks.onOpenMap?.()
+    };
+    for (const button of this.tapButtons) {
+      const name = button.getAttribute('data-touch-tap');
+      if (!Object.prototype.hasOwnProperty.call(dispatch, name)) continue;
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (!this.canInteract() || button.hidden) return;
+        dispatch[name]();
+      });
+    }
     this.media.addEventListener('change', () => this.updateAvailability());
     // Hybrid devices can report a fine pointer until their first touch. Capture runs before the control handlers.
     document.addEventListener('pointerdown', (event) => {
@@ -99,6 +118,10 @@ class TouchControls {
     if (!this.root) return;
     this.mode = mode;
     const labels = { boost: mode === 'person' || mode === 'cyclist' ? 'Sprint' : 'Boost', up: mode === 'helicopter' ? 'Ascend' : 'Jump', down: 'Descend' };
+    for (const button of this.tapButtons) {
+      const name = button.getAttribute('data-touch-tap');
+      if (name === 'horn') button.hidden = mode !== 'car';
+    }
     for (const button of this.buttons) {
       const action = button.getAttribute('data-touch-action');
       button.hidden = (action === 'up' && mode !== 'person' && mode !== 'helicopter') || (action === 'down' && mode !== 'helicopter');

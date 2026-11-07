@@ -41,8 +41,14 @@ async function initApp() {
   }
 
   // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer
+  // iOS 15 WKWebView exposes WebGL 2, not WebGPU. Keep the same TSL
+  // scene/materials and select Three.js' supported WebGL 2 backend.
+  // The native shell explicitly forces this mode on iOS 15/16.
+  const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+    !('gpu' in navigator);
   const renderer = new THREE.WebGPURenderer({
     antialias: true,
+    forceWebGL: forceWebGL2,
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
@@ -62,6 +68,11 @@ async function initApp() {
   };
 
   await renderer.init();
+  const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
+  const backendLabel = document.getElementById('touch-backend');
+  if (backendLabel) backendLabel.textContent = backendName;
+  if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
+  console.info('[renderer] ' + backendName + ' / Three.js r' + THREE.REVISION);
   markInit('renderer');
 
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
@@ -111,7 +122,7 @@ async function initApp() {
         controllerManager.setMode(mode);
         controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
       }
-      controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'car');
+      controllerManager.setMode(Object.prototype.hasOwnProperty.call(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'car');
     }
   } catch { /* Missing or unavailable storage does not prevent playing. */ }
 
@@ -125,7 +136,17 @@ async function initApp() {
   }
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
-  const touchControls = new TouchControls(controllerManager);
+  const touchControls = new TouchControls(controllerManager, {
+    onHorn: () => {
+      if (controllerManager.activeMode === 'car') audioSystem.honk(controllerManager.getActiveEntity());
+    },
+    onCameraReset: () => {
+      cameraSystem.resetOrbit();
+      selectCamera('chase', true);
+    },
+    onCycleCamera: () => cycleCamera(1),
+    onOpenMap: () => mapSystem.toggleFullMap(true)
+  });
   const soundButton = document.getElementById('btn-sound');
   const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails }, {
     onStateChange: updateSoundButton
@@ -323,11 +344,40 @@ async function initApp() {
   // names the element they sit above / below, data-align the one whose right edge they line up with
   const popovers = document.querySelectorAll('.popover[popover]');
   const supportsPopover = typeof HTMLElement.prototype.togglePopover === 'function';
+  if (!supportsPopover) document.body.classList.add('legacy-popovers');
   function closePopovers() {
-    if (!supportsPopover) return;
     popovers.forEach((pop) => {
-      if (pop.matches(':popover-open')) pop.hidePopover();
+      if (supportsPopover) {
+        if (pop.matches(':popover-open')) pop.hidePopover();
+      } else {
+        pop.classList.remove('is-legacy-open');
+        const invoker = document.querySelector('[popovertarget="' + pop.id + '"]');
+        if (invoker) invoker.classList.remove('is-open');
+      }
     });
+  }
+  // iOS 15 WKWebView has no native HTML popover API. Preserve the menu buttons.
+  if (!supportsPopover) {
+    document.querySelectorAll('[popovertarget]').forEach((button) => {
+      const target = document.getElementById(button.getAttribute('popovertarget'));
+      if (!target || !target.classList.contains('popover')) return;
+      button.addEventListener('click', () => {
+        const wasOpen = target.classList.contains('is-legacy-open');
+        closePopovers();
+        if (wasOpen) return;
+        const rect = button.getBoundingClientRect();
+        target.style.right = Math.max(8, innerWidth - rect.right) + 'px';
+        target.style.top = 'auto';
+        target.style.bottom = (innerHeight - rect.top + 8) + 'px';
+        target.style.maxHeight = Math.max(120, rect.top - 16) + 'px';
+        target.classList.add('is-legacy-open');
+        button.classList.add('is-open');
+      });
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!event.target.closest('.popover,[popovertarget]')) closePopovers();
+    });
+    window.addEventListener('keydown', (event) => { if (event.key === 'Escape') closePopovers(); });
   }
   popovers.forEach((pop) => {
     const invoker = document.querySelector(`[popovertarget="${pop.id}"]`);

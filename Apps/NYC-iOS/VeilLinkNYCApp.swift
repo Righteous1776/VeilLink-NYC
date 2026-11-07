@@ -6,7 +6,7 @@ struct VeilLinkNYCApp: App {
         WindowGroup {
             NYCWebView()
                 .ignoresSafeArea()
-                .persistentSystemOverlays(.hidden)
+                .statusBarHidden(true)
         }
     }
 }
