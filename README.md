@@ -1,46 +1,68 @@
 # VeilLink NYC
 
-独立 iOS / iPadOS 纽约城市探索游戏，目标为安装后完全离线运行，并在后续通过共享 VeilLink Core 实现近距离多人联机。
+**独立 iOS/iPadOS 纽约城市开放世界游戏**。以完整本地城市模型为基础，规划通过 VeilLink 已认证的蓝牙/局域网通信协议实现多人探索。**游戏与 VeilLink 是两个独立 App。**
 
-**版本：0.1.0-bootstrap。状态：城市离线 bundle 已构建；Swift/Xcode 与真机 GPU 尚未验证。当前没有可安装 IPA，也没有已接通的多人网络。**
+> 当前版本：**0.1.0-bootstrap**。已在 GitHub Actions 上通过 **离线 HTML 打包**、**原有 113 项 Node 测试**及 **iOS Simulator 编译**。尚无签名 IPA、iPhone 真机 GPU 验证、BLE/LAN 双人游戏或完整 VeilLink SDK。绝不将协议接口占位称为已实现联机。
 
-## 本轮交付
-- Engine/Scene：完整迁入上一轮离线工程，82 个源文件逐字节保留；原始包 69 个文件无删除。
-- Apps/NYC-iOS：SwiftUI + WKWebView 容器、横屏、多点触控、本地加载、白名单消息桥、前后台输入清理。
-- project.yml：XcodeGen App 和 XCTest 工程定义。执行生成命令后得到 .xcodeproj。
-- Packages/VeilLinkCoreAdapter：Swift Package 接口契约，尚无通信实现。
-- Docs：源码审计、共享 SDK 评估、GameSync 草案、构建记录与验收标准。
-- .github/workflows/ci.yml：离线构建、源文件保真、JS 语法检查、113 原测试、4 离线测试、macOS 模拟器构建和 XCTest、未签名设备 App 构建。
+## 已实现并提交
 
-## 构建
-Node.js 22；Mac 上另需 Xcode、XcodeGen。
+- **Engine/Scene**：从用户原始 `纽约城市.zip` 恢复 69 个文件。每个文件均按 Git blob SHA-1 和原始字节数核对，无降模、降贴图或删减建筑。记录见 [source-manifest.tsv](Scripts/source-manifest.tsv)。
+- **Build/City/index.html**：构建时通过 esbuild 把 Three.js 0.187.0、WebGPU/TSL、模型生成 JS、地理数据及 CSS 内联到 HTML。运行时不依赖 CDN；输出在 Actions Artifact，构建产物不进入源码仓库。
+- **Apps/NYC-iOS**：原生 SwiftUI + WKWebView 独立横屏应用，采用本地文件加载，外部网页导航默认禁止。
+- **project.yml**：XcodeGen 项目定义。需要先构建 `Build/City` 资源目录，再生成 Xcode 工程。
+- **Runtime/bridge.js**：用于后续联机的被动游戏 JS API，**不包含实际网络连接和加密密钥**。
+- **Packages/VeilLinkCoreAdapter**：Swift Package，包含 GameSync 玩家状态协议、边界校验、序列号单调检查、重放拒绝和三个单元测试。该包尚未与原生 VeilLink 的安全会话连接。
+- **CI**：离线源码导入、打包、测试、模拟器编译和 Swift 包测试。
+- **治理**：独立仓库、功能分支与 PR，原始 VeilLink 源库目前只读。
 
-```sh
-bash Scripts/build-city.sh
-python3 Scripts/verify-source.py
-node Scripts/check-js.mjs
-(cd Engine/Scene && npm run test:offline && npm run test:original)
+## 构建（联网仅限开发与依赖安装阶段）
+
+前置：Node 22。原生 iOS 构建需要 macOS、Xcode、XcodeGen。
+
+```bash
+# 仓库已包含原始源代码，缺失时按用户 ZIP 的固定哈希恢复：
+node Scripts/import-original.mjs
+npm ci --no-audit --no-fund
+npm run build:offline
+npm test
+swift test --package-path Packages/VeilLinkCoreAdapter
+
+# 仅在 macOS/Xcode 环境：
 xcodegen generate --spec project.yml
-xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
 ```
 
-离线输出：Engine/Scene/dist/index.html。构建阶段需要 npm，运行阶段无需 CDN。
-签名暂未配置；未签名 .app 不能直接在普通 iPhone 安装。
-iOS 17 为初始工程部署基线，不代表 WKWebView WebGPU 已获该系统版本兼容认证。
+**离线 HTML** 输出位置：`Build/City/index.html`；下载 GitHub Actions 工件也可取得。
 
-## 文档
+**iPhone 安装**：普通设备需要开发者签名、Provisioning Profile 以及设备/发行权限。模拟器编译成功 **≠** 可安装 IPA。
+
+## 验证记录
+
+- [原始源码恢复与离线城市构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387527247)
+- [iOS 模拟器初次构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387732105)
+- Swift GameSync Package：本地 Swift 6.2.1 下 3 个测试通过；macOS CI 见 PR #1。
+
+## 重要未完成项
+
+1. 将用户后续制作的**手机交互离线增强版 ZIP**的 UI、交互功能与现有源代码合并并回归验证。
+2. 在实际 iPhone 13、iPad Air 4 及对应 iOS 上验证 WKWebView 的 WebGPU/TSL 显示、耗电、内存和稳定性。
+3. 在遵守源库 `AGENTS.md` 治理的前提下，提取或适配 VeilLink 的 BLE、LAN、会话加密和设备发现，不能自行改变 Wire Protocol v4。
+4. 实现房间系统、玩家同步与远端角色可视化，之后进行两台真机脱网联机验收。
+5. 设置签名、安全分发、来源与地理数据归属声明，生成真正可安装的独立 IPA。
+
+## 技术文档
+
 - [架构](Docs/ARCHITECTURE.md)
-- [源码审计](Docs/SOURCE_AUDIT.md)
-- [VeilLink Core 评估](Docs/VEILLINK_CORE_REUSE.md)
-- [GameSync 草案](Docs/GAMESYNC_DRAFT.md)
-- [构建与验收](Docs/VALIDATION.md)
-- [路线图](Docs/ROADMAP.md)
-- [下一轮任务](AGENT_INBOX/TASKS/NEXT.md)
-
-## 原则
-独立仓库、版本与发布；不削减城市和原始画质；不复制维护两套通信底座；密钥只留在原生侧。
-现阶段无后台通信、蓝牙、局域网或双设备实测完成的声明。
+- [当前状态](Docs/STATUS.md)
+- [VeilLink 底层复用审计](Docs/VEILLINK_REUSE_AUDIT.md)
+- [完整源文件来源与校验](Docs/SOURCE_PROVENANCE.md)
+- [下一轮任务](Docs/NEXT.md)
+- [Agent 规则](AGENTS.md)
 
 ## 许可
-导入场景保持其 MIT LICENSE（Engine/Scene/LICENSE，2026 Mr.doob）；Three.js 随构建附带 MIT notice。新增项目代码权利由 Owner 保留，仓库保持 Private。
-地理数据的原始来源与再分发 notice 仍需发布前逐项核实，详见源码审计。
+
+原始纽约城市场景基于 Mr.doob 的 Slop New York，使用 MIT License（保留于 `Engine/Scene/LICENSE`）；第三方地理数据包含 NYC Open Data 与 OpenStreetMap（适用条款包括 ODbL）。新项目代码不默认重新授权第三方资源；发布前应完成归属与再分发审计。
+
+**工程原则：世界资源完整保留，运行阶段不依赖外网；无法通过实测的功能必须明确标为未验证。**
