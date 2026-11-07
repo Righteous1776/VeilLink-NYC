@@ -6,8 +6,10 @@
   "scripts": {
     "source:import": "node Scripts/import-original.mjs",
     "build:offline": "node Scripts/build-offline.mjs",
+    "pin:offline": "node Scripts/pin-five-borough-offline.mjs",
+    "verify:pinned": "node Scripts/pin-five-borough-offline.mjs --verify",
     "test:original": "node --test Engine/Scene/tests/*.test.*",
-    "test:offline": "node --test Tests/offline.test.mjs",
+    "test:offline": "node --test Tests/*.test.mjs",
     "test": "npm run test:offline && npm run test:original"
   },
   "dependencies": {

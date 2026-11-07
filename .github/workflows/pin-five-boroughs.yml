@@ -1,0 +1,50 @@
+name: Prebundle five boroughs for offline IPA
+on:
+  push:
+    branches: [feat/offline-five-borough-world]
+    paths:
+      - 'Scripts/pin-five-borough-offline.mjs'
+      - 'Scripts/build-offline.mjs'
+      - 'Tests/borough-packs.test.mjs'
+      - 'package.json'
+      - '.github/workflows/pin-five-boroughs.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  pin-complete-world:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned Three.js / TSL / build dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build locally self-contained full-resolution city HTML
+        run: npm run build:offline
+      - name: Stage five borough geometry and ready-to-install city
+        run: npm run pin:offline
+      - name: Validate bundle and all original scene tests
+        run: npm test
+      - name: Ensure pinned bytes match reproducible build
+        run: npm run verify:pinned
+      - name: Store actual offline data in this Git branch
+        if: github.ref == 'refs/heads/feat/offline-five-borough-world'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Assets/City Assets/NYC/Boroughs
+          if ! git diff --cached --quiet; then
+            git commit -m "assets: pin full offline NYC world and five borough polygon packs"
+            git push origin HEAD:feat/offline-five-borough-world
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeilLink-NYC-Five-Borough-Offline
+          path: |
+            Assets/City/
+            Assets/NYC/Boroughs/
+          if-no-files-found: error

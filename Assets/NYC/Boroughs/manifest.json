@@ -1,0 +1,97 @@
+{
+  "schema": "veillink-nyc-five-borough-catalog.v1",
+  "sourceGeoSHA256": "ab825a1008a7d0bf3dfe4d5bcb731e05347b846a1236fe63e4c3fb0ea028e014",
+  "runtime": {
+    "gameMap": "Assets/City/index.html",
+    "sha256": "30442986b25afb23a5b8152c021de612bf99c63485514a4f6042179ae836c8c2",
+    "runtimeRequiresInternet": false,
+    "regionRepresentation": "All five regions built into HTML at packaging time; JSON is auxiliary editable shoreline data."
+  },
+  "regions": [
+    {
+      "id": "manhattan",
+      "name": "Manhattan",
+      "name_zh": "曼哈顿",
+      "detailLevel": "high-detail-core-and-procedural-upper",
+      "sourcePath": "Assets/NYC/Boroughs/manhattan.json",
+      "sha256": "7603e9fd5df898f398ffe2c76c5d21fc332b9634a7523d6bd076bfcf3e6715b9",
+      "bytes": 30142,
+      "rings": 2,
+      "vertices": 1170,
+      "boundsMeters": {
+        "minX": -2758,
+        "minZ": -14476,
+        "maxX": 2569,
+        "maxZ": 6512
+      }
+    },
+    {
+      "id": "brooklyn",
+      "name": "Brooklyn",
+      "name_zh": "布鲁克林",
+      "detailLevel": "procedural",
+      "sourcePath": "Assets/NYC/Boroughs/brooklyn.json",
+      "sha256": "4b3a2bd67ab4c2d7297068ac30dc951e0e2721a80ebc1a45d6d7a28769bf3c75",
+      "bytes": 90668,
+      "rings": 12,
+      "vertices": 3124,
+      "boundsMeters": {
+        "minX": 1142.8,
+        "minZ": 177.1,
+        "maxX": 18339.7,
+        "maxZ": 18726.6
+      }
+    },
+    {
+      "id": "queens",
+      "name": "Queens",
+      "name_zh": "皇后区",
+      "detailLevel": "procedural",
+      "sourcePath": "Assets/NYC/Boroughs/queens.json",
+      "sha256": "ac1efef42e61d1b5488322a89f68c4471fb7c9b110137683fe7fced48641d266",
+      "bytes": 105743,
+      "rings": 11,
+      "vertices": 3648,
+      "boundsMeters": {
+        "minX": 2001.1,
+        "minZ": -12529.4,
+        "maxX": 26499.1,
+        "maxZ": 18908.2
+      }
+    },
+    {
+      "id": "bronx",
+      "name": "The Bronx",
+      "name_zh": "布朗克斯",
+      "detailLevel": "procedural",
+      "sourcePath": "Assets/NYC/Boroughs/bronx.json",
+      "sha256": "e5adc687105e3d80195960d966f17e4cd3d094a69ea6353ee4602223bbd9c7e2",
+      "bytes": 66308,
+      "rings": 5,
+      "vertices": 2224,
+      "boundsMeters": {
+        "minX": -3519.4,
+        "minZ": -20552.6,
+        "maxX": 11310.1,
+        "maxZ": -6952
+      }
+    },
+    {
+      "id": "staten-island",
+      "name": "Staten Island",
+      "name_zh": "史泰登岛",
+      "detailLevel": "procedural",
+      "sourcePath": "Assets/NYC/Boroughs/staten-island.json",
+      "sha256": "8144c74b0f5573aa643cd907fefa26e3886f259830ef6579cc6ab1c307484945",
+      "bytes": 38573,
+      "rings": 2,
+      "vertices": 1307,
+      "boundsMeters": {
+        "minX": -9636,
+        "minZ": 14246.4,
+        "maxX": 3010.1,
+        "maxZ": 35932.7
+      }
+    }
+  ]
+}

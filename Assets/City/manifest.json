@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "sourceFiles": 49,
+  "bytes": 5444382,
+  "sha256": "30442986b25afb23a5b8152c021de612bf99c63485514a4f6042179ae836c8c2",
+  "three": "0.187.0",
+  "runtimeCDN": false,
+  "sceneDetailReduced": false,
+  "nativeBluetoothImplemented": false,
+  "nativeLANImplemented": false,
+  "runtimeRequiresInternet": false,
+  "bundledRegions": [
+    "manhattan",
+    "brooklyn",
+    "queens",
+    "bronx",
+    "staten-island"
+  ],
+  "cityBundleSHA256": "30442986b25afb23a5b8152c021de612bf99c63485514a4f6042179ae836c8c2",
+  "geographicCatalog": "../NYC/Boroughs/manifest.json",
+  "fidelity": "Original source geometry and effects; no mobile-only detail reduction introduced",
+  "actualDeviceGPUVerified": false,
+  "multiplayerImplemented": false,
+  "signedIPA": false
+}

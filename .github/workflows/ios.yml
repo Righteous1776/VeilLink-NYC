@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - 'Apps/**'
+      - 'Assets/**'
       - 'Packages/**'
       - 'project.yml'
       - 'Scripts/**'
+      - 'Tests/**'
       - 'Runtime/**'
       - 'Engine/**'
       - 'package*.json'
@@ -24,15 +26,20 @@ jobs:
           node-version: '22'
       - name: Import original source when missing
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: node Scripts/import-original.mjs
       - run: npm ci --no-audit --no-fund
-      - run: npm run build:offline && npm test
+      - name: Rebuild and test world without quality reduction
+        run: |
+          npm run build:offline
+          npm run pin:offline
+          npm test
+          npm run verify:pinned
       - name: Validate game-state Swift package
         run: swift test --package-path Packages/VeilLinkCoreAdapter
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate project
+      - name: Generate project containing pinned offline City folder
         run: xcodegen generate --spec project.yml
       - name: Compile for iOS simulator (no signing)
         run: xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

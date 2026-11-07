@@ -1,9 +1,11 @@
-# Verified status after first implementation
+# Actual engineering state — five-borough offline asset pinning
 
-- Original user ZIP: exactly 69 source files imported and Git SHA-1 verified at `1919dec` on `feat/ios-offline-foundation`.
-- Offline WebGPU/TSL HTML: GitHub Actions succeeded and uploaded a build artifact (run 42387527247); browser-on-device verification pending.
-- SwiftUI / WKWebView / XcodeGen landscape application: macOS-15 Xcode simulator build succeeded (run 42387732105); no signed IPA.
-- GameSync Swift Package: native schema/sequence/bounds adapter added in this commit, 3 tests passed on local Swift 6.2.1 Linux, Mac CI to verify.
-- VeilLink: transport/security source surveyed in READ-ONLY mode; no copied crypto code, no transport adapter connected.
-- Later mobile UI ZIP: pending reconciliation; the verified import is the user's original 69-file archive.
-- GitHub `main` stays on the original bootstrap README until Owner reviews PR #1.
+- Original NYC: 69 exact verified scene files; source SHA registry intact.
+- WebGPU/TSL single HTML: **Assets/City/index.html** now committed; output is 5,444,382 bytes and represents the original full scene with no mobile-only detail removal. Build-time dependency download only.
+- Five polygon reference packs: **Assets/NYC/Boroughs/{manhattan,brooklyn,queens,bronx,staten-island}.json**, plus manifest/hashes. These polygon packs are auxiliary GIS data, not new high-poly buildings; original building systems remain embedded in HTML.
+- Runtime rendering assets are included in app folder **City/index.html** through XcodeGen `project.yml`; app's WKWebView loads it locally.
+- Complete pinned offline asset workflow: https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419 — SUCCESS.
+- Original 113 tests and new borough/asset checks run in this workflow.
+- iOS simulator compilation of pinned-resource project: PR #4 CI pending until recorded success.
+- Native VeilLink BLE/LAN/crypto transport remains **not connected**, signed IPA **not generated**, and real iPhone/iPad WebGPU **not verified**.
+- Independent TenGate migration proposal remains Draft PR #3, not an active constitution. Original VeilLink project remains read-only.
