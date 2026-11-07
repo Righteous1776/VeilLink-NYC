@@ -4,6 +4,7 @@ on:
     branches: [feat/offline-five-borough-world, feat/ios15-touch-webgl2, feat/native-glass-driving-hud]
     paths:
       - 'Engine/Scene/js/main.js'
+      - 'Engine/Scene/js/native-game-contract.js'
       - 'Engine/Scene/js/touch-controls.js'
       - 'Engine/Scene/index.html'
       - 'Engine/Scene/css/style.css'
