@@ -1,13 +1,14 @@
 name: Prebundle five boroughs for offline IPA
 on:
   push:
-    branches: [feat/offline-five-borough-world, feat/ios15-touch-webgl2]
+    branches: [feat/offline-five-borough-world, feat/ios15-touch-webgl2, feat/native-glass-driving-hud]
     paths:
       - 'Engine/Scene/js/main.js'
       - 'Engine/Scene/js/touch-controls.js'
       - 'Engine/Scene/index.html'
       - 'Engine/Scene/css/style.css'
       - 'Runtime/mobile.css'
+      - 'Runtime/native-game-contract.js'
       - 'Scripts/pin-five-borough-offline.mjs'
       - 'Scripts/build-offline.mjs'
       - 'Scripts/verify-source-integrity.mjs'
@@ -40,7 +41,7 @@ jobs:
       - name: Ensure pinned bytes match reproducible build
         run: npm run verify:pinned
       - name: Store actual offline data in this Git branch
-        if: github.ref == 'refs/heads/feat/offline-five-borough-world' || github.ref == 'refs/heads/feat/ios15-touch-webgl2'
+        if: github.ref == 'refs/heads/feat/offline-five-borough-world' || github.ref == 'refs/heads/feat/ios15-touch-webgl2' || github.ref == 'refs/heads/feat/native-glass-driving-hud'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
