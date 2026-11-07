@@ -1,0 +1,7 @@
+node_modules/
+Build/
+*.xcodeproj/
+DerivedData/
+.DS_Store
+.env
+*.ipa

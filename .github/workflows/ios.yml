@@ -1,0 +1,35 @@
+name: iOS simulator compilation
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Apps/**'
+      - 'project.yml'
+      - 'Scripts/**'
+      - 'Runtime/**'
+      - 'Engine/**'
+      - 'package*.json'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Import original source when missing
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node Scripts/import-original.mjs
+      - run: npm install --no-audit --no-fund
+      - run: npm run build:offline && npm test
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate --spec project.yml
+      - name: Compile for iOS simulator (no signing)
+        run: xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

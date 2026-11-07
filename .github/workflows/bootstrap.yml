@@ -1,0 +1,50 @@
+name: Import exact NYC source and build offline
+on:
+  push:
+    branches: [feat/ios-offline-foundation]
+    paths:
+      - 'Scripts/**'
+      - 'Runtime/**'
+      - 'package.json'
+      - '.github/workflows/bootstrap.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch verified original user-archive source by Git blob SHA
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node Scripts/import-original.mjs
+      - name: Install pinned build-time dependencies
+        run: npm install --no-audit --no-fund
+      - name: Assemble full offline world
+        run: npm run build:offline
+      - name: Run original and offline tests
+        run: npm test
+      - name: Commit original city assets to development branch
+        if: github.ref == 'refs/heads/feat/ios-offline-foundation'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Engine/Scene package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Import exact original NYC scene and lock build dependencies"
+            git push origin HEAD:feat/ios-offline-foundation
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeilLink-NYC-Offline-City
+          path: |
+            Build/City/index.html
+            Build/City/manifest.json
+          if-no-files-found: error

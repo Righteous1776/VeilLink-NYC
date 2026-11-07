@@ -1,0 +1,19 @@
+{
+  "name": "veillink-nyc",
+  "private": true,
+  "version": "0.1.0-bootstrap",
+  "type": "module",
+  "scripts": {
+    "source:import": "node Scripts/import-original.mjs",
+    "build:offline": "node Scripts/build-offline.mjs",
+    "test:original": "node --test Engine/Scene/tests/*.test.*",
+    "test:offline": "node --test Tests/offline.test.mjs",
+    "test": "npm run test:offline && npm run test:original"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
