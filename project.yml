@@ -12,7 +12,8 @@ targets:
     platform: iOS
     sources:
       - path: Apps/NYC-iOS
-      - path: Build/City
+      # Source-controlled prebundled HTML. Bundles as City/index.html in .app.
+      - path: Assets/City
         type: folder
         buildPhase: resources
     settings:
