@@ -30,6 +30,9 @@ final class NYCGameBridge: ObservableObject {
     @Published private(set) var ready = false
     @Published private(set) var mode: NYCTravelMode = .car
     @Published private(set) var mapOpen = false
+    /// A generation change recreates any held SwiftUI buttons after a mode
+    /// switch, map launch or app background transition.
+    @Published private(set) var inputResetID = 0
 
     private weak var webView: WKWebView?
     private var lastAnalog: [String: Double] = [:]
@@ -40,6 +43,7 @@ final class NYCGameBridge: ObservableObject {
         self.ready = false
         self.mapOpen = false
         lastAnalog.removeAll()
+        inputResetID += 1
     }
 
     func receive(_ message: [String: Any]) {
@@ -47,6 +51,7 @@ final class NYCGameBridge: ObservableObject {
               let type = message["type"] as? String else { return }
         switch type {
         case "nyc.ready":
+            lastAnalog.removeAll()
             ready = true
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
@@ -79,6 +84,7 @@ final class NYCGameBridge: ObservableObject {
     }
 
     func steer(_ value: Double) {
+        guard ready, !mapOpen else { return }
         let normalized = max(-1, min(1, value))
         if abs(normalized - (lastAnalog["steer"] ?? 0)) < 0.035 && normalized != 0 { return }
         lastAnalog["steer"] = normalized
@@ -86,7 +92,7 @@ final class NYCGameBridge: ObservableObject {
     }
 
     func hold(_ action: String, pressed: Bool) {
-        guard holdActions.contains(action) else { return }
+        guard ready, !mapOpen, holdActions.contains(action) else { return }
         let value = pressed ? 1.0 : 0.0
         if lastAnalog[action] == value { return }
         lastAnalog[action] = value
@@ -95,6 +101,7 @@ final class NYCGameBridge: ObservableObject {
 
     func releaseAll() {
         lastAnalog.removeAll()
+        inputResetID += 1
         command("release")
     }
 

@@ -18,6 +18,10 @@ struct NYCGameScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             bridge.releaseAll()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            // UIKit can cancel gestures without delivering onEnded.
+            bridge.releaseAll()
+        }
     }
 }
 
@@ -33,6 +37,8 @@ private struct NYCNativeHUD: View {
                     // city WebView at top-left; leave its hit area unobstructed.
                     Spacer(minLength: 150)
                     nativeTopMenu
+                        .disabled(!bridge.ready)
+                        .opacity(bridge.ready ? 1 : 0.48)
                 }
                 Spacer(minLength: 0)
                 if !bridge.mapOpen {
@@ -41,6 +47,9 @@ private struct NYCNativeHUD: View {
                         Spacer(minLength: 8)
                         rightHandControls(compact: compact)
                     }
+                    .id(bridge.inputResetID)
+                    .disabled(!bridge.ready)
+                    .opacity(bridge.ready ? 1 : 0.48)
                 }
             }
             .padding(.leading, 12)
