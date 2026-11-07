@@ -24,3 +24,18 @@ test('minimap top-left, menu top-right, no duplicate HTML buttons in IPA mode',(
  assert.match(css,/body\.native-game-ui #touch-controls/);
  assert.match(css,/rgba\(8,14,22,\.52\)/);
 });
+
+test('independent iOS app packages local five-borough data and uses translucent native pedals',()=>{
+ const project=read('project.yml');
+ const hud=read('Apps/NYC-iOS/NYCGameScreen.swift');
+ const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ assert.match(project,/IPHONEOS_DEPLOYMENT_TARGET: "15\.0"/);
+ assert.match(project,/path: Assets\/City/);
+ assert.match(project,/path: Assets\/NYC\/Boroughs/);
+ assert.match(hud,/\.ultraThinMaterial/);
+ assert.match(hud,/SteeringPad\(size:/);
+ assert.match(hud,/HoldGlassButton\(symbol: "arrow\.down"/);
+ assert.match(hud,/HoldGlassButton\(symbol: "arrow\.up"/);
+ assert.match(bridge,/window\.VeilLinkNYCGame\.command/);
+ assert.doesNotMatch(bridge,/CryptoKit|CoreBluetooth|URLSession|NWConnection/);
+});

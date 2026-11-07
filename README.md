@@ -2,15 +2,15 @@
 
 **独立 iOS/iPadOS 纽约城市开放世界游戏**。以完整本地城市模型为基础，规划通过 VeilLink 已认证的蓝牙/局域网通信协议实现多人探索。**游戏与 VeilLink 是两个独立 App。**
 
-> 当前版本：**0.1.0-bootstrap**。已在 GitHub Actions 上通过 **离线 HTML 打包**、**原有 113 项 Node 测试**及 **iOS Simulator 编译**。尚无签名 IPA、iPhone 真机 GPU 验证、BLE/LAN 双人游戏或完整 VeilLink SDK。绝不将协议接口占位称为已实现联机。
+> 当前版本：**0.2.0-native-hud-preview**。已在 GitHub Actions 上通过 **离线资源构建、原有测试与原生 SwiftUI HUD 的 iOS Simulator 编译**。尚无签名 IPA、iPhone 真机 GPU 验证、BLE/LAN 双人游戏或完整 VeilLink SDK。绝不将协议接口占位称为已实现联机。
 
 ## 已实现并提交
 
 - **Engine/Scene**：从用户原始 `纽约城市.zip` 恢复 69 个文件。每个文件均按 Git blob SHA-1 和原始字节数核对，无降模、降贴图或删减建筑。记录见 [source-manifest.tsv](Scripts/source-manifest.tsv)。
-- **Assets/City/index.html**：已直接提交到仓库的完整离线城市 HTML（约 5.44 MB）；构建时将 Three.js 0.187.0、WebGPU/TSL、城市程序化模型、交通及地理数据内联。iOS 项目从此路径打包到 App，启动无需 CDN。
+- **Assets/City/index.html**：已直接提交到仓库的完整离线三维渲染资源（约 5.46 MB）；构建时将 Three.js 0.187.0、WebGPU/TSL、城市程序化模型、交通及地理数据内联。iOS 项目从此路径打包到 App，启动无需 CDN。
 - **Assets/NYC/Boroughs/**：五大行政区的本地地理边界包与 SHA-256 清单；其中曼哈顿主要区域较为精细，另外四区仍沿用原始程序化建模，并非新增的等精度 3D 实景模型。
-- **Apps/NYC-iOS**：原生 SwiftUI + WKWebView 独立横屏应用，采用本地文件加载，外部网页导航默认禁止。
-- **project.yml**：XcodeGen 项目定义。需要先构建 `Build/City` 资源目录，再生成 Xcode 工程。
+- **Apps/NYC-iOS**：原生 SwiftUI 独立横屏游戏。上层采用原生半透明磨砂玻璃 HUD；WKWebView 仅承载离线 Three.js 3D 渲染画布及既有实时小地图，外部网页导航默认禁止。
+- **project.yml**：XcodeGen iOS 工程定义。App 直接内置 `Assets/City` 与五区地理包；`Build/City` 只是中间产物。
 - **Runtime/bridge.js**：用于后续联机的被动游戏 JS API，**不包含实际网络连接和加密密钥**。
 - **Packages/VeilLinkCoreAdapter**：Swift Package，包含 GameSync 玩家状态协议、边界校验、序列号单调检查、重放拒绝和三个单元测试。该包尚未与原生 VeilLink 的安全会话连接。
 - **CI**：离线源码导入、打包、测试、模拟器编译和 Swift 包测试。
@@ -22,7 +22,7 @@
 
 ```bash
 # 仓库已包含原始源代码，缺失时按用户 ZIP 的固定哈希恢复：
-node Scripts/import-original.mjs
+node Scripts/verify-source-integrity.mjs
 npm ci --no-audit --no-fund
 npm run build:offline
 npm run pin:offline     # 将完整 HTML 和五区地理边界保存到 Assets/
@@ -44,19 +44,26 @@ xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
 ## 验证记录
 
 - [原始源码恢复与离线城市构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387527247)
-- [iOS 模拟器初次构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42387732105)
+- [原生半透明 HUD + iOS 15 兼容模拟器构建：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42396753233)
+- [完整离线城市与新控制协议测试：成功](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42396747015)
 - Swift GameSync Package：本地 Swift 6.2.1 下 3 个测试通过；macOS CI 见 PR #1。
 
-## 五区本地化专项\n\n- [五大行政区离线资源及复现说明](Docs/OFFLINE_FIVE_BOROUGHS.md)\n- [离线资源预打包成功的 Actions](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419)\n- 本地数据与代码已经打包；但脱网真机启动、GPU 帧率及蓝牙多人同步仍必须分别进行实际验证。\n\n## iOS 15 起支持（触控方案）
+## 五区本地化专项
+
+- [五大行政区离线资源及复现说明](Docs/OFFLINE_FIVE_BOROUGHS.md)
+- [离线资源预打包成功的 Actions](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/42393380419)
+- 本地数据与代码已经打包；但脱网真机启动、GPU 帧率及蓝牙多人同步仍必须分别进行实际验证。
+
+## iOS 15 起支持（触控方案）
 
 - 最低部署目标：**iOS / iPadOS 15.0**，以横屏为主。原生 SwiftUI 与 GameSync Swift Package 都已下调最低系统版本。
 - iOS 15/16 在 Three.js `WebGPURenderer` 上明确选用 **WebGL 2 后端**，新系统根据 WebGPU 能力选择后端；保留完整建筑、交通、地理、TSL 材质与原有光照体系，没有按机型删除模型。
-- 左拇指模拟摇杆负责行走/驾驶/骑行/直升机水平运动；右手在城市画布上滑动转视角、双指缩放。
-- 右侧按键按模式显示：冲刺/加速、步行跳跃、直升机上升/下降、汽车鸣笛，并提供重置镜头、切镜头、打开地图。
+- **左下角：只负责转向**的半透明原生方向盘；**右下角：按住生效**的油门、刹车、冲刺/加速、跳跃、喇叭或直升机升降。其他城市画面区域继续支持滑动镜头与双指缩放。
+- **左上角：原有动态纽约雷达小地图**（可点击进入完整地图）；**右上角：原生镜头、地图与模式菜单**。按钮全部使用 SwiftUI 的半透明磨砂玻璃材质，不再占用中央游戏视野。
 - 为 iOS 15 无原生 Popover 功能的 WKWebView 增加兼容层；所有按钮遵守安全区域、触摸释放和后台暂停规则。
 - iOS 15 真机图形兼容、后期特效一致性、发热、帧率和独立签名 IPA 尚需实测。**构建通过不代表真机通过。**
 
-[触控与 iOS 15 兼容设计说明](Docs/IOS15_TOUCH_CONTROLS.md)
+[原生 IPA 磨砂 HUD 架构与手势说明](Docs/NATIVE_GAME_HUD.md) · [iOS 15 渲染兼容说明](Docs/IOS15_TOUCH_CONTROLS.md)
 
 ## 重要未完成项
 
