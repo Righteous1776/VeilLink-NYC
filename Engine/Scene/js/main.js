@@ -13,6 +13,7 @@ import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
 import { buildRoadPaint } from './road-paint.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
+import { installNativeGameHost } from './native-game-contract.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
@@ -296,6 +297,8 @@ async function initApp() {
     modeSwitch.style.setProperty('--ind-w', `${active.offsetWidth}px`);
   }
 
+  let nativeGameHost = null;
+
   function selectMode(mode) {
     controllerManager.setMode(mode);
     touchControls.setMode(controllerManager.activeMode);
@@ -308,6 +311,7 @@ async function initApp() {
     const ent = controllerManager.getActiveEntity();
     if (elMode) elMode.textContent = ent.label;
     renderControlHints(mode);
+    nativeGameHost?.modeChanged(controllerManager.activeMode);
 
     // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
     const currentCam = cameraSystem.getActivePreset();
@@ -505,12 +509,28 @@ async function initApp() {
       controllerManager.resetInput();
       touchControls.setEnabled(!open);
       gamepadControls.setEnabled(!open);
+      nativeGameHost?.mapChanged(open);
       const mapHint = document.getElementById('fullmap-hover-info');
       if (open && touchControls.available && mapHint) {
         mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
       }
     },
     onTeleport: teleportTo
+  });
+
+  // Native SwiftUI controls are the interaction layer of the IPA.
+  // The local Three.js canvas remains the renderer and camera gesture surface.
+  nativeGameHost = installNativeGameHost({
+    controller: controllerManager,
+    onMode: selectMode,
+    onCameraCycle: () => cycleCamera(1),
+    onCameraReset: () => { cameraSystem.resetOrbit(); selectCamera('chase', true); },
+    onMap: (open) => mapSystem.toggleFullMap(open),
+    isMapOpen: () => mapSystem.isFullMapOpen,
+    onHorn: () => {
+      if (controllerManager.activeMode === 'car') audioSystem.honk(controllerManager.getActiveEntity());
+    },
+    onTime: selectTime
   });
 
   teleportButtons.forEach((btn) => {
@@ -601,6 +621,7 @@ async function initApp() {
   selectMode(controllerManager.activeMode);
   selectCamera('chase', true);
   selectTime('golden');
+  nativeGameHost?.ready(controllerManager.activeMode);
   // the web fonts change the buttons' widths once they arrive
   if (document.fonts) document.fonts.ready.then(placeModeIndicator);
   markInit('ui');
