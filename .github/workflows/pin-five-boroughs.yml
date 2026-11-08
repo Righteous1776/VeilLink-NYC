@@ -1,7 +1,7 @@
 name: Prebundle five boroughs for offline IPA
 on:
   push:
-    branches: [feat/offline-five-borough-world, feat/ios15-touch-webgl2, feat/native-glass-driving-hud, fix/ios15-hud-input-safety]
+    branches: [feat/offline-five-borough-world, feat/ios15-touch-webgl2, feat/native-glass-driving-hud, fix/ios15-hud-input-safety, fix/ios15-blank-render-diagnostics]
     paths:
       - 'Engine/Scene/js/main.js'
       - 'Engine/Scene/js/native-game-contract.js'
@@ -9,6 +9,7 @@ on:
       - 'Engine/Scene/index.html'
       - 'Engine/Scene/css/style.css'
       - 'Runtime/mobile.css'
+      - 'Runtime/startup-diagnostics.js'
       - 'Runtime/native-game-contract.js'
       - 'Scripts/pin-five-borough-offline.mjs'
       - 'Scripts/build-offline.mjs'
@@ -42,7 +43,7 @@ jobs:
       - name: Ensure pinned bytes match reproducible build
         run: npm run verify:pinned
       - name: Store actual offline data in this Git branch
-        if: github.ref == 'refs/heads/feat/offline-five-borough-world' || github.ref == 'refs/heads/feat/ios15-touch-webgl2' || github.ref == 'refs/heads/feat/native-glass-driving-hud' || github.ref == 'refs/heads/fix/ios15-hud-input-safety'
+        if: github.ref == 'refs/heads/feat/offline-five-borough-world' || github.ref == 'refs/heads/feat/ios15-touch-webgl2' || github.ref == 'refs/heads/feat/native-glass-driving-hud' || github.ref == 'refs/heads/fix/ios15-hud-input-safety' || github.ref == 'refs/heads/fix/ios15-blank-render-diagnostics'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

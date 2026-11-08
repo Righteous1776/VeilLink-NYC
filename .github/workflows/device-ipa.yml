@@ -3,7 +3,7 @@ name: Build unsigned iOS 15 device IPA
 on:
   workflow_dispatch:
   push:
-    branches: [feat/unsigned-device-ipa-build]
+    branches: [feat/unsigned-device-ipa-build, fix/ios15-blank-render-diagnostics]
     paths:
       - 'Apps/**'
       - 'Assets/**'
@@ -74,7 +74,7 @@ jobs:
       - name: Upload the unsigned iPhone device IPA
         uses: actions/upload-artifact@v4
         with:
-          name: VeilLinkNYC-iOS15-unsigned-device-IPA
+          name: VeilLinkNYC-iOS15-diagnostic-device-IPA
           path: |
             Build/DeviceIPA/VeilLinkNYC-unsigned-ios15-arm64.ipa
             Build/DeviceIPA/verification.json
