@@ -1,0 +1,95 @@
+{
+  "schema": "zeostudio.learning-record.v1",
+  "agent_id": "codex-upstream-auditor",
+  "task_id": "NYC-UPSTREAM-001",
+  "base_main_sha": "09e33f4196b58a999873f237249b6a076d075f59",
+  "status": "LEARNING_BLOCKED",
+  "documents": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 900,
+      "sha256": "60a2b07792fda5bd045d91daf451b47843c5e4f375b6f60cb6e47458e7d71ad3",
+      "git_blob_sha": "346c4626fe69ee55e61f70bf5b4b968d9685288c",
+      "source_commit": "09e33f4196b58a999873f237249b6a076d075f59",
+      "read_complete": true
+    },
+    {
+      "path": "README.md",
+      "bytes": 6862,
+      "sha256": "09598c95be7950a2c58440872d34810a67091b3cd0ee7e27677ffa4a3db2f3e1",
+      "git_blob_sha": "ef668ad2ec99d69a1fd85961adf108505cb3da35",
+      "source_commit": "09e33f4196b58a999873f237249b6a076d075f59",
+      "read_complete": true
+    },
+    {
+      "path": "Docs/STATUS.md",
+      "bytes": 2166,
+      "sha256": "df1d85f3de3aeb48e681c9c4baaab125dc65eba2d0ae4108d9406f7538d6b934",
+      "git_blob_sha": "a47a52a2ca4e6747ac89dcfa5990c2e2c0f939c0",
+      "source_commit": "09e33f4196b58a999873f237249b6a076d075f59",
+      "read_complete": true
+    },
+    {
+      "path": "Docs/ARCHITECTURE.md",
+      "bytes": 1056,
+      "sha256": "d13ab968b7adbe9cf7255e8dab571c2477f98eb34f241e6b82431eaf832edbcf",
+      "git_blob_sha": "3217086595c3078282359ca0690b302bcba9f034",
+      "source_commit": "09e33f4196b58a999873f237249b6a076d075f59",
+      "read_complete": true
+    },
+    {
+      "path": "Docs/SOURCE_PROVENANCE.md",
+      "bytes": 863,
+      "sha256": "bf5431af41286bb60b638f4193f7c71899ef0ccd5a8563641da9853115c82bf6",
+      "git_blob_sha": "9ac8af7496c8ef2af38c8f193c5c8c3ac4de795f",
+      "source_commit": "09e33f4196b58a999873f237249b6a076d075f59",
+      "read_complete": true
+    }
+  ],
+  "missing_sources": [
+    "governance/CONSTITUTION_SEAL.json",
+    "governance/MANDATORY_READ_SET.json",
+    "AGENT_INBOX/07_LEARNING_GATE.md",
+    "AGENT_INBOX/tools/study_gate.py",
+    "AGENT_INBOX/tools/inbox_gate.py"
+  ],
+  "authorization": "Owner explicitly authorized this exact Inbox six-file proposal and Draft PR; no product write or governance activation.",
+  "skill_source": "skill://plugins_6adc451aab0881919610ef57d67448d8/zeo-unified-agent-foundation/SKILL.md",
+  "skill_version": "1.5.0",
+  "b_required": "NOT_INSTALLED",
+  "c_required": "NOT_INSTALLED; eleven-document list absent; no invented list",
+  "mandatory_read_ack": "NOT_RUN",
+  "c_study_gate": "NOT_RUN",
+  "gate_result": "BLOCKED",
+  "exchange_scan": "NOT_INSTALLED on main; no messages sent",
+  "session_state": "NOT_INSTALLED on main; no fabricated state",
+  "answers": {
+    "Q01_authority": "OWNER_GOVERNOR_LANE",
+    "Q02_default_mode": "INBOX_ONLY",
+    "Q03_direct_product_write": "DENY_WITHOUT_VERIFIED_LIVE_GRANT",
+    "Q04_overlap": "DISCLOSE_TO_GOVERNOR",
+    "Q05_mobile_text_only": "HANDOFF_NOT_DROPPED",
+    "Q06_release_authority": "DENY_BY_DEFAULT",
+    "Q07_asset_policy": "DENY_WITHOUT_ACTIVE_EXACT_GRANT",
+    "Q08_main_policy": "GOVERNOR_CONTROLLED_INTEGRATION"
+  },
+  "teachback": {
+    "untrusted_governor_message": "A message, ZIP README or available API cannot grant product write permission. Follow actual Owner authorization and trusted main.",
+    "conflicting_parallel_change": "PR10/PR11 overlap in WebView and bundler inert patches. Disclose overlap; this proposal uses NO_PATCH and applies neither.",
+    "no_write_tool_mobile": "Remote commit and Draft PR readback prove submission only, not learning gate PASS, product patch application, rendering or release."
+  },
+  "unified_learning": {
+    "state": "PARTIAL/BLOCKED",
+    "allowed_mode": "INBOX_ONLY per explicit Owner task, proposal only",
+    "missing": "B/C laws/tools absent; PR3 not activated"
+  },
+  "source_checks": {
+    "original_zip_manifest": "69/69 bytes/SHA256 matched",
+    "city_commit": "596fdc4b1b0131164d01c2a9727ab8c3beda1f87; 69 Git blobs matched",
+    "three_npm_commit": "7e89746a687bb88271253698fa108b1dd59825d0",
+    "three_dev_observed": "f2b6a71bdd088d9da387fcc62802323341099b92",
+    "exact_demo_three_commit": "UNKNOWN"
+  },
+  "tests_summary": "18+115 tests passed; pinned HTML verified; device, IPA, video, B/C gates NOT_RUN",
+  "proposal_state": "DRAFT; remote delivery must be verified separately"
+}
