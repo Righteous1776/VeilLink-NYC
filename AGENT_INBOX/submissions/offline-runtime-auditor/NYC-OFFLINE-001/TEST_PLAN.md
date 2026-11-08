@@ -14,3 +14,10 @@
 8. Do not package or distribute any IPA under this Inbox task.
 
 Acceptance requires real on-device no-network behavior. A green static checker alone is insufficient.
+
+## Additional offline-vs-shader evidence to collect
+- Repeated extraction of both actual IPA HTML payloads found no syntactic global `fetch(`, no `new XMLHttpRequest` or `new WebSocket`; a `texelFetch(` shader function is **not** a network fetch. Check the post-bundle binary rather than raw preview source.
+- Add an allowed-request ledger at runtime: `file:`, `data:` and `blob:` only; fail tests on HTTP/HTTPS/WS requests. Use native WKWebView request instrumentation and WebKit network inspection on real iOS 15 hardware; static scans cannot prove zero runtime traffic.
+- Record timing checkpoints from first WKWebView file load to `renderer.init()`, geometry build, `await precompileShaders()`, `renderer.setAnimationLoop` and native `nyc.ready`. A prolonged shader phase does not indicate download.
+- Count materials and compile jobs on device, log first failing shader compile (no silent exception suppression), inspect WebGL2 extension support and GPU memory. Treat this as investigation of PR #10 rather than modifying this offline-policy patch.
+- Preserve original world geometry/shader fidelity; never claim shader caches compiled on another GPU can simply be downloaded and reused across iOS 15 devices.
