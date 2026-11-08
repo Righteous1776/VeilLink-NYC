@@ -25,6 +25,8 @@ import { CityAudioSystem } from './audio-system.js';
 // Main entry point for New York City (Midtown Manhattan) in Three.js WebGPURenderer & TSL (three.js dev, see index.html)
 
 async function initApp() {
+  const report = stage => globalThis.__NYC_BOOT_REPORT__?.stage(stage);
+  report('engine-entered');
   const container = document.getElementById('canvas-container');
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingStatus = document.getElementById('loading-status');
@@ -47,6 +49,15 @@ async function initApp() {
   // The native shell explicitly forces this mode on iOS 15/16.
   const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     !('gpu' in navigator);
+  report('graphics-backend-probe');
+  if (forceWebGL2) {
+    // An explicit probe gives iOS 15 users a useful error instead of an
+    // empty WKWebView when WebGL2 is disabled or unavailable on the device.
+    const probe = document.createElement('canvas').getContext('webgl2');
+    if (!probe) throw new Error('WebGL 2 is unavailable in this WKWebView. Check iOS and device graphics support.');
+    probe.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  report('renderer-initializing');
   const renderer = new THREE.WebGPURenderer({
     antialias: true,
     forceWebGL: forceWebGL2,
@@ -75,6 +86,7 @@ async function initApp() {
   if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
   console.info('[renderer] ' + backendName + ' / Three.js r' + THREE.REVISION);
   markInit('renderer');
+  report('renderer-ready-' + (forceWebGL2 ? 'webgl2' : 'webgpu'));
 
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
   const scene = new THREE.Scene();
@@ -86,6 +98,7 @@ async function initApp() {
   }
 
   // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
+  report('city-geometry-building');
   const cityGrid = buildCityGrid(scene);
   markInit('cityGrid');
   const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
@@ -710,8 +723,10 @@ async function initApp() {
     for (const o of culled) o.frustumCulled = true;
   }
 
+  report('shaders-compiling');
   await precompileShaders();
   markInit('compile');
+  report('first-frame-wait');
 
   // 6. Animation Loop
   let lastTime = performance.now();
@@ -796,6 +811,7 @@ async function initApp() {
         audioSystem.ready = true;
         setLoadingProgress(1);
         nativeGameHost?.ready(controllerManager.activeMode);
+        report('scene-ready');
       });
     }
 
@@ -829,6 +845,7 @@ async function initApp() {
 }
 
 initApp().catch((error) => {
+  globalThis.__NYC_BOOT_REPORT__?.failure(error);
   console.error('[NYC startup failed]', error);
   const status = document.getElementById('loading-status');
   if (status) {
