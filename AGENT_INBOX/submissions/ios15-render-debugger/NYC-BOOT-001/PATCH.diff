@@ -1,0 +1,464 @@
+diff --git a/Apps/NYC-iOS/NYCGameBridge.swift b/Apps/NYC-iOS/NYCGameBridge.swift
+index 19dcced..3999a20 100644
+--- a/Apps/NYC-iOS/NYCGameBridge.swift
++++ b/Apps/NYC-iOS/NYCGameBridge.swift
+@@ -33,6 +33,55 @@ final class NYCGameBridge: ObservableObject {
+     /// A generation change recreates any held SwiftUI buttons after a mode
+     /// switch, map launch or app background transition.
+     @Published private(set) var inputResetID = 0
++    @Published private(set) var startupStage = "正在打开离线城市…"
++    @Published private(set) var startupError: String? = nil
++    private var navigationGeneration = 0
++
++    var diagnosticSummary: String {
++        "VeilLink NYC | iOS \(ProcessInfo.processInfo.operatingSystemVersionString) | stage: \(startupStage) | error: \(startupError ?? "none")"
++    }
++
++    private func setStartupStage(_ next: String) {
++        guard !ready && startupError == nil else { return }
++        startupStage = String(next.prefix(140))
++    }
++
++    func navigationStarted() {
++        navigationGeneration += 1
++        ready = false
++        mapOpen = false
++        lastAnalog.removeAll()
++        inputResetID += 1
++        startupError = nil
++        startupStage = "正在读取 IPA 内置的离线 HTML…"
++    }
++
++    func navigationFinished() {
++        setStartupStage("离线 HTML 已加载，等待 JavaScript 和图形初始化…")
++        let generation = navigationGeneration
++        // The original TSL world has a large shader compilation step.
++        // A timeout reports a blocked startup without falsely declaring success.
++        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
++            guard let self = self, self.navigationGeneration == generation, !self.ready,
++                  self.startupError == nil else { return }
++            self.startupError = "城市未能在规定时间内完成首帧。请重载，并复制此处的诊断信息。"
++        }
++    }
++
++    func reportFailure(_ detail: String) {
++        guard !ready else { return }
++        startupError = String(detail.prefix(480))
++        inputResetID += 1
++    }
++
++    func reload() {
++        guard let view = webView else {
++            reportFailure("游戏 WebView 没有创建，请重新打开 App。")
++            return
++        }
++        navigationStarted()
++        view.reload()
++    }
+ 
+     private weak var webView: WKWebView?
+     private var lastAnalog: [String: Double] = [:]
+@@ -44,6 +93,8 @@ final class NYCGameBridge: ObservableObject {
+         self.mapOpen = false
+         lastAnalog.removeAll()
+         inputResetID += 1
++        startupError = nil
++        startupStage = "启动离线渲染引擎…"
+     }
+ 
+     func receive(_ message: [String: Any]) {
+@@ -52,6 +103,8 @@ final class NYCGameBridge: ObservableObject {
+         switch type {
+         case "nyc.ready":
+             lastAnalog.removeAll()
++            startupError = nil
++            startupStage = "纽约城市已成功渲染"
+             ready = true
+             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
+                 mode = next
+@@ -66,6 +119,12 @@ final class NYCGameBridge: ObservableObject {
+                 mapOpen = open
+                 if open { releaseAll() }
+             }
++        case "nyc.stage":
++            if let stage = message["detail"] as? String { setStartupStage(stage) }
++        case "nyc.failure":
++            let stage = message["stage"] as? String ?? "unknown"
++            let detail = message["detail"] as? String ?? "未提供错误信息"
++            reportFailure("阶段 \(String(stage.prefix(60)))：\(detail)")
+         default: break
+         }
+     }
+diff --git a/Apps/NYC-iOS/NYCGameScreen.swift b/Apps/NYC-iOS/NYCGameScreen.swift
+index 8ae5ba1..21954df 100644
+--- a/Apps/NYC-iOS/NYCGameScreen.swift
++++ b/Apps/NYC-iOS/NYCGameScreen.swift
+@@ -8,10 +8,15 @@ struct NYCGameScreen: View {
+ 
+     var body: some View {
+         ZStack {
++            Color.black.ignoresSafeArea()
+             NYCWebView(bridge: bridge)
+                 .ignoresSafeArea()
+ 
+             NYCNativeHUD(bridge: bridge)
++
++            if !bridge.ready {
++                startupPanel
++            }
+         }
+         .preferredColorScheme(.dark)
+         .statusBarHidden(true)
+@@ -23,6 +28,45 @@ struct NYCGameScreen: View {
+             bridge.releaseAll()
+         }
+     }
++
++    private var startupPanel: some View {
++        VStack(spacing: 13) {
++            Image(systemName: bridge.startupError == nil ? "building.2.crop.circle" : "exclamationmark.triangle")
++                .font(.system(size: 27))
++                .foregroundColor(bridge.startupError == nil ? .white.opacity(0.85) : .yellow)
++            Text(bridge.startupError == nil ? "正在启动纽约城市" : "三维城市未能启动")
++                .font(.headline)
++            Text(bridge.startupError ?? bridge.startupStage)
++                .font(.footnote)
++                .multilineTextAlignment(.center)
++                .foregroundColor(.white.opacity(0.82))
++                .lineLimit(5)
++            if bridge.startupError == nil {
++                ProgressView().tint(.white)
++                Text("首次编译着色器可能需要较长时间")
++                    .font(.caption2)
++                    .foregroundColor(.white.opacity(0.55))
++            } else {
++                HStack(spacing: 14) {
++                    Button("重新加载") { bridge.reload() }
++                    Button("复制诊断") {
++                        UIPasteboard.general.string = bridge.diagnosticSummary
++                    }
++                }
++                .buttonStyle(.bordered)
++                .tint(.white)
++            }
++        }
++        .padding(22)
++        .frame(maxWidth: 360)
++        .foregroundColor(.white)
++        .background(Color(red: 0.045, green: 0.065, blue: 0.095).opacity(0.94),
++                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
++        .overlay(RoundedRectangle(cornerRadius: 21)
++            .stroke(Color.white.opacity(0.22), lineWidth: 1))
++        .padding(.horizontal, 22)
++        .accessibilityElement(children: .contain)
++    }
+ }
+ 
+ private struct NYCNativeHUD: View {
+diff --git a/Apps/NYC-iOS/NYCWebView.swift b/Apps/NYC-iOS/NYCWebView.swift
+index e878135..21e4da4 100644
+--- a/Apps/NYC-iOS/NYCWebView.swift
++++ b/Apps/NYC-iOS/NYCWebView.swift
+@@ -26,15 +26,17 @@ struct NYCWebView: UIViewRepresentable {
+         let webView = WKWebView(frame: .zero, configuration: configuration)
+         bridge.attach(webView)
+         webView.navigationDelegate = context.coordinator
+-        webView.isOpaque = true
++        // Keep an explicit dark surface even before WKWebView paints its HTML.
++        // UIKit / WebKit otherwise flash white on some iOS 15 appearances.
++        webView.isOpaque = false
+         webView.backgroundColor = .black
+         webView.scrollView.backgroundColor = .black
+         webView.scrollView.isScrollEnabled = false
+         webView.scrollView.contentInsetAdjustmentBehavior = .never
+         webView.scrollView.bounces = false
+ 
+         guard let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City") else {
+-            webView.loadHTMLString("<h2 style='color:white;background:black'>City bundle missing. Run the offline build.</h2>", baseURL: nil)
++            bridge.reportFailure("IPA 中找不到 City/index.html，游戏资源未能正确打包。")
+             return webView
+         }
+         webView.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
+@@ -57,11 +59,34 @@ struct NYCWebView: UIViewRepresentable {
+                   let protocolVersion = packet["protocol"] as? Int,
+                   protocolVersion == 1 else { return }
+             // These are local HUD state messages only. No game networking is implied.
+-            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" {
++            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" ||
++                kind == "nyc.stage" || kind == "nyc.failure" {
+                 bridge.receive(packet)
+             }
+         }
+ 
++        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
++            bridge.navigationStarted()
++        }
++
++        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
++            bridge.navigationFinished()
++        }
++
++        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
++                     withError error: Error) {
++            bridge.reportFailure("离线网页打开失败：\(error.localizedDescription)")
++        }
++
++        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
++                     withError error: Error) {
++            bridge.reportFailure("网页加载中断：\(error.localizedDescription)")
++        }
++
++        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
++            bridge.reportFailure("iOS WebKit 渲染进程被系统终止，可能与图形内存有关。")
++        }
++
+         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+             // The game should not navigate to external websites without explicit UI review.
+diff --git a/Engine/Scene/js/main.js b/Engine/Scene/js/main.js
+index 8f28356..8f7f171 100644
+--- a/Engine/Scene/js/main.js
++++ b/Engine/Scene/js/main.js
+@@ -25,6 +25,8 @@ import { CityAudioSystem } from './audio-system.js';
+ // Main entry point for New York City (Midtown Manhattan) in Three.js WebGPURenderer & TSL (three.js dev, see index.html)
+ 
+ async function initApp() {
++  const report = stage => globalThis.__NYC_BOOT_REPORT__?.stage(stage);
++  report('engine-entered');
+   const container = document.getElementById('canvas-container');
+   const loadingOverlay = document.getElementById('loading-overlay');
+   const loadingStatus = document.getElementById('loading-status');
+@@ -47,6 +49,15 @@ async function initApp() {
+   // The native shell explicitly forces this mode on iOS 15/16.
+   const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+     !('gpu' in navigator);
++  report('graphics-backend-probe');
++  if (forceWebGL2) {
++    // An explicit probe gives iOS 15 users a useful error instead of an
++    // empty WKWebView when WebGL2 is disabled or unavailable on the device.
++    const probe = document.createElement('canvas').getContext('webgl2');
++    if (!probe) throw new Error('WebGL 2 is unavailable in this WKWebView. Check iOS and device graphics support.');
++    probe.getExtension('WEBGL_lose_context')?.loseContext();
++  }
++  report('renderer-initializing');
+   const renderer = new THREE.WebGPURenderer({
+     antialias: true,
+     forceWebGL: forceWebGL2,
+@@ -75,6 +86,7 @@ async function initApp() {
+   if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
+   console.info('[renderer] ' + backendName + ' / Three.js r' + THREE.REVISION);
+   markInit('renderer');
++  report('renderer-ready-' + (forceWebGL2 ? 'webgl2' : 'webgpu'));
+ 
+   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
+   const scene = new THREE.Scene();
+@@ -86,6 +98,7 @@ async function initApp() {
+   }
+ 
+   // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
++  report('city-geometry-building');
+   const cityGrid = buildCityGrid(scene);
+   markInit('cityGrid');
+   const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
+@@ -710,8 +723,10 @@ async function initApp() {
+     for (const o of culled) o.frustumCulled = true;
+   }
+ 
++  report('shaders-compiling');
+   await precompileShaders();
+   markInit('compile');
++  report('first-frame-wait');
+ 
+   // 6. Animation Loop
+   let lastTime = performance.now();
+@@ -796,6 +811,7 @@ async function initApp() {
+         audioSystem.ready = true;
+         setLoadingProgress(1);
+         nativeGameHost?.ready(controllerManager.activeMode);
++        report('scene-ready');
+       });
+     }
+ 
+@@ -829,6 +845,7 @@ async function initApp() {
+ }
+ 
+ initApp().catch((error) => {
++  globalThis.__NYC_BOOT_REPORT__?.failure(error);
+   console.error('[NYC startup failed]', error);
+   const status = document.getElementById('loading-status');
+   if (status) {
+diff --git a/Runtime/mobile.css b/Runtime/mobile.css
+index f292e97..fafa049 100644
+--- a/Runtime/mobile.css
++++ b/Runtime/mobile.css
+@@ -110,3 +110,10 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
+ @media (max-height: 380px) {
+   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
+ }
++
++
++/* iOS 15: no bright flash or ambiguous white page while city initializes. */
++html, body, #canvas-container {
++  background: #05070a !important;
++}
++html, body { min-height: 100%; }
+diff --git a/Runtime/startup-diagnostics.js b/Runtime/startup-diagnostics.js
+new file mode 100644
+index 0000000..017568b
+--- /dev/null
++++ b/Runtime/startup-diagnostics.js
+@@ -0,0 +1,55 @@
++/*
++ * App-start diagnostics: included at build time before the Three.js entry.
++ * No credentials, remote URLs or analytics. Messages go only to the native
++ * WKScriptMessageHandler and are short, bounded and safe for a test screenshot.
++ */
++(function () {
++  'use strict';
++  var lastStage = 'html-bootstrap';
++  var emit = function(type, stage, detail) {
++    var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.veillinkGame;
++    if (!handler || typeof handler.postMessage !== 'function') return;
++    var info = typeof detail === 'string' ? detail.slice(0, 480) : '';
++    try { handler.postMessage({protocol:1, type:type, stage:stage, detail:info}); } catch (_) {}
++  };
++  var stages = {
++    'html-bootstrap':'载入离线网页',
++    'dom-ready':'离线网页已解析',
++    'engine-entered':'城市引擎已启动',
++    'graphics-backend-probe':'检查设备图形支持',
++    'renderer-initializing':'启动 3D 渲染器',
++    'renderer-ready-webgl2':'WebGL 2 已初始化',
++    'renderer-ready-webgpu':'WebGPU 已初始化',
++    'city-geometry-building':'构建纽约城市',
++    'shaders-compiling':'编译城市着色器',
++    'first-frame-wait':'等待城市首帧',
++    'scene-ready':'城市已显示'
++  };
++  var stage = function(next) {
++    if (!Object.prototype.hasOwnProperty.call(stages, next)) return;
++    lastStage = next;
++    emit('nyc.stage', next, stages[next]);
++  };
++  var failure = function(reason) {
++    var detail = 'Unknown scene initialization failure';
++    if (reason) {
++      detail = String(reason.stack || reason.message || reason);
++    }
++    emit('nyc.failure', lastStage, detail);
++  };
++  Object.defineProperty(window, '__NYC_BOOT_REPORT__', {
++    configurable:false, value:Object.freeze({stage:stage, failure:failure})
++  });
++  window.addEventListener('error', function(event) {
++    // Syntax errors in the large offline bundle are captured as well.
++    var source = event && event.filename ? String(event.filename).split('/').pop() : '';
++    failure((event && event.message ? String(event.message) : 'JavaScript error') +
++      (source ? ' in '+source : '') +
++      (event && event.lineno ? ':'+event.lineno : ''));
++  });
++  window.addEventListener('unhandledrejection', function(event) {
++    failure(event && event.reason ? event.reason : 'Unhandled JavaScript rejection');
++  });
++  document.addEventListener('DOMContentLoaded', function() { stage('dom-ready'); });
++  stage('html-bootstrap');
++})();
+\ No newline at end of file
+diff --git a/Scripts/build-offline.mjs b/Scripts/build-offline.mjs
+index f3bcf2e..3f01275 100644
+--- a/Scripts/build-offline.mjs
++++ b/Scripts/build-offline.mjs
+@@ -14,6 +14,7 @@ await fs.access(htmlPath);
+ const html=await fs.readFile(htmlPath,'utf8');
+ const css=await fs.readFile(path.join(scene,'css','style.css'),'utf8');
+ const mobile=await fs.readFile(path.join(root,'Runtime','mobile.css'),'utf8');
++const bootDiagnostics=await fs.readFile(path.join(root,'Runtime','startup-diagnostics.js'),'utf8');
+ const result=await build({
+   entryPoints:[path.join(scene,'js','main.js')],
+   bundle:true,platform:'browser',format:'iife',
+@@ -30,7 +31,8 @@ let standalone=html
+  .replace(/<link\b[^>]*href=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*\/?>/gi,'')
+  .replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*\/?>/gi,'')
+  .replace(/<script\b[^>]*type=["']module["'][^>]*src=["'][^"']+["'][^>]*><\/script>/gi,'')
+- .replace('</head>','<style>\n'+(css+'\n'+mobile).replaceAll('</style','<\\/style')+'\n</style>\n</head>')
++ .replace('</head>','<style>\n'+(css+'\n'+mobile).replaceAll('</style','<\\/style')+
++  '\n</style>\n<script>\n'+bootDiagnostics.replaceAll('</script','<\\/script')+'\n</script>\n</head>')
+  .replace('</body>','<script>\n'+(js+'\n').replaceAll('</script','<\\/script')+'\n</script>\n<script>\n'+(await fs.readFile(path.join(root,'Runtime','bridge.js'),'utf8')).replaceAll('</script','<\\/script')+'\n</script>\n</body>');
+ if(standalone===html||!standalone.includes('WebGPU'))throw new Error('Offline bundle transformation failed');
+ for(const p of [/<script[^>]+src=["']https?:\/\//i,/<link[^>]+href=["']https?:\/\//i,/<script[^>]+type=["']importmap/i,/<script[^>]+src=["']/i])
+diff --git a/Scripts/verify-source-integrity.mjs b/Scripts/verify-source-integrity.mjs
+index 92ea690..1485d1e 100644
+--- a/Scripts/verify-source-integrity.mjs
++++ b/Scripts/verify-source-integrity.mjs
+@@ -11,7 +11,7 @@ const root=process.cwd();
+ const lines=(await fs.readFile('Scripts/source-manifest.tsv','utf8')).trim().split('\n');
+ const approved = {
+   'index.html': '209080c43fbc2e8c578a3dc5226562ca88ef1a17',
+-  'js/main.js': '8f28356b5628f280ba6d3c8cedf3251802bc7da5',
++  'js/main.js': '8f7f171f71165437809271b1da5a7454d27b1b45',
+   'js/touch-controls.js': 'efc93381a65569f1ee408e749d85cc78428a91eb',
+   'tests/touch-controls.test.cjs': '1cb1a49d23db963714a08a41139ec7eab914d951',
+   'tests/boot.test.cjs': '4aac40d5c2a0f820b9092490b23e67535fd9afc3',
+diff --git a/Tests/startup-diagnostics.test.mjs b/Tests/startup-diagnostics.test.mjs
+new file mode 100644
+index 0000000..c43c3dd
+--- /dev/null
++++ b/Tests/startup-diagnostics.test.mjs
+@@ -0,0 +1,57 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import {fileURLToPath} from 'node:url';
++const base=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
++const read=p=>fs.readFileSync(path.join(base,p),'utf8');
++
++test('the native app shows meaningful loading states and handles failed local WKWebView navigation',()=>{
++  const view=read('Apps/NYC-iOS/NYCWebView.swift');
++  const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
++  const screen=read('Apps/NYC-iOS/NYCGameScreen.swift');
++  assert.match(view,/didFailProvisionalNavigation/);
++  assert.match(view,/webViewWebContentProcessDidTerminate/);
++  assert.match(view,/nyc\.stage/);
++  assert.match(view,/nyc\.failure/);
++  assert.match(bridge,/startupError/);
++  assert.match(bridge,/navigationFinished/);
++  assert.match(bridge,/func reload\(\)/);
++  assert.match(screen,/startupPanel/);
++  assert.match(screen,/Color\.black\.ignoresSafeArea\(\)/);
++  assert.match(screen,/复制诊断/);
++  assert.match(screen,/重新加载/);
++});
++
++test('diagnostics bootstrap captures errors before the city script and keeps runtime offline',()=>{
++  const boot=read('Runtime/startup-diagnostics.js');
++  const builder=read('Scripts/build-offline.mjs');
++  const scene=read('Engine/Scene/js/main.js');
++  assert.match(boot,/addEventListener\('error'/);
++  assert.match(boot,/addEventListener\('unhandledrejection'/);
++  assert.match(boot,/nyc\.failure/);
++  assert.match(builder,/Runtime','startup-diagnostics\.js/);
++  assert.match(scene,/renderer-initializing/);
++  assert.match(scene,/first-frame-wait/);
++  assert.match(scene,/__NYC_BOOT_REPORT__\?\.failure/);
++  assert.doesNotMatch(boot,/fetch\s*\(|XMLHttpRequest|navigator\.sendBeacon/);
++});
++
++test('built offline city embeds diagnostics before the giant engine script', {skip:!fs.existsSync(path.join(base,'Build/City/index.html'))},()=>{
++  const html=read('Build/City/index.html');
++  assert.match(html,/__NYC_BOOT_REPORT__/);
++  assert.match(html,/renderer-initializing/);
++  const bootstrap=html.indexOf('html-bootstrap');
++  const engine=html.indexOf('three/build/three.core.js');
++  assert.ok(bootstrap>=0 && engine>bootstrap, 'diagnostics must initialize before the engine bundle');
++  assert.doesNotMatch(html,/<script\b[^>]*\bsrc\s*=/i);
++});
++
++test('iOS 15 render startup probes WebGL2 without dropping NYC scene fidelity',()=>{
++  const main=read('Engine/Scene/js/main.js');
++  const css=read('Runtime/mobile.css');
++  assert.match(main,/getContext\('webgl2'\)/);
++  assert.match(main,/forceWebGL: forceWebGL2/);
++  assert.match(css,/#05070a/);
++  assert.doesNotMatch(main,/renderer\.setPixelRatio\(0\./);
++});
