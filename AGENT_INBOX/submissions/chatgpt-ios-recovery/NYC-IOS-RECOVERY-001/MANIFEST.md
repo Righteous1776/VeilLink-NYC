@@ -1,0 +1,20 @@
+# NYC-IOS-RECOVERY-001 · ChatGPT iOS startup recovery handoff
+- Task ID: NYC-IOS-RECOVERY-001
+- agent_id: chatgpt-ios-recovery
+- baseline main SHA: 09e33f4196b58a999873f237249b6a076d075f59
+- mode: INBOX_ONLY / DROPPED_FOR_REVIEW / LEARNING_BLOCKED
+- source proposals: PR #10 + PR #11; upstream audit: PR #12
+- combined patch paths: 11
+- Apps/NYC-iOS/NYCGameBridge.swift
+- Apps/NYC-iOS/NYCWebView.swift
+- Engine/Scene/js/main.js
+- Scripts/build-offline.mjs
+- Scripts/verify-source-integrity.mjs
+- Runtime/startup-diagnostics.js
+- Apps/NYC-iOS/OfflineCityPolicy.swift
+- Tests/offline-network-policy.test.mjs
+- Apps/NYC-iOS/NYCGameScreen.swift
+- Runtime/mobile.css
+- Tests/startup-diagnostics.test.mjs
+- original scene main.js reviewed Git blob for new patch: 9478c4dd7a7face6b93fa36466754da12b8b0fbe
+- no active product edits, no build, no IPA, no signing, no main merge
