@@ -1615,7 +1615,71 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
 
+
+/* iOS 15: no bright flash or ambiguous white page while city initializes. */
+html, body, #canvas-container {
+  background: #05070a !important;
+}
+html, body { min-height: 100%; }
+
 </style>
+<script>
+/*
+ * App-start diagnostics: included at build time before the Three.js entry.
+ * No credentials, remote URLs or analytics. Messages go only to the native
+ * WKScriptMessageHandler and are short, bounded and safe for a test screenshot.
+ */
+(function () {
+  'use strict';
+  var lastStage = 'html-bootstrap';
+  var emit = function(type, stage, detail) {
+    var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.veillinkGame;
+    if (!handler || typeof handler.postMessage !== 'function') return;
+    var info = typeof detail === 'string' ? detail.slice(0, 480) : '';
+    try { handler.postMessage({protocol:1, type:type, stage:stage, detail:info}); } catch (_) {}
+  };
+  var stages = {
+    'html-bootstrap':'载入离线网页',
+    'dom-ready':'离线网页已解析',
+    'engine-entered':'城市引擎已启动',
+    'graphics-backend-probe':'检查设备图形支持',
+    'renderer-initializing':'启动 3D 渲染器',
+    'renderer-ready-webgl2':'WebGL 2 已初始化',
+    'renderer-ready-webgpu':'WebGPU 已初始化',
+    'city-geometry-building':'构建纽约城市',
+    'shaders-compiling':'编译城市着色器',
+    'first-frame-wait':'等待城市首帧',
+    'scene-ready':'城市已显示'
+  };
+  var stage = function(next) {
+    if (!Object.prototype.hasOwnProperty.call(stages, next)) return;
+    lastStage = next;
+    emit('nyc.stage', next, stages[next]);
+  };
+  var failure = function(reason) {
+    var detail = 'Unknown scene initialization failure';
+    if (reason) {
+      detail = String(reason.stack || reason.message || reason);
+    }
+    emit('nyc.failure', lastStage, detail);
+  };
+  Object.defineProperty(window, '__NYC_BOOT_REPORT__', {
+    configurable:false, value:Object.freeze({stage:stage, failure:failure})
+  });
+  window.addEventListener('error', function(event) {
+    // Syntax errors in the large offline bundle are captured as well.
+    var source = event && event.filename ? String(event.filename).split('/').pop() : '';
+    failure((event && event.message ? String(event.message) : 'JavaScript error') +
+      (source ? ' in '+source : '') +
+      (event && event.lineno ? ':'+event.lineno : ''));
+  });
+  window.addEventListener('unhandledrejection', function(event) {
+    failure(event && event.reason ? event.reason : 'Unhandled JavaScript rejection');
+  });
+  document.addEventListener('DOMContentLoaded', function() { stage('dom-ready'); });
+  stage('html-bootstrap');
+})();
+</script>
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -98756,6 +98820,8 @@ var<${access}> ${name} : ${structName};`;
 
   // Engine/Scene/js/main.js
   async function initApp() {
+    const report = (stage) => globalThis.__NYC_BOOT_REPORT__?.stage(stage);
+    report("engine-entered");
     const container = document.getElementById("canvas-container");
     const loadingOverlay = document.getElementById("loading-overlay");
     const loadingStatus = document.getElementById("loading-status");
@@ -98770,6 +98836,13 @@ var<${access}> ${name} : ${structName};`;
       loadingStatus.textContent = `Initializing Three.js r${REVISION} WebGPURenderer & TSL Shaders...`;
     }
     const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) || !("gpu" in navigator);
+    report("graphics-backend-probe");
+    if (forceWebGL2) {
+      const probe = document.createElement("canvas").getContext("webgl2");
+      if (!probe) throw new Error("WebGL 2 is unavailable in this WKWebView. Check iOS and device graphics support.");
+      probe.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+    report("renderer-initializing");
     const renderer = new WebGPURenderer({
       antialias: true,
       forceWebGL: forceWebGL2,
@@ -98795,12 +98868,14 @@ var<${access}> ${name} : ${structName};`;
     if (loadingStatus) loadingStatus.textContent = "Rendering with " + backendName + " \xB7 building complete NYC world...";
     console.info("[renderer] " + backendName + " / Three.js r" + REVISION);
     markInit("renderer");
+    report("renderer-ready-" + (forceWebGL2 ? "webgl2" : "webgpu"));
     const scene = new Scene();
     const lightingSystem = new LightingSystem(scene, renderer);
     markInit("lighting");
     if (loadingStatus) {
       loadingStatus.textContent = "Constructing Manhattan Grid, Landmarks & Streetscape...";
     }
+    report("city-geometry-building");
     const cityGrid = buildCityGrid(scene);
     markInit("cityGrid");
     const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
@@ -99341,8 +99416,10 @@ var<${access}> ${name} : ${structName};`;
       renderer.setRenderTarget(null);
       for (const o of culled) o.frustumCulled = true;
     }
+    report("shaders-compiling");
     await precompileShaders();
     markInit("compile");
+    report("first-frame-wait");
     let lastTime = performance.now();
     let elapsed = 0;
     let frameCount = 0;
@@ -99412,6 +99489,7 @@ var<${access}> ${name} : ${structName};`;
           audioSystem.ready = true;
           setLoadingProgress(1);
           nativeGameHost?.ready(controllerManager.activeMode);
+          report("scene-ready");
         });
       }
       frameCount++;
@@ -99438,6 +99516,7 @@ var<${access}> ${name} : ${structName};`;
     });
   }
   initApp().catch((error2) => {
+    globalThis.__NYC_BOOT_REPORT__?.failure(error2);
     console.error("[NYC startup failed]", error2);
     const status = document.getElementById("loading-status");
     if (status) {

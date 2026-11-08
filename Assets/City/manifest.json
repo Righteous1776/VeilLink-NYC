@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sourceFiles": 50,
-  "bytes": 5457644,
-  "sha256": "9cd5685b83b517545f84ebbca04563129ea6d64405db76bb9242539f7a12fdc0",
+  "bytes": 5461033,
+  "sha256": "87026c77a27a73786848cc73b75b0f372347ffad8d3260489e37dd1ca028a18e",
   "three": "0.187.0",
   "runtimeCDN": false,
   "sceneDetailReduced": false,
@@ -16,7 +16,7 @@
     "bronx",
     "staten-island"
   ],
-  "cityBundleSHA256": "9cd5685b83b517545f84ebbca04563129ea6d64405db76bb9242539f7a12fdc0",
+  "cityBundleSHA256": "87026c77a27a73786848cc73b75b0f372347ffad8d3260489e37dd1ca028a18e",
   "geographicCatalog": "../NYC/Boroughs/manifest.json",
   "fidelity": "Original source geometry and effects; no mobile-only detail reduction introduced",
   "actualDeviceGPUVerified": false,
