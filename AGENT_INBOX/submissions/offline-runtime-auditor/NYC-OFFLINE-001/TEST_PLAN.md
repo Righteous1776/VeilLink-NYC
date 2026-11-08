@@ -21,3 +21,11 @@ Acceptance requires real on-device no-network behavior. A green static checker a
 - Record timing checkpoints from first WKWebView file load to `renderer.init()`, geometry build, `await precompileShaders()`, `renderer.setAnimationLoop` and native `nyc.ready`. A prolonged shader phase does not indicate download.
 - Count materials and compile jobs on device, log first failing shader compile (no silent exception suppression), inspect WebGL2 extension support and GPU memory. Treat this as investigation of PR #10 rather than modifying this offline-policy patch.
 - Preserve original world geometry/shader fidelity; never claim shader caches compiled on another GPU can simply be downloaded and reused across iOS 15 devices.
+
+## Newly verified 69-file audit cross-check
+- Owner-supplied `纽约城市_检查包.zip`: ZIP CRC integrity passed; its own SHA256SUMS checksums validated for all five in-archive referenced evidence/report files.
+- Checked all **69/69** CSV paths against original nested `slop-newyork-main.zip`, verifying both sizes and SHA-256, with **zero missing/extra entries**.
+- Compare original import-map `mrdoob/three.js@dev` with current app's `three@0.187.0` by **verified source commit/release and actual shader/node API behavior**. Neither a local syntax test nor an apparent JS module match proves full rendering compatibility.
+- Treat `online_dependency_manifest.json` as a *static source-load inventory*, not a runtime network capture. Check bundled HTML's actual autoload tags and WKWebView network events separately.
+- No extra artwork/model/texture data has been delivered in the 15.4 KB audit ZIP; do not claim its ingestion materially expands IPA content.
+- Remain **INBOX_ONLY**: this addendum is evidence, not an applied patch or permission to run packaging.
