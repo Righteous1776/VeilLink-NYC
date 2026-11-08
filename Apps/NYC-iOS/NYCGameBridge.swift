@@ -33,6 +33,55 @@ final class NYCGameBridge: ObservableObject {
     /// A generation change recreates any held SwiftUI buttons after a mode
     /// switch, map launch or app background transition.
     @Published private(set) var inputResetID = 0
+    @Published private(set) var startupStage = "正在打开离线城市…"
+    @Published private(set) var startupError: String? = nil
+    private var navigationGeneration = 0
+
+    var diagnosticSummary: String {
+        "VeilLink NYC | iOS \(ProcessInfo.processInfo.operatingSystemVersionString) | stage: \(startupStage) | error: \(startupError ?? "none")"
+    }
+
+    private func setStartupStage(_ next: String) {
+        guard !ready && startupError == nil else { return }
+        startupStage = String(next.prefix(140))
+    }
+
+    func navigationStarted() {
+        navigationGeneration += 1
+        ready = false
+        mapOpen = false
+        lastAnalog.removeAll()
+        inputResetID += 1
+        startupError = nil
+        startupStage = "正在读取 IPA 内置的离线 HTML…"
+    }
+
+    func navigationFinished() {
+        setStartupStage("离线 HTML 已加载，等待 JavaScript 和图形初始化…")
+        let generation = navigationGeneration
+        // The original TSL world has a large shader compilation step.
+        // A timeout reports a blocked startup without falsely declaring success.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
+            guard let self = self, self.navigationGeneration == generation, !self.ready,
+                  self.startupError == nil else { return }
+            self.startupError = "城市未能在规定时间内完成首帧。请重载，并复制此处的诊断信息。"
+        }
+    }
+
+    func reportFailure(_ detail: String) {
+        guard !ready else { return }
+        startupError = String(detail.prefix(480))
+        inputResetID += 1
+    }
+
+    func reload() {
+        guard let view = webView else {
+            reportFailure("游戏 WebView 没有创建，请重新打开 App。")
+            return
+        }
+        navigationStarted()
+        view.reload()
+    }
 
     private weak var webView: WKWebView?
     private var lastAnalog: [String: Double] = [:]
@@ -44,6 +93,8 @@ final class NYCGameBridge: ObservableObject {
         self.mapOpen = false
         lastAnalog.removeAll()
         inputResetID += 1
+        startupError = nil
+        startupStage = "启动离线渲染引擎…"
     }
 
     func receive(_ message: [String: Any]) {
@@ -52,6 +103,8 @@ final class NYCGameBridge: ObservableObject {
         switch type {
         case "nyc.ready":
             lastAnalog.removeAll()
+            startupError = nil
+            startupStage = "纽约城市已成功渲染"
             ready = true
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
@@ -66,6 +119,12 @@ final class NYCGameBridge: ObservableObject {
                 mapOpen = open
                 if open { releaseAll() }
             }
+        case "nyc.stage":
+            if let stage = message["detail"] as? String { setStartupStage(stage) }
+        case "nyc.failure":
+            let stage = message["stage"] as? String ?? "unknown"
+            let detail = message["detail"] as? String ?? "未提供错误信息"
+            reportFailure("阶段 \(String(stage.prefix(60)))：\(detail)")
         default: break
         }
     }

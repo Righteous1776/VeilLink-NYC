@@ -26,7 +26,9 @@ struct NYCWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         bridge.attach(webView)
         webView.navigationDelegate = context.coordinator
-        webView.isOpaque = true
+        // Keep an explicit dark surface even before WKWebView paints its HTML.
+        // UIKit / WebKit otherwise flash white on some iOS 15 appearances.
+        webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
         webView.scrollView.isScrollEnabled = false
@@ -34,7 +36,7 @@ struct NYCWebView: UIViewRepresentable {
         webView.scrollView.bounces = false
 
         guard let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City") else {
-            webView.loadHTMLString("<h2 style='color:white;background:black'>City bundle missing. Run the offline build.</h2>", baseURL: nil)
+            bridge.reportFailure("IPA 中找不到 City/index.html，游戏资源未能正确打包。")
             return webView
         }
         webView.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
@@ -57,9 +59,32 @@ struct NYCWebView: UIViewRepresentable {
                   let protocolVersion = packet["protocol"] as? Int,
                   protocolVersion == 1 else { return }
             // These are local HUD state messages only. No game networking is implied.
-            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" {
+            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" ||
+                kind == "nyc.stage" || kind == "nyc.failure" {
                 bridge.receive(packet)
             }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            bridge.navigationStarted()
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            bridge.navigationFinished()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) {
+            bridge.reportFailure("离线网页打开失败：\(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                     withError error: Error) {
+            bridge.reportFailure("网页加载中断：\(error.localizedDescription)")
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            bridge.reportFailure("iOS WebKit 渲染进程被系统终止，可能与图形内存有关。")
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

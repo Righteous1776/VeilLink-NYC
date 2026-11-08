@@ -110,3 +110,10 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
 @media (max-height: 380px) {
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
+
+
+/* iOS 15: no bright flash or ambiguous white page while city initializes. */
+html, body, #canvas-container {
+  background: #05070a !important;
+}
+html, body { min-height: 100%; }

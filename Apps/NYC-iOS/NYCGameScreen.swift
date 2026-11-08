@@ -8,10 +8,15 @@ struct NYCGameScreen: View {
 
     var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
             NYCWebView(bridge: bridge)
                 .ignoresSafeArea()
 
             NYCNativeHUD(bridge: bridge)
+
+            if !bridge.ready {
+                startupPanel
+            }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
@@ -22,6 +27,45 @@ struct NYCGameScreen: View {
             // UIKit can cancel gestures without delivering onEnded.
             bridge.releaseAll()
         }
+    }
+
+    private var startupPanel: some View {
+        VStack(spacing: 13) {
+            Image(systemName: bridge.startupError == nil ? "building.2.crop.circle" : "exclamationmark.triangle")
+                .font(.system(size: 27))
+                .foregroundColor(bridge.startupError == nil ? .white.opacity(0.85) : .yellow)
+            Text(bridge.startupError == nil ? "正在启动纽约城市" : "三维城市未能启动")
+                .font(.headline)
+            Text(bridge.startupError ?? bridge.startupStage)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundColor(.white.opacity(0.82))
+                .lineLimit(5)
+            if bridge.startupError == nil {
+                ProgressView().tint(.white)
+                Text("首次编译着色器可能需要较长时间")
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.55))
+            } else {
+                HStack(spacing: 14) {
+                    Button("重新加载") { bridge.reload() }
+                    Button("复制诊断") {
+                        UIPasteboard.general.string = bridge.diagnosticSummary
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: 360)
+        .foregroundColor(.white)
+        .background(Color(red: 0.045, green: 0.065, blue: 0.095).opacity(0.94),
+                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 21)
+            .stroke(Color.white.opacity(0.22), lineWidth: 1))
+        .padding(.horizontal, 22)
+        .accessibilityElement(children: .contain)
     }
 }
 
