@@ -437,18 +437,15 @@ index 0000000..5f01e5d
 +})();
 diff --git a/Apps/NYC-iOS/OfflineCityPolicy.swift b/Apps/NYC-iOS/OfflineCityPolicy.swift
 new file mode 100644
-index 0000000..3281ce3
+index 0000000..5e5ae55
 --- /dev/null
 +++ b/Apps/NYC-iOS/OfflineCityPolicy.swift
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,37 @@
 +import Foundation
 +import WebKit
 +
-+/// Deny internet subresources before loading the locally embedded city.
-+/// All game assets must resolve through file://, data: or in-memory resources.
++/// Refuse remote resources before opening the embedded NYC HTML.
 +enum OfflineCityPolicy {
-+    // WebKit Content Blockers cover image/script/style/media requests. CSP in
-+    // Assets/City/index.html separately rejects fetch/XHR/WebSocket connections.
 +    private static let blockAllRemoteResources = #"""
 +    [
 +      {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
@@ -456,40 +453,31 @@ index 0000000..3281ce3
 +    ]
 +    """#
 +
-+    static func loadCity(into view: WKWebView) {
++    static func loadCity(into view: WKWebView, onError: @escaping (String) -> Void) {
 +        WKContentRuleListStore.default().compileContentRuleList(
 +            forIdentifier: "veillink-nyc-block-external-v1",
 +            encodedContentRuleList: blockAllRemoteResources
 +        ) { list, error in
 +            DispatchQueue.main.async {
 +                guard let list = list else {
-+                    // Fail closed: no offline game load without a working
-+                    // resource blocker. Never silently revert to Internet.
-+                    showLocalError(in: view, message: "离线安全检查失败。游戏没有尝试联网。")
-+                    NSLog("NYC offline blocker unavailable: %@", error?.localizedDescription ?? "unknown")
++                    onError("无法启动离线资源拦截：" +
++                        (error?.localizedDescription ?? "未知错误"))
 +                    return
 +                }
-+                view.configuration.userContentController.add(list)
++                let contentController = view.configuration.userContentController
++                contentController.removeAllContentRuleLists()
++                contentController.add(list)
 +                guard let city = Bundle.main.url(
 +                    forResource: "index", withExtension: "html", subdirectory: "City"
 +                ) else {
-+                    showLocalError(in: view, message: "安装包缺少 City/index.html。")
++                    onError("IPA 缺少内置 City/index.html，无法启动纽约城市。")
 +                    return
 +                }
 +                view.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
 +            }
 +        }
 +    }
-+
-+    private static func showLocalError(in view: WKWebView, message: String) {
-+        // The error text here is a static Chinese string, never untrusted data.
-+        let page = "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width'>" +
-+          "<body style='background:#05070a;color:white;font:17px -apple-system;padding:24px'>" +
-+          message + "</body>"
-+        view.loadHTMLString(page, baseURL: nil)
-+    }
 +}
-+
 diff --git a/Tests/offline-network-policy.test.mjs b/Tests/offline-network-policy.test.mjs
 new file mode 100644
 index 0000000..ed447b9
