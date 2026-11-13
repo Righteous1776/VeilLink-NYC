@@ -110,3 +110,109 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
 @media (max-height: 380px) {
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
+
+
+/* Original NYC desktop HUD retained for the iOS default mobile interface.
+   Only positions, control hit areas, and safe-area clearances adapt.
+   No graphics/renderer settings or original HUD DOM elements are changed. */
+body.touch-enabled:not(.native-game-ui) .hud-top-left {
+  top: max(8px, env(safe-area-inset-top));
+}
+body.touch-enabled:not(.native-game-ui) .brand {
+  height: 42px;
+  padding: 0 10px;
+  gap: 7px;
+}
+body.touch-enabled:not(.native-game-ui) .brand > .mta-bullet {
+  display: grid;
+  flex-shrink: 0;
+}
+body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+  display: flex;
+  left: max(10px, env(safe-area-inset-left));
+  top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+  right: auto;
+  bottom: auto;
+  gap: 5px;
+  max-width: min(175px, 25vw);
+}
+body.touch-enabled:not(.native-game-ui) .hud-bottom-left .location {
+  max-width: 100%;
+  gap: 3px;
+}
+body.touch-enabled:not(.native-game-ui) .location-place,
+body.touch-enabled:not(.native-game-ui) .location-near {
+  font-size: 9px;
+  max-width: 100%;
+}
+body.touch-enabled:not(.native-game-ui) .location-signs {
+  max-width: 100%;
+  gap: 3px;
+}
+body.touch-enabled:not(.native-game-ui) .street-sign {
+  max-width: 88px;
+  padding: 6px 8px 5px;
+  font-size: 10px;
+}
+body.touch-enabled:not(.native-game-ui) .radar {
+  display: block;
+  width: clamp(95px, 17vw, 145px);
+  height: clamp(68px, 10vw, 92px);
+  max-width: 100%;
+  border-radius: 13px;
+  background: rgba(10, 17, 24, .84);
+  touch-action: manipulation;
+}
+body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+  display: block;
+  top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+  right: max(10px, env(safe-area-inset-right));
+  bottom: auto;
+}
+body.touch-enabled:not(.native-game-ui) .cluster {
+  width: clamp(155px, 23vw, 194px);
+}
+body.touch-enabled:not(.native-game-ui) .gauge {
+  display: block;
+  padding: 8px 11px;
+}
+body.touch-enabled:not(.native-game-ui) #hud-speed {
+  font-size: 26px;
+}
+body.touch-enabled:not(.native-game-ui) .camera-switch .icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* iOS 15 WebKit lacks the native Popover API. Existing menus must open
+   onscreen instead of being placed above the landscape top toolbar. */
+body.touch-enabled:not(.native-game-ui).legacy-popovers .popover[popover].is-legacy-open {
+  top: calc(max(8px, env(safe-area-inset-top)) + 57px) !important;
+  bottom: auto !important;
+  max-height: calc(100vh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)) - 68px) !important;
+  max-width: min(300px, calc(100vw - 24px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-height: 400px) and (orientation: landscape) {
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    display: block;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-look-hint {
+    display: none;
+  }
+  body.touch-enabled:not(.native-game-ui) #touch-controls {
+    bottom: calc(max(6px, env(safe-area-inset-bottom)) + 52px);
+  }
+}
+@media (max-width: 700px) and (orientation: landscape) {
+  body.touch-enabled:not(.native-game-ui) .brand-heading h1,
+  body.touch-enabled:not(.native-game-ui) .brand-subtitle {
+    display: none;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    max-width: 120px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left .street-sign {
+    max-width: 56px;
+  }
+}
