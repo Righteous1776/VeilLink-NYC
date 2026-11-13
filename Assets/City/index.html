@@ -1625,6 +1625,34 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
     top: max(8px, env(safe-area-inset-top));
     left: max(9px, env(safe-area-inset-left));
   }
+  /* Preserve every original toolbar action by allowing horizontal access
+     when the original desktop toolbar will not fit beside the branding. */
+  body.touch-enabled:not(.native-game-ui) .hud-top-right {
+    right: max(9px, env(safe-area-inset-right));
+    top: max(8px, env(safe-area-inset-top));
+    max-width: 58vw;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar::-webkit-scrollbar { display: none; }
+  body.touch-enabled:not(.native-game-ui) .toolbar > *,
+  body.touch-enabled:not(.native-game-ui) .time-switch { flex-shrink: 0; }
+  body.touch-enabled:not(.native-game-ui).legacy-popovers .popover[popover].is-legacy-open {
+    top: calc(max(8px, env(safe-area-inset-top)) + 55px) !important;
+    bottom: auto !important;
+    max-height: calc(100vh - 76px) !important;
+    max-width: min(300px, calc(100vw - 24px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
   body.touch-enabled:not(.native-game-ui) .brand {
     max-width: min(36vw, 265px);
     height: 43px;
@@ -1686,7 +1714,19 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
     bottom: auto;
     right: max(9px, env(safe-area-inset-right));
   }
+  /* Original speedometer and altitude telemetry must stay visible; only
+     their dimensions adapt to the iPhone viewport. */
   body.touch-enabled:not(.native-game-ui) .cluster { width: min(210px, 27vw); }
+  body.touch-enabled:not(.native-game-ui) .gauge {
+    display: block !important;
+    padding: 6px 9px 7px;
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge-speed { margin-top: 3px; }
+  body.touch-enabled:not(.native-game-ui) #hud-speed { font-size: 25px; }
+  body.touch-enabled:not(.native-game-ui) .gauge-meter {
+    height: 3px;
+    margin-top: 5px;
+  }
   body.touch-enabled:not(.native-game-ui) .camera-switch { padding: 2px; }
   body.touch-enabled:not(.native-game-ui) .hud-bottom-center {
     bottom: max(4px, env(safe-area-inset-bottom));
