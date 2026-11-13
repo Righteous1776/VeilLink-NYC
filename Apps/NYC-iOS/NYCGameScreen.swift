@@ -1,17 +1,22 @@
 import SwiftUI
 import UIKit
 
-/// The city is rendered off-line in WKWebView. All game controls above it
-/// are native SwiftUI glass surfaces, not buttons drawn by the HTML page.
+/// The complete original city HTML and its HUD render offline in WKWebView.
+/// The optional native HUD remains available for comparison, but is not default.
 struct NYCGameScreen: View {
     @StateObject private var bridge = NYCGameBridge()
+    // Default to the original HTML HUD/UX. The existing native HUD is an explicit
+    // developer opt-in only, never a silent replacement of the original UI.
+    private let nativeHUDEnabled = UserDefaults.standard.bool(forKey: "NYCNativeHUDOptIn")
 
     var body: some View {
         ZStack {
-            NYCWebView(bridge: bridge)
+            NYCWebView(bridge: bridge, nativeHUDEnabled: nativeHUDEnabled)
                 .ignoresSafeArea()
 
-            NYCNativeHUD(bridge: bridge)
+            if nativeHUDEnabled {
+                NYCNativeHUD(bridge: bridge)
+            }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
