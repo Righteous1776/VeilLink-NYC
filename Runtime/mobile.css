@@ -110,3 +110,98 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
 @media (max-height: 380px) {
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
+
+/* -------------------------------------------------------------------------
+   Original HUD on iPhone: additive layout changes only. The native glass HUD
+   remains opt-in. Do not hide the map, original toolbar or original mode bar.
+   The desktop layout, colors and Three.js scene are unchanged.
+   ------------------------------------------------------------------------- */
+@media (orientation: landscape) and (max-height: 560px) {
+  body.touch-enabled:not(.native-game-ui) .hud-top-left {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(9px, env(safe-area-inset-left));
+  }
+  body.touch-enabled:not(.native-game-ui) .brand {
+    max-width: min(36vw, 265px);
+    height: 43px;
+    padding: 0 9px;
+    gap: 7px;
+    overflow: hidden;
+  }
+  /* Undo the desktop narrow-width hiding, rather than replacing the design. */
+  body.touch-enabled:not(.native-game-ui) .brand > .mta-bullet { display: inline-flex; }
+  body.touch-enabled:not(.native-game-ui) .brand-heading h1 {
+    display: block;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  body.touch-enabled:not(.native-game-ui) .brand-subtitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 185px;
+    font-size: 9px;
+  }
+  body.touch-enabled:not(.native-game-ui) .brand .repo-link {
+    min-height: 28px;
+    font-size: 10px;
+  }
+  /* The original radar was hidden by generic touch CSS at short heights.
+     Move it under the existing brand and above the left thumb's joystick. */
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    display: flex !important;
+    position: fixed;
+    top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+    left: max(9px, env(safe-area-inset-left));
+    right: auto;
+    bottom: auto;
+    max-width: min(34vw, 220px);
+    gap: 4px;
+  }
+  body.touch-enabled:not(.native-game-ui) .location {
+    gap: 3px;
+    max-width: 100%;
+  }
+  body.touch-enabled:not(.native-game-ui) .location-place,
+  body.touch-enabled:not(.native-game-ui) .location-near { font-size: 9px; }
+  body.touch-enabled:not(.native-game-ui) .location-signs { gap: 4px; }
+  body.touch-enabled:not(.native-game-ui) .street-sign {
+    max-width: 100px;
+    padding: 5px 7px 4px;
+    font-size: 10px;
+  }
+  body.touch-enabled:not(.native-game-ui) .radar {
+    display: block !important;
+    width: clamp(116px, 20vw, 168px);
+    height: clamp(62px, 19vh, 90px);
+    border-radius: 13px;
+    touch-action: manipulation;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    top: calc(max(8px, env(safe-area-inset-top)) + 59px);
+    bottom: auto;
+    right: max(9px, env(safe-area-inset-right));
+  }
+  body.touch-enabled:not(.native-game-ui) .cluster { width: min(210px, 27vw); }
+  body.touch-enabled:not(.native-game-ui) .camera-switch { padding: 2px; }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-center {
+    bottom: max(4px, env(safe-area-inset-bottom));
+  }
+  body.touch-enabled:not(.native-game-ui) .mode-btn {
+    width: clamp(46px, 6.3vw, 58px);
+    height: 44px;
+  }
+  body.touch-enabled:not(.native-game-ui) #touch-controls {
+    bottom: calc(max(5px, env(safe-area-inset-bottom)) + 53px);
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-look-hint { display: none; }
+  body.touch-enabled:not(.native-game-ui) .fullmap-search { font-size: 16px; }
+}
+@media (orientation: landscape) and (max-width: 700px) {
+  body.touch-enabled:not(.native-game-ui) .brand-subtitle { max-width: 110px; }
+  body.touch-enabled:not(.native-game-ui) .mode-btn { width: 46px; }
+  body.touch-enabled:not(.native-game-ui) .radar {
+    width: 116px;
+    height: 62px;
+  }
+}
