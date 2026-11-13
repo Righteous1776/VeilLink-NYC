@@ -63,10 +63,10 @@ test('landscape touch preserves original radar, branding and mode UI',()=>{
  const css=read('Runtime/mobile.css');
  const web=read('Apps/NYC-iOS/NYCWebView.swift');
  assert.match(css,/Original HUD on iPhone: additive layout changes only/);
- assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.radar \\{/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.radar \{/);
  assert.match(css,/display: block !important/);
- assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.hud-bottom-left \\{/);
- assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.mode-btn \\{/);
- assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.brand > \\.mta-bullet/);
- assert.match(web,/pinchGestureRecognizer\\?\\.isEnabled = false/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.hud-bottom-left \{/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.mode-btn \{/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.brand > \.mta-bullet/);
+ assert.match(web,/pinchGestureRecognizer\?\.isEnabled = false/);
 });
