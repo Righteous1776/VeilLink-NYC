@@ -2,6 +2,18 @@ name: Build unsigned iOS 15 device IPA
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Apps/**'
+      - 'Assets/**'
+      - 'Packages/**'
+      - 'Scripts/**'
+      - 'Tests/**'
+      - 'Engine/**'
+      - 'Runtime/**'
+      - 'project.yml'
+      - 'package*.json'
+      - '.github/workflows/device-ipa.yml'
   push:
     branches: [feat/unsigned-device-ipa-build]
     paths:
