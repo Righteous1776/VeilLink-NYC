@@ -14,7 +14,7 @@ test('IPA owns its native overlay and keeps WebView as renderer only',()=>{
  assert.match(hud,/map\.fill/);
  assert.match(hud,/bridge\.hold\("forward"/);
  assert.match(hud,/bridge\.hold\("backward"/);
- assert.match(web,/__NYC_NATIVE_GAME_UI__/);
+ assert.ok(web.includes('__NYC_NATIVE_GAME_UI__ = \\(nativeHUD);'));
 });
 test('minimap top-left, menu top-right, no duplicate HTML buttons in IPA mode',()=>{
  const css=read('Runtime/mobile.css');
@@ -54,4 +54,22 @@ test('touch controls reset after background, map and mode switches, only after r
  assert.ok(readyAt>firstFrameAt, 'native controls must not activate before first GPU frame');
  assert.match(main,/typeof queue\.onSubmittedWorkDone === 'function'/);
  assert.match(main,/Promise\.resolve\(\)/);
+});
+
+test('iPhone landscape defaults to original HTML UI rather than overlay replacement',()=>{
+ const hud=read('Apps/NYC-iOS/NYCGameScreen.swift');
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ const css=read('Runtime/mobile.css');
+ const html=read('Engine/Scene/index.html');
+ assert.match(hud,/static let useNativeHUD = false/);
+ assert.match(hud,/if NYCInterfaceStyle\.useNativeHUD/);
+ assert.match(web,/let nativeHUD = NYCInterfaceStyle\.useNativeHUD \? "true" : "false"/);
+ assert.ok(web.includes('window.__NYC_NATIVE_GAME_UI__ = '), 'native bootstrap must keep original HUD mode flag');
+ for(const marker of ['id="hud-toolbar"','id="minimap-card"','id="mode-switch"','id="hud-cluster"','id="touch-stick"']){
+   assert.ok(html.includes(marker), `original scene HUD missing: ${marker}`);
+ }
+ for(const cls of ['.radar','.gauge','.hud-bottom-left','.hud-bottom-right','.touch-look-hint']){
+   assert.ok(css.includes('body.touch-enabled:not(.native-game-ui) '+cls), `mobile override missing: ${cls}`);
+ }
+ assert.match(css,/\.legacy-popovers \.popover\[popover\]\.is-legacy-open/);
 });
