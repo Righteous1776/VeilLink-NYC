@@ -11,3 +11,12 @@
 - **Not done:** real iOS 15 GPU and multitouch testing, signed/installed IPA, VeilLink authenticated transport, two-phone multiplayer, game economy, native Metal renderer.
 - **Governance:** these changes are on feature branch/PR #6. TenGate migration remains a separate Draft PR #3 and is not an activated constitution.
 - **Source of rendering:** local embedded Three.js WebGPU/WebGL2, not Metal. The final product is a native App package, but the 3D engine is still browser-based; full Metal migration is a separate major engineering project.
+
+## Original-UI mobile preservation (feature branch, awaiting CI)
+
+- iOS defaults to the exact existing HTML HUD and interactions; native SwiftUI HUD remains a disabled opt-in option in the source tree.
+- The existing touch joystick, camera/look, time-of-day, teleport, radar map, travel mode, instrument cluster and fullscreen atlas are not replaced.
+- Touch-only CSS repositions the original HUD for iPhone landscape safe areas, retains map/telemetry, and ensures iOS 15 fallback popovers open within the viewport.
+- Offline Three.js, skyline, materials, geometry, shadows, world data and rendering settings are unchanged.
+- This branch must pass `npm test`, `npm run build:offline`, offline asset verification, simulator compilation and unsigned device IPA before any build status may be claimed.
+- Simulator build is not a substitute for real GPU, touch and signing acceptance.
