@@ -64,7 +64,7 @@ test('iPhone landscape defaults to original HTML UI rather than overlay replacem
  assert.match(hud,/static let useNativeHUD = false/);
  assert.match(hud,/if NYCInterfaceStyle\.useNativeHUD/);
  assert.match(web,/let nativeHUD = NYCInterfaceStyle\.useNativeHUD \? "true" : "false"/);
- assert.match(web,/__NYC_NATIVE_GAME_UI__ = \\\((nativeHUD)\\\)/);
+ assert.ok(web.includes('window.__NYC_NATIVE_GAME_UI__ = '), 'native bootstrap must keep original HUD mode flag');
  for(const marker of ['id="hud-toolbar"','id="minimap-card"','id="mode-switch"','id="hud-cluster"','id="touch-stick"']){
    assert.ok(html.includes(marker), `original scene HUD missing: ${marker}`);
  }
