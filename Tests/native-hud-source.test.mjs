@@ -68,5 +68,8 @@ test('landscape touch preserves original radar, branding and mode UI',()=>{
  assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.hud-bottom-left \{/);
  assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.mode-btn \{/);
  assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.brand > \.mta-bullet/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.gauge \{/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.toolbar \{/);
+ assert.match(css,/overflow-x: auto/);
  assert.match(web,/pinchGestureRecognizer\?\.isEnabled = false/);
 });
