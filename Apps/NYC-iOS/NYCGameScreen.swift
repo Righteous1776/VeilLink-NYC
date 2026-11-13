@@ -1,18 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// The city is rendered off-line in WKWebView. All game controls above it
-/// are native SwiftUI glass surfaces, not buttons drawn by the HTML page.
+/// Offline city and its original HUD are both rendered by WKWebView.
+/// Native bridge stays available for app lifecycle and future reviewed features.
 struct NYCGameScreen: View {
     @StateObject private var bridge = NYCGameBridge()
 
     var body: some View {
-        ZStack {
-            NYCWebView(bridge: bridge)
-                .ignoresSafeArea()
-
-            NYCNativeHUD(bridge: bridge)
-        }
+        // Original HTML HUD remains the UI source of truth on iPhone/iPad.
+        // Its built-in touch controls are styled in Runtime/mobile.css;
+        // never stack the legacy SwiftUI HUD over the HTML controls.
+        NYCWebView(bridge: bridge)
+            .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
