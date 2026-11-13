@@ -4,6 +4,7 @@ import WebKit
 /// Self-contained city renderer. Networking is not provided by this wrapper.
 struct NYCWebView: UIViewRepresentable {
     @ObservedObject var bridge: NYCGameBridge
+    var nativeHUDEnabled = false
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -17,7 +18,8 @@ struct NYCWebView: UIViewRepresentable {
         // This does not remove scene geometry, node materials or city data.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 17 ? "true" : "false"
-        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = true;"
+        let nativeUIFlag = nativeHUDEnabled ? "true" : "false"
+        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeUIFlag);"
         configuration.userContentController.addUserScript(WKUserScript(
             source: bootstrap,
             injectionTime: .atDocumentStart,
@@ -30,6 +32,8 @@ struct NYCWebView: UIViewRepresentable {
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
         webView.scrollView.isScrollEnabled = false
+        // Three.js handles pinch/orbit; disable WKWebView page zoom.
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
 
