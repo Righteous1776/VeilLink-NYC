@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+/// Original desktop HUD/interaction stays the iPhone default.
+/// The pre-existing native overlay remains available for future opt-in review.
+enum NYCInterfaceStyle {
+    static let useNativeHUD = false
+}
+
 /// The city is rendered off-line in WKWebView. All game controls above it
 /// are native SwiftUI glass surfaces, not buttons drawn by the HTML page.
 struct NYCGameScreen: View {
@@ -11,7 +17,9 @@ struct NYCGameScreen: View {
             NYCWebView(bridge: bridge)
                 .ignoresSafeArea()
 
-            NYCNativeHUD(bridge: bridge)
+            if NYCInterfaceStyle.useNativeHUD {
+                NYCNativeHUD(bridge: bridge)
+            }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
