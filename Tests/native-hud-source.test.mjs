@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const read = p => fs.readFileSync(p,'utf8');
-test('IPA owns its native overlay and keeps WebView as renderer only',()=>{
+test('native overlay remains available but original city UI is the default',()=>{
  const app=read('Apps/NYC-iOS/VeilLinkNYCApp.swift');
  const hud=read('Apps/NYC-iOS/NYCGameScreen.swift');
  const web=read('Apps/NYC-iOS/NYCWebView.swift');
  assert.match(app,/NYCGameScreen\(\)/);
- assert.match(hud,/NYCWebView\(bridge: bridge\)/);
+ assert.match(hud,/NYCWebView\(bridge: bridge, nativeHUDEnabled: nativeHUDEnabled\)/);
+ assert.match(hud,/UserDefaults\.standard\.bool\(forKey: "NYCNativeHUDOptIn"\)/);
+ assert.match(hud,/if nativeHUDEnabled/);
+ assert.match(web,/nativeHUDEnabled \? "true" : "false"/);
  assert.match(hud,/SteeringPad/);
  assert.match(hud,/GlassTap/);
  assert.match(hud,/HoldGlassButton/);
@@ -54,4 +57,16 @@ test('touch controls reset after background, map and mode switches, only after r
  assert.ok(readyAt>firstFrameAt, 'native controls must not activate before first GPU frame');
  assert.match(main,/typeof queue\.onSubmittedWorkDone === 'function'/);
  assert.match(main,/Promise\.resolve\(\)/);
+});
+
+test('landscape touch preserves original radar, branding and mode UI',()=>{
+ const css=read('Runtime/mobile.css');
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ assert.match(css,/Original HUD on iPhone: additive layout changes only/);
+ assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.radar \\{/);
+ assert.match(css,/display: block !important/);
+ assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.hud-bottom-left \\{/);
+ assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.mode-btn \\{/);
+ assert.match(css,/body\\.touch-enabled:not\\(\\.native-game-ui\\) \\.brand > \\.mta-bullet/);
+ assert.match(web,/pinchGestureRecognizer\\?\\.isEnabled = false/);
 });
