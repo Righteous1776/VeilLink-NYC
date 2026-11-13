@@ -17,7 +17,7 @@ struct NYCWebView: UIViewRepresentable {
         // This does not remove scene geometry, node materials or city data.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 17 ? "true" : "false"
-        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = true;"
+        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = false;"
         configuration.userContentController.addUserScript(WKUserScript(
             source: bootstrap,
             injectionTime: .atDocumentStart,

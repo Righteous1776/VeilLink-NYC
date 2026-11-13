@@ -110,3 +110,155 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
 @media (max-height: 380px) {
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
+
+
+/* =====================================================================
+   Original game UI on touch devices — mobile layout only.
+   The native iOS shell now keeps __NYC_NATIVE_GAME_UI__ false. Do not
+   replace the desktop game's toolbar, radar, gauge, modes or popovers.
+   These overrides only undo older touch breakpoints that removed them.
+   No scene, canvas, texture or renderer-quality properties are changed.
+   ===================================================================== */
+body.touch-enabled:not(.native-game-ui) .radar,
+body.touch-enabled:not(.native-game-ui) .gauge {
+  display: block !important;
+}
+body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+  display: flex !important;
+}
+body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+  display: block !important;
+}
+
+/* Short landscape iPhones need a different arrangement, not fewer panels.
+   The original top toolbar may be scrolled horizontally to reach every
+   time-of-day, teleport, map, sound and HUD action. */
+@media (max-height: 540px) and (orientation: landscape) {
+  body.touch-enabled:not(.native-game-ui) .hud-top-right {
+    top: max(6px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    height: 48px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar > *,
+  body.touch-enabled:not(.native-game-ui) .time-switch {
+    flex-shrink: 0;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-top-left {
+    top: calc(max(6px, env(safe-area-inset-top)) + 54px);
+    left: max(8px, env(safe-area-inset-left));
+  }
+  body.touch-enabled:not(.native-game-ui) .brand {
+    display: flex;
+    height: 42px;
+    gap: 6px;
+    padding: 0 9px 0 5px;
+  }
+  body.touch-enabled:not(.native-game-ui) .brand > .mta-bullet {
+    display: grid;
+    width: 28px;
+    height: 28px;
+  }
+  body.touch-enabled:not(.native-game-ui) .brand-heading h1 {
+    display: block;
+    font-size: 12px;
+  }
+  body.touch-enabled:not(.native-game-ui) .brand-subtitle {
+    display: block;
+    font-size: 9px;
+    line-height: 1.2;
+  }
+  body.touch-enabled:not(.native-game-ui) .repo-link {
+    min-height: 28px;
+    font-size: 10px;
+  }
+
+  /* Keep the live minimap and street-location HUD above the left thumb.
+     Keep the original speed gauge and camera menu above right actions. */
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    top: calc(max(6px, env(safe-area-inset-top)) + 107px);
+    left: max(8px, env(safe-area-inset-left));
+    bottom: auto;
+    max-width: 174px;
+    gap: 4px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left .location {
+    max-width: 174px;
+    font-size: 10px;
+  }
+  body.touch-enabled:not(.native-game-ui) .radar {
+    width: 148px;
+    height: 86px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    top: calc(max(6px, env(safe-area-inset-top)) + 58px);
+    right: max(8px, env(safe-area-inset-right));
+    bottom: auto;
+  }
+  body.touch-enabled:not(.native-game-ui) .cluster {
+    width: 174px;
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge {
+    padding: 6px 10px 7px;
+  }
+  body.touch-enabled:not(.native-game-ui) #hud-speed {
+    font-size: 27px;
+  }
+  body.touch-enabled:not(.native-game-ui) .camera-switch .icon-btn {
+    min-width: 38px;
+    width: 38px;
+    height: 40px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-center {
+    bottom: max(3px, env(safe-area-inset-bottom));
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-look-hint {
+    display: none;
+  }
+  /* The map is still the original interactive overlay, not a replacement. */
+  body.touch-enabled:not(.native-game-ui) .fullmap-header {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+  }
+}
+
+@media (max-height: 365px) and (orientation: landscape) {
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    top: calc(max(6px, env(safe-area-inset-top)) + 99px);
+  }
+  body.touch-enabled:not(.native-game-ui) .radar {
+    width: 124px;
+    height: 70px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right .cluster {
+    width: 150px;
+  }
+  body.touch-enabled:not(.native-game-ui) #touch-stick {
+    width: 96px;
+    height: 96px;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-actions {
+    grid-template-columns: repeat(3, 44px);
+    grid-auto-rows: 44px;
+    gap: 5px;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-action {
+    width: 44px;
+    height: 44px;
+  }
+}
