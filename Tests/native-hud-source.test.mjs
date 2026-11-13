@@ -14,7 +14,7 @@ test('IPA owns its native overlay and keeps WebView as renderer only',()=>{
  assert.match(hud,/map\.fill/);
  assert.match(hud,/bridge\.hold\("forward"/);
  assert.match(hud,/bridge\.hold\("backward"/);
- assert.match(web,/__NYC_NATIVE_GAME_UI__/);
+ assert.ok(web.includes('__NYC_NATIVE_GAME_UI__ = \\(nativeHUD);'));
 });
 test('minimap top-left, menu top-right, no duplicate HTML buttons in IPA mode',()=>{
  const css=read('Runtime/mobile.css');
