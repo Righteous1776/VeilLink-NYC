@@ -17,7 +17,10 @@ struct NYCWebView: UIViewRepresentable {
         // This does not remove scene geometry, node materials or city data.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 17 ? "true" : "false"
-        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = true;"
+        // Only adapt layout and input for iPhone by default: keep the original
+        // HTML HUD, 3D world and game interaction graph intact.
+        let nativeHUD = NYCInterfaceStyle.useNativeHUD ? "true" : "false"
+        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeHUD);"
         configuration.userContentController.addUserScript(WKUserScript(
             source: bootstrap,
             injectionTime: .atDocumentStart,
