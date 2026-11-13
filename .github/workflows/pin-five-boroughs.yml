@@ -49,7 +49,13 @@ jobs:
           git add Assets/City Assets/NYC/Boroughs
           if ! git diff --cached --quiet; then
             git commit -m "assets: pin full offline NYC world and five borough polygon packs"
-            git push origin "HEAD:${GITHUB_REF#refs/heads/}"
+            # Preserve changes that landed while the job was rebuilding the city.
+          # The generated asset commit is rebased only if cleanly applicable;
+          # never force-push or discard newer work.
+          branch="${GITHUB_REF#refs/heads/}"
+          git fetch origin "$branch"
+          git rebase "origin/$branch"
+          git push origin "HEAD:$branch"
           fi
       - uses: actions/upload-artifact@v4
         with:
