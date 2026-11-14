@@ -815,6 +815,18 @@ async function initApp() {
 
   if (elFps) elFps.textContent = '60';
 
+  const drawWithRecovery = () => {
+    try { drawScene(); }
+    catch (error) {
+      if (!forceWebGL2 || useDirectRender) throw error;
+      console.warn('[NYC] Post-processing render failed, trying direct WebGL2 scene', error);
+      useDirectRender = true;
+      renderer.setMRT(null);
+      renderer.setRenderTarget(null);
+      reportStage('postfx-render-recovery');
+      drawScene();
+    }
+  };
   renderer.setAnimationLoop((now) => {
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
@@ -864,23 +876,42 @@ async function initApp() {
           o.frustumCulled = false;
         }
       });
-      renderPipeline.render();
-      for (const o of culled) o.frustumCulled = true;
+      try { drawWithRecovery(); }
+      finally { for (const o of culled) o.frustumCulled = true; }
       markInit('warmup');
     }
-    renderPipeline.render();
+    drawWithRecovery();
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
-      // The loading screen stays up until the GPU has got through the first frame (and the pipelines its warm-up
-      // compiled), i.e. until the city is actually on screen
-      const device = renderer.backend?.device;
-      const queue = device?.queue;
-      // WebGPU exposes queue.onSubmittedWorkDone(); WebGL2 (iOS 15/16)
-      // does not. Never dereference a WebGPU-only queue in fallback mode.
+    }
+    if (!firstFrameReady) {
+      const visible = hasVisiblePixels();
+      if (visible === false) {
+        blankFrames++;
+        if (blankFrames >= 3 && forceWebGL2 && !useDirectRender) {
+          // In-place fallback. Do not discard geometry, locations, vehicles,
+          // native input or the original HUD when an MRT/SSR pass paints black.
+          useDirectRender = true;
+          blankFrames = 0;
+          renderer.setMRT(null);
+          renderer.setRenderTarget(null);
+          reportStage('black-frame-auto-recovery');
+        } else if (blankFrames >= 6 && useDirectRender) {
+          showBootFailure(new Error('渲染器连续输出黑色像素。可能是 WebGL2 深度缓冲或 GPU 上下文故障。'));
+          renderer.setAnimationLoop(null);
+        }
+        return;
+      }
+      firstFrameReady = true;
+      reportStage(visible === true ? 'first-frame-verified' : 'first-frame-submitted');
+      // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
+      // after the draw when the drawing framebuffer is available.
+      const queue = renderer.backend?.device?.queue;
       const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
         ? queue.onSubmittedWorkDone() : Promise.resolve();
       Promise.resolve(completed).catch(() => {}).then(() => {
+        if (bootFailure) return;
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
@@ -888,6 +919,7 @@ async function initApp() {
         audioSystem.ready = true;
         setLoadingProgress(1);
         nativeGameHost?.ready(controllerManager.activeMode);
+        reportStage('scene-ready');
       });
     }
 
@@ -920,10 +952,4 @@ async function initApp() {
   });
 }
 
-initApp().catch((error) => {
-  console.error('[NYC startup failed]', error);
-  const status = document.getElementById('loading-status');
-  if (status) {
-    status.textContent = 'Could not start the local renderer. This device may lack the required WebGL2 features or available graphics memory.';
-  }
-});
+initApp().catch(showBootFailure);
