@@ -299,15 +299,27 @@ async function initApp() {
     ? renderer.render(scene, cameraSystem.camera) : renderPipeline.render();
   const hasVisiblePixels = () => {
     const gl = renderer.backend?.gl;
-    if (!gl || gl.isContextLost() || gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null) return null;
+    if (!gl || gl.isContextLost()) return null;
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     if (!w || !h) return null;
-    const rgba = new Uint8Array(4);
-    for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
-      gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-      if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
+    // Read the actual onscreen drawing buffer, not the MRT currently cached
+    // in WebGLBackend's framebuffer binding. Restore READ binding afterwards.
+    const previousRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    try {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.readBuffer(gl.BACK);
+      const rgba = new Uint8Array(4);
+      for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
+        gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
+      }
+      return false;
+    } catch (error) {
+      console.warn('[NYC] Cannot sample drawing buffer', error);
+      return null;
+    } finally {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previousRead);
     }
-    return false;
   };
 
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
