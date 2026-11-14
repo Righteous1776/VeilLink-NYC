@@ -24,7 +24,54 @@ import { CityAudioSystem } from './audio-system.js';
 // js/main.js
 // Main entry point for New York City (Midtown Manhattan) in Three.js WebGPURenderer & TSL (three.js dev, see index.html)
 
+let bootStage = 'script-loaded';
+let bootFailure = false;
+function reportStage(stage) {
+  bootStage = stage;
+  try {
+    globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
+      protocol: 1, type: 'nyc.stage', stage
+    });
+  } catch { /* Standalone browser mode has no iOS bridge. */ }
+}
+function showBootFailure(error) {
+  if (bootFailure) return;
+  bootFailure = true;
+  const message = String(error?.message || error || 'Unknown GPU error').slice(0, 340);
+  console.error('[NYC runtime failure]', bootStage, error);
+  try {
+    globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
+      protocol: 1, type: 'nyc.failure', stage: bootStage, detail: message
+    });
+  } catch { /* Standalone browser mode. */ }
+  const overlay = document.getElementById('loading-overlay');
+  overlay?.classList.remove('hidden');
+  const status = document.getElementById('loading-status');
+  if (status) {
+    status.textContent = '城市画面启动失败 · ' + bootStage + ' · ' + message;
+    status.style.maxWidth = 'min(90vw, 580px)';
+    status.style.color = '#fff';
+    status.style.lineHeight = '1.6';
+  }
+  const holder = overlay?.querySelector('.loader');
+  if (holder && !document.getElementById('nyc-retry-safe')) {
+    const retry = document.createElement('button');
+    retry.id = 'nyc-retry-safe';
+    retry.type = 'button';
+    retry.textContent = '使用兼容渲染重试';
+    retry.style.cssText = 'margin-top:18px;padding:12px 18px;border-radius:12px;background:#ffc21a;color:#17140a;font-weight:700;min-height:44px';
+    retry.addEventListener('click', () => {
+      try { sessionStorage.setItem('nyc-direct-render', '1'); } catch {}
+      window.location.reload();
+    });
+    holder.appendChild(retry);
+  }
+}
+window.addEventListener('error', event => { if (event.error) showBootFailure(event.error); });
+window.addEventListener('unhandledrejection', event => { if (event.reason) showBootFailure(event.reason); });
+
 async function initApp() {
+  reportStage('engine-started');
   const container = document.getElementById('canvas-container');
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingStatus = document.getElementById('loading-status');
@@ -47,17 +94,27 @@ async function initApp() {
   // The native shell explicitly forces this mode on iOS 15/16.
   const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     !('gpu' in navigator);
+  // The WebGL2 backend cannot assume EXT_clip_control support. Reverse-Z
+  // could depth-reject the whole city and present a black framebuffer.
+  const reverseDepth = !forceWebGL2;
+  let useDirectRender = forceWebGL2 && Boolean(globalThis.__NYC_SAFE_WEBGL__);
+  try { useDirectRender ||= forceWebGL2 && sessionStorage.getItem('nyc-direct-render') === '1'; } catch {}
+  reportStage('renderer-creating-' + (forceWebGL2 ? 'webgl2' : 'webgpu'));
   const renderer = new THREE.WebGPURenderer({
     antialias: true,
     forceWebGL: forceWebGL2,
     powerPreference: 'high-performance',
-    reversedDepthBuffer: true
+    reversedDepthBuffer: reverseDepth
   });
   renderer.setPixelRatio(1.0);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
   container.appendChild(renderer.domElement);
+  renderer.domElement.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    showBootFailure(new Error('WebGL2 图形上下文丢失；可能与 GPU 内存或设备驱动有关。'));
+  });
 
   // Start-up phase timings (logged once as "[init] ...") to keep load-time regressions traceable
   let initTimings = [];
@@ -68,7 +125,9 @@ async function initApp() {
     initMark = now;
   };
 
+  reportStage('renderer-initializing');
   await renderer.init();
+  reportStage('renderer-ready');
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
@@ -77,6 +136,7 @@ async function initApp() {
   markInit('renderer');
 
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
+  reportStage('city-building');
   const scene = new THREE.Scene();
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
@@ -189,6 +249,7 @@ async function initApp() {
     });
   }
 
+  reportStage('pipeline-building');
   // 5. TSL RenderPipeline with Half-Res Screen Space Reflections (SSRNode), Bloom & Filmic Toning
   //    Fade out distant and matte surfaces so SSR spends its rays on visible glossy reflections.
   const scenePass = pass(scene, cameraSystem.camera);
@@ -232,6 +293,22 @@ async function initApp() {
   const reflections = ssrPass.mul(reflectionMask);
   const colorGrade = createPostProcessing(renderer, scenePassColor, reflections);
   const renderPipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
+  // WebGL2 compatibility mode still draws the full scene, TSL node
+  // materials, shadows and five boroughs; it only bypasses MRT / SSR / bloom.
+  const drawScene = () => useDirectRender
+    ? renderer.render(scene, cameraSystem.camera) : renderPipeline.render();
+  const hasVisiblePixels = () => {
+    const gl = renderer.backend?.gl;
+    if (!gl || gl.isContextLost() || gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null) return null;
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    if (!w || !h) return null;
+    const rgba = new Uint8Array(4);
+    for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
+      gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
+    }
+    return false;
+  };
 
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
   const modeButtons = document.querySelectorAll('[data-mode]');
@@ -643,8 +720,8 @@ async function initApp() {
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
     scene.visible = false;
-    renderPipeline.render();
-    scene.visible = true;
+    try { renderPipeline.render(); }
+    finally { scene.visible = true; }
     markInit('postFX');
 
     // Every visible object with frustum culling off (like the warm-up frame, see the loop). Plain meshes that share
@@ -704,14 +781,27 @@ async function initApp() {
         setLoadingProgress(done / jobs.length);
       }
     };
-    await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
-    renderer.setMRT(null);
-    renderer.setRenderTarget(null);
-    for (const o of culled) o.frustumCulled = true;
+    try { await Promise.all(Array.from({ length: COMPILE_POOL }, worker)); }
+    finally {
+      renderer.setMRT(null);
+      renderer.setRenderTarget(null);
+      for (const o of culled) o.frustumCulled = true;
+    }
   }
 
-  await precompileShaders();
+  reportStage('shader-compiling');
+  try {
+    if (!useDirectRender) await precompileShaders();
+  } catch (error) {
+    if (!forceWebGL2) throw error;
+    console.warn('[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering', error);
+    useDirectRender = true;
+    renderer.setMRT(null);
+    renderer.setRenderTarget(null);
+    reportStage('webgl2-direct-recovery');
+  }
   markInit('compile');
+  reportStage('first-frame-pending');
 
   // 6. Animation Loop
   let lastTime = performance.now();
@@ -720,6 +810,8 @@ async function initApp() {
   let fpsTimer = 0;
   let nextPlayerSave = 0;
   let warmedUp = false; // see the first frame below
+  let firstFrameReady = false;
+  let blankFrames = 0;
 
   if (elFps) elFps.textContent = '60';
 
