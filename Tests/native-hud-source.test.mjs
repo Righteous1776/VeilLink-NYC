@@ -71,5 +71,8 @@ test('landscape touch preserves original radar, branding and mode UI',()=>{
  assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.gauge \{/);
  assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.toolbar \{/);
  assert.match(css,/overflow-x: auto/);
+ assert.match(css,/@media \(orientation: landscape\) and \(max-height: 400px\)/);
+ assert.match(css,/body\.touch-enabled:not\(\.native-game-ui\) \.hud-bottom-right \{\s*display: block !important/);
+ assert.match(css,/@media \(orientation: portrait\) and \(max-width: 650px\)/);
  assert.match(web,/pinchGestureRecognizer\?\.isEnabled = false/);
 });
