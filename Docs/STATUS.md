@@ -11,3 +11,11 @@
 - **Not done:** real iOS 15 GPU and multitouch testing, signed/installed IPA, VeilLink authenticated transport, two-phone multiplayer, game economy, native Metal renderer.
 - **Governance:** these changes are on feature branch/PR #6. TenGate migration remains a separate Draft PR #3 and is not an activated constitution.
 - **Source of rendering:** local embedded Three.js WebGPU/WebGL2, not Metal. The final product is a native App package, but the 3D engine is still browser-based; full Metal migration is a separate major engineering project.
+
+## Real-device black-screen report (2026-11-14)
+
+- **Observed by tester:** the earlier unsigned iOS IPA could finish loading and then show a pure black screen. CI compilation alone did not catch this; root cause remains unconfirmed until retested on hardware.
+- **Remediation on PR #16:** the iOS WKWebView now selects WebGL2 consistently; WebGL2 disables unsupported reverse-depth assumptions; the engine samples the actual on-screen frame before clearing its loading overlay, falls back automatically to direct full-scene TSL rendering if MRT/SSR/bloom returns black, and keeps a visible error if direct rendering is also blank.
+- **Runtime diagnostics:** WebKit navigation errors/process termination, GPU context loss, scene stage messages and JavaScript failures surface a native alert with a compatibility-mode retry and copyable stage/error detail.
+- **Fidelity boundary:** scene geometry, five boroughs, vehicles, controls, materials and light presets remain intact. The direct-render recovery only bypasses the post-processing MRT/SSR/bloom chain when necessary; this is a temporary compatibility path, not a claim of identical post-FX visual quality.
+- **Verification boundary:** Xcode simulator compilation and unsigned IPA builds verify packaging/compilation, not iPhone 3D output. The black-screen report cannot be marked resolved without a device displaying the city and a working camera/drive test.
