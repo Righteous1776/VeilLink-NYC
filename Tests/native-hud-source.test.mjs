@@ -76,3 +76,32 @@ test('landscape touch preserves original radar, branding and mode UI',()=>{
  assert.match(css,/@media \(orientation: portrait\) and \(max-width: 650px\)/);
  assert.match(web,/pinchGestureRecognizer\?\.isEnabled = false/);
 });
+
+test('compact iPhone landscape touch targets avoid the original camera and mode bar',()=>{
+ const css=read('Runtime/mobile.css');
+ const compact=css.slice(css.indexOf('/* Compact landscape: reserve both bottom corners'));
+ assert.ok(compact.length>1000, 'mobile compact layout should exist');
+ assert.match(compact,/@media \(orientation: landscape\) and \(max-height: 560px\)/);
+ assert.match(compact,/body\.touch-enabled:not\(\.native-game-ui\) #touch-controls \{\s*bottom: max\(6px, env\(safe-area-inset-bottom\)\)/);
+ assert.match(compact,/@media \(orientation: landscape\) and \(max-width: 650px\) and \(max-height: 400px\)/);
+ assert.match(compact,/grid-template-columns: repeat\(2, 44px\)/);
+ assert.match(compact,/body\.touch-enabled:not\(\.native-game-ui\) \.camera-current/);
+ assert.match(compact,/body\.touch-enabled:not\(\.native-game-ui\) \.gauge/);
+ const hold=css.slice(css.indexOf('/* Hold-to-drive controls'));
+ assert.match(hold,/\.touch-action\[data-touch-action\] \{\s*touch-action: none/);
+});
+
+test('portrait mobile fallback retains the complete original HUD and canvas gestures',()=>{
+ const css=read('Runtime/mobile.css');
+ const portrait=css.slice(css.indexOf('/* Portrait is a fallback'));
+ assert.ok(portrait.length>500, 'portrait layout should be present');
+ assert.match(portrait,/@media \(orientation: portrait\) and \(max-width: 650px\)/);
+ for(const component of ['hud-bottom-left','radar','hud-bottom-right','gauge','camera-current','mode-btn']){
+   assert.ok(portrait.includes('body.touch-enabled:not(.native-game-ui) .'+component),component+' is preserved');
+ }
+ assert.match(portrait,/display: block !important/);
+ const camera=read('Engine/Scene/js/cameras.js');
+ assert.match(camera,/canvas\.style\.touchAction = 'none'/);
+ assert.match(camera,/canvas\.setPointerCapture\(e\.pointerId\)/);
+ assert.match(camera,/window\.addEventListener\('blur', clearPointers\)/);
+});
