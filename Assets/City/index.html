@@ -1776,6 +1776,126 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
   }
 }
 
+/* Hold-to-drive controls must keep pointer capture while the thumb moves.
+   Tap-only utilities keep normal click/VoiceOver behavior. */
+body.touch-enabled .touch-action[data-touch-action] {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Compact landscape: reserve both bottom corners for the original game's
+   touch controls instead of stacking them over the camera/telemetry panel.
+   The centered four-mode switch remains unchanged. */
+@media (orientation: landscape) and (max-height: 560px) {
+  body.touch-enabled:not(.native-game-ui) #touch-controls {
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+}
+
+/* A notched 568px landscape viewport leaves less space beside the original
+   mode switch. Use two narrower button columns, but keep every action. */
+@media (orientation: landscape) and (max-width: 650px) and (max-height: 400px) {
+  body.touch-enabled:not(.native-game-ui) #touch-stick {
+    width: 90px;
+    height: 90px;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-actions {
+    grid-template-columns: repeat(2, 44px);
+    grid-auto-rows: 44px;
+    gap: 4px;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-action {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    font-size: 8px;
+  }
+  body.touch-enabled:not(.native-game-ui) .touch-action > [aria-hidden] {
+    font-size: 14px;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    top: calc(max(6px, env(safe-area-inset-top)) + 54px);
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge {
+    padding: 5px 7px;
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge-speed { margin-top: 0; }
+  body.touch-enabled:not(.native-game-ui) #hud-speed { font-size: 21px; }
+  body.touch-enabled:not(.native-game-ui) .gauge-meter { margin-top: 3px; }
+  body.touch-enabled:not(.native-game-ui) .camera-switch { padding: 0; }
+  body.touch-enabled:not(.native-game-ui) .camera-switch .icon-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+  }
+  body.touch-enabled:not(.native-game-ui) .camera-current {
+    height: 36px;
+    padding: 0 3px;
+    gap: 3px;
+    font-size: 10px;
+  }
+}
+
+/* Portrait is a fallback, not a cut-down mode: retain the actual street
+   radar, taxi speedometer and camera menu at separate left/right positions. */
+@media (orientation: portrait) and (max-width: 650px) {
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    display: flex !important;
+    top: calc(max(8px, env(safe-area-inset-top)) + 125px);
+    left: max(8px, env(safe-area-inset-left));
+    bottom: auto;
+    max-width: min(130px, 42vw);
+    gap: 4px;
+  }
+  body.touch-enabled:not(.native-game-ui) .location { gap: 3px; }
+  body.touch-enabled:not(.native-game-ui) .location-place,
+  body.touch-enabled:not(.native-game-ui) .location-near { font-size: 9px; }
+  body.touch-enabled:not(.native-game-ui) .location-signs { gap: 3px; }
+  body.touch-enabled:not(.native-game-ui) .street-sign {
+    max-width: 62px;
+    padding: 5px 6px 4px;
+    font-size: 9px;
+  }
+  body.touch-enabled:not(.native-game-ui) .radar {
+    display: block !important;
+    width: min(130px, 38vw);
+    height: 82px;
+    touch-action: manipulation;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    top: calc(max(8px, env(safe-area-inset-top)) + 125px);
+    right: max(8px, env(safe-area-inset-right));
+    bottom: auto;
+  }
+  body.touch-enabled:not(.native-game-ui) .cluster {
+    width: min(151px, 44vw);
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge {
+    display: block !important;
+    padding: 6px 7px 7px;
+  }
+  body.touch-enabled:not(.native-game-ui) .gauge-label { font-size: 9px; }
+  body.touch-enabled:not(.native-game-ui) .gauge-speed { margin-top: 2px; }
+  body.touch-enabled:not(.native-game-ui) #hud-speed { font-size: 22px; }
+  body.touch-enabled:not(.native-game-ui) .gauge-meter { margin-top: 4px; }
+  body.touch-enabled:not(.native-game-ui) .camera-switch { padding: 1px; }
+  body.touch-enabled:not(.native-game-ui) .camera-switch .icon-btn {
+    min-width: 36px;
+    width: 36px;
+    height: 36px;
+  }
+  body.touch-enabled:not(.native-game-ui) .camera-current {
+    height: 36px;
+    padding: 0 3px;
+    gap: 2px;
+    font-size: 9px;
+  }
+  body.touch-enabled:not(.native-game-ui) .mode-btn {
+    width: clamp(44px, 12vw, 57px);
+  }
+}
+
 </style>
 </head>
 <body>
