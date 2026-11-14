@@ -111,3 +111,44 @@ test('portrait mobile fallback retains the complete original HUD and canvas gest
  assert.match(camera,/canvas\.setPointerCapture\(e\.pointerId\)/);
  assert.match(camera,/window\.addEventListener\('blur', clearPointers\)/);
 });
+
+test('black-screen recovery preserves city geometry while repairing WebGL2 startup',()=>{
+ const main=read('Engine/Scene/js/main.js');
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ assert.match(main,/const reverseDepth = !forceWebGL2/);
+ assert.match(main,/reversedDepthBuffer: reverseDepth/);
+ assert.match(main,/const drawScene = \(\) => useDirectRender/);
+ assert.match(main,/renderer\.render\(scene, cameraSystem\.camera\)/);
+ assert.match(main,/renderPipeline\.render\(\)/);
+ assert.match(main,/gl\.bindFramebuffer\(gl\.READ_FRAMEBUFFER, null\)/);
+ assert.match(main,/black-frame-auto-recovery/);
+ assert.match(main,/blankFrames >= 6 && useDirectRender/);
+ assert.match(main,/firstFrameReady = true/);
+ assert.match(main,/reportStage\('first-frame-pending'\)/);
+ assert.match(main,/reportStage\('scene-ready'\)/);
+ assert.match(main,/initApp\(\)\.catch\(showBootFailure\)/);
+ assert.match(web,/let forceWebGL = "true"/);
+ assert.match(main,/buildBoroughs\(scene/);
+ assert.match(main,/buildCityBlocks\(scene/);
+ assert.match(main,/createTrafficSystem\(scene/);
+});
+
+test('native iPhone shows copyable diagnostics on WebKit and JS GPU failure',()=>{
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ const screen=read('Apps/NYC-iOS/NYCGameScreen.swift');
+ const main=read('Engine/Scene/js/main.js');
+ assert.match(web,/kind == "nyc.stage" \|\| kind == "nyc.failure"/);
+ assert.match(web,/webViewWebContentProcessDidTerminate/);
+ assert.match(web,/didFailProvisionalNavigation/);
+ assert.match(bridge,/case "nyc.stage":/);
+ assert.match(bridge,/case "nyc.failure":/);
+ assert.match(bridge,/func retryInCompatibilityMode\(\)/);
+ assert.match(bridge,/sessionStorage\.setItem\('nyc-direct-render', '1'\)/);
+ assert.match(screen,/if let error = bridge.startupError/);
+ assert.match(screen,/bridge.retryInCompatibilityMode\(\)/);
+ assert.match(screen,/UIPasteboard\.general\.string/);
+ assert.match(main,/type: 'nyc.failure'/);
+ assert.match(main,/webglcontextlost/);
+ assert.match(main,/sessionStorage\.setItem\('nyc-direct-render', '1'\)/);
+});
