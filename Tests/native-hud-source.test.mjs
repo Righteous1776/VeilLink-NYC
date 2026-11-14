@@ -100,6 +100,8 @@ test('portrait mobile fallback retains the complete original HUD and canvas gest
    assert.ok(portrait.includes('body.touch-enabled:not(.native-game-ui) .'+component),component+' is preserved');
  }
  assert.match(portrait,/display: block !important/);
+ assert.match(portrait,/\.hud-top-right \.toolbar \{[\s\S]*?flex-wrap: nowrap/);
+ assert.match(portrait,/\.hud-top-right \.toolbar > \* \{\s*flex-shrink: 0/);
  const camera=read('Engine/Scene/js/cameras.js');
  assert.match(camera,/canvas\.style\.touchAction = 'none'/);
  assert.match(camera,/canvas\.setPointerCapture\(e\.pointerId\)/);
