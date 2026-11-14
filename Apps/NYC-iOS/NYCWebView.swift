@@ -13,11 +13,12 @@ struct NYCWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(context.coordinator, name: "veillinkGame")
-        // iOS 15/16 have no production WebGPU in WKWebView. Inject before
-        // the bundled city script; Three.js will select its WebGL2 backend.
-        // This does not remove scene geometry, node materials or city data.
+        // Force WebGL2 across supported iOS WKWebViews until their WebGPU
+        // pipeline has been verified on real hardware. The desktop still
+        // retains its original WebGPU SSR and bloom pipeline. This does not
+        // remove a single scene object, node material, or borough asset.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        let forceWebGL = major < 17 ? "true" : "false"
+        let forceWebGL = "true"
         let nativeUIFlag = nativeHUDEnabled ? "true" : "false"
         let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeUIFlag);"
         configuration.userContentController.addUserScript(WKUserScript(
