@@ -30,6 +30,8 @@ final class NYCGameBridge: ObservableObject {
     @Published private(set) var ready = false
     @Published private(set) var mode: NYCTravelMode = .car
     @Published private(set) var mapOpen = false
+    @Published private(set) var startupStage = "webview-loading"
+    @Published private(set) var startupError: String?
     /// A generation change recreates any held SwiftUI buttons after a mode
     /// switch, map launch or app background transition.
     @Published private(set) var inputResetID = 0
@@ -42,6 +44,8 @@ final class NYCGameBridge: ObservableObject {
         self.webView = webView
         self.ready = false
         self.mapOpen = false
+        startupStage = "webview-loading"
+        startupError = nil
         lastAnalog.removeAll()
         inputResetID += 1
     }
@@ -50,6 +54,14 @@ final class NYCGameBridge: ObservableObject {
         guard let version = message["protocol"] as? Int, version == 1,
               let type = message["type"] as? String else { return }
         switch type {
+        case "nyc.stage":
+            if let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
+                startupStage = stage
+            }
+        case "nyc.failure":
+            if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
+            let detail = message["detail"] as? String ?? "Unknown rendering failure"
+            reportFailure(detail)
         case "nyc.ready":
             lastAnalog.removeAll()
             ready = true
@@ -67,6 +79,28 @@ final class NYCGameBridge: ObservableObject {
                 if open { releaseAll() }
             }
         default: break
+        }
+    }
+
+    /// Visible on-screen diagnostics even if the JS canvas or WebKit GPU process disappears.
+    func reportFailure(_ message: String) {
+        ready = false
+        startupError = String(message.prefix(400))
+        lastAnalog.removeAll()
+        inputResetID += 1
+    }
+
+    func retryInCompatibilityMode() {
+        ready = false
+        startupError = nil
+        startupStage = "retrying-webgl2"
+        lastAnalog.removeAll()
+        inputResetID += 1
+        guard let webView = webView else { return }
+        // The optional mode bypasses MRT/SSR/bloom, not city geometry, input,
+        // materials, lighting presets or offline borough datasets.
+        webView.evaluateJavaScript("try { sessionStorage.setItem('nyc-direct-render', '1'); } catch (e) {}") { _, _ in
+            webView.reload()
         }
     }
 
