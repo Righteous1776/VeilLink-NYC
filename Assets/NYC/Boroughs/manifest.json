@@ -3,7 +3,7 @@
   "sourceGeoSHA256": "ab825a1008a7d0bf3dfe4d5bcb731e05347b846a1236fe63e4c3fb0ea028e014",
   "runtime": {
     "gameMap": "Assets/City/index.html",
-    "sha256": "86991d1c7d5cde12f2522c114a9e0944d5265de2fe28d21da1d971034f7aaae5",
+    "sha256": "6f7ab062000d0f45509ade0d51e7a56010103ea07dbf27ce60e373a3c9c4f7c5",
     "runtimeRequiresInternet": false,
     "regionRepresentation": "All five regions built into HTML at packaging time; JSON is auxiliary editable shoreline data."
   },
