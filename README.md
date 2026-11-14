@@ -57,7 +57,8 @@ xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
 ## iOS 15 起支持（触控方案）
 
 - 最低部署目标：**iOS / iPadOS 15.0**，以横屏为主。原生 SwiftUI 与 GameSync Swift Package 都已下调最低系统版本。
-- iOS 15/16 在 Three.js `WebGPURenderer` 上明确选用 **WebGL 2 后端**，新系统根据 WebGPU 能力选择后端；保留完整建筑、交通、地理、TSL 材质与原有光照体系，没有按机型删除模型。
+- iOS 15 起，原生 WKWebView 统一选择 Three.js `WebGPURenderer` 的 **WebGL 2 后端**，避免未验证的 iOS WebGPU 路径；保留完整建筑、交通、地理、TSL 材质与光照。若屏幕空间后处理出现黑帧，会自动尝试直接渲染完整城市场景，恢复模式暂时绕过 SSR/MRT/Bloom（效果一致性仍需真机确认）。
+- **黑屏诊断（2026-11-14）**：此前 IPA 曾出现加载结束后纯黑。新版在隐藏加载画面前检查实际显示缓冲，并在 WebKit 进程崩溃或 WebGL2 出错时显示错误阶段、兼容渲染重试和复制诊断按钮。此修复已提交，仍须在 iPhone 上实际验证，不能仅凭编译成功认定解决。
 - **触控**：默认复用原版网页触控摇杆、动作按钮和相机滑动/双指缩放，不把原交互改造成新的汽车仪表盘；原生左右手控制仅在显式启用原生 HUD 时使用。
 - **默认原版 UI**：保留原始 NYC 品牌、地点标牌、动态雷达、顶部工具条、底部交通方式条及镜头菜单，手机横屏只调整位置和安全区域；原生 HUD 仅供开发者选择验证。
 - 为 iOS 15 无原生 Popover 功能的 WKWebView 增加兼容层；所有按钮遵守安全区域、触摸释放和后台暂停规则。
