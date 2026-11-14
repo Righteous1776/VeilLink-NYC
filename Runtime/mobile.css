@@ -111,6 +111,32 @@ body.native-game-ui.native-map-open .hud-bottom-left { display: none !important;
   body.native-game-ui .hud-bottom-left .radar { width: 124px; height: 78px; }
 }
 
+/* Original UI mobile parity: override the older short-screen rule that
+   removed the original speedometer and camera controls entirely. */
+@media (orientation: landscape) and (max-height: 400px) {
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    display: block !important;
+  }
+}
+/* When the browser changes orientation, keep original HUD and touch targets
+   within the safe viewport without changing the desktop CSS. */
+@media (orientation: portrait) and (max-width: 650px) {
+  body.touch-enabled:not(.native-game-ui) .hud-top-right {
+    right: max(8px, env(safe-area-inset-right));
+    max-width: 57vw;
+  }
+  body.touch-enabled:not(.native-game-ui) .toolbar {
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    display: block !important;
+    right: max(8px, env(safe-area-inset-right));
+  }
+}
+
 /* -------------------------------------------------------------------------
    Original HUD on iPhone: additive layout changes only. The native glass HUD
    remains opt-in. Do not hide the map, original toolbar or original mode bar.
