@@ -17,6 +17,46 @@ struct NYCGameScreen: View {
             if nativeHUDEnabled {
                 NYCNativeHUD(bridge: bridge)
             }
+
+            // Only shown when the rendering engine or WKWebView actually
+            // fails. The original city HUD stays untouched in healthy play.
+            if let error = bridge.startupError {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 26))
+                        .foregroundColor(.yellow)
+                    Text("城市画面未能显示")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.87))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("诊断阶段：" + bridge.startupStage)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.65))
+                    Button("使用兼容渲染重试") {
+                        bridge.retryInCompatibilityMode()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.yellow)
+                    .foregroundColor(.black)
+                    Button("复制诊断信息") {
+                        UIPasteboard.general.string = bridge.startupStage + " | " + error
+                    }
+                    .font(.caption)
+                    .foregroundColor(.white)
+                }
+                .padding(20)
+                .frame(maxWidth: 360)
+                .background(RoundedRectangle(cornerRadius: 18)
+                    .fill(Color.black.opacity(0.94)))
+                .overlay(RoundedRectangle(cornerRadius: 18)
+                    .stroke(Color.white.opacity(0.22), lineWidth: 1))
+                .padding(16)
+                .zIndex(200)
+            }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
