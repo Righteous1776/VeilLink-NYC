@@ -99089,7 +99089,67 @@ var<${access}> ${name} : ${structName};`;
   };
 
   // Engine/Scene/js/main.js
+  var bootStage = "script-loaded";
+  var bootFailure = false;
+  function reportStage(stage) {
+    bootStage = stage;
+    try {
+      globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
+        protocol: 1,
+        type: "nyc.stage",
+        stage
+      });
+    } catch {
+    }
+  }
+  function showBootFailure(error2) {
+    if (bootFailure) return;
+    bootFailure = true;
+    const message = String(error2?.message || error2 || "Unknown GPU error").slice(0, 340);
+    console.error("[NYC runtime failure]", bootStage, error2);
+    try {
+      globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
+        protocol: 1,
+        type: "nyc.failure",
+        stage: bootStage,
+        detail: message
+      });
+    } catch {
+    }
+    const overlay = document.getElementById("loading-overlay");
+    overlay?.classList.remove("hidden");
+    const status = document.getElementById("loading-status");
+    if (status) {
+      status.textContent = "\u57CE\u5E02\u753B\u9762\u542F\u52A8\u5931\u8D25 \xB7 " + bootStage + " \xB7 " + message;
+      status.style.maxWidth = "min(90vw, 580px)";
+      status.style.color = "#fff";
+      status.style.lineHeight = "1.6";
+    }
+    const holder = overlay?.querySelector(".loader");
+    if (holder && !document.getElementById("nyc-retry-safe")) {
+      const retry = document.createElement("button");
+      retry.id = "nyc-retry-safe";
+      retry.type = "button";
+      retry.textContent = "\u4F7F\u7528\u517C\u5BB9\u6E32\u67D3\u91CD\u8BD5";
+      retry.style.cssText = "margin-top:18px;padding:12px 18px;border-radius:12px;background:#ffc21a;color:#17140a;font-weight:700;min-height:44px";
+      retry.addEventListener("click", () => {
+        try {
+          sessionStorage.setItem("nyc-direct-render", "1");
+        } catch {
+        }
+        window.location.reload();
+      });
+      holder.appendChild(retry);
+    }
+  }
+  window.addEventListener("error", (event) => {
+    if (event.error) showBootFailure(event.error);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    if (event.reason) showBootFailure(event.reason);
+  });
   async function initApp() {
+    reportStage("engine-started");
     const container = document.getElementById("canvas-container");
     const loadingOverlay = document.getElementById("loading-overlay");
     const loadingStatus = document.getElementById("loading-status");
@@ -99104,17 +99164,28 @@ var<${access}> ${name} : ${structName};`;
       loadingStatus.textContent = `Initializing Three.js r${REVISION} WebGPURenderer & TSL Shaders...`;
     }
     const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) || !("gpu" in navigator);
+    const reverseDepth = !forceWebGL2;
+    let useDirectRender = forceWebGL2 && Boolean(globalThis.__NYC_SAFE_WEBGL__);
+    try {
+      useDirectRender || (useDirectRender = forceWebGL2 && sessionStorage.getItem("nyc-direct-render") === "1");
+    } catch {
+    }
+    reportStage("renderer-creating-" + (forceWebGL2 ? "webgl2" : "webgpu"));
     const renderer = new WebGPURenderer({
       antialias: true,
       forceWebGL: forceWebGL2,
       powerPreference: "high-performance",
-      reversedDepthBuffer: true
+      reversedDepthBuffer: reverseDepth
     });
     renderer.setPixelRatio(1);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
     container.appendChild(renderer.domElement);
+    renderer.domElement.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      showBootFailure(new Error("WebGL2 \u56FE\u5F62\u4E0A\u4E0B\u6587\u4E22\u5931\uFF1B\u53EF\u80FD\u4E0E GPU \u5185\u5B58\u6216\u8BBE\u5907\u9A71\u52A8\u6709\u5173\u3002"));
+    });
     let initTimings = [];
     let initMark = performance.now();
     const markInit = (label2) => {
@@ -99122,13 +99193,16 @@ var<${access}> ${name} : ${structName};`;
       initTimings.push(`${label2} ${Math.round(now - initMark)}ms`);
       initMark = now;
     };
+    reportStage("renderer-initializing");
     await renderer.init();
+    reportStage("renderer-ready");
     const backendName = renderer.backend.isWebGPUBackend ? "WebGPU" : "WebGL 2";
     const backendLabel = document.getElementById("touch-backend");
     if (backendLabel) backendLabel.textContent = backendName;
     if (loadingStatus) loadingStatus.textContent = "Rendering with " + backendName + " \xB7 building complete NYC world...";
     console.info("[renderer] " + backendName + " / Three.js r" + REVISION);
     markInit("renderer");
+    reportStage("city-building");
     const scene = new Scene();
     const lightingSystem = new LightingSystem(scene, renderer);
     markInit("lighting");
@@ -99225,6 +99299,7 @@ var<${access}> ${name} : ${structName};`;
         }
       });
     }
+    reportStage("pipeline-building");
     const scenePass = pass(scene, cameraSystem.camera);
     scenePass.renderTarget.storeMultisampledColorBuffer = false;
     const ssrFade = smoothstep(360, 180, positionView.z.negate());
@@ -99258,6 +99333,29 @@ var<${access}> ${name} : ${structName};`;
     const reflections = ssrPass.mul(reflectionMask);
     const colorGrade = createPostProcessing(renderer, scenePassColor, reflections);
     const renderPipeline = new RenderPipeline(renderer, colorGrade.outputNode);
+    const drawScene = () => useDirectRender ? renderer.render(scene, cameraSystem.camera) : renderPipeline.render();
+    const hasVisiblePixels = () => {
+      const gl = renderer.backend?.gl;
+      if (!gl || gl.isContextLost()) return null;
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      if (!w || !h) return null;
+      const previousRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+      try {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.readBuffer(gl.BACK);
+        const rgba = new Uint8Array(4);
+        for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
+          gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+          if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
+        }
+        return false;
+      } catch (error2) {
+        console.warn("[NYC] Cannot sample drawing buffer", error2);
+        return null;
+      } finally {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previousRead);
+      }
+    };
     const modeButtons = document.querySelectorAll("[data-mode]");
     const cameraButtons = document.querySelectorAll("[data-camera]");
     const timeButtons = document.querySelectorAll("[data-time]");
@@ -99618,8 +99716,11 @@ var<${access}> ${name} : ${structName};`;
     const nextTask = () => globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0));
     async function precompileShaders() {
       scene.visible = false;
-      renderPipeline.render();
-      scene.visible = true;
+      try {
+        renderPipeline.render();
+      } finally {
+        scene.visible = true;
+      }
       markInit("postFX");
       const culled = [];
       const jobs = [];
@@ -99670,20 +99771,49 @@ var<${access}> ${name} : ${structName};`;
           setLoadingProgress(done / jobs.length);
         }
       };
-      await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
+      try {
+        await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
+      } finally {
+        renderer.setMRT(null);
+        renderer.setRenderTarget(null);
+        for (const o of culled) o.frustumCulled = true;
+      }
+    }
+    reportStage("shader-compiling");
+    try {
+      if (!useDirectRender) await precompileShaders();
+    } catch (error2) {
+      if (!forceWebGL2) throw error2;
+      console.warn("[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering", error2);
+      useDirectRender = true;
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
-      for (const o of culled) o.frustumCulled = true;
+      reportStage("webgl2-direct-recovery");
     }
-    await precompileShaders();
     markInit("compile");
+    reportStage("first-frame-pending");
     let lastTime = performance.now();
     let elapsed = 0;
     let frameCount = 0;
     let fpsTimer = 0;
     let nextPlayerSave = 0;
     let warmedUp = false;
+    let firstFrameReady = false;
+    let blankFrames = 0;
     if (elFps) elFps.textContent = "60";
+    const drawWithRecovery = () => {
+      try {
+        drawScene();
+      } catch (error2) {
+        if (!forceWebGL2 || useDirectRender) throw error2;
+        console.warn("[NYC] Post-processing render failed, trying direct WebGL2 scene", error2);
+        useDirectRender = true;
+        renderer.setMRT(null);
+        renderer.setRenderTarget(null);
+        reportStage("postfx-render-recovery");
+        drawScene();
+      }
+    };
     renderer.setAnimationLoop((now) => {
       const rawDt = (now - lastTime) * 1e-3;
       lastTime = now;
@@ -99726,19 +99856,41 @@ var<${access}> ${name} : ${structName};`;
             o.frustumCulled = false;
           }
         });
-        renderPipeline.render();
-        for (const o of culled) o.frustumCulled = true;
+        try {
+          drawWithRecovery();
+        } finally {
+          for (const o of culled) o.frustumCulled = true;
+        }
         markInit("warmup");
       }
-      renderPipeline.render();
+      drawWithRecovery();
       if (!warmedUp) {
         warmedUp = true;
         markInit("firstFrame");
-        const device = renderer.backend?.device;
-        const queue = device?.queue;
+      }
+      if (!firstFrameReady) {
+        const visible = hasVisiblePixels();
+        if (visible === false) {
+          blankFrames++;
+          if (blankFrames >= 3 && forceWebGL2 && !useDirectRender) {
+            useDirectRender = true;
+            blankFrames = 0;
+            renderer.setMRT(null);
+            renderer.setRenderTarget(null);
+            reportStage("black-frame-auto-recovery");
+          } else if (blankFrames >= 6 && useDirectRender) {
+            showBootFailure(new Error("\u6E32\u67D3\u5668\u8FDE\u7EED\u8F93\u51FA\u9ED1\u8272\u50CF\u7D20\u3002\u53EF\u80FD\u662F WebGL2 \u6DF1\u5EA6\u7F13\u51B2\u6216 GPU \u4E0A\u4E0B\u6587\u6545\u969C\u3002"));
+            renderer.setAnimationLoop(null);
+          }
+          return;
+        }
+        firstFrameReady = true;
+        reportStage(visible === true ? "first-frame-verified" : "first-frame-submitted");
+        const queue = renderer.backend?.device?.queue;
         const completed = queue && typeof queue.onSubmittedWorkDone === "function" ? queue.onSubmittedWorkDone() : Promise.resolve();
         Promise.resolve(completed).catch(() => {
         }).then(() => {
+          if (bootFailure) return;
           markInit("gpu");
           console.log(`[init] ${initTimings.join(", ")}`);
           initTimings = null;
@@ -99746,6 +99898,7 @@ var<${access}> ${name} : ${structName};`;
           audioSystem.ready = true;
           setLoadingProgress(1);
           nativeGameHost?.ready(controllerManager.activeMode);
+          reportStage("scene-ready");
         });
       }
       frameCount++;
@@ -99771,13 +99924,7 @@ var<${access}> ${name} : ${structName};`;
       }
     });
   }
-  initApp().catch((error2) => {
-    console.error("[NYC startup failed]", error2);
-    const status = document.getElementById("loading-status");
-    if (status) {
-      status.textContent = "Could not start the local renderer. This device may lack the required WebGL2 features or available graphics memory.";
-    }
-  });
+  initApp().catch(showBootFailure);
 })();
 /*! Bundled license information:
 
