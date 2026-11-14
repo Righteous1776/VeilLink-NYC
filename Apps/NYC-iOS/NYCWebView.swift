@@ -61,9 +61,24 @@ struct NYCWebView: UIViewRepresentable {
                   let protocolVersion = packet["protocol"] as? Int,
                   protocolVersion == 1 else { return }
             // These are local HUD state messages only. No game networking is implied.
-            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" {
+            if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" ||
+               kind == "nyc.stage" || kind == "nyc.failure" {
                 bridge.receive(packet)
             }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) {
+            bridge.reportFailure("离线城市导航失败：\(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                     withError error: Error) {
+            bridge.reportFailure("城市页面加载失败：\(error.localizedDescription)")
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            bridge.reportFailure("WebKit 图形或页面进程已被 iOS 终止。可能与 GPU 内存有关。")
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
