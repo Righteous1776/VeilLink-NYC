@@ -390,4 +390,18 @@ body.touch-enabled .touch-action[data-touch-action] {
   body.touch-enabled:not(.native-game-ui) .mode-btn {
     width: clamp(44px, 12vw, 57px);
   }
+  /* The desktop <=360px fallback wraps the toolbar into three rows.
+     On a portrait iPhone it would overlap the restored speed gauge. */
+  body.touch-enabled:not(.native-game-ui) .hud-top-right .toolbar {
+    width: 100%;
+    max-width: 100%;
+    height: var(--bar-h);
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  body.touch-enabled:not(.native-game-ui) .hud-top-right .toolbar > * {
+    flex-shrink: 0;
+  }
 }
