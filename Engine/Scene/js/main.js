@@ -728,9 +728,10 @@ async function initApp() {
     return true;
   }
   window.addEventListener('resize', synchronizeViewport);
-  if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(synchronizeViewport).observe(container);
-  }
+  const viewportObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(synchronizeViewport) : null;
+  viewportObserver?.observe(container);
+  window.addEventListener('pagehide', () => viewportObserver?.disconnect(), { once: true });
   synchronizeViewport();
 
   // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
@@ -870,7 +871,7 @@ async function initApp() {
   renderer.setAnimationLoop((now) => {
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
-    if (!synchronizeViewport()) return;
+    if ((!viewportWidth || !viewportHeight) && !synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
