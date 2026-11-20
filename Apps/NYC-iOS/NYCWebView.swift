@@ -39,7 +39,7 @@ struct NYCWebView: UIViewRepresentable {
         webView.scrollView.bounces = false
 
         guard let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City") else {
-            webView.loadHTMLString("<h2 style='color:white;background:black'>City bundle missing. Run the offline build.</h2>", baseURL: nil)
+            bridge.reportFailure("IPA 内缺少 City/index.html；离线城市没有正确打包。")
             return webView
         }
         webView.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
@@ -66,6 +66,14 @@ struct NYCWebView: UIViewRepresentable {
                kind == "nyc.stage" || kind == "nyc.failure" {
                 bridge.receive(packet)
             }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            bridge.navigationStarted()
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            bridge.navigationFinished()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
