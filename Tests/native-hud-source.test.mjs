@@ -152,3 +152,22 @@ test('native iPhone shows copyable diagnostics on WebKit and JS GPU failure',()=
  assert.match(main,/webglcontextlost/);
  assert.match(main,/sessionStorage\.setItem\('nyc-direct-render', '1'\)/);
 });
+
+test('WebGL2 black-screen guard never treats an unreadable framebuffer as ready', () => {
+ const main=read('Engine/Scene/js/main.js');
+ const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ assert.match(main,/forceWebGL2 && visible === null/);
+ assert.match(main,/unreadableFrames >= 12/);
+ assert.match(main,/gl\.getError\(\) !== gl\.NO_ERROR/);
+ assert.match(main,/first-frame-verified/);
+ assert.match(main,/webgl2-frame-unverifiable/);
+ assert.match(main,/renderer\.setAnimationLoop\(null\)/);
+ assert.match(bridge,/func navigationStarted\(\)/);
+ assert.match(bridge,/func navigationFinished\(\)/);
+ assert.match(bridge,/navigationGeneration == generation/);
+ assert.match(bridge,/DispatchQueue\.main\.asyncAfter/);
+ assert.match(web,/bridge\.navigationFinished\(\)/);
+ assert.match(web,/bridge\.navigationStarted\(\)/);
+ assert.match(web,/IPA 内缺少 City\/index\.html/);
+});
