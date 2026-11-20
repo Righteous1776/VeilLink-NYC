@@ -703,15 +703,35 @@ async function initApp() {
     }
   });
 
-  window.addEventListener('resize', () => {
-    cameraSystem.onResize(window.innerWidth, window.innerHeight);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+  // WKWebView may navigate while its SwiftUI parent still has a zero-sized
+  // frame. A resize event can precede this handler's installation. Track the
+  // real canvas container size as well, without changing render resolution.
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  function synchronizeViewport() {
+    const bounds = container.getBoundingClientRect();
+    const width = Math.round(bounds.width || window.innerWidth);
+    const height = Math.round(bounds.height || window.innerHeight);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 2 || height < 2) {
+      return false;
+    }
+    if (viewportWidth === width && viewportHeight === height) return true;
+    viewportWidth = width;
+    viewportHeight = height;
+    cameraSystem.onResize(width, height);
+    renderer.setSize(width, height);
     placeModeIndicator();
     if (mapSystem.isFullMapOpen) {
       mapSystem.resizeFullCanvas();
       mapSystem.renderFullMap();
     }
-  });
+    return true;
+  }
+  window.addEventListener('resize', synchronizeViewport);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(synchronizeViewport).observe(container);
+  }
+  synchronizeViewport();
 
   // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
   selectMode(controllerManager.activeMode);
@@ -848,6 +868,9 @@ async function initApp() {
     }
   };
   renderer.setAnimationLoop((now) => {
+    // Do not submit or acknowledge GPU frames against a zero-sized initial
+    // WKWebView. The observer/next frame will recover when layout arrives.
+    if (!synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
