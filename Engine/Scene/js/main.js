@@ -298,7 +298,10 @@ async function initApp() {
   const drawScene = () => useDirectRender
     ? renderer.render(scene, cameraSystem.camera) : renderPipeline.render();
   const hasVisiblePixels = () => {
-    const gl = renderer.backend?.gl;
+    // Safari/WKWebView can expose the WebGL2 context on the canvas
+    // even when the Three.js backend wrapper does not expose .gl.
+    const gl = renderer.backend?.gl ||
+      (forceWebGL2 ? renderer.domElement.getContext('webgl2') : null);
     if (!gl || gl.isContextLost()) return null;
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     if (!w || !h) return null;
@@ -308,9 +311,13 @@ async function initApp() {
     try {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.readBuffer(gl.BACK);
+      // An unsupported readBuffer/readPixels combination on iOS must NOT
+      // be interpreted as a successfully rendered scene.
+      if (gl.getError() !== gl.NO_ERROR) return null;
       const rgba = new Uint8Array(4);
       for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
         gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        if (gl.getError() !== gl.NO_ERROR) return null;
         if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
       }
       return false;
@@ -824,6 +831,7 @@ async function initApp() {
   let warmedUp = false; // see the first frame below
   let firstFrameReady = false;
   let blankFrames = 0;
+  let unreadableFrames = 0;
 
   if (elFps) elFps.textContent = '60';
 
@@ -899,6 +907,18 @@ async function initApp() {
     }
     if (!firstFrameReady) {
       const visible = hasVisiblePixels();
+      if (forceWebGL2 && visible === null) {
+        // Previously a null readback was treated as success, hiding the
+        // loader over a potentially black WKWebView. Keep the evidence visible
+        // and allow a deliberate compatibility retry instead.
+        unreadableFrames++;
+        if (unreadableFrames === 1) reportStage('webgl2-frame-unverifiable');
+        if (unreadableFrames >= 12) {
+          showBootFailure(new Error('WebGL2 首帧无法验证：画布像素读取不可用。请复制诊断信息后使用兼容渲染重试。'));
+          renderer.setAnimationLoop(null);
+        }
+        return;
+      }
       if (visible === false) {
         blankFrames++;
         if (blankFrames >= 3 && forceWebGL2 && !useDirectRender) {
@@ -915,8 +935,11 @@ async function initApp() {
         }
         return;
       }
+      // WebGL2 may only report ready when actual nonblack framebuffer pixels
+      // were read. WebGPU has no synchronous readback here, so its queue
+      // completion is the separate (not pixel-verified) success condition.
       firstFrameReady = true;
-      reportStage(visible === true ? 'first-frame-verified' : 'first-frame-submitted');
+      reportStage(visible === true ? 'first-frame-verified' : 'webgpu-frame-submitted');
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
