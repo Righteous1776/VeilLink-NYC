@@ -178,15 +178,15 @@ test('WebGL2 black-screen guard never treats an unreadable framebuffer as ready'
 test('three r187 serial shader precompile keeps original TSL and SSR render path', () => {
  const main=read('Engine/Scene/js/main.js');
  const packageLock=read('package-lock.json');
- assert.match(packageLock,/"three": "0\\.187\\.0"/);
+ assert.match(packageLock,/"three": "0\.187\.0"/);
  assert.match(main,/const COMPILE_POOL = 1;/);
  assert.doesNotMatch(main,/const COMPILE_POOL = 16;/);
- assert.match(main,/await renderer\\.compileAsync\\(object, cameraSystem\\.camera, scene\\)/);
+ assert.match(main,/await renderer\.compileAsync\(object, cameraSystem\.camera, scene\)/);
  assert.match(main,/shader-compile-warning/);
  assert.match(main,/first-frame-after-shader-warnings/);
- assert.match(main,/renderPipeline\\.render\\(\\)/);
- assert.match(main,/scenePass\\.setMRT\\(sceneMRT\\)/);
- assert.match(main,/createPostProcessing\\(renderer/);
- assert.match(main,/buildBoroughs\\(scene/);
- assert.match(main,/buildCityBlocks\\(scene/);
+ assert.match(main,/renderPipeline\.render\(\)/);
+ assert.match(main,/scenePass\.setMRT\(sceneMRT\)/);
+ assert.match(main,/createPostProcessing\(renderer/);
+ assert.match(main,/buildBoroughs\(scene/);
+ assert.match(main,/buildCityBlocks\(scene/);
 });
