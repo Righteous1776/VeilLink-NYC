@@ -36,6 +36,7 @@ final class NYCGameBridge: ObservableObject {
     /// switch, map launch or app background transition.
     @Published private(set) var inputResetID = 0
 
+    private var navigationGeneration = 0
     private weak var webView: WKWebView?
     private var lastAnalog: [String: Double] = [:]
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
@@ -50,12 +51,35 @@ final class NYCGameBridge: ObservableObject {
         inputResetID += 1
     }
 
+    func navigationStarted() {
+        navigationGeneration += 1
+        ready = false
+        mapOpen = false
+        startupStage = "html-navigation"
+        startupError = nil
+        lastAnalog.removeAll()
+        inputResetID += 1
+    }
+
+    func navigationFinished() {
+        let generation = navigationGeneration
+        if startupStage == "html-navigation" { startupStage = "html-loaded" }
+        // This native watchdog continues to work if shader compilation or
+        // the WebKit JavaScript thread stalls before sending another stage.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
+            guard let self = self, self.navigationGeneration == generation,
+                  !self.ready, self.startupError == nil else { return }
+            self.reportFailure("离线 HTML 已加载，但没有收到可验证的 GPU 首帧。最后阶段：" + self.startupStage)
+        }
+    }
+
     func receive(_ message: [String: Any]) {
         guard let version = message["protocol"] as? Int, version == 1,
               let type = message["type"] as? String else { return }
         switch type {
         case "nyc.stage":
-            if let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
+            if startupError == nil,
+               let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
                 startupStage = stage
             }
         case "nyc.failure":
@@ -64,6 +88,8 @@ final class NYCGameBridge: ObservableObject {
             reportFailure(detail)
         case "nyc.ready":
             lastAnalog.removeAll()
+            startupError = nil
+            startupStage = "scene-ready"
             ready = true
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
@@ -91,6 +117,7 @@ final class NYCGameBridge: ObservableObject {
     }
 
     func retryInCompatibilityMode() {
+        navigationGeneration += 1
         ready = false
         startupError = nil
         startupStage = "retrying-webgl2"

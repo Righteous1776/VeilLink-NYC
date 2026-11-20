@@ -298,7 +298,10 @@ async function initApp() {
   const drawScene = () => useDirectRender
     ? renderer.render(scene, cameraSystem.camera) : renderPipeline.render();
   const hasVisiblePixels = () => {
-    const gl = renderer.backend?.gl;
+    // Safari/WKWebView can expose the WebGL2 context on the canvas
+    // even when the Three.js backend wrapper does not expose .gl.
+    const gl = renderer.backend?.gl ||
+      (forceWebGL2 ? renderer.domElement.getContext('webgl2') : null);
     if (!gl || gl.isContextLost()) return null;
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     if (!w || !h) return null;
@@ -308,9 +311,13 @@ async function initApp() {
     try {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.readBuffer(gl.BACK);
+      // An unsupported readBuffer/readPixels combination on iOS must NOT
+      // be interpreted as a successfully rendered scene.
+      if (gl.getError() !== gl.NO_ERROR) return null;
       const rgba = new Uint8Array(4);
       for (const [x, y] of [[0.2, 0.2], [0.5, 0.5], [0.8, 0.8], [0.5, 0.9]]) {
         gl.readPixels(Math.floor(x * (w - 1)), Math.floor(y * (h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        if (gl.getError() !== gl.NO_ERROR) return null;
         if (rgba[0] + rgba[1] + rgba[2] > 18) return true;
       }
       return false;
@@ -696,15 +703,36 @@ async function initApp() {
     }
   });
 
-  window.addEventListener('resize', () => {
-    cameraSystem.onResize(window.innerWidth, window.innerHeight);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+  // WKWebView may navigate while its SwiftUI parent still has a zero-sized
+  // frame. A resize event can precede this handler's installation. Track the
+  // real canvas container size as well, without changing render resolution.
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  function synchronizeViewport() {
+    const bounds = container.getBoundingClientRect();
+    const width = Math.round(bounds.width || window.innerWidth);
+    const height = Math.round(bounds.height || window.innerHeight);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 2 || height < 2) {
+      return false;
+    }
+    if (viewportWidth === width && viewportHeight === height) return true;
+    viewportWidth = width;
+    viewportHeight = height;
+    cameraSystem.onResize(width, height);
+    renderer.setSize(width, height);
     placeModeIndicator();
     if (mapSystem.isFullMapOpen) {
       mapSystem.resizeFullCanvas();
       mapSystem.renderFullMap();
     }
-  });
+    return true;
+  }
+  window.addEventListener('resize', synchronizeViewport);
+  const viewportObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(synchronizeViewport) : null;
+  viewportObserver?.observe(container);
+  window.addEventListener('pagehide', () => viewportObserver?.disconnect(), { once: true });
+  synchronizeViewport();
 
   // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
   selectMode(controllerManager.activeMode);
@@ -721,12 +749,15 @@ async function initApp() {
     loadingStatus.textContent = 'Compiling Shaders & Render Pipelines...';
   }
 
-  // 6b. Shader pre-compilation behind the loading screen. compileAsync() builds the node graphs in slices and has the GPU
-  //     process compile the pipelines in parallel, but after every 8 ms slice it waits for a rendered frame, which
-  //     leaves the main thread idle about half the time while nothing else animates; several calls side by side keep
-  //     it busy (warm cache: 2.1 s instead of 4.0 s). (Rendering straight away compiled ~500 pipelines one after
-  //     another: ~25 s with a cold shader cache.)
-  const COMPILE_POOL = 16;
+  // 6b. Shader pre-compilation behind the loading screen. Three.js r187 has
+  //     a confirmed concurrent compileAsync() state-race (#35315, fixed for
+  //     r188): concurrent calls share mutable _precompilationState, target and
+  //     MRT state. Serialize the async calls until our pinned Three.js version
+  //     is upgraded and verified. This changes startup scheduling ONLY; it
+  //     does not remove any shader, scene effect, geometry or texture.
+  const COMPILE_POOL = 1;
+  let shaderCompileErrors = 0;
+  let firstShaderCompileError = '';
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   async function precompileShaders() {
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
@@ -771,13 +802,18 @@ async function initApp() {
     renderer.setRenderTarget(scenePass.renderTarget);
     renderer.setMRT(sceneMRT);
     const compile = async (object) => {
-      // Each compile starts in a task of its own: compileAsync() keeps one precompilation state on the renderer,
-      // which must not be mid-step for two of them in the same microtask checkpoint
+      // Prevent overlapping compileAsync calls on the same renderer in r187.
+      // Yield only BETWEEN render objects, not inside another live compile.
       await nextTask();
       try {
         await renderer.compileAsync(object, cameraSystem.camera, scene);
       } catch (e) {
-        console.warn('[compile]', e); // the warm-up frame compiles it instead
+        shaderCompileErrors++;
+        if (!firstShaderCompileError) firstShaderCompileError = String(e?.message || e).slice(0, 180);
+        console.warn('[NYC shader compile failed]', object.name || object.type, e);
+        if (shaderCompileErrors === 1) reportStage('shader-compile-warning');
+        // The later visible-frame pass is still attempted: a compileAsync
+        // error is not proof that the actual draw cannot compile the shader.
       }
     };
     let next = 0;
@@ -813,7 +849,7 @@ async function initApp() {
     reportStage('webgl2-direct-recovery');
   }
   markInit('compile');
-  reportStage('first-frame-pending');
+  reportStage(shaderCompileErrors ? 'first-frame-after-shader-warnings' : 'first-frame-pending');
 
   // 6. Animation Loop
   let lastTime = performance.now();
@@ -824,6 +860,7 @@ async function initApp() {
   let warmedUp = false; // see the first frame below
   let firstFrameReady = false;
   let blankFrames = 0;
+  let unreadableFrames = 0;
 
   if (elFps) elFps.textContent = '60';
 
@@ -840,6 +877,9 @@ async function initApp() {
     }
   };
   renderer.setAnimationLoop((now) => {
+    // Do not submit or acknowledge GPU frames against a zero-sized initial
+    // WKWebView. The observer/next frame will recover when layout arrives.
+    if ((!viewportWidth || !viewportHeight) && !synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -899,6 +939,20 @@ async function initApp() {
     }
     if (!firstFrameReady) {
       const visible = hasVisiblePixels();
+      if (forceWebGL2 && visible === null) {
+        // Previously a null readback was treated as success, hiding the
+        // loader over a potentially black WKWebView. Keep the evidence visible
+        // and allow a deliberate compatibility retry instead.
+        unreadableFrames++;
+        if (unreadableFrames === 1) reportStage('webgl2-frame-unverifiable');
+        if (unreadableFrames >= 12) {
+          showBootFailure(new Error('WebGL2 首帧无法验证：画布像素读取不可用。' +
+            (shaderCompileErrors ? ' 着色器预编译失败 ' + shaderCompileErrors + ' 次：' + firstShaderCompileError : '') +
+            ' 请复制诊断信息后使用兼容渲染重试。'));
+          renderer.setAnimationLoop(null);
+        }
+        return;
+      }
       if (visible === false) {
         blankFrames++;
         if (blankFrames >= 3 && forceWebGL2 && !useDirectRender) {
@@ -910,13 +964,18 @@ async function initApp() {
           renderer.setRenderTarget(null);
           reportStage('black-frame-auto-recovery');
         } else if (blankFrames >= 6 && useDirectRender) {
-          showBootFailure(new Error('渲染器连续输出黑色像素。可能是 WebGL2 深度缓冲或 GPU 上下文故障。'));
+          showBootFailure(new Error('渲染器连续输出黑色像素。' +
+            (shaderCompileErrors ? ' 着色器预编译失败 ' + shaderCompileErrors + ' 次：' + firstShaderCompileError : '') +
+            ' 可能是 WebGL2 着色器、深度缓冲或 GPU 上下文故障。'));
           renderer.setAnimationLoop(null);
         }
         return;
       }
+      // WebGL2 may only report ready when actual nonblack framebuffer pixels
+      // were read. WebGPU has no synchronous readback here, so its queue
+      // completion is the separate (not pixel-verified) success condition.
       firstFrameReady = true;
-      reportStage(visible === true ? 'first-frame-verified' : 'first-frame-submitted');
+      reportStage(visible === true ? 'first-frame-verified' : 'webgpu-frame-submitted');
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
