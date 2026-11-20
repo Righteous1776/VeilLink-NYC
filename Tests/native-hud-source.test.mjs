@@ -159,7 +159,8 @@ test('WebGL2 black-screen guard never treats an unreadable framebuffer as ready'
  const web=read('Apps/NYC-iOS/NYCWebView.swift');
  assert.match(main,/forceWebGL2 && visible === null/);
  assert.match(main,/new ResizeObserver\(synchronizeViewport\)/);
- assert.match(main,/if \(!synchronizeViewport\(\)\) return;/);
+ assert.match(main,/viewportObserver\?\.observe\(container\)/);
+ assert.match(main,/!viewportWidth \|\| !viewportHeight/);
  assert.match(main,/unreadableFrames >= 12/);
  assert.match(main,/gl\.getError\(\) !== gl\.NO_ERROR/);
  assert.match(main,/first-frame-verified/);
