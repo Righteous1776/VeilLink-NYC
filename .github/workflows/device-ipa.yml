@@ -3,7 +3,7 @@ name: Build unsigned iOS 15 device IPA
 on:
   workflow_dispatch:
   push:
-    branches: [feat/unsigned-device-ipa-build, feat/restore-original-hud-mobile-20261113]
+    branches: [feat/unsigned-device-ipa-build, feat/restore-original-hud-mobile-20261113, fix/ios15-first-frame-black-screen-20261121]
     paths:
       - 'Apps/**'
       - 'Assets/**'
