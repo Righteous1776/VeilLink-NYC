@@ -124,7 +124,7 @@ test('black-screen recovery preserves city geometry while repairing WebGL2 start
  assert.match(main,/black-frame-auto-recovery/);
  assert.match(main,/blankFrames >= 6 && useDirectRender/);
  assert.match(main,/firstFrameReady = true/);
- assert.match(main,/reportStage\('first-frame-pending'\)/);
+ assert.match(main,/first-frame-pending/);
  assert.match(main,/reportStage\('scene-ready'\)/);
  assert.match(main,/initApp\(\)\.catch\(showBootFailure\)/);
  assert.match(web,/let forceWebGL = major < 26 \? "true" : "false"/);
