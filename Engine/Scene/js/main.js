@@ -27,6 +27,7 @@ import { CityAudioSystem } from './audio-system.js';
 let bootStage = 'script-loaded';
 let bootFailure = false;
 function reportStage(stage) {
+  if (bootFailure) return;
   bootStage = stage;
   try {
     globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
@@ -61,7 +62,12 @@ function showBootFailure(error) {
     retry.textContent = '使用兼容渲染重试';
     retry.style.cssText = 'margin-top:18px;padding:12px 18px;border-radius:12px;background:#ffc21a;color:#17140a;font-weight:700;min-height:44px';
     retry.addEventListener('click', () => {
-      try { sessionStorage.setItem('nyc-direct-render', '1'); } catch {}
+      try {
+        sessionStorage.setItem('nyc-force-webgl2', '1');
+        sessionStorage.setItem('nyc-direct-render', '1');
+      } catch {}
+      // The location hash also works when file:// storage is unavailable.
+      window.location.hash = 'nyc-webgl2';
       window.location.reload();
     });
     holder.appendChild(retry);
@@ -88,17 +94,40 @@ async function initApp() {
     loadingStatus.textContent = `Initializing Three.js r${THREE.REVISION} WebGPURenderer & TSL Shaders...`;
   }
 
-  // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer
-  // iOS 15 WKWebView exposes WebGL 2, not WebGPU. Keep the same TSL
-  // scene/materials and select Three.js' supported WebGL 2 backend.
-  // The native shell explicitly forces this mode on iOS 15/16.
-  const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+  // 1. iOS 26 / iPhone 13 Pro: prefer WebGPU when an actual WebGPU adapter
+  // exists in WKWebView. Safari support alone does not prove availability.
+  // Keep the complete original TSL / MRT / SSR / bloom graph for this backend.
+  const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
+  if (isIOS26) document.body.classList.add('ios26-game');
+  let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+    Boolean(globalThis.__NYC_RETRY_WEBGL2__) ||
     !('gpu' in navigator);
+  let requestedDirectRender = Boolean(globalThis.__NYC_SAFE_WEBGL__);
+  try {
+    forceWebGL2 ||= sessionStorage.getItem('nyc-force-webgl2') === '1';
+    requestedDirectRender ||= sessionStorage.getItem('nyc-direct-render') === '1';
+  } catch { /* Local file storage may be unavailable in WKWebView. */ }
+  forceWebGL2 ||= window.location.hash === '#nyc-webgl2';
+  if (isIOS26 && !forceWebGL2) {
+    reportStage('ios26-webgpu-adapter-probe');
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) {
+        forceWebGL2 = true;
+        reportStage('ios26-webgpu-no-adapter-webgl2');
+      } else {
+        reportStage('ios26-webgpu-adapter-available');
+      }
+    } catch (error) {
+      console.warn('[NYC iOS26] WebGPU adapter unavailable; selecting WebGL2', error);
+      forceWebGL2 = true;
+      reportStage('ios26-webgpu-probe-error-webgl2');
+    }
+  }
   // The WebGL2 backend cannot assume EXT_clip_control support. Reverse-Z
   // could depth-reject the whole city and present a black framebuffer.
   const reverseDepth = !forceWebGL2;
-  let useDirectRender = forceWebGL2 && Boolean(globalThis.__NYC_SAFE_WEBGL__);
-  try { useDirectRender ||= forceWebGL2 && sessionStorage.getItem('nyc-direct-render') === '1'; } catch {}
+  let useDirectRender = forceWebGL2 && requestedDirectRender;
   reportStage('renderer-creating-' + (forceWebGL2 ? 'webgl2' : 'webgpu'));
   const renderer = new THREE.WebGPURenderer({
     antialias: true,
@@ -107,7 +136,10 @@ async function initApp() {
     reversedDepthBuffer: reverseDepth
   });
   renderer.setPixelRatio(1.0);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  // The native layout can still be settling while the renderer initializes.
+  // Allocate the full canvas once synchronizeViewport has a measured size.
+  if (isIOS26) renderer.setSize(1, 1);
+  else renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
   container.appendChild(renderer.domElement);
@@ -125,9 +157,46 @@ async function initApp() {
     initMark = now;
   };
 
-  reportStage('renderer-initializing');
-  await renderer.init();
-  reportStage('renderer-ready');
+  reportStage(forceWebGL2 ? 'renderer-initializing-webgl2' : 'renderer-initializing-webgpu');
+  try {
+    await renderer.init();
+  } catch (error) {
+    if (isIOS26 && !forceWebGL2) {
+      // A device/adapter creation failure must not strand the offline app.
+      reportStage('ios26-webgpu-init-failed-webgl2-reload');
+      console.warn('[NYC iOS26] WebGPU init failed; retrying complete scene with WebGL2', error);
+      try {
+        sessionStorage.setItem('nyc-force-webgl2', '1');
+      } catch {
+        window.location.hash = 'nyc-webgl2';
+      }
+      window.location.reload();
+      return;
+    }
+    throw error;
+  }
+  // r187 may silently instantiate a WebGLBackend when a GPU adapter exists
+  // but device init fails. Renderer depth settings were made for WebGPU;
+  // restart with explicit WebGL2 rather than render with wrong reverse-Z.
+  if (isIOS26 && !forceWebGL2 && !renderer.backend.isWebGPUBackend) {
+    reportStage('ios26-webgpu-backend-fallback-reload');
+    try { sessionStorage.setItem('nyc-force-webgl2', '1'); }
+    catch { window.location.hash = 'nyc-webgl2'; }
+    window.location.reload();
+    return;
+  }
+  reportStage(renderer.backend.isWebGPUBackend ? 'ios26-webgpu-ready' : 'renderer-ready-webgl2');
+  if (renderer.backend.isWebGPUBackend) {
+    const gpuDevice = renderer.backend.device;
+    gpuDevice?.addEventListener?.('uncapturederror', (event) => {
+      reportStage('webgpu-uncaptured-error');
+      showBootFailure(event.error || new Error('iOS 26 WebGPU shader/pipeline error'));
+    });
+    gpuDevice?.lost?.then((reason) => {
+      reportStage('webgpu-device-lost');
+      showBootFailure(new Error('iOS 26 WebGPU device lost: ' + String(reason?.message || reason?.reason || 'unknown')));
+    }).catch((error) => console.warn('[NYC] WebGPU device-loss monitor', error));
+  }
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
@@ -136,11 +205,12 @@ async function initApp() {
   markInit('renderer');
 
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
-  reportStage('city-building');
+  reportStage('lighting-initializing');
   const scene = new THREE.Scene();
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
+  reportStage('city-building');
   if (loadingStatus) {
     loadingStatus.textContent = 'Constructing Manhattan Grid, Landmarks & Streetscape...';
   }
@@ -708,16 +778,18 @@ async function initApp() {
   // real canvas container size as well, without changing render resolution.
   let viewportWidth = 0;
   let viewportHeight = 0;
+  let viewportAvailable = false;
+  let viewportRevision = 0;
   function synchronizeViewport() {
     const bounds = container.getBoundingClientRect();
-    const width = Math.round(bounds.width || window.innerWidth);
-    const height = Math.round(bounds.height || window.innerHeight);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 2 || height < 2) {
-      return false;
-    }
+    const width = Math.round(isIOS26 ? bounds.width : bounds.width || window.innerWidth);
+    const height = Math.round(isIOS26 ? bounds.height : bounds.height || window.innerHeight);
+    viewportAvailable = Number.isFinite(width) && Number.isFinite(height) && width >= 2 && height >= 2;
+    if (!viewportAvailable) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
+    viewportRevision++;
     cameraSystem.onResize(width, height);
     renderer.setSize(width, height);
     placeModeIndicator();
@@ -837,9 +909,16 @@ async function initApp() {
     }
   }
 
-  reportStage('shader-compiling');
   try {
-    if (!useDirectRender) await precompileShaders();
+    if (isIOS26) {
+      // Let Three.js compile and upload on demand for the camera's visible
+      // scene. Walking every city material here forces an offscreen startup
+      // workload before the real frame and its shadow passes.
+      reportStage('ios26-visible-scene-startup');
+    } else if (!useDirectRender) {
+      reportStage('shader-compiling');
+      await precompileShaders();
+    }
   } catch (error) {
     if (!forceWebGL2) throw error;
     console.warn('[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering', error);
@@ -859,6 +938,7 @@ async function initApp() {
   let nextPlayerSave = 0;
   let warmedUp = false; // see the first frame below
   let firstFrameReady = false;
+  let waitingForFirstFrame = false;
   let blankFrames = 0;
   let unreadableFrames = 0;
 
@@ -877,9 +957,10 @@ async function initApp() {
     }
   };
   renderer.setAnimationLoop((now) => {
+    if (bootFailure || waitingForFirstFrame) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
-    if ((!viewportWidth || !viewportHeight) && !synchronizeViewport()) return;
+    if (!viewportAvailable && !synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -910,10 +991,10 @@ async function initApp() {
     lightingSystem.update(cameraSystem.currentPos);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
+    if (isIOS26 || warmedUp) updateSceneCulling(cameraSystem.camera.position);
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
-    if (!warmedUp) {
+    if (!warmedUp && !isIOS26) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
       // map passes): with frustum culling off, every visible material's pipelines compile now instead of stalling the
       // first time the camera turns towards it (one chunk / shadow stand-in per shared pipeline is enough)
@@ -932,7 +1013,17 @@ async function initApp() {
       finally { for (const o of culled) o.frustumCulled = true; }
       markInit('warmup');
     }
-    drawWithRecovery();
+    if (!warmedUp) {
+      const backend = forceWebGL2 ? 'webgl2' : 'webgpu';
+      reportStage('first-frame-drawing-' + backend + (useDirectRender ? '-direct' : '-postfx'));
+    }
+    try {
+      drawWithRecovery();
+    } catch (error) {
+      showBootFailure(error);
+      renderer.setAnimationLoop(null);
+      return;
+    }
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
@@ -974,15 +1065,21 @@ async function initApp() {
       // WebGL2 may only report ready when actual nonblack framebuffer pixels
       // were read. WebGPU has no synchronous readback here, so its queue
       // completion is the separate (not pixel-verified) success condition.
-      firstFrameReady = true;
+      waitingForFirstFrame = true;
+      const submittedViewport = viewportRevision;
       reportStage(visible === true ? 'first-frame-verified' : 'webgpu-frame-submitted');
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
       const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
         ? queue.onSubmittedWorkDone() : Promise.resolve();
-      Promise.resolve(completed).catch(() => {}).then(() => {
+      completed.then(() => {
         if (bootFailure) return;
+        waitingForFirstFrame = false;
+        // Resizing the canvas can retire the drawable while the GPU is busy.
+        // Confirm a fresh frame for the current canvas before enabling input.
+        if (!viewportAvailable || submittedViewport !== viewportRevision) return;
+        firstFrameReady = true;
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
@@ -991,6 +1088,9 @@ async function initApp() {
         setLoadingProgress(1);
         nativeGameHost?.ready(controllerManager.activeMode);
         reportStage('scene-ready');
+      }).catch(error => {
+        showBootFailure(error);
+        renderer.setAnimationLoop(null);
       });
     }
 

@@ -13,12 +13,12 @@ struct NYCWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(context.coordinator, name: "veillinkGame")
-        // Force WebGL2 across supported iOS WKWebViews until their WebGPU
-        // pipeline has been verified on real hardware. The desktop still
-        // retains its original WebGPU SSR and bloom pipeline. This does not
-        // remove a single scene object, node material, or borough asset.
+        // Safari/WebKit 26 ships WebGPU. Prefer it on iOS 26, but the bundled
+        // engine still probes an actual adapter before selecting its backend.
+        // Older iOS versions retain the WebGL2 path. No scene assets or effects
+        // are removed for the iPhone 13 Pro / A15 target.
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        let forceWebGL = "true"
+        let forceWebGL = major < 26 ? "true" : "false"
         let nativeUIFlag = nativeHUDEnabled ? "true" : "false"
         let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeUIFlag);"
         configuration.userContentController.addUserScript(WKUserScript(
@@ -37,12 +37,16 @@ struct NYCWebView: UIViewRepresentable {
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
+        // A paired Mac can inspect WebKit shader/GPU errors on debug builds.
+        #if DEBUG
+        if #available(iOS 16.4, *) { webView.isInspectable = true }
+        #endif
 
         guard let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City") else {
             bridge.reportFailure("IPA 内缺少 City/index.html；离线城市没有正确打包。")
             return webView
         }
-        webView.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
+        bridge.loadCity(at: city)
         return webView
     }
 
@@ -50,6 +54,7 @@ struct NYCWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let bridge: NYCGameBridge
+        private var activeNavigation: WKNavigation?
         init(bridge: NYCGameBridge) { self.bridge = bridge }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -69,25 +74,30 @@ struct NYCWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            activeNavigation = navigation
             bridge.navigationStarted()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.navigationFinished()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                      withError error: Error) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.reportFailure("离线城市导航失败：\(error.localizedDescription)")
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                      withError error: Error) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.reportFailure("城市页面加载失败：\(error.localizedDescription)")
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            bridge.reportFailure("WebKit 图形或页面进程已被 iOS 终止。可能与 GPU 内存有关。")
+            activeNavigation = nil
+            bridge.webContentProcessTerminated()
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

@@ -444,3 +444,36 @@ body.touch-enabled .touch-action[data-touch-action] {
 @media (orientation: portrait) and (max-width: 650px) and (max-height: 610px) {
   body.touch-enabled:not(.native-game-ui) .touch-look-hint { display: none; }
 }
+
+/* iOS 26 / iPhone 13 Pro landscape class (approximately 844 x 390 CSS px).
+   Original HUD / map / mode controls remain visible and interactive.
+   Viewport-fitting rules, not an unverified hardware model detection. */
+@media (orientation: landscape) and (min-width: 780px) and (max-width: 900px) and (max-height: 430px) {
+  body.ios26-game.touch-enabled:not(.native-game-ui) .hud-top-left {
+    left: max(14px, env(safe-area-inset-left));
+    top: max(7px, env(safe-area-inset-top));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) .hud-top-right {
+    right: max(14px, env(safe-area-inset-right));
+    max-width: 52vw;
+    top: max(7px, env(safe-area-inset-top));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) .hud-bottom-left {
+    left: max(14px, env(safe-area-inset-left));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) .hud-bottom-right {
+    right: max(14px, env(safe-area-inset-right));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) #touch-controls {
+    left: max(14px, env(safe-area-inset-left));
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(7px, env(safe-area-inset-bottom));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) .hud-bottom-center {
+    bottom: max(7px, env(safe-area-inset-bottom));
+  }
+  body.ios26-game.touch-enabled:not(.native-game-ui) .toolbar {
+    overflow-x: auto;
+    touch-action: pan-x;
+  }
+}

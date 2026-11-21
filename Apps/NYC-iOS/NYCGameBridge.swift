@@ -38,11 +38,22 @@ final class NYCGameBridge: ObservableObject {
 
     private var navigationGeneration = 0
     private weak var webView: WKWebView?
+    private var cityURL: URL?
+    private var forcedWebGL2 = false
+    private var directRender = false
+    private var startupRecoveryReason: String?
+    private var reachedReady = false
     private var lastAnalog: [String: Double] = [:]
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
 
     func attach(_ webView: WKWebView) {
+        navigationGeneration += 1
         self.webView = webView
+        cityURL = nil
+        forcedWebGL2 = false
+        directRender = false
+        startupRecoveryReason = nil
+        reachedReady = false
         self.ready = false
         self.mapOpen = false
         startupStage = "webview-loading"
@@ -51,25 +62,40 @@ final class NYCGameBridge: ObservableObject {
         inputResetID += 1
     }
 
+    func loadCity(at url: URL) {
+        cityURL = url
+        webView?.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
     func navigationStarted() {
         navigationGeneration += 1
         ready = false
+        reachedReady = false
         mapOpen = false
         startupStage = "html-navigation"
         startupError = nil
         lastAnalog.removeAll()
         inputResetID += 1
+        startNavigationWatchdog()
     }
 
     func navigationFinished() {
-        let generation = navigationGeneration
         if startupStage == "html-navigation" { startupStage = "html-loaded" }
+    }
+
+    private func startNavigationWatchdog() {
+        let generation = navigationGeneration
         // This native watchdog continues to work if shader compilation or
         // the WebKit JavaScript thread stalls before sending another stage.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
+        // A15 cold starts compile the visible r187 TSL pipelines on demand.
+        // Allow time for that first frame even when the JS thread is busy.
+        let timeout: TimeInterval = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 180 : 75
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self = self, self.navigationGeneration == generation,
-                  !self.ready, self.startupError == nil else { return }
-            self.reportFailure("离线 HTML 已加载，但没有收到可验证的 GPU 首帧。最后阶段：" + self.startupStage)
+                  !self.reachedReady, self.startupError == nil else { return }
+            if self.isWebGPUStartupStage,
+               self.recoverStartupWithWebGL2("等待首帧超时（\(self.startupStage)）") { return }
+            self.reportFailure("启动超时，未收到首帧。最后阶段：" + self.startupStage)
         }
     }
 
@@ -85,12 +111,14 @@ final class NYCGameBridge: ObservableObject {
         case "nyc.failure":
             if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
             let detail = message["detail"] as? String ?? "Unknown rendering failure"
+            if isWebGPUStartupStage, recoverStartupWithWebGL2("\(startupStage) · \(detail.prefix(140))") { return }
             reportFailure(detail)
         case "nyc.ready":
             lastAnalog.removeAll()
             startupError = nil
             startupStage = "scene-ready"
             ready = true
+            reachedReady = true
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
             }
@@ -111,24 +139,60 @@ final class NYCGameBridge: ObservableObject {
     /// Visible on-screen diagnostics even if the JS canvas or WebKit GPU process disappears.
     func reportFailure(_ message: String) {
         ready = false
-        startupError = String(message.prefix(400))
+        let priorFailure = startupRecoveryReason.map { "首次失败：\($0)。当前：" } ?? ""
+        startupError = String((priorFailure + message).prefix(400))
         lastAnalog.removeAll()
         inputResetID += 1
     }
 
+    func webContentProcessTerminated() {
+        if recoverStartupWithWebGL2("WebKit 页面内容进程退出（\(startupStage)）") { return }
+        reportFailure("WebKit 页面内容进程已退出。终止原因需查看 iOS 诊断日志。")
+    }
+
+    private var isWebGPUStartupStage: Bool {
+        switch startupStage {
+        case "ios26-webgpu-adapter-probe", "renderer-initializing-webgpu",
+             "first-frame-drawing-webgpu-postfx", "webgpu-frame-submitted",
+             "webgpu-device-lost", "webgpu-uncaptured-error": return true
+        default: return false
+        }
+    }
+
+    private func recoverStartupWithWebGL2(_ reason: String) -> Bool {
+        guard !reachedReady, !forcedWebGL2, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
+              let webView = webView, let cityURL = cityURL else { return false }
+        startupRecoveryReason = reason
+        reloadCity(cityURL, in: webView, direct: false)
+        return true
+    }
+
     func retryInCompatibilityMode() {
+        guard let webView = webView, let cityURL = cityURL else { return }
+        reloadCity(cityURL, in: webView, direct: true)
+    }
+
+    private func reloadCity(_ url: URL, in webView: WKWebView, direct: Bool) {
         navigationGeneration += 1
         ready = false
         startupError = nil
         startupStage = "retrying-webgl2"
         lastAnalog.removeAll()
         inputResetID += 1
-        guard let webView = webView else { return }
-        // The optional mode bypasses MRT/SSR/bloom, not city geometry, input,
-        // materials, lighting presets or offline borough datasets.
-        webView.evaluateJavaScript("try { sessionStorage.setItem('nyc-direct-render', '1'); } catch (e) {}") { _, _ in
-            webView.reload()
+        let scripts = webView.configuration.userContentController
+        // A terminated page cannot persist retry flags. Install them in the
+        // next document from native code and load the bundled file again.
+        if !forcedWebGL2 {
+            forcedWebGL2 = true
+            scripts.addUserScript(WKUserScript(source: "window.__NYC_RETRY_WEBGL2__ = true;",
+                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        if direct && !directRender {
+            directRender = true
+            scripts.addUserScript(WKUserScript(source: "window.__NYC_SAFE_WEBGL__ = true;",
+                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        loadCity(at: url)
     }
 
     private func command(_ kind: String, _ fields: [String: Any] = [:]) {
