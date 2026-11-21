@@ -61,7 +61,12 @@ function showBootFailure(error) {
     retry.textContent = '使用兼容渲染重试';
     retry.style.cssText = 'margin-top:18px;padding:12px 18px;border-radius:12px;background:#ffc21a;color:#17140a;font-weight:700;min-height:44px';
     retry.addEventListener('click', () => {
-      try { sessionStorage.setItem('nyc-direct-render', '1'); } catch {}
+      try {
+        sessionStorage.setItem('nyc-force-webgl2', '1');
+        sessionStorage.setItem('nyc-direct-render', '1');
+      } catch {}
+      // The location hash also works when file:// storage is unavailable.
+      window.location.hash = 'nyc-webgl2';
       window.location.reload();
     });
     holder.appendChild(retry);
@@ -88,17 +93,39 @@ async function initApp() {
     loadingStatus.textContent = `Initializing Three.js r${THREE.REVISION} WebGPURenderer & TSL Shaders...`;
   }
 
-  // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer
-  // iOS 15 WKWebView exposes WebGL 2, not WebGPU. Keep the same TSL
-  // scene/materials and select Three.js' supported WebGL 2 backend.
-  // The native shell explicitly forces this mode on iOS 15/16.
-  const forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+  // 1. iOS 26 / iPhone 13 Pro: prefer WebGPU when an actual WebGPU adapter
+  // exists in WKWebView. Safari support alone does not prove availability.
+  // Keep the complete original TSL / MRT / SSR / bloom graph for this backend.
+  const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
+  if (isIOS26) document.body.classList.add('ios26-game');
+  let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     !('gpu' in navigator);
+  let requestedDirectRender = Boolean(globalThis.__NYC_SAFE_WEBGL__);
+  try {
+    forceWebGL2 ||= sessionStorage.getItem('nyc-force-webgl2') === '1';
+    requestedDirectRender ||= sessionStorage.getItem('nyc-direct-render') === '1';
+  } catch { /* Local file storage may be unavailable in WKWebView. */ }
+  forceWebGL2 ||= window.location.hash === '#nyc-webgl2';
+  if (isIOS26 && !forceWebGL2) {
+    reportStage('ios26-webgpu-adapter-probe');
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) {
+        forceWebGL2 = true;
+        reportStage('ios26-webgpu-no-adapter-webgl2');
+      } else {
+        reportStage('ios26-webgpu-adapter-available');
+      }
+    } catch (error) {
+      console.warn('[NYC iOS26] WebGPU adapter unavailable; selecting WebGL2', error);
+      forceWebGL2 = true;
+      reportStage('ios26-webgpu-probe-error-webgl2');
+    }
+  }
   // The WebGL2 backend cannot assume EXT_clip_control support. Reverse-Z
   // could depth-reject the whole city and present a black framebuffer.
   const reverseDepth = !forceWebGL2;
-  let useDirectRender = forceWebGL2 && Boolean(globalThis.__NYC_SAFE_WEBGL__);
-  try { useDirectRender ||= forceWebGL2 && sessionStorage.getItem('nyc-direct-render') === '1'; } catch {}
+  let useDirectRender = forceWebGL2 && requestedDirectRender;
   reportStage('renderer-creating-' + (forceWebGL2 ? 'webgl2' : 'webgpu'));
   const renderer = new THREE.WebGPURenderer({
     antialias: true,
@@ -126,8 +153,47 @@ async function initApp() {
   };
 
   reportStage('renderer-initializing');
-  await renderer.init();
-  reportStage('renderer-ready');
+  try {
+    await renderer.init();
+  } catch (error) {
+    if (isIOS26 && !forceWebGL2) {
+      // A device/adapter creation failure must not strand the offline app.
+      reportStage('ios26-webgpu-init-failed-webgl2-reload');
+      console.warn('[NYC iOS26] WebGPU init failed; retrying complete scene with WebGL2', error);
+      try {
+        sessionStorage.setItem('nyc-force-webgl2', '1');
+      } catch {
+        window.location.hash = 'nyc-webgl2';
+      }
+      window.location.reload();
+      return;
+    }
+    throw error;
+  }
+  // r187 may silently instantiate a WebGLBackend when a GPU adapter exists
+  // but device init fails. Renderer depth settings were made for WebGPU;
+  // restart with explicit WebGL2 rather than render with wrong reverse-Z.
+  if (isIOS26 && !forceWebGL2 && !renderer.backend.isWebGPUBackend) {
+    reportStage('ios26-webgpu-backend-fallback-reload');
+    try { sessionStorage.setItem('nyc-force-webgl2', '1'); }
+    catch { window.location.hash = 'nyc-webgl2'; }
+    window.location.reload();
+    return;
+  }
+  reportStage(renderer.backend.isWebGPUBackend ? 'ios26-webgpu-ready' : 'renderer-ready-webgl2');
+  if (renderer.backend.isWebGPUBackend) {
+    const gpuDevice = renderer.backend.device;
+    gpuDevice?.addEventListener?.('uncapturederror', (event) => {
+      reportStage('webgpu-uncaptured-error');
+      showBootFailure(event.error || new Error('iOS 26 WebGPU shader/pipeline error'));
+    });
+    gpuDevice?.lost?.then((reason) => {
+      if (!document.hidden) {
+        reportStage('webgpu-device-lost');
+        showBootFailure(new Error('iOS 26 WebGPU device lost: ' + String(reason?.message || reason?.reason || 'unknown')));
+      }
+    }).catch((error) => console.warn('[NYC] WebGPU device-loss monitor', error));
+  }
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
