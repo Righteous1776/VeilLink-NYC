@@ -8,12 +8,12 @@
 - iOS 26 without WebGPU adapter: select WebGL2 (the full scene remains; advanced postprocessing still attempted).
 - If WebGPU renderer initialization fails or silently falls back to WebGL under GPU depth settings: reload once with explicit WebGL2 to prevent reversed-depth black output. The session-scoped fallback flag or URL fragment prevents endless adapter retries.
 - User-requested compatibility retry deliberately selects WebGL2 **and** direct full-scene rendering. It may bypass MRT/SSR/bloom while investigating errors; this is opt-in recovery, not the iOS 26 default or a claim of equal graphical effects.
-- Three.js remains pinned at 0.187.0 and precompiles shaders serially to avoid r187's concurrent renderer-state conflict. Do not switch back to 16-worker precompile on this version.
+- Three.js remains pinned at 0.187.0. iOS 26 compiles visible shaders on demand with normal scene culling before the first draw and waits for the first WebGPU submission before continuing the frame loop. The whole-city serial precompile and offscreen warm-up still serve the other platforms.
 
 ## Source changes
 - `Apps/NYC-iOS/NYCWebView.swift`: WebGPU-capable iOS 26 bootstrap flag, DEBUG Web Inspector availability, preserved original HTML HUD.
 - `Engine/Scene/js/main.js`: adapter probe; runtime backend checks; WebGPU lost-device and uncaptured-error diagnostics; explicit WebGL2 reload when GPU backend is unavailable; no changes to scene fidelity.
-- `Apps/NYC-iOS/NYCGameBridge.swift`: compatibility retry pins WebGL2 + direct-render mode, with location-hash fallback if local file storage is unavailable; iOS 26 watchdog extended for cold serial shader compilation.
+- `Apps/NYC-iOS/NYCGameBridge.swift`: when WebContent terminates before readiness on iOS 26, native code reloads the bundled file once with WebGL2 and attempts the usual post-processing pipeline. Manual compatibility retry selects WebGL2 with direct rendering. Both retry modes inject their flags before document scripts run and can recover after the original page process exits.
 - `Runtime/mobile.css`: additive safe-area layout for approximately 780–900 × <430 CSS-pixel landscape viewports; brand/radar/vehicle telemetry/modes remain visible.
 - `.github/workflows/ios.yml` / `device-ipa.yml`: macOS 26 and Xcode 26 toolchain; optional iPhone 13 Pro simulator boot/screenshot; independent unsigned ARM64 IPA build.
 

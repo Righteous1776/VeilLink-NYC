@@ -144,7 +144,7 @@ test('native iPhone shows copyable diagnostics on WebKit and JS GPU failure',()=
  assert.match(bridge,/case "nyc.stage":/);
  assert.match(bridge,/case "nyc.failure":/);
  assert.match(bridge,/func retryInCompatibilityMode\(\)/);
- assert.match(bridge,/sessionStorage\.setItem\('nyc-direct-render', '1'\)/);
+ assert.match(bridge,/__NYC_SAFE_WEBGL__ = true/);
  assert.match(screen,/if let error = bridge.startupError/);
  assert.match(screen,/bridge.retryInCompatibilityMode\(\)/);
  assert.match(screen,/UIPasteboard\.general\.string/);
@@ -208,11 +208,33 @@ test('iOS 26 A15 full-quality WebGPU selection and WebGL2 diagnostic retry',()=>
  assert.match(main,/scenePass\.setMRT\(sceneMRT\)/);
  assert.match(main,/const COMPILE_POOL = 1;/);
  assert.match(main,/buildBoroughs\(scene/);
- assert.match(bridge,/sessionStorage\.setItem\('nyc-force-webgl2', '1'\)/);
+ assert.match(bridge,/__NYC_RETRY_WEBGL2__ = true/);
  assert.match(main,/window\.location\.hash === '#nyc-webgl2'/);
  assert.match(css,/body\.ios26-game\.touch-enabled:not\(\.native-game-ui\) \.hud-top-left/);
  assert.match(css,/min-width: 780px/);
  assert.match(css,/max-height: 430px/);
  assert.match(css,/env\(safe-area-inset-left\)/);
  assert.match(css,/env\(safe-area-inset-right\)/);
+});
+
+test('iOS 26 first frame uses normal culling and waits for GPU completion before advancing', () => {
+ const main = read('Engine/Scene/js/main.js');
+ assert.match(main, /if \(isIOS26\) renderer\.setSize\(1, 1\)/);
+ assert.match(main, /if \(isIOS26\) \{[\s\S]*?reportStage\('ios26-visible-scene-startup'\);\s*\} else if \(!useDirectRender\) \{\s*reportStage\('shader-compiling'\);\s*await precompileShaders\(\);/);
+ const loop = main.slice(main.indexOf('renderer.setAnimationLoop((now)'));
+ assert.match(loop, /if \(bootFailure \|\| waitingForFirstFrame\) return/);
+ assert.match(loop, /if \(isIOS26 \|\| warmedUp\) updateSceneCulling\(cameraSystem.camera.position\)/);
+ assert.match(loop, /if \(!warmedUp && !isIOS26\) \{/);
+ assert.match(loop, /waitingForFirstFrame = true;[\s\S]*?completed.then\(\(\) => \{[\s\S]*?firstFrameReady = true;\s*waitingForFirstFrame = false;/);
+ assert.match(loop, /nativeGameHost\?\.ready[\s\S]*?\.catch\(error => \{\s*showBootFailure\(error\);/);
+});
+
+test('WebKit termination retries once with document-start WebGL2 flags and a fresh local navigation', () => {
+ const bridge = read('Apps/NYC-iOS/NYCGameBridge.swift');
+ const web = read('Apps/NYC-iOS/NYCWebView.swift');
+ assert.match(web, /webViewWebContentProcessDidTerminate[\s\S]*?bridge\.webContentProcessTerminated\(\)/);
+ assert.match(bridge, /if !ready, !forcedWebGL2, ProcessInfo\.processInfo\.operatingSystemVersion\.majorVersion >= 26/);
+ assert.match(bridge, /terminatedStartupStage = startupStage\s*reloadCity\(cityURL, in: webView, direct: false\)/);
+ assert.match(bridge, /if !forcedWebGL2 \{\s*forcedWebGL2 = true\s*scripts\.addUserScript\(WKUserScript\(source: "window\.__NYC_RETRY_WEBGL2__ = true;",\s*injectionTime: \.atDocumentStart/);
+ assert.match(bridge, /webView\?\.loadFileURL\(url, allowingReadAccessTo: url\.deletingLastPathComponent\(\)\)/);
 });

@@ -99,6 +99,7 @@ async function initApp() {
   const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
   if (isIOS26) document.body.classList.add('ios26-game');
   let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
+    Boolean(globalThis.__NYC_RETRY_WEBGL2__) ||
     !('gpu' in navigator);
   let requestedDirectRender = Boolean(globalThis.__NYC_SAFE_WEBGL__);
   try {
@@ -134,7 +135,10 @@ async function initApp() {
     reversedDepthBuffer: reverseDepth
   });
   renderer.setPixelRatio(1.0);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  // The native layout can still be settling while the renderer initializes.
+  // Allocate the full canvas once synchronizeViewport has a measured size.
+  if (isIOS26) renderer.setSize(1, 1);
+  else renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
   container.appendChild(renderer.domElement);
@@ -202,11 +206,12 @@ async function initApp() {
   markInit('renderer');
 
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
-  reportStage('city-building');
+  reportStage('lighting-initializing');
   const scene = new THREE.Scene();
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
+  reportStage('city-building');
   if (loadingStatus) {
     loadingStatus.textContent = 'Constructing Manhattan Grid, Landmarks & Streetscape...';
   }
@@ -776,8 +781,8 @@ async function initApp() {
   let viewportHeight = 0;
   function synchronizeViewport() {
     const bounds = container.getBoundingClientRect();
-    const width = Math.round(bounds.width || window.innerWidth);
-    const height = Math.round(bounds.height || window.innerHeight);
+    const width = Math.round(isIOS26 ? bounds.width : bounds.width || window.innerWidth);
+    const height = Math.round(isIOS26 ? bounds.height : bounds.height || window.innerHeight);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width < 2 || height < 2) {
       return false;
     }
@@ -903,9 +908,16 @@ async function initApp() {
     }
   }
 
-  reportStage('shader-compiling');
   try {
-    if (!useDirectRender) await precompileShaders();
+    if (isIOS26) {
+      // Let Three.js compile and upload on demand for the camera's visible
+      // scene. Walking every city material here forces an offscreen startup
+      // workload before the real frame and its shadow passes.
+      reportStage('ios26-visible-scene-startup');
+    } else if (!useDirectRender) {
+      reportStage('shader-compiling');
+      await precompileShaders();
+    }
   } catch (error) {
     if (!forceWebGL2) throw error;
     console.warn('[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering', error);
@@ -925,6 +937,7 @@ async function initApp() {
   let nextPlayerSave = 0;
   let warmedUp = false; // see the first frame below
   let firstFrameReady = false;
+  let waitingForFirstFrame = false;
   let blankFrames = 0;
   let unreadableFrames = 0;
 
@@ -943,6 +956,7 @@ async function initApp() {
     }
   };
   renderer.setAnimationLoop((now) => {
+    if (bootFailure || waitingForFirstFrame) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
     if ((!viewportWidth || !viewportHeight) && !synchronizeViewport()) return;
@@ -976,10 +990,10 @@ async function initApp() {
     lightingSystem.update(cameraSystem.currentPos);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
+    if (isIOS26 || warmedUp) updateSceneCulling(cameraSystem.camera.position);
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
-    if (!warmedUp) {
+    if (!warmedUp && !isIOS26) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
       // map passes): with frustum culling off, every visible material's pipelines compile now instead of stalling the
       // first time the camera turns towards it (one chunk / shadow stand-in per shared pipeline is enough)
@@ -998,7 +1012,17 @@ async function initApp() {
       finally { for (const o of culled) o.frustumCulled = true; }
       markInit('warmup');
     }
-    drawWithRecovery();
+    if (!warmedUp) {
+      const backend = forceWebGL2 ? 'webgl2' : 'webgpu';
+      reportStage('first-frame-drawing-' + backend + (useDirectRender ? '-direct' : '-postfx'));
+    }
+    try {
+      drawWithRecovery();
+    } catch (error) {
+      showBootFailure(error);
+      renderer.setAnimationLoop(null);
+      return;
+    }
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
@@ -1040,15 +1064,17 @@ async function initApp() {
       // WebGL2 may only report ready when actual nonblack framebuffer pixels
       // were read. WebGPU has no synchronous readback here, so its queue
       // completion is the separate (not pixel-verified) success condition.
-      firstFrameReady = true;
+      waitingForFirstFrame = true;
       reportStage(visible === true ? 'first-frame-verified' : 'webgpu-frame-submitted');
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
       const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
         ? queue.onSubmittedWorkDone() : Promise.resolve();
-      Promise.resolve(completed).catch(() => {}).then(() => {
+      completed.then(() => {
         if (bootFailure) return;
+        firstFrameReady = true;
+        waitingForFirstFrame = false;
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
@@ -1057,6 +1083,9 @@ async function initApp() {
         setLoadingProgress(1);
         nativeGameHost?.ready(controllerManager.activeMode);
         reportStage('scene-ready');
+      }).catch(error => {
+        showBootFailure(error);
+        renderer.setAnimationLoop(null);
       });
     }
 

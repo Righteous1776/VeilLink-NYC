@@ -46,7 +46,7 @@ struct NYCWebView: UIViewRepresentable {
             bridge.reportFailure("IPA 内缺少 City/index.html；离线城市没有正确打包。")
             return webView
         }
-        webView.loadFileURL(city, allowingReadAccessTo: city.deletingLastPathComponent())
+        bridge.loadCity(at: city)
         return webView
     }
 
@@ -91,7 +91,7 @@ struct NYCWebView: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            bridge.reportFailure("WebKit 图形或页面进程已被 iOS 终止。可能与 GPU 内存有关。")
+            bridge.webContentProcessTerminated()
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
