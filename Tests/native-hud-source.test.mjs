@@ -127,7 +127,7 @@ test('black-screen recovery preserves city geometry while repairing WebGL2 start
  assert.match(main,/reportStage\('first-frame-pending'\)/);
  assert.match(main,/reportStage\('scene-ready'\)/);
  assert.match(main,/initApp\(\)\.catch\(showBootFailure\)/);
- assert.match(web,/let forceWebGL = "true"/);
+ assert.match(web,/let forceWebGL = major < 26 \? "true" : "false"/);
  assert.match(main,/buildBoroughs\(scene/);
  assert.match(main,/buildCityBlocks\(scene/);
  assert.match(main,/createTrafficSystem\(scene/);
@@ -189,4 +189,30 @@ test('three r187 serial shader precompile keeps original TSL and SSR render path
  assert.match(main,/createPostProcessing\(renderer/);
  assert.match(main,/buildBoroughs\(scene/);
  assert.match(main,/buildCityBlocks\(scene/);
+});
+
+test('iOS 26 A15 full-quality WebGPU selection and WebGL2 diagnostic retry',()=>{
+ const main=read('Engine/Scene/js/main.js');
+ const web=read('Apps/NYC-iOS/NYCWebView.swift');
+ const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ const css=read('Runtime/mobile.css');
+ assert.match(web,/major < 26 \? "true" : "false"/);
+ assert.match(web,/webView\.isInspectable = true/);
+ assert.match(main,/navigator\.gpu\.requestAdapter\(\{ powerPreference: 'high-performance' \}\)/);
+ assert.match(main,/ios26-webgpu-adapter-available/);
+ assert.match(main,/ios26-webgpu-init-failed-webgl2-reload/);
+ assert.match(main,/ios26-webgpu-backend-fallback-reload/);
+ assert.match(main,/webgpu-uncaptured-error/);
+ assert.match(main,/webgpu-device-lost/);
+ assert.match(main,/renderPipeline\.render\(\)/);
+ assert.match(main,/scenePass\.setMRT\(sceneMRT\)/);
+ assert.match(main,/const COMPILE_POOL = 1;/);
+ assert.match(main,/buildBoroughs\(scene/);
+ assert.match(bridge,/sessionStorage\.setItem\('nyc-force-webgl2', '1'\)/);
+ assert.match(main,/window\.location\.hash === '#nyc-webgl2'/);
+ assert.match(css,/body\.ios26-game\.touch-enabled:not\(\.native-game-ui\) \.hud-top-left/);
+ assert.match(css,/min-width: 780px/);
+ assert.match(css,/max-height: 430px/);
+ assert.match(css,/env\(safe-area-inset-left\)/);
+ assert.match(css,/env\(safe-area-inset-right\)/);
 });
