@@ -66,7 +66,10 @@ final class NYCGameBridge: ObservableObject {
         if startupStage == "html-navigation" { startupStage = "html-loaded" }
         // This native watchdog continues to work if shader compilation or
         // the WebKit JavaScript thread stalls before sending another stage.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
+        // The full r187 TSL shader graph now compiles serially to avoid
+        // mutable-state races; A15 cold starts must not be flagged at 75s.
+        let timeout: TimeInterval = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 180 : 75
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self = self, self.navigationGeneration == generation,
                   !self.ready, self.startupError == nil else { return }
             self.reportFailure("离线 HTML 已加载，但没有收到可验证的 GPU 首帧。最后阶段：" + self.startupStage)
@@ -126,7 +129,7 @@ final class NYCGameBridge: ObservableObject {
         guard let webView = webView else { return }
         // The optional mode bypasses MRT/SSR/bloom, not city geometry, input,
         // materials, lighting presets or offline borough datasets.
-        webView.evaluateJavaScript("try { sessionStorage.setItem('nyc-direct-render', '1'); } catch (e) {}") { _, _ in
+        webView.evaluateJavaScript("try { sessionStorage.setItem('nyc-force-webgl2', '1'); sessionStorage.setItem('nyc-direct-render', '1'); } catch (e) {} window.location.hash = 'nyc-webgl2';") { _, _ in
             webView.reload()
         }
     }
