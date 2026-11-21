@@ -41,16 +41,19 @@ final class NYCGameBridge: ObservableObject {
     private var cityURL: URL?
     private var forcedWebGL2 = false
     private var directRender = false
-    private var terminatedStartupStage: String?
+    private var startupRecoveryReason: String?
+    private var reachedReady = false
     private var lastAnalog: [String: Double] = [:]
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
 
     func attach(_ webView: WKWebView) {
+        navigationGeneration += 1
         self.webView = webView
         cityURL = nil
         forcedWebGL2 = false
         directRender = false
-        terminatedStartupStage = nil
+        startupRecoveryReason = nil
+        reachedReady = false
         self.ready = false
         self.mapOpen = false
         startupStage = "webview-loading"
@@ -67,16 +70,21 @@ final class NYCGameBridge: ObservableObject {
     func navigationStarted() {
         navigationGeneration += 1
         ready = false
+        reachedReady = false
         mapOpen = false
         startupStage = "html-navigation"
         startupError = nil
         lastAnalog.removeAll()
         inputResetID += 1
+        startNavigationWatchdog()
     }
 
     func navigationFinished() {
-        let generation = navigationGeneration
         if startupStage == "html-navigation" { startupStage = "html-loaded" }
+    }
+
+    private func startNavigationWatchdog() {
+        let generation = navigationGeneration
         // This native watchdog continues to work if shader compilation or
         // the WebKit JavaScript thread stalls before sending another stage.
         // A15 cold starts compile the visible r187 TSL pipelines on demand.
@@ -84,8 +92,10 @@ final class NYCGameBridge: ObservableObject {
         let timeout: TimeInterval = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 180 : 75
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self = self, self.navigationGeneration == generation,
-                  !self.ready, self.startupError == nil else { return }
-            self.reportFailure("离线 HTML 已加载，但没有收到可验证的 GPU 首帧。最后阶段：" + self.startupStage)
+                  !self.reachedReady, self.startupError == nil else { return }
+            if self.isWebGPUStartupStage,
+               self.recoverStartupWithWebGL2("等待首帧超时（\(self.startupStage)）") { return }
+            self.reportFailure("启动超时，未收到首帧。最后阶段：" + self.startupStage)
         }
     }
 
@@ -101,12 +111,14 @@ final class NYCGameBridge: ObservableObject {
         case "nyc.failure":
             if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
             let detail = message["detail"] as? String ?? "Unknown rendering failure"
+            if isWebGPUStartupStage, recoverStartupWithWebGL2("\(startupStage) · \(detail.prefix(140))") { return }
             reportFailure(detail)
         case "nyc.ready":
             lastAnalog.removeAll()
             startupError = nil
             startupStage = "scene-ready"
             ready = true
+            reachedReady = true
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
             }
@@ -127,20 +139,32 @@ final class NYCGameBridge: ObservableObject {
     /// Visible on-screen diagnostics even if the JS canvas or WebKit GPU process disappears.
     func reportFailure(_ message: String) {
         ready = false
-        let priorTermination = terminatedStartupStage.map { "首次启动在 \($0) 时退出。当前：" } ?? ""
-        startupError = String((priorTermination + message).prefix(400))
+        let priorFailure = startupRecoveryReason.map { "首次失败：\($0)。当前：" } ?? ""
+        startupError = String((priorFailure + message).prefix(400))
         lastAnalog.removeAll()
         inputResetID += 1
     }
 
     func webContentProcessTerminated() {
-        if !ready, !forcedWebGL2, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
-           let webView = webView, let cityURL = cityURL {
-            terminatedStartupStage = startupStage
-            reloadCity(cityURL, in: webView, direct: false)
-            return
-        }
+        if recoverStartupWithWebGL2("WebKit 页面内容进程退出（\(startupStage)）") { return }
         reportFailure("WebKit 页面内容进程已退出。终止原因需查看 iOS 诊断日志。")
+    }
+
+    private var isWebGPUStartupStage: Bool {
+        switch startupStage {
+        case "ios26-webgpu-adapter-probe", "renderer-initializing-webgpu",
+             "first-frame-drawing-webgpu-postfx", "webgpu-frame-submitted",
+             "webgpu-device-lost", "webgpu-uncaptured-error": return true
+        default: return false
+        }
+    }
+
+    private func recoverStartupWithWebGL2(_ reason: String) -> Bool {
+        guard !reachedReady, !forcedWebGL2, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
+              let webView = webView, let cityURL = cityURL else { return false }
+        startupRecoveryReason = reason
+        reloadCity(cityURL, in: webView, direct: false)
+        return true
     }
 
     func retryInCompatibilityMode() {

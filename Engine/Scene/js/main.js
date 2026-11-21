@@ -27,6 +27,7 @@ import { CityAudioSystem } from './audio-system.js';
 let bootStage = 'script-loaded';
 let bootFailure = false;
 function reportStage(stage) {
+  if (bootFailure) return;
   bootStage = stage;
   try {
     globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
@@ -156,7 +157,7 @@ async function initApp() {
     initMark = now;
   };
 
-  reportStage('renderer-initializing');
+  reportStage(forceWebGL2 ? 'renderer-initializing-webgl2' : 'renderer-initializing-webgpu');
   try {
     await renderer.init();
   } catch (error) {
@@ -192,10 +193,8 @@ async function initApp() {
       showBootFailure(event.error || new Error('iOS 26 WebGPU shader/pipeline error'));
     });
     gpuDevice?.lost?.then((reason) => {
-      if (!document.hidden) {
-        reportStage('webgpu-device-lost');
-        showBootFailure(new Error('iOS 26 WebGPU device lost: ' + String(reason?.message || reason?.reason || 'unknown')));
-      }
+      reportStage('webgpu-device-lost');
+      showBootFailure(new Error('iOS 26 WebGPU device lost: ' + String(reason?.message || reason?.reason || 'unknown')));
     }).catch((error) => console.warn('[NYC] WebGPU device-loss monitor', error));
   }
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
@@ -779,16 +778,18 @@ async function initApp() {
   // real canvas container size as well, without changing render resolution.
   let viewportWidth = 0;
   let viewportHeight = 0;
+  let viewportAvailable = false;
+  let viewportRevision = 0;
   function synchronizeViewport() {
     const bounds = container.getBoundingClientRect();
     const width = Math.round(isIOS26 ? bounds.width : bounds.width || window.innerWidth);
     const height = Math.round(isIOS26 ? bounds.height : bounds.height || window.innerHeight);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 2 || height < 2) {
-      return false;
-    }
+    viewportAvailable = Number.isFinite(width) && Number.isFinite(height) && width >= 2 && height >= 2;
+    if (!viewportAvailable) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
+    viewportRevision++;
     cameraSystem.onResize(width, height);
     renderer.setSize(width, height);
     placeModeIndicator();
@@ -959,7 +960,7 @@ async function initApp() {
     if (bootFailure || waitingForFirstFrame) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
-    if ((!viewportWidth || !viewportHeight) && !synchronizeViewport()) return;
+    if (!viewportAvailable && !synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -1065,6 +1066,7 @@ async function initApp() {
       // were read. WebGPU has no synchronous readback here, so its queue
       // completion is the separate (not pixel-verified) success condition.
       waitingForFirstFrame = true;
+      const submittedViewport = viewportRevision;
       reportStage(visible === true ? 'first-frame-verified' : 'webgpu-frame-submitted');
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
@@ -1073,8 +1075,11 @@ async function initApp() {
         ? queue.onSubmittedWorkDone() : Promise.resolve();
       completed.then(() => {
         if (bootFailure) return;
-        firstFrameReady = true;
         waitingForFirstFrame = false;
+        // Resizing the canvas can retire the drawable while the GPU is busy.
+        // Confirm a fresh frame for the current canvas before enabling input.
+        if (!viewportAvailable || submittedViewport !== viewportRevision) return;
+        firstFrameReady = true;
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;

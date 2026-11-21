@@ -13,7 +13,7 @@
 ## Source changes
 - `Apps/NYC-iOS/NYCWebView.swift`: WebGPU-capable iOS 26 bootstrap flag, DEBUG Web Inspector availability, preserved original HTML HUD.
 - `Engine/Scene/js/main.js`: adapter probe; runtime backend checks; WebGPU lost-device and uncaptured-error diagnostics; explicit WebGL2 reload when GPU backend is unavailable; no changes to scene fidelity.
-- `Apps/NYC-iOS/NYCGameBridge.swift`: when WebContent terminates before readiness on iOS 26, native code reloads the bundled file once with WebGL2 and attempts the usual post-processing pipeline. Manual compatibility retry selects WebGL2 with direct rendering. Both retry modes inject their flags before document scripts run and can recover after the original page process exits.
+- `Apps/NYC-iOS/NYCGameBridge.swift`: if WebContent terminates or WebGPU fails or stalls before readiness on iOS 26, native code reloads the bundled file once with WebGL2 and attempts the usual post-processing pipeline. Failure details retain the first attempt's stage and cause. Manual compatibility retry selects WebGL2 with direct rendering. Both modes inject their flags before document scripts run.
 - `Runtime/mobile.css`: additive safe-area layout for approximately 780–900 × <430 CSS-pixel landscape viewports; brand/radar/vehicle telemetry/modes remain visible.
 - `.github/workflows/ios.yml` / `device-ipa.yml`: macOS 26 and Xcode 26 toolchain; optional iPhone 13 Pro simulator boot/screenshot; independent unsigned ARM64 IPA build.
 

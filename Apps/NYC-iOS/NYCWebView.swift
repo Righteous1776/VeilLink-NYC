@@ -54,6 +54,7 @@ struct NYCWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let bridge: NYCGameBridge
+        private var activeNavigation: WKNavigation?
         init(bridge: NYCGameBridge) { self.bridge = bridge }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -73,24 +74,29 @@ struct NYCWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            activeNavigation = navigation
             bridge.navigationStarted()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.navigationFinished()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                      withError error: Error) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.reportFailure("离线城市导航失败：\(error.localizedDescription)")
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                      withError error: Error) {
+            guard let navigation = navigation, navigation === activeNavigation else { return }
             bridge.reportFailure("城市页面加载失败：\(error.localizedDescription)")
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            activeNavigation = nil
             bridge.webContentProcessTerminated()
         }
 

@@ -160,7 +160,8 @@ test('WebGL2 black-screen guard never treats an unreadable framebuffer as ready'
  assert.match(main,/forceWebGL2 && visible === null/);
  assert.match(main,/new ResizeObserver\(synchronizeViewport\)/);
  assert.match(main,/viewportObserver\?\.observe\(container\)/);
- assert.match(main,/!viewportWidth \|\| !viewportHeight/);
+ assert.match(main,/if \(!viewportAvailable && !synchronizeViewport\(\)\) return/);
+ assert.match(main,/viewportAvailable = Number\.isFinite\(width\) && Number\.isFinite\(height\) && width >= 2 && height >= 2/);
  assert.match(main,/unreadableFrames >= 12/);
  assert.match(main,/gl\.getError\(\) !== gl\.NO_ERROR/);
  assert.match(main,/first-frame-verified/);
@@ -225,16 +226,20 @@ test('iOS 26 first frame uses normal culling and waits for GPU completion before
  assert.match(loop, /if \(bootFailure \|\| waitingForFirstFrame\) return/);
  assert.match(loop, /if \(isIOS26 \|\| warmedUp\) updateSceneCulling\(cameraSystem.camera.position\)/);
  assert.match(loop, /if \(!warmedUp && !isIOS26\) \{/);
- assert.match(loop, /waitingForFirstFrame = true;[\s\S]*?completed.then\(\(\) => \{[\s\S]*?firstFrameReady = true;\s*waitingForFirstFrame = false;/);
+ assert.match(loop, /waitingForFirstFrame = true;[\s\S]*?const submittedViewport = viewportRevision;[\s\S]*?completed.then\(\(\) => \{[\s\S]*?waitingForFirstFrame = false;[\s\S]*?if \(!viewportAvailable \|\| submittedViewport !== viewportRevision\) return;\s*firstFrameReady = true;/);
  assert.match(loop, /nativeGameHost\?\.ready[\s\S]*?\.catch\(error => \{\s*showBootFailure\(error\);/);
 });
 
-test('WebKit termination retries once with document-start WebGL2 flags and a fresh local navigation', () => {
+test('native startup recovers WebKit and WebGPU failures once and ignores stale navigation callbacks', () => {
  const bridge = read('Apps/NYC-iOS/NYCGameBridge.swift');
  const web = read('Apps/NYC-iOS/NYCWebView.swift');
  assert.match(web, /webViewWebContentProcessDidTerminate[\s\S]*?bridge\.webContentProcessTerminated\(\)/);
- assert.match(bridge, /if !ready, !forcedWebGL2, ProcessInfo\.processInfo\.operatingSystemVersion\.majorVersion >= 26/);
- assert.match(bridge, /terminatedStartupStage = startupStage\s*reloadCity\(cityURL, in: webView, direct: false\)/);
+ assert.match(bridge, /guard !reachedReady, !forcedWebGL2, ProcessInfo\.processInfo\.operatingSystemVersion\.majorVersion >= 26/);
+ assert.match(bridge, /startupRecoveryReason = reason\s*reloadCity\(cityURL, in: webView, direct: false\)/);
+ assert.match(bridge, /if isWebGPUStartupStage, recoverStartupWithWebGL2/);
+ assert.match(bridge, /if self.isWebGPUStartupStage,\s*self.recoverStartupWithWebGL2/);
+ assert.match(bridge, /func navigationStarted\(\) \{[^}]*startNavigationWatchdog\(\)/);
+ assert.match(web, /navigation === activeNavigation/);
  assert.match(bridge, /if !forcedWebGL2 \{\s*forcedWebGL2 = true\s*scripts\.addUserScript\(WKUserScript\(source: "window\.__NYC_RETRY_WEBGL2__ = true;",\s*injectionTime: \.atDocumentStart/);
  assert.match(bridge, /webView\?\.loadFileURL\(url, allowingReadAccessTo: url\.deletingLastPathComponent\(\)\)/);
 });
