@@ -17,14 +17,14 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify source provenance and reviewed iOS15 changes
+      - name: Verify source provenance and reviewed iOS compatibility changes
         run: node Scripts/verify-source-integrity.mjs
       - run: npm ci --no-audit --no-fund
       - name: Rebuild and test world without quality reduction
