@@ -75,14 +75,19 @@ window.nycRendererProbe = async ({compactFirst,emptyFirst}) => {
    renderer.setSize(w,h,false);
    camera.aspect=w/h;camera.updateProjectionMatrix();scene.visible=visible;
    const started=performance.now();
-   renderPipeline.render();await drain(label);
+   renderPipeline.render();
    if(gl.isContextLost())throw Error('context lost '+label);
    const errors=[];for(let i=0;i<8;i++){const e=gl.getError();if(!e)break;errors.push(e);}
    if(errors.length)throw Error('GL error '+label+' '+errors);
    const data=new Uint8Array(w*h*4);
-   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);gl.readBuffer(gl.BACK);
-   gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
-   if(gl.getError()!==gl.NO_ERROR)throw Error('readback '+label);
+   // Read before yielding: WebGL defaults to preserveDrawingBuffer=false.
+   const previous=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+   try{
+     gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);gl.readBuffer(gl.BACK);
+     gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+     if(gl.getError()!==gl.NO_ERROR)throw Error('readback '+label);
+   }finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,previous)}
+   await drain(label);
    let visiblePixels=0,hash=2166136261;
    for(let i=0;i<data.length;i+=4){if(data[i]+data[i+1]+data[i+2]>18)visiblePixels++;
      for(let j=0;j<4;j++){hash^=data[i+j];hash=Math.imul(hash,16777619)>>>0;}
