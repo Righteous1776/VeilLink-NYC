@@ -1,0 +1,44 @@
+{
+  "task_id": "A00",
+  "status": "PASS_STATIC_METADATA_ONLY",
+  "base_sha": "ef431e54323fd8377f0dc69c269098a4c5a48a0b",
+  "tree_sha": "8212c3d87738fb043b9c207b94090a77dfde0345",
+  "main_sha": "09e33f4196b58a999873f237249b6a076d075f59",
+  "pr19_head": "02341c069f449ad5b622f33a381a9b28effc63f8",
+  "render_audit_head": "7abb4b4306420a4603e63dd0bfccbae7a3dd0a97",
+  "tree_entries": 178,
+  "source_blobs": {
+    "original": 62,
+    "approved": 7,
+    "mismatch": 0
+  },
+  "pinned_city": {
+    "bytes": 5475645,
+    "blob": "1b34a97212c328788055899dbceceb52a8da444d",
+    "declared_sha256": "2d6dda57718ffdd495a44facc168ecb2ed69c7995c4427afe6491344a14cddfc",
+    "pinned_HDR_files": 0,
+    "warning": "Old tracked asset; newer CI builds generated assets. Not a V7 game proof."
+  },
+  "prior_ci": [
+    {
+      "run": 47367334776,
+      "job": 145160592944,
+      "conclusion": "success",
+      "verified_log": "21 Swift harness checks, 4 Node source checks, 62/7 source integrity"
+    },
+    {
+      "run": 47362830939,
+      "bake": "success",
+      "simulator": "cancelled"
+    },
+    {
+      "run": 47365338283,
+      "control": "success"
+    }
+  ],
+  "limitations": [
+    "Tree blob hashes compared with original/approved allowlist; pinned SHA-256 is manifest declaration, not freshly downloaded byte verification.",
+    "No new simulator or device proof. Full resource integrity and gameplay gates remain open."
+  ],
+  "release_ready": false
+}

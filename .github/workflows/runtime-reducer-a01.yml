@@ -1,0 +1,22 @@
+name: V7 A01 reducer policy
+on:
+  push:
+    branches:
+      - agent-drop/runtime-architecture/NYC-RUNTIME-LIFECYCLE-002-A01
+permissions:
+  contents: read
+jobs:
+  reducer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute actual Swift V7 state machine harness
+        run: |
+          swift --version
+          swiftc Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Tests/RuntimeReducerHarness/main.swift -o /tmp/nyc-reducer
+          /tmp/nyc-reducer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Scripts/verify-source-integrity.mjs
