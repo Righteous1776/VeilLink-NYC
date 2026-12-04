@@ -2,13 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import {patchThreeRenderState} from '../Scripts/patch-three-render-state.mjs';
 const html=fs.readFileSync(process.env.NYC_BUNDLE || 'Build/City/index.html','utf8');
 const delivered=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('var SunShadowNode = class extends ShadowNode'));
 assert.ok(delivered,'r187 bundle missing');
 const bundle=fs.readFileSync('Build/CityAudit/r187-before-render-state.js','utf8');
 const patched=patchThreeRenderState(bundle);
-assert.equal(delivered, '\n'+(patched+'\n').replaceAll('</script','<\\/script'),'delivered script must exactly equal expected HTML-escaped tested patch');
+const expected='\n'+(patched+'\n').replaceAll('</script','<\\/script')+'\n';
+const sha256=s=>createHash('sha256').update(s).digest('hex');
+assert.equal(delivered.length,expected.length,'exact wrapped script length');
+assert.equal(sha256(delivered),sha256(expected),'delivered script must exactly equal expected HTML-escaped tested patch');
 function extract(source,marker,context,method,startMarker=''){
  const from=startMarker?source.indexOf(startMarker):0;
  const begin=source.indexOf(marker,from);
