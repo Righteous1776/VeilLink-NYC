@@ -183,6 +183,64 @@ class MobileFrameGovernor {
   close() { this.closed = true; }
 }
 
+// Use the actual initial camera frustum and existing LOD/culling decisions.
+// Group only matching shader/geometry layouts, never alter the world meshes.
+function firstFramePipelineKey(object) {
+  const geometry=object.geometry;
+  const attrs=Object.entries(geometry?.attributes || {}).sort(([a],[b])=>a.localeCompare(b))
+    .map(([name,a])=>[name,a.itemSize,a.normalized,a.isInstancedBufferAttribute===true,a.array?.constructor?.name].join(':')).join('|');
+  const materials=Array.isArray(object.material)?object.material:[object.material];
+  return [object.type, object.isInstancedMesh===true, object.instanceColor!==null && !!object.instanceColor,
+    object.isSkinnedMesh===true, object.castShadow===true, object.receiveShadow===true,
+    geometry?.index?.array?.constructor?.name || '-', attrs,
+    JSON.stringify(Object.keys(geometry?.morphAttributes||{}).sort()),
+    materials.map(m=>m?.uuid || '-').join(','),JSON.stringify((geometry?.groups||[]).map(g=>g.materialIndex))].join(';');
+}
+
+function classifyGPUFailure(gl,error) {
+  if(gl?.isContextLost())return 'context-lost';
+  if(error?.nycGPUAllocationFailure)return 'allocation-failed';
+  return 'render-error';
+}
+
+// Track the last object and shader source length without logging shader bodies.
+// The backend instrumentation preserves the original functions and arguments.
+function instrumentWebGLStartup(renderer, emit) {
+  const backend=renderer.backend,gl=backend.gl;
+  if(!gl)return ()=>null;
+  let recent=null, programs=0, lastReport=0;
+  const create=backend.createProgram;
+  backend.createProgram=function(program){
+    const detail={stage:program.stage,sourceLength:program.code?.length??0,object:recent,programs:++programs};
+    if(gl.isContextLost()){
+      emit('gpu-program-failure',{...detail,reason:'context-lost-before-create'});
+      const error=Error('WebGL context lost before shader allocation');
+      error.nycGPUAllocationFailure=true;
+      throw error;
+    }
+    try{
+      const result=create.call(this,program);
+      if(gl.isContextLost())throw Error('WebGL context lost during shader allocation');
+      if(programs===1 || programs-lastReport>=16){emit('gpu-program-progress',detail);lastReport=programs;}
+      return result;
+    }catch(error){
+      error.nycGPUAllocationFailure=gl.isContextLost() || /WebGLShader|createShader|createProgram/i.test(String(error?.message));
+      emit('gpu-program-failure',{...detail,contextLost:gl.isContextLost(),message:String(error?.message||error)});
+      throw error;
+    }
+  };
+  for(const key of ['_renderObjectDirect','_createObjectPipeline']){
+    const original=renderer[key];
+    renderer[key]=function(object,material,...rest){
+      recent={name:object?.name||object?.type||'unknown',material:material?.name||material?.type||'unknown',
+        geometry:object?.geometry?.uuid,attributes:Object.keys(object?.geometry?.attributes||{}),
+        instances:object?.isInstancedMesh?object.count:null};
+      return original.call(this,object,material,...rest);
+    };
+  }
+  return ()=>recent;
+}
+
 async function initApp() {
   reportStage('engine-started');
   const container = document.getElementById('canvas-container');
@@ -331,6 +389,7 @@ async function initApp() {
     gpuLimits: limits ? Object.fromEntries(['maxTextureDimension2D','maxBufferSize','maxStorageBufferBindingSize','maxColorAttachments','maxColorAttachmentBytesPerSample','maxUniformBufferBindingSize'].map(k => [k, limits[k]])) : null,
     gpuFeatures: features ? Array.from(features) : null,
     webglLimits: gl ? { maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), maxSamples: gl.getParameter(gl.MAX_SAMPLES), maxDrawBuffers: gl.getParameter(gl.MAX_DRAW_BUFFERS), maxColorAttachments: gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) } : null });
+  const lastGPUObject = isIOS26 ? instrumentWebGLStartup(renderer, diagnostic) : ()=>null;
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
   if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
@@ -1032,6 +1091,7 @@ async function initApp() {
   let viewportHeight = 0;
   let viewportAvailable = false;
   let viewportRevision = 0;
+  let startupCompilation = false;
   function synchronizeViewport() {
     const bounds = container.getBoundingClientRect();
     const width = Math.round(isIOS26 ? bounds.width : bounds.width || window.innerWidth);
@@ -1040,7 +1100,7 @@ async function initApp() {
     if (!viewportAvailable) return false;
     // An exclusive PMREM bake temporarily owns the renderer and its targets.
     if (lightingGate?.busy) return false;
-    if (frameGovernor?.pending) return false;
+    if (frameGovernor?.pending || startupCompilation) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
@@ -1087,12 +1147,14 @@ async function initApp() {
   let shaderCompileErrors = 0;
   let firstShaderCompileError = '';
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
-  async function precompileShaders() {
+  async function precompileShaders(mobileVisibleOnly = false) {
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
+    const priorVisibility = scene.visible;
     scene.visible = false;
     try { renderPipeline.render(); }
-    finally { scene.visible = true; }
+    finally { scene.visible = priorVisibility; }
+    if (mobileVisibleOnly) await drainGPU('empty-postfx');
     markInit('postFX');
 
     // Every visible object with frustum culling off (like the warm-up frame, see the loop). Plain meshes that share
@@ -1102,8 +1164,18 @@ async function initApp() {
     const jobs = [];
     const jobByMaterial = new Map();
     const pipelines = new Set();
+    const camera = cameraSystem.camera;
+    let frustum = null;
+    if (mobileVisibleOnly) {
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      updateSceneCulling(camera.position);
+      frustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
+        renderer.coordinateSystem, renderer.reversedDepthBuffer);
+    }
     scene.traverseVisible((o) => {
-      if (o.frustumCulled) {
+      if (!mobileVisibleOnly && o.frustumCulled) {
         culled.push(o);
         o.frustumCulled = false;
       }
@@ -1111,10 +1183,11 @@ async function initApp() {
       // Use the first visible chunk: the original representative may be in an inactive tree cell. Shadow stand-ins
       // only draw in the shadow maps (the warm-up frame compiles those).
       if (o.userData.shadowProxy) return;
-      const pipeline = o.userData.sharesPipelineWith || o;
+      if (mobileVisibleOnly && (!o.layers.test(camera.layers) || (o.frustumCulled && !o.isSprite && !frustum.intersectsObject(o)))) return;
+      const pipeline = mobileVisibleOnly ? firstFramePipelineKey(o) : (o.userData.sharesPipelineWith || o);
       if (pipelines.has(pipeline)) return;
       pipelines.add(pipeline);
-      if (o.isInstancedMesh || Array.isArray(o.material)) {
+      if (mobileVisibleOnly || o.isInstancedMesh || Array.isArray(o.material)) {
         jobs.push([o]);
         return;
       }
@@ -1127,6 +1200,12 @@ async function initApp() {
       job.push(o);
     });
 
+    diagnostic('startup-compile-plan',{mobileVisibleOnly,jobs:jobs.length});
+    // Do not render the entire two-cascade atlas on each individual compile.
+    // Keep shadow features enabled in shader keys; only suspend atlas refresh.
+    const shadow = lightingSystem.sunLight.shadow;
+    const previousShadow = [shadow.autoUpdate,shadow.needsUpdate];
+    if(mobileVisibleOnly){shadow.autoUpdate=false;shadow.needsUpdate=false;}
     renderer.setRenderTarget(scenePass.renderTarget);
     renderer.setMRT(sceneMRT);
     const compile = async (object) => {
@@ -1134,12 +1213,18 @@ async function initApp() {
       // Yield only BETWEEN render objects, not inside another live compile.
       await nextTask();
       try {
+        if (bootFailure || gl?.isContextLost()) throw Error('GPU lost before startup compile');
         await renderer.compileAsync(object, cameraSystem.camera, scene);
+        if (mobileVisibleOnly) await drainGPU('compile-' + (object.name || object.type));
       } catch (e) {
         shaderCompileErrors++;
         if (!firstShaderCompileError) firstShaderCompileError = String(e?.message || e).slice(0, 180);
         console.warn('[NYC shader compile failed]', object.name || object.type, e);
         if (shaderCompileErrors === 1) reportStage('shader-compile-warning');
+        if (mobileVisibleOnly) {
+          diagnostic('startup-compile-failure',{object:object.name||object.type,material:object.material?.name||object.material?.type,reason:classifyGPUFailure(gl,e),lastGPUObject:lastGPUObject()});
+          throw e;
+        }
         // The later visible-frame pass is still attempted: a compileAsync
         // error is not proof that the actual draw cannot compile the shader.
       }
@@ -1151,6 +1236,7 @@ async function initApp() {
         const job = jobs[next++];
         for (const object of job) await compile(object);
         done++;
+        if (mobileVisibleOnly) diagnostic('startup-compile-completed',{done,total:jobs.length});
         if (loadingStatus) {
           loadingStatus.textContent = `Compiling Shaders & Render Pipelines... ${Math.round((done / jobs.length) * 100)}%`;
         }
@@ -1161,22 +1247,30 @@ async function initApp() {
     finally {
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
+      if(mobileVisibleOnly){shadow.autoUpdate=previousShadow[0];shadow.needsUpdate=true;}
       for (const o of culled) o.frustumCulled = true;
     }
   }
 
   try {
     if (isIOS26) {
-      // Let Three.js compile and upload on demand for the camera's visible
-      // scene. Walking every city material here forces an offscreen startup
-      // workload before the real frame and its shadow passes.
       reportStage('ios26-visible-scene-startup');
+      if (forceWebGL2 && !useDirectRender) {
+        reportStage('ios26-visible-pipeline-precompile');
+        startupCompilation=true;
+        try {
+          // Match the initial chase camera pose before selecting representatives.
+          cameraSystem.update(0.016,0);
+          await precompileShaders(true);
+        } finally { startupCompilation=false; }
+        reportStage('ios26-visible-pipeline-ready');
+      }
     } else if (!useDirectRender) {
       reportStage('shader-compiling');
       await precompileShaders();
     }
   } catch (error) {
-    if (!forceWebGL2) throw error;
+    if (!forceWebGL2 || isIOS26 || classifyGPUFailure(gl,error)!=='render-error') throw error;
     console.warn('[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering', error);
     useDirectRender = true;
     renderer.setMRT(null);
@@ -1209,7 +1303,9 @@ async function initApp() {
   const drawWithRecovery = () => {
     try { drawScene(); }
     catch (error) {
-      if (!forceWebGL2 || useDirectRender) throw error;
+      const reason=classifyGPUFailure(gl,error);
+      diagnostic('first-frame-render-error',{reason,lastGPUObject:lastGPUObject(),message:String(error?.message||error)});
+      if (!forceWebGL2 || useDirectRender || reason!=='render-error' || isIOS26) throw error;
       console.warn('[NYC] Post-processing render failed, trying direct WebGL2 scene', error);
       useDirectRender = true;
       renderer.setMRT(null);
@@ -1296,6 +1392,7 @@ async function initApp() {
       markInit('firstFrame');
     }
     if (!firstFrameReady) {
+      if (gl?.isContextLost()) { showBootFailure(Error('GPU context lost during first frame')); renderer.setAnimationLoop(null); return; }
       const visible = hasVisiblePixels();
       if (!blankFrames && !unreadableFrames) diagnostic('first-frame-readback', { visible, backend: backendName, canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height });
       if (forceWebGL2 && visible === null) {
