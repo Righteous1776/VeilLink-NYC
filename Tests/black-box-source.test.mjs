@@ -10,7 +10,7 @@ test('black box is native and captures failures before engine startup', () => {
  assert.match(web,/document-start/);
  assert.match(web,/unhandled-rejection/);
  assert.match(bridge,/private let blackBox = NYCBlackBox\(\)/);
- assert.match(bridge,/blackBox\.snapshot\("startup-failure"/);
+ assert.match(bridge,/blackBox\.snapshot\(reachedReady \? "runtime-failure" : "startup-failure"/);
  assert.match(box,/applicationSupportDirectory/);
  assert.match(box,/try handle\.synchronize\(\)/);
  assert.match(box,/dropFirst\(4\)/);

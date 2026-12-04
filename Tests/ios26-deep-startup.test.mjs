@@ -8,7 +8,7 @@ test('original HTML HUD still acknowledges the first frame to the native watchdo
  const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
  assert.match(contract,/if \(!host\.__NYC_NATIVE_GAME_UI__\) return null/);
  assert.ok(main.indexOf("reportStage('scene-ready')")>main.indexOf('firstFrameReady = true'));
- assert.match(bridge,/if stage == "scene-ready" \{ ready = true; reachedReady = true \}/);
+ assert.match(bridge,/if stage == "scene-ready" \{ ready = true; reachedReady = true; startRuntimeSupervisor\(\) \}/);
 });
 test('backend tracking survives generic startup stages and does not retry an existing WebGL2 attempt',()=>{
  const b=read('Apps/NYC-iOS/NYCGameBridge.swift');

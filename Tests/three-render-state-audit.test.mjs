@@ -8,7 +8,7 @@ const delivered=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1])
 assert.ok(delivered,'r187 bundle missing');
 const bundle=fs.readFileSync('Build/CityAudit/r187-before-render-state.js','utf8');
 const patched=patchThreeRenderState(bundle);
-assert.equal(delivered.trimEnd(),patched.replaceAll('</script','<\\/script').trimEnd(),'delivered runtime must equal tested patch');
+assert.equal(delivered, '\n'+(patched+'\n').replaceAll('</script','<\\/script'),'delivered script must exactly equal expected HTML-escaped tested patch');
 function extract(source,marker,context,method,startMarker=''){
  const from=startMarker?source.indexOf(startMarker):0;
  const begin=source.indexOf(marker,from);
