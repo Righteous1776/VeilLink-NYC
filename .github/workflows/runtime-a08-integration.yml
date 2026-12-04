@@ -1,0 +1,85 @@
+name: V7 A08 low-cost integration
+on:
+  push:
+    branches:
+      - agent-drop/runtime-architecture/NYC-RUNTIME-LIFECYCLE-002-A08
+permissions:
+  contents: read
+jobs:
+  full-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node Scripts/verify-source-integrity.mjs
+      - run: npm run build:offline
+      - run: npm test
+      - run: swift test --package-path Packages/VeilLinkCoreAdapter
+      - name: All native policy regressions
+        run: |
+          set -euo pipefail
+          R=Apps/NYC-iOS/Runtime
+          swiftc Apps/NYC-iOS/NYCRuntimeHealth.swift Apps/NYC-iOS/NYCCheckpointStore.swift Tests/RuntimeSupervisorHarness/main.swift -o /tmp/v1
+          /tmp/v1
+          swiftc "$R/NYCRuntimeSupervisor.swift" Tests/RuntimeReducerHarness/main.swift -o /tmp/reducer
+          /tmp/reducer
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift "$R/NYCCheckpointV2Store.swift" Tests/CheckpointV2Harness/main.swift -o /tmp/cp
+          /tmp/cp
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift "$R/NYCCheckpointV2Store.swift" "$R/NYCRuntimeSupervisor.swift" "$R/NYCSessionAuthority.swift" Tests/SessionAuthorityHarness/main.swift -o /tmp/host
+          /tmp/host
+          swiftc "$R/NYCRuntimeSupervisor.swift" "$R/NYCActiveClock.swift" Tests/LifecyclePolicyHarness/main.swift -o /tmp/life
+          /tmp/life
+          swiftc -parse-as-library "$R/NYCRuntimeSupervisor.swift" "$R/NYCJournalV2.swift" Tests/JournalV2Harness/main.swift -o /tmp/journal
+          /tmp/journal
+          python3 Tests/v7-runtime-proof-fixtures.py
+      - name: Native integrated evidence and real checkpoint IO (fixture only)
+        run: |
+          R=Apps/NYC-iOS/Runtime
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift "$R/NYCCheckpointV2Store.swift" "$R/NYCRuntimeSupervisor.swift" "$R/NYCSessionAuthority.swift" "$R/NYCJournalV2.swift" "$R/NYCProofIngress.swift" Tests/V7IntegrationHarness/main.swift -o /tmp/v7-ingress
+          /tmp/v7-ingress "$PWD/Build/V7Fixture"
+          python3 Scripts/verify-v7-integration-fixture.py Build/V7Fixture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-Native-Integration-FIXTURE
+          path: |
+            Build/V7Fixture/v7-*.jsonl
+            Build/V7Fixture/pixels/*.rgba
+            Build/V7Fixture/fixture.json
+          if-no-files-found: warn
+  offline-assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NYC_REQUIRE_ENVIRONMENT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- esbuild Scripts/bake-environment-entry.mjs --bundle --format=iife --platform=browser --outfile=Build/environment-baker.js
+      - run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/bake-environment.py
+      - name: Rebuild and verify all offline assets (not an iOS app)
+        run: |
+          npm run build:offline
+          npm run pin:offline
+          npm run verify:pinned
+          node --input-type=module -e "import {validateEnvironmentPack} from './Scripts/environment-pack.mjs'; console.log((await validateEnvironmentPack('Assets/City/Environment')).bytes)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V7-Rebuilt-Offline-Assets
+          path: |
+            Assets/City/
+            Assets/NYC/Boroughs/
+          if-no-files-found: error

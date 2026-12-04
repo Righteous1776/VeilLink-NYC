@@ -51,7 +51,7 @@ import Foundation
               p.checkpoint.valid,p.checkpoint.sessionID==p.sessionID,
               p.checkpoint.capturedFrameID==p.completedFrames,p.checkpoint.snapshotTick==p.simulationTick else{throw IngressError.invalid}
         let pixels=Data(p.rgba)
-        let levels=stride(from:0,to:64,by:4).map{(54*Int(p.rgba[$0])+183*Int(p.rgba[$0+1])+19*Int(p.rgba[$0+2]))/256.0}
+        let levels=stride(from:0,to:64,by:4).map{Double(54*Int(p.rgba[$0])+183*Int(p.rgba[$0+1])+19*Int(p.rgba[$0+2]))/256.0}
         guard let lo=levels.min(),let hi=levels.max(),hi-lo>=3,hi>=4 else{throw IngressError.invalid}
         let sample=UUID()
         let f=S.Frame(viewportRevision:p.viewportRevision,width:p.width,height:p.height,backend:backend,
