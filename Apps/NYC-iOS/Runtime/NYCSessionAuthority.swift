@@ -131,6 +131,11 @@ import Foundation
         token+=1
         let r=Request(scope:scope,hostID:id,token:token);outstanding=r;return r
     }
+    func accepts(_ request:Request, frame:S.Frame)->Bool {
+        guard outstanding==request,matches(request.hostID,request.scope),let v=expectedViewport else{return false}
+        return frame.viewportRevision==v.revision && frame.width==v.width && frame.height==v.height &&
+            frame.backend==expectedBackend && frame.quality == .original && frame.verified
+    }
     func cancelProbe(_ request:Request){
         if outstanding==request{outstanding=nil}
     }

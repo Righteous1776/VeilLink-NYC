@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {build} from 'esbuild';
 import {patchThreePMREM} from './patch-three-pmrem.mjs';
+import {patchThreeRenderState} from './patch-three-render-state.mjs';
 const root=process.cwd();
 const scene=path.join(root,'Engine','Scene');
 const dist=path.join(root,'Build','City');
@@ -25,7 +26,13 @@ const result=await build({
   outfile:'nyc.js',logLevel:'warning'
 });
 if(result.outputFiles.length!==1)throw new Error('Unexpected outputs: inspect assets.');
-const js=patchThreePMREM(result.outputFiles[0].text);
+const unpatched=patchThreePMREM(result.outputFiles[0].text);
+// Separate engineering audit file outside the packaged City resource folder.
+// Compare the exact unpatched methods against the actual delivered bundle.
+const auditDir=path.join(root,'Build','CityAudit');
+await fs.mkdir(auditDir,{recursive:true});
+await fs.writeFile(path.join(auditDir,'r187-before-render-state.js'),unpatched);
+const js=patchThreeRenderState(unpatched);
 let standalone=html
  .replace(/<script\b[^>]*type=["']importmap["'][^>]*>[\s\S]*?<\/script>/gi,'')
  .replace(/<link\b[^>]*rel=["'](?:modulepreload|preconnect)["'][^>]*\/?>/gi,'')

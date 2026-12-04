@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {patchThreeRenderState} from '../Scripts/patch-three-render-state.mjs';
 const html=fs.readFileSync(process.env.NYC_BUNDLE || 'Build/City/index.html','utf8');
-const bundle=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('var SunShadowNode = class extends ShadowNode'));
-assert.ok(bundle,'r187 bundle missing');
+const delivered=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('var SunShadowNode = class extends ShadowNode'));
+assert.ok(delivered,'r187 bundle missing');
+const bundle=fs.readFileSync('Build/CityAudit/r187-before-render-state.js','utf8');
 const patched=patchThreeRenderState(bundle);
+assert.equal(delivered.trimEnd(),patched.replaceAll('</script','<\\/script').trimEnd(),'delivered runtime must equal tested patch');
 function extract(source,marker,context,method,startMarker=''){
  const from=startMarker?source.indexOf(startMarker):0;
  const begin=source.indexOf(marker,from);

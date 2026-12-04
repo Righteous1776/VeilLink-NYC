@@ -27,7 +27,7 @@ export function sampleWebGLFrame(gl,width,height) {
       gl.readPixels(Math.floor(x*(width-1)),Math.floor(y*(height-1)),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(i,i+4));i+=4;
       if(gl.getError()!==gl.NO_ERROR)throw Error('read-pixels');
     }
-    result=classifySamples(pixels);
+    result={...classifySamples(pixels),rgba:Array.from(pixels)};
   }catch(error){result={outcome:gl.isContextLost()?'failed':'unverified',reason:String(error?.message||error)}}
   finally{
     // READ_BUFFER belongs to the currently bound read framebuffer.
@@ -40,12 +40,12 @@ export class RenderEvidenceLedger {
   constructor(scope,backend,quality){
     if(!scope||!['webgl2','webgpu'].includes(backend)||!['original','compatibility-direct'].includes(quality))throw Error('invalid render scope');
     this.scope={...scope};this.backend=backend;this.quality=quality;
-    this.submitted=0;this.completed=0;this.pending=null;this.frame=null;this.viewport=null;
+    this.submitted=0;this.completed=0;this.pending=null;this.frame=null;this.viewport=null;this.sample=null;
   }
   setViewport(revision,width,height){
     if(!Number.isSafeInteger(revision)||revision<0||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<2||height<2)throw Error('invalid viewport');
     if(this.viewport && revision<=this.viewport.revision)throw Error('stale viewport');
-    this.viewport={revision,width,height};this.frame=null;this.pending=null;
+    this.viewport={revision,width,height};this.frame=null;this.pending=null;this.sample=null;
   }
   submit(sample){
     if(this.pending||!this.viewport)throw Error('overlap or missing viewport');
@@ -53,7 +53,9 @@ export class RenderEvidenceLedger {
     // A WebGPU completion never upgrades an absent image. A04 needs native or
     // actual readback evidence; this adapter has no WebGPU visual source yet.
     const outcome=this.backend==='webgpu'?'unverified':visual;
-    this.pending=Object.freeze({...this.scope,...this.viewport,id:++this.submitted,outcome});
+    // Preserve a copy of the exact readback. Native will classify independently.
+    const rgba=Array.isArray(sample?.rgba)&&sample.rgba.length===64&&sample.rgba.every(v=>Number.isInteger(v)&&v>=0&&v<=255)?Object.freeze([...sample.rgba]):null;
+    this.pending=Object.freeze({...this.scope,...this.viewport,id:++this.submitted,outcome,rgba});
     return this.pending;
   }
   finish(ticket,{gpuCompleted,contextLost=false}={}){
@@ -66,9 +68,10 @@ export class RenderEvidenceLedger {
       width:ticket.width,height:ticket.height,submittedFrames:this.submitted,completedFrames:this.completed,
       completionKind:'gpu-completed',visualEvidence:ticket.outcome,
       visualSampleID:ticket.outcome==='verified'?'gl-'+this.scope.generation+'-'+ticket.revision+'-'+ticket.id:null});
+    this.sample=ticket.rgba;
     return this.frame;
   }
-  invalidate(){this.pending=null;this.frame=null}
+  invalidate(){this.pending=null;this.frame=null;this.sample=null}
 }
 export function chooseRenderQuality({explicitCompatibility=false}={}) {
   return explicitCompatibility===true?'compatibility-direct':'original';
