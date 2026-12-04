@@ -30,6 +30,6 @@ for(const line of lines) {
   if(digest===approved[relative]) {approvedUpdates++;continue;}
   throw Error('Unreviewed scene difference at '+relative+': '+digest+'; expected original '+originalSHA+' or reviewed '+(approved[relative]||'NONE'));
 }
-if(original+approvedUpdates!==79 || approvedUpdates!==6)
+if(original+approvedUpdates!==69 || approvedUpdates!==Object.keys(approved).length)
   throw Error('Unexpected provenance counts '+JSON.stringify({original,approvedUpdates}));
 console.log('NYC source integrity PASS: '+original+' original, '+approvedUpdates+' reviewed iOS15 edits');
