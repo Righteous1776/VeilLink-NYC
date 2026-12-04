@@ -14,6 +14,7 @@ struct NYCWebView: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(context.coordinator, name: "veillinkGame")
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "nycEnvironment")
+        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "nycCheckpoint")
         // Safari/WebKit 26 ships WebGPU. Prefer it on iOS 26, but the bundled
         // engine still probes an actual adapter before selecting its backend.
         // Older iOS versions retain the WebGL2 path. No scene assets or effects
@@ -34,9 +35,13 @@ struct NYCWebView: UIViewRepresentable {
         ))
         let diagnostics = #"""
         (() => {
-          let count = 0;
+          let count = 0, windowStart = performance.now();
           const emit = (event, value) => {
-            if (++count > 2000) return;
+            const now = performance.now();
+            if (now - windowStart >= 10000) { count = 0; windowStart = now; }
+            const critical = /failure|error|unhandledrejection|context-lost|device-lost/.test(event);
+            // Reserve error delivery beyond normal quota, with a separate bounded burst.
+            if (++count > (critical ? 180 : 120)) return;
             try {
               let detail = typeof value === 'string' ? value : JSON.stringify(value);
               window.webkit.messageHandlers.veillinkGame.postMessage({
@@ -130,10 +135,17 @@ struct NYCWebView: UIViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-            guard message.name == "nycEnvironment", message.frameInfo.isMainFrame,
+            guard message.frameInfo.isMainFrame,
                   let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City"),
                   message.frameInfo.request.url?.standardizedFileURL == city.standardizedFileURL,
-                  let packet = message.body as? [String: Any],
+                  let packet = message.body as? [String: Any]
+            else { replyHandler(nil, "Invalid local resource request"); return }
+            if message.name == "nycCheckpoint" {
+                guard packet["kind"] as? String == "read" else { replyHandler(nil, "Invalid checkpoint request"); return }
+                replyHandler(NYCCheckpointStore.standard.restoreJSON() ?? "", nil)
+                return
+            }
+            guard message.name == "nycEnvironment",
                   let preset = packet["preset"] as? String,
                   let lod = packet["lod"] as? Int, let face = packet["face"] as? Int
             else { replyHandler(nil, "Invalid environment asset request"); return }

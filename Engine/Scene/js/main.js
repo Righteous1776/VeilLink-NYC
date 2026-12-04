@@ -455,6 +455,7 @@ async function initApp() {
   };
   resourceSnapshot('before-environment');
   let environmentCheckpoint = null;
+  let runtimeMaintenanceUnits = 0;
   const useBakedEnvironment = cooperativeLighting && !renderer.backend.isWebGPUBackend && platform?.environmentPack === true;
   const readEnvironmentFace = (preset,lod,face) => globalThis.webkit.messageHandlers.nycEnvironment.postMessage({preset,lod,face});
   const drainGPU = async (label) => {
@@ -483,6 +484,7 @@ async function initApp() {
       if (point === 'after') {
         await drainGPU(label);
         if (bootFailure) throw Error('GPU lost at ' + label);
+        runtimeMaintenanceUnits++;
         diagnostic('pmrem-completed-unit', {phase,lod,face,rect});
       } else await new Promise(r => setTimeout(r, 0));
     };
@@ -562,7 +564,14 @@ async function initApp() {
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
-    const saved = JSON.parse(localStorage.getItem('nyc-player-state'));
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('nyc-player-state')); } catch {}
+    try {
+      const restored = await globalThis.webkit?.messageHandlers?.nycCheckpoint?.postMessage({kind:'read'});
+      const nativeSaved = typeof restored === 'string' ? JSON.parse(restored) : null;
+      if (nativeSaved?.version === 1 && nativeSaved.savedAt > (saved?.savedAt || 0)) saved = nativeSaved;
+      diagnostic('player-checkpoint-restore',{native:!!nativeSaved,version:saved?.version??null});
+    } catch (error) { diagnostic('player-checkpoint-restore-warning',String(error?.message||error)); }
     if (saved?.version === 1) {
       for (const mode of Object.keys(controllerManager.entities)) {
         const p = saved.entities?.[mode];
@@ -574,13 +583,15 @@ async function initApp() {
     }
   } catch { /* Missing or unavailable storage does not prevent playing. */ }
 
-  function savePlayerState() {
-    try {
+  function playerCheckpoint() {
       const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
         x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading
       }]));
-      localStorage.setItem('nyc-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
-    } catch { /* Storage may be disabled or full. */ }
+      return { version: 1, savedAt: Date.now(), activeMode: controllerManager.activeMode, entities };
+  }
+  function savePlayerState() {
+    try { localStorage.setItem('nyc-player-state', JSON.stringify(playerCheckpoint())); }
+    catch { /* Native checkpoint watchdog is the independent fallback. */ }
   }
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
@@ -1351,6 +1362,7 @@ async function initApp() {
   let unreadableFrames = 0;
   let nextResourceSample = 0;
   let fullQualityPresented = false;
+  let runtimeSubmittedFrames = 0;
 
   if (elFps) elFps.textContent = '60';
 
@@ -1368,10 +1380,26 @@ async function initApp() {
       drawScene();
     }
   };
+  // Native probes call this directly: ordinary diagnostic rate limits cannot
+  // suppress liveness evidence. The policy is driven by confirmed GPU frames,
+  // not a JavaScript timer or the FPS label.
+  Object.defineProperty(window,'__NYC_RUNTIME_HEALTH__',{value:()=>({
+    frames:frameGovernor ? (firstFrameReady?1:0)+frameGovernor.completed : runtimeSubmittedFrames,
+    maintenanceUnits:runtimeMaintenanceUnits,
+    phase:bootFailure?'failed':(document.hidden||runtimeState.active===false)?'paused':lightingGate?.busy?'maintenance':'running',
+    completionKind:frameGovernor?'gpu-completed':'submitted-only',
+    contextLost:gl?.isContextLost()??false,
+    quality:useDirectRender?'compatibility-direct':'original',
+    checkpoint:firstFrameReady&&!bootFailure?playerCheckpoint():null
+  })});
+  Object.defineProperty(window,'__NYC_RUNTIME_STOP__',{value:()=>{
+    renderer.setAnimationLoop(null);frameGovernor?.close();lightingGate?.close();
+    savePlayerState();showBootFailure(Error('Native runtime supervisor stopped the renderer'));
+  }});
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame) return;
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
-    if (frameGovernor?.pending || frameGovernor?.active === false) return;
+    if (frameGovernor?.pending || frameGovernor?.active === false) { lastTime = now; return; }
     if (isIOS26 && !synchronizeViewport()) return;
     if (firstFrameReady && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
@@ -1436,6 +1464,7 @@ async function initApp() {
     }
     try {
       drawWithRecovery();
+      runtimeSubmittedFrames++;
     } catch (error) {
       showBootFailure(error);
       renderer.setAnimationLoop(null);

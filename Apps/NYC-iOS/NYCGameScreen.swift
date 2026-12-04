@@ -39,7 +39,7 @@ struct NYCGameScreen: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 26))
                         .foregroundColor(.yellow)
-                    Text("城市画面未能显示")
+                    Text(bridge.runtimeFailed ? "游戏运行中断" : "城市画面未能显示")
                         .font(.headline)
                         .foregroundColor(.white)
                     Text(error)
@@ -50,6 +50,10 @@ struct NYCGameScreen: View {
                     Text("诊断阶段：" + bridge.startupStage)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.white.opacity(0.65))
+                    if bridge.runtimeFailed {
+                        Button("按当前画质恢复游戏") { bridge.restartCurrentRenderer() }
+                            .buttonStyle(.borderedProminent)
+                    }
                     Button("使用兼容渲染重试") {
                         bridge.retryInCompatibilityMode()
                     }

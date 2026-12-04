@@ -40,6 +40,10 @@ final class NYCGameBridge: ObservableObject {
     private let blackBox = NYCBlackBox()
     private var lastStartupProgress = ProcessInfo.processInfo.systemUptime
     private var navigationGeneration = 0
+    private var runtimeHealth = NYCRuntimeHealth()
+    private var runtimeMonitoring = false
+    private var runtimeCheckpointFrame = -1
+    @Published private(set) var runtimeFailed = false
 
     func recordPlatform(_ fields: [String: Any]) { blackBox.snapshot("platform-profile", fields) }
     private weak var webView: WKWebView?
@@ -73,6 +77,8 @@ final class NYCGameBridge: ObservableObject {
 
     func recordLifecycle(_ event: String) {
         blackBox.snapshot(event, ["stage": startupStage])
+        if event == "will-resign-active" { runtimeHealth.setActive(false, now: ProcessInfo.processInfo.systemUptime) }
+        if event == "did-become-active" { runtimeHealth.setActive(true, now: ProcessInfo.processInfo.systemUptime) }
         publishRuntimeState(active: event == "did-become-active" ? true : event == "will-resign-active" ? false : nil)
     }
 
@@ -113,6 +119,8 @@ final class NYCGameBridge: ObservableObject {
         startupRecoveryReason = nil
         reachedReady = false
         self.ready = false
+        runtimeMonitoring = false
+        runtimeFailed = false
         self.mapOpen = false
         startupStage = "webview-loading"
         startupError = nil
@@ -134,6 +142,8 @@ final class NYCGameBridge: ObservableObject {
         navigationGeneration += 1
         ready = false
         reachedReady = false
+        runtimeMonitoring = false
+        runtimeFailed = false
         mapOpen = false
         startupStage = "html-navigation"
         startupBackend = forcedWebGL2 ? .webGL2 : .unknown
@@ -214,7 +224,7 @@ final class NYCGameBridge: ObservableObject {
                 }
                 // Original HTML HUD does not install the optional native input host.
                 // scene-ready is emitted only after the renderer's first-frame gate.
-                if stage == "scene-ready" { ready = true; reachedReady = true }
+                if stage == "scene-ready" { ready = true; reachedReady = true; startRuntimeSupervisor() }
             }
         case "nyc.failure":
             if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
@@ -229,6 +239,7 @@ final class NYCGameBridge: ObservableObject {
             startupStage = "scene-ready"
             ready = true
             reachedReady = true
+            startRuntimeSupervisor()
             if let name = message["mode"] as? String, let next = NYCTravelMode(rawValue: name) {
                 mode = next
             }
@@ -246,9 +257,102 @@ final class NYCGameBridge: ObservableObject {
         }
     }
 
+    private struct RuntimeEnvelope: Decodable {
+        let frames: Int
+        let maintenanceUnits: Int
+        let phase: String
+        let completionKind: String
+        let contextLost: Bool
+        let quality: String
+        let checkpoint: NYCPlayerCheckpoint?
+        var sample: NYCRuntimeHealth.Sample {
+            .init(frames: frames, maintenanceUnits: maintenanceUnits, phase: phase, completionKind: completionKind, contextLost: contextLost, quality: quality)
+        }
+    }
+
+    private func startRuntimeSupervisor() {
+        guard !runtimeMonitoring, startupError == nil else { return }
+        runtimeMonitoring = true
+        runtimeCheckpointFrame = -1
+        runtimeHealth.start(now: ProcessInfo.processInfo.systemUptime, active: UIApplication.shared.applicationState == .active)
+        blackBox.snapshot("runtime-supervisor-start", ["generation": navigationGeneration])
+        scheduleRuntimeTick(generation: navigationGeneration)
+    }
+
+    private func scheduleRuntimeTick(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self = self, self.navigationGeneration == generation,
+                  self.runtimeMonitoring, self.ready, self.startupError == nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let action = self.runtimeHealth.tick(now: now)
+            self.handleRuntimeAction(action, generation: generation)
+            if self.runtimeMonitoring { self.scheduleRuntimeTick(generation: generation) }
+        }
+    }
+
+    private func handleRuntimeAction(_ action: NYCRuntimeHealth.Action, generation: Int) {
+        switch action {
+        case .idle: break
+        case .failure(let reason):
+            blackBox.snapshot("runtime-watchdog-failure", ["reason": reason, "generation": generation])
+            reportFailure("运行监护检测到异常：" + reason)
+        case .ping(let token):
+            guard let webView = webView else {
+                reportFailure("游戏 WebView 不可用")
+                return
+            }
+            webView.evaluateJavaScript("JSON.stringify(window.__NYC_RUNTIME_HEALTH__?.())") { [weak self] result, error in
+                guard let self = self, self.navigationGeneration == generation,
+                      self.runtimeMonitoring, self.runtimeHealth.accepts(token: token) else { return }
+                let value = (result as? String).flatMap { text -> RuntimeEnvelope? in
+                    guard text.utf8.count <= 16384 else { return nil }
+                    return try? JSONDecoder().decode(RuntimeEnvelope.self, from: Data(text.utf8))
+                }
+                let next = self.runtimeHealth.receive(token: token, now: ProcessInfo.processInfo.systemUptime, sample: value?.sample)
+                if let value = value, next == .idle {
+                    self.blackBox.snapshot("runtime-heartbeat", ["generation": generation, "frames": value.frames, "maintenanceUnits": value.maintenanceUnits,
+                        "phase": value.phase, "completionKind": value.completionKind, "quality": value.quality])
+                    if value.frames > self.runtimeCheckpointFrame, let checkpoint = value.checkpoint {
+                        do {
+                            if try NYCCheckpointStore.standard.save(checkpoint) {
+                                self.runtimeCheckpointFrame = value.frames
+                                self.blackBox.record("native", "runtime-checkpoint-saved", ["frames": value.frames])
+                            }
+                        } catch {
+                            self.blackBox.record("native", "runtime-checkpoint-error", ["detail": error.localizedDescription])
+                        }
+                    }
+                }
+                if let error = error { self.blackBox.record("native", "runtime-heartbeat-error", ["detail": error.localizedDescription]) }
+                self.handleRuntimeAction(next, generation: generation)
+            }
+        }
+    }
+
+    /// Restart the same rendering path; no automatic quality downgrade or restart loop.
+    func restartCurrentRenderer() {
+        guard let cityURL = cityURL else { return }
+        navigationGeneration += 1
+        runtimeMonitoring = false
+        ready = false
+        startupError = nil
+        startupStage = "runtime-restarting"
+        lastAnalog.removeAll()
+        inputResetID += 1
+        blackBox.snapshot("runtime-restart-requested", ["backend": String(describing: startupBackend), "direct": directRender])
+        loadCity(at: cityURL)
+    }
+
     /// Visible on-screen diagnostics even if the JS canvas or WebKit GPU process disappears.
     func reportFailure(_ message: String) {
-        blackBox.snapshot("startup-failure", ["stage": startupStage, "detail": String(message.prefix(8192))])
+        guard startupError == nil else { return }
+        runtimeFailed = reachedReady
+        runtimeMonitoring = false
+        blackBox.snapshot(reachedReady ? "runtime-failure" : "startup-failure", ["stage": startupStage, "detail": String(message.prefix(8192))])
+        if reachedReady {
+            releaseAll()
+            webView?.evaluateJavaScript("window.__NYC_RUNTIME_STOP__?.()", completionHandler: nil)
+        }
         ready = false
         let priorFailure = startupRecoveryReason.map { "首次失败：\($0)。当前：" } ?? ""
         startupError = String((priorFailure + message).prefix(400))
@@ -284,6 +388,7 @@ final class NYCGameBridge: ObservableObject {
 
     private func reloadCity(_ url: URL, in webView: WKWebView, direct: Bool) {
         navigationGeneration += 1
+        runtimeMonitoring = false
         ready = false
         startupError = nil
         startupStage = "retrying-webgl2"
