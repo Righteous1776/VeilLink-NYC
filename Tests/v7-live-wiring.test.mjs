@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+const read=p=>fs.readFileSync(p,'utf8');
+test('V7 debug entry is exclusive and release stays legacy',()=>{
+ const app=read('Apps/NYC-iOS/VeilLinkNYCApp.swift');
+ assert.match(app,/#if DEBUG[\s\S]*--nyc-v7-webgl2-integration[\s\S]*NYCV7DebugScreen\(\)[\s\S]*else[\s\S]*NYCGameScreen\(\)[\s\S]*#else[\s\S]*NYCGameScreen\(\)/);
+ const host=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
+ assert.match(host,/message\.webView === current\?\.webView/);
+ assert.match(host,/a\.isOutstanding\(r\)/);
+ assert.match(host,/read-v2/);assert.match(host,/NYCV7Debug/);
+});
+test('live renderer proof happens after draw and only V2 writes in V7',()=>{
+ const m=read('Engine/Scene/js/main.js');
+ assert.match(m,/if\(v7Scope\)return; \/\/ V2 native actor is the sole writer/);
+ assert.match(m,/if\(v7Scope\)\{forceWebGL2=true;requestedDirectRender=false;\}/);
+ assert.match(m,/drawWithRecovery\(\);\s+runtimeSubmittedFrames\+\+;[\s\S]*v7Frames\.finish\(v7Work,\(\)=>drainGPU\('v7-frame'\)/);
+ assert.match(m,/v7Clock\.advance\(now,/);
+});

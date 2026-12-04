@@ -27,6 +27,8 @@ import CryptoKit
     private var activeProbe:NYCSessionAuthority.Request?
     private var probeAt:TimeInterval=0
     private var checkingViewport=false
+    private var adapterReady=false
+    private var viewportStarted:TimeInterval=0
     private var maintenance=NYCMaintenanceBudget()
     private var maintenanceBase:UInt64?
     private var maintenanceReading=false
@@ -90,7 +92,7 @@ import CryptoKit
         case .recordFault:
             record(.fault,severity:.critical,cause:.unknown)
         case .detachHost:
-            activeProbe=nil;checkingViewport=false;maintenance.cancel()
+            activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false
             record(.cleanup,severity:.critical)
         case .showFailure:
             detail=firstError ?? authority?.supervisor.firstFault ?? "V7 runtime failed"
@@ -118,7 +120,7 @@ import CryptoKit
         host.webView?.navigationDelegate=self
         DispatchQueue.main.async {[weak self,weak host] in
             guard let self=self,let host=host,let a=self.authority,a.scope==scope,self.current===host,let id=a.hostID else{return}
-            self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0
+            self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0;self.adapterReady=false
             a.preflightSucceeded(hostID:id,scope:scope,backend:.webgl2);self.refresh()
             host.webView?.loadFileURL(city,allowingReadAccessTo:city.deletingLastPathComponent())
         }
@@ -134,12 +136,14 @@ import CryptoKit
         if type=="nyc.failure" {fail(String((packet["detail"] as? String ?? "engine failure").prefix(300)));return}
         guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
         detail=stage
-        if stage=="v7-adapter-ready",a.state == .booting {validateViewport(ready:true)}
+        if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;validateViewport(ready:true)}
         if stage=="v7-maintenance-begin",a.state == .running{
-            a.maintenanceBegin();activeProbe=nil;maintenanceBase=nil
+            _=time();a.maintenanceBegin();activeProbe=nil;maintenanceBase=nil
             _=maintenance.begin(scope:a.scope,activeNow:clock.elapsed);refresh()
         }
         if stage=="v7-maintenance-complete",a.state == .maintenance{
+            _=time()
+            if let reason=maintenance.failure(at:clock.elapsed){fail(reason);return}
             // Completion signal alone cannot prove readiness; native requests
             // new full-quality frames and checkpoint after maintenance.
             maintenance.cancel();a.maintenanceComplete();lastProof=clock.elapsed;nextProbe=0;refresh()
@@ -170,7 +174,7 @@ import CryptoKit
     }
     private func validateViewport(ready:Bool=false){
         guard !checkingViewport,let a=authority,let id=a.hostID,let view=current?.webView else{return}
-        let scope=a.scope;checkingViewport=true
+        let scope=a.scope;checkingViewport=true;viewportStarted=clock.elapsed
         view.evaluateJavaScript("JSON.stringify(window.__NYC_V7_VIEWPORT__?.())"){[weak self,weak view] result,error in
             guard let self=self,let view=view,self.current?.webView===view,let a=self.authority,a.scope==scope,a.hostID==id else{return}
             self.checkingViewport=false
@@ -214,6 +218,8 @@ import CryptoKit
                 if [.preflight,.booting,.warming].contains(a.state),self.clock.elapsed-self.bootAt>=300{self.fail("V7 startup deadline")}
                 else if [.proving,.running].contains(a.state),self.clock.elapsed-self.lastProof>=30{self.fail("V7 frame proof stalled")}
                 else if self.activeProbe != nil,self.clock.elapsed-self.probeAt>=15{self.fail("V7 native probe deadline")}
+                else if self.checkingViewport,self.clock.elapsed-self.viewportStarted>=15{self.fail("V7 viewport probe deadline")}
+                else if a.state == .booting,self.adapterReady{self.validateViewport(ready:true)}
                 else if a.state == .maintenance{
                     if let reason=self.maintenance.failure(at:self.clock.elapsed){self.fail(reason)}
                     else{self.readMaintenance()}
@@ -223,12 +229,12 @@ import CryptoKit
         }
     }
     private func readMaintenance(){
-        guard !maintenanceReading,let a=authority,let ticket=maintenance.ticket,let view=current?.webView else{return}
+        guard !maintenanceReading,let ticket=maintenance.ticket,let view=current?.webView else{return}
         maintenanceReading=true
         view.evaluateJavaScript("window.__NYC_V7_MAINTENANCE_UNITS__?.()"){[weak self] result,_ in
             guard let self=self else{return}
             self.maintenanceReading=false
-            guard self.authority?.scope==a.scope,self.maintenance.ticket==ticket,let n=result as? UInt64 else{return}
+            guard self.authority?.scope==ticket.scope,self.maintenance.ticket==ticket,let n=result as? UInt64 else{return}
             if self.maintenanceBase==nil {self.maintenanceBase=n}
             if let base=self.maintenanceBase,n>base{_=self.maintenance.advance(ticket,completedUnits:n-base,activeNow:self.clock.elapsed)}
         }
@@ -239,7 +245,7 @@ import CryptoKit
         a.fault(hostID:id,scope:a.scope,reason:reason);refresh()
     }
     func inactive(){
-        _=time();active=false;_=time();authority?.inactive();activeProbe=nil;refresh()
+        _=time();active=false;_=time();authority?.inactive();activeProbe=nil;checkingViewport=false;maintenance.cancel();refresh()
     }
     func foreground(){
         _=time();active=true;_=time()

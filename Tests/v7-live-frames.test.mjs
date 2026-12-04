@@ -16,3 +16,17 @@ test('stopped generation cannot deliver an in-flight proof',async()=>{
  const job=a.finish(a.begin(1,844,390),()=>new Promise(r=>resolve=r),{},1);
  a.stop();assert.equal(await p,null);resolve();assert.equal((await job).status,'discarded');assert.equal(a.begin(1,844,390),null);
 });
+
+test('maintenance cancellation retires the proof request, not a healthy GPU lane',async()=>{
+ const a=new V7LiveFrames(scope,gl());let resolve;
+ const first=a.probe(req);const job=a.finish(a.begin(1,844,390),()=>new Promise(r=>resolve=r),{},1);
+ a.cancelProbe();assert.equal(await first,null);
+ const second=a.probe({...req,requestToken:2});resolve();await job;
+ await a.finish(a.begin(1,844,390),async()=>{}, {},2);
+ assert.equal((await second).completedFrames,2);
+});
+test('resize cannot invalidate a still running frame ticket',async()=>{
+ const a=new V7LiveFrames(scope,gl());let resolve;const p=a.probe(req);
+ const job=a.finish(a.begin(1,844,390),()=>new Promise(r=>resolve=r),{},1);
+ assert.equal(a.begin(2,844,390),null);resolve();await job;assert.equal((await p).viewportRevision,1);
+});

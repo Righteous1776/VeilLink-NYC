@@ -21,7 +21,7 @@ export class V7LiveFrames {
     return new Promise(resolve=>{this.request={request,resolve};});
   }
   begin(revision,width,height){
-    if(this.closed)return null;
+    if(this.closed||this.queue.current)return null;
     if(this.ledger.viewport?.revision!==revision)this.ledger.setViewport(revision,width,height);
     return this.queue.begin('frame');
   }
@@ -41,8 +41,8 @@ export class V7LiveFrames {
       }
     });
   }
+  cancelProbe(){const r=this.request;this.request=null;r?.resolve(null);}
   stop(){
-    this.closed=true;this.queue.retire();this.ledger.invalidate();
-    const r=this.request;this.request=null;r?.resolve(null);
+    this.closed=true;this.queue.retire();this.ledger.invalidate();this.cancelProbe();
   }
 }

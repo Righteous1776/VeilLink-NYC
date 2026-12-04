@@ -496,10 +496,10 @@ async function initApp() {
     const checkpoint = async (phase, lod, face, point, rect) => {
       const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
       diagnostic('pmrem-' + point, { phase, lod, face, rect, contextLost: gl?.isContextLost() ?? false });
-      if (bootFailure || gl?.isContextLost()) throw Error('GPU context lost at ' + label);
+      if (bootFailure || v7Frames?.closed || gl?.isContextLost()) throw Error('GPU context lost/cancelled at ' + label);
       if (point === 'after') {
         await drainGPU(label);
-        if (bootFailure) throw Error('GPU lost at ' + label);
+        if (bootFailure || v7Frames?.closed) throw Error('GPU lost/cancelled at ' + label);
         runtimeMaintenanceUnits++;
         diagnostic('pmrem-completed-unit', {phase,lod,face,rect});
       } else await new Promise(r => setTimeout(r, 0));
@@ -860,18 +860,18 @@ async function initApp() {
   const lightingGate = cooperativeLighting ? new GPUWorkGate(async timeId => {
     if (lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) return;
     diagnostic('runtime-lighting-begin', { timeId });
-    if(v7Scope)reportStage('v7-maintenance-begin');
+    if(v7Scope){window.__NYC_V7_INPUT__?.(false);v7Frames?.cancelProbe();reportStage('v7-maintenance-begin');}
     // Drain the preceding frame before repurposing the renderer's targets.
     await drainGPU('runtime-lighting-before');
     if (frameGovernor?.pending) await new Promise(resolve => {
       const poll = () => frameGovernor.pending ? setTimeout(poll, 8) : resolve();
       poll();
     });
-    if (bootFailure) throw Error('runtime lighting cancelled');
+    if (bootFailure || v7Frames?.closed) throw Error('runtime lighting cancelled');
     lightingSystem.applyPreset(timeId, false, true);
     if (useBakedEnvironment) await lightingSystem.loadBakedEnvironment(readEnvironmentFace, environmentCheckpoint);
     else await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
-    if (bootFailure) throw Error('runtime lighting interrupted');
+    if (bootFailure || v7Frames?.closed) throw Error('runtime lighting interrupted');
     commitTimeUI(timeId);
     diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
     if(v7Scope)reportStage('v7-maintenance-complete');
@@ -1526,10 +1526,12 @@ async function initApp() {
       markInit('firstFrame');
     }
     if(v7Frames){
-      const state=playerCheckpoint();
-      const snapshot={activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,
-        cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed};
-      frameGovernor.track(v7Frames.finish(v7Work,()=>drainGPU('v7-frame'),snapshot,v7Clock.tick),error=>{
+      const state=v7Frames.request ? playerCheckpoint():null;
+      const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,
+        cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;
+      frameGovernor.track(v7Frames.finish(v7Work,()=>drainGPU('v7-frame'),snapshot,v7Clock.tick).then(result=>{
+        if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');}
+      }),error=>{
         v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);
       });
       if(loadingStatus && !v7Input)loadingStatus.textContent='Verifying sustained full-quality frames…';
