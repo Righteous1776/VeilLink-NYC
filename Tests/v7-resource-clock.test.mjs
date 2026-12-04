@@ -69,3 +69,9 @@ test('RT01 lifecycle transition cannot rewind simulation origin',()=>{
  assert.throws(()=>c.setActive(false,199),/time regression/);
  c.setActive(false,200);assert.throws(()=>c.setActive(true,199),/time regression/);
 });
+
+test('RT01 restore native persisted tick before active clock starts',()=>{
+ const c=new FixedSimulationClock();c.restoreTick(600);c.setActive(true,0);
+ let time=0;c.advance(1000/60,(_,t)=>time=t);assert.equal(c.tick,601);assert.equal(time,601/60);
+ assert.throws(()=>c.restoreTick(0),/invalid restored/);
+});

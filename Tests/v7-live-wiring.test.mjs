@@ -15,3 +15,11 @@ test('live renderer proof happens after draw and only V2 writes in V7',()=>{
  assert.match(m,/drawWithRecovery\(\);\s+runtimeSubmittedFrames\+\+;[\s\S]*v7Frames\.finish\(v7Work,\(\)=>drainGPU\('v7-frame'\)/);
  assert.match(m,/v7Clock\.advance\(now,/);
 });
+
+test('V7 maintenance must report completed units and require new proof',()=>{
+ const m=read('Engine/Scene/js/main.js'), h=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
+ assert.match(m,/reportStage\('v7-maintenance-begin',\{units:runtimeMaintenanceUnits\}\)/);
+ assert.match(m,/reportStage\('v7-maintenance-complete',\{units:runtimeMaintenanceUnits\}\)/);
+ assert.match(h,/guard maintenance\.complete\(ticket,activeNow:clock\.elapsed\)/);
+ assert.match(h,/a\.maintenanceComplete\(\);lastProof/);
+});

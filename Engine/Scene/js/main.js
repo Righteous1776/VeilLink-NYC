@@ -29,12 +29,12 @@ import { CityAudioSystem } from './audio-system.js';
 let bootStage = 'script-loaded';
 let bootFailure = false;
 const diagnostic = (event, detail) => { try { globalThis.__NYC_DIAGNOSTIC__?.(event, detail); } catch {} };
-function reportStage(stage) {
+function reportStage(stage, evidence = {}) {
   if (bootFailure) return;
   bootStage = stage;
   try {
     globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
-      protocol: 1, type: 'nyc.stage', stage
+      protocol: 1, type: 'nyc.stage', stage, ...evidence
     });
   } catch { /* Standalone browser mode has no iOS bridge. */ }
 }
@@ -860,7 +860,7 @@ async function initApp() {
   const lightingGate = cooperativeLighting ? new GPUWorkGate(async timeId => {
     if (lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) return;
     diagnostic('runtime-lighting-begin', { timeId });
-    if(v7Scope){window.__NYC_V7_INPUT__?.(false);v7Frames?.cancelProbe();reportStage('v7-maintenance-begin');}
+    if(v7Scope){window.__NYC_V7_INPUT__?.(false);v7Frames?.cancelProbe();reportStage('v7-maintenance-begin',{units:runtimeMaintenanceUnits});}
     // Drain the preceding frame before repurposing the renderer's targets.
     await drainGPU('runtime-lighting-before');
     if (frameGovernor?.pending) await new Promise(resolve => {
@@ -874,9 +874,10 @@ async function initApp() {
     if (bootFailure || v7Frames?.closed) throw Error('runtime lighting interrupted');
     commitTimeUI(timeId);
     diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
-    if(v7Scope)reportStage('v7-maintenance-complete');
+    if(v7Scope)reportStage('v7-maintenance-complete',{units:runtimeMaintenanceUnits});
   }, showBootFailure) : null;
   function selectTime(timeId) {
+    if(v7Frames&&!v7Input)return; // no second maintenance intent while native gate is locked
     if (lightingGate) {
       if (!lightingGate.busy && lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) {
         commitTimeUI(timeId);
@@ -1385,7 +1386,7 @@ async function initApp() {
   let fullQualityPresented = false;
   let runtimeSubmittedFrames = 0;
   const v7Clock = v7Scope ? new FixedSimulationClock() : null;
-  if(v7Clock){v7Clock.setActive(true,lastTime);}
+  if(v7Clock){v7Clock.restoreTick(v7Restore?.snapshotTick ?? 0);elapsed=v7Clock.tick*v7Clock.step;v7Clock.setActive(true,lastTime);}
 
   if (elFps) elFps.textContent = '60';
 

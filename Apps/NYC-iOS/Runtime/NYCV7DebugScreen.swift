@@ -138,15 +138,19 @@ import CryptoKit
         detail=stage
         if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;validateViewport(ready:true)}
         if stage=="v7-maintenance-begin",a.state == .running{
-            _=time();a.maintenanceBegin();activeProbe=nil;maintenanceBase=nil
-            _=maintenance.begin(scope:a.scope,activeNow:clock.elapsed);refresh()
+            guard let units=packet["units"] as? UInt64 else{fail("missing maintenance baseline");return}
+            _=time();a.maintenanceBegin();activeProbe=nil;maintenanceBase=units;maintenanceReading=false
+            guard maintenance.begin(scope:a.scope,activeNow:clock.elapsed) != nil else{fail("overlapping maintenance");return}
+            refresh()
         }
         if stage=="v7-maintenance-complete",a.state == .maintenance{
             _=time()
             if let reason=maintenance.failure(at:clock.elapsed){fail(reason);return}
-            // Completion signal alone cannot prove readiness; native requests
-            // new full-quality frames and checkpoint after maintenance.
-            maintenance.cancel();a.maintenanceComplete();lastProof=clock.elapsed;nextProbe=0;refresh()
+            guard let ticket=maintenance.ticket,let base=maintenanceBase,let units=packet["units"] as? UInt64,units>base else{fail("maintenance missing completed work");return}
+            _=maintenance.advance(ticket,completedUnits:units-base,activeNow:clock.elapsed)
+            guard maintenance.complete(ticket,activeNow:clock.elapsed) else{fail("maintenance completion rejected");return}
+            // New native proof is still required after maintenance.
+            a.maintenanceComplete();lastProof=clock.elapsed;nextProbe=0;refresh()
         }
     }
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage,replyHandler:@escaping(Any?,String?)->Void){
@@ -233,8 +237,9 @@ import CryptoKit
         maintenanceReading=true
         view.evaluateJavaScript("window.__NYC_V7_MAINTENANCE_UNITS__?.()"){[weak self] result,_ in
             guard let self=self else{return}
+            guard self.authority?.scope==ticket.scope,self.maintenance.ticket==ticket else{return}
             self.maintenanceReading=false
-            guard self.authority?.scope==ticket.scope,self.maintenance.ticket==ticket,let n=result as? UInt64 else{return}
+            guard let n=result as? UInt64 else{return}
             if self.maintenanceBase==nil {self.maintenanceBase=n}
             if let base=self.maintenanceBase,n>base{_=self.maintenance.advance(ticket,completedUnits:n-base,activeNow:self.clock.elapsed)}
         }

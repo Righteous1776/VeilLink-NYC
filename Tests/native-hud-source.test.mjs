@@ -224,7 +224,7 @@ test('iOS 26 first frame uses normal culling and waits for GPU completion before
  assert.match(main, /reportStage\('ios26-visible-pipeline-precompile'\);[\s\S]*?await withStartupViewport[\s\S]*?await precompileShaders\(true\)/);
  assert.match(main, /else if \(!useDirectRender\) \{\s*reportStage\('shader-compiling'\);\s*await precompileShaders\(\);/);
  const loop = main.slice(main.indexOf('renderer.setAnimationLoop((now)'));
- assert.match(loop, /if \(bootFailure \|\| waitingForFirstFrame\) return/);
+ assert.match(loop, /if \(bootFailure \|\| waitingForFirstFrame \|\| v7Frames\?\.closed\) return/);
  assert.match(loop, /if \(isIOS26 \|\| warmedUp\) updateSceneCulling\(cameraSystem.camera.position\)/);
  assert.match(loop, /if \(!warmedUp && !isIOS26\) \{/);
  assert.match(loop, /waitingForFirstFrame = true;[\s\S]*?const submittedViewport = viewportRevision;[\s\S]*?completed.then\(\(\) => \{[\s\S]*?waitingForFirstFrame = false;[\s\S]*?if \(!viewportAvailable \|\| submittedViewport !== viewportRevision\) return;\s*firstFrameReady = true;/);

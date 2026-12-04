@@ -65,6 +65,10 @@ export class ResourceRegistry {
 }
 export class FixedSimulationClock {
   constructor(){this.step=1/60;this.maxSteps=4;this.tick=0;this.droppedSeconds=0;this.last=null;this.accumulator=0;this.active=false;}
+  restoreTick(tick){
+    if(this.active||this.last!==null||!Number.isSafeInteger(tick)||tick<0)throw Error('invalid restored simulation tick');
+    this.tick=tick;
+  }
   setActive(active,now){
     if(!Number.isFinite(now)||now<0)throw Error('invalid time');
     if(this.last!==null&&now<this.last)throw Error('time regression');
