@@ -1,0 +1,129 @@
+import Foundation
+
+/// App-sandbox typed diagnostic ring. No raw JS detail, coordinates or secrets.
+/// Candidate independent of legacy NYCBlackBox; activation is A08 only.
+@MainActor final class NYCJournalV2 {
+    enum Code:String,Codable {
+        case launch, transition, frame, visual, checkpoint, heartbeat, fault, recovery, cleanup, pressure, storageError
+    }
+    enum Severity:String,Codable {case info, warning, critical}
+    enum Fault:String,Codable {
+        case jsUnresponsive, gpuLost, frameStall, maintenanceDeadline, checkpointInvalid, resourcePressure, unknown
+    }
+    struct Evidence:Codable {
+        var viewportRevision:UInt64?=nil
+        var width:Int?=nil
+        var height:Int?=nil
+        var submittedFrames:UInt64?=nil
+        var completedFrames:UInt64?=nil
+        var simulationTick:UInt64?=nil
+        var checkpointSequence:UInt64?=nil
+        var visualSampleID:UUID?=nil
+        var artifactSHA256:String?=nil
+        var completionKind:String?=nil
+        var visualEvidence:String?=nil
+        var requestToken:UInt64?=nil
+        var knownResourceBytes:UInt64?=nil
+        var appResidentBytes:UInt64?=nil
+        var gpuProcessBytes:UInt64?=nil
+        var targetFPS:Int?=nil
+        var measuredFPS:Double?=nil
+        var valid:Bool {
+            (artifactSHA256.map{$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}} ?? true) &&
+            (completionKind.map{["gpu-completed","submitted-only"].contains($0)} ?? true) &&
+            (visualEvidence.map{["verified","unverified","suspect","failed"].contains($0)} ?? true) &&
+            (width.map{$0>0 && $0<=16384} ?? true) &&
+            (height.map{$0>0 && $0<=16384} ?? true) &&
+            (measuredFPS.map{$0.isFinite && $0>=0 && $0<=10000} ?? true) &&
+            (targetFPS.map{$0>=0 && $0<=240} ?? true) &&
+            gpuProcessBytes==nil // unavailable to this adapter
+        }
+    }
+    struct Row:Codable {
+        let schema:Int
+        let sessionID:UUID
+        let generation:UInt64
+        let lifecycleEpoch:UInt64
+        let seq:UInt64
+        let monotonicElapsedMs:UInt64
+        let activeElapsedMs:UInt64
+        let state:String
+        let source:String
+        let code:Code
+        let severity:Severity
+        let backend:String?
+        let quality:String?
+        let faultID:UUID?
+        let cause:Fault?
+        let evidence:Evidence
+    }
+    struct Header:Codable {
+        let schema:Int
+        let sessionID:UUID
+        let droppedNormal:UInt64
+        let droppedCritical:UInt64
+        let rejected:UInt64
+        let storageError:Bool
+        let scope:String
+    }
+    private let folder:URL
+    let sessionID:UUID
+    private let normalLimit:Int
+    private let criticalLimit:Int
+    private var normal:[Row]=[]
+    private var critical:[Row]=[]
+    private var sequence:UInt64=0
+    private var lastTime:UInt64=0
+    private var lastActive:UInt64=0
+    private(set) var droppedNormal:UInt64=0
+    private(set) var droppedCritical:UInt64=0
+    private(set) var rejected:UInt64=0
+    private(set) var storageError=false
+    private var firstFault:Row?
+    private let encoder=JSONEncoder()
+    init(folder:URL,sessionID:UUID=UUID(),normalLimit:Int=1024,criticalLimit:Int=128){
+        self.folder=folder;self.sessionID=sessionID
+        self.normalLimit=max(1,min(normalLimit,1024));self.criticalLimit=max(1,min(criticalLimit,128))
+        encoder.outputFormatting=[.sortedKeys]
+    }
+    private var journalURL:URL {folder.appendingPathComponent("v7-"+sessionID.uuidString+".jsonl")}
+    @discardableResult func append(scope:NYCRuntimeSupervisor.Scope,mono:UInt64,active:UInt64,
+        state:NYCRuntimeSupervisor.State,code:Code,severity:Severity,
+        backend:NYCRuntimeSupervisor.Backend?=nil,quality:NYCRuntimeSupervisor.Quality?=nil,
+        faultID:UUID?=nil,cause:Fault?=nil,evidence:Evidence=Evidence())->Bool {
+        guard scope.sessionID==sessionID, mono>=lastTime,active>=lastActive,active<=mono,
+              evidence.valid,sequence<UInt64.max,
+              code != .fault || (faultID != nil && cause != nil) else {rejected+=1;return false}
+        sequence+=1;lastTime=mono;lastActive=active
+        // Critical fault/cleanup/storage rows cannot be downgraded by caller.
+        let priority:Severity = [.fault,.cleanup,.storageError].contains(code) ? .critical : severity
+        let r=Row(schema:2,sessionID:sessionID,generation:scope.generation,lifecycleEpoch:scope.epoch,
+          seq:sequence,monotonicElapsedMs:mono,activeElapsedMs:active,state:state.rawValue,source:"native",
+          code:code,severity:priority,backend:backend?.rawValue,quality:quality?.rawValue,
+          faultID:faultID,cause:cause,evidence:evidence)
+        if code == .fault && firstFault==nil{firstFault=r}
+        if priority == .critical {
+            critical.append(r)
+            if critical.count>criticalLimit{critical.removeFirst();droppedCritical+=1}
+        }else{
+            normal.append(r)
+            if normal.count>normalLimit{normal.removeFirst();droppedNormal+=1}
+        }
+        do{try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            try exportData().write(to:journalURL,options:.atomic)}
+        catch{storageError=true}
+        return true
+    }
+    func exportData()throws->Data {
+        let header=Header(schema:2,sessionID:sessionID,droppedNormal:droppedNormal,droppedCritical:droppedCritical,
+                          rejected:rejected,storageError:storageError,scope:"app-sandbox; no system GPU crash logs")
+        var rows=normal+critical
+        if let root=firstFault,!rows.contains(where:{$0.seq==root.seq}){rows.append(root)}
+        rows.sort{$0.seq<$1.seq}
+        var result=try encoder.encode(header);result.append(10)
+        for row in rows{result.append(try encoder.encode(row));result.append(10)}
+        // Fixed typed schema + row-count limits; hard byte budget as backup.
+        guard result.count<=2*1024*1024 else{throw CocoaError(.fileWriteOutOfSpace)}
+        return result
+    }
+}

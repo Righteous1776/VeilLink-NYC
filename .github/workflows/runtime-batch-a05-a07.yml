@@ -1,0 +1,36 @@
+name: V7 A05-A07 candidate tests
+on:
+  push:
+    branches:
+      - agent-drop/runtime-architecture/NYC-RUNTIME-LIFECYCLE-002-A05-A07
+permissions:
+  contents: read
+jobs:
+  lifecycle-resource:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test Tests/v7-lifecycle-gpu.test.mjs Tests/v7-resource-clock.test.mjs Tests/v7-render-evidence.test.mjs
+      - run: node Scripts/verify-source-integrity.mjs
+  native-diagnostics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual Swift lifecycle policy
+        run: |
+          swiftc Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Apps/NYC-iOS/Runtime/NYCActiveClock.swift Tests/LifecyclePolicyHarness/main.swift -o /tmp/nyc-lifecycle
+          /tmp/nyc-lifecycle
+      - name: Compile and test actual bounded journal on disk
+        run: |
+          swiftc -parse-as-library Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Apps/NYC-iOS/Runtime/NYCJournalV2.swift Tests/JournalV2Harness/main.swift -o /tmp/nyc-journal
+          /tmp/nyc-journal
+      - run: python3 Tests/v7-runtime-proof-fixtures.py
+      - name: Regression A01 reducer
+        run: |
+          swiftc Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Tests/RuntimeReducerHarness/main.swift -o /tmp/nyc-reducer
+          /tmp/nyc-reducer
