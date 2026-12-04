@@ -1,0 +1,31 @@
+name: V7 WebGPU secure-context probe
+on:
+  push:
+    branches:
+      - agent-drop/runtime-architecture/NYC-RUNTIME-LIFECYCLE-002-WebGPU-probe
+permissions:
+  contents: read
+jobs:
+  webgpu-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- esbuild Scripts/v7-webgpu-probe-entry.mjs --bundle --format=iife --platform=browser --outfile=Build/v7-webgpu-probe.js
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/v7-webgpu-probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-WebGPU-Actual-Readback
+          path: Build/V7WebGPU/
+          if-no-files-found: warn
