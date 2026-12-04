@@ -1,0 +1,7 @@
+# Isolated r187 render-state exception audit
+
+Base: 02341c069f449ad5b622f33a381a9b28effc63f8 (V6). This branch is an INBOX candidate, not the active integration branch. The patch is intentionally NOT called by build-offline.mjs yet: avoid canceling V6 simulator run 47362830939.
+
+Local Node 22 fault-injection test executed the actual extracted Three r187 methods from the previously downloaded complete offline iOS bundle. Six tests passed. Original methods skip renderer state restoration on SSR/Bloom draw errors, and can leave a shadow scene name, matrixWorldAutoUpdate, override material, layer mask, and dispatch function changed. The shared shadow override position/color/depth can remain tree-specific after a failed draw. Patched methods restore the saved fields through finally. Original thrown Error still propagates in the tested conditions. Normal SSR/Bloom draw counts unchanged in the fixture. Whole patched JS bundle parsed successfully. No rendering algorithm or quality change; no on-device GPU result. State cleanup is not recovery from a lost context. If cleanup itself throws, error preservation needs further review. The aTree/aTreeData warnings seen after the V4 failed frame are consistent with this defect, but causation has not been proven.
+
+Reproduce on a freshly built unpatched V6 bundle: npm ci; npm run build:offline; node --test Tests/three-render-state-audit.test.mjs. This test compares original methods with patched methods in memory; no runtime integration, no IPA, no main merge. Review before integration.
