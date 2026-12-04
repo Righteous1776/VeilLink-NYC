@@ -31,6 +31,7 @@ export function patchThreePMREM(source) {
         const camera = new CubeCamera(near, far, source);
         if (position) camera.position.copy(position);
         await this._updateCubeCooperative(camera, scene, 'capture', checkpoint);
+        [renderer.autoClear, renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil, scene.background] = saved;
         await this._applyPMREMCooperative(target, checkpoint);
         return target;
       } catch (error) {
