@@ -221,7 +221,7 @@ test('iOS 26 A15 full-quality WebGPU selection and WebGL2 diagnostic retry',()=>
 test('iOS 26 first frame uses normal culling and waits for GPU completion before advancing', () => {
  const main = read('Engine/Scene/js/main.js');
  assert.match(main, /if \(isIOS26\) renderer\.setSize\(1, 1\)/);
- assert.match(main, /reportStage\('ios26-visible-pipeline-precompile'\);[\s\S]*?await precompileShaders\(true\)/);
+ assert.match(main, /reportStage\('ios26-visible-pipeline-precompile'\);[\s\S]*?await withStartupViewport[\s\S]*?await precompileShaders\(true\)/);
  assert.match(main, /else if \(!useDirectRender\) \{\s*reportStage\('shader-compiling'\);\s*await precompileShaders\(\);/);
  const loop = main.slice(main.indexOf('renderer.setAnimationLoop((now)'));
  assert.match(loop, /if \(bootFailure \|\| waitingForFirstFrame\) return/);

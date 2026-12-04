@@ -197,7 +197,7 @@ final class NYCGameBridge: ObservableObject {
         case "nyc.diagnostic":
             guard let event = message["event"] as? String, event.count <= 80,
                   let detail = message["detail"] as? String else { return }
-            if event == "pmrem-completed-unit" || event == "startup-compile-completed" { lastStartupProgress = ProcessInfo.processInfo.systemUptime }
+            if event == "pmrem-completed-unit" || event == "startup-compile-completed" || event == "gpu-postpass-end" || event == "gpu-program-end" { lastStartupProgress = ProcessInfo.processInfo.systemUptime }
             blackBox.record("web", event, ["detail": String(detail.prefix(8192)), "generation": navigationGeneration, "stage": startupStage])
         case "nyc.stage":
             if startupError == nil,

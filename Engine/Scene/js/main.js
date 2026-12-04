@@ -205,10 +205,41 @@ function classifyGPUFailure(gl,error) {
 
 // Track the last object and shader source length without logging shader bodies.
 // The backend instrumentation preserves the original functions and arguments.
+// The loading overlay is still visible. Keep the actual scene, effects, AA and
+// shader graph unchanged; only the disposable startup viewport is compact.
+async function withStartupViewport(renderer, vector, work, emit) {
+  const size=renderer.getSize(vector);
+  const width=size.x,height=size.y;
+  if(!Number.isFinite(width)||!Number.isFinite(height)||width<2||height<2)throw Error('Invalid startup viewport');
+  const probeWidth=64,probeHeight=64; // five bloom mip levels still have >= 2 pixels
+  emit('startup-probe-viewport',{width:probeWidth,height:probeHeight,finalWidth:width,finalHeight:height});
+  renderer.setSize(probeWidth,probeHeight,false);
+  try{return await work();}
+  finally{
+    renderer.setSize(width,height,false);
+    emit('startup-viewport-restored',{width,height});
+  }
+}
+
 function instrumentWebGLStartup(renderer, emit) {
   const backend=renderer.backend,gl=backend.gl;
   if(!gl)return ()=>null;
-  let recent=null, programs=0, lastReport=0;
+  let recent=null, programs=0, lastReport=0, startup=true;
+  const isPostPass = object => /^(SSR \[|Bloom \[|Render Pipeline)/.test(object?.name||'');
+  const state=backend.state;
+  if(typeof state?.drawBuffers==='function') {
+    const drawBuffers=state.drawBuffers;
+    state.drawBuffers=function(context,framebuffer){
+      if(context?.textures !== null && framebuffer==null){
+        const detail={width:context?.width,height:context?.height,attachments:context?.textures?.length,object:recent,contextLost:gl.isContextLost(),glError:gl.getError()};
+        emit('gpu-framebuffer-allocation-failure',detail);
+        const error=Error('WebGL framebuffer allocation failed '+JSON.stringify(detail));
+        error.nycGPUAllocationFailure=true;
+        throw error;
+      }
+      return drawBuffers.call(this,context,framebuffer);
+    };
+  }
   const create=backend.createProgram;
   backend.createProgram=function(program){
     const detail={stage:program.stage,sourceLength:program.code?.length??0,object:recent,programs:++programs};
@@ -218,9 +249,13 @@ function instrumentWebGLStartup(renderer, emit) {
       error.nycGPUAllocationFailure=true;
       throw error;
     }
+    const precise=startup&&isPostPass(recent);
+    if(precise)emit('gpu-program-begin',detail);
+    const started=performance.now();
     try{
       const result=create.call(this,program);
       if(gl.isContextLost())throw Error('WebGL context lost during shader allocation');
+      if(precise)emit('gpu-program-end',{...detail,elapsedMs:Math.round(performance.now()-started)});
       if(programs===1 || programs-lastReport>=16){emit('gpu-program-progress',detail);lastReport=programs;}
       return result;
     }catch(error){
@@ -235,10 +270,22 @@ function instrumentWebGLStartup(renderer, emit) {
       recent={name:object?.name||object?.type||'unknown',material:material?.name||material?.type||'unknown',
         geometry:object?.geometry?.uuid,attributes:Object.keys(object?.geometry?.attributes||{}),
         instances:object?.isInstancedMesh?object.count:null};
-      return original.call(this,object,material,...rest);
+      const precise=startup&&key==='_renderObjectDirect'&&isPostPass(object);
+      const detail=recent;
+      if(precise)emit('gpu-postpass-begin',detail);
+      try{
+        const result=original.call(this,object,material,...rest);
+        if(precise)emit('gpu-postpass-end',detail);
+        return result;
+      }catch(error){
+        if(precise)emit('gpu-postpass-failure',{...detail,message:String(error?.message||error),contextLost:gl.isContextLost()});
+        throw error;
+      }
     };
   }
-  return ()=>recent;
+  const current=()=>recent;
+  current.finishStartup=()=>{startup=false;};
+  return current;
 }
 
 async function initApp() {
@@ -1261,7 +1308,14 @@ async function initApp() {
         try {
           // Match the initial chase camera pose before selecting representatives.
           cameraSystem.update(0.016,0);
-          await precompileShaders(true);
+          await withStartupViewport(renderer,new THREE.Vector2(),async()=>{
+            await precompileShaders(true);
+            await drainGPU('compact-pipeline-preparation');
+          },diagnostic);
+          // Restore the real full-size scene target before the real first frame.
+          const realSize=renderer.getDrawingBufferSize(new THREE.Vector2());
+          scenePass.setSize(realSize.x,realSize.y);
+          resourceSnapshot('after-compact-precompile');
         } finally { startupCompilation=false; }
         reportStage('ios26-visible-pipeline-ready');
       }
@@ -1450,6 +1504,7 @@ async function initApp() {
         // Confirm a fresh frame for the current canvas before enabling input.
         if (!viewportAvailable || submittedViewport !== viewportRevision) return;
         firstFrameReady = true;
+        lastGPUObject.finishStartup?.();
         markInit('gpu');
         fullQualityPresented = !useDirectRender;
         diagnostic('first-frame-complete', { timings: initTimings, viewportRevision, verifiedPixels: visible === true, backend: backendName, direct: useDirectRender, quality: useDirectRender ? 'compatibility-direct' : 'original' });
