@@ -41,7 +41,7 @@ import Darwin
     private var lastStage="cold"
     private var resourceReading=false
     private var nextResourceSample:TimeInterval=0
-    private let hash:@Sendable(Data)throws->String = { SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined() }
+    private let sha256Digest:@Sendable(Data)throws->String = { SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined() }
 
     private func time()->(UInt64,UInt64){
         let now=ProcessInfo.processInfo.systemUptime
@@ -64,7 +64,7 @@ import Darwin
                   NYCEnvironmentPack.available else{throw CocoaError(.fileReadNoSuchFile)}
             let raw=try Data(contentsOf:url)
             let manifest=try JSONSerialization.jsonObject(with:Data(contentsOf:url.deletingLastPathComponent().appendingPathComponent("manifest.json"))) as? [String:Any]
-            let digest=try hash(raw)
+            let digest=try sha256Digest(raw)
             guard manifest?["cityBundleSHA256"] as? String==digest else{throw CocoaError(.fileReadCorruptFile)}
             city=url
             let world=NYCCheckpointV2Store.World(worldSchema:"nyc-v7-debug",worldAssetHash:digest,engineVersion:"r187")
@@ -85,7 +85,7 @@ import Darwin
             try NYCDiagnosticRetention.pruneSessions(root:root,preserving:a.scope.sessionID)
             let j=NYCJournalV2(folder:evidence,sessionID:a.scope.sessionID)
             journal=j
-            ingress=NYCProofIngress(authority:a,store:store,journal:j,folder:evidence.appendingPathComponent("pixels"),digest:hash,time:{[weak self] in self?.time() ?? (0,0)})
+            ingress=NYCProofIngress(authority:a,store:store,journal:j,folder:evidence.appendingPathComponent("pixels"),digest:sha256Digest,time:{[weak self] in self?.time() ?? (0,0)})
             record(.launch)
             a.launch();refresh()
             if !timerStarted {timerStarted=true;scheduleTick()}
