@@ -218,19 +218,23 @@ async function initApp() {
   // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
   const cityGrid = buildCityGrid(scene);
   markInit('cityGrid');
+  reportStage('city-boroughs-building');
   const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
   markInit('boroughs');
   const { colliders: landmarkColliders } = buildLandmarks(scene);
   markInit('landmarks');
+  reportStage('city-blocks-building');
   const cityBlocks = buildCityBlocks(scene);
   markInit('blocks');
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
 
+  reportStage('city-street-details-building');
   const streetDetails = buildStreetDetails(scene);
   markInit('streetDetails');
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
   // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
   // Elevated building sections that clear even a bus don't obstruct ground traffic.
+  reportStage('city-traffic-building');
   const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
     ...cityGrid.footprints,
     ...streetDetails.footprints,
@@ -242,6 +246,7 @@ async function initApp() {
   markInit('roadPaint');
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
+  reportStage('city-controllers-building');
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
@@ -305,6 +310,7 @@ async function initApp() {
   const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
+  reportStage('city-culling-building');
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
   markInit('culling');
 
@@ -312,6 +318,7 @@ async function initApp() {
   // re-uploads on every draw of every pass (~2.5 MB/frame with the shadow cascades, stalling the GPU queue).
   // Storage attributes only upload when needed; WebGL2 needs ordinary instanced attributes for correct transforms.
   if (renderer.backend.isWebGPUBackend) {
+    reportStage('webgpu-instance-attributes');
     scene.traverse((object) => {
       if (object.isInstancedMesh) {
         object.instanceMatrix = new THREE.StorageInstancedBufferAttribute(object.instanceMatrix.array, 16);
@@ -966,6 +973,7 @@ async function initApp() {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     elapsed += dt;
 
+    if (!warmedUp) reportStage('first-frame-simulation');
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
     controllerManager.update(dt, elapsed);
@@ -1071,6 +1079,11 @@ async function initApp() {
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
+      if (renderer.backend.isWebGPUBackend && typeof queue?.onSubmittedWorkDone !== 'function') {
+        showBootFailure(new Error('WebGPU queue completion is unavailable; cannot acknowledge first frame'));
+        renderer.setAnimationLoop(null);
+        return;
+      }
       const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
         ? queue.onSubmittedWorkDone() : Promise.resolve();
       completed.then(() => {

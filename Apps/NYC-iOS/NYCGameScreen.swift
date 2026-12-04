@@ -43,7 +43,7 @@ struct NYCGameScreen: View {
                     .tint(.yellow)
                     .foregroundColor(.black)
                     Button("复制诊断信息") {
-                        UIPasteboard.general.string = bridge.startupStage + " | " + error
+                        UIPasteboard.general.string = bridge.startupStage + " | " + error + "\n" + bridge.diagnosticTrace
                     }
                     .font(.caption)
                     .foregroundColor(.white)
@@ -62,6 +62,9 @@ struct NYCGameScreen: View {
         .statusBarHidden(true)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             bridge.releaseAll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            bridge.recordMemoryWarning()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // UIKit can cancel gestures without delivering onEnded.

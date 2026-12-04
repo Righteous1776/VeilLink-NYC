@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 enum NYCTravelMode: String, CaseIterable, Identifiable {
     case person, car, cyclist, helicopter
@@ -43,6 +44,19 @@ final class NYCGameBridge: ObservableObject {
     private var directRender = false
     private var startupRecoveryReason: String?
     private var reachedReady = false
+    private enum StartupBackend { case unknown, webGPU, webGL2 }
+    private var startupBackend: StartupBackend = .unknown
+    private var stageHistory: [String] = []
+    private var startupStartedAt = ProcessInfo.processInfo.systemUptime
+    var diagnosticTrace: String { stageHistory.joined(separator: " → ") }
+
+    private func recordStage(_ stage: String) {
+        let elapsed = Int(max(0, ProcessInfo.processInfo.systemUptime - startupStartedAt) * 1000)
+        stageHistory.append("\(elapsed)ms:\(stage)")
+        if stageHistory.count > 48 { stageHistory.removeFirst(stageHistory.count - 48) }
+    }
+
+    func recordMemoryWarning() { recordStage("native-memory-warning") }
     private var lastAnalog: [String: Double] = [:]
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
 
@@ -73,6 +87,10 @@ final class NYCGameBridge: ObservableObject {
         reachedReady = false
         mapOpen = false
         startupStage = "html-navigation"
+        startupBackend = forcedWebGL2 ? .webGL2 : .unknown
+        startupStartedAt = ProcessInfo.processInfo.systemUptime
+        if startupRecoveryReason == nil { stageHistory.removeAll() }
+        recordStage("html-navigation")
         startupError = nil
         lastAnalog.removeAll()
         inputResetID += 1
@@ -93,6 +111,11 @@ final class NYCGameBridge: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self = self, self.navigationGeneration == generation,
                   !self.reachedReady, self.startupError == nil else { return }
+            // A suspended application cannot advance its WebKit startup.
+            guard UIApplication.shared.applicationState == .active else {
+                self.startNavigationWatchdog()
+                return
+            }
             if self.isWebGPUStartupStage,
                self.recoverStartupWithWebGL2("等待首帧超时（\(self.startupStage)）") { return }
             self.reportFailure("启动超时，未收到首帧。最后阶段：" + self.startupStage)
@@ -107,6 +130,17 @@ final class NYCGameBridge: ObservableObject {
             if startupError == nil,
                let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
                 startupStage = stage
+                recordStage(stage)
+                switch stage {
+                case "ios26-webgpu-adapter-probe", "ios26-webgpu-adapter-available", "renderer-creating-webgpu", "renderer-initializing-webgpu", "ios26-webgpu-ready":
+                    startupBackend = .webGPU
+                case "ios26-webgpu-no-adapter-webgl2", "ios26-webgpu-probe-error-webgl2", "renderer-creating-webgl2", "renderer-initializing-webgl2", "renderer-ready-webgl2":
+                    startupBackend = .webGL2
+                default: break
+                }
+                // Original HTML HUD does not install the optional native input host.
+                // scene-ready is emitted only after the renderer's first-frame gate.
+                if stage == "scene-ready" { ready = true; reachedReady = true }
             }
         case "nyc.failure":
             if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
@@ -114,6 +148,7 @@ final class NYCGameBridge: ObservableObject {
             if isWebGPUStartupStage, recoverStartupWithWebGL2("\(startupStage) · \(detail.prefix(140))") { return }
             reportFailure(detail)
         case "nyc.ready":
+            guard startupError == nil else { return }
             lastAnalog.removeAll()
             startupError = nil
             startupStage = "scene-ready"
@@ -146,22 +181,21 @@ final class NYCGameBridge: ObservableObject {
     }
 
     func webContentProcessTerminated() {
-        if recoverStartupWithWebGL2("WebKit 页面内容进程退出（\(startupStage)）") { return }
+        recordStage("webkit-content-process-terminated")
+        if startupBackend != .webGL2, recoverStartupWithWebGL2("WebKit 页面内容进程退出（\(startupStage)）") { return }
         reportFailure("WebKit 页面内容进程已退出。终止原因需查看 iOS 诊断日志。")
     }
 
     private var isWebGPUStartupStage: Bool {
-        switch startupStage {
-        case "ios26-webgpu-adapter-probe", "renderer-initializing-webgpu",
-             "first-frame-drawing-webgpu-postfx", "webgpu-frame-submitted",
-             "webgpu-device-lost", "webgpu-uncaptured-error": return true
-        default: return false
-        }
+        // Backend identity survives generic stages such as city-building,
+        // pipeline-building and first-frame-pending.
+        return startupBackend == .webGPU
     }
 
     private func recoverStartupWithWebGL2(_ reason: String) -> Bool {
         guard !reachedReady, !forcedWebGL2, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
               let webView = webView, let cityURL = cityURL else { return false }
+        recordStage("recover-webgl2: " + String(reason.prefix(140)))
         startupRecoveryReason = reason
         reloadCity(cityURL, in: webView, direct: false)
         return true
