@@ -80,7 +80,10 @@ final class NYCGameBridge: ObservableObject {
         if stageHistory.count > 48 { stageHistory.removeFirst(stageHistory.count - 48) }
     }
 
-    func recordMemoryWarning() { recordStage("native-memory-warning") }
+    func recordMemoryWarning() {
+        recordStage("native-memory-warning")
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('nyc-native-memory-warning'));", completionHandler: nil)
+    }
     private var lastAnalog: [String: Double] = [:]
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
 

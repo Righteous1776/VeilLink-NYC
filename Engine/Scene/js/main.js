@@ -100,6 +100,48 @@ async function waitForWebGLFace(gl, checkpoint, label, timeoutMs = 25000) {
   check();
 }
 
+// The iOS renderer has one exclusive GPU maintenance lane. Latest request
+// wins while a bake is in progress; a failure closes the lane permanently.
+class GPUWorkGate {
+  constructor(run, failed) {
+    this.run = run;
+    this.failed = failed;
+    this.pending = null;
+    this.busy = false;
+    this.closed = false;
+    this.paused = false;
+    this.task = Promise.resolve();
+  }
+  request(value) {
+    if (this.closed) return this.task;
+    this.pending = value;
+    return this.pump();
+  }
+  setPaused(paused) {
+    this.paused = paused;
+    if (!paused) return this.pump();
+    return this.task;
+  }
+  close() { this.closed = true; this.pending = null; }
+  pump() {
+    if (this.busy || this.closed || this.paused || this.pending === null) return this.task;
+    this.busy = true;
+    this.task = (async () => {
+      try {
+        while (!this.closed && !this.paused && this.pending !== null) {
+          const value = this.pending;
+          this.pending = null;
+          await this.run(value);
+        }
+      } catch (error) {
+        this.close();
+        this.failed(error);
+      } finally { this.busy = false; }
+    })();
+    return this.task;
+  }
+}
+
 async function initApp() {
   reportStage('engine-started');
   const container = document.getElementById('canvas-container');
@@ -244,31 +286,40 @@ async function initApp() {
   const scene = new THREE.Scene();
   const cooperativeLighting = isIOS26 && (forceWebGL2 || mobileScheduler);
   const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
+  let environmentCheckpoint = null;
+  const drainGPU = async (label) => {
+    if (bootFailure) throw Error('GPU work cancelled at ' + label);
+    const gl = renderer.backend.gl;
+    const queue = renderer.backend.device?.queue;
+    if (gl) {
+      await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
+      return;
+    }
+    if (typeof queue?.onSubmittedWorkDone !== 'function') throw Error('GPU completion API unavailable at ' + label);
+    let timer;
+    try {
+      await Promise.race([queue.onSubmittedWorkDone(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('WebGPU work timed out at ' + label)), 25000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
   if (cooperativeLighting) {
     reportStage('lighting-pmrem-cooperative');
     const gl = renderer.backend.gl;
-    const queue = renderer.backend.device?.queue;
-    if (!gl && typeof queue?.onSubmittedWorkDone !== 'function') throw Error('GPU completion API unavailable for PMREM');
     const checkpoint = async (phase, lod, face, point, rect) => {
       const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
       diagnostic('pmrem-' + point, { phase, lod, face, rect, contextLost: gl?.isContextLost() ?? false });
       if (bootFailure || gl?.isContextLost()) throw Error('GPU context lost at ' + label);
       if (point === 'after') {
-        if (gl) await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
-        else {
-          let timer;
-          try {
-            await Promise.race([queue.onSubmittedWorkDone(), new Promise((_, reject) => {
-              timer = setTimeout(() => reject(Error('WebGPU work timed out at ' + label)), 25000);
-            })]);
-          } finally { clearTimeout(timer); }
-        }
+        await drainGPU(label);
         if (bootFailure) throw Error('GPU lost at ' + label);
         diagnostic('pmrem-completed-unit', {phase,lod,face,rect});
       } else await new Promise(r => setTimeout(r, 0));
     };
     checkpoint.tileSize = platform?.submissionTile === 128 ? 128 : 64;
+    environmentCheckpoint = checkpoint;
     await lightingSystem.bakeEnvironmentCooperative(checkpoint);
+    diagnostic('gpu-resource-lifecycle', { phase: 'startup-pmrem', scratchReleased: lightingSystem.pmremGenerator === null });
     if (bootFailure) return;
     reportStage('lighting-pmrem-complete');
   }
@@ -596,13 +647,45 @@ async function initApp() {
     selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
   }
 
-  function selectTime(timeId) {
-    lightingSystem.applyPreset(timeId);
+  function commitTimeUI(timeId) {
     colorGrade.applyPreset(lightingSystem.activePresetId);
     timeButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-time') === timeId);
     });
   }
+  const lightingGate = cooperativeLighting ? new GPUWorkGate(async timeId => {
+    if (lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) return;
+    diagnostic('runtime-lighting-begin', { timeId });
+    // Drain the preceding frame before repurposing the renderer's targets.
+    await drainGPU('runtime-lighting-before');
+    if (bootFailure) throw Error('runtime lighting cancelled');
+    lightingSystem.applyPreset(timeId, false, true);
+    await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
+    if (bootFailure) throw Error('runtime lighting interrupted');
+    commitTimeUI(timeId);
+    diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
+  }, showBootFailure) : null;
+  function selectTime(timeId) {
+    if (lightingGate) {
+      if (!lightingGate.busy && lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) {
+        commitTimeUI(timeId);
+        return;
+      }
+      lightingGate.request(timeId);
+      return;
+    }
+    lightingSystem.applyPreset(timeId);
+    commitTimeUI(timeId);
+  }
+  if (lightingGate) {
+    lightingGate.setPaused(document.hidden);
+    document.addEventListener('visibilitychange', () => lightingGate.setPaused(document.hidden));
+    window.addEventListener('pagehide', e => { if (!e.persisted) lightingGate.close(); });
+  }
+  window.addEventListener('nyc-native-memory-warning', () => {
+    diagnostic('gpu-resource-pressure', { stage: bootStage, lightingBusy: lightingGate?.busy ?? false,
+      memory: renderer.info?.memory ?? null });
+  });
 
   // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
   // names the element they sit above / below, data-align the one whose right edge they line up with
@@ -880,6 +963,8 @@ async function initApp() {
     const height = Math.round(isIOS26 ? bounds.height : bounds.height || window.innerHeight);
     viewportAvailable = Number.isFinite(width) && Number.isFinite(height) && width >= 2 && height >= 2;
     if (!viewportAvailable) return false;
+    // An exclusive PMREM bake temporarily owns the renderer and its targets.
+    if (lightingGate?.busy) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
@@ -1056,6 +1141,8 @@ async function initApp() {
   };
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame) return;
+    if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
+    if (isIOS26 && !synchronizeViewport()) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
     if (!viewportAvailable && !synchronizeViewport()) return;

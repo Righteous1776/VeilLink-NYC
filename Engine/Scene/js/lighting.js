@@ -250,7 +250,8 @@ class LightingSystem {
   }
 
   bakeEnvironmentMap() {
-    if (!this.pmremGenerator) return;
+    if (!this.renderer) return;
+    if (!this.pmremGenerator) this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     // Bake physical SkyMesh (without solar disc) into scene.environment for realistic canyon IBL.
     // Reuses a single RenderTarget so texture identity never changes.
     this.sky.showSunDisc.value = 0;
@@ -309,18 +310,29 @@ class LightingSystem {
   }
 
   async bakeEnvironmentCooperative(checkpoint) {
-    if (!this.pmremGenerator) throw Error('PMREM generator unavailable');
+    if (!this.renderer) throw Error('PMREM renderer unavailable');
+    if (!this.pmremGenerator) this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     if (typeof this.pmremGenerator.fromSceneCooperative !== 'function') throw Error('Cooperative PMREM bundle patch missing');
     this.sky.showSunDisc.value = 0;
     this.envScene.add(this.sky);
     try {
-      this.envRenderTarget = await this.pmremGenerator.fromSceneCooperative(this.envScene, checkpoint, 0.1, 100, { renderTarget: this.envRenderTarget });
+      const priorTarget = this.envRenderTarget;
+      this.envRenderTarget = await this.pmremGenerator.fromSceneCooperative(this.envScene, checkpoint, 0.1, 100, { renderTarget: priorTarget });
       this.scene.environment = this.envRenderTarget.texture;
-      this.scene.fogNode = this.createAerialFogNode();
+      if (priorTarget !== this.envRenderTarget || !this.scene.fogNode) this.scene.fogNode = this.createAerialFogNode();
     } finally {
       this.sky.showSunDisc.value = 1;
       this.scene.add(this.sky);
+      // r187 dispose() frees source target and filter materials, NOT the output PMREM target.
+      // A fresh generator is allocated only when another bake is requested.
+      this.releaseEnvironmentScratch();
     }
+  }
+
+  releaseEnvironmentScratch() {
+    const generator = this.pmremGenerator;
+    this.pmremGenerator = null;
+    if (generator) generator.dispose();
   }
 
   update(focusPos) {
