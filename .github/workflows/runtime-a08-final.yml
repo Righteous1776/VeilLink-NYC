@@ -87,3 +87,50 @@ jobs:
             Assets/City/
             Assets/NYC/Boroughs/
           if-no-files-found: error
+
+  desktop-city:
+    needs: offline-assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: V7-Rebuilt-Offline-Assets
+          path: Assets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - run: python Scripts/v7-desktop-city.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-Actual-Desktop-City
+          path: Build/V7Desktop/
+          if-no-files-found: warn
+  webgpu-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- esbuild Scripts/v7-webgpu-probe-entry.mjs --bundle --format=iife --platform=browser --outfile=Build/v7-webgpu-probe.js
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/v7-webgpu-probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-WebGPU-Actual-Readback
+          path: Build/V7WebGPU/
+          if-no-files-found: warn
