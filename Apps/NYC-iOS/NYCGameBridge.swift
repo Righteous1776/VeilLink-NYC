@@ -56,6 +56,8 @@ final class NYCGameBridge: ObservableObject {
     private var startupBackend: StartupBackend = .unknown
     private var stageHistory: [String] = []
     private var startupStartedAt = ProcessInfo.processInfo.systemUptime
+    private var startupPausedAt: TimeInterval?
+    private var startupInactiveSeconds: TimeInterval = 0
     var diagnosticTrace: String { stageHistory.joined(separator: " → ") }
 
     func exportBlackBox() throws -> URL { try blackBox.export() }
@@ -77,8 +79,19 @@ final class NYCGameBridge: ObservableObject {
 
     func recordLifecycle(_ event: String) {
         blackBox.snapshot(event, ["stage": startupStage])
-        if event == "will-resign-active" { runtimeHealth.setActive(false, now: ProcessInfo.processInfo.systemUptime) }
-        if event == "did-become-active" { runtimeHealth.setActive(true, now: ProcessInfo.processInfo.systemUptime) }
+        let now = ProcessInfo.processInfo.systemUptime
+        if event == "will-resign-active" {
+            runtimeHealth.setActive(false, now: now)
+            if !reachedReady, startupPausedAt == nil { startupPausedAt = now }
+        }
+        if event == "did-become-active" {
+            runtimeHealth.setActive(true, now: now)
+            if let pausedAt = startupPausedAt {
+                startupInactiveSeconds += max(0, now - pausedAt)
+                lastStartupProgress = now
+                startupPausedAt = nil
+            }
+        }
         publishRuntimeState(active: event == "did-become-active" ? true : event == "will-resign-active" ? false : nil)
     }
 
@@ -149,6 +162,8 @@ final class NYCGameBridge: ObservableObject {
         startupBackend = forcedWebGL2 ? .webGL2 : .unknown
         startupStartedAt = ProcessInfo.processInfo.systemUptime
         lastStartupProgress = startupStartedAt
+        startupInactiveSeconds = 0
+        startupPausedAt = UIApplication.shared.applicationState == .active ? nil : startupStartedAt
         if startupRecoveryReason == nil { stageHistory.removeAll() }
         recordStage("html-navigation")
         startupError = nil
@@ -189,7 +204,7 @@ final class NYCGameBridge: ObservableObject {
                 return
             }
             let now = ProcessInfo.processInfo.systemUptime
-            if now - self.lastStartupProgress < timeout && now - self.startupStartedAt < 300 {
+            if now - self.lastStartupProgress < timeout && now - self.startupStartedAt - self.startupInactiveSeconds < 300 {
                 self.startNavigationWatchdog()
                 return
             }
