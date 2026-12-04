@@ -210,6 +210,24 @@ async function initApp() {
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
+  // On A15, let the already-submitted PMREM commands finish before CPU
+  // construction and later scene/shadow/MRT allocations. This is scheduling,
+  // not a quality tier; the original environment and effects are retained.
+  if (isIOS26 && renderer.backend.isWebGPUBackend) {
+    reportStage('lighting-gpu-draining');
+    const lightingQueue = renderer.backend.device?.queue;
+    if (typeof lightingQueue?.onSubmittedWorkDone !== 'function') {
+      throw new Error('WebGPU lighting queue completion unavailable');
+    }
+    await lightingQueue.onSubmittedWorkDone();
+    if (bootFailure) return;
+    markInit('lightingGpu');
+  }
+
+  // Break long CPU-only startup work at system boundaries on iOS 26.
+  // Yielding lets WebKit deliver diagnostics and paint the loading HUD;
+  // it neither removes geometry nor changes the final scene.
+  const yieldStartup = () => new Promise(resolve => setTimeout(resolve, 0));
   reportStage('city-building');
   if (loadingStatus) {
     loadingStatus.textContent = 'Constructing Manhattan Grid, Landmarks & Streetscape...';
@@ -218,19 +236,23 @@ async function initApp() {
   // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
   const cityGrid = buildCityGrid(scene);
   markInit('cityGrid');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   reportStage('city-boroughs-building');
   const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
   markInit('boroughs');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   const { colliders: landmarkColliders } = buildLandmarks(scene);
   markInit('landmarks');
   reportStage('city-blocks-building');
   const cityBlocks = buildCityBlocks(scene);
   markInit('blocks');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
 
   reportStage('city-street-details-building');
   const streetDetails = buildStreetDetails(scene);
   markInit('streetDetails');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
   // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
   // Elevated building sections that clear even a bus don't obstruct ground traffic.
@@ -244,6 +266,7 @@ async function initApp() {
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
   buildRoadPaint(scene, trafficSystem.network);
   markInit('roadPaint');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   reportStage('city-controllers-building');

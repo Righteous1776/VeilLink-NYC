@@ -32,3 +32,14 @@ test('native error copy includes bounded stage history',()=>{
  assert.match(s,/bridge\.diagnosticTrace/);
  assert.match(s,/UIApplication\.didReceiveMemoryWarningNotification/);
 });
+
+test('iOS26 schedules environment completion before world construction without changing effects',()=>{
+ const m=read('Engine/Scene/js/main.js');
+ const lighting=read('Engine/Scene/js/lighting.js');
+ assert.ok(m.indexOf('await lightingQueue.onSubmittedWorkDone()')<m.indexOf('const cityGrid = buildCityGrid(scene)'));
+ assert.match(m,/if \(isIOS26 && renderer\.backend\.isWebGPUBackend\) \{/);
+ assert.equal((m.match(/await yieldStartup\(\)/g)||[]).length,5);
+ assert.match(m,/scenePass\.setMRT\(sceneMRT\)/);
+ assert.match(m,/const ssrPass = ssr\(/);
+ assert.match(lighting,/this\.sunLight\.shadow\.mapSize\.set\(tile, tile\)/);
+});
