@@ -1427,11 +1427,12 @@ async function initApp() {
       audioSystem.ready=v7Input;
       if(v7Input){
         loadingOverlay?.classList.add('hidden');setLoadingProgress(1);reportStage('scene-ready');
-      }
+      } else { audioSystem.reset(); }
     };
     Object.defineProperty(window,'__NYC_V7_INPUT__',{value:setV7Input});
     Object.defineProperty(window,'__NYC_V7_RELEASE__',{value:()=>{setV7Input(false);controllerManager.resetInput();}});
     Object.defineProperty(window,'__NYC_V7_PROBE__',{value:r=>v7Frames.probe(r)});
+    Object.defineProperty(window,'__NYC_V7_MAINTENANCE_UNITS__',{value:()=>runtimeMaintenanceUnits});
     Object.defineProperty(window,'__NYC_V7_VIEWPORT__',{value:()=>({revision:viewportRevision,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,backend:'webgl2'})});
     Object.defineProperty(window,'__NYC_V7_STOP__',{value:()=>{
       setV7Input(false);v7Frames.stop();frameGovernor.close();lightingGate?.close();renderer.setAnimationLoop(null);audioSystem.dispose();

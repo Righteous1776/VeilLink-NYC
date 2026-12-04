@@ -12,6 +12,12 @@ import WebKit
          inputSink: @escaping @MainActor (Bool)->Void) {
         let view=WKWebView(frame:container.bounds,configuration:configuration)
         view.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+        view.isOpaque=true;view.backgroundColor = .black
+        view.scrollView.backgroundColor = .black
+        view.scrollView.isScrollEnabled=false
+        view.scrollView.pinchGestureRecognizer?.isEnabled=false
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.bounces=false
         view.isUserInteractionEnabled=false
         container.addSubview(view)
         self.webView=view;self.inputSink=inputSink
@@ -28,7 +34,7 @@ import WebKit
         webView?.evaluateJavaScript("window.__NYC_V7_RELEASE__?.()",completionHandler:nil)
     }
     func stopGPU(){
-        webView?.evaluateJavaScript("window.__NYC_RUNTIME_STOP__?.()",completionHandler:nil)
+        webView?.evaluateJavaScript("(window.__NYC_V7_STOP__ || window.__NYC_RUNTIME_STOP__)?.()",completionHandler:nil)
     }
     func detach(){
         guard let retired=webView else{return}

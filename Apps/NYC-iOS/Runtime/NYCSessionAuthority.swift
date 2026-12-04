@@ -136,6 +136,15 @@ import Foundation
         return frame.viewportRevision==v.revision && frame.width==v.width && frame.height==v.height &&
             frame.backend==expectedBackend && frame.quality == .original && frame.verified
     }
+    func isOutstanding(_ request:Request)->Bool { outstanding==request && matches(request.hostID,request.scope) }
+    func inactive(){transition(.nativeInactive)}
+    func activeRebuild(){
+        guard state == .suspended else{return}
+        transition(.nativeActive)
+        transition(.rebuildRequired)
+    }
+    func maintenanceBegin(){transition(.maintenanceBegin)}
+    func maintenanceComplete(){transition(.maintenanceComplete)}
     func cancelProbe(_ request:Request){
         if outstanding==request{outstanding=nil}
     }

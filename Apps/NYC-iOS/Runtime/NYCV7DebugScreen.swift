@@ -1,0 +1,306 @@
+#if DEBUG && canImport(WebKit) && canImport(UIKit)
+import SwiftUI
+import UIKit
+import WebKit
+import CryptoKit
+
+/// Explicit DEBUG-only entry; the legacy screen and its writer are never
+/// instantiated for this run. Store is isolated from real player saves.
+@MainActor final class NYCV7DebugController: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    typealias S=NYCRuntimeSupervisor
+    @Published private(set) var state:S.State = .cold
+    @Published private(set) var detail="V7 · original WebGL2"
+    @Published private(set) var inputEnabled=false
+    @Published private(set) var saving=false
+    private weak var container:UIView?
+    private weak var current:NYCWebSessionHost?
+    private var authority:NYCSessionAuthority?
+    private var ingress:NYCProofIngress?
+    private var store:NYCCheckpointV2Store?
+    private var journal:NYCJournalV2?
+    private var city:URL?
+    private var clock=NYCActiveClock()
+    private let started=ProcessInfo.processInfo.systemUptime
+    private var bootAt:TimeInterval=0
+    private var lastProof:TimeInterval=0
+    private var nextProbe:TimeInterval=0
+    private var activeProbe:NYCSessionAuthority.Request?
+    private var probeAt:TimeInterval=0
+    private var checkingViewport=false
+    private var maintenance=NYCMaintenanceBudget()
+    private var maintenanceBase:UInt64?
+    private var maintenanceReading=false
+    private var timerStarted=false
+    private var active=true
+    private var evidenceRoot:URL?
+    private var firstError:String?
+    private let hash:@Sendable(Data)throws->String = { SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined() }
+
+    private func time()->(UInt64,UInt64){
+        let now=ProcessInfo.processInfo.systemUptime
+        _=clock.update(now:now,active:active)
+        return (UInt64(max(0,now-started)*1000),UInt64(max(0,clock.elapsed)*1000))
+    }
+    private func record(_ code:NYCJournalV2.Code,severity:NYCJournalV2.Severity = .info,cause:NYCJournalV2.Fault?=nil){
+        guard let a=authority,let j=journal else{return}
+        let t=time()
+        _=j.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:code,severity:severity,
+          backend:.webgl2,quality:.original,faultID:code == .fault ? UUID():nil,cause:cause)
+    }
+    func attach(_ view:UIView){
+        guard container==nil else{return}
+        container=view
+        do {
+            guard let url=Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"City"),
+                  NYCEnvironmentPack.available else{throw CocoaError(.fileReadNoSuchFile)}
+            let raw=try Data(contentsOf:url)
+            let manifest=try JSONSerialization.jsonObject(with:Data(contentsOf:url.deletingLastPathComponent().appendingPathComponent("manifest.json"))) as? [String:Any]
+            let digest=try hash(raw)
+            guard manifest?["cityBundleSHA256"] as? String==digest else{throw CocoaError(.fileReadCorruptFile)}
+            city=url
+            let world=NYCCheckpointV2Store.World(worldSchema:"nyc-v7-debug",worldAssetHash:digest,engineVersion:"r187")
+            let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("NYCV7Debug")
+            let store=NYCCheckpointV2Store(folder:root.appendingPathComponent("checkpoints-"+digest),world:world)
+            self.store=store
+            active=UIApplication.shared.applicationState == .active
+            _=time()
+            let a=NYCSessionAuthority(world:world,now:{[weak self] in
+                guard let self=self else{return 0};_=self.time();return self.clock.elapsed
+            },factory:{[weak self] scope,_ in
+                guard let self=self else{throw CocoaError(.fileReadUnknown)}
+                return try self.newHost(scope)
+            },notify:{[weak self] command in self?.observe(command)})
+            authority=a
+            let evidence=root.appendingPathComponent(a.scope.sessionID.uuidString)
+            evidenceRoot=evidence
+            let j=NYCJournalV2(folder:evidence,sessionID:a.scope.sessionID)
+            journal=j
+            ingress=NYCProofIngress(authority:a,store:store,journal:j,folder:evidence.appendingPathComponent("pixels"),digest:hash,time:{[weak self] in self?.time() ?? (0,0)})
+            record(.launch)
+            a.launch();refresh()
+            if !timerStarted {timerStarted=true;scheduleTick()}
+        }catch{state = .failed;detail="Offline preflight failed: "+error.localizedDescription}
+    }
+    private func refresh(){
+        if let a=authority{state=a.state;inputEnabled=a.acceptsInput}
+    }
+    private func observe(_ command:S.Command){
+        refresh()
+        switch command.effect {
+        case .recordFault:
+            record(.fault,severity:.critical,cause:.unknown)
+        case .detachHost:
+            activeProbe=nil;checkingViewport=false;maintenance.cancel()
+            record(.cleanup,severity:.critical)
+        case .showFailure:
+            detail=firstError ?? authority?.supervisor.firstFault ?? "V7 runtime failed"
+        default:break
+        }
+    }
+    private func newHost(_ scope:S.Scope)throws->NYCWebSessionHost{
+        guard let container=container,let city=city else{throw CocoaError(.fileReadNoSuchFile)}
+        let c=WKWebViewConfiguration()
+        c.allowsInlineMediaPlayback=true
+        c.defaultWebpagePreferences.allowsContentJavaScript=true
+        c.userContentController.add(self,name:"veillinkGame")
+        c.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"nycEnvironment")
+        c.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"nycCheckpoint")
+        var profile=NYCPlatformProfile.current();profile["environmentPack"]=NYCEnvironmentPack.available
+        let scopeJSON:[String:Any]=["sessionID":scope.sessionID.uuidString,"generation":scope.generation,"epoch":scope.epoch]
+        func json(_ x:[String:Any])throws->String{
+            guard let s=String(data:try JSONSerialization.data(withJSONObject:x),encoding:.utf8) else{throw CocoaError(.fileReadCorruptFile)}
+            return s
+        }
+        let source="window.__NYC_PLATFORM__=Object.freeze(\(try json(profile)));window.__NYC_V7_SCOPE__=Object.freeze(\(try json(scopeJSON)));window.__NYC_IOS_MAJOR__=\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion);window.__NYC_FORCE_WEBGL2__=true;window.__NYC_NATIVE_GAME_UI__=false;"
+        c.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        let host=NYCWebSessionHost(configuration:c,container:container,inputSink:{[weak self] x in self?.inputEnabled=x})
+        current=host
+        host.webView?.navigationDelegate=self
+        DispatchQueue.main.async {[weak self,weak host] in
+            guard let self=self,let host=host,let a=self.authority,a.scope==scope,self.current===host,let id=a.hostID else{return}
+            self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0
+            a.preflightSucceeded(hostID:id,scope:scope,backend:.webgl2);self.refresh()
+            host.webView?.loadFileURL(city,allowingReadAccessTo:city.deletingLastPathComponent())
+        }
+        return host
+    }
+    private func isLocal(_ message:WKScriptMessage)->Bool{
+        message.frameInfo.isMainFrame && message.webView === current?.webView &&
+        message.frameInfo.request.url?.standardizedFileURL==city?.standardizedFileURL
+    }
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
+        guard isLocal(message),message.name=="veillinkGame",let packet=message.body as? [String:Any],
+              packet["protocol"] as? Int==1,let type=packet["type"] as? String,let a=authority else{return}
+        if type=="nyc.failure" {fail(String((packet["detail"] as? String ?? "engine failure").prefix(300)));return}
+        guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
+        detail=stage
+        if stage=="v7-adapter-ready",a.state == .booting {validateViewport(ready:true)}
+        if stage=="v7-maintenance-begin",a.state == .running{
+            a.maintenanceBegin();activeProbe=nil;maintenanceBase=nil
+            _=maintenance.begin(scope:a.scope,activeNow:clock.elapsed);refresh()
+        }
+        if stage=="v7-maintenance-complete",a.state == .maintenance{
+            // Completion signal alone cannot prove readiness; native requests
+            // new full-quality frames and checkpoint after maintenance.
+            maintenance.cancel();a.maintenanceComplete();lastProof=clock.elapsed;nextProbe=0;refresh()
+        }
+    }
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage,replyHandler:@escaping(Any?,String?)->Void){
+        guard isLocal(message),let body=message.body as? [String:Any] else{replyHandler(nil,"stale local request");return}
+        if message.name=="nycEnvironment",let preset=body["preset"] as? String,let lod=body["lod"] as? Int,let face=body["face"] as? Int {
+            do{replyHandler(try NYCEnvironmentPack.read(preset:preset,lod:lod,face:face),nil)}
+            catch{replyHandler(nil,"HDR integrity failure")}
+            return
+        }
+        if message.name=="nycCheckpoint",body["kind"] as? String=="read-v2",let store=store,let a=authority{
+            let scope=a.scope
+            Task{ @MainActor [weak self] in
+                let record=await store.load()
+                guard let self=self,self.authority?.scope==scope,self.isLocal(message) else{replyHandler(nil,"stale checkpoint request");return}
+                do{
+                    if let record=record{
+                        let data=try JSONEncoder().encode(record.snapshot)
+                        replyHandler(String(data:data,encoding:.utf8) ?? "",nil)
+                    }else{replyHandler("",nil)}
+                }catch{replyHandler(nil,"checkpoint decode failed")}
+            }
+            return
+        }
+        replyHandler(nil,"invalid request")
+    }
+    private func validateViewport(ready:Bool=false){
+        guard !checkingViewport,let a=authority,let id=a.hostID,let view=current?.webView else{return}
+        let scope=a.scope;checkingViewport=true
+        view.evaluateJavaScript("JSON.stringify(window.__NYC_V7_VIEWPORT__?.())"){[weak self,weak view] result,error in
+            guard let self=self,let view=view,self.current?.webView===view,let a=self.authority,a.scope==scope,a.hostID==id else{return}
+            self.checkingViewport=false
+            guard self.active,error==nil,let str=result as? String,
+                  let p=(try? JSONSerialization.jsonObject(with:Data(str.utf8))) as? [String:Any],
+                  let rev=p["revision"] as? UInt64,let w=p["width"] as? Int,let h=p["height"] as? Int,
+                  p["backend"] as? String=="webgl2",w>64,h>64,
+                  abs(Double(w)-Double(view.bounds.width))<=2,abs(Double(h)-Double(view.bounds.height))<=2 else{return}
+            if let old=a.expectedViewport,old.revision==rev{
+                guard old.width==w,old.height==h else{self.fail("drawable changed without revision");return}
+            }else{a.viewportChanged(hostID:id,scope:scope,revision:rev,width:w,height:h)}
+            if ready && a.state == .booting{a.resourcesReady(hostID:id,scope:scope)}
+            self.refresh()
+            if [.warming,.proving,.running].contains(a.state){self.probe()}
+        }
+    }
+    private func probe(){
+        guard activeProbe==nil,!saving,let a=authority,let r=a.issueProbe(),let view=current?.webView else{return}
+        activeProbe=r;probeAt=clock.elapsed;nextProbe=clock.elapsed+5
+        let packet:[String:Any]=["sessionID":r.scope.sessionID.uuidString,"generation":r.scope.generation,
+           "lifecycleEpoch":r.scope.epoch,"requestToken":r.token]
+        view.callAsyncJavaScript("return JSON.stringify(await window.__NYC_V7_PROBE__(request));",arguments:["request":packet],in:nil,in:.page){[weak self,weak view] result in
+            guard let self=self,let view=view,self.current?.webView===view,let a=self.authority,a.isOutstanding(r) else{return}
+            guard case .success(let value)=result,let text=value as? String,text != "null",let ingress=self.ingress else{
+                a.cancelProbe(r);self.activeProbe=nil;return
+            }
+            self.saving=true
+            Task{ @MainActor [weak self] in
+                guard let self=self else{return}
+                defer{self.saving=false;if self.activeProbe==r{self.activeProbe=nil};self.refresh()}
+                do{try await ingress.receive(Data(text.utf8),request:r);self.lastProof=self.clock.elapsed}
+                catch{if a.isOutstanding(r){a.cancelProbe(r);self.detail="Proof rejected: \(error)"}}
+            }
+        }
+    }
+    private func scheduleTick(){
+        DispatchQueue.main.asyncAfter(deadline:.now()+1){[weak self] in
+            guard let self=self,let a=self.authority,a.state != .terminated else{return}
+            _=self.time()
+            if self.active{
+                if [.preflight,.booting,.warming].contains(a.state),self.clock.elapsed-self.bootAt>=300{self.fail("V7 startup deadline")}
+                else if [.proving,.running].contains(a.state),self.clock.elapsed-self.lastProof>=30{self.fail("V7 frame proof stalled")}
+                else if self.activeProbe != nil,self.clock.elapsed-self.probeAt>=15{self.fail("V7 native probe deadline")}
+                else if a.state == .maintenance{
+                    if let reason=self.maintenance.failure(at:self.clock.elapsed){self.fail(reason)}
+                    else{self.readMaintenance()}
+                }else if [.warming,.proving,.running].contains(a.state),self.clock.elapsed>=self.nextProbe,self.activeProbe==nil,!self.saving{self.validateViewport()}
+            }
+            self.refresh();self.scheduleTick()
+        }
+    }
+    private func readMaintenance(){
+        guard !maintenanceReading,let a=authority,let ticket=maintenance.ticket,let view=current?.webView else{return}
+        maintenanceReading=true
+        view.evaluateJavaScript("window.__NYC_V7_MAINTENANCE_UNITS__?.()"){[weak self] result,_ in
+            guard let self=self else{return}
+            self.maintenanceReading=false
+            guard self.authority?.scope==a.scope,self.maintenance.ticket==ticket,let n=result as? UInt64 else{return}
+            if self.maintenanceBase==nil {self.maintenanceBase=n}
+            if let base=self.maintenanceBase,n>base{_=self.maintenance.advance(ticket,completedUnits:n-base,activeNow:self.clock.elapsed)}
+        }
+    }
+    private func fail(_ reason:String){
+        guard let a=authority,let id=a.hostID else{return}
+        if firstError==nil{firstError=reason}
+        a.fault(hostID:id,scope:a.scope,reason:reason);refresh()
+    }
+    func inactive(){
+        _=time();active=false;_=time();authority?.inactive();activeProbe=nil;refresh()
+    }
+    func foreground(){
+        _=time();active=true;_=time()
+        authority?.activeRebuild();refresh()
+    }
+    func retry(){
+        guard !saving,active else{return}
+        _=authority?.userRetry();refresh()
+    }
+    func exit(){authority?.exit();refresh()}
+    func webViewWebContentProcessDidTerminate(_ webView:WKWebView){if webView===current?.webView{fail("WebKit content process terminated")}}
+    func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error){if webView===current?.webView{fail("offline navigation failed")}}
+    func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error){if webView===current?.webView{fail("offline page failed")}}
+    func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
+        decisionHandler(webView===current?.webView && navigationAction.request.url?.standardizedFileURL==city?.standardizedFileURL ? .allow:.cancel)
+    }
+    func export()->URL?{
+        guard let journal=journal,let root=evidenceRoot,let bytes=try? journal.exportData() else{return nil}
+        let url=root.appendingPathComponent("V7-native-export.jsonl")
+        do{try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true);try bytes.write(to:url,options:.atomic);return url}catch{return nil}
+    }
+}
+@MainActor struct NYCV7DebugScreen:View{
+    @StateObject private var controller=NYCV7DebugController()
+    @State private var exportURL:URL?
+    var body:some View{
+        ZStack{
+            NYCV7Container(controller:controller).ignoresSafeArea()
+            if !controller.inputEnabled{
+                VStack(spacing:8){
+                    Text("V7 DEBUG · "+controller.state.rawValue).font(.headline)
+                    Text(controller.detail).font(.caption).multilineTextAlignment(.center)
+                    if controller.state == .failed{Button("重建原画质会话"){controller.retry()}.disabled(controller.saving)}
+                    Button("导出原生诊断"){exportURL=controller.export()}
+                }.padding(14).background(.regularMaterial).cornerRadius(10)
+            }else{
+                VStack{HStack{Spacer();Button("诊断"){exportURL=controller.export()}.font(.caption).padding(6).background(.regularMaterial)};Spacer()}.padding(10)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .statusBarHidden(true)
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)){_ in controller.inactive()}
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)){_ in controller.foreground()}
+        .onDisappear{controller.exit()}
+        .sheet(isPresented:Binding(get:{exportURL != nil},set:{if !$0{exportURL=nil}})){
+            if let url=exportURL{NYCV7Share(url:url)}
+        }
+    }
+}
+private struct NYCV7Container:UIViewRepresentable{
+    let controller:NYCV7DebugController
+    func makeUIView(context:Context)->UIView{
+        let view=UIView();view.backgroundColor = .black
+        DispatchQueue.main.async{controller.attach(view)}
+        return view
+    }
+    func updateUIView(_ uiView:UIView,context:Context){}
+}
+private struct NYCV7Share:UIViewControllerRepresentable{
+    let url:URL
+    func makeUIViewController(context:Context)->UIActivityViewController{UIActivityViewController(activityItems:[url],applicationActivities:nil)}
+    func updateUIViewController(_ uiViewController:UIActivityViewController,context:Context){}
+}
+#endif
