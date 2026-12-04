@@ -36,7 +36,8 @@ enum NYCPlatformProfile {
             "iosMajor": p.operatingSystemVersion.majorVersion, "physicalMemoryBytes": memory,
             "metalAvailable": metal != nil, "metalApple8": family8,
             "submissionTile": tile, "maxInFlight": 1, "quality": "original",
-            "screenScale": UIScreen.main.scale, "maximumFPS": UIScreen.main.maximumFramesPerSecond
+            "screenScale": UIScreen.main.scale, "maximumFPS": UIScreen.main.maximumFramesPerSecond,
+            "thermalState": p.thermalState.rawValue, "lowPowerMode": p.isLowPowerModeEnabled
         ]
     }
 }

@@ -35,5 +35,10 @@ elif mode == "relaunch":
         else:
             print("SCENE_READY: not observed; screenshot is not gameplay proof")
     assert any(any(x.get("event") == "stage" and x.get("fields", {}).get("stage") == "scene-ready" for x in v) and not any(x.get("event") == "startup-failure" for x in v) for v in current), "normal game never reached scene-ready"
+    evidence = [json.loads(x["fields"]["detail"]) for v in current for x in v
+                if x.get("event") == "first-frame-complete"]
+    assert any(x.get("quality") == "original" and x.get("direct") is False and
+               (x.get("backend") != "WebGL 2" or x.get("verifiedPixels") is True) for x in evidence), "no full-quality frame evidence; compatibility fallback is not acceptance"
+    print("Full-quality first-frame evidence verified")
 else:
     raise ValueError("unknown verification mode")

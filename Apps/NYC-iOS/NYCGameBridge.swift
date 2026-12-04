@@ -71,7 +71,23 @@ final class NYCGameBridge: ObservableObject {
     }
     #endif
 
-    func recordLifecycle(_ event: String) { blackBox.snapshot(event, ["stage": startupStage]) }
+    func recordLifecycle(_ event: String) {
+        blackBox.snapshot(event, ["stage": startupStage])
+        publishRuntimeState(active: event == "did-become-active" ? true : event == "will-resign-active" ? false : nil)
+    }
+
+    func publishRuntimeState(active: Bool? = nil) {
+        let process = ProcessInfo.processInfo
+        let fields: [String: Any] = [
+            "thermal": process.thermalState.rawValue,
+            "lowPower": process.isLowPowerModeEnabled,
+            "active": active ?? (UIApplication.shared.applicationState == .active)
+        ]
+        blackBox.record("native", "runtime-state", fields)
+        guard let data = try? JSONSerialization.data(withJSONObject: fields),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('nyc-native-runtime-state',{detail:\(json)}));", completionHandler: nil)
+    }
 
     private func recordStage(_ stage: String) {
         blackBox.snapshot("stage", ["stage": stage, "generation": navigationGeneration, "backend": String(describing: startupBackend)])
@@ -143,6 +159,7 @@ final class NYCGameBridge: ObservableObject {
 
     func navigationFinished() {
         blackBox.snapshot("navigation-finished", ["stage": startupStage])
+        publishRuntimeState()
         if startupStage == "html-navigation" { startupStage = "html-loaded" }
     }
 

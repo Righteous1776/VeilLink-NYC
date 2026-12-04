@@ -142,6 +142,47 @@ class GPUWorkGate {
   }
 }
 
+// One submitted frame at a time, independent of display refresh. Thermal policy
+// changes presentation frequency, never texture size, geometry or material graph.
+class MobileFrameGovernor {
+  constructor(maximumFPS = 60) {
+    this.maximumFPS = Math.max(30, Math.min(120, Number(maximumFPS) || 60));
+    this.thermal = 0;
+    this.lowPower = false;
+    this.active = true;
+    this.pending = false;
+    this.closed = false;
+    this.lastSubmit = -Infinity;
+    this.skipped = 0;
+    this.completed = 0;
+  }
+  update(state) {
+    if (Number.isInteger(state.thermal)) this.thermal = Math.max(0, Math.min(3, state.thermal));
+    if (typeof state.lowPower === 'boolean') this.lowPower = state.lowPower;
+    if (typeof state.active === 'boolean') this.active = state.active;
+  }
+  get targetFPS() {
+    return Math.min(this.maximumFPS, this.thermal >= 2 || this.lowPower ? 30 : this.thermal === 1 ? 60 : this.maximumFPS);
+  }
+  admit(now) {
+    if (this.closed || !this.active || this.pending || now - this.lastSubmit < 1000 / this.targetFPS - 0.5) {
+      this.skipped++;
+      return false;
+    }
+    this.lastSubmit = now;
+    return true;
+  }
+  track(work, failed) {
+    if (this.closed || this.pending) throw Error('overlapping GPU frame');
+    this.pending = true;
+    return Promise.resolve(work).then(() => { this.completed++; }, error => {
+      this.closed = true;
+      failed(error);
+    }).finally(() => { this.pending = false; });
+  }
+  close() { this.closed = true; }
+}
+
 async function initApp() {
   reportStage('engine-started');
   const container = document.getElementById('canvas-container');
@@ -167,6 +208,14 @@ async function initApp() {
   const platform = globalThis.__NYC_PLATFORM__ || null;
   const mobileScheduler = isIOS26 && platform?.schema === 1;
   diagnostic('platform-policy', { platform, mobileScheduler, quality: 'original' });
+  const frameGovernor = mobileScheduler ? new MobileFrameGovernor(platform.maximumFPS) : null;
+  let runtimeState = { active: true, thermal: platform?.thermalState ?? 0, lowPower: platform?.lowPowerMode ?? false };
+  frameGovernor?.update(runtimeState);
+  window.addEventListener('nyc-native-runtime-state', event => {
+    runtimeState = { ...runtimeState, ...event.detail };
+    frameGovernor?.update(runtimeState);
+    diagnostic('runtime-state', { ...runtimeState, targetFPS: frameGovernor?.targetFPS ?? null });
+  });
   if (isIOS26) document.body.classList.add('ios26-game');
   let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     Boolean(globalThis.__NYC_RETRY_WEBGL2__) ||
@@ -204,6 +253,13 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: reverseDepth
   });
+  const priorDeviceLost = renderer.onDeviceLost.bind(renderer);
+  renderer.onDeviceLost = info => {
+    priorDeviceLost(info);
+    frameGovernor?.close();
+    diagnostic('renderer-device-lost', { api: info?.api, reason: info?.reason, message: info?.message, stage: bootStage });
+    showBootFailure(Error('GPU device lost: ' + String(info?.message || info?.reason || 'unknown')));
+  };
   renderer.setPixelRatio(1.0);
   // The native layout can still be settling while the renderer initializes.
   // Allocate the full canvas once synchronizeViewport has a measured size.
@@ -286,6 +342,12 @@ async function initApp() {
   const scene = new THREE.Scene();
   const cooperativeLighting = isIOS26 && (forceWebGL2 || mobileScheduler);
   const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
+  const resourceSnapshot = (phase) => {
+    // Renderer accounting is an estimate of tracked allocations, not total GPU-process RSS.
+    const info = renderer.info;
+    diagnostic('gpu-resource-census', { phase, memory: info?.memory ?? null, render: info?.render ?? null });
+  };
+  resourceSnapshot('before-environment');
   let environmentCheckpoint = null;
   const drainGPU = async (label) => {
     if (bootFailure) throw Error('GPU work cancelled at ' + label);
@@ -322,6 +384,7 @@ async function initApp() {
     diagnostic('gpu-resource-lifecycle', { phase: 'startup-pmrem', scratchReleased: lightingSystem.pmremGenerator === null });
     if (bootFailure) return;
     reportStage('lighting-pmrem-complete');
+    resourceSnapshot('after-environment-scratch-release');
   }
   markInit('lighting');
 
@@ -658,6 +721,10 @@ async function initApp() {
     diagnostic('runtime-lighting-begin', { timeId });
     // Drain the preceding frame before repurposing the renderer's targets.
     await drainGPU('runtime-lighting-before');
+    if (frameGovernor?.pending) await new Promise(resolve => {
+      const poll = () => frameGovernor.pending ? setTimeout(poll, 8) : resolve();
+      poll();
+    });
     if (bootFailure) throw Error('runtime lighting cancelled');
     lightingSystem.applyPreset(timeId, false, true);
     await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
@@ -679,10 +746,12 @@ async function initApp() {
   }
   if (lightingGate) {
     lightingGate.setPaused(document.hidden);
-    document.addEventListener('visibilitychange', () => lightingGate.setPaused(document.hidden));
+    document.addEventListener('visibilitychange', () => lightingGate.setPaused(document.hidden || runtimeState.active === false));
     window.addEventListener('pagehide', e => { if (!e.persisted) lightingGate.close(); });
   }
+  window.addEventListener('nyc-native-runtime-state', () => lightingGate?.setPaused(document.hidden || runtimeState.active === false));
   window.addEventListener('nyc-native-memory-warning', () => {
+    resourceSnapshot('memory-warning');
     diagnostic('gpu-resource-pressure', { stage: bootStage, lightingBusy: lightingGate?.busy ?? false,
       memory: renderer.info?.memory ?? null });
   });
@@ -965,6 +1034,7 @@ async function initApp() {
     if (!viewportAvailable) return false;
     // An exclusive PMREM bake temporarily owns the renderer and its targets.
     if (lightingGate?.busy) return false;
+    if (frameGovernor?.pending) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
@@ -1108,6 +1178,7 @@ async function initApp() {
     reportStage('webgl2-direct-recovery');
   }
   markInit('compile');
+  resourceSnapshot('before-first-frame');
   diagnostic('first-frame-config', { timings: initTimings, shadowWidth: lightingSystem.sunLight.shadow.mapSize.x,
     shadowHeight: lightingSystem.sunLight.shadow.mapSize.y, direct: useDirectRender, ssrScale: ssrPass.resolutionScale,
     viewportWidth, viewportHeight, viewportRevision, shaderCompileErrors, firstShaderCompileError });
@@ -1124,6 +1195,8 @@ async function initApp() {
   let waitingForFirstFrame = false;
   let blankFrames = 0;
   let unreadableFrames = 0;
+  let nextResourceSample = 0;
+  let fullQualityPresented = false;
 
   if (elFps) elFps.textContent = '60';
 
@@ -1142,7 +1215,9 @@ async function initApp() {
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame) return;
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
+    if (frameGovernor?.pending || frameGovernor?.active === false) return;
     if (isIOS26 && !synchronizeViewport()) return;
+    if (firstFrameReady && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
     if (!viewportAvailable && !synchronizeViewport()) return;
@@ -1273,7 +1348,9 @@ async function initApp() {
         if (!viewportAvailable || submittedViewport !== viewportRevision) return;
         firstFrameReady = true;
         markInit('gpu');
-        diagnostic('first-frame-complete', { timings: initTimings, viewportRevision, verifiedPixels: visible === true, backend: backendName });
+        fullQualityPresented = !useDirectRender;
+        diagnostic('first-frame-complete', { timings: initTimings, viewportRevision, verifiedPixels: visible === true, backend: backendName, direct: useDirectRender, quality: useDirectRender ? 'compatibility-direct' : 'original' });
+        resourceSnapshot('first-frame');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
@@ -1287,6 +1364,18 @@ async function initApp() {
       });
     }
 
+    if (firstFrameReady && frameGovernor && !frameGovernor.pending) {
+      frameGovernor.track(drainGPU('runtime-frame'), error => {
+        showBootFailure(error);
+        renderer.setAnimationLoop(null);
+      });
+      if (now >= nextResourceSample) {
+        nextResourceSample = now + 5000;
+        resourceSnapshot('runtime');
+        diagnostic('frame-governor', { targetFPS: frameGovernor.targetFPS, completed: frameGovernor.completed,
+          skipped: frameGovernor.skipped, quality: fullQualityPresented && !useDirectRender ? 'original' : 'compatibility-direct' });
+      }
+    }
     // Telemetry uses wall time, not the clamped simulation step, so slow frames and high-refresh displays report
     // their actual frame rate (updates DOM every 250ms).
     frameCount++;

@@ -88,6 +88,12 @@ struct NYCGameScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             bridge.recordMemoryWarning()
         }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            bridge.publishRuntimeState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            bridge.publishRuntimeState()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // UIKit can cancel gestures without delivering onEnded.
             bridge.recordLifecycle("did-become-active")
