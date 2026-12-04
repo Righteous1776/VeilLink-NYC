@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { V7LiveFrames } from '../../../Runtime/v7-live-frames.mjs';
-import { FixedSimulationClock } from '../../../Runtime/resource-clock.mjs';
+// V7-only free symbols are injected by the offline esbuild entry, never imported
+// by the original GitHub Pages browser module graph.
 import { pass, mrt, output, normalView, positionView, metalness, roughness, vec2, smoothstep } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { createPostProcessing } from './post-processing.js';

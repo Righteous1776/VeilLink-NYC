@@ -20,6 +20,7 @@ const runtimeBridge=await fs.readFile(path.join(root,'Runtime','bridge.js'),'utf
 const result=await build({
   entryPoints:[path.join(scene,'js','main.js')],
   bundle:true,platform:'browser',format:'iife',
+  inject:[path.join(root,'Runtime','v7-offline-inject.mjs')],
   // Safari 15 / iOS 15 WKWebView must parse the entire embedded engine.
   target:['es2020','safari15'],
   minify:false,sourcemap:false,metafile:true,write:false,

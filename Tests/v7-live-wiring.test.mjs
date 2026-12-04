@@ -23,3 +23,11 @@ test('V7 maintenance must report completed units and require new proof',()=>{
  assert.match(h,/guard maintenance\.complete\(ticket,activeNow:clock\.elapsed\)/);
  assert.match(h,/a\.maintenanceComplete\(\);lastProof/);
 });
+
+test('V7 offline injection preserves standalone original module graph and includes actual implementations',()=>{
+ const m=read('Engine/Scene/js/main.js'),b=read('Scripts/build-offline.mjs'),html=read('Build/City/index.html');
+ assert.doesNotMatch(m,/from ['"]\.\.\/\.\.\/\.\.\/Runtime\//);
+ assert.match(b,/inject:\[path\.join\(root,'Runtime','v7-offline-inject\.mjs'\)\]/);
+ assert.match(html,/var V7LiveFrames = class/);
+ assert.match(html,/var FixedSimulationClock = class/);
+});
