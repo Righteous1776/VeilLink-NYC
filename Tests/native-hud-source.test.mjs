@@ -238,7 +238,7 @@ test('native startup recovers WebKit and WebGPU failures once and ignores stale 
  assert.match(bridge, /startupRecoveryReason = reason\s*reloadCity\(cityURL, in: webView, direct: false\)/);
  assert.match(bridge, /if isWebGPUStartupStage, recoverStartupWithWebGL2/);
  assert.match(bridge, /if self.isWebGPUStartupStage,\s*self.recoverStartupWithWebGL2/);
- assert.match(bridge, /func navigationStarted\(\) \{[^}]*startNavigationWatchdog\(\)/);
+ assert.match(bridge, /func navigationStarted\(\) \{[\s\S]*?startNavigationWatchdog\(\)/);
  assert.match(web, /navigation === activeNavigation/);
  assert.match(bridge, /if !forcedWebGL2 \{\s*forcedWebGL2 = true\s*scripts\.addUserScript\(WKUserScript\(source: "window\.__NYC_RETRY_WEBGL2__ = true;",\s*injectionTime: \.atDocumentStart/);
  assert.match(bridge, /webView\?\.loadFileURL\(url, allowingReadAccessTo: url\.deletingLastPathComponent\(\)\)/);

@@ -26,6 +26,7 @@ import { CityAudioSystem } from './audio-system.js';
 
 let bootStage = 'script-loaded';
 let bootFailure = false;
+const diagnostic = (event, detail) => { try { globalThis.__NYC_DIAGNOSTIC__?.(event, detail); } catch {} };
 function reportStage(stage) {
   if (bootFailure) return;
   bootStage = stage;
@@ -39,6 +40,7 @@ function showBootFailure(error) {
   if (bootFailure) return;
   bootFailure = true;
   const message = String(error?.message || error || 'Unknown GPU error').slice(0, 340);
+  diagnostic('engine-failure', { stage: bootStage, name: error?.name, message, stack: error?.stack });
   console.error('[NYC runtime failure]', bootStage, error);
   try {
     globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
@@ -198,6 +200,13 @@ async function initApp() {
     }).catch((error) => console.warn('[NYC] WebGPU device-loss monitor', error));
   }
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
+  const limits = renderer.backend?.device?.limits;
+  const features = renderer.backend?.device?.features;
+  const gl = renderer.backend?.gl;
+  diagnostic('renderer-capabilities', { backend: backendName, three: THREE.REVISION, reverseDepth,
+    gpuLimits: limits ? Object.fromEntries(['maxTextureDimension2D','maxBufferSize','maxStorageBufferBindingSize','maxColorAttachments','maxColorAttachmentBytesPerSample','maxUniformBufferBindingSize'].map(k => [k, limits[k]])) : null,
+    gpuFeatures: features ? Array.from(features) : null,
+    webglLimits: gl ? { maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), maxSamples: gl.getParameter(gl.MAX_SAMPLES), maxDrawBuffers: gl.getParameter(gl.MAX_DRAW_BUFFERS), maxColorAttachments: gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) } : null });
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
   if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
@@ -820,6 +829,7 @@ async function initApp() {
     viewportWidth = width;
     viewportHeight = height;
     viewportRevision++;
+    diagnostic('viewport', { width, height, revision: viewportRevision, dpr: window.devicePixelRatio });
     cameraSystem.onResize(width, height);
     renderer.setSize(width, height);
     placeModeIndicator();
@@ -958,6 +968,9 @@ async function initApp() {
     reportStage('webgl2-direct-recovery');
   }
   markInit('compile');
+  diagnostic('first-frame-config', { timings: initTimings, shadowWidth: lightingSystem.sunLight.shadow.mapSize.x,
+    shadowHeight: lightingSystem.sunLight.shadow.mapSize.y, direct: useDirectRender, ssrScale: ssrPass.resolutionScale,
+    viewportWidth, viewportHeight, viewportRevision, shaderCompileErrors, firstShaderCompileError });
   reportStage(shaderCompileErrors ? 'first-frame-after-shader-warnings' : 'first-frame-pending');
 
   // 6. Animation Loop
@@ -1061,6 +1074,7 @@ async function initApp() {
     }
     if (!firstFrameReady) {
       const visible = hasVisiblePixels();
+      if (!blankFrames && !unreadableFrames) diagnostic('first-frame-readback', { visible, backend: backendName, canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height });
       if (forceWebGL2 && visible === null) {
         // Previously a null readback was treated as success, hiding the
         // loader over a potentially black WKWebView. Keep the evidence visible
@@ -1117,6 +1131,7 @@ async function initApp() {
         if (!viewportAvailable || submittedViewport !== viewportRevision) return;
         firstFrameReady = true;
         markInit('gpu');
+        diagnostic('first-frame-complete', { timings: initTimings, viewportRevision, verifiedPixels: visible === true, backend: backendName });
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
         if (loadingOverlay) loadingOverlay.classList.add('hidden');

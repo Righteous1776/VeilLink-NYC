@@ -1,0 +1,6 @@
+# NYC native black box v1
+
+- Native JSONL journal begins before WKWebView creation and persists across WebKit process termination and relaunch. Five launch sessions, rolling 2 MiB each; in-memory fallback on write failure.
+- Export available during startup and in the native failure view via iOS share sheet. Manual export only. Includes native app version/build, device hardware model, OS, display, app-process resident and virtual memory, thermal and low power state, app lifecycle, asset manifest/size, navigation failures, stage chronology, retries, memory warnings, JavaScript console/errors/stacks, renderer capabilities, viewport, first-frame configuration and timing.
+- Document-start logging runs before the offline script; max 2000 JS events per page, bounded event sizes, no network and no private identifiers or access outside game sandbox. iOS does not expose full WebKit GPU process memory, jetsam or system crash logs to this app. Native app termination cannot show an overlay until next launch; persisted journal remains accessible then.
+- Historical CI run 47335465076 failed on obsolete source regex matching a method body with nested braces. Updated assertion to allow nested body; actual code and other tests remain intact. Full CI required before delivery; real GPU remains device-only.

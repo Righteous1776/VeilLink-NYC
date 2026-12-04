@@ -26,6 +26,49 @@ struct NYCWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
+        let diagnostics = #"""
+        (() => {
+          let count = 0;
+          const emit = (event, value) => {
+            if (++count > 2000) return;
+            try {
+              let detail = typeof value === 'string' ? value : JSON.stringify(value);
+              window.webkit.messageHandlers.veillinkGame.postMessage({
+                protocol: 1, type: 'nyc.diagnostic', event, detail: String(detail).slice(0,8192)
+              });
+            } catch (_) {}
+          };
+          window.__NYC_DIAGNOSTIC__ = emit;
+          const format = x => {
+            try {
+              if (x instanceof Error) return x.name + ': ' + x.message + '\n' + (x.stack || '');
+              return typeof x === 'string' ? x : JSON.stringify(x);
+            } catch (_) { return String(x); }
+          };
+          for (const level of ['error','warn','info','log']) {
+            const original = console[level].bind(console);
+            console[level] = (...args) => {
+              original(...args);
+              emit('console-' + level, args.map(format).join(' ').slice(0,8192));
+            };
+          }
+          window.addEventListener('error', e => emit('window-error', {
+            message: e.message || 'resource error', line: e.lineno, column: e.colno,
+            stack: e.error && e.error.stack
+          }), true);
+          window.addEventListener('unhandledrejection', e => emit('unhandled-rejection', format(e.reason)));
+          const viewport = () => ({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+            visualWidth:window.visualViewport?.width,visualHeight:window.visualViewport?.height,
+            webgpu:!!navigator.gpu,secureContext:window.isSecureContext,visibility:document.visibilityState});
+          emit('document-start', viewport());
+          document.addEventListener('DOMContentLoaded', () => emit('dom-content-loaded', viewport()));
+          document.addEventListener('visibilitychange', () => emit('visibility', viewport()));
+          window.addEventListener('pagehide', () => emit('pagehide', viewport()));
+        })();
+        """#
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: diagnostics, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
         let webView = WKWebView(frame: .zero, configuration: configuration)
         bridge.attach(webView)
         webView.navigationDelegate = context.coordinator
@@ -68,7 +111,7 @@ struct NYCWebView: UIViewRepresentable {
                   protocolVersion == 1 else { return }
             // These are local HUD state messages only. No game networking is implied.
             if kind == "nyc.ready" || kind == "nyc.mode" || kind == "nyc.map" ||
-               kind == "nyc.stage" || kind == "nyc.failure" {
+               kind == "nyc.stage" || kind == "nyc.failure" || kind == "nyc.diagnostic" {
                 bridge.receive(packet)
             }
         }
@@ -86,13 +129,13 @@ struct NYCWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                      withError error: Error) {
             guard let navigation = navigation, navigation === activeNavigation else { return }
-            bridge.reportFailure("离线城市导航失败：\(error.localizedDescription)")
+            bridge.reportFailure("离线城市导航失败：\((error as NSError).domain)/\((error as NSError).code) · \(error.localizedDescription)")
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                      withError error: Error) {
             guard let navigation = navigation, navigation === activeNavigation else { return }
-            bridge.reportFailure("城市页面加载失败：\(error.localizedDescription)")
+            bridge.reportFailure("城市页面加载失败：\((error as NSError).domain)/\((error as NSError).code) · \(error.localizedDescription)")
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

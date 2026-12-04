@@ -37,6 +37,7 @@ final class NYCGameBridge: ObservableObject {
     /// switch, map launch or app background transition.
     @Published private(set) var inputResetID = 0
 
+    private let blackBox = NYCBlackBox()
     private var navigationGeneration = 0
     private weak var webView: WKWebView?
     private var cityURL: URL?
@@ -50,7 +51,12 @@ final class NYCGameBridge: ObservableObject {
     private var startupStartedAt = ProcessInfo.processInfo.systemUptime
     var diagnosticTrace: String { stageHistory.joined(separator: " → ") }
 
+    func exportBlackBox() throws -> URL { try blackBox.export() }
+
+    func recordLifecycle(_ event: String) { blackBox.snapshot(event, ["stage": startupStage]) }
+
     private func recordStage(_ stage: String) {
+        blackBox.snapshot("stage", ["stage": stage, "generation": navigationGeneration, "backend": String(describing: startupBackend)])
         let elapsed = Int(max(0, ProcessInfo.processInfo.systemUptime - startupStartedAt) * 1000)
         stageHistory.append("\(elapsed)ms:\(stage)")
         if stageHistory.count > 48 { stageHistory.removeFirst(stageHistory.count - 48) }
@@ -61,6 +67,7 @@ final class NYCGameBridge: ObservableObject {
     private let holdActions: Set<String> = ["forward", "backward", "up", "down", "boost"]
 
     func attach(_ webView: WKWebView) {
+        blackBox.snapshot("webview-attached", ["width": webView.bounds.width, "height": webView.bounds.height])
         navigationGeneration += 1
         self.webView = webView
         cityURL = nil
@@ -78,6 +85,11 @@ final class NYCGameBridge: ObservableObject {
 
     func loadCity(at url: URL) {
         cityURL = url
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
+        blackBox.snapshot("offline-bundle", ["bytes": size, "generation": navigationGeneration, "forceWebGL2": forcedWebGL2, "directRender": directRender])
+        if let manifest = try? String(contentsOf: url.deletingLastPathComponent().appendingPathComponent("manifest.json"), encoding: .utf8) {
+            blackBox.record("native", "bundle-manifest", ["manifest": String(manifest.prefix(8192))])
+        }
         webView?.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
 
@@ -98,6 +110,7 @@ final class NYCGameBridge: ObservableObject {
     }
 
     func navigationFinished() {
+        blackBox.snapshot("navigation-finished", ["stage": startupStage])
         if startupStage == "html-navigation" { startupStage = "html-loaded" }
     }
 
@@ -126,6 +139,10 @@ final class NYCGameBridge: ObservableObject {
         guard let version = message["protocol"] as? Int, version == 1,
               let type = message["type"] as? String else { return }
         switch type {
+        case "nyc.diagnostic":
+            guard let event = message["event"] as? String, event.count <= 80,
+                  let detail = message["detail"] as? String else { return }
+            blackBox.record("web", event, ["detail": String(detail.prefix(8192)), "generation": navigationGeneration, "stage": startupStage])
         case "nyc.stage":
             if startupError == nil,
                let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
@@ -145,6 +162,7 @@ final class NYCGameBridge: ObservableObject {
         case "nyc.failure":
             if let stage = message["stage"] as? String, stage.count <= 96 { startupStage = stage }
             let detail = message["detail"] as? String ?? "Unknown rendering failure"
+            blackBox.snapshot("js-failure", ["stage": startupStage, "detail": String(detail.prefix(8192))])
             if isWebGPUStartupStage, recoverStartupWithWebGL2("\(startupStage) · \(detail.prefix(140))") { return }
             reportFailure(detail)
         case "nyc.ready":
@@ -173,6 +191,7 @@ final class NYCGameBridge: ObservableObject {
 
     /// Visible on-screen diagnostics even if the JS canvas or WebKit GPU process disappears.
     func reportFailure(_ message: String) {
+        blackBox.snapshot("startup-failure", ["stage": startupStage, "detail": String(message.prefix(8192))])
         ready = false
         let priorFailure = startupRecoveryReason.map { "首次失败：\($0)。当前：" } ?? ""
         startupError = String((priorFailure + message).prefix(400))
@@ -211,6 +230,7 @@ final class NYCGameBridge: ObservableObject {
         ready = false
         startupError = nil
         startupStage = "retrying-webgl2"
+        blackBox.snapshot("retry", ["direct": direct, "generation": navigationGeneration])
         lastAnalog.removeAll()
         inputResetID += 1
         let scripts = webView.configuration.userContentController
