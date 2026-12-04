@@ -1,0 +1,48 @@
+import {RenderEvidenceLedger,sampleWebGLFrame} from './render-evidence.mjs';
+import {LifecycleGPUQueue} from './lifecycle-gpu.mjs';
+import {buildProofPacket} from './v7-proof-packet.mjs';
+
+// One native request, one next actual draw, one confirmed fence. No cached
+// proof from another frame. No readback outside the drawing callback.
+export class V7LiveFrames {
+  constructor(scope,gl){
+    if(!gl)throw Error('V7 live WebGL2 proof requires actual GL');
+    this.scope=Object.freeze({...scope});this.gl=gl;
+    this.ledger=new RenderEvidenceLedger(scope,'webgl2','original');
+    this.queue=new LifecycleGPUQueue(scope);
+    this.request=null;this.closed=false;this.lastToken=0;
+  }
+  probe(request){
+    if(this.closed||this.request||request?.sessionID!==this.scope.sessionID||
+       request.generation!==this.scope.generation||request.lifecycleEpoch!==this.scope.epoch||
+       !Number.isSafeInteger(request.requestToken)||request.requestToken<=this.lastToken)
+      return Promise.resolve(null);
+    this.lastToken=request.requestToken;
+    return new Promise(resolve=>{this.request={request,resolve};});
+  }
+  begin(revision,width,height){
+    if(this.closed)return null;
+    if(this.ledger.viewport?.revision!==revision)this.ledger.setViewport(revision,width,height);
+    return this.queue.begin('frame');
+  }
+  finish(work,drain,snapshot,tick){
+    const request=this.request;
+    const sample=request?sampleWebGLFrame(this.gl,this.ledger.viewport.width,this.ledger.viewport.height):{outcome:'unverified'};
+    const ticket=this.ledger.submit(sample);
+    return this.queue.execute(work,async(_,check)=>{
+      if(sample.outcome==='failed')throw Error('V7 frame readback failed');
+      await drain();check();if(this.gl.isContextLost())throw Error('V7 context lost after fence');
+    },()=>{
+      const f=this.ledger.finish(ticket,{gpuCompleted:true});
+      if(!f)throw Error('V7 frame completion rejected');
+      if(request&&this.request===request){
+        const packet=buildProofPacket(this.ledger,request.request,{...snapshot,sessionID:this.scope.sessionID,capturedFrameID:f.completedFrames,snapshotTick:tick},tick);
+        this.request=null;request.resolve(packet);
+      }
+    });
+  }
+  stop(){
+    this.closed=true;this.queue.retire();this.ledger.invalidate();
+    const r=this.request;this.request=null;r?.resolve(null);
+  }
+}

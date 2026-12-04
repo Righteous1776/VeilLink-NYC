@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { V7LiveFrames } from '../../../Runtime/v7-live-frames.mjs';
+import { FixedSimulationClock } from '../../../Runtime/resource-clock.mjs';
 import { pass, mrt, output, normalView, positionView, metalness, roughness, vec2, smoothstep } from 'three/tsl';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { createPostProcessing } from './post-processing.js';
@@ -311,6 +313,11 @@ async function initApp() {
   // Keep the complete original TSL / MRT / SSR / bloom graph for this backend.
   const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
   const platform = globalThis.__NYC_PLATFORM__ || null;
+  const v7Scope = globalThis.__NYC_V7_SCOPE__ || null;
+  if(v7Scope && (!isIOS26 || platform?.schema!==1)) throw Error('V7 debug host requires iOS 26 native profile');
+  let v7Frames = null;
+  let v7Input = !v7Scope;
+  if(v7Scope) for(const type of ['keydown','keyup']) window.addEventListener(type,e=>{if(!v7Input){e.preventDefault();e.stopImmediatePropagation();}},true);
   const mobileScheduler = isIOS26 && platform?.schema === 1;
   diagnostic('platform-policy', { platform, mobileScheduler, quality: 'original' });
   const frameGovernor = mobileScheduler ? new MobileFrameGovernor(platform.maximumFPS) : null;
@@ -331,6 +338,8 @@ async function initApp() {
     requestedDirectRender ||= sessionStorage.getItem('nyc-direct-render') === '1';
   } catch { /* Local file storage may be unavailable in WKWebView. */ }
   forceWebGL2 ||= window.location.hash === '#nyc-webgl2';
+  // Explicit debug host selects full-quality WebGL2, never compatibility-direct.
+  if(v7Scope){forceWebGL2=true;requestedDirectRender=false;}
   if (isIOS26 && !forceWebGL2) {
     reportStage('ios26-webgpu-adapter-probe');
     try {
@@ -447,7 +456,14 @@ async function initApp() {
   reportStage('lighting-initializing');
   const scene = new THREE.Scene();
   const cooperativeLighting = isIOS26 && (forceWebGL2 || mobileScheduler);
+  let v7Restore = null;
+  if(v7Scope){
+    if(renderer.backend.isWebGPUBackend || !gl || platform?.environmentPack!==true) throw Error('V7 requires verified offline HDR and WebGL2');
+    const restored=await globalThis.webkit.messageHandlers.nycCheckpoint.postMessage({kind:'read-v2'});
+    v7Restore=typeof restored==='string' && restored ? JSON.parse(restored):null;
+  }
   const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
+  if(v7Restore?.timeOfDay)lightingSystem.applyPreset(v7Restore.timeOfDay,false,true);
   const resourceSnapshot = (phase) => {
     // Renderer accounting is an estimate of tracked allocations, not total GPU-process RSS.
     const info = renderer.info;
@@ -564,7 +580,8 @@ async function initApp() {
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
-    let saved = null;
+    let saved = v7Scope && v7Restore ? {...v7Restore,version:1}:null;
+    if(!v7Scope){
     try { saved = JSON.parse(localStorage.getItem('nyc-player-state')); } catch {}
     try {
       const restored = await globalThis.webkit?.messageHandlers?.nycCheckpoint?.postMessage({kind:'read'});
@@ -572,6 +589,7 @@ async function initApp() {
       if (nativeSaved?.version === 1 && nativeSaved.savedAt > (saved?.savedAt || 0)) saved = nativeSaved;
       diagnostic('player-checkpoint-restore',{native:!!nativeSaved,version:saved?.version??null});
     } catch (error) { diagnostic('player-checkpoint-restore-warning',String(error?.message||error)); }
+    }
     if (saved?.version === 1) {
       for (const mode of Object.keys(controllerManager.entities)) {
         const p = saved.entities?.[mode];
@@ -590,6 +608,7 @@ async function initApp() {
       return { version: 1, savedAt: Date.now(), activeMode: controllerManager.activeMode, entities };
   }
   function savePlayerState() {
+    if(v7Scope)return; // V2 native actor is the sole writer.
     try { localStorage.setItem('nyc-player-state', JSON.stringify(playerCheckpoint())); }
     catch { /* Native checkpoint watchdog is the independent fallback. */ }
   }
@@ -841,6 +860,7 @@ async function initApp() {
   const lightingGate = cooperativeLighting ? new GPUWorkGate(async timeId => {
     if (lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) return;
     diagnostic('runtime-lighting-begin', { timeId });
+    if(v7Scope)reportStage('v7-maintenance-begin');
     // Drain the preceding frame before repurposing the renderer's targets.
     await drainGPU('runtime-lighting-before');
     if (frameGovernor?.pending) await new Promise(resolve => {
@@ -854,6 +874,7 @@ async function initApp() {
     if (bootFailure) throw Error('runtime lighting interrupted');
     commitTimeUI(timeId);
     diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
+    if(v7Scope)reportStage('v7-maintenance-complete');
   }, showBootFailure) : null;
   function selectTime(timeId) {
     if (lightingGate) {
@@ -1158,7 +1179,7 @@ async function initApp() {
     if (!viewportAvailable) return false;
     // An exclusive PMREM bake temporarily owns the renderer and its targets.
     if (lightingGate?.busy) return false;
-    if (frameGovernor?.pending || startupCompilation) return false;
+    if (frameGovernor?.pending || startupCompilation || v7Frames?.queue.current) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
@@ -1182,8 +1203,8 @@ async function initApp() {
 
   // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
   selectMode(controllerManager.activeMode);
-  selectCamera('chase', true);
-  selectTime('golden');
+  selectCamera(v7Restore?.cameraPreset || 'chase', true);
+  selectTime(v7Restore?.timeOfDay || 'golden');
   // Native pedals remain inactive until the GPU has completed the first frame.
   // the web fonts change the buttons' widths once they arrive
   if (document.fonts) document.fonts.ready.then(placeModeIndicator);
@@ -1363,6 +1384,8 @@ async function initApp() {
   let nextResourceSample = 0;
   let fullQualityPresented = false;
   let runtimeSubmittedFrames = 0;
+  const v7Clock = v7Scope ? new FixedSimulationClock() : null;
+  if(v7Clock){v7Clock.setActive(true,lastTime);}
 
   if (elFps) elFps.textContent = '60';
 
@@ -1396,22 +1419,43 @@ async function initApp() {
     renderer.setAnimationLoop(null);frameGovernor?.close();lightingGate?.close();
     savePlayerState();showBootFailure(Error('Native runtime supervisor stopped the renderer'));
   }});
+  if(v7Scope){
+    v7Frames=new V7LiveFrames(v7Scope,gl);
+    const setV7Input=enabled=>{
+      v7Input=enabled===true&&!bootFailure&&!v7Frames.closed;
+      controllerManager.resetInput();touchControls.setEnabled(v7Input);gamepadControls.setEnabled(v7Input);
+      audioSystem.ready=v7Input;
+      if(v7Input){
+        loadingOverlay?.classList.add('hidden');setLoadingProgress(1);reportStage('scene-ready');
+      }
+    };
+    Object.defineProperty(window,'__NYC_V7_INPUT__',{value:setV7Input});
+    Object.defineProperty(window,'__NYC_V7_RELEASE__',{value:()=>{setV7Input(false);controllerManager.resetInput();}});
+    Object.defineProperty(window,'__NYC_V7_PROBE__',{value:r=>v7Frames.probe(r)});
+    Object.defineProperty(window,'__NYC_V7_VIEWPORT__',{value:()=>({revision:viewportRevision,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,backend:'webgl2'})});
+    Object.defineProperty(window,'__NYC_V7_STOP__',{value:()=>{
+      setV7Input(false);v7Frames.stop();frameGovernor.close();lightingGate?.close();renderer.setAnimationLoop(null);audioSystem.dispose();
+    }});
+    setV7Input(false);
+    window.addEventListener('nyc-native-runtime-state',()=>{if(runtimeState.active===false)window.__NYC_V7_STOP__();});
+    window.addEventListener('pagehide',()=>window.__NYC_V7_STOP__(),{once:true});
+    reportStage('v7-adapter-ready');
+  }
   renderer.setAnimationLoop((now) => {
-    if (bootFailure || waitingForFirstFrame) return;
+    if (bootFailure || waitingForFirstFrame || v7Frames?.closed) return;
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
     if (frameGovernor?.active === false) { lastTime = now; return; }
     if (frameGovernor?.pending) return;
     if (isIOS26 && !synchronizeViewport()) return;
-    if (firstFrameReady && frameGovernor && !frameGovernor.admit(now)) return;
+    if ((firstFrameReady || v7Scope) && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
     if (!viewportAvailable && !synchronizeViewport()) return;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-    elapsed += dt;
-
     if (!warmedUp) reportStage('first-frame-simulation');
+    const simulate=(dt,elapsed)=>{
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
     controllerManager.update(dt, elapsed);
@@ -1438,6 +1482,9 @@ async function initApp() {
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
     if (isIOS26 || warmedUp) updateSceneCulling(cameraSystem.camera.position);
+    };
+    if(v7Clock){v7Clock.advance(now,(step,time)=>{elapsed=time;simulate(step,time);});}
+    else{elapsed+=dt;simulate(dt,elapsed);}
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
     if (!warmedUp && !isIOS26) {
@@ -1463,7 +1510,9 @@ async function initApp() {
       const backend = forceWebGL2 ? 'webgl2' : 'webgpu';
       reportStage('first-frame-drawing-' + backend + (useDirectRender ? '-direct' : '-postfx'));
     }
+    let v7Work=null;
     try {
+      if(v7Frames){v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);if(!v7Work)return;}
       drawWithRecovery();
       runtimeSubmittedFrames++;
     } catch (error) {
@@ -1475,7 +1524,15 @@ async function initApp() {
       warmedUp = true;
       markInit('firstFrame');
     }
-    if (!firstFrameReady) {
+    if(v7Frames){
+      const state=playerCheckpoint();
+      const snapshot={activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,
+        cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed};
+      frameGovernor.track(v7Frames.finish(v7Work,()=>drainGPU('v7-frame'),snapshot,v7Clock.tick),error=>{
+        v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);
+      });
+      if(loadingStatus && !v7Input)loadingStatus.textContent='Verifying sustained full-quality frames…';
+    } else if (!firstFrameReady) {
       if (gl?.isContextLost()) { showBootFailure(Error('GPU context lost during first frame')); renderer.setAnimationLoop(null); return; }
       const visible = hasVisiblePixels();
       if (!blankFrames && !unreadableFrames) diagnostic('first-frame-readback', { visible, backend: backendName, canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height });
@@ -1552,7 +1609,7 @@ async function initApp() {
       });
     }
 
-    if (firstFrameReady && frameGovernor && !frameGovernor.pending) {
+    if (!v7Scope && firstFrameReady && frameGovernor && !frameGovernor.pending) {
       frameGovernor.track(drainGPU('runtime-frame'), error => {
         showBootFailure(error);
         renderer.setAnimationLoop(null);
