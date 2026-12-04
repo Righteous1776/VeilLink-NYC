@@ -15,6 +15,9 @@ on:
       - '.github/workflows/ios.yml'
 permissions:
   contents: read
+concurrency:
+  group: nyc-ios-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   bake-environment:
     runs-on: ubuntu-24.04
@@ -41,13 +44,20 @@ jobs:
           path: Build/Environment/
           if-no-files-found: error
   simulator:
+    needs: bake-environment
     runs-on: macos-26
+    env:
+      NYC_REQUIRE_ENVIRONMENT: '1'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-Original-HDR-Environment
+          path: Build/Environment
       - name: Verify source provenance and reviewed iOS compatibility changes
         run: node Scripts/verify-source-integrity.mjs
       - run: npm ci --no-audit --no-fund

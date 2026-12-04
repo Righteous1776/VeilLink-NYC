@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
+import {validateEnvironmentPack} from './environment-pack.mjs';
 
 const appPath = process.argv[2];
 if (!appPath) throw new Error('Usage: node Scripts/verify-ios-app-bundle.mjs <path-to-app>');
@@ -32,6 +33,14 @@ for (const borough of catalog.regions) {
     borough.sha256
   );
 }
+if(manifest.environment){
+  const result=await validateEnvironmentPack(path.join(app,'City/Environment'),root);
+  assert.equal(result.bytes,manifest.environment.bytes);
+  await verifyFile('Assets/City/Environment/manifest.json','City/Environment/manifest.json',manifest.environment.sha256);
+  for(const [name,entry] of Object.entries(result.manifest.files)){
+    await verifyFile('Assets/City/Environment/'+name,'City/Environment/'+name,entry.sha256);
+  }
+}else if(process.env.NYC_REQUIRE_ENVIRONMENT==='1')throw Error('App missing required offline HDR pack');
 const world = await fs.readFile(path.join(app, 'City/index.html'), 'utf8');
 for (const forbidden of [/<script[^>]+src\s*=/i, /cdn\.jsdelivr\.net/i, /fonts\.googleapis\.com/i]) {
   assert.doesNotMatch(world, forbidden);

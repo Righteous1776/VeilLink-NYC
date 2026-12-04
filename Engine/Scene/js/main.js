@@ -349,6 +349,8 @@ async function initApp() {
   };
   resourceSnapshot('before-environment');
   let environmentCheckpoint = null;
+  const useBakedEnvironment = cooperativeLighting && !renderer.backend.isWebGPUBackend && platform?.environmentPack === true;
+  const readEnvironmentFace = (preset,lod,face) => globalThis.webkit.messageHandlers.nycEnvironment.postMessage({preset,lod,face});
   const drainGPU = async (label) => {
     if (bootFailure) throw Error('GPU work cancelled at ' + label);
     const gl = renderer.backend.gl;
@@ -366,7 +368,7 @@ async function initApp() {
     } finally { clearTimeout(timer); }
   };
   if (cooperativeLighting) {
-    reportStage('lighting-pmrem-cooperative');
+    reportStage(useBakedEnvironment ? 'lighting-offline-hdr-upload' : 'lighting-pmrem-cooperative');
     const gl = renderer.backend.gl;
     const checkpoint = async (phase, lod, face, point, rect) => {
       const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
@@ -380,7 +382,10 @@ async function initApp() {
     };
     checkpoint.tileSize = platform?.submissionTile === 128 ? 128 : 64;
     environmentCheckpoint = checkpoint;
-    await lightingSystem.bakeEnvironmentCooperative(checkpoint);
+    if (useBakedEnvironment) {
+      await lightingSystem.loadBakedEnvironment(readEnvironmentFace, checkpoint);
+      diagnostic('offline-hdr-ready', { preset: lightingSystem.activePresetId, size: 256, mipLevels: 6, orientation: 'webgl-render-target' });
+    } else await lightingSystem.bakeEnvironmentCooperative(checkpoint);
     diagnostic('gpu-resource-lifecycle', { phase: 'startup-pmrem', scratchReleased: lightingSystem.pmremGenerator === null });
     if (bootFailure) return;
     reportStage('lighting-pmrem-complete');
@@ -727,7 +732,8 @@ async function initApp() {
     });
     if (bootFailure) throw Error('runtime lighting cancelled');
     lightingSystem.applyPreset(timeId, false, true);
-    await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
+    if (useBakedEnvironment) await lightingSystem.loadBakedEnvironment(readEnvironmentFace, environmentCheckpoint);
+    else await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
     if (bootFailure) throw Error('runtime lighting interrupted');
     commitTimeUI(timeId);
     diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });

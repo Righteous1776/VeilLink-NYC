@@ -329,6 +329,51 @@ class LightingSystem {
     }
   }
 
+  // WebGL-render-target orientation only. Keep the original sampling coordinate convention.
+  async loadBakedEnvironment(readFace, checkpoint) {
+    const renderer = this.renderer, gl = renderer?.backend?.gl;
+    if (!gl || renderer.backend.isWebGPUBackend) throw Error('WebGL HDR pack cannot be used by this backend');
+    const target = new THREE.CubeRenderTarget(256, {
+      minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: false,
+      type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace, depthBuffer: false
+    });
+    for(let lod=0;lod<6;lod++)target.texture.mipmaps.push({width:256>>lod,height:256>>lod});
+    target.texture.name = 'NYC baked PMREM';
+    target.texture.isPMREMTexture = true;
+    const state=renderer.backend.state;
+    try {
+      renderer.initTexture(target.texture);
+      const handle=renderer.backend.get(target.texture).textureGPU;
+      if(!handle || gl.isContextLost())throw Error('HDR texture allocation failed');
+      for(let lod=0;lod<6;lod++)for(let face=0;face<6;face++){
+        const edge=256>>lod, rect={x:0,y:0,w:edge,h:edge};
+        await checkpoint('offline-upload',lod,face,'before',rect);
+        const raw=atob(await readFace(this.activePresetId,lod,face));
+        if(raw.length!==edge*edge*8)throw Error('HDR face byte count mismatch');
+        const data=new Uint16Array(raw.length/2);
+        for(let i=0;i<data.length;i++)data[i]=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);
+        state.bindTexture(gl.TEXTURE_CUBE_MAP,handle);
+        try {
+          state.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+          state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+          state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+          gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,lod,0,0,edge,edge,gl.RGBA,gl.HALF_FLOAT,data);
+          if(gl.isContextLost() || gl.getError()!==gl.NO_ERROR)throw Error('HDR GPU upload failed '+lod+'/'+face);
+        } finally { state.unbindTexture(); }
+        await checkpoint('offline-upload',lod,face,'after',rect);
+      }
+      // Publish only the complete cubemap. Keep old target alive until commit.
+      const previous=this.envRenderTarget;
+      this.envRenderTarget=target;
+      this.scene.environment=target.texture;
+      this.scene.fogNode=this.createAerialFogNode();
+      previous?.dispose();
+    } catch(error) {
+      target.dispose();
+      throw error;
+    } finally { this.releaseEnvironmentScratch(); }
+  }
+
   releaseEnvironmentScratch() {
     const generator = this.pmremGenerator;
     this.pmremGenerator = null;

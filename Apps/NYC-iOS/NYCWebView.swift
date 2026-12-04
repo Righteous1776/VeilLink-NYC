@@ -13,6 +13,7 @@ struct NYCWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(context.coordinator, name: "veillinkGame")
+        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "nycEnvironment")
         // Safari/WebKit 26 ships WebGPU. Prefer it on iOS 26, but the bundled
         // engine still probes an actual adapter before selecting its backend.
         // Older iOS versions retain the WebGL2 path. No scene assets or effects
@@ -20,7 +21,8 @@ struct NYCWebView: UIViewRepresentable {
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 26 ? "true" : "false"
         let nativeUIFlag = nativeHUDEnabled ? "true" : "false"
-        let platform = NYCPlatformProfile.current()
+        var platform = NYCPlatformProfile.current()
+        platform["environmentPack"] = NYCEnvironmentPack.available
         bridge.recordPlatform(platform)
         let platformData = try? JSONSerialization.data(withJSONObject: platform, options: [.sortedKeys])
         let platformJSON = platformData.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -106,7 +108,7 @@ struct NYCWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) { }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
         let bridge: NYCGameBridge
         private var activeNavigation: WKNavigation?
         init(bridge: NYCGameBridge) { self.bridge = bridge }
@@ -125,6 +127,18 @@ struct NYCWebView: UIViewRepresentable {
                kind == "nyc.stage" || kind == "nyc.failure" || kind == "nyc.diagnostic" {
                 bridge.receive(packet)
             }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+            guard message.name == "nycEnvironment", message.frameInfo.isMainFrame,
+                  let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City"),
+                  message.frameInfo.request.url?.standardizedFileURL == city.standardizedFileURL,
+                  let packet = message.body as? [String: Any],
+                  let preset = packet["preset"] as? String,
+                  let lod = packet["lod"] as? Int, let face = packet["face"] as? Int
+            else { replyHandler(nil, "Invalid environment asset request"); return }
+            do { replyHandler(try NYCEnvironmentPack.read(preset: preset, lod: lod, face: face), nil) }
+            catch { replyHandler(nil, "Environment asset integrity/read failure: " + error.localizedDescription) }
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

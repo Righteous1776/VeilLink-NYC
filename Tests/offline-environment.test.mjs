@@ -23,3 +23,12 @@ test('HDR validation rejects corrupted and stale packs and checks all mip faces'
   await assert.rejects(validateEnvironmentPack(d),/Stale HDR/);
  }finally{fs.rmSync(d,{recursive:true,force:true})}
 });
+
+test('cached upload preserves original cube orientation and is explicitly WebGL-only',()=>{
+ const l=fs.readFileSync('Engine/Scene/js/lighting.js','utf8'),m=fs.readFileSync('Engine/Scene/js/main.js','utf8');
+ assert.match(l,/new THREE\.CubeRenderTarget\(256/);
+ assert.match(l,/gl\.texSubImage2D/);assert.match(l,/target\.texture\.isPMREMTexture = true/);
+ assert.match(m,/!renderer\.backend\.isWebGPUBackend && platform\?\.environmentPack === true/);
+ assert.match(fs.readFileSync('Apps/NYC-iOS/NYCEnvironmentPack.swift','utf8'),/SHA256\.hash/);
+ assert.match(fs.readFileSync('.github/workflows/ios.yml','utf8'),/needs: bake-environment/);
+});
