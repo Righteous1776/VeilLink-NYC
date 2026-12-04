@@ -1,8 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 const read=p=>fs.readFileSync(p,'utf8');
-test('V7 debug entry is exclusive and release stays legacy',()=>{
+test('V7 explicitly flagged RC and debug paths are exclusive; ordinary release stays legacy',()=>{
  const app=read('Apps/NYC-iOS/VeilLinkNYCApp.swift');
- assert.match(app,/#if DEBUG[\s\S]*--nyc-v7-webgl2-integration[\s\S]*NYCV7DebugScreen\(\)[\s\S]*else[\s\S]*NYCGameScreen\(\)[\s\S]*#else[\s\S]*NYCGameScreen\(\)/);
+ assert.match(app,/#if NYC_V7_PREVIEW[\s\S]*#available\(iOS 26\.0, \*\)[\s\S]*NYCV7DebugScreen\(\)[\s\S]*#elseif DEBUG[\s\S]*--nyc-v7-webgl2-integration[\s\S]*NYCV7DebugScreen\(\)[\s\S]*else[\s\S]*NYCGameScreen\(\)[\s\S]*#else[\s\S]*NYCGameScreen\(\)/);
  const host=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
  assert.match(host,/message\.webView === current\?\.webView/);
  assert.match(host,/a\.isOutstanding\(r\)/);

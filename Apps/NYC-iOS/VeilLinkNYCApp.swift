@@ -4,7 +4,13 @@ import SwiftUI
 struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
+            #if NYC_V7_PREVIEW
+            if #available(iOS 26.0, *) {
+                NYCV7DebugScreen()
+            } else {
+                NYCGameScreen()
+            }
+            #elseif DEBUG
             if ProcessInfo.processInfo.arguments.contains("--nyc-v7-webgl2-integration") {
                 NYCV7DebugScreen()
             } else {

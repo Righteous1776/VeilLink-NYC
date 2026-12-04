@@ -1,4 +1,4 @@
-#if DEBUG && canImport(WebKit) && canImport(UIKit)
+#if (DEBUG || NYC_V7_PREVIEW) && canImport(WebKit) && canImport(UIKit)
 import SwiftUI
 import UIKit
 import WebKit
@@ -337,7 +337,7 @@ import Darwin
             NYCV7Container(controller:controller).ignoresSafeArea()
             if !controller.inputEnabled{
                 VStack(spacing:8){
-                    Text("V7 DEBUG · "+controller.state.rawValue).font(.headline)
+                    Text("V7 RC · "+controller.state.rawValue).font(.headline)
                     Text(controller.detail).font(.caption).multilineTextAlignment(.center)
                     if controller.state == .failed{Button("重建原画质会话"){controller.retry()}.disabled(controller.saving)}
                     Button("导出原生诊断"){exportURL=controller.export()}
