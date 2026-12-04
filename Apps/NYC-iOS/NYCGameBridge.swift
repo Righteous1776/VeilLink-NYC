@@ -38,7 +38,10 @@ final class NYCGameBridge: ObservableObject {
     @Published private(set) var inputResetID = 0
 
     private let blackBox = NYCBlackBox()
+    private var lastStartupProgress = ProcessInfo.processInfo.systemUptime
     private var navigationGeneration = 0
+
+    func recordPlatform(_ fields: [String: Any]) { blackBox.snapshot("platform-profile", fields) }
     private weak var webView: WKWebView?
     private var cityURL: URL?
     private var forcedWebGL2 = false
@@ -116,6 +119,7 @@ final class NYCGameBridge: ObservableObject {
         startupStage = "html-navigation"
         startupBackend = forcedWebGL2 ? .webGL2 : .unknown
         startupStartedAt = ProcessInfo.processInfo.systemUptime
+        lastStartupProgress = startupStartedAt
         if startupRecoveryReason == nil { stageHistory.removeAll() }
         recordStage("html-navigation")
         startupError = nil
@@ -145,8 +149,8 @@ final class NYCGameBridge: ObservableObject {
         // the WebKit JavaScript thread stalls before sending another stage.
         // A15 cold starts compile the visible r187 TSL pipelines on demand.
         // Allow time for that first frame even when the JS thread is busy.
-        let timeout: TimeInterval = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 180 : 75
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+        let timeout: TimeInterval = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 75 : 60
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self = self, self.navigationGeneration == generation,
                   !self.reachedReady, self.startupError == nil else { return }
             // A suspended application cannot advance its WebKit startup.
@@ -154,6 +158,12 @@ final class NYCGameBridge: ObservableObject {
                 self.startNavigationWatchdog()
                 return
             }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - self.lastStartupProgress < timeout && now - self.startupStartedAt < 300 {
+                self.startNavigationWatchdog()
+                return
+            }
+            self.blackBox.snapshot("watchdog-timeout", ["idleSeconds": now - self.lastStartupProgress, "totalSeconds": now - self.startupStartedAt, "stage": self.startupStage])
             if self.isWebGPUStartupStage,
                self.recoverStartupWithWebGL2("等待首帧超时（\(self.startupStage)）") { return }
             self.reportFailure("启动超时，未收到首帧。最后阶段：" + self.startupStage)
@@ -167,11 +177,13 @@ final class NYCGameBridge: ObservableObject {
         case "nyc.diagnostic":
             guard let event = message["event"] as? String, event.count <= 80,
                   let detail = message["detail"] as? String else { return }
+            if event == "pmrem-completed-unit" { lastStartupProgress = ProcessInfo.processInfo.systemUptime }
             blackBox.record("web", event, ["detail": String(detail.prefix(8192)), "generation": navigationGeneration, "stage": startupStage])
         case "nyc.stage":
             if startupError == nil,
                let stage = message["stage"] as? String, !stage.isEmpty, stage.count <= 96 {
                 startupStage = stage
+                lastStartupProgress = ProcessInfo.processInfo.systemUptime
                 recordStage(stage)
                 switch stage {
                 case "ios26-webgpu-adapter-probe", "ios26-webgpu-adapter-available", "renderer-creating-webgpu", "renderer-initializing-webgpu", "ios26-webgpu-ready":

@@ -11,7 +11,7 @@ const root=process.cwd();
 const lines=(await fs.readFile('Scripts/source-manifest.tsv','utf8')).trim().split('\n');
 const approved = {
   'index.html': '209080c43fbc2e8c578a3dc5226562ca88ef1a17',
-  'js/main.js': '1eb2ded624cfebf499397ff27889fee1d2afe567',
+  'js/main.js': 'a908a60f21c2272e4e08891cca9584fd93b9e021',
   'js/lighting.js': 'b20dc021df07c628f21247f687d294161c4a6457',
   'js/touch-controls.js': 'efc93381a65569f1ee408e749d85cc78428a91eb',
   'tests/touch-controls.test.cjs': '1cb1a49d23db963714a08a41139ec7eab914d951',

@@ -20,7 +20,11 @@ struct NYCWebView: UIViewRepresentable {
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let forceWebGL = major < 26 ? "true" : "false"
         let nativeUIFlag = nativeHUDEnabled ? "true" : "false"
-        let bootstrap = "window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeUIFlag);"
+        let platform = NYCPlatformProfile.current()
+        bridge.recordPlatform(platform)
+        let platformData = try? JSONSerialization.data(withJSONObject: platform, options: [.sortedKeys])
+        let platformJSON = platformData.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let bootstrap = "window.__NYC_PLATFORM__ = Object.freeze(\(platformJSON)); window.__NYC_FORCE_WEBGL2__ = \(forceWebGL); window.__NYC_IOS_MAJOR__ = \(major); window.__NYC_NATIVE_GAME_UI__ = \(nativeUIFlag);"
         configuration.userContentController.addUserScript(WKUserScript(
             source: bootstrap,
             injectionTime: .atDocumentStart,

@@ -59,19 +59,37 @@ export function patchThreePMREM(source) {
       const saved = [renderer.getRenderTarget(), renderer.getActiveCubeFace(), renderer.getActiveMipmapLevel()];
       const savedXR = renderer.xr.enabled;
       const mip = renderTarget.texture.mipmapsAutoUpdate;
+      const oldScissor = renderTarget.scissor.clone();
+      const oldScissorTest = renderTarget.scissorTest;
+      const edge = Math.max(1, renderTarget.width >> activeMipmapLevel);
+      // WebGL uses actual target scissor, while WebGPU retains face granularity.
+      // Full camera/viewport remains unchanged: every original texel is rendered.
+      const requested = Number(checkpoint.tileSize) || edge;
+      const tile = renderer.backend.isWebGPUBackend ? edge : Math.max(16, Math.min(edge, requested));
       renderer.xr.enabled = false;
       try {
         for (let face = 0; face < 6; face++) {
-          renderTarget.texture.mipmapsAutoUpdate = face === 5 ? mip : false;
-          await checkpoint(phase, activeMipmapLevel, face, 'before');
           renderer.setRenderTarget(renderTarget, face, activeMipmapLevel);
-          if (renderer.reversedDepthBuffer && renderer.autoClear === false) renderer.clearDepth();
-          renderer.render(scene, camera.children[face]);
-          await checkpoint(phase, activeMipmapLevel, face, 'after');
+          for (let y = 0; y < edge; y += tile) {
+            for (let x = 0; x < edge; x += tile) {
+              const w = Math.min(tile, edge - x), h = Math.min(tile, edge - y);
+              const last = x + w === edge && y + h === edge;
+              renderTarget.texture.mipmapsAutoUpdate = face === 5 && last ? mip : false;
+              // r187 shifts scissor width/height by active mip, but not x/y.
+              renderTarget.scissor.set(x, y, w << activeMipmapLevel, h << activeMipmapLevel);
+              renderTarget.scissorTest = tile < edge;
+              await checkpoint(phase, activeMipmapLevel, face, 'before', {x,y,w,h});
+              if (renderer.reversedDepthBuffer && renderer.autoClear === false) renderer.clearDepth();
+              renderer.render(scene, camera.children[face]);
+              await checkpoint(phase, activeMipmapLevel, face, 'after', {x,y,w,h});
+            }
+          }
         }
         renderTarget.texture.needsPMREMUpdate = true;
       } finally {
         renderTarget.texture.mipmapsAutoUpdate = mip;
+        renderTarget.scissor.copy(oldScissor);
+        renderTarget.scissorTest = oldScissorTest;
         renderer.setRenderTarget(...saved);
         renderer.xr.enabled = savedXR;
       }

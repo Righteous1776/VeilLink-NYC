@@ -84,7 +84,7 @@ async function waitForWebGLFace(gl, checkpoint, label, timeoutMs = 25000) {
   const check = () => { if(gl.isContextLost())throw Error('WebGL context lost at '+label); };
   check();
   const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-  if (!fence) throw Error('WebGL fence allocation failed at '+label);
+  if (!fence) throw Error('WebGL fence allocation failed at '+label+'; glError='+gl.getError()+'; contextLost='+gl.isContextLost());
   try {
     gl.flush();
     const start=performance.now();
@@ -122,6 +122,9 @@ async function initApp() {
   // exists in WKWebView. Safari support alone does not prove availability.
   // Keep the complete original TSL / MRT / SSR / bloom graph for this backend.
   const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
+  const platform = globalThis.__NYC_PLATFORM__ || null;
+  const mobileScheduler = isIOS26 && platform?.schema === 1;
+  diagnostic('platform-policy', { platform, mobileScheduler, quality: 'original' });
   if (isIOS26) document.body.classList.add('ios26-game');
   let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     Boolean(globalThis.__NYC_RETRY_WEBGL2__) ||
@@ -239,19 +242,33 @@ async function initApp() {
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
   reportStage('lighting-initializing');
   const scene = new THREE.Scene();
-  const cooperativeLighting = isIOS26 && forceWebGL2;
+  const cooperativeLighting = isIOS26 && (forceWebGL2 || mobileScheduler);
   const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
   if (cooperativeLighting) {
     reportStage('lighting-pmrem-cooperative');
     const gl = renderer.backend.gl;
-    if (!gl) throw Error('WebGL context unavailable for PMREM');
-    await lightingSystem.bakeEnvironmentCooperative(async (phase, lod, face, point) => {
-      const label = phase + '-mip' + lod + '-face' + face;
-      diagnostic('pmrem-' + point, { phase, lod, face, contextLost: gl.isContextLost() });
-      if (bootFailure || gl.isContextLost()) throw Error('WebGL context lost at ' + label);
-      if (point === 'after') await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
-      else await new Promise(r => setTimeout(r, 0));
-    });
+    const queue = renderer.backend.device?.queue;
+    if (!gl && typeof queue?.onSubmittedWorkDone !== 'function') throw Error('GPU completion API unavailable for PMREM');
+    const checkpoint = async (phase, lod, face, point, rect) => {
+      const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
+      diagnostic('pmrem-' + point, { phase, lod, face, rect, contextLost: gl?.isContextLost() ?? false });
+      if (bootFailure || gl?.isContextLost()) throw Error('GPU context lost at ' + label);
+      if (point === 'after') {
+        if (gl) await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
+        else {
+          let timer;
+          try {
+            await Promise.race([queue.onSubmittedWorkDone(), new Promise((_, reject) => {
+              timer = setTimeout(() => reject(Error('WebGPU work timed out at ' + label)), 25000);
+            })]);
+          } finally { clearTimeout(timer); }
+        }
+        if (bootFailure) throw Error('GPU lost at ' + label);
+        diagnostic('pmrem-completed-unit', {phase,lod,face,rect});
+      } else await new Promise(r => setTimeout(r, 0));
+    };
+    checkpoint.tileSize = platform?.submissionTile === 128 ? 128 : 64;
+    await lightingSystem.bakeEnvironmentCooperative(checkpoint);
     if (bootFailure) return;
     reportStage('lighting-pmrem-complete');
   }
