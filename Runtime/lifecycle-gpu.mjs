@@ -10,7 +10,7 @@ export class LifecycleGPUQueue {
     if(!this.active||this.retired||this.current)return null;
     const controller=new AbortController();
     const ticket=Object.freeze({scope:this.scope,id:++this.sequence,kind,signal:controller.signal});
-    this.current={ticket,controller};
+    this.current={ticket,controller,started:false};
     return ticket;
   }
   valid(ticket) {
@@ -23,6 +23,8 @@ export class LifecycleGPUQueue {
   // callbacks only commit through this gate; no inference from abort.
   async execute(ticket,work,commit) {
     this.checkpoint(ticket);
+    if(this.current.started)throw Error('GPU ticket already executing');
+    this.current.started=true;
     try {
       const value=await work(ticket.signal,()=>this.checkpoint(ticket));
       if(!this.valid(ticket))return {status:'discarded'};

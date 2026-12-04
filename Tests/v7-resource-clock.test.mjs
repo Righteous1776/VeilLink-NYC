@@ -52,3 +52,20 @@ test('RT03 uncertain GPU completion retires registry; failed dispose quarantined
  const w=r.beginGPU();assert.equal(r.endGPU(w,false),false);assert.equal(r.trim().deferred,true);
  assert.equal(r.beginGPU(),null);assert.equal(r.optionalWorkAllowed,false);
 });
+
+test('RT03 dispose callback cannot reenter acquisition or GPU work',()=>{
+ const r=new ResourceRegistry(1);let disposed=0;
+ r.register('cache',{kind:'derived',rebuildable:true,dispose:()=>{
+   assert.equal(r.beginGPU(),null);assert.equal(r.trim().deferred,true);
+   assert.throws(()=>r.register('new',{kind:'scratch',dispose:()=>{}}),/invalid resource/);
+   assert.throws(()=>r.acquire('pinned'),/unavailable resource/);disposed++;
+ }});
+ r.register('pinned',{kind:'pinned',dispose:()=>assert.fail()});
+ assert.equal(r.trim().evicted,1);assert.equal(disposed,1);assert.equal(r.metrics().live,1);
+ assert.ok(r.beginGPU());
+});
+test('RT01 lifecycle transition cannot rewind simulation origin',()=>{
+ const c=new FixedSimulationClock();c.setActive(true,100);c.advance(200,()=>{});
+ assert.throws(()=>c.setActive(false,199),/time regression/);
+ c.setActive(false,200);assert.throws(()=>c.setActive(true,199),/time regression/);
+});

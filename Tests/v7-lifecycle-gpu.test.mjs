@@ -26,3 +26,10 @@ test('LC04 exception makes lane terminal; no overlap',async()=>{
  await assert.rejects(q.execute(t,async()=>{throw Error('device lost')},()=>assert.fail()),/device lost/);
  assert.equal(q.begin('frame'),null);assert.equal(q.resume({...scope,epoch:2}),false);
 });
+
+test('LC04 a GPU ticket can only execute once even before resolution',async()=>{
+ const q=new LifecycleGPUQueue(scope),t=q.begin('frame'),d=latch();let commits=0;
+ const p=q.execute(t,async()=>d.promise,()=>commits++);
+ await assert.rejects(q.execute(t,async()=>assert.fail('duplicate work'),()=>assert.fail()),/already executing/);
+ assert.equal(q.begin('resize'),null);d.resolve(1);assert.equal((await p).status,'completed');assert.equal(commits,1);
+});
