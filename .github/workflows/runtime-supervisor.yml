@@ -1,0 +1,23 @@
+name: Runtime supervisor policy
+on:
+  push:
+    branches:
+      - agent-drop/ios26-runtime-supervisor/NYC-A15-20261204
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run runtime supervisor and checkpoint tests
+        run: |
+          swift --version
+          swiftc Apps/NYC-iOS/NYCRuntimeHealth.swift Apps/NYC-iOS/NYCCheckpointStore.swift Tests/RuntimeSupervisorHarness/main.swift -o /tmp/nyc-supervisor
+          /tmp/nyc-supervisor
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test Tests/ios-runtime-supervisor.test.mjs
+      - run: node Scripts/verify-source-integrity.mjs

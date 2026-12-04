@@ -35,13 +35,13 @@ struct NYCWebView: UIViewRepresentable {
         ))
         let diagnostics = #"""
         (() => {
-          let count = 0, windowStart = performance.now();
+          let normalCount = 0, criticalCount = 0, windowStart = performance.now();
           const emit = (event, value) => {
             const now = performance.now();
-            if (now - windowStart >= 10000) { count = 0; windowStart = now; }
+            if (now - windowStart >= 10000) { normalCount = 0; criticalCount = 0; windowStart = now; }
             const critical = /failure|error|unhandledrejection|context-lost|device-lost/.test(event);
             // Reserve error delivery beyond normal quota, with a separate bounded burst.
-            if (++count > (critical ? 180 : 120)) return;
+            if (critical ? ++criticalCount > 60 : ++normalCount > 120) return;
             try {
               let detail = typeof value === 'string' ? value : JSON.stringify(value);
               window.webkit.messageHandlers.veillinkGame.postMessage({

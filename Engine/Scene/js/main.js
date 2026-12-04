@@ -1399,7 +1399,8 @@ async function initApp() {
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame) return;
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
-    if (frameGovernor?.pending || frameGovernor?.active === false) { lastTime = now; return; }
+    if (frameGovernor?.active === false) { lastTime = now; return; }
+    if (frameGovernor?.pending) return;
     if (isIOS26 && !synchronizeViewport()) return;
     if (firstFrameReady && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
