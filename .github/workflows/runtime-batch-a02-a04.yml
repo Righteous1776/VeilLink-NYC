@@ -1,0 +1,38 @@
+name: V7 A02-A04 candidate tests
+on:
+  push:
+    branches:
+      - agent-drop/runtime-architecture/NYC-RUNTIME-LIFECYCLE-002-A02-A04
+permissions:
+  contents: read
+jobs:
+  render-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node Scripts/verify-source-integrity.mjs
+      - run: npm run build:offline
+      - name: Run render evidence and actual r187 extracted-method fault injection
+        run: node --test Tests/v7-render-evidence.test.mjs Tests/three-render-state-audit.test.mjs
+  native-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run checkpoint v2 filesystem harness
+        run: |
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift Apps/NYC-iOS/Runtime/NYCCheckpointV2Store.swift Tests/CheckpointV2Harness/main.swift -o /tmp/nyc-checkpoint-v2
+          /tmp/nyc-checkpoint-v2
+      - name: Compile and run session authority mock-host harness
+        run: |
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift Apps/NYC-iOS/Runtime/NYCCheckpointV2Store.swift Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Apps/NYC-iOS/Runtime/NYCSessionAuthority.swift Tests/SessionAuthorityHarness/main.swift -o /tmp/nyc-host
+          /tmp/nyc-host
+      - name: Regression A01 reducer
+        run: |
+          swiftc Apps/NYC-iOS/Runtime/NYCRuntimeSupervisor.swift Tests/RuntimeReducerHarness/main.swift -o /tmp/nyc-reducer
+          /tmp/nyc-reducer
