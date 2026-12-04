@@ -44,3 +44,61 @@ window.nycBakeEnvironment = async function(preset) {
     target?.dispose();lighting.releaseEnvironmentScratch();renderer.dispose();
   }
 };
+
+// Exercise the exact production loader, not a second implementation of upload.
+// Verify every uploaded half-float value and disposal behavior on the desktop backend.
+window.nycVerifyEnvironmentUpload = async function(pack, nextPack) {
+  const renderer=new THREE.WebGPURenderer({forceWebGL:true,antialias:true,reversedDepthBuffer:false});
+  renderer.setSize(1,1);
+  await renderer.init();
+  const gl=renderer.backend.gl, lighting=new LightingSystem(new THREE.Scene(),renderer,true);
+  let previous,previousHandle;
+  let checked=0;
+  const checkpoint=async()=>{if(gl.isContextLost())throw Error('roundtrip context lost')};
+  try{
+    for(const data of [pack,nextPack]){
+      const lookup=new Map(data.entries.map(e=>[e.lod+'/'+e.face,e.data]));
+      lighting.applyPreset(data.preset,true,true);
+      await lighting.loadBakedEnvironment(async (preset,lod,face)=>{
+        if(preset!==data.preset)throw Error('wrong preset');
+        return lookup.get(lod+'/'+face);
+      },checkpoint);
+      const target=lighting.envRenderTarget;
+      const handle=renderer.backend.get(target.texture).textureGPU;
+      if(!handle || lighting.scene.environment!==target.texture || !target.texture.isPMREMTexture)throw Error('HDR upload not committed');
+      if(previous && (previous===target || gl.isTexture(previousHandle)))throw Error('previous target was not disposed');
+      const fb=gl.createFramebuffer();
+      if(!fb)throw Error('readback framebuffer unavailable');
+      renderer.backend.state.bindFramebuffer(gl.READ_FRAMEBUFFER,fb);
+      try{
+        for(let lod=0;lod<6;lod++)for(let face=0;face<6;face++){
+          const size=256>>lod;
+          gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,handle,lod);
+          if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('roundtrip framebuffer incomplete');
+          const rgba=new Float32Array(size*size*4);
+          gl.readPixels(0,0,size,size,gl.RGBA,gl.FLOAT,rgba);
+          if(gl.getError()!==gl.NO_ERROR)throw Error('roundtrip read failed');
+          const expected=atob(lookup.get(lod+'/'+face));
+          for(let i=0;i<rgba.length;i++){
+            const want=expected.charCodeAt(i*2)|(expected.charCodeAt(i*2+1)<<8);
+            const got=THREE.DataUtils.toHalfFloat(rgba[i]);
+            if(got!==want)throw Error('roundtrip texel mismatch '+data.preset+'/'+lod+'/'+face+'/'+i);
+          }
+          checked+=rgba.length;
+        }
+      }finally{
+        renderer.backend.state.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
+        gl.deleteFramebuffer(fb);
+      }
+      previous=target;previousHandle=handle;
+    }
+    previous.dispose();
+    if(gl.isTexture(previousHandle))throw Error('final target GPU texture was not released');
+    lighting.envRenderTarget=null;
+    return {checked,disposed:true};
+  }finally{
+    lighting.envRenderTarget?.dispose();
+    lighting.releaseEnvironmentScratch();
+    renderer.dispose();
+  }
+};

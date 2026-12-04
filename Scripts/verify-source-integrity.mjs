@@ -12,7 +12,7 @@ const lines=(await fs.readFile('Scripts/source-manifest.tsv','utf8')).trim().spl
 const approved = {
   'index.html': '209080c43fbc2e8c578a3dc5226562ca88ef1a17',
   'js/main.js': 'f7dca4be50c038b76fe87a9b3e23e8d8388cd409',
-  'js/lighting.js': '8d7194df16b7e8fd576ea58688693335da1b6d39',
+  'js/lighting.js': '20ee2584b69bc788888369bb195ad5650c50dc06',
   'js/touch-controls.js': 'efc93381a65569f1ee408e749d85cc78428a91eb',
   'tests/touch-controls.test.cjs': '1cb1a49d23db963714a08a41139ec7eab914d951',
   'tests/boot.test.cjs': '4aac40d5c2a0f820b9092490b23e67535fd9afc3',

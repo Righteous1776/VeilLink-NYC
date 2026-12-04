@@ -338,13 +338,16 @@ class LightingSystem {
       type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace, depthBuffer: false
     });
     for(let lod=0;lod<6;lod++)target.texture.mipmaps.push({width:256>>lod,height:256>>lod});
+    // r187 CubeRenderTarget replaces its base Texture without setting the backlink.
+    // Link it explicitly so initTexture registers target disposal without allocating a framebuffer.
+    target.texture.renderTarget = target;
     target.texture.name = 'NYC baked PMREM';
     target.texture.isPMREMTexture = true;
     const state=renderer.backend.state;
     try {
       renderer.initTexture(target.texture);
       const handle=renderer.backend.get(target.texture).textureGPU;
-      if(!handle || gl.isContextLost())throw Error('HDR texture allocation failed');
+      if(!handle || gl.isContextLost() || gl.getError()!==gl.NO_ERROR)throw Error('HDR texture allocation failed');
       for(let lod=0;lod<6;lod++)for(let face=0;face<6;face++){
         const edge=256>>lod, rect={x:0,y:0,w:edge,h:edge};
         await checkpoint('offline-upload',lod,face,'before',rect);

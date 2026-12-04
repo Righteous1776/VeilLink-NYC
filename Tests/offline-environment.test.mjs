@@ -32,3 +32,13 @@ test('cached upload preserves original cube orientation and is explicitly WebGL-
  assert.match(fs.readFileSync('Apps/NYC-iOS/NYCEnvironmentPack.swift','utf8'),/SHA256\.hash/);
  assert.match(fs.readFileSync('.github/workflows/ios.yml','utf8'),/needs: bake-environment/);
 });
+
+test('r187 cube render target ownership is restored before initTexture',()=>{
+ const l=fs.readFileSync('Engine/Scene/js/lighting.js','utf8');
+ assert.match(l,/target\.texture\.renderTarget = target;/);
+ assert.ok(l.indexOf('target.texture.renderTarget = target;')<l.indexOf('renderer.initTexture(target.texture)'));
+ const baker=fs.readFileSync('Scripts/bake-environment-entry.mjs','utf8');
+ assert.match(baker,/lighting\.loadBakedEnvironment/);
+ assert.match(baker,/roundtrip texel mismatch/);
+ assert.match(baker,/gl\.isTexture\(previousHandle\)/);
+});

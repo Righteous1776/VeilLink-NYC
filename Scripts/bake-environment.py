@@ -43,6 +43,22 @@ def main():
                     manifest["files"][name]={"bytes":len(raw),"sha256":sha(raw)}
                 assert nonzero>0
                 print(preset,"36 HDR face/mip entries verified",flush=True)
+            # Reopen production loader in a separate context; roundtrip exact source HDR.
+            def read_pack(preset):
+                entries=[]
+                for lod in range(6):
+                    for face in range(6):
+                        raw=(OUT/f"{preset}-{lod}-{face}.rgba16f").read_bytes()
+                        entries.append({"lod":lod,"face":face,"size":256>>lod,"data":base64.b64encode(raw).decode("ascii")})
+                return {"preset":preset,"entries":entries}
+            for pair in (("golden","midday"),("twilight","midnight")):
+                page=browser.new_page()
+                page.set_content("<!doctype html><html><body></body></html>")
+                page.add_script_tag(path=str(ROOT/"Build/environment-baker.js"))
+                result=page.evaluate("packs=>window.nycVerifyEnvironmentUpload(...packs)",[read_pack(preset) for preset in pair])
+                page.close()
+                assert result["checked"]==4193280 and result["disposed"] is True, result
+                print("Production HDR loader roundtrip",pair,result,flush=True)
         finally: browser.close()
     assert len(manifest["files"])==144
     (OUT/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,indent=2)+"\n")
