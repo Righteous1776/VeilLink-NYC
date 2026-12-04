@@ -26,6 +26,7 @@ import { CityAudioSystem } from './audio-system.js';
 
 let bootStage = 'script-loaded';
 let bootFailure = false;
+const diagnostic = (event, detail) => { try { globalThis.__NYC_DIAGNOSTIC__?.(event, detail); } catch {} };
 function reportStage(stage) {
   if (bootFailure) return;
   bootStage = stage;
@@ -39,6 +40,7 @@ function showBootFailure(error) {
   if (bootFailure) return;
   bootFailure = true;
   const message = String(error?.message || error || 'Unknown GPU error').slice(0, 340);
+  diagnostic('engine-failure', { stage: bootStage, name: error?.name, message, stack: error?.stack });
   console.error('[NYC runtime failure]', bootStage, error);
   try {
     globalThis.webkit?.messageHandlers?.veillinkGame?.postMessage({
@@ -76,6 +78,216 @@ function showBootFailure(error) {
 window.addEventListener('error', event => { if (event.error) showBootFailure(event.error); });
 window.addEventListener('unhandledrejection', event => { if (event.reason) showBootFailure(event.reason); });
 
+// A WebGL fence lets WebKit drain each cube face without changing PMREM quality.
+// Do not call gl.finish(), retry a lost context, or treat a null fence as success.
+async function waitForWebGLFace(gl, checkpoint, label, timeoutMs = 25000) {
+  const check = () => { if(gl.isContextLost())throw Error('WebGL context lost at '+label); };
+  check();
+  const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+  if (!fence) throw Error('WebGL fence allocation failed at '+label+'; glError='+gl.getError()+'; contextLost='+gl.isContextLost());
+  try {
+    gl.flush();
+    const start=performance.now();
+    for (;;) {
+      check();
+      const result=gl.clientWaitSync(fence,0,0);
+      if (result===gl.ALREADY_SIGNALED || result===gl.CONDITION_SATISFIED) break;
+      if (result===gl.WAIT_FAILED)throw Error('WebGL fence wait failed at '+label);
+      if (performance.now()-start>timeoutMs)throw Error('WebGL GPU face timed out at '+label);
+      await checkpoint();
+    }
+  } finally { gl.deleteSync(fence); }
+  check();
+}
+
+// The iOS renderer has one exclusive GPU maintenance lane. Latest request
+// wins while a bake is in progress; a failure closes the lane permanently.
+class GPUWorkGate {
+  constructor(run, failed) {
+    this.run = run;
+    this.failed = failed;
+    this.pending = null;
+    this.busy = false;
+    this.closed = false;
+    this.paused = false;
+    this.task = Promise.resolve();
+  }
+  request(value) {
+    if (this.closed) return this.task;
+    this.pending = value;
+    return this.pump();
+  }
+  setPaused(paused) {
+    this.paused = paused;
+    if (!paused) return this.pump();
+    return this.task;
+  }
+  close() { this.closed = true; this.pending = null; }
+  pump() {
+    if (this.busy || this.closed || this.paused || this.pending === null) return this.task;
+    this.busy = true;
+    this.task = (async () => {
+      try {
+        while (!this.closed && !this.paused && this.pending !== null) {
+          const value = this.pending;
+          this.pending = null;
+          await this.run(value);
+        }
+      } catch (error) {
+        this.close();
+        this.failed(error);
+      } finally { this.busy = false; }
+    })();
+    return this.task;
+  }
+}
+
+// One submitted frame at a time, independent of display refresh. Thermal policy
+// changes presentation frequency, never texture size, geometry or material graph.
+class MobileFrameGovernor {
+  constructor(maximumFPS = 60) {
+    this.maximumFPS = Math.max(30, Math.min(120, Number(maximumFPS) || 60));
+    this.thermal = 0;
+    this.lowPower = false;
+    this.active = true;
+    this.pending = false;
+    this.closed = false;
+    this.lastSubmit = -Infinity;
+    this.skipped = 0;
+    this.completed = 0;
+  }
+  update(state) {
+    if (Number.isInteger(state.thermal)) this.thermal = Math.max(0, Math.min(3, state.thermal));
+    if (typeof state.lowPower === 'boolean') this.lowPower = state.lowPower;
+    if (typeof state.active === 'boolean') this.active = state.active;
+  }
+  get targetFPS() {
+    return Math.min(this.maximumFPS, this.thermal >= 2 || this.lowPower ? 30 : this.thermal === 1 ? 60 : this.maximumFPS);
+  }
+  admit(now) {
+    if (this.closed || !this.active || this.pending || now - this.lastSubmit < 1000 / this.targetFPS - 0.5) {
+      this.skipped++;
+      return false;
+    }
+    this.lastSubmit = now;
+    return true;
+  }
+  track(work, failed) {
+    if (this.closed || this.pending) throw Error('overlapping GPU frame');
+    this.pending = true;
+    return Promise.resolve(work).then(() => { this.completed++; }, error => {
+      this.closed = true;
+      failed(error);
+    }).finally(() => { this.pending = false; });
+  }
+  close() { this.closed = true; }
+}
+
+// Use the actual initial camera frustum and existing LOD/culling decisions.
+// Group only matching shader/geometry layouts, never alter the world meshes.
+function firstFramePipelineKey(object) {
+  const geometry=object.geometry;
+  const attrs=Object.entries(geometry?.attributes || {}).sort(([a],[b])=>a.localeCompare(b))
+    .map(([name,a])=>[name,a.itemSize,a.normalized,a.isInstancedBufferAttribute===true,a.array?.constructor?.name].join(':')).join('|');
+  const materials=Array.isArray(object.material)?object.material:[object.material];
+  return [object.type, object.isInstancedMesh===true, object.instanceColor!==null && !!object.instanceColor,
+    object.isSkinnedMesh===true, object.castShadow===true, object.receiveShadow===true,
+    geometry?.index?.array?.constructor?.name || '-', attrs,
+    JSON.stringify(Object.keys(geometry?.morphAttributes||{}).sort()),
+    materials.map(m=>m?.uuid || '-').join(','),JSON.stringify((geometry?.groups||[]).map(g=>g.materialIndex))].join(';');
+}
+
+function classifyGPUFailure(gl,error) {
+  if(gl?.isContextLost())return 'context-lost';
+  if(error?.nycGPUAllocationFailure)return 'allocation-failed';
+  return 'render-error';
+}
+
+// Track the last object and shader source length without logging shader bodies.
+// The backend instrumentation preserves the original functions and arguments.
+// The loading overlay is still visible. Keep the actual scene, effects, AA and
+// shader graph unchanged; only the disposable startup viewport is compact.
+async function withStartupViewport(renderer, vector, work, emit) {
+  const size=renderer.getSize(vector);
+  const width=size.x,height=size.y;
+  if(!Number.isFinite(width)||!Number.isFinite(height)||width<2||height<2)throw Error('Invalid startup viewport');
+  const probeWidth=64,probeHeight=64; // five bloom mip levels still have >= 2 pixels
+  emit('startup-probe-viewport',{width:probeWidth,height:probeHeight,finalWidth:width,finalHeight:height});
+  renderer.setSize(probeWidth,probeHeight,false);
+  try{return await work();}
+  finally{
+    renderer.setSize(width,height,false);
+    emit('startup-viewport-restored',{width,height});
+  }
+}
+
+function instrumentWebGLStartup(renderer, emit) {
+  const backend=renderer.backend,gl=backend.gl;
+  if(!gl)return ()=>null;
+  let recent=null, programs=0, lastReport=0, startup=true;
+  const isPostPass = object => /^(SSR \[|Bloom \[|Render Pipeline)/.test(object?.name||'');
+  const state=backend.state;
+  if(typeof state?.drawBuffers==='function') {
+    const drawBuffers=state.drawBuffers;
+    state.drawBuffers=function(context,framebuffer){
+      if(context?.textures !== null && framebuffer==null){
+        const detail={width:context?.width,height:context?.height,attachments:context?.textures?.length,object:recent,contextLost:gl.isContextLost(),glError:gl.getError()};
+        emit('gpu-framebuffer-allocation-failure',detail);
+        const error=Error('WebGL framebuffer allocation failed '+JSON.stringify(detail));
+        error.nycGPUAllocationFailure=true;
+        throw error;
+      }
+      return drawBuffers.call(this,context,framebuffer);
+    };
+  }
+  const create=backend.createProgram;
+  backend.createProgram=function(program){
+    const detail={stage:program.stage,sourceLength:program.code?.length??0,object:recent,programs:++programs};
+    if(gl.isContextLost()){
+      emit('gpu-program-failure',{...detail,reason:'context-lost-before-create'});
+      const error=Error('WebGL context lost before shader allocation');
+      error.nycGPUAllocationFailure=true;
+      throw error;
+    }
+    const precise=startup&&isPostPass(recent);
+    if(precise)emit('gpu-program-begin',detail);
+    const started=performance.now();
+    try{
+      const result=create.call(this,program);
+      if(gl.isContextLost())throw Error('WebGL context lost during shader allocation');
+      if(precise)emit('gpu-program-end',{...detail,elapsedMs:Math.round(performance.now()-started)});
+      if(programs===1 || programs-lastReport>=16){emit('gpu-program-progress',detail);lastReport=programs;}
+      return result;
+    }catch(error){
+      error.nycGPUAllocationFailure=gl.isContextLost() || /WebGLShader|createShader|createProgram/i.test(String(error?.message));
+      emit('gpu-program-failure',{...detail,contextLost:gl.isContextLost(),message:String(error?.message||error)});
+      throw error;
+    }
+  };
+  for(const key of ['_renderObjectDirect','_createObjectPipeline']){
+    const original=renderer[key];
+    renderer[key]=function(object,material,...rest){
+      recent={name:object?.name||object?.type||'unknown',material:material?.name||material?.type||'unknown',
+        geometry:object?.geometry?.uuid,attributes:Object.keys(object?.geometry?.attributes||{}),
+        instances:object?.isInstancedMesh?object.count:null};
+      const precise=startup&&key==='_renderObjectDirect'&&isPostPass(object);
+      const detail=recent;
+      if(precise)emit('gpu-postpass-begin',detail);
+      try{
+        const result=original.call(this,object,material,...rest);
+        if(precise)emit('gpu-postpass-end',detail);
+        return result;
+      }catch(error){
+        if(precise)emit('gpu-postpass-failure',{...detail,message:String(error?.message||error),contextLost:gl.isContextLost()});
+        throw error;
+      }
+    };
+  }
+  const current=()=>recent;
+  current.finishStartup=()=>{startup=false;};
+  return current;
+}
+
 async function initApp() {
   reportStage('engine-started');
   const container = document.getElementById('canvas-container');
@@ -98,6 +310,17 @@ async function initApp() {
   // exists in WKWebView. Safari support alone does not prove availability.
   // Keep the complete original TSL / MRT / SSR / bloom graph for this backend.
   const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
+  const platform = globalThis.__NYC_PLATFORM__ || null;
+  const mobileScheduler = isIOS26 && platform?.schema === 1;
+  diagnostic('platform-policy', { platform, mobileScheduler, quality: 'original' });
+  const frameGovernor = mobileScheduler ? new MobileFrameGovernor(platform.maximumFPS) : null;
+  let runtimeState = { active: true, thermal: platform?.thermalState ?? 0, lowPower: platform?.lowPowerMode ?? false };
+  frameGovernor?.update(runtimeState);
+  window.addEventListener('nyc-native-runtime-state', event => {
+    runtimeState = { ...runtimeState, ...event.detail };
+    frameGovernor?.update(runtimeState);
+    diagnostic('runtime-state', { ...runtimeState, targetFPS: frameGovernor?.targetFPS ?? null });
+  });
   if (isIOS26) document.body.classList.add('ios26-game');
   let forceWebGL2 = Boolean(globalThis.__NYC_FORCE_WEBGL2__) ||
     Boolean(globalThis.__NYC_RETRY_WEBGL2__) ||
@@ -135,6 +358,13 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: reverseDepth
   });
+  const priorDeviceLost = renderer.onDeviceLost.bind(renderer);
+  renderer.onDeviceLost = info => {
+    priorDeviceLost(info);
+    frameGovernor?.close();
+    diagnostic('renderer-device-lost', { api: info?.api, reason: info?.reason, message: info?.message, stage: bootStage });
+    showBootFailure(Error('GPU device lost: ' + String(info?.message || info?.reason || 'unknown')));
+  };
   renderer.setPixelRatio(1.0);
   // The native layout can still be settling while the renderer initializes.
   // Allocate the full canvas once synchronizeViewport has a measured size.
@@ -145,6 +375,7 @@ async function initApp() {
   container.appendChild(renderer.domElement);
   renderer.domElement.addEventListener('webglcontextlost', event => {
     event.preventDefault();
+    diagnostic('webgl-context-lost', { stage: bootStage, status: event.statusMessage || 'unknown' });
     showBootFailure(new Error('WebGL2 图形上下文丢失；可能与 GPU 内存或设备驱动有关。'));
   });
 
@@ -198,6 +429,14 @@ async function initApp() {
     }).catch((error) => console.warn('[NYC] WebGPU device-loss monitor', error));
   }
   const backendName = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
+  const limits = renderer.backend?.device?.limits;
+  const features = renderer.backend?.device?.features;
+  const gl = renderer.backend?.gl;
+  diagnostic('renderer-capabilities', { backend: backendName, three: THREE.REVISION, reverseDepth,
+    gpuLimits: limits ? Object.fromEntries(['maxTextureDimension2D','maxBufferSize','maxStorageBufferBindingSize','maxColorAttachments','maxColorAttachmentBytesPerSample','maxUniformBufferBindingSize'].map(k => [k, limits[k]])) : null,
+    gpuFeatures: features ? Array.from(features) : null,
+    webglLimits: gl ? { maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), maxSamples: gl.getParameter(gl.MAX_SAMPLES), maxDrawBuffers: gl.getParameter(gl.MAX_DRAW_BUFFERS), maxColorAttachments: gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) } : null });
+  const lastGPUObject = isIOS26 ? instrumentWebGLStartup(renderer, diagnostic) : ()=>null;
   const backendLabel = document.getElementById('touch-backend');
   if (backendLabel) backendLabel.textContent = backendName;
   if (loadingStatus) loadingStatus.textContent = 'Rendering with ' + backendName + ' · building complete NYC world...';
@@ -207,9 +446,77 @@ async function initApp() {
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
   reportStage('lighting-initializing');
   const scene = new THREE.Scene();
-  const lightingSystem = new LightingSystem(scene, renderer);
+  const cooperativeLighting = isIOS26 && (forceWebGL2 || mobileScheduler);
+  const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
+  const resourceSnapshot = (phase) => {
+    // Renderer accounting is an estimate of tracked allocations, not total GPU-process RSS.
+    const info = renderer.info;
+    diagnostic('gpu-resource-census', { phase, memory: info?.memory ?? null, render: info?.render ?? null });
+  };
+  resourceSnapshot('before-environment');
+  let environmentCheckpoint = null;
+  const useBakedEnvironment = cooperativeLighting && !renderer.backend.isWebGPUBackend && platform?.environmentPack === true;
+  const readEnvironmentFace = (preset,lod,face) => globalThis.webkit.messageHandlers.nycEnvironment.postMessage({preset,lod,face});
+  const drainGPU = async (label) => {
+    if (bootFailure) throw Error('GPU work cancelled at ' + label);
+    const gl = renderer.backend.gl;
+    const queue = renderer.backend.device?.queue;
+    if (gl) {
+      await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
+      return;
+    }
+    if (typeof queue?.onSubmittedWorkDone !== 'function') throw Error('GPU completion API unavailable at ' + label);
+    let timer;
+    try {
+      await Promise.race([queue.onSubmittedWorkDone(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('WebGPU work timed out at ' + label)), 25000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  if (cooperativeLighting) {
+    reportStage(useBakedEnvironment ? 'lighting-offline-hdr-upload' : 'lighting-pmrem-cooperative');
+    const gl = renderer.backend.gl;
+    const checkpoint = async (phase, lod, face, point, rect) => {
+      const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
+      diagnostic('pmrem-' + point, { phase, lod, face, rect, contextLost: gl?.isContextLost() ?? false });
+      if (bootFailure || gl?.isContextLost()) throw Error('GPU context lost at ' + label);
+      if (point === 'after') {
+        await drainGPU(label);
+        if (bootFailure) throw Error('GPU lost at ' + label);
+        diagnostic('pmrem-completed-unit', {phase,lod,face,rect});
+      } else await new Promise(r => setTimeout(r, 0));
+    };
+    checkpoint.tileSize = platform?.submissionTile === 128 ? 128 : 64;
+    environmentCheckpoint = checkpoint;
+    if (useBakedEnvironment) {
+      await lightingSystem.loadBakedEnvironment(readEnvironmentFace, checkpoint);
+      diagnostic('offline-hdr-ready', { preset: lightingSystem.activePresetId, size: 256, mipLevels: 6, orientation: 'webgl-render-target' });
+    } else await lightingSystem.bakeEnvironmentCooperative(checkpoint);
+    diagnostic('gpu-resource-lifecycle', { phase: 'startup-pmrem', scratchReleased: lightingSystem.pmremGenerator === null });
+    if (bootFailure) return;
+    reportStage('lighting-pmrem-complete');
+    resourceSnapshot('after-environment-scratch-release');
+  }
   markInit('lighting');
 
+  // On A15, let the already-submitted PMREM commands finish before CPU
+  // construction and later scene/shadow/MRT allocations. This is scheduling,
+  // not a quality tier; the original environment and effects are retained.
+  if (isIOS26 && renderer.backend.isWebGPUBackend) {
+    reportStage('lighting-gpu-draining');
+    const lightingQueue = renderer.backend.device?.queue;
+    if (typeof lightingQueue?.onSubmittedWorkDone !== 'function') {
+      throw new Error('WebGPU lighting queue completion unavailable');
+    }
+    await lightingQueue.onSubmittedWorkDone();
+    if (bootFailure) return;
+    markInit('lightingGpu');
+  }
+
+  // Break long CPU-only startup work at system boundaries on iOS 26.
+  // Yielding lets WebKit deliver diagnostics and paint the loading HUD;
+  // it neither removes geometry nor changes the final scene.
+  const yieldStartup = () => new Promise(resolve => setTimeout(resolve, 0));
   reportStage('city-building');
   if (loadingStatus) {
     loadingStatus.textContent = 'Constructing Manhattan Grid, Landmarks & Streetscape...';
@@ -218,19 +525,27 @@ async function initApp() {
   // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
   const cityGrid = buildCityGrid(scene);
   markInit('cityGrid');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
+  reportStage('city-boroughs-building');
   const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
   markInit('boroughs');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   const { colliders: landmarkColliders } = buildLandmarks(scene);
   markInit('landmarks');
+  reportStage('city-blocks-building');
   const cityBlocks = buildCityBlocks(scene);
   markInit('blocks');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
 
+  reportStage('city-street-details-building');
   const streetDetails = buildStreetDetails(scene);
   markInit('streetDetails');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
   // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
   // Elevated building sections that clear even a bus don't obstruct ground traffic.
+  reportStage('city-traffic-building');
   const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
     ...cityGrid.footprints,
     ...streetDetails.footprints,
@@ -240,8 +555,10 @@ async function initApp() {
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
   buildRoadPaint(scene, trafficSystem.network);
   markInit('roadPaint');
+  if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
+  reportStage('city-controllers-building');
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
@@ -305,6 +622,7 @@ async function initApp() {
   const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
+  reportStage('city-culling-building');
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
   markInit('culling');
 
@@ -312,6 +630,7 @@ async function initApp() {
   // re-uploads on every draw of every pass (~2.5 MB/frame with the shadow cascades, stalling the GPU queue).
   // Storage attributes only upload when needed; WebGL2 needs ordinary instanced attributes for correct transforms.
   if (renderer.backend.isWebGPUBackend) {
+    reportStage('webgpu-instance-attributes');
     scene.traverse((object) => {
       if (object.isInstancedMesh) {
         object.instanceMatrix = new THREE.StorageInstancedBufferAttribute(object.instanceMatrix.array, 16);
@@ -502,13 +821,52 @@ async function initApp() {
     selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
   }
 
-  function selectTime(timeId) {
-    lightingSystem.applyPreset(timeId);
+  function commitTimeUI(timeId) {
     colorGrade.applyPreset(lightingSystem.activePresetId);
     timeButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-time') === timeId);
     });
   }
+  const lightingGate = cooperativeLighting ? new GPUWorkGate(async timeId => {
+    if (lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) return;
+    diagnostic('runtime-lighting-begin', { timeId });
+    // Drain the preceding frame before repurposing the renderer's targets.
+    await drainGPU('runtime-lighting-before');
+    if (frameGovernor?.pending) await new Promise(resolve => {
+      const poll = () => frameGovernor.pending ? setTimeout(poll, 8) : resolve();
+      poll();
+    });
+    if (bootFailure) throw Error('runtime lighting cancelled');
+    lightingSystem.applyPreset(timeId, false, true);
+    if (useBakedEnvironment) await lightingSystem.loadBakedEnvironment(readEnvironmentFace, environmentCheckpoint);
+    else await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
+    if (bootFailure) throw Error('runtime lighting interrupted');
+    commitTimeUI(timeId);
+    diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
+  }, showBootFailure) : null;
+  function selectTime(timeId) {
+    if (lightingGate) {
+      if (!lightingGate.busy && lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) {
+        commitTimeUI(timeId);
+        return;
+      }
+      lightingGate.request(timeId);
+      return;
+    }
+    lightingSystem.applyPreset(timeId);
+    commitTimeUI(timeId);
+  }
+  if (lightingGate) {
+    lightingGate.setPaused(document.hidden);
+    document.addEventListener('visibilitychange', () => lightingGate.setPaused(document.hidden || runtimeState.active === false));
+    window.addEventListener('pagehide', e => { if (!e.persisted) lightingGate.close(); });
+  }
+  window.addEventListener('nyc-native-runtime-state', () => lightingGate?.setPaused(document.hidden || runtimeState.active === false));
+  window.addEventListener('nyc-native-memory-warning', () => {
+    resourceSnapshot('memory-warning');
+    diagnostic('gpu-resource-pressure', { stage: bootStage, lightingBusy: lightingGate?.busy ?? false,
+      memory: renderer.info?.memory ?? null });
+  });
 
   // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
   // names the element they sit above / below, data-align the one whose right edge they line up with
@@ -780,16 +1138,21 @@ async function initApp() {
   let viewportHeight = 0;
   let viewportAvailable = false;
   let viewportRevision = 0;
+  let startupCompilation = false;
   function synchronizeViewport() {
     const bounds = container.getBoundingClientRect();
     const width = Math.round(isIOS26 ? bounds.width : bounds.width || window.innerWidth);
     const height = Math.round(isIOS26 ? bounds.height : bounds.height || window.innerHeight);
     viewportAvailable = Number.isFinite(width) && Number.isFinite(height) && width >= 2 && height >= 2;
     if (!viewportAvailable) return false;
+    // An exclusive PMREM bake temporarily owns the renderer and its targets.
+    if (lightingGate?.busy) return false;
+    if (frameGovernor?.pending || startupCompilation) return false;
     if (viewportWidth === width && viewportHeight === height) return true;
     viewportWidth = width;
     viewportHeight = height;
     viewportRevision++;
+    diagnostic('viewport', { width, height, revision: viewportRevision, dpr: window.devicePixelRatio });
     cameraSystem.onResize(width, height);
     renderer.setSize(width, height);
     placeModeIndicator();
@@ -831,12 +1194,14 @@ async function initApp() {
   let shaderCompileErrors = 0;
   let firstShaderCompileError = '';
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
-  async function precompileShaders() {
+  async function precompileShaders(mobileVisibleOnly = false) {
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
+    const priorVisibility = scene.visible;
     scene.visible = false;
     try { renderPipeline.render(); }
-    finally { scene.visible = true; }
+    finally { scene.visible = priorVisibility; }
+    if (mobileVisibleOnly) await drainGPU('empty-postfx');
     markInit('postFX');
 
     // Every visible object with frustum culling off (like the warm-up frame, see the loop). Plain meshes that share
@@ -846,8 +1211,18 @@ async function initApp() {
     const jobs = [];
     const jobByMaterial = new Map();
     const pipelines = new Set();
+    const camera = cameraSystem.camera;
+    let frustum = null;
+    if (mobileVisibleOnly) {
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      updateSceneCulling(camera.position);
+      frustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
+        renderer.coordinateSystem, renderer.reversedDepthBuffer);
+    }
     scene.traverseVisible((o) => {
-      if (o.frustumCulled) {
+      if (!mobileVisibleOnly && o.frustumCulled) {
         culled.push(o);
         o.frustumCulled = false;
       }
@@ -855,10 +1230,11 @@ async function initApp() {
       // Use the first visible chunk: the original representative may be in an inactive tree cell. Shadow stand-ins
       // only draw in the shadow maps (the warm-up frame compiles those).
       if (o.userData.shadowProxy) return;
-      const pipeline = o.userData.sharesPipelineWith || o;
+      if (mobileVisibleOnly && (!o.layers.test(camera.layers) || (o.frustumCulled && !o.isSprite && !frustum.intersectsObject(o)))) return;
+      const pipeline = mobileVisibleOnly ? firstFramePipelineKey(o) : (o.userData.sharesPipelineWith || o);
       if (pipelines.has(pipeline)) return;
       pipelines.add(pipeline);
-      if (o.isInstancedMesh || Array.isArray(o.material)) {
+      if (mobileVisibleOnly || o.isInstancedMesh || Array.isArray(o.material)) {
         jobs.push([o]);
         return;
       }
@@ -871,6 +1247,12 @@ async function initApp() {
       job.push(o);
     });
 
+    diagnostic('startup-compile-plan',{mobileVisibleOnly,jobs:jobs.length});
+    // Do not render the entire two-cascade atlas on each individual compile.
+    // Keep shadow features enabled in shader keys; only suspend atlas refresh.
+    const shadow = lightingSystem.sunLight.shadow;
+    const previousShadow = [shadow.autoUpdate,shadow.needsUpdate];
+    if(mobileVisibleOnly){shadow.autoUpdate=false;shadow.needsUpdate=false;}
     renderer.setRenderTarget(scenePass.renderTarget);
     renderer.setMRT(sceneMRT);
     const compile = async (object) => {
@@ -878,12 +1260,18 @@ async function initApp() {
       // Yield only BETWEEN render objects, not inside another live compile.
       await nextTask();
       try {
+        if (bootFailure || gl?.isContextLost()) throw Error('GPU lost before startup compile');
         await renderer.compileAsync(object, cameraSystem.camera, scene);
+        if (mobileVisibleOnly) await drainGPU('compile-' + (object.name || object.type));
       } catch (e) {
         shaderCompileErrors++;
         if (!firstShaderCompileError) firstShaderCompileError = String(e?.message || e).slice(0, 180);
         console.warn('[NYC shader compile failed]', object.name || object.type, e);
         if (shaderCompileErrors === 1) reportStage('shader-compile-warning');
+        if (mobileVisibleOnly) {
+          diagnostic('startup-compile-failure',{object:object.name||object.type,material:object.material?.name||object.material?.type,reason:classifyGPUFailure(gl,e),lastGPUObject:lastGPUObject()});
+          throw e;
+        }
         // The later visible-frame pass is still attempted: a compileAsync
         // error is not proof that the actual draw cannot compile the shader.
       }
@@ -895,6 +1283,7 @@ async function initApp() {
         const job = jobs[next++];
         for (const object of job) await compile(object);
         done++;
+        if (mobileVisibleOnly) diagnostic('startup-compile-completed',{done,total:jobs.length});
         if (loadingStatus) {
           loadingStatus.textContent = `Compiling Shaders & Render Pipelines... ${Math.round((done / jobs.length) * 100)}%`;
         }
@@ -905,22 +1294,37 @@ async function initApp() {
     finally {
       renderer.setMRT(null);
       renderer.setRenderTarget(null);
+      if(mobileVisibleOnly){shadow.autoUpdate=previousShadow[0];shadow.needsUpdate=true;}
       for (const o of culled) o.frustumCulled = true;
     }
   }
 
   try {
     if (isIOS26) {
-      // Let Three.js compile and upload on demand for the camera's visible
-      // scene. Walking every city material here forces an offscreen startup
-      // workload before the real frame and its shadow passes.
       reportStage('ios26-visible-scene-startup');
+      if (forceWebGL2 && !useDirectRender) {
+        reportStage('ios26-visible-pipeline-precompile');
+        startupCompilation=true;
+        try {
+          // Match the initial chase camera pose before selecting representatives.
+          cameraSystem.update(0.016,0);
+          await withStartupViewport(renderer,new THREE.Vector2(),async()=>{
+            await precompileShaders(true);
+            await drainGPU('compact-pipeline-preparation');
+          },diagnostic);
+          // Restore the real full-size scene target before the real first frame.
+          const realSize=renderer.getDrawingBufferSize(new THREE.Vector2());
+          scenePass.setSize(realSize.x,realSize.y);
+          resourceSnapshot('after-compact-precompile');
+        } finally { startupCompilation=false; }
+        reportStage('ios26-visible-pipeline-ready');
+      }
     } else if (!useDirectRender) {
       reportStage('shader-compiling');
       await precompileShaders();
     }
   } catch (error) {
-    if (!forceWebGL2) throw error;
+    if (!forceWebGL2 || isIOS26 || classifyGPUFailure(gl,error)!=='render-error') throw error;
     console.warn('[NYC] WebGL2 post-FX compilation failed; falling back to full-scene rendering', error);
     useDirectRender = true;
     renderer.setMRT(null);
@@ -928,6 +1332,10 @@ async function initApp() {
     reportStage('webgl2-direct-recovery');
   }
   markInit('compile');
+  resourceSnapshot('before-first-frame');
+  diagnostic('first-frame-config', { timings: initTimings, shadowWidth: lightingSystem.sunLight.shadow.mapSize.x,
+    shadowHeight: lightingSystem.sunLight.shadow.mapSize.y, direct: useDirectRender, ssrScale: ssrPass.resolutionScale,
+    viewportWidth, viewportHeight, viewportRevision, shaderCompileErrors, firstShaderCompileError });
   reportStage(shaderCompileErrors ? 'first-frame-after-shader-warnings' : 'first-frame-pending');
 
   // 6. Animation Loop
@@ -941,13 +1349,17 @@ async function initApp() {
   let waitingForFirstFrame = false;
   let blankFrames = 0;
   let unreadableFrames = 0;
+  let nextResourceSample = 0;
+  let fullQualityPresented = false;
 
   if (elFps) elFps.textContent = '60';
 
   const drawWithRecovery = () => {
     try { drawScene(); }
     catch (error) {
-      if (!forceWebGL2 || useDirectRender) throw error;
+      const reason=classifyGPUFailure(gl,error);
+      diagnostic('first-frame-render-error',{reason,lastGPUObject:lastGPUObject(),message:String(error?.message||error)});
+      if (!forceWebGL2 || useDirectRender || reason!=='render-error' || isIOS26) throw error;
       console.warn('[NYC] Post-processing render failed, trying direct WebGL2 scene', error);
       useDirectRender = true;
       renderer.setMRT(null);
@@ -958,6 +1370,10 @@ async function initApp() {
   };
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame) return;
+    if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
+    if (frameGovernor?.pending || frameGovernor?.active === false) return;
+    if (isIOS26 && !synchronizeViewport()) return;
+    if (firstFrameReady && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
     // WKWebView. The observer/next frame will recover when layout arrives.
     if (!viewportAvailable && !synchronizeViewport()) return;
@@ -966,6 +1382,7 @@ async function initApp() {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     elapsed += dt;
 
+    if (!warmedUp) reportStage('first-frame-simulation');
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
     controllerManager.update(dt, elapsed);
@@ -1029,7 +1446,9 @@ async function initApp() {
       markInit('firstFrame');
     }
     if (!firstFrameReady) {
+      if (gl?.isContextLost()) { showBootFailure(Error('GPU context lost during first frame')); renderer.setAnimationLoop(null); return; }
       const visible = hasVisiblePixels();
+      if (!blankFrames && !unreadableFrames) diagnostic('first-frame-readback', { visible, backend: backendName, canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height });
       if (forceWebGL2 && visible === null) {
         // Previously a null readback was treated as success, hiding the
         // loader over a potentially black WKWebView. Keep the evidence visible
@@ -1071,6 +1490,11 @@ async function initApp() {
       // WebGPU waits for its GPU queue. WebGL2 validates pixels immediately
       // after the draw when the drawing framebuffer is available.
       const queue = renderer.backend?.device?.queue;
+      if (renderer.backend.isWebGPUBackend && typeof queue?.onSubmittedWorkDone !== 'function') {
+        showBootFailure(new Error('WebGPU queue completion is unavailable; cannot acknowledge first frame'));
+        renderer.setAnimationLoop(null);
+        return;
+      }
       const completed = queue && typeof queue.onSubmittedWorkDone === 'function'
         ? queue.onSubmittedWorkDone() : Promise.resolve();
       completed.then(() => {
@@ -1080,7 +1504,11 @@ async function initApp() {
         // Confirm a fresh frame for the current canvas before enabling input.
         if (!viewportAvailable || submittedViewport !== viewportRevision) return;
         firstFrameReady = true;
+        lastGPUObject.finishStartup?.();
         markInit('gpu');
+        fullQualityPresented = !useDirectRender;
+        diagnostic('first-frame-complete', { timings: initTimings, viewportRevision, verifiedPixels: visible === true, backend: backendName, direct: useDirectRender, quality: useDirectRender ? 'compatibility-direct' : 'original' });
+        resourceSnapshot('first-frame');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
@@ -1094,6 +1522,18 @@ async function initApp() {
       });
     }
 
+    if (firstFrameReady && frameGovernor && !frameGovernor.pending) {
+      frameGovernor.track(drainGPU('runtime-frame'), error => {
+        showBootFailure(error);
+        renderer.setAnimationLoop(null);
+      });
+      if (now >= nextResourceSample) {
+        nextResourceSample = now + 5000;
+        resourceSnapshot('runtime');
+        diagnostic('frame-governor', { targetFPS: frameGovernor.targetFPS, completed: frameGovernor.completed,
+          skipped: frameGovernor.skipped, quality: fullQualityPresented && !useDirectRender ? 'original' : 'compatibility-direct' });
+      }
+    }
     // Telemetry uses wall time, not the clamped simulation step, so slow frames and high-refresh displays report
     // their actual frame rate (updates DOM every 250ms).
     frameCount++;

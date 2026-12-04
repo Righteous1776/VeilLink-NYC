@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {build} from 'esbuild';
+import {patchThreePMREM} from './patch-three-pmrem.mjs';
 const root=process.cwd();
 const scene=path.join(root,'Engine','Scene');
 const dist=path.join(root,'Build','City');
@@ -14,6 +15,7 @@ await fs.access(htmlPath);
 const html=await fs.readFile(htmlPath,'utf8');
 const css=await fs.readFile(path.join(scene,'css','style.css'),'utf8');
 const mobile=await fs.readFile(path.join(root,'Runtime','mobile.css'),'utf8');
+const runtimeBridge=await fs.readFile(path.join(root,'Runtime','bridge.js'),'utf8');
 const result=await build({
   entryPoints:[path.join(scene,'js','main.js')],
   bundle:true,platform:'browser',format:'iife',
@@ -23,15 +25,15 @@ const result=await build({
   outfile:'nyc.js',logLevel:'warning'
 });
 if(result.outputFiles.length!==1)throw new Error('Unexpected outputs: inspect assets.');
-const js=result.outputFiles[0].text;
+const js=patchThreePMREM(result.outputFiles[0].text);
 let standalone=html
  .replace(/<script\b[^>]*type=["']importmap["'][^>]*>[\s\S]*?<\/script>/gi,'')
  .replace(/<link\b[^>]*rel=["'](?:modulepreload|preconnect)["'][^>]*\/?>/gi,'')
  .replace(/<link\b[^>]*href=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*\/?>/gi,'')
  .replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*\/?>/gi,'')
  .replace(/<script\b[^>]*type=["']module["'][^>]*src=["'][^"']+["'][^>]*><\/script>/gi,'')
- .replace('</head>','<style>\n'+(css+'\n'+mobile).replaceAll('</style','<\\/style')+'\n</style>\n</head>')
- .replace('</body>','<script>\n'+(js+'\n').replaceAll('</script','<\\/script')+'\n</script>\n<script>\n'+(await fs.readFile(path.join(root,'Runtime','bridge.js'),'utf8')).replaceAll('</script','<\\/script')+'\n</script>\n</body>');
+ .replace('</head>',()=>'<style>\n'+(css+'\n'+mobile).replaceAll('</style','<\\/style')+'\n</style>\n</head>')
+ .replace('</body>',()=>'<script>\n'+(js+'\n').replaceAll('</script','<\\/script')+'\n</script>\n<script>\n'+runtimeBridge.replaceAll('</script','<\\/script')+'\n</script>\n</body>');
 if(standalone===html||!standalone.includes('WebGPU'))throw new Error('Offline bundle transformation failed');
 for(const p of [/<script[^>]+src=["']https?:\/\//i,/<link[^>]+href=["']https?:\/\//i,/<script[^>]+type=["']importmap/i,/<script[^>]+src=["']/i])
  if(p.test(standalone))throw new Error('Remote or unbundled runtime asset: '+p);

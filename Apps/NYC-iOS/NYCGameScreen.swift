@@ -5,6 +5,13 @@ import UIKit
 /// The optional native HUD remains available for comparison, but is not default.
 struct NYCGameScreen: View {
     @StateObject private var bridge = NYCGameBridge()
+    @State private var exportItem: NYCBlackBoxExport?
+    @State private var exportError: String?
+
+    private func exportDiagnostics() {
+        do { exportItem = NYCBlackBoxExport(url: try bridge.exportBlackBox()) }
+        catch { exportError = error.localizedDescription }
+    }
     // Default to the original HTML HUD/UX. The existing native HUD is an explicit
     // developer opt-in only, never a silent replacement of the original UI.
     private let nativeHUDEnabled = UserDefaults.standard.bool(forKey: "NYCNativeHUDOptIn")
@@ -18,10 +25,17 @@ struct NYCGameScreen: View {
                 NYCNativeHUD(bridge: bridge)
             }
 
+            if !bridge.ready && bridge.startupError == nil {
+                VStack { HStack { Spacer(); Button("导出黑匣子", action: exportDiagnostics)
+                    .font(.caption).padding(8).background(.ultraThinMaterial).cornerRadius(8) }; Spacer() }
+                    .padding(12).zIndex(100)
+            }
+
             // Only shown when the rendering engine or WKWebView actually
             // fails. The original city HUD stays untouched in healthy play.
             if let error = bridge.startupError {
-                VStack(spacing: 12) {
+                ScrollView {
+                VStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 26))
                         .foregroundColor(.yellow)
@@ -42,14 +56,17 @@ struct NYCGameScreen: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.yellow)
                     .foregroundColor(.black)
+                    Button("导出完整黑匣子 (.jsonl)", action: exportDiagnostics)
+                        .buttonStyle(.borderedProminent)
                     Button("复制诊断信息") {
-                        UIPasteboard.general.string = bridge.startupStage + " | " + error
+                        UIPasteboard.general.string = bridge.startupStage + " | " + error + "\n" + bridge.diagnosticTrace
                     }
                     .font(.caption)
                     .foregroundColor(.white)
                 }
-                .padding(20)
-                .frame(maxWidth: 360)
+                .padding(16)
+                }
+                .frame(maxWidth: 420, maxHeight: 300)
                 .background(RoundedRectangle(cornerRadius: 18)
                     .fill(Color.black.opacity(0.94)))
                 .overlay(RoundedRectangle(cornerRadius: 18)
@@ -58,16 +75,40 @@ struct NYCGameScreen: View {
                 .zIndex(200)
             }
         }
+        .sheet(item: $exportItem) { item in NYCBlackBoxShare(url: item.url) }
+        .alert("导出失败", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+            Button("确定", role: .cancel) { exportError = nil }
+        } message: { Text(exportError ?? "") }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            bridge.recordLifecycle("will-resign-active")
             bridge.releaseAll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            bridge.recordMemoryWarning()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            bridge.publishRuntimeState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            bridge.publishRuntimeState()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // UIKit can cancel gestures without delivering onEnded.
+            bridge.recordLifecycle("did-become-active")
             bridge.releaseAll()
         }
     }
+}
+
+private struct NYCBlackBoxExport: Identifiable { let url: URL; var id: URL { url } }
+private struct NYCBlackBoxShare: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct NYCNativeHUD: View {

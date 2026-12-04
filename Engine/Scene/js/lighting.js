@@ -136,7 +136,7 @@ const TIME_PRESETS = {
 };
 
 class LightingSystem {
-  constructor(scene, renderer = null) {
+  constructor(scene, renderer = null, deferEnvironment = false) {
     this.scene = scene;
     this.renderer = renderer;
     this.activePresetId = 'golden';
@@ -221,7 +221,7 @@ class LightingSystem {
     this.hemiLight.position.set(0, 300, 0);
     this.scene.add(this.hemiLight);
 
-    this.applyPreset('golden');
+    this.applyPreset('golden', false, deferEnvironment);
 
     // Sky-matched aerial perspective (replaces the flat FogExp2 colour): distant surfaces fade into the baked sky
     // radiance just above the horizon in their view direction (sun glow included), through an exponential haze layer
@@ -250,7 +250,8 @@ class LightingSystem {
   }
 
   bakeEnvironmentMap() {
-    if (!this.pmremGenerator) return;
+    if (!this.renderer) return;
+    if (!this.pmremGenerator) this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     // Bake physical SkyMesh (without solar disc) into scene.environment for realistic canyon IBL.
     // Reuses a single RenderTarget so texture identity never changes.
     this.sky.showSunDisc.value = 0;
@@ -263,7 +264,7 @@ class LightingSystem {
     this.scene.add(this.sky);
   }
 
-  applyPreset(presetId, force = false) {
+  applyPreset(presetId, force = false, deferEnvironment = false) {
     const p = TIME_PRESETS[presetId] || TIME_PRESETS.golden;
     if (!force && this.activePresetId === p.id && this.envRenderTarget !== null) {
       return;
@@ -305,7 +306,81 @@ class LightingSystem {
     }
 
     this.scene.environmentIntensity = p.envIntensity;
-    this.bakeEnvironmentMap();
+    if (!deferEnvironment) this.bakeEnvironmentMap();
+  }
+
+  async bakeEnvironmentCooperative(checkpoint) {
+    if (!this.renderer) throw Error('PMREM renderer unavailable');
+    if (!this.pmremGenerator) this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    if (typeof this.pmremGenerator.fromSceneCooperative !== 'function') throw Error('Cooperative PMREM bundle patch missing');
+    this.sky.showSunDisc.value = 0;
+    this.envScene.add(this.sky);
+    try {
+      const priorTarget = this.envRenderTarget;
+      this.envRenderTarget = await this.pmremGenerator.fromSceneCooperative(this.envScene, checkpoint, 0.1, 100, { renderTarget: priorTarget });
+      this.scene.environment = this.envRenderTarget.texture;
+      if (priorTarget !== this.envRenderTarget || !this.scene.fogNode) this.scene.fogNode = this.createAerialFogNode();
+    } finally {
+      this.sky.showSunDisc.value = 1;
+      this.scene.add(this.sky);
+      // r187 dispose() frees source target and filter materials, NOT the output PMREM target.
+      // A fresh generator is allocated only when another bake is requested.
+      this.releaseEnvironmentScratch();
+    }
+  }
+
+  // WebGL-render-target orientation only. Keep the original sampling coordinate convention.
+  async loadBakedEnvironment(readFace, checkpoint) {
+    const renderer = this.renderer, gl = renderer?.backend?.gl;
+    if (!gl || renderer.backend.isWebGPUBackend) throw Error('WebGL HDR pack cannot be used by this backend');
+    const target = new THREE.CubeRenderTarget(256, {
+      minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: false,
+      type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace, depthBuffer: false
+    });
+    for(let lod=0;lod<6;lod++)target.texture.mipmaps.push({width:256>>lod,height:256>>lod});
+    // r187 CubeRenderTarget replaces its base Texture without setting the backlink.
+    // Link it explicitly so initTexture registers target disposal without allocating a framebuffer.
+    target.texture.renderTarget = target;
+    target.texture.name = 'NYC baked PMREM';
+    target.texture.isPMREMTexture = true;
+    const state=renderer.backend.state;
+    try {
+      renderer.initTexture(target.texture);
+      const handle=renderer.backend.get(target.texture).textureGPU;
+      if(!handle || gl.isContextLost() || gl.getError()!==gl.NO_ERROR)throw Error('HDR texture allocation failed');
+      for(let lod=0;lod<6;lod++)for(let face=0;face<6;face++){
+        const edge=256>>lod, rect={x:0,y:0,w:edge,h:edge};
+        await checkpoint('offline-upload',lod,face,'before',rect);
+        const raw=atob(await readFace(this.activePresetId,lod,face));
+        if(raw.length!==edge*edge*8)throw Error('HDR face byte count mismatch');
+        const data=new Uint16Array(raw.length/2);
+        for(let i=0;i<data.length;i++)data[i]=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);
+        state.bindTexture(gl.TEXTURE_CUBE_MAP,handle);
+        try {
+          state.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+          state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+          state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+          gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,lod,0,0,edge,edge,gl.RGBA,gl.HALF_FLOAT,data);
+          if(gl.isContextLost() || gl.getError()!==gl.NO_ERROR)throw Error('HDR GPU upload failed '+lod+'/'+face);
+        } finally { state.unbindTexture(); }
+        await checkpoint('offline-upload',lod,face,'after',rect);
+      }
+      // Publish only the complete cubemap. Keep old target alive until commit.
+      const previous=this.envRenderTarget;
+      this.envRenderTarget=target;
+      this.scene.environment=target.texture;
+      this.scene.fogNode=this.createAerialFogNode();
+      previous?.dispose();
+    } catch(error) {
+      target.dispose();
+      throw error;
+    } finally { this.releaseEnvironmentScratch(); }
+  }
+
+  releaseEnvironmentScratch() {
+    const generator = this.pmremGenerator;
+    this.pmremGenerator = null;
+    if (generator) generator.dispose();
   }
 
   update(focusPos) {

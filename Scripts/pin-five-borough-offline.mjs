@@ -12,6 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {GEO} from '../Engine/Scene/js/nyc-geodata.js';
+import {validateEnvironmentPack} from './environment-pack.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const offlineDir = path.join(root, 'Build', 'City');
@@ -112,10 +113,27 @@ const catalogJSON = serialize({
   regions: catalog
 });
 await save(path.join(packDir, 'manifest.json'), catalogJSON);
+const environmentDir = path.join(root,'Build','Environment');
+const pinnedEnvironment = path.join(pinnedCityDir,'Environment');
+let environment = null;
+const hasPack = await fs.access(path.join(environmentDir,'manifest.json')).then(()=>true,()=>false);
+if(hasPack) {
+  const result=await validateEnvironmentPack(environmentDir,root);
+  for(const name of [...Object.keys(result.manifest.files),'manifest.json']){
+    await save(path.join(pinnedEnvironment,name),await fs.readFile(path.join(environmentDir,name)));
+  }
+  environment={format:result.manifest.format,bytes:result.bytes,files:144,sha256:hash(await fs.readFile(path.join(environmentDir,'manifest.json')))};
+} else if(process.env.NYC_REQUIRE_ENVIRONMENT==='1') {
+  throw Error('Required precomputed HDR environment missing');
+} else {
+  const exists=await fs.access(pinnedEnvironment).then(()=>true,()=>false);
+  if(exists)throw Error('Stale pinned HDR directory; rebuild matching environment pack before pinning');
+}
 const prior = JSON.parse(await fs.readFile(path.join(offlineDir, 'manifest.json'), 'utf8'));
 await save(path.join(pinnedCityDir, 'index.html'), html);
 await save(path.join(pinnedCityDir, 'manifest.json'), serialize({
   ...prior,
+  environment,
   runtimeRequiresInternet: false,
   bundledRegions: catalog.map(c => c.id),
   cityBundleSHA256: worldSHA256,
