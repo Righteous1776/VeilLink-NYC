@@ -1,0 +1,8 @@
+# Governor handoff: V7 debug launch (not executed)
+Candidate launch argument --nyc-v7-webgl2-integration (DEBUG, iOS26). Use new rebuilt offline resources, not checked-in old City directory. Run full low-cost CI first. Governor only: compile with XcodeGen/Xcode and install debug .app on iPhone13Pro/iOS26 simulator. Do not dispatch shared macOS job from this lane. Keep legacy default smoke and V7 smoke distinct. Example after compile and simulator boot:
+```
+xcrun simctl install "$SIM_ID" "$APP"
+xcrun simctl launch "$SIM_ID" com.zeostudio.VeilLinkNYC --nyc-v7-webgl2-integration
+DATA="$(xcrun simctl get_app_container "$SIM_ID" com.zeostudio.VeilLinkNYC data)"
+```
+Collect native journal and 64-byte sampled pixel artifacts from "$DATA/Library/Application Support/NYCV7Debug/<native session UUID>/"; exclude private checkpoints and any old sessions. Confirm actual input unlocked only after proving; capture full simulator screenshot and current actual drawable. Pass expected session, generation, epoch, native viewport revision, native size and webgl2 backend to Scripts/verify-v7-runtime.py, based on native run evidence. Do not use fixture manifest, synthetic samples or old artifacts. Test manual same-quality restart, interruption, restore, lighting and control paths independently. Archive failure logs and screenshots even if no valid frame; no release if any mandatory case fails, is cancelled or skipped. App binary still not typechecked here; report actual compiler errors before further patches. WebGPU proof, live resource lease integration, background/resume without rebuild, debug export of pixel artifacts, retention policy and actual device performance remain pending. No claim of G3 pass.
