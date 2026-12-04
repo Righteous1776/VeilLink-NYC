@@ -34,5 +34,6 @@ elif mode == "relaunch":
             print("SCENE_READY: yes (simulator only)")
         else:
             print("SCENE_READY: not observed; screenshot is not gameplay proof")
+    assert any(any(x.get("event") == "stage" and x.get("fields", {}).get("stage") == "scene-ready" for x in v) and not any(x.get("event") == "startup-failure" for x in v) for v in current), "normal game never reached scene-ready"
 else:
     raise ValueError("unknown verification mode")

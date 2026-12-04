@@ -136,7 +136,7 @@ const TIME_PRESETS = {
 };
 
 class LightingSystem {
-  constructor(scene, renderer = null) {
+  constructor(scene, renderer = null, deferEnvironment = false) {
     this.scene = scene;
     this.renderer = renderer;
     this.activePresetId = 'golden';
@@ -221,7 +221,7 @@ class LightingSystem {
     this.hemiLight.position.set(0, 300, 0);
     this.scene.add(this.hemiLight);
 
-    this.applyPreset('golden');
+    this.applyPreset('golden', false, deferEnvironment);
 
     // Sky-matched aerial perspective (replaces the flat FogExp2 colour): distant surfaces fade into the baked sky
     // radiance just above the horizon in their view direction (sun glow included), through an exponential haze layer
@@ -263,7 +263,7 @@ class LightingSystem {
     this.scene.add(this.sky);
   }
 
-  applyPreset(presetId, force = false) {
+  applyPreset(presetId, force = false, deferEnvironment = false) {
     const p = TIME_PRESETS[presetId] || TIME_PRESETS.golden;
     if (!force && this.activePresetId === p.id && this.envRenderTarget !== null) {
       return;
@@ -305,7 +305,22 @@ class LightingSystem {
     }
 
     this.scene.environmentIntensity = p.envIntensity;
-    this.bakeEnvironmentMap();
+    if (!deferEnvironment) this.bakeEnvironmentMap();
+  }
+
+  async bakeEnvironmentCooperative(checkpoint) {
+    if (!this.pmremGenerator) throw Error('PMREM generator unavailable');
+    if (typeof this.pmremGenerator.fromSceneCooperative !== 'function') throw Error('Cooperative PMREM bundle patch missing');
+    this.sky.showSunDisc.value = 0;
+    this.envScene.add(this.sky);
+    try {
+      this.envRenderTarget = await this.pmremGenerator.fromSceneCooperative(this.envScene, checkpoint, 0.1, 100, { renderTarget: this.envRenderTarget });
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.fogNode = this.createAerialFogNode();
+    } finally {
+      this.sky.showSunDisc.value = 1;
+      this.scene.add(this.sky);
+    }
   }
 
   update(focusPos) {

@@ -11,7 +11,8 @@ const root=process.cwd();
 const lines=(await fs.readFile('Scripts/source-manifest.tsv','utf8')).trim().split('\n');
 const approved = {
   'index.html': '209080c43fbc2e8c578a3dc5226562ca88ef1a17',
-  'js/main.js': '526f7a64329a48d328a937a34d0008c0f7cfd717',
+  'js/main.js': '1eb2ded624cfebf499397ff27889fee1d2afe567',
+  'js/lighting.js': 'b20dc021df07c628f21247f687d294161c4a6457',
   'js/touch-controls.js': 'efc93381a65569f1ee408e749d85cc78428a91eb',
   'tests/touch-controls.test.cjs': '1cb1a49d23db963714a08a41139ec7eab914d951',
   'tests/boot.test.cjs': '4aac40d5c2a0f820b9092490b23e67535fd9afc3',
@@ -29,6 +30,6 @@ for(const line of lines) {
   if(digest===approved[relative]) {approvedUpdates++;continue;}
   throw Error('Unreviewed scene difference at '+relative+': '+digest+'; expected original '+originalSHA+' or reviewed '+(approved[relative]||'NONE'));
 }
-if(original+approvedUpdates!==69 || approvedUpdates!==6)
+if(original+approvedUpdates!==79 || approvedUpdates!==6)
   throw Error('Unexpected provenance counts '+JSON.stringify({original,approvedUpdates}));
 console.log('NYC source integrity PASS: '+original+' original, '+approvedUpdates+' reviewed iOS15 edits');

@@ -78,6 +78,28 @@ function showBootFailure(error) {
 window.addEventListener('error', event => { if (event.error) showBootFailure(event.error); });
 window.addEventListener('unhandledrejection', event => { if (event.reason) showBootFailure(event.reason); });
 
+// A WebGL fence lets WebKit drain each cube face without changing PMREM quality.
+// Do not call gl.finish(), retry a lost context, or treat a null fence as success.
+async function waitForWebGLFace(gl, checkpoint, label, timeoutMs = 25000) {
+  const check = () => { if(gl.isContextLost())throw Error('WebGL context lost at '+label); };
+  check();
+  const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+  if (!fence) throw Error('WebGL fence allocation failed at '+label);
+  try {
+    gl.flush();
+    const start=performance.now();
+    for (;;) {
+      check();
+      const result=gl.clientWaitSync(fence,0,0);
+      if (result===gl.ALREADY_SIGNALED || result===gl.CONDITION_SATISFIED) break;
+      if (result===gl.WAIT_FAILED)throw Error('WebGL fence wait failed at '+label);
+      if (performance.now()-start>timeoutMs)throw Error('WebGL GPU face timed out at '+label);
+      await checkpoint();
+    }
+  } finally { gl.deleteSync(fence); }
+  check();
+}
+
 async function initApp() {
   reportStage('engine-started');
   const container = document.getElementById('canvas-container');
@@ -147,6 +169,7 @@ async function initApp() {
   container.appendChild(renderer.domElement);
   renderer.domElement.addEventListener('webglcontextlost', event => {
     event.preventDefault();
+    diagnostic('webgl-context-lost', { stage: bootStage, status: event.statusMessage || 'unknown' });
     showBootFailure(new Error('WebGL2 图形上下文丢失；可能与 GPU 内存或设备驱动有关。'));
   });
 
@@ -216,7 +239,22 @@ async function initApp() {
   // 2. Build Scene & Physical Atmospheric Sky / PMREM IBL / 4096x4096 Shadow Lighting
   reportStage('lighting-initializing');
   const scene = new THREE.Scene();
-  const lightingSystem = new LightingSystem(scene, renderer);
+  const cooperativeLighting = isIOS26 && forceWebGL2;
+  const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
+  if (cooperativeLighting) {
+    reportStage('lighting-pmrem-cooperative');
+    const gl = renderer.backend.gl;
+    if (!gl) throw Error('WebGL context unavailable for PMREM');
+    await lightingSystem.bakeEnvironmentCooperative(async (phase, lod, face, point) => {
+      const label = phase + '-mip' + lod + '-face' + face;
+      diagnostic('pmrem-' + point, { phase, lod, face, contextLost: gl.isContextLost() });
+      if (bootFailure || gl.isContextLost()) throw Error('WebGL context lost at ' + label);
+      if (point === 'after') await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
+      else await new Promise(r => setTimeout(r, 0));
+    });
+    if (bootFailure) return;
+    reportStage('lighting-pmrem-complete');
+  }
   markInit('lighting');
 
   // On A15, let the already-submitted PMREM commands finish before CPU

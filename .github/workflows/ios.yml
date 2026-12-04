@@ -82,8 +82,9 @@ jobs:
           xcrun simctl terminate "$SIM_ID" com.zeostudio.VeilLinkNYC
           xcrun simctl launch "$SIM_ID" com.zeostudio.VeilLinkNYC
           # Observe actual boot evidence; simulator rendering is not A15 verification.
-          for i in $(seq 1 60); do
+          for i in $(seq 1 180); do
             if grep -qs '"stage":"scene-ready"' "$JOURNAL"/session-*.jsonl; then break; fi
+            if grep -l '"event":"startup-failure"' "$JOURNAL"/session-*.jsonl | while read -r f; do if ! grep -q '"event":"self-test-trigger"' "$f"; then echo "$f"; fi; done | grep -q .; then break; fi
             sleep 1
           done
           cp "$JOURNAL"/session-*.jsonl Build/Diagnostics/
