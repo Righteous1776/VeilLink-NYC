@@ -30,3 +30,17 @@ test('resize cannot invalidate a still running frame ticket',async()=>{
  const job=a.finish(a.begin(1,844,390),()=>new Promise(r=>resolve=r),{},1);
  assert.equal(a.begin(2,844,390),null);resolve();await job;assert.equal((await p).viewportRevision,1);
 });
+
+test('live frames hold actual registry GPU ticket until confirmed fence',async()=>{
+ const {ResourceRegistry}=await import('../Runtime/resource-clock.mjs');
+ const registry=new ResourceRegistry(2),a=new V7LiveFrames(scope,gl(),registry);
+ let freed=0,resolve;
+ registry.register('scratch',{kind:'scratch',rebuildable:true,dispose:()=>freed++});
+ const work=a.begin(1,844,390);
+ const job=a.finish(work,()=>new Promise(r=>resolve=r),{},1);
+ assert.equal(registry.memoryWarning().deferred,true);assert.equal(freed,0);
+ resolve();await job;assert.equal(registry.trim().evicted,1);assert.equal(freed,1);
+ const pinned={};registry.observe('hdr',{kind:'in-use',handle:pinned,bytes:128});
+ assert.equal(registry.trim().evicted,0);assert.equal(registry.metrics().knownBytes,128);
+ registry.observe('hdr',{kind:'in-use',handle:{},bytes:256});assert.equal(registry.metrics().knownBytes,256);
+});

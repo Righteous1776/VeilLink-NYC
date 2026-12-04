@@ -16,6 +16,18 @@ export class ResourceRegistry {
     const m=this.metrics();this.highWaterCount=Math.max(this.highWaterCount,m.live);
     this.highWaterKnownBytes=Math.max(this.highWaterKnownBytes,m.knownBytes);
   }
+  // Observe a borrowed renderer-owned resource; do not dispose it here.
+  // Replacement is permitted only once prior GPU work is confirmed complete.
+  observe(id,{kind,bytes=null,handle}){
+    if(this.work||this.retired||this.trimming)throw Error('resource ownership busy');
+    if(!['pinned','in-use','audio'].includes(kind)||!handle)throw Error('invalid borrowed resource');
+    const old=this.items.get(id);
+    if(old&&old.handle===handle)return;
+    if(old&&(!old.borrowed||old.leases.size))throw Error('borrowed resource conflict');
+    if(old)this.items.delete(id);
+    this.register(id,{kind,bytes,dispose:()=>{throw Error('borrowed resource cannot be disposed')}});
+    Object.assign(this.items.get(id),{borrowed:true,handle});
+  }
   acquire(id){
     const e=this.items.get(id);if(this.retired||this.trimming||!e||e.failed)throw Error('unavailable resource');
     const lease=Object.freeze({id,generation:this.generation});e.leases.add(lease);return lease;

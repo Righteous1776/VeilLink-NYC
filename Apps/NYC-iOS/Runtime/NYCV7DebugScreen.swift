@@ -36,6 +36,8 @@ import CryptoKit
     private var active=true
     private var evidenceRoot:URL?
     private var firstError:String?
+    private var resourceReading=false
+    private var nextResourceSample:TimeInterval=0
     private let hash:@Sendable(Data)throws->String = { SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined() }
 
     private func time()->(UInt64,UInt64){
@@ -93,7 +95,7 @@ import CryptoKit
         case .recordFault:
             record(.fault,severity:.critical,cause:.unknown)
         case .detachHost:
-            activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false
+            activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false;resourceReading=false
             record(.cleanup,severity:.critical)
         case .showFailure:
             detail=firstError ?? authority?.supervisor.firstFault ?? "V7 runtime failed"
@@ -230,7 +232,25 @@ import CryptoKit
                     else{self.readMaintenance()}
                 }else if [.warming,.proving,.running].contains(a.state),self.clock.elapsed>=self.nextProbe,self.activeProbe==nil,!self.saving{self.validateViewport()}
             }
+            if self.active,a.state == .running,self.clock.elapsed>=self.nextResourceSample{self.readResources()}
             self.refresh();self.scheduleTick()
+        }
+    }
+    private func readResources(){
+        guard !resourceReading,let view=current?.webView,let scope=authority?.scope else{return}
+        resourceReading=true;nextResourceSample=clock.elapsed+15
+        view.evaluateJavaScript("JSON.stringify(window.__NYC_V7_RESOURCES__?.())"){[weak self,weak view] value,_ in
+            guard let self=self,let view=view,self.current?.webView===view,self.authority?.scope==scope else{return}
+            self.resourceReading=false
+            guard let a=self.authority,a.state == .running,let s=value as? String,s.utf8.count<=32768,
+                  let r=(try? JSONSerialization.jsonObject(with:Data(s.utf8))) as? [String:Any] else{return}
+            var e=NYCJournalV2.Evidence()
+            e.knownResourceBytes=r["knownBytes"] as? UInt64;e.liveResources=r["live"] as? UInt64
+            e.unknownResources=r["unknownBytes"] as? UInt64;e.disposedResources=r["disposed"] as? UInt64
+            e.targetFPS=r["targetFPS"] as? Int
+            e.thermalState=ProcessInfo.processInfo.thermalState.rawValue;e.lowPowerMode=ProcessInfo.processInfo.isLowPowerModeEnabled
+            let t=self.time()
+            _=self.journal?.append(scope:scope,mono:t.0,active:t.1,state:a.state,code:.pressure,severity:.info,backend:.webgl2,quality:.original,evidence:e)
         }
     }
     private func readMaintenance(){

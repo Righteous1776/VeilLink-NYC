@@ -316,6 +316,7 @@ async function initApp() {
   const v7Scope = globalThis.__NYC_V7_SCOPE__ || null;
   if(v7Scope && (!isIOS26 || platform?.schema!==1)) throw Error('V7 debug host requires iOS 26 native profile');
   let v7Frames = null;
+  let v7Resources = null;
   let v7Input = !v7Scope;
   if(v7Scope) for(const type of ['keydown','keyup']) window.addEventListener(type,e=>{if(!v7Input){e.preventDefault();e.stopImmediatePropagation();}},true);
   const mobileScheduler = isIOS26 && platform?.schema === 1;
@@ -868,9 +869,17 @@ async function initApp() {
       poll();
     });
     if (bootFailure || v7Frames?.closed) throw Error('runtime lighting cancelled');
-    lightingSystem.applyPreset(timeId, false, true);
-    if (useBakedEnvironment) await lightingSystem.loadBakedEnvironment(readEnvironmentFace, environmentCheckpoint);
-    else await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
+    const work=v7Resources?.beginGPU();
+    if(v7Resources&&!work)throw Error('maintenance resource work overlap');
+    try{
+      lightingSystem.applyPreset(timeId, false, true);
+      if (useBakedEnvironment) await lightingSystem.loadBakedEnvironment(readEnvironmentFace, environmentCheckpoint);
+      else await lightingSystem.bakeEnvironmentCooperative(environmentCheckpoint);
+      if(v7Resources){
+        if(!v7Resources.endGPU(work,true))throw Error('maintenance resource completion mismatch');
+        v7Resources.observe('active-hdr',{kind:'in-use',bytes:4193280,handle:lightingSystem.envRenderTarget});
+      }
+    }catch(error){if(work)v7Resources.endGPU(work,false);throw error;}
     if (bootFailure || v7Frames?.closed) throw Error('runtime lighting interrupted');
     commitTimeUI(timeId);
     diagnostic('runtime-lighting-complete', { timeId, scratchReleased: lightingSystem.pmremGenerator === null });
@@ -896,6 +905,7 @@ async function initApp() {
   }
   window.addEventListener('nyc-native-runtime-state', () => lightingGate?.setPaused(document.hidden || runtimeState.active === false));
   window.addEventListener('nyc-native-memory-warning', () => {
+    if(v7Resources){v7Resources.pressure=true;}
     resourceSnapshot('memory-warning');
     diagnostic('gpu-resource-pressure', { stage: bootStage, lightingBusy: lightingGate?.busy ?? false,
       memory: renderer.info?.memory ?? null });
@@ -1421,7 +1431,24 @@ async function initApp() {
     savePlayerState();showBootFailure(Error('Native runtime supervisor stopped the renderer'));
   }});
   if(v7Scope){
-    v7Frames=new V7LiveFrames(v7Scope,gl);
+    v7Resources=new ResourceRegistry(v7Scope.generation);
+    // Borrow the actual pinned handles. Renderer/LightingSystem remain their
+    // owners. Never dispose city, shadow or post-FX resources under pressure.
+    v7Resources.observe('world',{kind:'pinned',handle:scene});
+    v7Resources.observe('active-hdr',{kind:'in-use',bytes:4193280,handle:lightingSystem.envRenderTarget});
+    v7Resources.observe('postfx',{kind:'in-use',handle:renderPipeline});
+    v7Resources.observe('audio',{kind:'audio',handle:audioSystem});
+    v7Frames=new V7LiveFrames(v7Scope,gl,v7Resources);
+    const servicePressure=()=>{
+      if(!v7Resources.pressure||v7Resources.work||v7Resources.retired||lightingGate?.busy)return;
+      // Only the disposable PMREM generator is proven rebuildable by the
+      // existing LightingSystem implementation; offline HDR normally leaves none.
+      const scratch=lightingSystem.pmremGenerator;
+      if(scratch&&!v7Resources.items.has('pmrem-scratch'))
+        v7Resources.register('pmrem-scratch',{kind:'scratch',rebuildable:true,dispose:()=>{if(lightingSystem.pmremGenerator===scratch)lightingSystem.releaseEnvironmentScratch();}});
+      const result=v7Resources.trim();
+      if(!result.deferred)v7Resources.clearPressure();
+    };
     const setV7Input=enabled=>{
       v7Input=enabled===true&&!bootFailure&&!v7Frames.closed;
       controllerManager.resetInput();touchControls.setEnabled(v7Input);gamepadControls.setEnabled(v7Input);
@@ -1434,6 +1461,8 @@ async function initApp() {
     Object.defineProperty(window,'__NYC_V7_RELEASE__',{value:()=>{setV7Input(false);controllerManager.resetInput();}});
     Object.defineProperty(window,'__NYC_V7_PROBE__',{value:r=>v7Frames.probe(r)});
     Object.defineProperty(window,'__NYC_V7_MAINTENANCE_UNITS__',{value:()=>runtimeMaintenanceUnits});
+    Object.defineProperty(window,'__NYC_V7_RESOURCES__',{value:()=>({...v7Resources.metrics(),targetFPS:frameGovernor.targetFPS,rendererMemory:renderer.info?.memory??null})});
+    Object.defineProperty(window,'__NYC_V7_SERVICE_PRESSURE__',{value:servicePressure});
     Object.defineProperty(window,'__NYC_V7_VIEWPORT__',{value:()=>({revision:viewportRevision,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,backend:'webgl2'})});
     Object.defineProperty(window,'__NYC_V7_STOP__',{value:()=>{
       setV7Input(false);v7Frames.stop();frameGovernor.close();lightingGate?.close();renderer.setAnimationLoop(null);audioSystem.dispose();
@@ -1448,6 +1477,7 @@ async function initApp() {
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
     if (frameGovernor?.active === false) { lastTime = now; return; }
     if (frameGovernor?.pending) return;
+    if(v7Scope)window.__NYC_V7_SERVICE_PRESSURE__?.();
     if (isIOS26 && !synchronizeViewport()) return;
     if ((firstFrameReady || v7Scope) && frameGovernor && !frameGovernor.admit(now)) return;
     // Do not submit or acknowledge GPU frames against a zero-sized initial
