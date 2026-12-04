@@ -85,6 +85,13 @@ struct NYCWebView: UIViewRepresentable {
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         #endif
 
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--nyc-blackbox-self-test") {
+            DispatchQueue.main.async { bridge.runBlackBoxSelfTest() }
+            return webView
+        }
+        #endif
+
         guard let city = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "City") else {
             bridge.reportFailure("IPA 内缺少 City/index.html；离线城市没有正确打包。")
             return webView

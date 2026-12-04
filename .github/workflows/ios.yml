@@ -54,30 +54,49 @@ jobs:
           RUNTIME="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; r=json.load(sys.stdin)["runtimes"]; print(next((x["identifier"] for x in r if x.get("isAvailable") and x.get("name","").startswith("iOS 26")), ""))')"
           if [ -z "$RUNTIME" ]; then
             echo "No iOS 26 simulator runtime installed on the runner" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
           if ! xcrun simctl list devicetypes | grep -Fq 'iPhone 13 Pro ('; then
             echo "iPhone 13 Pro simulator type missing: compiled generic iOS26 simulator app only" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
           SIM_ID="$(xcrun simctl create NYC-iPhone13Pro-iOS26 com.apple.CoreSimulator.SimDeviceType.iPhone-13-Pro "$RUNTIME")"
+          trap 'xcrun simctl shutdown "$SIM_ID" || true; xcrun simctl delete "$SIM_ID" || true' EXIT
           xcrun simctl boot "$SIM_ID"
           xcrun simctl bootstatus "$SIM_ID" -b
           APP="Build/iOSDerivedData/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app"
           xcrun simctl install "$SIM_ID" "$APP"
-          xcrun simctl launch "$SIM_ID" com.zeostudio.VeilLinkNYC
-          sleep 15
           mkdir -p Build/Diagnostics
+          DATA="$(xcrun simctl get_app_container "$SIM_ID" com.zeostudio.VeilLinkNYC data)"
+          JOURNAL="$DATA/Library/Application Support/NYCBlackBox"
+          EXPORT="$DATA/tmp/NYC-BlackBox-self-test.jsonl"
+          xcrun simctl launch "$SIM_ID" com.zeostudio.VeilLinkNYC --nyc-blackbox-self-test
+          for i in $(seq 1 30); do
+            [ ! -s "$EXPORT" ] || break
+            sleep 1
+          done
+          test -s "$EXPORT"
+          cp "$EXPORT" Build/Diagnostics/NYC-BlackBox-self-test.jsonl
+          python3 Scripts/verify-black-box-export.py export "$EXPORT"
+          xcrun simctl io "$SIM_ID" screenshot Build/Diagnostics/NYC-BlackBox-failure.png
+          xcrun simctl terminate "$SIM_ID" com.zeostudio.VeilLinkNYC
+          xcrun simctl launch "$SIM_ID" com.zeostudio.VeilLinkNYC
+          # Observe actual boot evidence; simulator rendering is not A15 verification.
+          for i in $(seq 1 60); do
+            if grep -qs '"stage":"scene-ready"' "$JOURNAL"/session-*.jsonl; then break; fi
+            sleep 1
+          done
+          cp "$JOURNAL"/session-*.jsonl Build/Diagnostics/
           xcrun simctl io "$SIM_ID" screenshot Build/Diagnostics/NYC-iPhone13Pro-iOS26.png
-          xcrun simctl shutdown "$SIM_ID"
-          echo "Simulator booted and screenshot captured; this is NOT A15 device GPU verification." >> "$GITHUB_STEP_SUMMARY"
+          python3 Scripts/verify-black-box-export.py relaunch "$JOURNAL" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Native fault/export/relaunch verification is distinct from A15 hardware gameplay." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload iPhone 13 Pro simulator visual evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: VeilLink-NYC-iOS26-iPhone13Pro-Simulator-Screenshot
-          path: Build/Diagnostics/NYC-iPhone13Pro-iOS26.png
+          path: Build/Diagnostics/
           if-no-files-found: warn
           retention-days: 14
 

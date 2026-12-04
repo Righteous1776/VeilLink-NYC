@@ -53,6 +53,21 @@ final class NYCGameBridge: ObservableObject {
 
     func exportBlackBox() throws -> URL { try blackBox.export() }
 
+    #if DEBUG
+    func runBlackBoxSelfTest() {
+        blackBox.record("native", "self-test-trigger")
+        reportFailure("NYC_BLACKBOX_SELF_TEST")
+        do {
+            let url = try exportBlackBox()
+            let destination = FileManager.default.temporaryDirectory.appendingPathComponent("NYC-BlackBox-self-test.jsonl")
+            if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+            try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+            blackBox.snapshot("self-test-export-error", ["detail": error.localizedDescription])
+        }
+    }
+    #endif
+
     func recordLifecycle(_ event: String) { blackBox.snapshot(event, ["stage": startupStage]) }
 
     private func recordStage(_ stage: String) {
@@ -107,6 +122,16 @@ final class NYCGameBridge: ObservableObject {
         lastAnalog.removeAll()
         inputResetID += 1
         startNavigationWatchdog()
+        scheduleStartupSample(generation: navigationGeneration)
+    }
+
+    private func scheduleStartupSample(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self, generation == self.navigationGeneration,
+                  !self.reachedReady, self.startupError == nil else { return }
+            self.blackBox.snapshot("startup-heartbeat", ["stage": self.startupStage, "generation": generation])
+            self.scheduleStartupSample(generation: generation)
+        }
     }
 
     func navigationFinished() {

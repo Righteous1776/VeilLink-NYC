@@ -102,7 +102,9 @@ final class NYCBlackBox {
                 try handle.seekToEnd()
                 try handle.write(contentsOf: data)
                 // Native failure/stage records must outlive a WebKit crash.
-                try handle.synchronize()
+                if source == "native" || event.contains("error") || event.contains("failure") || event.hasPrefix("first-frame") {
+                    try handle.synchronize()
+                }
             }
         } catch {
             storageError = error.localizedDescription
@@ -118,8 +120,31 @@ final class NYCBlackBox {
                       "storageError": storageError ?? "none", "retention": "five launches, rolling 2 MiB/session"]
         result.append(try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]))
         result.append(10)
-        for url in sessionFiles().reversed() { result.append(try Data(contentsOf: url)) }
-        for line in fallback { result.append(line) }
+        // A process kill may leave a partially written last record. Export the
+        // other records anyway, preserving malformed fragments as base64 evidence.
+        func appendJournal(_ bytes: Data) throws {
+            for fragment in bytes.split(separator: 10) {
+                let line = Data(fragment)
+                if (try? JSONSerialization.jsonObject(with: line)) != nil {
+                    result.append(line)
+                } else {
+                    result.append(try JSONSerialization.data(withJSONObject: [
+                        "event": "export-malformed-record", "rawBase64": line.base64EncodedString()
+                    ], options: [.sortedKeys]))
+                }
+                result.append(10)
+            }
+        }
+        for url in sessionFiles().reversed() {
+            do { try appendJournal(Data(contentsOf: url)) }
+            catch {
+                result.append(try JSONSerialization.data(withJSONObject: [
+                    "event": "export-read-error", "detail": error.localizedDescription
+                ], options: [.sortedKeys]))
+                result.append(10)
+            }
+        }
+        for line in fallback { try appendJournal(line) }
         let target = fm.temporaryDirectory.appendingPathComponent("NYC-BlackBox-" + UUID().uuidString + ".jsonl")
         try result.write(to: target, options: .atomic)
         return target

@@ -24,3 +24,13 @@ test('native export is available before ready and after failure', () => {
  for(const marker of ['renderer-capabilities','first-frame-config','first-frame-complete','engine-failure'])
    assert.ok(m.includes(marker),marker);
 });
+
+test('CI exercises actual native export and relaunch instead of only checking source', () => {
+ const w=read('.github/workflows/ios.yml');
+ const b=read('Apps/NYC-iOS/NYCGameBridge.swift');
+ assert.match(w,/--nyc-blackbox-self-test/);
+ assert.match(w,/verify-black-box-export\.py export/);
+ assert.match(w,/verify-black-box-export\.py relaunch/);
+ assert.match(b,/startup-heartbeat/);
+ assert.match(b,/#if DEBUG\s+func runBlackBoxSelfTest/);
+});
