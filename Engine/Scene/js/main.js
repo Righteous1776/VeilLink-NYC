@@ -1396,7 +1396,9 @@ async function initApp() {
   let fullQualityPresented = false;
   let runtimeSubmittedFrames = 0;
   const v7Clock = v7Scope ? new FixedSimulationClock() : null;
-  if(v7Clock){v7Clock.restoreTick(v7Restore?.snapshotTick ?? 0);elapsed=v7Clock.tick*v7Clock.step;v7Clock.setActive(true,lastTime);}
+  if(v7Clock){v7Clock.restoreTick(v7Restore?.snapshotTick ?? 0);elapsed=v7Clock.tick*v7Clock.step;}
+  // performance.now() may be later than the first RAF timestamp. Anchor the
+  // simulation to the animation clock on admission, never the init clock.
 
   if (elFps) elFps.textContent = '60';
 
@@ -1474,8 +1476,8 @@ async function initApp() {
   }
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame || v7Frames?.closed) return;
-    if (lightingGate?.busy || (isIOS26 && document.hidden)) { lastTime = now; return; }
-    if (frameGovernor?.active === false) { lastTime = now; return; }
+    if (lightingGate?.busy || (isIOS26 && document.hidden)) { v7Clock?.setActive(false,now);lastTime = now; return; }
+    if (frameGovernor?.active === false) { v7Clock?.setActive(false,now);lastTime = now; return; }
     if (frameGovernor?.pending) return;
     if(v7Scope)window.__NYC_V7_SERVICE_PRESSURE__?.();
     if (isIOS26 && !synchronizeViewport()) return;
@@ -1515,7 +1517,7 @@ async function initApp() {
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
     if (isIOS26 || warmedUp) updateSceneCulling(cameraSystem.camera.position);
     };
-    if(v7Clock){v7Clock.advance(now,(step,time)=>{elapsed=time;simulate(step,time);});}
+    if(v7Clock){if(!v7Clock.active)v7Clock.setActive(true,now);v7Clock.advance(now,(step,time)=>{elapsed=time;simulate(step,time);});}
     else{elapsed+=dt;simulate(dt,elapsed);}
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)

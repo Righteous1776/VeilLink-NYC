@@ -31,3 +31,10 @@ test('V7 offline injection preserves standalone original module graph and includ
  assert.match(html,/var V7LiveFrames = class/);
  assert.match(html,/var FixedSimulationClock = class/);
 });
+
+test('live simulation anchors only to admitted animation timestamps',()=>{
+ const m=read('Engine/Scene/js/main.js');
+ assert.doesNotMatch(m,/v7Clock\.setActive\(true,lastTime\)/);
+ assert.match(m,/if\(!v7Clock\.active\)v7Clock\.setActive\(true,now\);v7Clock\.advance\(now/);
+ assert.match(m,/lightingGate\?\.busy[\s\S]*?v7Clock\?\.setActive\(false,now\)/);
+});
