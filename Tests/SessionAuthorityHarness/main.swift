@@ -36,7 +36,15 @@ func check(_ x:Bool,_ name:String){precondition(x,name);print("PASS",name)}
     // Synthetic receipt fixture tests the consumer; A03 separately tests
     // real file persistence. This is NOT a real save or device proof.
     let record=NYCCheckpointV2Store.Record(schemaVersion:2,world:world,nativeSequence:1,snapshot:snapshot,migrationSource:nil)
-    t+=4;a.acceptFrame(request:r,frame:frame(5),receipt:.init(request:r,record:record))
+    t+=4;a.acceptFrame(request:r,frame:frame(5),receipt:.init(request:first,record:record))
+    check(a.state == .proving && !a.acceptsInput,"REC02 stale checkpoint receipt cannot authorize input")
+    let freshReceiptProbe=a.issueProbe()!
+    t+=4;a.acceptFrame(request:freshReceiptProbe,frame:frame(6),receipt:.init(request:freshReceiptProbe,record:record))
+    check(a.state == .proving && !a.acceptsInput,"REC03 mismatched completed frame checkpoint rejected")
+    let finalProbe=a.issueProbe()!
+    let freshSnapshot=NYCCheckpointV2Store.Snapshot(sessionID:a.scope.sessionID,snapshotTick:7,capturedFrameID:7,wallTime:1,activeMode:"car",entities:entities,cameraPreset:nil,timeOfDay:nil,simulationSeed:nil,simulationClock:nil)
+    let freshRecord=NYCCheckpointV2Store.Record(schemaVersion:2,world:world,nativeSequence:2,snapshot:freshSnapshot,migrationSource:nil)
+    t+=4;a.acceptFrame(request:finalProbe,frame:frame(7),receipt:.init(request:finalProbe,record:freshRecord))
     check(a.state == .running && a.acceptsInput && hosts[0].enabled,"IN01 input enabled only after correlated proof")
     let late=a.issueProbe()!,oldID=a.hostID!,oldScope=a.scope
     a.fault(hostID:oldID,scope:oldScope,reason:"js-hang")
@@ -44,6 +52,7 @@ func check(_ x:Bool,_ name:String){precondition(x,name);print("PASS",name)}
     check(hosts[0].releases>0 && hosts[0].stops>0 && !hosts[0].enabled,"IN01 fault clears input and stops submission")
     a.fault(hostID:oldID,scope:oldScope,reason:"repeat")
     check(a.recoveryRequests==1 && a.supervisor.firstFault=="js-hang","REC04 duplicate fault coalesced")
+    check(hosts[0].detached==1 && a.detachCount==1,"REC02 retired host cannot be detached twice by duplicate fault")
     check(a.userRetry() && hosts.count==2 && a.hostID != oldID && backends[1] == .webgl2,"REC03 explicit same-backend fresh host")
     a.acceptFrame(request:late,frame:frame(999))
     check(a.state == .preflight && !a.acceptsInput,"REC02 old callback discarded")
@@ -54,5 +63,6 @@ func check(_ x:Bool,_ name:String){precondition(x,name);print("PASS",name)}
     a.fault(hostID:a.hostID!,scope:a.scope,reason:"third")
     t+=5;check(!a.userRetry() && a.state == .failed && hosts.count==3,"REC04 retry budget exhausted")
     a.exit();check(a.state == .terminated && a.detachCount==3,"IN01 terminal exit")
+    a.exit();check(a.state == .terminated && a.detachCount==3 && hosts.allSatisfy{$0.detached==1},"IN01 duplicate exit has no host side effects")
  }
 }

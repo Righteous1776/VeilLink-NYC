@@ -2,7 +2,7 @@ import Foundation
 
 // Test digest uses actual system SHA-256 on Linux. Production iOS initializer
 // uses CryptoKit; no external process or network is used in the app.
-func sha(_ d:Data)throws->String {
+let sha: @Sendable (Data) throws -> String = { d in
     let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
     let i=Pipe(),o=Pipe();p.standardInput=i;p.standardOutput=o
     try p.run();i.fileHandleForWriting.write(d);try i.fileHandleForWriting.close()
@@ -54,6 +54,9 @@ func check(_ ok:Bool,_ label:String){precondition(ok,label);print("PASS",label)}
     try Data("broken".utf8).write(to:folder.appendingPathComponent("sequence.json"))
     do{_=try await restart.save(snapshot(12,7));fatalError("corrupt counter")}catch{}
     check(await restart.load()?.nativeSequence==4,"CP04 invalid watermark refuses write")
+    try FileManager.default.removeItem(at:folder.appendingPathComponent("sequence.json"))
+    do{_=try await restart.save(snapshot(13,6));fatalError("missing counter")}catch{}
+    check(await restart.load()?.nativeSequence==4,"CP04 missing watermark refuses reuse despite surviving valid record")
     check(try sha(Data("abc".utf8))=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA256 known vector")
  }
 }

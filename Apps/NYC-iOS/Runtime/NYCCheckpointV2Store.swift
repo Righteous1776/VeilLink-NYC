@@ -111,9 +111,10 @@ actor NYCCheckpointV2Store {
             guard try digest(Data(String(counter.sequence).utf8))==counter.checksum,
                   counter.sequence>=maxValid else {throw StoreError.invalidCounter}
             high=counter.sequence
-        }else if hasSlots && maxValid==0 {
-            // With no trustworthy watermark or surviving valid record, never
-            // invent an ordering after data corruption.
+        }else if hasSlots {
+            // A surviving older slot cannot prove the highest reserved number:
+            // a newer write could have failed or been lost. Keep reads usable
+            // but refuse new writes when the durable watermark is missing.
             throw StoreError.invalidCounter
         }
         guard high<UInt64.max else{throw StoreError.sequenceExhausted}
@@ -156,9 +157,9 @@ actor NYCCheckpointV2Store {
             {if case .protected=b{return true};return false}()) ||
            (target=="B.json" && {if case .valid=b{return true};return false}() &&
             {if case .protected=a{return true};return false}()){throw StoreError.protectedSlot}
-        if case .invalid=inspect(target){try preserveInvalid(target)}
         let hasSlots=fm.fileExists(atPath:url("A.json").path)||fm.fileExists(atPath:url("B.json").path)
         let n=try reserve(existing.map(\.nativeSequence).max() ?? 0,hasSlots:hasSlots)
+        if case .invalid=inspect(target){try preserveInvalid(target)}
         let r=Record(schemaVersion:2,world:world,nativeSequence:n,snapshot:snapshot,migrationSource:migration)
         let payload=try encoder.encode(r)
         let encoded=try encoder.encode(Envelope(schemaVersion:2,payload:payload,checksum:try digest(payload)))
