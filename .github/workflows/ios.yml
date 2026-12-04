@@ -136,6 +136,15 @@ jobs:
           python3 Scripts/verify-runtime-supervisor.py "$JOURNAL" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "Native fault/export/relaunch and sustained simulator verification are distinct from A15 hardware gameplay." >> "$GITHUB_STEP_SUMMARY"
 
+      # Explicit Governor dispatch only, reuses the same compiled .app. Run
+      # even if legacy launch failed, so failure evidence is not lost.
+      - name: V7 DEBUG cold-start acceptance (INT03)
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        run: |
+          APP="Build/iOSDerivedData/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app"
+          test -d "$APP"
+          python3 Scripts/v7-simulator-smoke.py "$APP"
+
       - name: Upload iPhone 13 Pro simulator visual evidence
         if: always()
         uses: actions/upload-artifact@v4

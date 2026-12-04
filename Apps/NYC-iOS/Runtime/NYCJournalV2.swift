@@ -33,6 +33,7 @@ import Foundation
         var liveResources:UInt64?=nil
         var unknownResources:UInt64?=nil
         var disposedResources:UInt64?=nil
+        var failureStage:String?=nil
         var valid:Bool {
             (artifactSHA256.map{$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}} ?? true) &&
             (completionKind.map{["gpu-completed","submitted-only"].contains($0)} ?? true) &&
@@ -42,6 +43,7 @@ import Foundation
             (measuredFPS.map{$0.isFinite && $0>=0 && $0<=10000} ?? true) &&
             (targetFPS.map{$0>=0 && $0<=240} ?? true) &&
             (thermalState.map{(0...3).contains($0)} ?? true) &&
+            (failureStage.map{!$0.isEmpty && $0.utf8.count<=96 && $0.utf8.allSatisfy{(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}} ?? true) &&
             gpuProcessBytes==nil // unavailable to this adapter
         }
     }

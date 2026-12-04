@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import WebKit
 import CryptoKit
+import Darwin
 
 /// Explicit DEBUG-only entry; the legacy screen and its writer are never
 /// instantiated for this run. Store is isolated from real player saves.
@@ -36,6 +37,8 @@ import CryptoKit
     private var active=true
     private var evidenceRoot:URL?
     private var firstError:String?
+    private var firstCause:NYCJournalV2.Fault?
+    private var lastStage="cold"
     private var resourceReading=false
     private var nextResourceSample:TimeInterval=0
     private let hash:@Sendable(Data)throws->String = { SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined() }
@@ -48,8 +51,10 @@ import CryptoKit
     private func record(_ code:NYCJournalV2.Code,severity:NYCJournalV2.Severity = .info,cause:NYCJournalV2.Fault?=nil){
         guard let a=authority,let j=journal else{return}
         let t=time()
+        var e=NYCJournalV2.Evidence()
+        if code == .fault{e.failureStage=lastStage}
         _=j.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:code,severity:severity,
-          backend:.webgl2,quality:.original,faultID:code == .fault ? UUID():nil,cause:cause)
+          backend:.webgl2,quality:.original,faultID:code == .fault ? UUID():nil,cause:cause,evidence:e)
     }
     func attach(_ view:UIView){
         guard container==nil else{return}
@@ -93,7 +98,7 @@ import CryptoKit
         refresh()
         switch command.effect {
         case .recordFault:
-            record(.fault,severity:.critical,cause:.unknown)
+            record(.fault,severity:.critical,cause:firstCause ?? .unknown)
         case .detachHost:
             activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false;resourceReading=false
             record(.cleanup,severity:.critical)
@@ -138,7 +143,9 @@ import CryptoKit
               packet["protocol"] as? Int==1,let type=packet["type"] as? String,let a=authority else{return}
         if type=="nyc.failure" {fail(String((packet["detail"] as? String ?? "engine failure").prefix(300)));return}
         guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
+        if stage.utf8.allSatisfy({(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}) && !stage.isEmpty{lastStage=stage}
         detail=stage
+        if stage=="scene-ready",a.state == .running,a.acceptsInput{record(.transition)}
         if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;publishRuntimeState();validateViewport(ready:true)}
         if stage=="v7-maintenance-begin",a.state == .running{
             guard let units=packet["units"] as? UInt64 else{fail("missing maintenance baseline");return}
@@ -249,6 +256,10 @@ import CryptoKit
             e.unknownResources=r["unknownBytes"] as? UInt64;e.disposedResources=r["disposed"] as? UInt64
             e.targetFPS=r["targetFPS"] as? Int
             e.thermalState=ProcessInfo.processInfo.thermalState.rawValue;e.lowPowerMode=ProcessInfo.processInfo.isLowPowerModeEnabled
+            var info=mach_task_basic_info()
+            var count=mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+            let status=withUnsafeMutablePointer(to:&info){$0.withMemoryRebound(to:integer_t.self,capacity:Int(count)){task_info(mach_task_self_,task_flavor_t(MACH_TASK_BASIC_INFO),$0,&count)}}
+            if status==KERN_SUCCESS{e.appResidentBytes=UInt64(info.resident_size)}
             let t=self.time()
             _=self.journal?.append(scope:scope,mono:t.0,active:t.1,state:a.state,code:.pressure,severity:.info,backend:.webgl2,quality:.original,evidence:e)
         }
@@ -267,7 +278,11 @@ import CryptoKit
     }
     private func fail(_ reason:String){
         guard let a=authority,let id=a.hostID else{return}
-        if firstError==nil{firstError=reason}
+        if firstError==nil{
+            firstError=reason
+            let lower=reason.lowercased()
+            firstCause=lower.contains("gpu")||lower.contains("context lost") ? .gpuLost : lower.contains("maintenance") ? .maintenanceDeadline : lower.contains("frame proof") ? .frameStall : lower.contains("probe deadline")||lower.contains("webkit") ? .jsUnresponsive : .unknown
+        }
         a.fault(hostID:id,scope:a.scope,reason:reason);refresh()
     }
     func inactive(){
