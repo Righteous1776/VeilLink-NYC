@@ -21,7 +21,12 @@ enum NYCPlatformProfile {
         let model = machine
         #endif
         let metal = MTLCreateSystemDefaultDevice()
-        let family8 = metal?.supportsFamily(.apple8) ?? false
+        let family8: Bool
+        if #available(iOS 16.0, *) {
+            family8 = metal?.supportsFamily(.apple8) ?? false
+        } else {
+            family8 = false
+        }
         let memory = p.physicalMemory
         // A conservative submission budget, not texture or geometry quality.
         // Never infer the WebKit GPU process's allocation limit from Metal.
