@@ -16,6 +16,30 @@ on:
 permissions:
   contents: read
 jobs:
+  bake-environment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- esbuild Scripts/bake-environment-entry.mjs --bundle --format=iife --platform=browser --outfile=Build/environment-baker.js
+      - run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/bake-environment.py
+      - name: Validate complete HDR pack
+        run: node --input-type=module -e "import {validateEnvironmentPack} from './Scripts/environment-pack.mjs'; console.log((await validateEnvironmentPack('Build/Environment')).bytes)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-Original-HDR-Environment
+          path: Build/Environment/
+          if-no-files-found: error
   simulator:
     runs-on: macos-26
     timeout-minutes: 45
