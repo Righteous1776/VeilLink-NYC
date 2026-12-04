@@ -75,6 +75,7 @@ import CryptoKit
             authority=a
             let evidence=root.appendingPathComponent(a.scope.sessionID.uuidString)
             evidenceRoot=evidence
+            try NYCDiagnosticRetention.pruneSessions(root:root,preserving:a.scope.sessionID)
             let j=NYCJournalV2(folder:evidence,sessionID:a.scope.sessionID)
             journal=j
             ingress=NYCProofIngress(authority:a,store:store,journal:j,folder:evidence.appendingPathComponent("pixels"),digest:hash,time:{[weak self] in self?.time() ?? (0,0)})
@@ -136,7 +137,7 @@ import CryptoKit
         if type=="nyc.failure" {fail(String((packet["detail"] as? String ?? "engine failure").prefix(300)));return}
         guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
         detail=stage
-        if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;validateViewport(ready:true)}
+        if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;publishRuntimeState();validateViewport(ready:true)}
         if stage=="v7-maintenance-begin",a.state == .running{
             guard let units=packet["units"] as? UInt64 else{fail("missing maintenance baseline");return}
             _=time();a.maintenanceBegin();activeProbe=nil;maintenanceBase=units;maintenanceReading=false
@@ -254,7 +255,7 @@ import CryptoKit
     }
     func foreground(){
         _=time();active=true;_=time()
-        authority?.activeRebuild();refresh()
+        authority?.activeRebuild();refresh();publishRuntimeState()
     }
     func retry(){
         guard !saving,active else{return}
@@ -267,10 +268,30 @@ import CryptoKit
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
         decisionHandler(webView===current?.webView && navigationAction.request.url?.standardizedFileURL==city?.standardizedFileURL ? .allow:.cancel)
     }
+    func publishRuntimeState(){
+        guard let view=current?.webView else{return}
+        let p=ProcessInfo.processInfo
+        let payload:[String:Any]=["active":active,"thermal":p.thermalState.rawValue,"lowPower":p.isLowPowerModeEnabled]
+        guard let data=try? JSONSerialization.data(withJSONObject:payload),let json=String(data:data,encoding:.utf8) else{return}
+        view.evaluateJavaScript("window.dispatchEvent(new CustomEvent('nyc-native-runtime-state',{detail:\(json)}))",completionHandler:nil)
+    }
+    func memoryWarning(){
+        record(.pressure,severity:.warning)
+        current?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('nyc-native-memory-warning'))",completionHandler:nil)
+    }
     func export()->URL?{
         guard let journal=journal,let root=evidenceRoot,let bytes=try? journal.exportData() else{return nil}
-        let url=root.appendingPathComponent("V7-native-export.jsonl")
-        do{try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true);try bytes.write(to:url,options:.atomic);return url}catch{return nil}
+        let url=root.appendingPathComponent("V7-native-export.json")
+        do{
+            let archive=try NYCDiagnosticRetention.export(journal:bytes,folder:root.appendingPathComponent("pixels"),ids:journal.referencedPixelIDs())
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            try archive.write(to:url,options:.atomic);return url
+        }catch{
+            detail="Diagnostic file write failed; journal remains in memory"
+            // Export from the native memory ring to a temporary file.
+            let fallback=FileManager.default.temporaryDirectory.appendingPathComponent("V7-"+journal.sessionID.uuidString+".jsonl")
+            do{try bytes.write(to:fallback,options:.atomic);return fallback}catch{return nil}
+        }
     }
 }
 @MainActor struct NYCV7DebugScreen:View{
@@ -294,6 +315,9 @@ import CryptoKit
         .statusBarHidden(true)
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)){_ in controller.inactive()}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)){_ in controller.foreground()}
+        .onReceive(NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)){_ in controller.publishRuntimeState()}
+        .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)){_ in controller.publishRuntimeState()}
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in controller.memoryWarning()}
         .onDisappear{controller.exit()}
         .sheet(isPresented:Binding(get:{exportURL != nil},set:{if !$0{exportURL=nil}})){
             if let url=exportURL{NYCV7Share(url:url)}

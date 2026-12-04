@@ -28,6 +28,11 @@ import Foundation
         var gpuProcessBytes:UInt64?=nil
         var targetFPS:Int?=nil
         var measuredFPS:Double?=nil
+        var thermalState:Int?=nil
+        var lowPowerMode:Bool?=nil
+        var liveResources:UInt64?=nil
+        var unknownResources:UInt64?=nil
+        var disposedResources:UInt64?=nil
         var valid:Bool {
             (artifactSHA256.map{$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}} ?? true) &&
             (completionKind.map{["gpu-completed","submitted-only"].contains($0)} ?? true) &&
@@ -36,6 +41,7 @@ import Foundation
             (height.map{$0>0 && $0<=16384} ?? true) &&
             (measuredFPS.map{$0.isFinite && $0>=0 && $0<=10000} ?? true) &&
             (targetFPS.map{$0>=0 && $0<=240} ?? true) &&
+            (thermalState.map{(0...3).contains($0)} ?? true) &&
             gpuProcessBytes==nil // unavailable to this adapter
         }
     }
@@ -113,6 +119,9 @@ import Foundation
             try exportData().write(to:journalURL,options:.atomic)}
         catch{storageError=true}
         return true
+    }
+    func referencedPixelIDs()->Set<UUID> {
+        Set((normal+critical+(firstFault.map{[$0]} ?? [])).compactMap{$0.evidence.visualSampleID})
     }
     func exportData()throws->Data {
         let header=Header(schema:2,sessionID:sessionID,droppedNormal:droppedNormal,droppedCritical:droppedCritical,

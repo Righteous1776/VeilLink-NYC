@@ -87,6 +87,7 @@ import Foundation
             guard journal.append(scope:request.scope,mono:t.mono,active:t.active,state:state,code:.heartbeat,severity:.info,backend:backend,quality:.original,evidence:e) else{throw IngressError.storage}
         }
         guard !journal.storageError else{throw IngressError.storage}
+        try NYCDiagnosticRetention.prunePixels(folder:folder,keeping:journal.referencedPixelIDs())
         lastFrames[p.generation]=p.completedFrames
         authority.acceptFrame(request:request,frame:f,receipt:.init(request:request,record:record))
     }
