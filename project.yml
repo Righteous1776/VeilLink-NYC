@@ -52,7 +52,10 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.nativeRC
           MARKETING_VERSION: "0.10.0"
           INFOPLIST_KEY_CFBundleDisplayName: "NYC V10 RC"
-          INFOPLIST_KEY_NYCReleaseCandidate: "V10-RC1"
+          INFOPLIST_FILE: Config/NativeRC-Info.plist
+          INFOPLIST_EXPAND_BUILD_SETTINGS: YES
+          NYC_RELEASE_CANDIDATE: "V10-RC1"
+          NYC_BUILD_COMMIT: "local-unrecorded"
   NYCV10UITests:
     type: bundle.ui-testing
     platform: iOS

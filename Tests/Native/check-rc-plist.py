@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Check actual built metadata; no post-build stamping or fallback."""
+import os,plistlib,sys
+from pathlib import Path
+p=Path(sys.argv[1])/"Info.plist"
+info=plistlib.loads(p.read_bytes())
+expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleShortVersionString":"0.10.0","NYCReleaseCandidate":"V10-RC1","NYCBuildCommit":os.environ["GITHUB_SHA"]}
+for k,v in expected.items():
+    if info.get(k)!=v:
+        raise SystemExit(f"RC Info.plist mismatch: {k}: expected {v!r}, actual {info.get(k)!r}")
+assert info.get("CFBundleExecutable")=="VeilLinkNYC",info.get("CFBundleExecutable")
+assert "UIInterfaceOrientationLandscapeLeft" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"
+assert "UIInterfaceOrientationLandscapeRight" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"
+print("RC metadata verified:",expected)

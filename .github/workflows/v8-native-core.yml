@@ -12,6 +12,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/**'
       - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
       - 'project.yml'
+      - 'Config/NativeRC-Info.plist'
       - '.github/workflows/v8-native-core.yml'
   workflow_dispatch:
 permissions:
@@ -45,7 +46,8 @@ jobs:
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V9SourceCheck build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
+          python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
   ios-build:
     needs: [world-compiler, ios-source-check]
     runs-on: macos-15
@@ -91,12 +93,11 @@ jobs:
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V8Derived build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V8Derived build
       - run: |
           set -eu
           APP=Build/V8Derived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
-          /usr/libexec/PlistBuddy -c "Delete :NYCBuildCommit" "$APP/Info.plist" || true
-          /usr/libexec/PlistBuddy -c "Add :NYCBuildCommit string $GITHUB_SHA" "$APP/Info.plist"
+          python3 Tests/Native/check-rc-plist.py "$APP"
           cmp Build/NativeWorld/world-lines.bin "$APP/NativeWorld/world-lines.bin"
           cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
           cmp Build/NativeWorld/world-massing.bin "$APP/NativeWorld/world-massing.bin"
@@ -170,12 +171,11 @@ jobs:
       - run: xcodegen generate --spec project.yml
       - run: |
           set -eu
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO INFOPLIST_KEY_NYCBuildCommit="$GITHUB_SHA" -derivedDataPath Build/V8Device build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V8Device build
       - run: |
           set -eu
           APP=Build/V8Device/Build/Products/NativeRC-iphoneos/VeilLinkNYC.app
-          /usr/libexec/PlistBuddy -c "Delete :NYCBuildCommit" "$APP/Info.plist" || true
-          /usr/libexec/PlistBuddy -c "Add :NYCBuildCommit string $GITHUB_SHA" "$APP/Info.plist"
+          python3 Tests/Native/check-rc-plist.py "$APP"
           node Tools/WorldCompiler/verify-native-packs.mjs "$APP/NativeWorld"
           python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
       - uses: actions/upload-artifact@v4
@@ -198,7 +198,7 @@ jobs:
       - run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult INFOPLIST_KEY_NYCBuildCommit="$GITHUB_SHA" test
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" test
           mkdir -p Build/V10UIEvidence
           xcrun xcresulttool get test-results summary --path Build/V10UI.xcresult > Build/V10UIEvidence/summary.json
           python3 Tests/Native/write-ui-evidence.py
