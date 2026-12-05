@@ -79,17 +79,22 @@ try:
         street_count=max(street_counts,default=0)
         tree_counts=[int(m.group(1)) for line in scoped for m in [re.search(r"V9_TREES_COMPLETED .*instances=(\d+) triangles=(\d+)",line)] if m and int(m.group(2))>0]
         tree_count=max(tree_counts,default=0)
+        vehicle_counts=[tuple(map(int,m.groups())) for line in scoped for m in [re.search(r"V9_VEHICLES_COMPLETED .*actors=(\d+) taxis=(\d+) brakes=(\d+)",line)] if m]
+        vehicles=max((x[0] for x in vehicle_counts),default=0)
+        taxis=max((x[1] for x in vehicle_counts),default=0)
+        brakes=max((x[2] for x in vehicle_counts),default=0)
+        vehicle_counts_valid=bool(vehicle_counts) and all(0<=t<=a and 0<=b<=a for a,t,b in vehicle_counts)
         hdr_test=any("V9_HDR_SELFTEST" in line and "pass=1" in line for line in scoped)
         shadow_test=any("V9_SHADOW_SELFTEST" in line and "pass=1" in line for line in scoped)
         failed=any("V8_RUNTIME_FAILURE" in line for line in scoped)
-        runtime_ok=bool(session and first and len(metrics)>=5 and counts_valid and selftest and shadow_test and hdr_test and street_count>100 and tree_count>0 and not failed)
+        runtime_ok=bool(session and first and len(metrics)>=5 and counts_valid and selftest and shadow_test and hdr_test and street_count>100 and tree_count>0 and vehicle_counts_valid and not failed)
         evidence={"device":dev["name"],"commit":commit,"bundleID":bundle,"configuration":"NativeRC","screenshot":path.name,"screenshotSHA256":hashlib.sha256(path.read_bytes()).hexdigest(),"width":width,"height":height,
                   "raw_width":raw_width,"raw_height":raw_height,"layout_width":lw,"layout_height":lh,"interface_orientation":orientation,
                   "normalized_from_display_native":normalized,"actual_landscape":landscape,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
                   "gpu_completed_static_triangles":static_count,"require_static":require_static,
                   "runtime_session":session,"same_command_first_frame":first,"metric_samples":len(metrics),
-                  "gpu_counts_valid":counts_valid,"gpu_culling_selftest":selftest,"gpu_shadow_selftest":shadow_test,"gpu_hdr_selftest":hdr_test,"gpu_completed_street_triangles":street_count,"gpu_completed_tree_instances":tree_count,"runtime_failure":failed,
+                  "gpu_counts_valid":counts_valid,"gpu_culling_selftest":selftest,"gpu_shadow_selftest":shadow_test,"gpu_hdr_selftest":hdr_test,"gpu_completed_street_triangles":street_count,"gpu_completed_tree_instances":tree_count,"gpu_completed_vehicles":vehicles,"gpu_completed_taxis":taxis,"gpu_completed_brakes":brakes,"vehicle_counts_valid":vehicle_counts_valid,"runtime_failure":failed,
                   "runtime_gate":runtime_ok,"require_runtime":require_runtime,
                   "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100) and (not require_runtime or runtime_ok),
                   "scope":"Simulator screenshot heuristic + native GPU completion, not fidelity or device certification"}

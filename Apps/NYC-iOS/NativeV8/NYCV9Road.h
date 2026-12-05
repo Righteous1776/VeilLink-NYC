@@ -1,0 +1,62 @@
+#ifndef NYC_V9_ROAD_H
+#define NYC_V9_ROAD_H
+#include "NYCV9Environment.h"
+// Source: tsl-materials.js hash2D, noise2D, roadPuddleField,
+// roadWetMasks and createRoadSurfaceMaterial. World-anchored coordinates.
+inline float roadHash(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
+inline float roadNoise(float2 p){
+    float2 i=floor(p),f=fract(p),u=f*f*(3-2*f);
+    return mix(mix(roadHash(i),roadHash(i+float2(1,0)),u.x),
+               mix(roadHash(i+float2(0,1)),roadHash(i+float2(1,1)),u.x),u.y);
+}
+inline float roadField(float2 p){
+    return roadNoise(p*float2(.095,.075))*.52+
+           roadNoise(p*float2(.25,.22)+float2(19.4,11.8))*.34+
+           roadNoise(p*.68+float2(-7.3,29.1))*.14+
+           (1-smoothstep(1.4,4.2,length(p-float2(1.6,122.8))))*.10;
+}
+inline float3 roadMasks(float field,float w){
+    float level=mix(.86,.56,saturate((w-.1)/.55));
+    return float3(smoothstep(level-.09,level-.015,field),
+                  smoothstep(level,level+.022,field)*smoothstep(.1,.22,w),
+                  smoothstep(.2,.8,w));
+}
+inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness){
+    float3 wet=roadMasks(roadField(p),wetness);
+    float damp=wet.x,puddle=wet.y,film=wet.z;
+    float pixelSize=length(fwidth(p)),dist=length(viewVector);
+    float detail=1-smoothstep(22.0,240.0,dist);
+    float grain=mix(.5,roadNoise(p*16),1-smoothstep(.02,.06,pixelSize));
+    float fine=mix(.5,roadNoise(p*3.2),1-smoothstep(.12,.4,pixelSize));
+    float patch=roadNoise(p*.18);
+    float stain=smoothstep(.52,.84,roadNoise(p*.42))*detail;
+    float seam=(1-smoothstep(0.0,.04,abs(patch-.52)))*.42*detail;
+    float3 base=mix(v9EnvRGB(0x2b2e33),v9EnvRGB(0x464a51),fine*.36+grain*.22+patch*.26);
+    base*=(1-stain*.32)*(1-seam);
+    float2 cell=floor(p/14),center=(cell+float2(roadHash(cell+13.7),roadHash(cell+29.1))*.6+.2)*14;
+    float md=length(p-center),mh=(1-smoothstep(.52,.60,md))*step(.66,roadHash(cell))*detail;
+    base=mix(base,v9EnvRGB(0x4a433c)*(sin(md*36)*.15+.85),mh);
+    base*=mix(mix(1.0,.72,damp),.60,puddle)*mix(1.0,.8,film);
+    float rough=mix(mix(.94,.38,max(film*.9,damp*.8)),.1,puddle);
+    float3 view=normalize(viewVector);
+    float fresnel=pow(1-saturate(view.y),5.0f)*.98+.02;
+    float metal=clamp(fresnel*1.6,0.0,.85)*max(puddle,film*.6);
+    // Derivative-filtered height gradient approximation to the original
+    // 3.2 mm and 1.6 mm aggregate bump. Standing water flattens the relief.
+    float h=((roadNoise(p*8.5)-.5)*.0032*(1-smoothstep(.025,.08,pixelSize))+
+             (roadNoise(p*36)-.5)*.0016*(1-smoothstep(.006,.02,pixelSize))*(1-film*.6))*(1-puddle);
+    float2 dx=dfdx(p),dy=dfdy(p);
+    float det=dx.x*dy.y-dx.y*dy.x;
+    if(abs(det)>1e-8){
+        float2 grad=float2(dfdx(h)*dy.y-dfdy(h)*dx.y,dx.x*dfdy(h)-dy.x*dfdx(h))/det;
+        n=normalize(n-float3(clamp(grad.x,-.3,.3),0,clamp(grad.y,-.3,.3)));
+    }
+    float3 color=base*v9Lighting(n,0,vis);
+    color+=v9Specular(n,view,base,rough,metal,vis);
+    // Analytic sky reflection only: no screen-space scene reflections yet.
+    float3 reflected=reflect(-view,n);
+    float3 sky=v9Sky(saturate(reflected.y));
+    float reflectWeight=fresnel*max(puddle*.9,film*.28);
+    return mix(color,sky,reflectWeight);
+}
+#endif

@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Road.h"
 using namespace metal;
 // V9 facade subset, source: Engine/Scene/js/buildings.js and tsl-materials.js.
 // Color swatches and facade dimensions are copied from the six original styles.
@@ -44,6 +45,7 @@ struct MassOut {
     float3 viewVector;
     float3 normal;
     float3 shadowPosition;
+    float2 worldXZ;
     float tone [[flat]];
     float wallSeed [[flat]];
     float legacy [[flat]];
@@ -84,7 +86,7 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     out.wallKind=(uint(info.z)>>(wallIndex*3u))&7u;
     out.wallUV=float2((face==2||face==4)?local.x+dims.x*.5:local.z+dims.z*.5,local.y+dims.y*.5);
     out.wallHeight=dims.y; out.wallWidth=(face==2||face==4)?dims.x:dims.z;
-    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.tone=info.y;
+    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.worldXZ=p.xz+u.xy;out.tone=info.y;
     out.wallSeed=floor(info.w+(face==2?-37.0f:face==3?17.0f:face==4?37.0f:-17.0f));
     out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
     return out;
@@ -115,7 +117,12 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     if(in.material>=6){
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
         float vis=v9ShadowVisibility(shadow,in.shadowPosition,in.normal);
-        return float4(v9Fog(albedo*v9Lighting(in.normal,in.worldY,vis),in.viewVector),1);
+        float3 color=albedo*v9Lighting(in.normal,in.worldY,vis);
+        if(in.material==6&&in.face==1){
+            // Original golden-hour road wetness, not an arbitrary global gloss.
+            color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,.38);
+        }
+        return float4(v9Fog(color,in.viewVector),1);
     }
     V9Style s=v9Styles[in.material];
     bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;
