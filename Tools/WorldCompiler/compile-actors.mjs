@@ -40,7 +40,13 @@ for(const [name,mesh] of [['bike',ride.bikeMesh],['motorcycle',ride.motorMesh]])
 const rider=binaryFloats([...ride.bikePose,...ride.motorPose]);
 await writeFile(resolve(out,'rider-poses.bin'),rider);
 index.ride.poses={bytes:rider.length,sha256:sha(rider),frames:49};
+const hm=capture.heli;
+if(!hm.length||hm.length%36||hm.length>12*200000)throw Error('helicopter mesh layout');
+for(let i=0;i<hm.length;i+=12)if(hm.slice(i,i+3).some(x=>Math.abs(x)>12)||![0,1,2,3,4,5].includes(hm[i+3])||![0,1,2].includes(hm[i+7]))throw Error('helicopter parts');
+const heli=binaryFloats(hm);index.helicopter={vertices:hm.length/12,bytes:heli.length,sha256:sha(heli)};
+await writeFile(resolve(out,'helicopter.bin'),heli);
 await writeFile(resolve(out,'actors.index.json'),JSON.stringify(index)+'\n');
+console.log('Original helicopter '+JSON.stringify(index.helicopter));
 console.log('Two-wheel assets '+JSON.stringify(index.ride));
 console.log('Original pedestrian '+JSON.stringify(index.person));
 console.log(JSON.stringify({vertices:index.vertices,lanes:index.lanes.length,links:index.lanes.reduce((a,l)=>a+l.links.length,0),bytes:index.bytes,sha256:index.sha256}));

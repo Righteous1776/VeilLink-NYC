@@ -104,5 +104,25 @@ int main(){
         nyc_world_destroy(ride);
     }
     std::cout<<"V10 two-wheel: independent clearance, collision, brake, no reverse PASS\n";
+    auto*flight=nyc_world_create();assert(flight);
+    nyc_world_reset_flight(flight,0);
+    nyc_world_flight_step(flight,0,0,1,1.0/60);
+    assert(nyc_world_flight_stats(flight).blocked==NYC_DRIVE_WAITING);
+    NYCAirObstacle tower{0,-20,3,3,0,0,25};
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(flight,x,z,nullptr,0,g.data(),2));
+        assert(nyc_world_set_air_cell(flight,x,z,&tower,1));
+    }
+    for(int i=0;i<60;++i)nyc_world_flight_step(flight,0,0,1,1.0/60);
+    assert(nyc_world_flight_stats(flight).altitude>5);
+    for(int i=0;i<180;++i)nyc_world_flight_step(flight,0,1,0,1.0/60);
+    assert(nyc_world_flight_stats(flight).blocked==NYC_DRIVE_COLLISION);
+    auto stopped=nyc_world_stats(flight);
+    for(int i=0;i<180;++i)nyc_world_flight_step(flight,0,0,1,1.0/60);
+    assert(nyc_world_flight_stats(flight).altitude>29);
+    for(int i=0;i<75;++i)nyc_world_flight_step(flight,0,1,0,1.0/60);
+    assert(nyc_world_stats(flight).z<stopped.z-5);
+    nyc_world_destroy(flight);
+    std::cout<<"V10 flight: resident geometry, ascent, height-dependent collision PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }

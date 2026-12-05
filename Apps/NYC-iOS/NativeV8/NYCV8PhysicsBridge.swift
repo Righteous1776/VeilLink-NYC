@@ -18,8 +18,10 @@ final class V8PhysicsBridge {
         for id in ready.subtracting(installed).sorted(by:{ $0.x == $1.x ? $0.z < $1.z : $0.x < $1.x }) {
             guard let masses=m[id],let surface=g[id] else { continue }
             var boxes=[NYCObstacle]()
+            var air=[NYCAirObstacle]()
             for i in stride(from:0,to:masses.vertices.count,by:3) {
                 let p=masses.vertices[i],d=masses.vertices[i+1]
+                if p.w<6 {air.append(NYCAirObstacle(x:p.x,z:p.z,halfX:d.x*0.5,halfZ:d.z*0.5,yaw:d.w,minY:p.y-d.y*0.5,maxY:p.y+d.y*0.5))}
                 // Only original massing that intersects the vehicle height.
                 if p.w<6 && p.y-d.y*0.5<2 && p.y+d.y*0.5>0.35 {
                     boxes.append(NYCObstacle(x:p.x,z:p.z,halfX:d.x*0.5,halfZ:d.z*0.5,yaw:d.w))
@@ -42,7 +44,8 @@ final class V8PhysicsBridge {
                     nyc_world_set_physics_cell(world,id.x,id.z,bp.baseAddress,UInt32(bp.count),tp.baseAddress,UInt32(tp.count))
                 }
             }
-            if ok != 0 { installed.insert(id) } else { error="Physics cell rejected: \(id.x),\(id.z)" }
+            let airOK=ok != 0 ? air.withUnsafeBufferPointer{nyc_world_set_air_cell(world,id.x,id.z,$0.baseAddress,UInt32($0.count))}:0
+            if ok != 0 && airOK != 0 { installed.insert(id) } else {nyc_world_remove_physics_cell(world,id.x,id.z); error="Physics cell rejected: \(id.x),\(id.z)" }
         }
         return error
     }

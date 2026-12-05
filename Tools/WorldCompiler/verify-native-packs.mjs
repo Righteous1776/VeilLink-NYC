@@ -48,6 +48,8 @@ for(const name of ['bike','motorcycle']){
 }
 const rider=await readFile(resolve(dir,'rider-poses.bin')),rp=index.ride.poses;
 if(rp.frames!==49||rider.length!==49*480||rider.length!==rp.bytes||createHash('sha256').update(rider).digest('hex')!==rp.sha256)throw Error('rider poses mismatch');
+const heli=await readFile(resolve(dir,'helicopter.bin')),hi=index.helicopter;
+if(!hi||hi.vertices<=0||hi.vertices%3||hi.bytes!==hi.vertices*48||heli.length!==hi.bytes||createHash('sha256').update(heli).digest('hex')!==hi.sha256)throw Error('helicopter pack mismatch');
 const trees=JSON.parse(await readFile(resolve(dir,'trees.index.json'),'utf8'));
 if(trees.schema!=='nyc-native-trees.v1'||trees.types.length!==15||trees.mips.length!==11||trees.count<=100)throw Error('tree schema');
 for(const name of ['trees-mesh.bin','trees-atlas.bin','trees-placements.json']){

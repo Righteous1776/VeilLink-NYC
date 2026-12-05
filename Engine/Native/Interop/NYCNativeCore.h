@@ -39,6 +39,12 @@ typedef struct {double heading,speed,groundY,lean,wheel,crank;uint32_t blocked,r
 void nyc_world_reset_ride(NYCWorld *world,double heading);
 void nyc_world_ride_step(NYCWorld *world,double steer,double throttle,uint32_t motor,double seconds);
 NYCRideStats nyc_world_ride_stats(const NYCWorld *world);
+typedef struct {float x,z,halfX,halfZ,yaw,minY,maxY;} NYCAirObstacle;
+typedef struct {double heading,speed,altitude,verticalSpeed,pitch,roll,rotor;uint32_t blocked,ready;} NYCFlightStats;
+int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObstacle *obstacles,uint32_t count);
+void nyc_world_reset_flight(NYCWorld *world,double heading);
+void nyc_world_flight_step(NYCWorld *world,double turn,double forward,double lift,double seconds);
+NYCFlightStats nyc_world_flight_stats(const NYCWorld *world);
 void nyc_world_trim(NYCWorld *world);
 // Reversible pressure mode. 0 normal, 1 suppress prediction/cache, 2 active only.
 void nyc_world_set_pressure(NYCWorld *world,uint32_t level);

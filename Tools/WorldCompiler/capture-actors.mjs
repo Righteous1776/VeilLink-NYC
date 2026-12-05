@@ -8,7 +8,7 @@ await build({stdin:{resolveDir:root,sourcefile:'native-actors-entry.js',contents
 import * as THREE from 'three/webgpu';
 import {ThirdPersonControllerManager} from './controllers.js';
 import {buildPersonGeometry,PersonRig} from './pedestrians.js';
-import {BODY_SPECS,buildCarGeometry} from './actor-models.js';
+import {BODY_SPECS,buildCarGeometry,buildHelicopterBodyGeometry,buildHelicopterMainRotorGeometry,buildHelicopterTailRotorGeometry} from './actor-models.js';
 import {buildCityGrid} from './city-grid.js';
 import {buildLandmarks} from './landmarks.js';
 import {buildRoadNetwork} from './road-network.js';
@@ -129,7 +129,16 @@ globalThis.nycCaptureActors=()=>{
   }
   rider.ride(new THREE.Group(),0,{seat:new THREE.Vector3(0,.78,-.35),bars:new THREE.Vector3(0,1.02,.53),gripHalf:.25,bracket:new THREE.Vector3(0,.44,-.25),crankLength:0});
   motorPose.push(...rider.pose.slice(0,120));
-  return {mesh,taxi,lanes,curves,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  const heli=[];
+  for(const [group,g,offset] of [[0,buildHelicopterBodyGeometry(),[0,0,0]],[1,buildHelicopterMainRotorGeometry(),[0,2.66,-.35]],[2,buildHelicopterTailRotorGeometry(),[.18,2.02,-5.62]]]){
+    const p=g.attributes.position,n=g.attributes.normal,part=g.attributes.partId;
+    if(!p||!n||!part)throw Error('original helicopter attributes');
+    for(let i=0;i<(g.index?g.index.count:p.count);i++){
+      const j=g.index?g.index.getX(i):i;
+      heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
+    }
+  }
+  return {mesh,taxi,lanes,curves,heli,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'actors.js')});

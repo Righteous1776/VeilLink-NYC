@@ -14,7 +14,7 @@ constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
 constexpr double carRadius=1.05, maxDriveSpeed=32.0;
-struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; };
+struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -33,6 +33,8 @@ struct NYCWorld {
     double walkAccumulator=0;
     NYCRideStats ride{};
     double rideAccumulator=0;
+    NYCFlightStats flight{};
+    double flightAccumulator=0;
     uint32_t check(double x,double z,double &height,double radius=carRadius) const {
         // All intersecting cells must be decoded before moving the footprint.
         for(int cx=tileIndex(x-radius);cx<=tileIndex(x+radius);++cx)
@@ -110,7 +112,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -290,6 +292,71 @@ extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint
         b.wheel=std::remainder(b.wheel+delta,6.283185307179586);
         if(!motor&&throttle>0)b.crank=std::remainder(b.crank+delta/3.2,6.283185307179586);
         s.vx=std::sin(b.heading)*b.speed;s.vz=-std::cos(b.heading)*b.speed;
+        ++s.tick;w->plan();
+    }
+}
+
+extern "C" int nyc_world_set_air_cell(NYCWorld*w,int32_t x,int32_t z,const NYCAirObstacle*o,uint32_t n){
+    if(!w||n>22000||(!o&&n))return 0;
+    auto it=w->physics.find({x,z});if(it==w->physics.end())return 0;
+    for(uint32_t i=0;i<n;++i){const auto&b=o[i];const float v[]={b.x,b.z,b.halfX,b.halfZ,b.yaw,b.minY,b.maxY};
+        for(float f:v)if(!std::isfinite(f)||std::abs(f)>1e6)return 0;
+        if(b.halfX<=0||b.halfZ<=0||b.minY>b.maxY)return 0;
+    }
+    try{it->second.air.clear();if(n)it->second.air.assign(o,o+n);it->second.airReady=true;return 1;}catch(...){return 0;}
+}
+static uint32_t flightClear(const NYCWorld*w,double x,double z,double y){
+    // Conservative game-only collision envelope, not aircraft simulation.
+    constexpr double radius=6.5;
+    for(int cx=tileIndex(x-radius);cx<=tileIndex(x+radius);++cx)
+      for(int cz=tileIndex(z-radius);cz<=tileIndex(z+radius);++cz){
+        auto it=w->physics.find({cx,cz});
+        if(it==w->physics.end()||!it->second.airReady)return NYC_DRIVE_WAITING;
+        for(const auto &b:it->second.air){
+            if(y-.25>b.maxY||y+3.4<b.minY)continue;
+            const double dx=x-b.x,dz=z-b.z,cs=std::cos(b.yaw),sn=std::sin(b.yaw);
+            const double ox=std::max(0.0,std::abs(dx*cs-dz*sn)-b.halfX);
+            const double oz=std::max(0.0,std::abs(dx*sn+dz*cs)-b.halfZ);
+            if(ox*ox+oz*oz<radius*radius)return NYC_DRIVE_COLLISION;
+        }
+      }
+    if(y<1){double ground=0;return w->check(x,z,ground,radius);}
+    return NYC_DRIVE_CLEAR;
+}
+extern "C" void nyc_world_reset_flight(NYCWorld*w,double heading){
+    if(!w)return;
+    w->flight={};w->flight.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
+    w->flight.altitude=.25;w->flightAccumulator=0;w->stats.vx=w->stats.vz=0;
+}
+extern "C" NYCFlightStats nyc_world_flight_stats(const NYCWorld*w){return w?w->flight:NYCFlightStats{};}
+extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,double lift,double dt){
+    if(!w||!std::isfinite(dt)||dt<=0)return;
+    turn=safe(turn);forward=safe(forward);lift=safe(lift);
+    w->flightAccumulator+=std::min(dt,.1);
+    for(int i=0;i<6&&w->flightAccumulator>=step-1e-12;++i){
+        w->flightAccumulator=std::max(0.0,w->flightAccumulator-step);
+        auto&s=w->stats;auto&f=w->flight;
+        f.blocked=flightClear(w,s.x,s.z,f.altitude);f.ready=f.blocked==NYC_DRIVE_CLEAR;
+        if(f.ready){
+            f.heading=std::remainder(f.heading+turn*1.45*step,6.283185307179586);
+            f.speed=forward!=0?std::clamp(f.speed+forward*24*step,-19.2,32.0):f.speed*std::max(0.0,1-step*1.8);
+            f.verticalSpeed=lift!=0?std::clamp(f.verticalSpeed+lift*22*step,-16.0,16.0):f.verticalSpeed*std::max(0.0,1-step*3.5);
+            // No ground taxi: climb first, then translate. Independent axial checks allow hover.
+            const double y=std::clamp(f.altitude+f.verticalSpeed*step,.25,380.0);
+            auto status=flightClear(w,s.x,s.z,y);
+            if(status==NYC_DRIVE_CLEAR){f.altitude=y;if(y<=.25||y>=380)f.verticalSpeed=0;}
+            else{f.verticalSpeed=0;f.blocked=status;}
+            if(f.altitude>1){
+                const double x=std::clamp(s.x+std::sin(f.heading)*f.speed*step,-worldLimit,worldLimit);
+                const double z=std::clamp(s.z-std::cos(f.heading)*f.speed*step,-worldLimit,worldLimit);
+                status=flightClear(w,x,z,f.altitude);
+                if(status==NYC_DRIVE_CLEAR){s.x=x;s.z=z;}else{f.speed=0;f.blocked=status;}
+            }else f.speed=0;
+        }else{f.speed=0;f.verticalSpeed=0;}
+        f.pitch+=(f.speed/32*.24-f.pitch)*std::min(1.0,step*5);
+        f.roll+=(-turn*.28-f.roll)*std::min(1.0,step*5);
+        f.rotor=std::remainder(f.rotor+35*step,6.283185307179586);
+        s.vx=std::sin(f.heading)*f.speed;s.vz=-std::cos(f.heading)*f.speed;
         ++s.tick;w->plan();
     }
 }
