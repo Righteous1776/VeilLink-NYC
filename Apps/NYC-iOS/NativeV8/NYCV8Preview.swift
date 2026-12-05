@@ -96,7 +96,10 @@ final class NYCV8PreviewModel: ObservableObject {
     private var timeMode:V9TimeMode = .golden
     @Published var timeLabel="Golden · 17:45"
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
-    func environmentMode()->V9TimeMode {lock.lock();defer{lock.unlock()};return timeMode}
+    private var weatherMode:V12WeatherMode = .automatic
+    @Published private(set) var weatherLabel="Automatic weather"
+    func setWeather(_ mode:V12WeatherMode){lock.lock();weatherMode=mode;lock.unlock();weatherLabel=mode.label}
+    func environmentSelection()->(V9TimeMode,V12WeatherMode) {lock.lock();defer{lock.unlock()};return (timeMode,weatherMode)}
     @Published var speedKPH=0
     @Published var altitude=0
     @Published var flightVertical=0.0
@@ -226,7 +229,13 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     V10Glass{
                         HStack(spacing:2){
-                            Menu{ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}}label:{
+                            Menu{
+                                ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}
+                                Divider()
+                                Menu("Weather · "+model.weatherLabel){
+                                    ForEach(V12WeatherMode.allCases,id:\.rawValue){weather in Button(weather.label){model.setWeather(weather)}}
+                                }
+                            }label:{
                                 if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
                                 else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
                             }.accessibilityIdentifier("nyc.time")
@@ -463,6 +472,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction()
     }
     private var cycleElapsed:Double=0
+    private var weather=V12Weather()
     private var previousTimeMode:V9TimeMode = .golden
     private var streetLights:V9StreetLights?
     private var lastReport: CFTimeInterval = 0
@@ -743,7 +753,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let stats = nyc_world_stats(world)
         // Simulation runs before actor encoding; rendering consumes copied poses.
         // Density changes govern new admissions; do not delete nearby actors.
-        let trafficNight=model.environmentMode().sample(elapsed:cycleElapsed).state.w
+        // Sample one environment snapshot before all dependent simulation/rendering.
+        let selection=model.environmentSelection()
+        let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
+        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
+        if timeMode == .cycle {cycleElapsed+=timestep}
+        if !facadeComparison {weather.advance(dt:timestep,mode:selection.1)}
+        let baseline=timeMode.sample(elapsed:cycleElapsed)
+        var environment=facadeComparison ? baseline:weather.apply(to:baseline)
+        let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
+        let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
+        let trafficNight=environment.state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
         let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
         let parkedObservations=parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? []
@@ -886,10 +906,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let chaseDistance=cameraRig.sampleDistance(limit:cameraDistance,dt:timestep)
         cameraDistance=firstPerson ? -active.eyeHeight:chaseDistance
-        let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
-        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
-        if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}
-        var environment=timeMode.sample(elapsed:cycleElapsed)
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         if libertyCapture {
             params.w=1.291
@@ -913,7 +929,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
-        var urban=SIMD4<Float>(facadeComparison ? 0:Float(now.truncatingRemainder(dividingBy:86400)),urbanEnvironment.available ? 1:0,0,0)
+        var urban=SIMD4<Float>(facadeComparison ? 0:Float(worldAuthority.clock.seconds.truncatingRemainder(dividingBy:86400)),urbanEnvironment.available ? 1:0,weatherUniform.z,weatherUniform.y)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
         lamps.withUnsafeBufferPointer{ptr in
@@ -1029,7 +1045,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
         streetTriangles+=furnitureTriangles
-        let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(now.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel) ?? 0
+        let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(worldAuthority.clock.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
@@ -1042,7 +1058,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
         encoder.endEncoding()
-        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel) else {fatal("HDR composite encoding failed");return}
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now
@@ -1136,7 +1152,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
-                        journal.record("environment","\(timeMode.rawValue) lamps=\(lampCount)")
+                        journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}

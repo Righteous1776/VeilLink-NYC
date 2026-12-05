@@ -9,8 +9,22 @@ inline float3 v9Tone(float3 x){
     // ACES fitted curve, display-referred SDR output, not EDR/HDR display.
     x=max(x,0.0f);return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
 }
+// Bounded analytic screen-space precipitation. Stable per-cell seed and
+// simulation-driven animation; no particles, textures or per-drop CPU work.
+inline float v12RainHash(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
+inline float v12RainLayer(float2 uv,float time,float aspect,float scale,float speed,float density){
+    float2 p=float2(uv.x*aspect,uv.y);
+    p.x+=p.y*.15;
+    p=float2(p.x*scale,p.y*scale*.28)-float2(time*.36,time*speed);
+    float2 cell=floor(p),f=fract(p);
+    float h=v12RainHash(cell),offset=v12RainHash(cell+19.7);
+    float width=mix(.018f,.043f,h);
+    float streak=1-smoothstep(width,width+.035f,abs(f.x-offset));
+    float tail=smoothstep(.08f,.25f,f.y)*(1-smoothstep(.45f,.92f,f.y));
+    return streak*tail*step(1-density,h);
+}
 fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> scene [[texture(0)]],
-    constant uint &legacy [[buffer(0)]],depth2d<float> depth [[texture(1)]],constant V9ScreenParams &screen [[buffer(1)]]){
+    constant uint &legacy [[buffer(0)]],depth2d<float> depth [[texture(1)]],constant V9ScreenParams &screen [[buffer(1)]],constant float4 &weather [[buffer(2)]]){
     constexpr sampler linearSampler(filter::linear,address::clamp_to_edge);
     float3 c=scene.sample(linearSampler,in.uv).rgb;
     if(legacy!=0)return float4(saturate(c),1);
@@ -42,6 +56,13 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
     for(uint i=0;i<8;i++){
         float3 q=scene.sample(linearSampler,in.uv+offsets[i]*texel*3).rgb;
         bloom+=max(q-float3(1.0),0.0f);
+    }
+    // Clear and diagnostic paths preserve the existing composite exactly.
+    if(weather.y>.002f){
+        float aspect=max(screen.camera.z,.1f);
+        float rain=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f);
+        rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f)*.58f;
+        c+=float3(.36,.43,.52)*rain*weather.y*.32f;
     }
     return float4(saturate(v9Encode(v9Tone((c+bloom*.018)*1.05))),1);
 }

@@ -48,3 +48,80 @@ enum V9TimeMode:String,CaseIterable {
         switch self{case .midday:return .midday;case .golden:return .golden;case .twilight:return .twilight;case .midnight:return .midnight;case .cycle:return .at(hour:17.75+elapsed/30)}
     }
 }
+
+enum V12WeatherMode:String,CaseIterable {
+    case automatic,clear,overcast,rain,fog
+    var label:String {
+        switch self {
+        case .automatic:return "Automatic weather"
+        case .clear:return "Clear"
+        case .overcast:return "Overcast"
+        case .rain:return "Rain"
+        case .fog:return "Fog"
+        }
+    }
+    var target:SIMD3<Double> {
+        switch self {
+        case .automatic,.clear:return .zero
+        case .overcast:return SIMD3(0.85,0,0.12)
+        case .rain:return SIMD3(1,0.85,0.30)
+        case .fog:return SIMD3(0.55,0,0.95)
+        }
+    }
+}
+
+/// Render-owner weather state; no real-world feed or wall clock. Rainfall,
+/// cloud cover, fog and retained surface water deliberately evolve separately.
+struct V12Weather {
+    private(set) var elapsed:Double=0
+    private(set) var cloud:Double=0
+    private(set) var rain:Double=0
+    private(set) var fog:Double=0
+    private(set) var water:Double=0
+    private(set) var current:V12WeatherMode = .clear
+    static func automatic(at time:Double)->V12WeatherMode {
+        guard time.isFinite else{return .clear}
+        let t=max(0,time).truncatingRemainder(dividingBy:540)
+        if t<90{return .clear}
+        if t<150{return .overcast}
+        if t<300{return .rain}
+        if t<375{return .overcast}
+        if t<450{return .fog}
+        return .clear
+    }
+    mutating func advance(dt:Double,mode:V12WeatherMode) {
+        guard dt.isFinite,dt>=0 else{return}
+        let step=min(dt,0.1)
+        elapsed+=step
+        current=mode == .automatic ? Self.automatic(at:elapsed):mode
+        let target=current.target
+        func approach(_ value:Double,_ goal:Double,_ tau:Double)->Double {
+            max(0,min(1,goal+(value-goal)*exp(-step/tau)))
+        }
+        cloud=approach(cloud,target.x,9)
+        rain=approach(rain,target.y,5)
+        fog=approach(fog,target.z,12)
+        // Rain accumulation is faster than evaporation, including after skies clear.
+        let waterTarget=min(1,rain*1.25)
+        water=approach(water,waterTarget,waterTarget>water ? 18:80)
+    }
+    func apply(to original:V9Environment)->V9Environment {
+        var e=original
+        let c=Float(cloud),f=Float(fog),r=Float(rain),w=Float(water)
+        e.sun.w*=1-0.76*c
+        // Linear RGB, dark overcast in daytime and muted sky at night.
+        let gray=mix3(V9Environment.rgb(0x89949e),V9Environment.rgb(0x17202c),e.state.w)
+        func sky(_ v:SIMD4<Float>,_ amount:Float)->SIMD4<Float>{
+            let rgb=mix3(SIMD3(v.x,v.y,v.z),gray,amount)
+            return SIMD4(rgb.x,rgb.y,rgb.z,v.w)
+        }
+        e.top=sky(e.top,c*0.8);e.horizon=sky(e.horizon,max(c*0.65,f*0.65))
+        e.hemi=sky(e.hemi,c*0.45);e.hemi.w*=1-c*0.18
+        e.state.x=min(1.65,e.state.x+c*0.48+f*0.18)
+        e.state.y=max(e.state.y,w)
+        e.state.z=min(0.012,e.state.z+f*0.0045+r*0.0018)
+        return e
+    }
+    private func mix3(_ a:SIMD3<Float>,_ b:SIMD3<Float>,_ t:Float)->SIMD3<Float>{a+(b-a)*max(0,min(1,t))}
+    var shader:SIMD4<Float> {SIMD4(Float(elapsed.truncatingRemainder(dividingBy:3600)),Float(rain),Float(cloud),Float(water))}
+}

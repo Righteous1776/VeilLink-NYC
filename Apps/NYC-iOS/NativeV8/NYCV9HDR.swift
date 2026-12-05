@@ -111,7 +111,7 @@ final class V9HDRRenderer {
     func release(_ lease:Lease){
         lock.lock();defer{lock.unlock()};busy[lease.slot]=false
     }
-    func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Bool{
+    func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float> = .zero)->Bool{
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=drawable;p.colorAttachments[0].loadAction = .dontCare
         p.colorAttachments[0].storeAction = .store
@@ -120,6 +120,8 @@ final class V9HDRRenderer {
         e.setRenderPipelineState(pipeline);e.setFragmentTexture(scene,index:0);e.setFragmentBytes(&flag,length:4,index:0)
         var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,0,0))
         e.setFragmentTexture(depth,index:1);e.setFragmentBytes(&screen,length:MemoryLayout<Screen>.stride,index:1)
+        var weatherParams=weather
+        e.setFragmentBytes(&weatherParams,length:16,index:2)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
         return true
     }
