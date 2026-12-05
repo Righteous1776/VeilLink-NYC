@@ -47,3 +47,36 @@ test('scene and postFX never submit if shadow phase fails',async()=>{
  assert.ok(!f.calls.includes('scene')&&!f.calls.includes('postfx'));
  assert.equal(s.node.shadow.autoUpdate,true);assert.equal(s.node.shadow.needsUpdate,true);
 });
+
+function batchedShadowFixture(){
+ const f=shadowFixture(),casters=Array.from({length:5},(_,id)=>({id,castShadow:true})),geom={},material={};
+ let dispatch;
+ const renders=[],clears=[];
+ f.renderer.getRenderObjectFunction=()=>dispatch;
+ f.renderer.setRenderObjectFunction=d=>dispatch=d;
+ f.renderer.clear=()=>clears.push('clear');
+ f.renderer.render=(scene,camera)=>{renders.push(camera);for(const obj of casters)dispatch(obj,scene,camera,geom,material,null,null,null,'opaque');};
+ f.node.updateShadow=function(frame){
+  const saved=dispatch,auto=f.renderer.autoClear;
+  dispatch=(obj,scene,camera)=>f.calls.push('caster-'+camera+'-'+obj.id);
+  try{this.renderShadow(frame)}finally{dispatch=saved;f.renderer.autoClear=auto;}
+ };
+ return {...f,casters,renders,clears,batchSize:2};
+}
+test('OMEGA shadow sub-batches cover exact original caster order and clear atlas once',async()=>{
+ const f=batchedShadowFixture();await stageV7SunShadow(f);
+ assert.deepEqual(f.calls.filter(x=>x.startsWith('caster')),Array.from({length:2},(_,i)=>Array.from({length:5},(_,j)=>'caster-'+i+'-'+j)).flat());
+ assert.equal(f.clears.length,1);assert.equal(f.renders.length,6);
+ assert.equal(f.calls.filter(x=>x.startsWith('v7-shadow-cascade')).length,6);
+ assert.equal(f.node.renderShadow,f.original);
+});
+test('OMEGA shadow batch detects changed order instead of skipping or duplicating draws',async()=>{
+ const f=batchedShadowFixture();f.drain=async()=>f.casters.reverse();
+ await assert.rejects(stageV7SunShadow(f),/caster order changed/);
+ assert.equal(f.node.renderShadow,f.original);
+});
+test('OMEGA failed fence prevents later shadow batches and cascades',async()=>{
+ const f=batchedShadowFixture();f.drain=async()=>{throw Error('GPU loss')};
+ await assert.rejects(stageV7SunShadow(f),/GPU loss/);
+ assert.equal(f.renders.length,1);assert.equal(f.calls.filter(x=>x.startsWith('caster')).length,2);
+});
