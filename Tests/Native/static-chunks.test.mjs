@@ -20,3 +20,15 @@ test('deterministic cell-local records, original colors and category counts',()=
     assert.ok([0x987654,0x123456].includes(a.binary.readFloatLE(i+12)));
   }
 });
+
+test('256m terrain cells preserve coarse local coordinates',()=>{
+ const capture={triangles:[-16,0,-16,320,0,-16,128,0,320,0x987654,2, 257,0,257,257,100,257,257,0,280,0x123456,1]};
+ const p=buildStaticPack(capture,{},256);
+ assert.equal(p.index.cellMeters,256);
+ assert.ok(p.index.chunks.length>4);
+ for(let i=0;i<p.binary.length;i+=16){
+   assert.ok(p.binary.readFloatLE(i)>=0&&p.binary.readFloatLE(i)<=256);
+   assert.ok(p.binary.readFloatLE(i+8)>=0&&p.binary.readFloatLE(i+8)<=256);
+ }
+ assert.throws(()=>splitTriangle([[0,0,0],[1,0,0],[0,0,1]],128));
+});
