@@ -77,6 +77,7 @@ final class V8LinePack {
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
     deinit { try? handle.close() }
+    var indexedCells:[V8CellID] {Array(entries.keys)}
     func contains(_ id:V8CellID)->Bool {entries[id] != nil}
     func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride }
     func read(_ id: V8CellID) throws -> V8LineChunk {
@@ -148,8 +149,8 @@ final class V8LinePack {
                 guard (1...4).contains(type), source < UInt32(sourceCount), u32(i+12) == 0,
                       [x,z,X,Z].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 64 })
                 else { throw V8PackError.invalid("Invalid line record \(id)") }
-                vertices.append(SIMD4(Float(x),Float(z),Float(type),0))
-                vertices.append(SIMD4(Float(X),Float(Z),Float(type),0))
+                vertices.append(SIMD4(Float(x),Float(z),Float(type),Float(source)))
+                vertices.append(SIMD4(Float(X),Float(Z),Float(type),Float(source)))
             }
         }
         return V8LineChunk(id:id,vertices:vertices)

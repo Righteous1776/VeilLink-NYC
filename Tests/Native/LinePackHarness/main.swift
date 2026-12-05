@@ -4,11 +4,13 @@ let pack = try V8LinePack(directory:root)
 let raw = try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("world-lines.index.json"))) as! [String:Any]
 let chunks = raw["chunks"] as! [[String:Any]]
 precondition(!chunks.isEmpty)
+precondition(pack.indexedCells.count==chunks.count)
 let first = chunks.first!
 let id = V8CellID(x:Int32(first["x"] as! Int),z:Int32(first["z"] as! Int))
 let chunk = try pack.read(id)
 precondition(chunk.vertices.count == (first["count"] as! Int)*2)
 precondition(chunk.vertices.allSatisfy{$0.x>=0 && $0.x<=64 && $0.y>=0 && $0.y<=64})
+precondition(chunk.vertices.allSatisfy{$0.w>=0 && $0.w.rounded()==$0.w && $0.w<Float(raw["sourceCount"] as! Int)})
 let empty = try pack.read(V8CellID(x:15625,z:15625)); precondition(empty.vertices.isEmpty)
 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:true)

@@ -94,18 +94,25 @@ final class NYCV8PreviewModel: ObservableObject {
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
     func environmentMode()->V9TimeMode {lock.lock();defer{lock.unlock()};return timeMode}
     @Published var speedKPH=0
+    @Published var mapPose=V10MapPose()
+    private var acceleratorHeld=false
+    private var brakeHeld=false
+    private var lookOffset:Float=0
+    func pedal(accelerator:Bool,held:Bool){lock.lock();defer{lock.unlock()};if accelerator{acceleratorHeld=held}else{brakeHeld=held};input.y=brakeHeld ? 1:acceleratorHeld ? -1:0}
+    func releaseControls(){lock.lock();input = .zero;acceleratorHeld=false;brakeHeld=false;lock.unlock()}
+    func setLook(_ value:Float){lock.lock();lookOffset=value;lock.unlock()}
     func setSteer(_ value:Double) { lock.lock(); input.x=value; lock.unlock() }
     func setThrottle(_ value:Double) { lock.lock(); input.y = -value; lock.unlock() }
-    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled; input = .zero; lock.unlock() }
+    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled; input = .zero; acceleratorHeld=false;brakeHeld=false;lookOffset=0; lock.unlock() }
     func move(_ x: Double, _ z: Double) {
         lock.lock(); defer { lock.unlock() }
         input = SIMD2(x, z)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
     func setYaw(_ yaw:Float) { lock.lock(); cameraYaw = yaw; lock.unlock() }
-    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool) {
+    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool, Float) {
         lock.lock(); defer { lock.unlock() }
-        let result = (input, trimRequested,cameraYaw,driving); trimRequested = false
+        let result = (input, trimRequested,cameraYaw,driving,lookOffset); trimRequested = false
         return result
     }
 }
@@ -141,74 +148,100 @@ private struct NYCV8SessionScreen: View {
         self.restart=restart
     }
     @Environment(\.scenePhase) private var phase
-    @State private var knob = CGSize.zero
-    @State private var yaw: Float = 0
-    @State private var driving = false
-    @State private var steering:CGFloat=0
-    var body: some View {
+    @StateObject private var map=V10OfflineMap()
+    @State private var yaw:Float=0
+    @State private var driving=false
+    @State private var look:Float=0
+    @State private var lookStart:Float?
+    @State private var mapOpen=false
+    @State private var diagnostics=false
+    @State private var profile=V10CacheProfile.selected
+    var body:some View {
         ZStack {
-            NYCV8MetalView(model: model, paused: phase != .active).ignoresSafeArea()
-            VStack {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("NYC V9 / "+model.phaseLabel.uppercased()).font(.headline.monospaced())
-                        Text(driving ? "Drive test · native vehicle / traffic" : "Original massing + landmark & ground mesh preview").font(.caption)
-                        Text(model.status).font(.caption.monospaced())
-                        Text(model.timeLabel).font(.caption2)
+            NYCV8MetalView(model:model,paused:phase != .active || mapOpen).ignoresSafeArea()
+            Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                .gesture(DragGesture(minimumDistance:4).onChanged{value in
+                    if lookStart==nil{lookStart=driving ? look:yaw}
+                    let next=(lookStart ?? 0)-Float(value.translation.width)*0.006
+                    if driving{look=max(-1.55,min(1.55,next));model.setLook(look)}
+                    else{yaw=next.remainder(dividingBy:2*Float.pi);model.setYaw(yaw)}
+                }.onEnded{_ in lookStart=nil})
+            VStack(spacing:8){
+                HStack(alignment:.top,spacing:10){
+                    V10Glass{
+                        HStack(spacing:8){
+                            Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65))}
+                        }
                     }
                     Spacer()
-                    if !driving {
-                        Slider(value:$yaw,in:-3.14159...3.14159).frame(width:120)
-                            .onChange(of:yaw) { model.setYaw($0) }.accessibilityLabel("Orbit camera")
+                    V10Glass{
+                        HStack(spacing:12){
+                            Menu{ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}}label:{Label(model.timeLabel,systemImage:"sun.max").font(.caption2)}
+                            Button{resetInput();mapOpen=true}label:{Image(systemName:"map")}
+                            Button{look=0;model.setLook(0)}label:{Image(systemName:"viewfinder")}
+                            Menu {
+                                Button(diagnostics ? "Hide diagnostics":"Show diagnostics"){diagnostics.toggle()}
+                                Menu("World cache (restart to apply)") {
+                                    ForEach(V10CacheProfile.allCases,id:\.rawValue){p in Button(p.label){profile=p;UserDefaults.standard.set(p.rawValue,forKey:V10CacheProfile.key)}}
+                                }
+                                Button("Trim cache"){model.requestTrim()}
+                                Button("Export black box"){do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
+                                Button("Resume saved observer"){resetInput();restart(true)}.disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
+                                Button("Restart from origin"){resetInput();restart(false)}
+                            }label:{Image(systemName:"ellipsis.circle")}
+                        }.font(.system(size:17,weight:.medium))
                     }
-                    Button(driving ? "Orbit" : "Drive") { resetInput(); driving.toggle(); model.setDriving(driving) }.buttonStyle(.borderedProminent)
-                    Menu {
-                        Menu("Environment") {
-                            ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}
-                        }
-                        Button("Trim cache"){model.requestTrim()}
-                        Button("Export black box"){
-                            do {document=V8JSONDocument(data:try model.exportData());exporting=true}
-                            catch {model.status="FAIL: export "+error.localizedDescription}
-                        }
-                        Button("Resume saved observer"){resetInput();restart(true)}
-                            .disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
-                        Button("Restart from origin"){resetInput();restart(false)}
-                    } label:{Image(systemName:"ellipsis.circle").font(.title2)}
                 }
-                Spacer()
-                HStack {
+                HStack(alignment:.top){
+                    Button{resetInput();mapOpen=true}label:{
+                        VStack(alignment:.leading,spacing:4){
+                            Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
+                            V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
+                                .frame(width:146,height:88).clipShape(RoundedRectangle(cornerRadius:10))
+                        }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
+                    }.buttonStyle(.plain).accessibilityLabel("Open offline city map")
+                    Spacer()
+                    if driving{V10Glass{VStack(alignment:.trailing,spacing:1){Text("SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}}}}
+                }
+                Spacer(minLength:0)
+                if diagnostics || model.status.hasPrefix("FAIL:"){
+                    Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
+                }
+                HStack(alignment:.bottom,spacing:12){
+                    V10TouchStick(driving:driving){x,z in if driving{model.setSteer(x)}else{model.move(x,z)}}
+                    Spacer()
+                    V10Glass{
+                        HStack(spacing:8){
+                            modeButton("globe.americas",title:"Orbit",selected:!driving){resetInput();driving=false;look=0;model.setDriving(false)}
+                            modeButton("car.fill",title:"Drive",selected:driving){resetInput();driving=true;look=0;model.setDriving(true)}
+                            Image(systemName:"figure.walk").opacity(0.28).accessibilityLabel("Walking not yet available")
+                            Image(systemName:"bicycle").opacity(0.28).accessibilityLabel("Cycling not yet available")
+                            Image(systemName:"airplane").opacity(0.28).accessibilityLabel("Flight not yet available")
+                        }
+                    }
+                    Spacer()
                     if driving {
-                        V8DriveHUD(speed:model.speedKPH,steer:{model.setSteer($0)},throttle:{model.setThrottle($0)})
-                    } else {
-                    ZStack {
-                        Circle().fill(.black.opacity(0.65)).frame(width: 112,height: 112)
-                        Circle().fill(.white.opacity(0.75)).frame(width: 42,height: 42).offset(knob)
-                    }.contentShape(Circle())
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                        .onChanged { value in
-                            let x = value.translation.width, y = value.translation.height
-                            let scale = max(1, hypot(x,y)/35)
-                            knob = CGSize(width:x/scale,height:y/scale)
-                            model.move(Double(knob.width/35),Double(knob.height/35))
-                        }.onEnded { _ in resetInput() })
-                    .accessibilityLabel("Move streaming observer")
-                    Spacer()
-                    }
+                        V10TouchPedal(title:"BRAKE / REV",icon:"pedal.brake"){model.pedal(accelerator:false,held:$0)}
+                        V10TouchPedal(title:"GAS",icon:"pedal.accelerator"){model.pedal(accelerator:true,held:$0)}
+                    }else{Color.clear.frame(width:140,height:1).allowsHitTesting(false)}
                 }
-            }.padding(18).foregroundColor(.white)
+            }.padding(.horizontal,16).padding(.vertical,8).foregroundColor(.white)
         }
         .background(Color.black)
-        .onChange(of: phase) { value in resetInput();model.lifecycle(active:value == .active) }
-        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active)}
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.requestTrim() }
-        .onDisappear { resetInput();model.lifecycle(active:false) }
-        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-V8-blackbox"){ result in
-            if case .failure(let error)=result {model.status="Export: "+error.localizedDescription}
-        }
+        .onAppear{map.load()}
+        .onChange(of:phase){value in resetInput();model.lifecycle(active:value == .active)}
+        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active && !mapOpen)}
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
+        .onDisappear{resetInput();model.lifecycle(active:false)}
+        .fullScreenCover(isPresented:$mapOpen){V10FullMap(map:map,pose:model.mapPose){mapOpen=false}}
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
     }
-    private func resetInput() { knob = .zero; model.move(0,0) }
+    private func modeButton(_ icon:String,title:String,selected:Bool,action:@escaping()->Void)->some View {
+        Button(action:action){Image(systemName:icon).font(.system(size:17,weight:.semibold)).frame(width:36,height:36).foregroundColor(selected ? .black:.white).background(selected ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:11))}.buttonStyle(.plain).accessibilityLabel(title)
+    }
+    private func resetInput(){model.releaseControls()}
 }
 
 // Record actual UIKit orientation and layout independently of simctl pixels.
@@ -297,6 +330,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var massCount = 0
     private var lastVisible = Set<V8CellID>()
     private var pressure=V8PressurePolicy()
+    private let cacheProfile=V10CacheProfile.selected
     private var lastMetricLog:CFTimeInterval=0
     private func logFrameMetrics(cpu:Double,gpu:Double,cache:Int,buffers:Int,pressure:UInt32,thermal:Int,candidates:Int,visible:Int) {
         logger.notice("V8_FRAME_METRICS session=\(self.model.journal.session,privacy:.public) cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
@@ -394,13 +428,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
                 guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
             }
-            lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
-            staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
-            sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            lineStore = V8LineStore(directory:directory,budget:cacheProfile.mib(24,40),kind:.massing)
+            staticStore = V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.staticMesh)
+            sceneryStore=V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.scenery)
             furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             streetLights=V9StreetLights(directory:directory)
-            streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
-            skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
+            streetStore=V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.street)
+            skylineStore=V8LineStore(directory:directory,budget:cacheProfile.mib(16,24),kind:.skyline)
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
@@ -451,7 +485,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (requestedInput, trim, yaw, requestedDriving) = model.takeInput()
+        let (requestedInput, trim, yaw, requestedDriving,lookOffset) = model.takeInput()
         let facadeComparison=ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
         let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
         let input=canMove ? requestedInput:SIMD2<Double>.zero
@@ -478,14 +512,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let demands = tiles.prefix(count).map {
             V8LineStore.Demand(id:V8CellID(x:$0.x,z:$0.z),priority:$0.state)
         }
-        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:9,pressure:pressureLevel)
-        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:7,pressure:pressureLevel)
+        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:cacheProfile == .expanded ? 10:9,pressure:pressureLevel)
+        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:cacheProfile == .expanded ? 9:7,pressure:pressureLevel)
         let snapshot = lineStore.reconcile(massDemands,trim:trimmed)
         let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed)
         let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
         let skyline=skylineStore.reconcile(V9VisualCoverage.skyline(x:stats.x,z:stats.z,pressure:pressureLevel),trim:trimmed)
         let skylineVisible=Set(skyline.chunks.map(\.id))
-        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:4,pressure:pressureLevel),trim:trimmed)
+        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:cacheProfile == .expanded ? 6:4,pressure:pressureLevel),trim:trimmed)
         let streetIDs=Set(street.chunks.map(\.id))
         streetBuffers=streetBuffers.filter{streetIDs.contains($0.key)}
         let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))
@@ -565,11 +599,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
-        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading) : yaw)
+        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading)+lookOffset : yaw)
         var cameraDistance:Float=9
         if driving && drive.ready != 0 {
             for distance in stride(from:3.0,through:9.0,by:0.5) {
-                let p=nyc_world_probe_drive(world,stats.x-sin(drive.heading)*distance,stats.z+cos(drive.heading)*distance)
+                let p=nyc_world_probe_drive(world,stats.x+Double(sin(params.w))*distance,stats.z+Double(cos(params.w))*distance)
                 if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(2.5,distance-0.5));break}
             }
         }
@@ -691,7 +725,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if shouldReport {
             lastReport = now
             let speed=Int(abs(drive.speed)*3.6)
-            DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
+            let pose=V10MapPose(x:stats.x,z:stats.z,heading:driving ? drive.heading : -Double(yaw))
+            DispatchQueue.main.async { [weak model] in model?.speedKPH=speed;model?.mapPose=pose }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
             boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
