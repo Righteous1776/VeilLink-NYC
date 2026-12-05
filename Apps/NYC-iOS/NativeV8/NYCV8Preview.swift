@@ -150,6 +150,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var staticStore: V8LineStore?
     private var sceneryStore: V8LineStore?
     private var boroughRenderer:V8BoroughRenderer?
+    private var terrainRenderer:V8TerrainRenderer?
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
     private var staticBuffers = [V8CellID:MTLBuffer]()
@@ -212,12 +213,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil else { report("FAIL: depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            guard ["world-massing","world-static","world-scenery","world-boroughs"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
+            guard ["world-massing","world-static","world-scenery","world-boroughs","world-terrain"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
                 report("FAIL: offline NativeWorld massing or static pack missing"); return
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             queue = q; view.delegate = self
@@ -353,6 +355,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             sceneryTriangles += chunk.vertices.count/3
         }
+        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,trim:trimmed) ?? 0
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // This is a flat-color native approximation, not original water TSL.
         let loX=max(-30000.0,stats.x-1200),hiX=min(30000.0,stats.x+1200)
@@ -378,14 +381,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let speed=Int(abs(drive.speed)*3.6)
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
         }
-        let issue = snapshot.error ?? staticSnapshot.error ?? scenery.error ?? boroughRenderer?.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
+        let issue = snapshot.error ?? staticSnapshot.error ?? scenery.error ?? boroughRenderer?.error ?? terrainRenderer?.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
-        let cpuBytes=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+(boroughRenderer?.cpuBytes ?? 0)
-        let gpuBytes=(massBuffer?.length ?? 0)+staticBuffers.values.reduce(0){$0+$1.length}+sceneryBuffers.values.reduce(0){$0+$1.length}+(boroughRenderer?.gpuBytes ?? 0)
+        let cpuBytes=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)
+        let gpuBytes=(massBuffer?.length ?? 0)+staticBuffers.values.reduce(0){$0+$1.length}+sceneryBuffers.values.reduce(0){$0+$1.length}+(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let completedStatic = staticTriangles
         let hasLines = count3D > 0
         let semaphore = frames

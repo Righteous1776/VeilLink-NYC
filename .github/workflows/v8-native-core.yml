@@ -69,6 +69,8 @@ jobs:
           cmp Build/NativeWorld/actors.index.json "$APP/NativeWorld/actors.index.json"
           cmp Build/NativeWorld/world-boroughs.bin "$APP/NativeWorld/world-boroughs.bin"
           cmp Build/NativeWorld/world-boroughs.index.json "$APP/NativeWorld/world-boroughs.index.json"
+          cmp Build/NativeWorld/world-terrain.bin "$APP/NativeWorld/world-terrain.bin"
+          cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
       - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
       - uses: actions/upload-artifact@v4
         with:
@@ -130,6 +132,9 @@ jobs:
       - run: node Tools/WorldCompiler/capture-boroughs.mjs
       - run: python Tools/WorldCompiler/capture-boroughs.py
       - run: node Tools/WorldCompiler/compile-boroughs.mjs
+      - run: node Tools/WorldCompiler/capture-terrain.mjs
+      - run: python Tools/WorldCompiler/capture-terrain.py
+      - run: node Tools/WorldCompiler/compile-terrain.mjs
       - run: node Tools/WorldCompiler/verify-native-packs.mjs
       - uses: actions/upload-artifact@v4
         with:

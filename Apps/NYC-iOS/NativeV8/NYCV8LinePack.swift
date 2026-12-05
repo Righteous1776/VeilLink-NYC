@@ -13,15 +13,15 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing, staticMesh, scenery, boroughs
+    case lines, massing, staticMesh, scenery, boroughs, terrain
     var stem: String {
-        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs" }
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs"; case .terrain:return "world-terrain" }
     }
     var schema: String {
-        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery,.terrain:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
     }
     var vectorsPerRecord: Int { self == .lines ? 2 : self == .boroughs ? 4 : 3 }
-    var cellMeters:Int { self == .boroughs ? 256 : 64 }
+    var cellMeters:Int { self == .boroughs || self == .terrain ? 256 : 64 }
     var recordBytes:Int { self == .boroughs ? 64 : 48 }
 }
 struct V8LineChunk {
@@ -108,12 +108,12 @@ final class V8LinePack {
                     for j in stride(from:0,to:16,by:4){vertices.append(SIMD4(v[j],v[j+1],v[j+2],v[j+3]))}
                     continue
                 }
-                if kind == .staticMesh || kind == .scenery {
+                if kind == .staticMesh || kind == .scenery || kind == .terrain {
                     for j in 0..<3 {
                         let o = i+j*16
                         let v = (0..<4).map { Float(bitPattern:u32(o+$0*4)) }
-                        guard v.allSatisfy({$0.isFinite}), v[0]>=0, v[0]<=64,
-                              v[2]>=0,v[2]<=64,abs(v[1])<=10_000,
+                        guard v.allSatisfy({$0.isFinite}), v[0]>=0, v[0]<=Float(kind.cellMeters),
+                              v[2]>=0,v[2]<=Float(kind.cellMeters),abs(v[1])<=10_000,
                               v[3]>=0,v[3]<=16_777_215,v[3].rounded(.towardZero)==v[3] else {
                             throw V8PackError.invalid("Invalid static triangle")
                         }

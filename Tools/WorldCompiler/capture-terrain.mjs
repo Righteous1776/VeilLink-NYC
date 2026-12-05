@@ -1,0 +1,52 @@
+import {build} from 'esbuild';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {resolve,dirname} from 'node:path';
+import {createHash} from 'node:crypto';
+const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture'),original=resolve(root,'boroughs.js');
+await mkdir(out,{recursive:true});
+const anchor='  const buildingMat = createBoroughBuildingMaterial();';
+let patched=0;
+await build({stdin:{resolveDir:root,sourcefile:'native-terrain-entry.js',contents:`
+import * as THREE from 'three/webgpu';
+import {buildBoroughs} from './boroughs.js';
+globalThis.nycCaptureTerrain=()=>{
+ const scene=new THREE.Scene(), group=buildBoroughs(scene).nativeTerrain;
+ scene.updateMatrixWorld(true);
+ const triangles=[],p=new THREE.Vector3(),matrix=new THREE.Matrix4(),world=new THREE.Matrix4();
+ const stats={ground:0,landmark:0};
+ group.traverse(obj=>{
+   if(!obj.isMesh||!obj.visible)return;
+   const pos=obj.geometry?.attributes?.position,idx=obj.geometry?.index;
+   if(!pos||pos.itemSize!==3||Array.isArray(obj.material))throw Error('unsupported terrain mesh');
+   const ground=['BoroughLand','BoroughBulkheads','Palisades'].includes(obj.name);
+   const rgb=ground?(obj.name==='BoroughBulkheads'?0x77766e:0x687b59):(obj.material?.color?.getHex()??0xb0b6bb);
+   const n=idx?idx.count:pos.count;
+   if(n%3)throw Error('nontriangle terrain');
+   for(let inst=0;inst<(obj.isInstancedMesh?obj.count:1);inst++){
+     if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);}
+     else world.copy(obj.matrixWorld);
+     for(let i=0;i<n;i+=3){
+       for(let j=0;j<3;j++){
+         p.fromBufferAttribute(pos,idx?idx.getX(i+j):i+j).applyMatrix4(world);
+         triangles.push(p.x,p.y,p.z);
+       }
+       triangles.push(rgb,ground?2:1);
+       stats[ground?'ground':'landmark']++;
+     }
+   }
+ });
+ if(stats.ground<100||stats.landmark<100)throw Error('missing original terrain or landmarks');
+ return {triangles,stats};
+};
+`},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'terrain.js'),
+plugins:[{name:'original-borough-list',setup(b){b.onLoad({filter:/boroughs\.js$/},async args=>{
+ if(resolve(args.path)!==original)return;
+ const source=await readFile(args.path,'utf8');
+ if(source.split(anchor).length!==2)throw Error('borough capture anchor changed');
+ patched++;
+ return {contents:source.replace(anchor,'  parts.build(group); scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
+});}}]});
+if(patched!==1)throw Error('borough hook count');
+const provenance={};
+for(const name of ['boroughs.js','city-config.js','nyc-geodata.js','tsl-materials.js'])provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
+await writeFile(resolve(out,'terrain-provenance.json'),JSON.stringify(provenance));

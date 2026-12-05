@@ -17,16 +17,17 @@ function area(a,b,c){
   const u=b.map((n,i)=>n-a[i]),v=c.map((n,i)=>n-a[i]);
   return Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])/2;
 }
-export function splitTriangle(tri){
+export function splitTriangle(tri,cell=CELL){
+  if(cell!==64&&cell!==256)throw Error('unsupported cell size');
   if(tri.length!==3||tri.some(v=>v.length!==3||v.some(n=>!Number.isFinite(n)||Math.abs(n)>1e6)))throw Error('invalid triangle');
   const originalArea=area(...tri);
   if(originalArea<1e-10)return [];
   const out=[];
-  for(let x=Math.floor(Math.min(...tri.map(p=>p[0]))/CELL);x<=Math.floor(Math.max(...tri.map(p=>p[0]))/CELL);x++){
-    const xp=clip(clip(tri,0,x*CELL,1),0,(x+1)*CELL,-1);
+  for(let x=Math.floor(Math.min(...tri.map(p=>p[0]))/cell);x<=Math.floor(Math.max(...tri.map(p=>p[0]))/cell);x++){
+    const xp=clip(clip(tri,0,x*cell,1),0,(x+1)*cell,-1);
     if(xp.length<3)continue;
-    for(let z=Math.floor(Math.min(...xp.map(p=>p[2]))/CELL);z<=Math.floor(Math.max(...xp.map(p=>p[2]))/CELL);z++){
-      const p=clip(clip(xp,2,z*CELL,1),2,(z+1)*CELL,-1);
+    for(let z=Math.floor(Math.min(...xp.map(p=>p[2]))/cell);z<=Math.floor(Math.max(...xp.map(p=>p[2]))/cell);z++){
+      const p=clip(clip(xp,2,z*cell,1),2,(z+1)*cell,-1);
       for(let j=1;j+1<p.length;j++){
         const t=[p[0],p[j],p[j+1]];
         if(area(...t)>1e-10)out.push({x,z,tri:t});
@@ -37,7 +38,7 @@ export function splitTriangle(tri){
   if(Math.abs(covered-originalArea)>Math.max(1e-7,originalArea*1e-8))throw Error('triangle area not preserved');
   return out;
 }
-export function buildStaticPack(capture,provenance){
+export function buildStaticPack(capture,provenance,cell=CELL){
   const flat=capture.triangles;
   if(!Array.isArray(flat)||flat.length%11||flat.length/11>1_000_000)throw Error('invalid static capture');
   const cells=new Map();let fragments=0,degenerate=0;
@@ -46,7 +47,7 @@ export function buildStaticPack(capture,provenance){
     const tri=[flat.slice(i,i+3),flat.slice(i+3,i+6),flat.slice(i+6,i+9)];
     const rgb=flat[i+9],category=flat[i+10];
     if(!Number.isInteger(rgb)||rgb<0||rgb>0xffffff||![1,2].includes(category))throw Error('invalid static material');
-    const parts=splitTriangle(tri);
+    const parts=splitTriangle(tri,cell);
     if(!parts.length){degenerate++;continue;}
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
@@ -54,7 +55,7 @@ export function buildStaticPack(capture,provenance){
       if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[]});
       const b=Buffer.alloc(STRIDE);
       part.tri.forEach((v,j)=>{
-        const local=[Math.max(0,Math.min(CELL,v[0]-part.x*CELL)),v[1],Math.max(0,Math.min(CELL,v[2]-part.z*CELL))];
+        const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
         local.forEach((n,k)=>b.writeFloatLE(n,j*16+k*4));
         b.writeFloatLE(rgb,j*16+12);
       });
@@ -70,6 +71,6 @@ export function buildStaticPack(capture,provenance){
     buffers.push(buf);offset+=buf.length;
   }
   const binary=Buffer.concat(buffers);
-  return {binary,index:{schema:'nyc-native-static.v1',cellMeters:CELL,recordBytes:STRIDE,
+  return {binary,index:{schema:'nyc-native-static.v1',cellMeters:cell,recordBytes:STRIDE,
     sourceCount:flat.length/11,counts,degenerate,fragments,bytes:binary.length,binarySHA256:sha(binary),sourceProvenance:provenance,chunks}};
 }
