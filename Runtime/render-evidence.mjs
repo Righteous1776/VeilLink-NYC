@@ -36,6 +36,59 @@ export function sampleWebGLFrame(gl,width,height) {
   }
   return gl.isContextLost()?{outcome:'failed',reason:'context-lost'}:result;
 }
+// Queue reads of the actual default framebuffer before yielding. A PBO owns
+// the bytes across the GPU fence; getBufferSubData happens only AFTER that
+// fence. The renderer's framebuffer and pixel pack state are restored.
+export function beginWebGLFrameReadback(gl,width,height) {
+  const immediate=result=>({kind:'synchronous',read:()=>result,dispose(){}});
+  if(!gl||gl.isContextLost())return immediate({outcome:'failed',reason:'context-lost'});
+  if(width!==gl.drawingBufferWidth||height!==gl.drawingBufferHeight||width<2||height<2)
+    return immediate({outcome:'unverified',reason:'viewport-mismatch'});
+  if(typeof gl.getBufferSubData!=='function'||typeof gl.createBuffer!=='function'||gl.PIXEL_PACK_BUFFER===undefined)
+    return immediate(sampleWebGLFrame(gl,width,height));
+  let pbo=null,disposed=false,queued=false,read=false;
+  const packKeys=[gl.PACK_ALIGNMENT,gl.PACK_ROW_LENGTH,gl.PACK_SKIP_PIXELS,gl.PACK_SKIP_ROWS];
+  const saved=packKeys.map(k=>gl.getParameter(k));
+  const previous=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  const previousPBO=gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+  let defaultRead,haveDefault=false;
+  const check=label=>{if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw Error('PBO '+label);};
+  const dispose=()=>{if(!disposed){disposed=true;if(pbo)gl.deleteBuffer(pbo);}};
+  try {
+    pbo=gl.createBuffer();if(!pbo)throw Error('PBO allocation failed');
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
+    defaultRead=gl.getParameter(gl.READ_BUFFER);haveDefault=true;gl.readBuffer(gl.BACK);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,64,gl.STREAM_READ);
+    for(let j=0;j<packKeys.length;j++)gl.pixelStorei(packKeys[j],j===0?1:0);
+    check('setup');
+    let i=0;
+    for(const y of [.125,.375,.625,.875])for(const x of [.125,.375,.625,.875]){
+      gl.readPixels(Math.floor(x*(width-1)),Math.floor(y*(height-1)),1,1,gl.RGBA,gl.UNSIGNED_BYTE,i);
+      check('readPixels');i+=4;
+    }
+    queued=true;
+  } finally {
+    // Restore state on every exit, including context loss or allocation failure.
+    try {
+      for(let j=0;j<packKeys.length;j++)gl.pixelStorei(packKeys[j],saved[j]);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,previousPBO);
+      if(haveDefault)gl.readBuffer(defaultRead);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,previous);
+      if(!gl.isContextLost())check('restore');
+    } catch(error){dispose();throw error;}
+    if(!queued)dispose();
+  }
+  return {kind:'pbo',dispose,read(){
+    if(disposed||read||!queued)throw Error('PBO readback ownership invalid');
+    read=true;
+    if(gl.isContextLost())throw Error('PBO context lost after fence');
+    const savedBinding=gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+    const pixels=new Uint8Array(64);
+    try{gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,pixels);check('getBufferSubData');}
+    finally{gl.bindBuffer(gl.PIXEL_PACK_BUFFER,savedBinding);}
+    return {...classifySamples(pixels),rgba:Array.from(pixels)};
+  }};
+}
 export class RenderEvidenceLedger {
   constructor(scope,backend,quality){
     if(!scope||!['webgl2','webgpu'].includes(backend)||!['original','compatibility-direct'].includes(quality))throw Error('invalid render scope');
