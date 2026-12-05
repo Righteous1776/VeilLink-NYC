@@ -11,6 +11,19 @@ import UniformTypeIdentifiers
 final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     @Published var phaseLabel = "boot"
+    @Published private(set) var retiring=false
+    fileprivate var retireSession:((@escaping(Bool)->Void)->Void)?
+    func requestRestart(resume:Bool,perform:@escaping(Bool)->Void){
+        guard !retiring else{return}
+        guard Self.candidateEnabled else{perform(resume);return}
+        guard let retireSession else{status="FAIL: runtime owner unavailable; relaunch app";return}
+        retiring=true;status="Retiring previous runtime…"
+        retireSession{[weak self] drained in
+            guard let self else{return}
+            if drained {perform(resume)}
+            else {self.status="FAIL: old resources still in flight; relaunch app after completion";self.persist()}
+        }
+    }
     @Published private(set) var architectureProbe="waiting"
     #if targetEnvironment(simulator)
     let architectureProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-render-admission-hold")
@@ -315,8 +328,8 @@ private struct NYCV8SessionScreen: View {
                                 Button(model.soundLabel){model.toggleSound()}
                                 Button("Trim cache"){model.requestTrim()}
                                 Button("Export black box"){do{resetInput(cancel:true);document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
-                                Button("Resume saved observer"){resetInput();restart(true)}.disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
-                                Button("Restart from origin"){resetInput();restart(false)}
+                                Button("Resume saved observer"){resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)}.disabled(model.retiring || NYCV8PreviewModel.savedCheckpoint()==nil)
+                                Button("Restart from origin"){resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)}.disabled(model.retiring)
                             }label:{Image(systemName:"ellipsis.circle").frame(minWidth:44,minHeight:44)}.accessibilityIdentifier("nyc.settings")
                         }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
                     }
@@ -557,6 +570,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     }
     init(model: NYCV8PreviewModel) {
         self.model=model;self.runtime=V12RuntimeComposition(model:model);super.init()
+        model.retireSession={[weak self] completion in
+            guard let self else{completion(false);return}
+            self.retireForRestart(completion:completion)
+        }
         runtime.startHealth{[weak self] message in
             guard let self else{return}
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
@@ -565,6 +582,38 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
     }
 
+    /// User-initiated candidate restart. Keep old owner alive while waiting
+    /// for actual callbacks. No semaphore fabrication or cross-session reuse.
+    private func retireForRestart(completion:@escaping(Bool)->Void){
+        let epoch=model.journal.beginRetirement()
+        simulation.retire(epoch:epoch)
+        audio.retire(epoch:epoch)
+        let deadline=ProcessInfo.processInfo.systemUptime+30
+        func poll(){
+            // All draw mutations are serialized. Drop the five monitored
+            // stores only once no draw is encoding; their worker/reply permits
+            // remain charged until the actual last reference is released.
+            if drawLock.try(){
+                if !model.journal.retirementStatus().acknowledged.contains(.render){
+                    simulationPaused=true
+                    lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
+                    _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
+                }
+                drawLock.unlock()
+            }
+            let status=model.journal.retirementStatus()
+            if status.drained {
+                model.journal.record("scope","monitored retirement drained; explicit restart")
+                model.persist();completion(true);return
+            }
+            if ProcessInfo.processInfo.systemUptime>=deadline{
+                model.journal.record("scope","retirement timeout; old resources retained")
+                model.persist();completion(false);return
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.1){poll()}
+        }
+        poll()
+    }
     private func report(_ message: String,scope:UInt64?=nil) {
         DispatchQueue.main.async { [weak model] in
             guard let model,scope.map({model.journal.accepts($0)}) ?? true else{return}
@@ -1135,7 +1184,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             fatal("GPU resource ledger admission mismatch");return
         }
         command.addCompletedHandler { [weak self] cb in
-            defer { _ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);hdr.release(scene);semaphore.signal() }
+            defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             let accepted=journal.finishGPUFrame(receipt)
             guard accepted,let self else{return}
             if cb.status != .completed {

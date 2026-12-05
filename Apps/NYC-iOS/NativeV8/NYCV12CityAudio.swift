@@ -13,6 +13,7 @@ final class V12CityAudio {
     private let lock=NSLock()
     private var exchange=V12AudioExchange()
     private var scheduled=false
+    private var retired=false
     private var interrupted=false
     private var engine:AVAudioEngine?
     private var environment:AVAudioEnvironmentNode?
@@ -63,7 +64,7 @@ final class V12CityAudio {
         engine?.stop()
     }
     private var isWanted:Bool{
-        lock.lock();let active=exchange.active,epoch=exchange.epoch;lock.unlock()
+        lock.lock();let active=exchange.active && !retired,epoch=exchange.epoch;lock.unlock()
         return active && journal.accepts(epoch)
     }
     func setActive(_ value:Bool,epoch requested:UInt64?=nil){
@@ -71,6 +72,7 @@ final class V12CityAudio {
         // Never authorize old-session sound after a lifecycle transition.
         let desired=value && journal.accepts(epoch)
         lock.lock()
+        guard !retired else{lock.unlock();return}
         let changed=exchange.setActive(desired,epoch:epoch)
         lock.unlock()
         guard changed else{return}
@@ -84,10 +86,17 @@ final class V12CityAudio {
         let epoch=requested ?? journal.scope()
         guard journal.accepts(epoch) else{return}
         lock.lock()
-        guard exchange.submit(frame,epoch:epoch,now:ProcessInfo.processInfo.systemUptime) else{lock.unlock();return}
+        guard !retired,exchange.submit(frame,epoch:epoch,now:ProcessInfo.processInfo.systemUptime) else{lock.unlock();return}
         guard !scheduled else{lock.unlock();return}
         scheduled=true;lock.unlock()
         queue.async{[weak self] in self?.drain()}
+    }
+    func retire(epoch:UInt64){
+        lock.lock();retired=true;_ = exchange.setActive(false,epoch:epoch);exchange.discard();lock.unlock()
+        queue.async{[self] in
+            teardown()
+            _ = journal.acknowledgeRetirement(.audio,epoch:epoch)
+        }
     }
     private func drain(){
         lock.lock()

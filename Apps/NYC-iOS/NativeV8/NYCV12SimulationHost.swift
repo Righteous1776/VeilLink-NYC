@@ -38,7 +38,7 @@ final class V12SimulationHost {
     private var audioMixer=V12AudioMixer()
     private var audioElapsed=0.0
     private var lastProbeTime:Double = -1
-    private let world=nyc_world_create()
+    private var world=nyc_world_create()
     var ready:Bool {world != nil}
     private let physics=V8PhysicsBridge()
     private var physicsError:String?
@@ -93,6 +93,19 @@ final class V12SimulationHost {
     func configure(directory:URL,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
         self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate)
+    }
+    // Retire on the owner queue after any current native step has returned.
+    // No other thread destroys the candidate world or actor core.
+    func retire(epoch:UInt64){
+        precondition(candidate)
+        executor.async{[self] in
+            timer?.cancel();timer=nil
+            resetFraction();audioMixer.reset();audioElapsed=0
+            actorSimulation=nil
+            control.lock();inbox.reset();pendingMeshes=nil;control.unlock()
+            if let world{nyc_world_destroy(world);self.world=nil}
+            _ = model.journal.acknowledgeRetirement(.simulation,epoch:epoch)
+        }
     }
     func start(){
         guard candidate,timer==nil else{return}

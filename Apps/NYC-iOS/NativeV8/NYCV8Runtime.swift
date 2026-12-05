@@ -38,6 +38,7 @@ final class V8RuntimeJournal {
         let simulationHeartbeat:Double?
         let simulationFreezeEpoch,renderProofEpoch:UInt64?
         let pendingFreezeEpoch:UInt64?
+        let retirement:RetirementStatus
     }
     struct GPUReceipt:Equatable {
         let epoch,id:UInt64
@@ -60,6 +61,34 @@ final class V8RuntimeJournal {
     private var sequence:UInt64=0,epoch:UInt64=0
     private var droppedNormal:UInt64=0,droppedCritical:UInt64=0,staleCallbacks:UInt64=0
     private var surfacePaused=false
+    enum RetirementOwner:String,CaseIterable,Codable {case simulation,audio,render}
+    struct RetirementStatus:Codable {
+        let epoch:UInt64?
+        let acknowledged:[RetirementOwner]
+        let gpuOutstanding,leases,ioTickets:Int
+        var drained:Bool {epoch != nil && acknowledged.count==RetirementOwner.allCases.count && gpuOutstanding==0 && leases==0 && ioTickets==0}
+    }
+    private var retirementEpoch:UInt64?
+    private var retirementACK=Set<RetirementOwner>()
+    func beginRetirement()->UInt64{
+        lock.lock();defer{lock.unlock()}
+        if let retirementEpoch{return retirementEpoch}
+        epoch &+= 1;retirementEpoch=epoch;pendingFreezeEpoch=nil
+        resources.closeAdmission()
+        append("scope","retirement requested epoch \(epoch)")
+        return epoch
+    }
+    @discardableResult func acknowledgeRetirement(_ owner:RetirementOwner,epoch value:UInt64)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard retirementEpoch==value,retirementACK.insert(owner).inserted else{return false}
+        append("scope","retirement ACK \(owner.rawValue) epoch \(value)")
+        return true
+    }
+    private func retirementStatusLocked()->RetirementStatus{
+        let sample=resources.snapshot()
+        return .init(epoch:retirementEpoch,acknowledged:RetirementOwner.allCases.filter{retirementACK.contains($0)},gpuOutstanding:outstanding.count,leases:sample.leases,ioTickets:sample.ioTickets)
+    }
+    func retirementStatus()->RetirementStatus{lock.lock();defer{lock.unlock()};return retirementStatusLocked()}
     private var nextGPU:UInt64=0
     private var outstanding:[UInt64:GPUReceipt]=[:]
     private var lastGPUProgress:Double?
@@ -94,7 +123,7 @@ final class V8RuntimeJournal {
     }
     func checkResumeProofStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
+        guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
               pendingFreezeEpoch==nil,firstFrameMS != nil,renderProofEpoch != epoch else{
             proofWatchEpoch=nil;proofWatchStart=nil;return false
         }
@@ -106,11 +135,11 @@ final class V8RuntimeJournal {
     }
     func hasCurrentRenderProof()->Bool{
         lock.lock();defer{lock.unlock()}
-        return renderProofEpoch==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
+        return renderProofEpoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
     }
     func checkIOStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
+        guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
         if ioEpoch != epoch {ioEpoch=epoch;ioGraceStart=now}
         guard let oldest=resources.oldestUnfinishedIO(),now-max(oldest,ioGraceStart)>=45 else{return false}
         phase = .failed;append("phase","failed monitored streaming IO no completion within 45 active seconds")
@@ -128,7 +157,7 @@ final class V8RuntimeJournal {
     }
     func checkSimulationStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
+        guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
         // A fresh active epoch receives a full timeout grace interval.
         if simulationEpoch != epoch {simulationEpoch=epoch;simulationHeartbeat=now;return false}
         guard let last=simulationHeartbeat,now-last>=15 else{return false}
@@ -138,25 +167,25 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked())
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
         lock.lock();defer{lock.unlock()}
-        return value==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
+        return value==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
     }
     // Surface/modal and app lifecycle both invalidate old frame evidence.
     // Outstanding GPU receipts remain owned until real callbacks arrive.
     func setSurfacePaused(_ paused:Bool,now:Double=ProcessInfo.processInfo.systemUptime) {
         lock.lock();defer{lock.unlock()}
-        guard surfacePaused != paused else{return}
+        guard retirementEpoch==nil,surfacePaused != paused else{return}
         surfacePaused=paused;epoch &+= 1;lastGPUProgress=outstanding.isEmpty ? nil:now
         if paused && simulationExpected {pendingFreezeEpoch=epoch}
         append("scope",paused ? "surface paused":"surface resumed")
     }
     func beginGPUFrame(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime)->GPUReceipt? {
         lock.lock();defer{lock.unlock()}
-        guard value==epoch,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed,outstanding.count<2,now.isFinite else{return nil}
+        guard value==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed,outstanding.count<2,now.isFinite else{return nil}
         nextGPU &+= 1
         let receipt=GPUReceipt(epoch:value,id:nextGPU)
         if outstanding.isEmpty{lastGPUProgress=now}
@@ -168,7 +197,7 @@ final class V8RuntimeJournal {
         guard outstanding[receipt.id]==receipt else{return false}
         outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
-        let current=receipt.epoch==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
+        let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
         return current
     }
@@ -176,7 +205,7 @@ final class V8RuntimeJournal {
     // attempt recovery when a GPU command has not actually completed.
     func checkGPUStall(now:Double)->Bool {
         lock.lock();defer{lock.unlock()}
-        guard now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
+        guard retirementEpoch==nil,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
               !outstanding.isEmpty,let lastGPUProgress,now-lastGPUProgress>=gpuStallSeconds else{return false}
         phase = .failed
         append("phase","failed GPU no completion for 15 active seconds; outstanding=\(outstanding.count)")
@@ -184,7 +213,7 @@ final class V8RuntimeJournal {
     }
     @discardableResult func scopedFailure(_ detail:String,epoch value:UInt64)->Bool {
         lock.lock();defer{lock.unlock()}
-        guard value==epoch,!surfacePaused,phase != .suspended,phase != .failed else{return false}
+        guard retirementEpoch==nil,value==epoch,!surfacePaused,phase != .suspended,phase != .failed else{return false}
         phase = .failed;append("phase","failed "+detail);return true
     }
     private func elapsed()->Int {Int(max(0,ProcessInfo.processInfo.systemUptime-start)*1000)}
@@ -205,7 +234,7 @@ final class V8RuntimeJournal {
     }
     func transition(_ next:Phase,detail:String="") {
         lock.lock();defer{lock.unlock()}
-        guard phase != .failed, phase != next else{return}
+        guard retirementEpoch==nil,phase != .failed, phase != next else{return}
         // A late GPU completion must never revive a failed or suspended session.
         if next == .suspended {beforeSuspend=phase;epoch &+= 1;lastGPUProgress=nil;if simulationExpected{pendingFreezeEpoch=epoch}}
         else if phase == .suspended && next != .failed {return}
@@ -213,7 +242,7 @@ final class V8RuntimeJournal {
     }
     func resume() {
         lock.lock();defer{lock.unlock()}
-        guard phase == .suspended else{return}
+        guard retirementEpoch==nil,phase == .suspended else{return}
         epoch &+= 1;lastGPUProgress=outstanding.isEmpty ? nil:ProcessInfo.processInfo.systemUptime
         phase=beforeSuspend;append("phase","resume "+phase.rawValue)
     }
@@ -222,7 +251,7 @@ final class V8RuntimeJournal {
     }
     @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true,diagnosticTerrain:Int?=nil,scope:UInt64?=nil)->Bool {
         lock.lock();defer{lock.unlock()}
-        guard phase != .failed && phase != .suspended,pendingFreezeEpoch==nil,!surfacePaused,scope.map({$0==epoch}) ?? true else{return false}
+        guard phase != .failed && phase != .suspended,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,scope.map({$0==epoch}) ?? true else{return false}
         frames+=1
         let qualifying=diagnosticTerrain.map{$0>1806} ?? (resourcesReady && massing>100 && triangles>100)
         guard issue==nil,qualifying else{return false}
@@ -239,7 +268,7 @@ final class V8RuntimeJournal {
     // cannot turn that successfully started session into a failure.
     @discardableResult func expireStartup()->Bool {
         lock.lock();defer{lock.unlock()}
-        guard firstFrameMS==nil,phase != .failed,phase != .suspended else{return false}
+        guard retirementEpoch==nil,firstFrameMS==nil,phase != .failed,phase != .suspended else{return false}
         phase = .failed
         append("phase","failed startup deadline; no qualifying frame")
         return true
@@ -350,10 +379,12 @@ final class V12ResourceAuthority {
     private var peakIOBytes=0
     // Bounds decoded payload in transit, not temporary decoder allocation or RSS.
     private let ioBudget=64*1024*1024
+    private var admissionClosed=false
+    func closeAdmission(){lock.lock();defer{lock.unlock()};admissionClosed=true}
     func reserveIO(bytes:Int,now:Double=ProcessInfo.processInfo.systemUptime)->UInt64?{
         lock.lock();defer{lock.unlock()}
         let used=io.values.reduce(0){$0+$1.bytes}
-        guard now.isFinite,now>=0,bytes>=0,bytes<=ioBudget-used,io.count<40,nextIO<UInt64.max else{ioDenied &+= 1;return nil}
+        guard !admissionClosed,now.isFinite,now>=0,bytes>=0,bytes<=ioBudget-used,io.count<40,nextIO<UInt64.max else{ioDenied &+= 1;return nil}
         nextIO+=1;io[nextIO]=IOEntry(bytes:bytes,admitted:now,finished:false)
         peakIOBytes=max(peakIOBytes,used+bytes);return nextIO
     }
@@ -366,7 +397,7 @@ final class V12ResourceAuthority {
     // A zero OS headroom reading is unknown, not evidence of exhaustion.
     func authorizeAllocation(bytes:Int,headroom:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
-        let ok=bytes>0 && bytes<=256*1024*1024 && (headroom==0 || headroom>=UInt64(bytes)+64*1024*1024)
+        let ok = !admissionClosed && bytes>0 && bytes<=256*1024*1024 && (headroom==0 || headroom>=UInt64(bytes)+64*1024*1024)
         if ok {allocationApproved &+= 1}else{allocationDenied &+= 1}
         return ok
     }
@@ -378,7 +409,7 @@ final class V12ResourceAuthority {
     }
     @discardableResult func admit(id:UInt64,epoch:UInt64,bytes:Int)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard id>0,bytes>0,bytes<=Int.max/16,leases.count<2,leases[id]==nil else{rejected &+= 1;return false}
+        guard !admissionClosed,id>0,bytes>0,bytes<=Int.max/16,leases.count<2,leases[id]==nil else{rejected &+= 1;return false}
         leases[id]=Lease(epoch:epoch,bytes:bytes)
         peakLeasedBytes=max(peakLeasedBytes,leases.values.reduce(0){$0+$1.bytes})
         return true
