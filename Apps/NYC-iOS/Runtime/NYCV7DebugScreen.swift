@@ -39,6 +39,8 @@ import Darwin
     private var firstError:String?
     private var firstCause:NYCJournalV2.Fault?
     private var startupDiagnosticCount=0
+    private var censusDiagnosticCount=0
+    private var lastRuntimeDiagnosticAt:TimeInterval = -100
     private var firstGPUCompleted=false
     private var lastStage="cold"
     private var resourceReading=false
@@ -132,11 +134,15 @@ import Darwin
         c.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         let diagnostics = """
         window.__NYC_DIAGNOSTIC__ = (event,d) => {
-          if(!/^(gpu-(postpass|program|framebuffer)|startup-(probe|viewport|compile)|offline-hdr-ready|engine-failure|webgl-context-lost|first-frame-render-error|gpu-resource-census)/.test(event))return;
+          if(!/^(gpu-(postpass|program|framebuffer|runtime-telemetry|intent-overflow)|startup-(probe|viewport|compile)|offline-hdr-ready|engine-failure|webgl-context-lost|first-frame-render-error|gpu-resource-census)/.test(event))return;
           const p={protocol:1,type:'nyc.diagnostic',event};
-          for(const k of ['width','height','elapsedMs','glError','contextLost','done','phase','message','reason'])if(['string','number','boolean'].includes(typeof d?.[k]))p[k]=typeof d[k]==='string'?d[k].slice(0,160):d[k];
+          for(const k of ['width','height','elapsedMs','glError','contextLost','done','phase','message','reason','sourceLength','programs','renderPhase','measuredFPS','geometryCount','geometryObjects','geometryBuffers','geometrySourceBytes','geometryAttributeBytes','instances','unknownAttributes','shadowEstimateBytes','shadowMSAAEstimateBytes','mrtEstimateBytes','mrtMSAAEstimateBytes','unknownAttachments','rendererGeometries','rendererTextures','renderedFrames','interactiveCompleted','frameElapsedMs','maxFrameElapsedMs','phaseDurationMs','frameP95Ms','simulationDroppedMs'])if(['string','number','boolean'].includes(typeof d?.[k]))p[k]=typeof d[k]==='string'?d[k].slice(0,160):d[k];
           const o=d?.object?.name||d?.name||d?.lastGPUObject?.name;
           if(typeof o==='string')p.renderObject=o.slice(0,96);
+          const mat=d?.object?.material||d?.lastGPUObject?.material||d?.material;
+          if(typeof mat==='string')p.renderMaterial=mat.slice(0,96);
+          if(event.startsWith('gpu-program')&&typeof d?.stage==='string')p.shaderStage=d.stage.slice(0,32);
+          if((event==='engine-failure'||event==='webgl-context-lost')&&typeof d?.stage==='string')p.renderPhase=d.stage.slice(0,96);
           try{window.webkit.messageHandlers.veillinkGame.postMessage(p)}catch{}
         };
         """
@@ -148,7 +154,7 @@ import Darwin
             guard let self=self,let host=host,let a=self.authority,a.scope==scope,self.current===host,let id=a.hostID else{return}
             guard self.active,a.state == .preflight else{return}
             self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0;self.adapterReady=false
-            self.firstGPUCompleted=false;self.startupDiagnosticCount=0;self.firstError=nil;self.firstCause=nil;self.lastStage="preflight"
+            self.firstGPUCompleted=false;self.startupDiagnosticCount=0;self.censusDiagnosticCount=0;self.lastRuntimeDiagnosticAt = -100;self.firstError=nil;self.firstCause=nil;self.lastStage="preflight"
             a.preflightSucceeded(hostID:id,scope:scope,backend:.webgl2);self.refresh()
             host.webView?.loadFileURL(city,allowingReadAccessTo:city.deletingLastPathComponent())
         }
@@ -163,7 +169,11 @@ import Darwin
         guard isLocal(message),message.name=="veillinkGame",let packet=message.body as? [String:Any],
               packet["protocol"] as? Int==1,let type=packet["type"] as? String,let a=authority else{return}
         if type=="nyc.diagnostic"{recordDiagnostic(packet);return}
-        if type=="nyc.failure" {fail(bounded(packet["detail"] as? String ?? "engine failure",bytes:480));return}
+        if type=="nyc.failure" {
+            if let stage=packet["stage"] as? String,!stage.isEmpty,stage.utf8.count<=96,
+               stage.utf8.allSatisfy({(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}){lastStage=stage}
+            fail(bounded(packet["detail"] as? String ?? "engine failure",bytes:480));return
+        }
         guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
         if stage.utf8.allSatisfy({(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}) && !stage.isEmpty{lastStage=stage}
         detail=stage
@@ -285,6 +295,7 @@ import Darwin
             e.knownResourceBytes=r["knownBytes"] as? UInt64;e.liveResources=r["live"] as? UInt64
             e.unknownResources=r["unknownBytes"] as? UInt64;e.disposedResources=r["disposed"] as? UInt64
             e.targetFPS=r["targetFPS"] as? Int
+            self.applyOMEGAEvidence(r,to:&e)
             e.thermalState=ProcessInfo.processInfo.thermalState.rawValue;e.lowPowerMode=ProcessInfo.processInfo.isLowPowerModeEnabled
             var info=mach_task_basic_info()
             var count=mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
@@ -310,14 +321,55 @@ import Darwin
         let cleaned=value.unicodeScalars.filter{!CharacterSet.controlCharacters.contains($0)}
         return String(decoding:String(String.UnicodeScalarView(cleaned)).utf8.prefix(bytes),as:UTF8.self)
     }
+    private func applyOMEGAEvidence(_ packet:[String:Any],to e:inout NYCJournalV2.Evidence){
+        e.geometryCount=packet["geometryCount"] as? UInt64
+        e.geometryObjects=packet["geometryObjects"] as? UInt64
+        e.geometryBuffers=packet["geometryBuffers"] as? UInt64
+        e.geometrySourceBytes=packet["geometrySourceBytes"] as? UInt64
+        e.geometryAttributeBytes=packet["geometryAttributeBytes"] as? UInt64
+        e.instances=packet["instances"] as? UInt64
+        e.unknownAttributes=packet["unknownAttributes"] as? UInt64
+        e.shadowEstimateBytes=packet["shadowEstimateBytes"] as? UInt64
+        e.shadowMSAAEstimateBytes=packet["shadowMSAAEstimateBytes"] as? UInt64
+        e.mrtEstimateBytes=packet["mrtEstimateBytes"] as? UInt64
+        e.mrtMSAAEstimateBytes=packet["mrtMSAAEstimateBytes"] as? UInt64
+        e.unknownAttachments=packet["unknownAttachments"] as? UInt64
+        e.rendererGeometries=packet["rendererGeometries"] as? UInt64
+        e.rendererTextures=packet["rendererTextures"] as? UInt64
+        e.renderedFrames=packet["renderedFrames"] as? UInt64
+        e.interactiveCompleted=packet["interactiveCompleted"] as? UInt64
+        e.frameElapsedMs=packet["frameElapsedMs"] as? UInt64
+        e.maxFrameElapsedMs=packet["maxFrameElapsedMs"] as? UInt64
+        e.phaseDurationMs=packet["phaseDurationMs"] as? UInt64
+        e.frameP95Ms=packet["frameP95Ms"] as? UInt64
+        e.simulationDroppedMs=packet["simulationDroppedMs"] as? UInt64
+        if let fps=packet["measuredFPS"] as? Double,fps.isFinite,(0...10000).contains(fps){e.measuredFPS=fps}
+        if let v=packet["shaderStage"] as? String{e.shaderStage=bounded(v,bytes:32)}
+        if let v=packet["renderMaterial"] as? String{e.renderMaterial=bounded(v,bytes:150)}
+        if let v=packet["renderPhase"] as? String{e.renderPhase=bounded(v,bytes:96)}
+        e.shaderSourceLength=packet["sourceLength"] as? UInt64
+        e.shaderProgramCount=packet["programs"] as? UInt64
+    }
     private func recordDiagnostic(_ packet:[String:Any]){
         guard let a=authority,let event=packet["event"] as? String,event.utf8.count<=96 else{return}
         let critical=event.contains("failure") || event.contains("lost") || event=="proof-rejected"
         // Limit ordinary startup rows so that detailed instrumentation does not
         // exhaust the proof journal; retain all bounded critical observations.
-        guard critical || (a.state != .running && startupDiagnosticCount<180) else{return}
-        if !critical{startupDiagnosticCount+=1}
+        if !critical {
+            if event=="gpu-runtime-telemetry",a.state == .running{
+                _=time()
+                guard clock.elapsed-lastRuntimeDiagnosticAt>=4 else{return}
+                lastRuntimeDiagnosticAt=clock.elapsed
+            }else if event=="gpu-resource-census",a.state != .running{
+                guard censusDiagnosticCount<32 else{return}
+                censusDiagnosticCount+=1
+            }else{
+                guard a.state != .running,startupDiagnosticCount<180 else{return}
+                startupDiagnosticCount+=1
+            }
+        }
         var e=NYCJournalV2.Evidence()
+        applyOMEGAEvidence(packet,to:&e)
         e.failureStage=lastStage;e.diagnosticEvent=event
         if let v=packet["message"] as? String ?? packet["reason"] as? String{e.failureReason=bounded(v,bytes:480)}
         if let v=packet["renderObject"] as? String{e.renderObject=bounded(v,bytes:150)}
@@ -370,7 +422,9 @@ import Darwin
         current?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('nyc-native-memory-warning'))",completionHandler:nil)
     }
     func export()->URL?{
-        guard let journal=journal,let root=evidenceRoot,let bytes=try? journal.exportData() else{return nil}
+        guard let journal=journal,let root=evidenceRoot else{return nil}
+        journal.flushPending()
+        guard let bytes=try? journal.exportData() else{return nil}
         let url=root.appendingPathComponent("V7-native-export.json")
         do{
             let archive=try NYCDiagnosticRetention.export(journal:bytes,folder:root.appendingPathComponent("pixels"),ids:journal.referencedPixelIDs())
