@@ -62,6 +62,20 @@ func check(_ x:Bool,_ name:String){precondition(x,name);print("PASS",name)}
     t+=5;check(a.userRetry() && hosts.count==3,"REC04 second bounded retry")
     a.fault(hostID:a.hostID!,scope:a.scope,reason:"third")
     t+=5;check(!a.userRetry() && a.state == .failed && hosts.count==3,"REC04 retry budget exhausted")
+    // Lifecycle retirement is different from fault recovery. Duplicate
+    // inactive/active events cannot create extra WebViews or consume retry budget.
+    var lifecycleHosts:[MockHost]=[]
+    let lifecycle=NYCSessionAuthority(world:world,now:{t},factory:{_,_ in let h=MockHost();lifecycleHosts.append(h);return h})
+    lifecycle.launch()
+    let priorID=lifecycle.hostID!,priorScope=lifecycle.scope
+    lifecycle.preflightSucceeded(hostID:priorID,scope:priorScope,backend:.webgl2)
+    lifecycle.inactive();lifecycle.inactive()
+    check(lifecycle.state == .suspended && lifecycle.hostID==nil && lifecycleHosts[0].detached==1,"LC08 suspend retires booting host immediately")
+    lifecycle.preflightSucceeded(hostID:priorID,scope:priorScope,backend:.webgl2)
+    check(lifecycle.state == .suspended,"LC09 old boot callbacks rejected")
+    lifecycle.activeRebuild();lifecycle.activeRebuild()
+    check(lifecycle.state == .preflight && lifecycleHosts.count==2 && lifecycle.faultCount==0 && lifecycle.recoveryRequests==0,"LC10 native foreground creates exactly one fresh host without false fault")
+    check(lifecycle.scope.generation==priorScope.generation+1 && lifecycle.hostID != priorID,"LC11 fresh generation replaces retired host")
     a.exit();check(a.state == .terminated && a.detachCount==3,"IN01 terminal exit")
     a.exit();check(a.state == .terminated && a.detachCount==3 && hosts.allSatisfy{$0.detached==1},"IN01 duplicate exit has no host side effects")
  }

@@ -89,7 +89,7 @@ import Darwin
             journal=j
             ingress=NYCProofIngress(authority:a,store:store,journal:j,folder:evidence.appendingPathComponent("pixels"),digest:sha256Digest,time:{[weak self] in self?.time() ?? (0,0)})
             record(.launch)
-            a.launch();refresh()
+            if active{a.launch()};refresh()
             if !timerStarted {timerStarted=true;scheduleTick()}
         }catch{state = .failed;detail="Offline preflight failed: "+error.localizedDescription}
     }
@@ -99,10 +99,15 @@ import Darwin
     private func observe(_ command:S.Command){
         refresh()
         switch command.effect {
-        case .recordFault:
+        case .recordFault(let reason):
+            if firstError==nil{firstError=bounded(reason,bytes:480)}
             record(.fault,severity:.critical,cause:firstCause ?? .unknown)
+        case .suspend:
+            record(.transition)
+        case .preflight:
+            record(.transition)
         case .detachHost:
-            activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false;resourceReading=false
+            current=nil;activeProbe=nil;checkingViewport=false;adapterReady=false;maintenance.cancel();maintenanceReading=false;resourceReading=false
             record(.cleanup,severity:.critical)
         case .showFailure:
             detail=firstError ?? authority?.supervisor.firstFault ?? "V7 runtime failed"
@@ -141,6 +146,7 @@ import Darwin
         host.webView?.navigationDelegate=self
         DispatchQueue.main.async {[weak self,weak host] in
             guard let self=self,let host=host,let a=self.authority,a.scope==scope,self.current===host,let id=a.hostID else{return}
+            guard self.active,a.state == .preflight else{return}
             self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0;self.adapterReady=false
             self.firstGPUCompleted=false;self.startupDiagnosticCount=0;self.firstError=nil;self.firstCause=nil;self.lastStage="preflight"
             a.preflightSucceeded(hostID:id,scope:scope,backend:.webgl2);self.refresh()
@@ -149,6 +155,7 @@ import Darwin
         return host
     }
     private func isLocal(_ message:WKScriptMessage)->Bool{
+        active && authority?.hostID != nil && authority?.state != .suspended && authority?.state != .resuming &&
         message.frameInfo.isMainFrame && message.webView === current?.webView &&
         message.frameInfo.request.url?.standardizedFileURL==city?.standardizedFileURL
     }
@@ -322,7 +329,7 @@ import Darwin
         _=journal?.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:.diagnostic,severity:critical ? .critical:.info,backend:.webgl2,quality:.original,evidence:e)
     }
     private func fail(_ reason:String){
-        guard let a=authority,let id=a.hostID else{return}
+        guard active,let a=authority,let id=a.hostID,a.state != .suspended else{return}
         if firstError==nil{
             firstError=bounded(reason,bytes:480)
             let lower=reason.lowercased()
@@ -331,11 +338,14 @@ import Darwin
         a.fault(hostID:id,scope:a.scope,reason:reason);refresh()
     }
     func inactive(){
+        guard active else{return}
         _=time();active=false;_=time();authority?.inactive();activeProbe=nil;checkingViewport=false;maintenance.cancel();refresh()
     }
     func foreground(){
+        guard !active else{return}
         _=time();active=true;_=time()
-        authority?.activeRebuild();refresh();publishRuntimeState()
+        if authority?.state == .cold{authority?.launch()}else{authority?.activeRebuild()}
+        refresh();publishRuntimeState()
     }
     func retry(){
         guard !saving,active else{return}

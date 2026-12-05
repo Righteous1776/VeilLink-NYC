@@ -314,6 +314,8 @@ async function initApp() {
   const isIOS26 = Number(globalThis.__NYC_IOS_MAJOR__) >= 26;
   const platform = globalThis.__NYC_PLATFORM__ || null;
   const v7Scope = globalThis.__NYC_V7_SCOPE__ || null;
+  const assertBootCurrent=()=>{if(v7Scope&&(window.__NYC_V7_BOOT_CANCELLED__||document.hidden))throw Error('V7 startup retired');};
+  assertBootCurrent();
   if(v7Scope && (!isIOS26 || platform?.schema!==1)) throw Error('V7 debug host requires iOS 26 native profile');
   let v7Frames = null;
   let v7Resources = null;
@@ -401,6 +403,7 @@ async function initApp() {
   reportStage(forceWebGL2 ? 'renderer-initializing-webgl2' : 'renderer-initializing-webgpu');
   try {
     await renderer.init();
+    assertBootCurrent();
   } catch (error) {
     if (isIOS26 && !forceWebGL2) {
       // A device/adapter creation failure must not strand the offline app.
@@ -461,6 +464,7 @@ async function initApp() {
   if(v7Scope){
     if(renderer.backend.isWebGPUBackend || !gl || platform?.environmentPack!==true) throw Error('V7 requires verified offline HDR and WebGL2');
     const restored=await globalThis.webkit.messageHandlers.nycCheckpoint.postMessage({kind:'read-v2'});
+    assertBootCurrent();
     v7Restore=typeof restored==='string' && restored ? JSON.parse(restored):null;
   }
   const lightingSystem = new LightingSystem(scene, renderer, cooperativeLighting);
@@ -476,12 +480,13 @@ async function initApp() {
   const useBakedEnvironment = cooperativeLighting && !renderer.backend.isWebGPUBackend && platform?.environmentPack === true;
   const readEnvironmentFace = (preset,lod,face) => globalThis.webkit.messageHandlers.nycEnvironment.postMessage({preset,lod,face});
   const drainGPU = async (label) => {
+    assertBootCurrent();
     if (bootFailure) throw Error('GPU work cancelled at ' + label);
     const gl = renderer.backend.gl;
     const queue = renderer.backend.device?.queue;
     if (gl) {
-      await waitForWebGLFace(gl, () => new Promise(r => setTimeout(r, 16)), label);
-      return;
+      await waitForWebGLFace(gl, async () => {await new Promise(r => setTimeout(r, 16));assertBootCurrent();}, label);
+      assertBootCurrent();return;
     }
     if (typeof queue?.onSubmittedWorkDone !== 'function') throw Error('GPU completion API unavailable at ' + label);
     let timer;
@@ -495,6 +500,7 @@ async function initApp() {
     reportStage(useBakedEnvironment ? 'lighting-offline-hdr-upload' : 'lighting-pmrem-cooperative');
     const gl = renderer.backend.gl;
     const checkpoint = async (phase, lod, face, point, rect) => {
+      assertBootCurrent();
       const label = phase + '-mip' + lod + '-face' + face + '-tile' + rect.x + ',' + rect.y;
       diagnostic('pmrem-' + point, { phase, lod, face, rect, contextLost: gl?.isContextLost() ?? false });
       if (bootFailure || v7Frames?.closed || gl?.isContextLost()) throw Error('GPU context lost/cancelled at ' + label);
@@ -535,7 +541,7 @@ async function initApp() {
   // Break long CPU-only startup work at system boundaries on iOS 26.
   // Yielding lets WebKit deliver diagnostics and paint the loading HUD;
   // it neither removes geometry nor changes the final scene.
-  const yieldStartup = () => new Promise(resolve => setTimeout(resolve, 0));
+  const yieldStartup = async () => {await new Promise(resolve => setTimeout(resolve, 0));assertBootCurrent();};
   reportStage('city-building');
   if (loadingStatus) {
     loadingStatus.textContent = 'Constructing Manhattan Grid, Landmarks & Streetscape...';
@@ -551,6 +557,7 @@ async function initApp() {
   if (isIOS26) { await yieldStartup(); if (bootFailure) return; }
   const { colliders: landmarkColliders } = buildLandmarks(scene);
   markInit('landmarks');
+  assertBootCurrent();
   reportStage('city-blocks-building');
   const cityBlocks = buildCityBlocks(scene);
   markInit('blocks');
@@ -1345,7 +1352,14 @@ async function initApp() {
   try {
     if (isIOS26) {
       reportStage('ios26-visible-scene-startup');
-      if (forceWebGL2 && !useDirectRender) {
+      if(v7Scope){
+        // Avoid speculative empty-postFX and 97+ pipeline builds, which the
+        // physical RC1 log showed completing before process termination.
+        // First real scene/MRT and postFX are submitted separately below.
+        reportStage('v7-staged-startup');
+        cameraSystem.update(0.016,0);
+        updateSceneCulling(cameraSystem.camera.position);
+      }else if (forceWebGL2 && !useDirectRender) {
         reportStage('ios26-visible-pipeline-precompile');
         startupCompilation=true;
         try {
@@ -1548,6 +1562,26 @@ async function initApp() {
       reportStage('first-frame-drawing-' + backend + (useDirectRender ? '-direct' : '-postfx'));
     }
     let v7Work=null;
+    // Locked startup/proof uses one real scene MRT draw and a separate
+    // original postFX submission. Keep the lease across both fences.
+    if(v7Frames&&!v7Input){
+      try{
+        v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);
+        if(!v7Work)return;
+        const checkpoint=()=>{assertBootCurrent();if(bootFailure||v7Frames.closed||gl.isContextLost())throw Error('staged first frame retired');};
+        const job=(async()=>{
+          await stageV7OriginalFrame({renderer,scenePass,renderPipeline,THREE,check:checkpoint,drain:drainGPU,emit:reportStage});
+          checkpoint();runtimeSubmittedFrames++;warmedUp=true;
+          const state=v7Frames.request?playerCheckpoint():null;
+          const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;
+          return v7Frames.finish(v7Work,()=>drainGPU('v7-staged-frame'),snapshot,v7Clock.tick);
+        })();
+        frameGovernor.track(job.then(result=>{
+          if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');reportStage('v7-first-gpu-completed');}
+        }),error=>{v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);});
+      }catch(error){v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);}
+      return;
+    }
     try {
       if(v7Frames){v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);if(!v7Work)return;}
       drawWithRecovery();

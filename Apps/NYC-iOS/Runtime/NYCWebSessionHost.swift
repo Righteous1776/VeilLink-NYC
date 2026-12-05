@@ -34,7 +34,7 @@ import WebKit
         webView?.evaluateJavaScript("window.__NYC_V7_RELEASE__?.()",completionHandler:nil)
     }
     func stopGPU(){
-        webView?.evaluateJavaScript("(window.__NYC_V7_STOP__ || window.__NYC_RUNTIME_STOP__)?.()",completionHandler:nil)
+        webView?.evaluateJavaScript("window.__NYC_V7_BOOT_CANCELLED__=true;(window.__NYC_V7_STOP__ || window.__NYC_RUNTIME_STOP__)?.()",completionHandler:nil)
     }
     func detach(){
         guard let retired=webView else{return}

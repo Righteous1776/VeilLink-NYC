@@ -47,3 +47,11 @@ test('V7 only asks for startup proof after first actual GPU fence and idles betw
  assert.match(h,/stage=="v7-first-gpu-completed"[\s\S]*?validateViewport\(ready:true\)/);
  assert.match(h,/e\.failureReason=firstError/);
 });
+
+test('V7 startup avoids speculative empty pipeline, retires suspended host and submits full MRT before postFX',()=>{
+ const m=read('Engine/Scene/js/main.js'),h=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
+ assert.match(m,/if\(v7Scope\)\{[\s\S]*?reportStage\('v7-staged-startup'\);[\s\S]*?\}else if \(forceWebGL2 && !useDirectRender\)/);
+ assert.match(m,/await stageV7OriginalFrame\(/);
+ assert.match(m,/assertBootCurrent\(\)/);
+ assert.match(h,/active && authority\?\.hostID != nil && authority\?\.state != \.suspended/);
+});

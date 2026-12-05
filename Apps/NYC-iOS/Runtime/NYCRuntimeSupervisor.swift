@@ -47,7 +47,7 @@ struct NYCRuntimeSupervisor {
         case proofSample(ProofSample)
         case maintenanceBegin, maintenanceComplete
         case nativeInactive, nativeActive
-        case resourcesRevalidated(Frame), rebuildRequired
+        case resourcesRevalidated(Frame), rebuildRequired, resumeFreshHost
         case classifiedFault(String)
         case newGenerationCreated
         case budgetExhausted, authorizedRetry
@@ -162,6 +162,10 @@ struct NYCRuntimeSupervisor {
                   [.proving,.running,.maintenance,.resuming].contains(prior),
                   frame.verified, frame.quality == expectedQuality else { return [] }
             viewport = frame; clearProof(); state = .proving; effects = [.prove,.monitor]
+        case (.resuming, .resumeFreshHost):
+            // A lifecycle retirement is not a renderer fault or an authorized
+            // retry. Never reuse the retired WebView or its proof.
+            nextGeneration(); state = .preflight; effects = [.input(false), .preflight]
         case (.resuming, .rebuildRequired):
             beginRecovery("resume-rebuild-required", effects: &effects)
         case (.recovering, .newGenerationCreated):
@@ -179,7 +183,7 @@ struct NYCRuntimeSupervisor {
             case .nativeInactive where activeStates.contains(state):
                 suspendedFrom = state; state = .suspended
                 freeze(&effects); nextEpoch()
-                effects += [.checkpointBestEffort,.cancelGPU,.suspend]
+                effects += [.checkpointBestEffort,.cancelGPU,.detachHost,.suspend]
             case .classifiedFault(let reason) where activeStates.contains(state):
                 beginRecovery(reason, effects: &effects)
             case .exitRequested where state != .cold && state != .terminating && state != .terminated:

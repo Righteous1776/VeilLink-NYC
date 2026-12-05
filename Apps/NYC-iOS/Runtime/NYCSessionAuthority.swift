@@ -141,7 +141,9 @@ import Foundation
     func activeRebuild(){
         guard state == .suspended else{return}
         transition(.nativeActive)
-        transition(.rebuildRequired)
+        guard state == .resuming,host==nil else{return}
+        transition(.resumeFreshHost)
+        installFreshHost()
     }
     func maintenanceBegin(){transition(.maintenanceBegin)}
     func maintenanceComplete(){transition(.maintenanceComplete)}
