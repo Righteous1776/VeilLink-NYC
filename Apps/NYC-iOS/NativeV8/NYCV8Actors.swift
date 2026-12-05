@@ -71,6 +71,7 @@ final class V8ActorRenderer {
     private var buffer:MTLBuffer?
     private var taxiBuffer:MTLBuffer?
     private var elapsed:Double=0
+    private var poses:[NYCTrafficPose]=[]
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
@@ -90,8 +91,7 @@ final class V8ActorRenderer {
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
-              driving:Bool,dt:Double,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
+    func advance(stats:NYCWorldStats,dt:Double) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         if let received {
             switch received {
@@ -99,6 +99,16 @@ final class V8ActorRenderer {
             case .failure(let e): error=e.localizedDescription
             }
         }
+        guard let assets else { return [] }
+        elapsed+=max(0,min(dt,0.1))
+        nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
+        var output=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
+        let count=output.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
+        poses=Array(output.prefix(count))
+        return poses.map{V12EntityObservation(key:.init(kind:.traffic,id:$0.id),x:Double($0.x),z:Double($0.z))}
+    }
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
+              driving:Bool,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -115,12 +125,9 @@ final class V8ActorRenderer {
             if taxiBuffer==nil {error="Taxi GPU allocation failed";return 0}
         }
         guard let buffer,let taxiBuffer else{return 0}
-        elapsed+=max(0,min(dt,0.25))
-        nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
-        var poses=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
-        let count=poses.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
+        // Poses are copied by advance(), independent of encoder success.
         var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>]()
-        let live=Set(poses.prefix(count).map(\.id))
+        let live=Set(poses.map(\.id))
         samples=samples.filter{live.contains($0.key)||$0.key==UInt32.max}
         func brake(_ id:UInt32,_ speed:Float)->Float{
             let speed=abs(speed)
@@ -130,7 +137,7 @@ final class V8ActorRenderer {
             samples[id]=(speed,elapsed,b);return b
         }
         taxiCount=0;brakeCount=0
-        for p in poses.prefix(count) {
+        for p in poses {
             let b=brake(p.id,p.speed)
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
             guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else{continue}

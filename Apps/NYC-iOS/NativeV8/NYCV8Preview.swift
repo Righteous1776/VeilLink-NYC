@@ -378,13 +378,19 @@ private struct NYCV8MetalView: UIViewRepresentable {
         view.clearColor = MTLClearColor(red:0.045,green:0.06,blue:0.08,alpha:1)
         view.clearDepth = 1
         view.preferredFramesPerSecond = 30
+        context.coordinator.setSimulationPaused(paused)
         view.isPaused = paused
         context.coordinator.configure(view)
         return view
     }
-    func updateUIView(_ view: MTKView, context: Context) { view.isPaused = paused }
+    func updateUIView(_ view: MTKView, context: Context) {
+        if paused { view.isPaused = true }
+        context.coordinator.setSimulationPaused(paused)
+        if !paused { view.isPaused = false }
+    }
     static func dismantleUIView(_ view: MTKView, coordinator: NYCV8Renderer) {
         view.isPaused = true; view.delegate = nil
+        coordinator.setSimulationPaused(true)
     }
 }
 
@@ -447,6 +453,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
+    private var simulationPaused=false
+    private var worldAuthority=V12WorldAuthority()
+    private var lastWorldLog:CFTimeInterval=0
+    func setSimulationPaused(_ paused:Bool) {
+        drawLock.lock();defer{drawLock.unlock()}
+        guard simulationPaused != paused else{return}
+        simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction()
+    }
     private var cycleElapsed:Double=0
     private var previousTimeMode:V9TimeMode = .golden
     private var streetLights:V9StreetLights?
@@ -594,7 +608,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
-        guard phase != .failed && phase != .suspended else{return}
+        guard !simulationPaused && phase != .failed && phase != .suspended else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
@@ -603,7 +617,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
-        let dt = lastTime.map { now-$0 } ?? 1.0/30
+        let dt = lastTime.map { now-$0 } ?? 0
         lastTime = now
         let (intent, trim) = model.takeInput()
         let facadeComparison=libertyCapture || ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
@@ -633,7 +647,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
         nyc_world_set_pressure(world,pressureLevel)
         let trimmed=pressureLevel>=2
-        let timestep = dt > 0.25 ? 1.0/30 : dt
+        let timestep = worldAuthority.advance(dt)
         var yaw=intent.yaw
         var lookOffset=intent.look
         let priorHeading: Double
@@ -683,6 +697,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let walk=nyc_world_walk_stats(world)
         let drive=nyc_world_drive_stats(world)
         let stats = nyc_world_stats(world)
+        // Simulation runs before actor encoding; rendering consumes copied poses.
+        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep) ?? []
+        worldAuthority.reconcile(observations,observerX:stats.x,observerZ:stats.z)
+        if now-lastWorldLog>=1 {
+            lastWorldLog=now
+            let snapshot=worldAuthority.snapshot
+            model.journal.record("worldSimulation","tick=\(snapshot.tick) actors=\(snapshot.entities.count) cells=\(snapshot.cells.count) admissions=\(worldAuthority.admitted) retirements=\(worldAuthority.retired) rejected=\(worldAuthority.rejectedSnapshots) discarded=\(worldAuthority.clock.discardedSeconds)")
+        }
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
         let count = tiles.withUnsafeMutableBufferPointer {
             Int(nyc_world_copy_tiles(world,$0.baseAddress,UInt32($0.count)))
@@ -868,7 +890,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,
-            dt:facadeComparison ? 0:timestep,ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
+            ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
         // Restore shared environment/texture bindings after other renderers.
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
