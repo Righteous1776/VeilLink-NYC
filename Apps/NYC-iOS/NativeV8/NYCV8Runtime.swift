@@ -49,14 +49,15 @@ final class V8RuntimeJournal {
     func record(_ kind:String,_ detail:String) {
         lock.lock();defer{lock.unlock()};append(kind,detail)
     }
-    @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true)->Bool {
+    @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true,diagnosticTerrain:Int?=nil)->Bool {
         lock.lock();defer{lock.unlock()}
         guard phase != .failed && phase != .suspended else{return false}
         frames+=1
-        guard issue==nil,resourcesReady,massing>100,triangles>100 else{return false}
+        let qualifying=diagnosticTerrain.map{$0>1806} ?? (resourcesReady && massing>100 && triangles>100)
+        guard issue==nil,qualifying else{return false}
         if firstFrameMS==nil {
             firstFrameMS=elapsed();phase = .firstFrame
-            append("firstFrame","massing=\(massing) static=\(triangles)")
+            append("firstFrame",diagnosticTerrain.map{"diagnostic terrain=\($0)"} ?? "massing=\(massing) static=\(triangles)")
             return true
         }
         if phase == .firstFrame {phase = .running;append("phase","running")}

@@ -179,6 +179,51 @@ try:
         print("Facade A/B:",result,flush=True)
         assert result["pass"],"facade modes produced indistinguishable central crop"
 
+    # Deterministic same-commit landmark material A/B. Geometry is HD in
+    # both passes; this compares native shader paths, NOT original web parity.
+    landmark={}
+    for legacy in (1,0):
+        key="legacy" if legacy else "native"
+        previous=set(sessions(runtime_logs(udid)))
+        sim("terminate",udid,bundle,check=False,timeout=30)
+        args=["--nyc-v8-native-preview","--nyc-v11-liberty-capture"]
+        if legacy:args.append("--nyc-v8-legacy-facade")
+        sim("launch","--terminate-running-process",udid,bundle,*args)
+        for attempt in range(20):
+            time.sleep(5)
+            logs=runtime_logs(udid)
+            (out/f"liberty-{key}-log.txt").write_text(logs)
+            session=next((x for x in reversed(sessions(logs)) if x not in previous),None)
+            scoped="\n".join(l for l in logs.splitlines() if session and "session="+session in l)
+            if "V8_RUNTIME_FAILURE" in scoped:raise RuntimeError(f"Liberty {key} runtime failed")
+            records=re.findall(r"V11_LIBERTY_CAPTURE session=[A-Fa-f0-9-]+ legacy=(\d+) x=([-\d.]+) z=([-\d.]+) yaw=([-\d.]+) terrain=(\d+) liberty=(\d+) io=(\d+) pressure=(\d+)",scoped)
+            layouts=re.findall(r"V8_LAYOUT session=[A-Fa-f0-9-]+ width=(\d+) height=(\d+) orientation=(\d+)",scoped)
+            if len(records)<3 or not layouts or len(set(records[-3:]))!=1:continue
+            row=records[-1]
+            if int(row[0])!=legacy or abs(float(row[1])+1236.689)>.01 or abs(float(row[2])-8843.564)>.01 or abs(float(row[3])-1.291)>.001 or int(row[5])<=1806 or any(int(x)!=0 for x in row[6:]):continue
+            lw,lh,orientation=map(int,layouts[-1])
+            if lw<=lh or orientation not in (3,4):continue
+            raw=out/f"liberty-{key}-raw.png"
+            sim("io",udid,"screenshot",str(raw))
+            image=Image.open(raw).convert("RGB")
+            if image.width<image.height:image=image.transpose(Image.Transpose.ROTATE_90 if orientation==3 else Image.Transpose.ROTATE_270)
+            path=out/f"liberty-{key}.png";image.save(path)
+            landmark[key]={"session":session,"geometry":list(row[1:6]),"image":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+            break
+        if key not in landmark:raise RuntimeError(f"Liberty {key} stable frame missing")
+    assert landmark["legacy"]["geometry"]==landmark["native"]["geometry"],"Liberty camera or geometry changed"
+    old,new=[Image.open(out/landmark[k]["image"]).convert("RGB") for k in ("legacy","native")]
+    assert old.size==new.size
+    box=(int(old.width*.36),int(old.height*.19),int(old.width*.64),int(old.height*.75))
+    crop=new.crop(box)
+    mean=sum(ImageStat.Stat(ImageChops.difference(old.crop(box),crop)).mean)/3
+    contrast=sum(ImageStat.Stat(crop).stddev)/3
+    result={"commit":commit,"candidate":candidate,"captures":landmark,"centralMeanAbsoluteRGBDifference":mean,"nativeContrast":contrast,"pass":mean>.25 and contrast>3,
+            "scope":"same HD geometry and camera, native legacy/current shader comparison; not web pixel parity or device certification"}
+    (out/"liberty-ab.json").write_text(json.dumps(result,indent=2))
+    print("Liberty A/B:",result,flush=True)
+    assert result["pass"],"Liberty visual smoke gate failed"
+
 finally:
     sim("terminate",udid,bundle,check=False,timeout=30)
     sim("shutdown",udid,check=False,timeout=60)

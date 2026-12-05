@@ -35,6 +35,17 @@ with zipfile.ZipFile(ipa) as z:
         assert z.getinfo(entry).file_size==a["bytes"]
         with z.open(entry) as f:assert digest_stream(f)==a["sha256"]
     assert len(manifest["nativeAssets"])>=14
+    assert prefix+"Assets.car" in names,"compiled app icon catalog missing"
+    icon=info.get("CFBundleIcons",{}).get("CFBundlePrimaryIcon",{})
+    assert icon.get("CFBundleIconName")=="AppIcon" or icon.get("CFBundleIconFiles")
+    assets={a["name"] for a in manifest["nativeAssets"]}
+    for stem in ("static","terrain","scenery"):
+        assert {f"world-{stem}.materials.bin",f"world-{stem}.attributes.bin"}<=assets
+    assert {"world-land-use.rgba","world-land-use.index.json"}<=assets
+    terrain=json.loads(z.read(prefix+"NativeWorld/world-terrain.index.json"))
+    hd=terrain["libertyEnhancement"]
+    assert hd["enhanced"]["triangles"]>=hd["baseline"]["triangles"]*2
+    assert hd["enhanced"]["triangles"]<=18000
 assert initial["pass"] and initial["actual_landscape"] and initial["runtime_gate"]
 assert initial["same_command_first_frame"] and initial["gpu_culling_selftest"] and initial["metric_samples"]>=5
 assert initial["gpu_completed_street_triangles"]>100 and initial["gpu_completed_furniture_instances"]>0 and initial["gpu_completed_tree_instances"]>0
@@ -54,11 +65,17 @@ assert summary["passedTests"]>=1 and summary["failedTests"]==0
 assert ui["passedTests"]==summary["passedTests"] and ui["failedTests"]==summary["failedTests"]
 facade=json.loads((visual/"facade-ab.json").read_text())
 assert facade["commit"]==sha and facade["pass"]
-result={"schema":2,"commit":sha,"candidate":manifest["candidate"],"version":manifest["version"],"automatedGate":"PASS",
+liberty=json.loads((visual/"liberty-ab.json").read_text())
+assert liberty["commit"]==sha and liberty["candidate"]==manifest["candidate"] and liberty["pass"]
+assert liberty["captures"]["legacy"]["geometry"]==liberty["captures"]["native"]["geometry"]
+assert liberty["captures"]["legacy"]["session"]!=liberty["captures"]["native"]["session"]
+for cap in [*facade["captures"].values(),*liberty["captures"].values()]:
+    with (visual/cap["image"]).open("rb") as f:assert digest_stream(f)==cap["sha256"]
+result={"schema":3,"libertyComparison":"PASS","libertyGeometry":hd,"ownerAppIcon":"COMPILED","commit":sha,"candidate":manifest["candidate"],"version":manifest["version"],"automatedGate":"PASS",
         "simulatorUISmoke":"PASS","uiTestsPassed":ui["passedTests"],"uiSummarySHA256":ui["summarySHA256"],"facadeComparison":"PASS","ipaSHA256":manifest["ipaSHA256"],
         "ipaBytes":manifest["ipaBytes"],"simulator":initial["device"],
         "deviceBuildConfiguration":"NativeRC","simulatorBuildConfiguration":"NativeRC",
         "sameSourceCommit":True,"physicalDevice":"NOT TESTED","signing":"UNSIGNED",
-        "scope":"source-matched simulator visual and UI smoke, facade comparison and unsigned device package integrity; not release approval"}
+        "scope":"source-matched simulator visual and UI smoke, facade and Liberty native shader comparisons and unsigned device package integrity; not web parity or release approval"}
 (rc/"automated-acceptance.json").write_text(json.dumps(result,indent=2)+"\n")
 print(json.dumps(result,indent=2))

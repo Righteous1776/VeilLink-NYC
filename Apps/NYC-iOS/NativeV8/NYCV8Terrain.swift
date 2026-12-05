@@ -15,6 +15,7 @@ final class V8TerrainRenderer {
     private(set) var cpuBytes=0
     private(set) var gpuBytes=0
     private(set) var pending=0
+    private(set) var libertyTriangles=0
     init(directory:URL){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain)}
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
@@ -32,6 +33,8 @@ final class V8TerrainRenderer {
         attributeBuffers=attributeBuffers.filter{current.contains($0.key)}
         materials.retain(current)
         var total=0
+        libertyTriangles=0
+        let diagnose=ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
         for chunk in snap.chunks where !chunk.vertices.isEmpty {
             if buffers[chunk.id]==nil {
                 buffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
@@ -62,6 +65,16 @@ final class V8TerrainRenderer {
             encoder.setVertexBytes(&m,length:16,index:3)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             total += chunk.vertices.count/3
+            if diagnose && chunk.id.x == -5 && chunk.id.z == 34 {
+                // Only count drawn landmark surface materials inside its
+                // original world bounds, not the surrounding island/sea.
+                for j in chunk.materialIDs.indices {
+                    guard let m=chunk.material(forTriangle:j),[UInt32(0x6b9e8c),0x9e9482,0x4d5257,0xd9a54a,0xffb84d].contains(m.baseRGB) else{continue}
+                    let q=chunk.vertices[j*3]
+                    let x=q.x+Float(chunk.id.x)*256,z=q.z+Float(chunk.id.z)*256
+                    if x >= -1264 && x <= -1209 && z >= 8816 && z <= 8871 && q.y >= 0.55 && q.y <= 91 {libertyTriangles+=1}
+                }
+            }
         }
         gpuBytes=buffers.values.reduce(0){$0+$1.length}+attributeBuffers.values.reduce(0){$0+$1.length}+materials.bytes
         return total

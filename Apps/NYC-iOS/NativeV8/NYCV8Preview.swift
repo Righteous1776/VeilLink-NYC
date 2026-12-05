@@ -391,6 +391,8 @@ private struct NYCV8MetalView: UIViewRepresentable {
 private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
     private let world = nyc_world_create()
+    // Explicit simulator diagnostic only; normal game spawn and inputs unchanged.
+    private let libertyCapture=ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var depth: MTLDepthStencilState?
@@ -484,7 +486,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func configure(_ view: MTKView) {
         logger.notice("V8_RUNTIME_SESSION session=\(self.model.journal.session,privacy:.public)")
         model.journal.transition(.metal)
-        if let checkpoint=model.checkpoint {
+        if libertyCapture {
+            guard let world,nyc_world_restore_observer(world,-1236.689,8843.564) != 0 else{fatal("Liberty diagnostic observer");return}
+        }else if let checkpoint=model.checkpoint {
             guard let world,nyc_world_restore_observer(world,checkpoint.x,checkpoint.z) != 0 else {
                 fatal("Invalid observer checkpoint");return
             }
@@ -602,7 +606,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
         let (intent, trim) = model.takeInput()
-        let facadeComparison=ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
+        let facadeComparison=libertyCapture || ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
         let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
         var active = canMove ? intent.active : .orbit
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
@@ -810,6 +814,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}
         var environment=timeMode.sample(elapsed:cycleElapsed)
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        if libertyCapture {
+            params.w=1.291
+            cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
+        }
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
             fatal("HDR scene allocation failed");return
         }
@@ -861,6 +869,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,
             dt:facadeComparison ? 0:timestep,ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
+        // Restore shared environment/texture bindings after other renderers.
+        encoder.setFragmentTexture(shadow,index:0)
+        encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
+        encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        encoder.setFragmentBytes(&urban,length:16,index:9)
+        lamps.withUnsafeBufferPointer{ptr in
+            if let p=ptr.baseAddress{encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
+        }
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
         encoder.setRenderPipelineState(staticPipeline)
@@ -988,6 +1004,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let additionalIO=(treeRenderer?.pending ?? 0)+(furnitureRenderer?.pending ?? 0)
         let captureIO=nearIO+coarseIO+additionalIO
         let captureLegacy=Int(cameraMode.w)
+        let libertyTriangles=terrainRenderer?.libertyTriangles ?? 0
+        let libertyPending=terrainRenderer?.pending ?? -1
+        let libertyReady=libertyCapture && terrainRenderer?.opened == true && libertyTriangles>1806 && libertyPending==0 && pressureLevel==0
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
         let completedStatic = staticTriangles
@@ -1000,7 +1019,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let self else{return}
                 let journal=self.model.journal
                 guard journal.snapshot().phase != .failed && journal.snapshot().phase != .suspended else{return}
-                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady)
+                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -1023,7 +1042,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public)")
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
-                if facadeComparison && logMetrics && resourcesReady && issue==nil {
+                if self.libertyCapture && logMetrics && libertyReady && issue==nil {
+                    self.logger.notice("V11_LIBERTY_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) terrain=\(terrainTriangles,privacy:.public) liberty=\(libertyTriangles,privacy:.public) io=\(libertyPending,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
+                }
+                if facadeComparison && !self.libertyCapture && logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
@@ -1034,7 +1056,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint?=resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
                 }
                 if shouldReport {
