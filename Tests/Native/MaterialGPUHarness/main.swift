@@ -1,0 +1,16 @@
+import Foundation
+import simd
+func descriptor(_ family:String,_ params:[String:Double],texture:Bool=false)->V11MaterialDescriptor{
+    .init(family:family,baseRGB:0x6b9e8c,legacyRGB:0xffffff,emissiveRGB:0,roughness:0.7,metalness:0,opacity:1,alphaTest:0,emissiveIntensity:0,side:0,transparent:false,nodeColor:true,nodeEmission:true,textureReferenced:texture,parameters:params)
+}
+let copper=V11MaterialGPU.encode(descriptor("landmark-weathered",["flood":0.45,"noise":0.25,"courses":0]))
+precondition(copper.count==6 && MemoryLayout<SIMD4<Float>>.stride==16)
+precondition(copper[0]==SIMD4<Float>(2,Float(0x6b9e8c),0.7,0))
+precondition(copper[2]==SIMD4<Float>(0.25,0,0.45,0))
+let granite=V11MaterialGPU.encode(descriptor("landmark-weathered",["courses":0.8,"flood":0.3]))
+precondition(granite[2].y==0.8 && granite[2].z==0.3)
+let facade=V11MaterialGPU.encode(descriptor("prewar",["windowWidth":2.5,"floorHeight":3.7,"windowGlassColor":0x162432,"windowRatioX":0.5]))
+precondition(facade[0].x==7 && facade[2].x==2.5 && facade[3].y==Float(0x162432))
+precondition(V11MaterialGPU.encode(descriptor("billboard",[:],texture:true))[0].x==0)
+precondition(V11MaterialGPU.encode(descriptor("unresolved-node",[:]))[0].x==0)
+print("V11 material shader ABI, authored parameters and explicit fallback PASS")

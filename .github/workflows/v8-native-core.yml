@@ -43,6 +43,8 @@ jobs:
           /tmp/v10-a15-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
           /tmp/v10-hud-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
+          /tmp/v11-material-test
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
