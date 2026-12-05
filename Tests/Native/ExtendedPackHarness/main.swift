@@ -9,7 +9,11 @@ for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
     for c in cells.prefix(32) {
         let id=V8CellID(x:Int32(c["x"] as! Int),z:Int32(c["z"] as! Int))
         let chunk=try pack.read(id)
-        precondition(chunk.bytes==pack.decodedBytes(id) && chunk.vertices.count==(c["count"] as! Int)*kind.vectorsPerRecord)
+        precondition(chunk.residentBytes==pack.decodedBytes(id) && chunk.vertices.count==(c["count"] as! Int)*kind.vectorsPerRecord)
+        if kind == .scenery || kind == .terrain {
+            precondition(chunk.materialIDs.count==chunk.vertices.count/3)
+            precondition(chunk.material(forTriangle:0) != nil)
+        } else {precondition(chunk.materialIDs.isEmpty)}
         count += chunk.vertices.count/kind.vectorsPerRecord
     }
     print("\(kind.stem): decoded \(count) records from sampled cells PASS")

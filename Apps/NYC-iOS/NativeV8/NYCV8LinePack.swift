@@ -24,10 +24,37 @@ enum V8PackKind {
     var cellMeters:Int { self == .boroughs || self == .terrain || self == .skyline ? 256 : 64 }
     var recordBytes:Int { self == .boroughs ? 64 : 48 }
 }
+// V11 material data is independent of the v1 geometry/GPU ABI.
+struct V11MaterialDescriptor:Decodable,Equatable {
+    let family:String
+    let baseRGB,legacyRGB,emissiveRGB:UInt32
+    let roughness,metalness,opacity,alphaTest,emissiveIntensity:Double
+    let side:Int
+    let transparent,nodeColor,nodeEmission,textureReferenced:Bool
+    let parameters:[String:Double]
+    var valid:Bool {
+        let families=["standard","texture","unresolved-node","prewar","curtain-wall","chrysler-crown","billboard","landmark-weathered","emissive-trim","striped-stack","glass-band","bridge-lamp","sign"]
+        return families.contains(family) && [baseRGB,legacyRGB,emissiveRGB].allSatisfy{$0<=0xffffff}
+            && [roughness,metalness,opacity,alphaTest].allSatisfy{$0.isFinite && (0...1).contains($0)}
+            && emissiveIntensity.isFinite && (0...10000).contains(emissiveIntensity) && (0...2).contains(side)
+            && parameters.count<=64 && parameters.allSatisfy{!$0.key.isEmpty && $0.key.utf8.count<=64 && $0.value.isFinite && abs($0.value)<=Double(0xffffff)}
+    }
+}
 struct V8LineChunk {
     let id: V8CellID
     let vertices: [SIMD4<Float>]
+    let materialIDs:[UInt16]
+    let materialTable:[V11MaterialDescriptor]
+    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[]){
+        self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable
+    }
+    // GPU callers still use geometry bytes. Streaming accounts for the sidecar separately.
     var bytes: Int { vertices.count * MemoryLayout<SIMD4<Float>>.stride }
+    var residentBytes:Int {bytes+materialIDs.count*MemoryLayout<UInt16>.stride}
+    func material(forTriangle index:Int)->V11MaterialDescriptor? {
+        guard materialIDs.indices.contains(index),materialTable.indices.contains(Int(materialIDs[index])) else{return nil}
+        return materialTable[Int(materialIDs[index])]
+    }
 }
 /// Open and read on one I/O queue only. No mapping or full-pack read.
 final class V8LinePack {
@@ -35,14 +62,24 @@ final class V8LinePack {
         let x, z: Int32
         let offset, bytes, count: Int
         let sha256: String
+        let materialSHA256:String?
+    }
+    private struct MaterialIndex:Decodable {
+        let schema:String
+        let recordBytes,bytes:Int
+        let sha256:String
+        let materials:[V11MaterialDescriptor]
     }
     private struct Index: Decodable {
         let schema: String
         let cellMeters, recordBytes, sourceCount, fragments, bytes: Int
         let chunks: [Entry]
+        let materialProtocol:MaterialIndex?
     }
     private let entries: [V8CellID: Entry]
     private let handle: FileHandle
+    private let materialHandle:FileHandle?
+    let materialTable:[V11MaterialDescriptor]
     private let sourceCount: Int
     private let kind: V8PackKind
     static let maxChunkBytes = 1_048_576
@@ -59,6 +96,23 @@ final class V8LinePack {
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
               index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
         else { throw V8PackError.invalid("Unsupported or truncated \(kind.stem): schema=\(index.schema), cell=\(index.cellMeters), record=\(index.recordBytes), expectedBytes=\(index.bytes), actualBytes=\(fileSize)") }
+        let supportsMaterials = kind == .staticMesh || kind == .scenery || kind == .terrain
+        let materialURL=directory.appendingPathComponent(kind.stem+".materials.bin")
+        func validDigest(_ hash:String)->Bool{
+            hash.utf8.count==64 && hash.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+        }
+        if let m=index.materialProtocol {
+            let actual=try materialURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
+            guard supportsMaterials,m.schema=="nyc-native-materials.v1",m.recordBytes==2,
+                  m.bytes==index.fragments*2,m.bytes==actual,validDigest(m.sha256),
+                  !m.materials.isEmpty,m.materials.count<=65535,m.materials.allSatisfy({$0.valid})
+            else{throw V8PackError.invalid("Unsupported or corrupt material protocol "+kind.stem)}
+            materialTable=m.materials
+            materialHandle=try FileHandle(forReadingFrom:materialURL)
+        }else{
+            guard !FileManager.default.fileExists(atPath:materialURL.path) else{throw V8PackError.invalid("Orphan material sidecar "+kind.stem)}
+            materialTable=[];materialHandle=nil
+        }
         var table = [V8CellID:Entry]()
         var cursor = 0
         for e in index.chunks {
@@ -70,16 +124,21 @@ final class V8LinePack {
                   e.sha256.utf8.count == 64,
                   e.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw V8PackError.invalid("Invalid or duplicate chunk index") }
+            if materialHandle != nil {
+                guard let hash=e.materialSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing material cell checksum")}
+            }else if e.materialSHA256 != nil {throw V8PackError.invalid("Orphan material cell checksum")}
             table[id] = e; cursor += e.bytes
         }
         guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
         entries = table; sourceCount = index.sourceCount
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
-    deinit { try? handle.close() }
+    deinit { try? handle.close();try? materialHandle?.close() }
     var indexedCells:[V8CellID] {Array(entries.keys)}
     func contains(_ id:V8CellID)->Bool {entries[id] != nil}
-    func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride }
+    func decodedBytes(_ id: V8CellID) -> Int {
+        (entries[id]?.count ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2))
+    }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
         try handle.seek(toOffset:UInt64(e.offset))
@@ -153,7 +212,25 @@ final class V8LinePack {
                 vertices.append(SIMD4(Float(X),Float(Z),Float(type),Float(source)))
             }
         }
-        return V8LineChunk(id:id,vertices:vertices)
+        var ids=[UInt16]()
+        if let file=materialHandle {
+            try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*2))
+            guard let materialData=try file.read(upToCount:e.count*2),materialData.count==e.count*2,
+                  let expected=e.materialSHA256,
+                  SHA256.hash(data:materialData).map({String(format:"%02x",$0)}).joined()==expected
+            else{throw V8PackError.invalid("Material chunk checksum mismatch")}
+            ids.reserveCapacity(e.count)
+            try materialData.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+                for j in 0..<e.count {
+                    let materialID=UInt16(raw[j*2]) | (UInt16(raw[j*2+1]) << 8)
+                    guard Int(materialID)<materialTable.count,
+                          Float(materialTable[Int(materialID)].legacyRGB)==vertices[j*3].w
+                    else{throw V8PackError.invalid("Material ID or legacy RGB mismatch")}
+                    ids.append(materialID)
+                }
+            }
+        }
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable)
     }
 }
 /// All public methods except asynchronous result production are called by the
@@ -257,7 +334,7 @@ final class V8LineStore {
                 }
             }
         }
-        let bytes = cache.values.reduce(0){$0+$1.bytes}
+        let bytes = cache.values.reduce(0){$0+$1.residentBytes}
         assert(bytes <= budget && reserved <= budget)
         if let pack {
             for demand in sorted where wanted.contains(demand.id) {

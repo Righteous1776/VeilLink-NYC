@@ -10,7 +10,11 @@ var total=0
 for c in near {
     let id=V8CellID(x:Int32(c["x"] as! Int),z:Int32(c["z"] as! Int))
     let chunk=try pack.read(id)
-    precondition(chunk.vertices.count==(c["count"] as! Int)*3 && chunk.bytes==pack.decodedBytes(id))
+    precondition(chunk.vertices.count==(c["count"] as! Int)*3 && chunk.residentBytes==pack.decodedBytes(id))
+    precondition(chunk.materialIDs.count==chunk.vertices.count/3)
+    for j in chunk.materialIDs.indices {
+        precondition(chunk.material(forTriangle:j)?.legacyRGB==UInt32(chunk.vertices[j*3].w))
+    }
     total += chunk.vertices.count/3
 }
 precondition(total>100)
@@ -24,3 +28,27 @@ precondition(snap.error==nil && snap.resident==demands.count && snap.bytes<=32*1
 snap=store.reconcile([],trim:false)
 precondition(snap.bytes==0 && snap.resident==0)
 print("V8 static geometry: \(total) Midtown triangles; validated reads and async eviction PASS")
+
+// The new reader supports legacy packs, but rejects declared/corrupt sidecars.
+let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:true)
+defer{try? FileManager.default.removeItem(at:tmp)}
+let stem="world-static"
+for suffix in [".index.json",".bin",".materials.bin"]{
+    try FileManager.default.copyItem(at:root.appendingPathComponent(stem+suffix),to:tmp.appendingPathComponent(stem+suffix))
+}
+let corruptURL=tmp.appendingPathComponent(stem+".materials.bin")
+let fh=try FileHandle(forUpdating:corruptURL)
+let first=try fh.read(upToCount:1)!.first!
+try fh.seek(toOffset:0);try fh.write(contentsOf:Data([first ^ 0xff]));try fh.close()
+let corrupted=try V8LinePack(directory:tmp,kind:.staticMesh)
+let c0=chunks[0],id0=V8CellID(x:Int32(c0["x"] as! Int),z:Int32(c0["z"] as! Int))
+do{_ = try corrupted.read(id0);fatalError("corrupt material cell accepted")}catch is V8PackError{}
+var legacy=json;legacy.removeValue(forKey:"materialProtocol")
+legacy["chunks"]=chunks.map{c -> [String:Any] in var copy=c;copy.removeValue(forKey:"materialSHA256");return copy}
+try FileManager.default.removeItem(at:corruptURL)
+try JSONSerialization.data(withJSONObject:legacy).write(to:tmp.appendingPathComponent(stem+".index.json"))
+let old=try V8LinePack(directory:tmp,kind:.staticMesh)
+let oldChunk=try old.read(id0)
+precondition(oldChunk.materialIDs.isEmpty && oldChunk.bytes==old.decodedBytes(id0))
+print("V11 material binding, corruption rejection and v1 compatibility PASS")
