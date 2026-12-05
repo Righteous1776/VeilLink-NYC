@@ -53,6 +53,9 @@ struct NYCTraffic {
     size_t junctionCursor=0;
     uint32_t nextID=1;
     size_t cursor=0;
+    Key candidateCell{0,0};
+    bool haveCandidateCell=false;
+    std::vector<uint32_t> candidates;
     NYCTrafficPose pose(const Car&c) const {
         if(c.link>=0){
             const auto&v=curves[size_t(c.link)];
@@ -145,16 +148,22 @@ struct NYCTraffic {
         peakConcurrent=std::max(peakConcurrent,concurrent);
         if(stats.active>=stats.target)return;
         const auto [cx,cz]=key(x,z);
-        std::vector<uint32_t> candidates;
-        for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
-            const auto it=index.find({cx+dx,cz+dz});
-            if(it!=index.end())candidates.insert(candidates.end(),it->second.begin(),it->second.end());
+        if(!haveCandidateCell||candidateCell!=Key{cx,cz}){
+            candidates.clear();
+            for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
+                const auto it=index.find({cx+dx,cz+dz});
+                if(it!=index.end())candidates.insert(candidates.end(),it->second.begin(),it->second.end());
+            }
+            std::sort(candidates.begin(),candidates.end());candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+            candidateCell={cx,cz};haveCandidateCell=true;
+            if(!candidates.empty())cursor%=candidates.size();
         }
-        std::sort(candidates.begin(),candidates.end());candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
         if(candidates.empty())return;
         // At most two admissions per tick; no near-player respawn.
         unsigned added=0;
-        for(size_t j=0;j<candidates.size()&&added<2&&stats.active<stats.target;++j){
+        size_t scanned=0;
+        for(size_t j=0;j<std::min(candidates.size(),size_t(256))&&added<2&&stats.active<stats.target;++j){
+            ++scanned;
             auto free=std::find_if(cars.begin(),cars.end(),[](const Car&c){return !c.used;});
             if(free==cars.end())break;
             uint32_t id=candidates[(cursor+j)%candidates.size()];
@@ -172,7 +181,7 @@ struct NYCTraffic {
             if(!clear)continue;
             *free={true,id,nextID++,s,0};++added;++stats.active;++stats.spawned;
         }
-        cursor=(cursor+17)%candidates.size();
+        cursor=(cursor+(candidates.size()<=256?17:std::max(size_t(1),scanned)))%candidates.size();
     }
 };
 extern "C" NYCTraffic *nyc_traffic_create(const NYCLane *lanes,uint32_t count){

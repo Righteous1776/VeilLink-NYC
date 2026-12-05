@@ -476,10 +476,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var worldAuthority=V12WorldAuthority()
     private var parkedSedan:V12ParkedSedan?
     private var lastWorldLog:CFTimeInterval=0
+    private var actorRevision:UInt64?
+    private var authorityParked:V12ParkedSedan?
+    private var authorityObserver:SIMD2<Double>?
     func setSimulationPaused(_ paused:Bool) {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
-        simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction()
+        simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction();actorRenderer?.resetFraction()
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var cycleElapsed:Double=0
@@ -782,12 +785,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
         let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
         let parkedObservations=parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? []
-        worldAuthority.reconcile(observations+parkedObservations,observerX:stats.x,observerZ:stats.z)
+        let revision=actorRenderer?.revision ?? 0
+        let observer=SIMD2(stats.x,stats.z)
+        let displaced=authorityObserver.map{hypot($0.x-stats.x,$0.y-stats.z)>=8} ?? true
+        if actorRevision != revision || authorityParked != parkedSedan || displaced {
+            worldAuthority.reconcile(observations+parkedObservations,observerX:stats.x,observerZ:stats.z)
+            actorRevision=revision;authorityParked=parkedSedan;authorityObserver=observer
+        }
         if now-lastWorldLog>=1 {
             lastWorldLog=now
             let snapshot=worldAuthority.snapshot
             if let a=actorRenderer {
                 let p=a.pedestrianMetrics
+                let work=a.pedestrianWork
+                model.journal.record("entityBudget","simMS=\(a.simulationMS) peakMS=\(a.peakSimulationMS) reusedFrames=\(a.skippedFrames) near=\(work.near) far=\(work.far) neighborChecks=\(work.checks) routeRebuilds=\(work.rebuilds) routeChecks=\(work.candidates)")
                 model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions)")
             }
             if let t=actorRenderer?.trafficStats {

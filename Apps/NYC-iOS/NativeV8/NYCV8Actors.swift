@@ -87,10 +87,17 @@ final class V8ActorRenderer {
     private var taxiBuffer:MTLBuffer?
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
+    private var copyBuffer=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
+    private var actorAccumulator=0.0
+    private var observations:[V12EntityObservation]=[]
+    private(set) var revision:UInt64=0
+    private(set) var simulationMS:Double=0
+    private(set) var peakSimulationMS:Double=0
+    private(set) var skippedFrames:UInt64=0
+    private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
+    func resetFraction(){actorAccumulator=0}
     var audioSources:[V12AudioSource]{poses.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
-    var dynamicCircles:[NYCDynamicCircle] {
-        poses.map{NYCDynamicCircle(x:$0.x,z:$0.z,radius:2.2)} + pedestrianPoses.map{NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:0.35)}
-    }
+    private(set) var dynamicCircles:[NYCDynamicCircle]=[]
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
@@ -122,20 +129,38 @@ final class V8ActorRenderer {
             }
         }
         guard let assets else { return [] }
-        elapsed+=max(0,min(dt,0.1))
+        let quantum=0.1
+        let admitted=dt.isFinite ? max(0,min(dt,quantum)):0
+        elapsed+=admitted;actorAccumulator+=admitted
         nyc_traffic_set_target(assets.traffic,target)
-        nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
+        guard actorAccumulator>=quantum-1e-10 else{skippedFrames &+= 1;return observations}
+        actorAccumulator=max(0,actorAccumulator-quantum)
+        let start=ProcessInfo.processInfo.systemUptime
+        nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
         trafficStats=nyc_traffic_stats(assets.traffic)
-        var output=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
-        let count=output.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
-        poses=Array(output.prefix(count))
+        let count=copyBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
+        poses.removeAll(keepingCapacity:true)
+        poses.append(contentsOf:copyBuffer.prefix(count))
         if let p=assets.pedestrians {
-            p.advance(x:stats.x,z:stats.z,dt:dt,target:pedestrianTarget,playerRadius:playerRadius)
+            p.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius)
             pedestrianPoses=p.poses
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
+            pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)
         }
-        return poses.map{V12EntityObservation(key:.init(kind:.traffic,id:$0.id),x:Double($0.x),z:Double($0.z))}
-            + pedestrianPoses.map{V12EntityObservation(key:.init(kind:.pedestrian,id:$0.id),x:$0.x,z:$0.z)}
+        observations.removeAll(keepingCapacity:true)
+        dynamicCircles.removeAll(keepingCapacity:true)
+        for p in poses {
+            observations.append(.init(key:.init(kind:.traffic,id:p.id),x:Double(p.x),z:Double(p.z)))
+            dynamicCircles.append(.init(x:p.x,z:p.z,radius:2.2))
+        }
+        for p in pedestrianPoses {
+            observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))
+            dynamicCircles.append(.init(x:Float(p.x),z:Float(p.z),radius:0.35))
+        }
+        revision &+= 1
+        simulationMS=(ProcessInfo.processInfo.systemUptime-start)*1000
+        peakSimulationMS=max(peakSimulationMS,simulationMS)
+        return observations
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
               driving:Bool,parked:V12ParkedSedan?,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {

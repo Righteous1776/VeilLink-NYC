@@ -10,13 +10,27 @@ struct V12PedestrianRoute {
     let links:[Int]
 }
 final class V12PedestrianSimulation {
-    private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0 }
+    private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0;var deferred=0.0 }
     private let routes:[V12PedestrianRoute]
     private var cells:[V12SimulationCell:[Int]]=[:]
     private var people:[Person]=[]
     private var accumulator=0.0
     private var nextID:UInt32=1
     private var cursor=0
+    private var candidateCell:V12SimulationCell?
+    private var candidates:[Int]=[]
+    private var tick:UInt64=0
+    private var poseCache:[V12PedestrianPose]=[]
+    private(set) var nearUpdates:UInt64=0
+    private(set) var farUpdates:UInt64=0
+    private(set) var avoidanceChecks:UInt64=0
+    private(set) var candidateRebuilds:UInt64=0
+    private(set) var candidateChecks:UInt64=0
+    static let admissionScanLimit=128
+    // Two-metre bins cover the entire separation test via a 3x3 query.
+    private static func neighborCell(_ x:Double,_ z:Double)->V12SimulationCell {
+        .init(x:Int32(floor(x/2)),z:Int32(floor(z/2)))
+    }
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
@@ -60,7 +74,7 @@ final class V12PedestrianSimulation {
         let r=routes[p.route],f=p.s/r.length
         return .init(id:p.id,x:r.ax+(r.bx-r.ax)*f,z:r.az+(r.bz-r.az)*f,heading:atan2(r.bx-r.ax,-(r.bz-r.az)),speed:p.speed,distance:p.distance)
     }
-    var poses:[V12PedestrianPose] {people.map{pose($0)}}
+    var poses:[V12PedestrianPose] {poseCache}
     func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
@@ -70,22 +84,46 @@ final class V12PedestrianSimulation {
         }
     }
     private func step(x:Double,z:Double,target:Int,playerRadius:Double) {
+        tick &+= 1
         let before=people.count
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
         retired+=before-people.count
         // Snapshot-based avoidance; no order-dependent position reads.
-        let old=poses
+        let old=people.map{pose($0)}
+        var neighbors:[V12SimulationCell:[Int]]=[:]
+        for (i,p) in old.enumerated(){neighbors[Self.neighborCell(p.x,p.z),default:[]].append(i)}
+        func occupied(_ px:Double,_ pz:Double,_ id:UInt32)->Bool{
+            let c=Self.neighborCell(px,pz)
+            for dx in -1...1 {for dz in -1...1 {
+                for j in neighbors[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? [] {
+                    let o=old[j]
+                    if o.id==id{continue}
+                    avoidanceChecks &+= 1
+                    if hypot(o.x-px,o.z-pz)<0.65{return true}
+                }
+            }}
+            return false
+        }
         for i in people.indices {
             var p=people[i]
             let preferred=1.0+Double(p.id%9)*0.08
             let r=routes[p.route],point=old[i]
-            let proposed=min(r.length,p.s+preferred*0.1)
+            // Near actors retain 10 Hz. Outside 128 m, stagger alternate
+            // ticks by ID; never accumulate more than one deferred quantum.
+            let far=hypot(point.x-x,point.z-z)>128
+            if far && (tick &+ UInt64(p.id))%2 != 0 {
+                p.deferred=0.1;people[i]=p;continue
+            }
+            let elapsed=far ? 0.1+p.deferred:0.1
+            p.deferred=0
+            if far {farUpdates &+= 1}else{nearUpdates &+= 1}
+            let proposed=min(r.length,p.s+preferred*elapsed)
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
             let approachingPlayer=playerRadius>0 && hypot(px-x,pz-z)<playerRadius+0.55 && hypot(px-x,pz-z)<hypot(point.x-x,point.z-z)
-            if approachingPlayer || old.contains(where:{$0.id != p.id && hypot($0.x-px,$0.z-pz)<0.65}) {
+            if approachingPlayer || occupied(px,pz,p.id) {
                 p.speed=0
             } else {
-                let moved=proposed-p.s;p.s=proposed;p.speed=moved*10;p.distance+=moved
+                let moved=proposed-p.s;p.s=proposed;p.speed=moved/elapsed;p.distance+=moved
                 if p.s>=r.length-1e-8 {
                     let next=r.links[Int((UInt64(p.id)+UInt64(p.visits))%UInt64(r.links.count))]
                     p.route=next;p.s=0;p.visits &+= 1;transitions+=1
@@ -93,18 +131,23 @@ final class V12PedestrianSimulation {
             }
             people[i]=p
         }
+        defer{poseCache=people.map{pose($0)}}
         guard people.count<target else{return}
         let c=Self.cell(x,z)
-        var candidates:[Int]=[]
-        for dx in -2...2 {for dz in -2...2 {
-            candidates += cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? []
-        }}
-        candidates=Array(Set(candidates)).sorted()
+        if candidateCell != c {
+            var unique=Set<Int>()
+            for dx in -2...2 {for dz in -2...2 {
+                unique.formUnion(cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? [])
+            }}
+            candidates=unique.sorted()
+            candidateCell=c;candidateRebuilds &+= 1
+            cursor=0
+        }
         guard !candidates.isEmpty else{return}
         let start=cursor%candidates.count
-        cursor=(start+17)%candidates.count
-        var added=0
-        for j in 0..<candidates.count where added<2 && people.count<target {
+        var added=0,scanned=0
+        for j in 0..<min(candidates.count,Self.admissionScanLimit) where added<2 && people.count<target {
+            scanned+=1;candidateChecks &+= 1
             let id=candidates[(start+j)%candidates.count],r=routes[id]
             let t=max(0,min(1,((x-r.ax)*(r.bx-r.ax)+(z-r.az)*(r.bz-r.az))/(r.length*r.length)))
             let s=max(0.05,min(r.length-0.05,t*r.length+55))
@@ -114,5 +157,6 @@ final class V12PedestrianSimulation {
             guard d>=35,d<=130,!people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<1.4}) else{continue}
             people.append(p);spawned+=1;added+=1;nextID &+= 1
         }
+        cursor=(start+max(1,scanned))%candidates.count
     }
 }
