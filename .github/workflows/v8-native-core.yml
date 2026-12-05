@@ -23,6 +23,7 @@ jobs:
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/WorldStreamingTests.cpp -o /tmp/nyc-v8-tests
           /tmp/nyc-v8-tests
   ios-build:
+    needs: world-compiler
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -30,10 +31,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node Tools/WorldCompiler/compile-lines.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          path: Build/NativeWorld
       - run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v8-line-test
           /tmp/v8-line-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/MassingHarness/main.swift -o /tmp/v8-mass-test
+          /tmp/v8-mass-test Build/NativeWorld
       - run: brew install xcodegen
       - run: xcodegen generate --spec project.yml
       - run: |
@@ -44,6 +50,8 @@ jobs:
           APP=Build/V8Derived/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app
           cmp Build/NativeWorld/world-lines.bin "$APP/NativeWorld/world-lines.bin"
           cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
+          cmp Build/NativeWorld/world-massing.bin "$APP/NativeWorld/world-massing.bin"
+          cmp Build/NativeWorld/world-massing.index.json "$APP/NativeWorld/world-massing.index.json"
   world-compiler:
     runs-on: ubuntu-24.04
     steps:
@@ -51,8 +59,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test Tests/Native/world-lines.test.mjs
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs
       - run: node Tools/WorldCompiler/compile-lines.mjs
+      - run: node Tools/WorldCompiler/capture-massing.mjs
+      - run: python Tools/WorldCompiler/capture-massing.py
+      - run: node Tools/WorldCompiler/compile-massing.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-native-geographic-lines

@@ -4,20 +4,22 @@ import MetalKit
 import QuartzCore
 import simd
 
-// Developer preview: real geographic lines, not full NYC building meshes.
+// Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     private let lock = NSLock()
     private var input = SIMD2<Double>(0, 0)
     private var trimRequested = false
+    private var cameraYaw: Float = 0
     func move(_ x: Double, _ z: Double) {
         lock.lock(); defer { lock.unlock() }
         input = SIMD2(x, z)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
-    func takeInput() -> (SIMD2<Double>, Bool) {
+    func setYaw(_ yaw:Float) { lock.lock(); cameraYaw = yaw; lock.unlock() }
+    func takeInput() -> (SIMD2<Double>, Bool, Float) {
         lock.lock(); defer { lock.unlock() }
-        let result = (input, trimRequested); trimRequested = false
+        let result = (input, trimRequested,cameraYaw); trimRequested = false
         return result
     }
 }
@@ -26,6 +28,7 @@ struct NYCV8PreviewScreen: View {
     @StateObject private var model = NYCV8PreviewModel()
     @Environment(\.scenePhase) private var phase
     @State private var knob = CGSize.zero
+    @State private var yaw: Float = 0
     var body: some View {
         ZStack {
             NYCV8MetalView(model: model, paused: phase != .active).ignoresSafeArea()
@@ -33,10 +36,12 @@ struct NYCV8PreviewScreen: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("NYC V8 / METAL LAB").font(.headline.monospaced())
-                        Text("Offline NYC geographic lines — mesh port pending").font(.caption)
+                        Text("Original Manhattan massing — material parity pending").font(.caption)
                         Text(model.status).font(.caption.monospaced())
                     }
                     Spacer()
+                    Slider(value:$yaw,in:-3.14159...3.14159).frame(width:120)
+                        .onChange(of:yaw) { model.setYaw($0) }.accessibilityLabel("Orbit camera")
                     Button("Trim cache") { model.requestTrim() }.buttonStyle(.bordered)
                 }
                 Spacer()
@@ -95,7 +100,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var geoPipeline: MTLRenderPipelineState?
     private var lineStore: V8LineStore?
-    private var lineBuffers = [V8CellID: MTLBuffer]()
+    private var massBuffer: MTLBuffer?
+    private var massCount = 0
+    private var lastVisible = Set<V8CellID>()
     private var trimmed = false
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
@@ -112,8 +119,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let library = device.makeDefaultLibrary(),
               let vs = library.makeFunction(name:"nycV8Vertex"),
               let fs = library.makeFunction(name:"nycV8Fragment"),
-              let geoVS = library.makeFunction(name:"nycV8GeoVertex"),
-              let geoFS = library.makeFunction(name:"nycV8GeoFragment") else {
+              let geoVS = library.makeFunction(name:"nycV8MassVertex"),
+              let geoFS = library.makeFunction(name:"nycV8MassFragment") else {
             report("FAIL: native core / Metal device / shader library unavailable"); return
         }
         let desc = MTLRenderPipelineDescriptor()
@@ -129,18 +136,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil else { report("FAIL: depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            guard FileManager.default.fileExists(atPath:directory.appendingPathComponent("world-lines.index.json").path) else {
-                report("FAIL: offline NativeWorld pack missing"); return
+            guard FileManager.default.fileExists(atPath:directory.appendingPathComponent("world-massing.index.json").path) else {
+                report("FAIL: offline NativeWorld massing pack missing"); return
             }
-            lineStore = V8LineStore(directory:directory)
+            lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             queue = q; view.delegate = self
-            report("Metal pipeline initialized; reading geographic pack")
+            report("Metal pipeline initialized; reading original massing pack")
         } catch { report("FAIL: pipeline \(error.localizedDescription)") }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
-        guard let world, let queue, let pipeline, let geoPipeline, let depth, let lineStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let depth, let lineStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
         defer { if !submitted { frames.signal() } }
@@ -149,9 +156,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (input, trim) = model.takeInput()
+        let (input, trim, yaw) = model.takeInput()
         if trim { nyc_world_trim(world); trimmed = true }
-        nyc_world_step(world,input.x,input.y,dt > 0.25 ? 1.0/30 : dt)
+        let c = Double(cos(yaw)), s = Double(sin(yaw))
+        nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,dt > 0.25 ? 1.0/30 : dt)
         let stats = nyc_world_stats(world)
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
         let count = tiles.withUnsafeMutableBufferPointer {
@@ -162,43 +170,50 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let snapshot = lineStore.reconcile(demands,trim:trimmed)
         let visible = Set(snapshot.chunks.map(\.id))
-        lineBuffers = lineBuffers.filter{visible.contains($0.key)}
         var allocationError = false
-        for chunk in snapshot.chunks where !chunk.vertices.isEmpty && lineBuffers[chunk.id] == nil {
-            let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
-                guard let base = ptr.baseAddress else { return nil }
-                return device.makeBuffer(bytes:base,length:chunk.bytes,options:.storageModeShared)
+        // Cross-cell instances share stable IDs. Draw once, even when several
+        // intersecting cells are resident. Geometry is immutable in this pack.
+        if visible != lastVisible {
+            var seen = Set<UInt32>()
+            var instances = [SIMD4<Float>]()
+            for chunk in snapshot.chunks {
+                for i in stride(from:0,to:chunk.vertices.count,by:3) {
+                    let id = UInt32(chunk.vertices[i+2].x)
+                    if seen.insert(id).inserted { instances.append(contentsOf:chunk.vertices[i..<i+3]) }
+                }
             }
-            if let buffer { lineBuffers[chunk.id] = buffer } else { allocationError = true }
+            if instances.isEmpty {
+                massBuffer = nil; massCount = 0; lastVisible = visible
+            } else {
+                let buffer = instances.withUnsafeBufferPointer { ptr -> MTLBuffer? in
+                    guard let base = ptr.baseAddress else { return nil }
+                    return device.makeBuffer(bytes:base,length:ptr.count*MemoryLayout<SIMD4<Float>>.stride,options:.storageModeShared)
+                }
+                if let buffer {
+                    massBuffer = buffer; massCount = instances.count/3; lastVisible = visible
+                } else {
+                    massBuffer = nil; massCount = 0; lastVisible.removeAll(); allocationError = true
+                }
+            }
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setDepthStencilState(depth)
         encoder.setRenderPipelineState(geoPipeline)
-        var lines = 0
-        for chunk in snapshot.chunks {
-            guard let buffer = lineBuffers[chunk.id] else { continue }
-            var params = SIMD4<Float>(Float(Double(chunk.id.x)*64-stats.x),
-                                     Float(Double(chunk.id.z)*64-stats.z),aspect,0)
+        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,yaw)
+        let count3D = massCount
+        if let buffer = massBuffer, count3D > 0 {
             encoder.setVertexBuffer(buffer,offset:0,index:0)
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
-            encoder.drawPrimitives(type:.line,vertexStart:0,vertexCount:chunk.vertices.count)
-            lines += chunk.vertices.count/2
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count3D)
         }
-        // Observer marker only, no synthetic city geometry or hidden fallback.
-        encoder.setRenderPipelineState(pipeline)
-        var marker = SIMD4<Float>(0,0,0,1)
-        var uniform = SIMD4<Float>(aspect,0,0,0)
-        encoder.setVertexBytes(&marker,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
-        encoder.setVertexBytes(&uniform,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36)
         encoder.endEncoding()
         let shouldReport = now-lastReport >= 0.25
         if shouldReport { lastReport = now }
         let issue = snapshot.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
-        let detail = "lines \(lines) / resident \(snapshot.resident) / I/O \(snapshot.pending) / CPU bytes \(snapshot.bytes)"
-        let message = issue.map { "FAIL: \($0)" } ?? ((lines > 0 ? "GPU submitted geographic lines / " : "No geographic lines yet / ") + detail)
-        let hasLines = lines > 0
+        let detail = "instances \(count3D) / resident \(snapshot.resident) / I/O \(snapshot.pending) / CPU bytes \(snapshot.bytes)"
+        let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
+        let hasLines = count3D > 0
         let semaphore = frames
         command.addCompletedHandler { [weak self] cb in
             defer { semaphore.signal() }

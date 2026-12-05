@@ -12,6 +12,12 @@ enum V8PackError: LocalizedError {
         switch self { case .invalid(let reason): return reason }
     }
 }
+enum V8PackKind {
+    case lines, massing
+    var stem: String { self == .lines ? "world-lines" : "world-massing" }
+    var schema: String { self == .lines ? "nyc-native-lines.v1" : "nyc-native-massing.v1" }
+    var vectorsPerRecord: Int { self == .lines ? 2 : 3 }
+}
 struct V8LineChunk {
     let id: V8CellID
     let vertices: [SIMD4<Float>]
@@ -32,15 +38,17 @@ final class V8LinePack {
     private let entries: [V8CellID: Entry]
     private let handle: FileHandle
     private let sourceCount: Int
+    private let kind: V8PackKind
     static let maxChunkBytes = 1_048_576
-    init(directory: URL) throws {
-        let indexURL = directory.appendingPathComponent("world-lines.index.json")
-        let binaryURL = directory.appendingPathComponent("world-lines.bin")
+    init(directory: URL, kind: V8PackKind = .lines) throws {
+        self.kind = kind
+        let indexURL = directory.appendingPathComponent(kind.stem+".index.json")
+        let binaryURL = directory.appendingPathComponent(kind.stem+".bin")
         let indexSize = try indexURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
         guard indexSize > 0, indexSize <= 32*1024*1024 else { throw V8PackError.invalid("Invalid world index size") }
         let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL))
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
-        guard index.schema == "nyc-native-lines.v1", index.cellMeters == 64, index.recordBytes == 48,
+        guard index.schema == kind.schema, index.cellMeters == 64, index.recordBytes == 48,
               index.sourceCount > 0, index.sourceCount <= 1_000_000,
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
               index.chunks.count <= 500_000, index.fragments == index.bytes/48
@@ -63,7 +71,7 @@ final class V8LinePack {
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
     deinit { try? handle.close() }
-    func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * 2 * MemoryLayout<SIMD4<Float>>.stride }
+    func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
         try handle.seek(toOffset:UInt64(e.offset))
@@ -73,7 +81,7 @@ final class V8LinePack {
         let digest = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
         guard digest == e.sha256 else { throw V8PackError.invalid("Chunk checksum mismatch \(id)") }
         var vertices = [SIMD4<Float>]()
-        vertices.reserveCapacity(e.count*2)
+        vertices.reserveCapacity(e.count*kind.vectorsPerRecord)
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             func u32(_ i:Int) -> UInt32 {
                 (0..<4).reduce(UInt32(0)) { $0 | UInt32(raw[i+$1]) << ($1*8) }
@@ -82,6 +90,20 @@ final class V8LinePack {
                 Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
             }
             for i in stride(from:0,to:e.bytes,by:48) {
+                if kind == .massing {
+                    let ident = u32(i), mat = u32(i+4)
+                    let v = (0..<8).map { Float(bitPattern:u32(i+8+$0*4)) }
+                    guard ident < UInt32(sourceCount), mat <= 6, u32(i+40) == 0, u32(i+44) == 0,
+                          v.allSatisfy({$0.isFinite}), abs(v[0])<=1_000_000, abs(v[2])<=1_000_000,
+                          abs(v[1])<=10_000, (3...5).allSatisfy({v[$0]>0 && v[$0]<=10_000}),
+                          abs(v[6])<=7, v[7]>=0, v[7]<=1 else {
+                        throw V8PackError.invalid("Invalid massing record \\(id)")
+                    }
+                    vertices.append(SIMD4(v[0],v[1],v[2],Float(mat)))
+                    vertices.append(SIMD4(v[3],v[4],v[5],v[6]))
+                    vertices.append(SIMD4(Float(ident),v[7],0,0))
+                    continue
+                }
                 let type = u32(i), source = u32(i+4)
                 let x = f64(i+16), z = f64(i+24), X = f64(i+32), Z = f64(i+40)
                 guard (1...4).contains(type), source < UInt32(sourceCount), u32(i+12) == 0,
@@ -122,10 +144,10 @@ final class V8LineStore {
     private var pending = Set<V8CellID>()
     private let maxPending = 4
     private let budget: Int
-    init(directory: URL, budget: Int = 8*1024*1024) {
+    init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines) {
         self.budget = max(0,budget)
         worker.async { [weak self] in
-            let result = Result { try V8LinePack(directory:directory) }
+            let result = Result { try V8LinePack(directory:directory,kind:kind) }
             self?.enqueue(.opened(result))
         }
     }
