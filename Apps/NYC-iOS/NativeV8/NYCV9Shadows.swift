@@ -38,7 +38,7 @@ final class V9ShadowRenderer {
         guard let output=device.makeTexture(descriptor:td),let read=device.makeBuffer(length:256,options:.storageModeShared) else{completion(false);return}
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=output;pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store;pass.colorAttachments[0].clearColor=MTLClearColorMake(.5,.5,.5,1)
+        pass.colorAttachments[0].storeAction = .store;pass.colorAttachments[0].clearColor=MTLClearColorMake(0.5,0.5,0.5,1)
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{completion(false);return}
         e.setRenderPipelineState(probe);e.setFragmentTexture(shadow,index:0)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()

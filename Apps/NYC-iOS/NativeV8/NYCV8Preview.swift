@@ -447,12 +447,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let demands = tiles.prefix(count).map {
             V8LineStore.Demand(id:V8CellID(x:$0.x,z:$0.z),priority:$0.state)
         }
-        let snapshot = lineStore.reconcile(demands,trim:trimmed)
-        let staticSnapshot = staticStore.reconcile(demands,trim:trimmed)
-        let scenery=sceneryStore.reconcile(demands,trim:trimmed)
+        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:9,pressure:pressureLevel)
+        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:7,pressure:pressureLevel)
+        let snapshot = lineStore.reconcile(massDemands,trim:trimmed)
+        let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed)
+        let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
+        let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))
+        let physicalMass=snapshot.chunks.filter{physicalIDs.contains($0.id)}
+        let physicalGround=staticSnapshot.chunks.filter{physicalIDs.contains($0.id)}
         let sceneryIDs=Set(scenery.chunks.map(\.id))
         sceneryBuffers=sceneryBuffers.filter{sceneryIDs.contains($0.key)}
-        let physicsError=physics.reconcile(world:world,massing:snapshot.chunks,ground:staticSnapshot.chunks)
+        let physicsError=physics.reconcile(world:world,massing:physicalMass,ground:physicalGround)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         let visible = Set(snapshot.chunks.map(\.id))
@@ -537,7 +542,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving,
-            dt:facadeComparison ? 0:timestep,ready:Set(snapshot.chunks.map(\.id)).intersection(staticVisible),params:params,mode:cameraMode) ?? 0
+            dt:facadeComparison ? 0:timestep,ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
         encoder.setRenderPipelineState(staticPipeline)
@@ -598,7 +603,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
+        let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes
@@ -642,6 +647,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if let issue {journal.record("resource",issue)}
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
+                        journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint?=resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}

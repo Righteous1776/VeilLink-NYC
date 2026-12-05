@@ -77,6 +77,7 @@ final class V8LinePack {
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
     deinit { try? handle.close() }
+    func contains(_ id:V8CellID)->Bool {entries[id] != nil}
     func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
@@ -160,6 +161,8 @@ final class V8LineStore {
     struct Demand {
         let id: V8CellID
         let priority: UInt32
+        let rank:Int
+        init(id:V8CellID,priority:UInt32,rank:Int=0){self.id=id;self.priority=priority;self.rank=rank}
     }
     struct Snapshot {
         let chunks: [V8LineChunk]
@@ -202,6 +205,7 @@ final class V8LineStore {
     func reconcile(_ demands:[Demand], trim:Bool) -> Snapshot {
         let sorted = demands.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
+            if $0.rank != $1.rank {return $0.rank < $1.rank}
             if $0.id.x != $1.id.x { return $0.id.x < $1.id.x }
             return $0.id.z < $1.id.z
         }
@@ -246,8 +250,11 @@ final class V8LineStore {
         if let pack {
             for demand in sorted where wanted.contains(demand.id) {
                 let id = demand.id
-                if pending.count >= maxPending { break }
                 if cache[id] != nil || failed[id] != nil || pending.contains(id) { continue }
+                // Absence is authenticated by the opened immutable index. Do
+                // not spend an I/O slot opening a file for an empty cell.
+                if !pack.contains(id) {cache[id]=V8LineChunk(id:id,vertices:[]);continue}
+                if pending.count >= maxPending {continue}
                 pending.insert(id)
                 worker.async { [weak self,pack] in
                     let result = Result { try pack.read(id) }
@@ -261,5 +268,34 @@ final class V8LineStore {
         return Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
             error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
             opened:pack != nil,activeReady:activeReady,openFailure:fatal)
+    }
+}
+
+
+/// Render-only expansion of the 64m world. Preserve native active/resident
+/// priority, upgrade predictive cells if they also lie in the visible ring.
+/// No new physics demands are created by this planner.
+enum V9VisualCoverage {
+    static func demands(near:[V8LineStore.Demand],x:Double,z:Double,radius:Int,pressure:UInt32)->[V8LineStore.Demand] {
+        guard pressure<2,x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{return near}
+        let limit=max(2,min(radius,pressure==1 ? 5:10))
+        let cx=Int32(floor(x/64)),cz=Int32(floor(z/64))
+        var result=[V8CellID:V8LineStore.Demand]()
+        for d in near {
+            if let previous=result[d.id],previous.priority<=d.priority {continue}
+            result[d.id]=d
+        }
+        for dx in -limit...limit {for dz in -limit...limit {
+            let id=V8CellID(x:cx+Int32(dx),z:cz+Int32(dz))
+            if let old=result[id],old.priority<=2 {continue}
+            // Euclidean squared distance for admission within visual tier.
+            result[id] = .init(id:id,priority:2,rank:1+dx*dx+dz*dz)
+        }}
+        return result.values.sorted {
+            if $0.priority != $1.priority {return $0.priority<$1.priority}
+            if $0.rank != $1.rank {return $0.rank<$1.rank}
+            if $0.id.x != $1.id.x {return $0.id.x<$1.id.x}
+            return $0.id.z<$1.id.z
+        }
     }
 }
