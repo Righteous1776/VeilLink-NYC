@@ -1,5 +1,37 @@
 #include <metal_stdlib>
 using namespace metal;
+// V9 facade subset, source: Engine/Scene/js/buildings.js and tsl-materials.js.
+// Color swatches and facade dimensions are copied from the six original styles.
+// Analytic environment/interior lighting is a bounded approximation, not PBR parity.
+struct V9Style {
+    uint stone,trim,glass;
+    float bay,floorH,lit,warmth,reflectivity,seed;
+};
+constant V9Style v9Styles[6]={
+    {0xd8cdb8,0x9e937f,0x1a2836,2.6,3.7,.54,.80,.52,12.4},
+    {0xa45a45,0xcab9a0,0x16222e,2.4,3.5,.56,.86,.52,27.8},
+    {0x765443,0x503a2e,0x151e26,2.2,3.4,.60,.90,.52,41.2},
+    {0x3b4c5b,0x3b4c5b,0x1a3a52,2.7,3.9,.60,.52,.92,63.5},
+    {0x3c3631,0x3c3631,0x242220,2.5,3.8,.64,.72,.88,81.9},
+    {0xb0bcc8,0xb0bcc8,0x264664,2.9,4.1,.58,.48,.95,94.3}
+};
+inline float3 v9RGB(uint c){return float3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0;}
+inline float v9Hash(float2 p){
+    float3 q=fract(float3(p.x,p.y,p.x)*.1031);
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+// Exact periodic box filter: handles a footprint crossing any number of bays.
+inline float v9Integral(float x,float a,float b){
+    return floor(x)*(b-a)+clamp(fract(x)-a,0.0f,b-a);
+}
+inline float v9Pulse(float x,float a,float b,float fw){
+    float w=max(fw,.0001f);
+    return saturate((v9Integral(x+w*.5,a,b)-v9Integral(x-w*.5,a,b))/w);
+}
+inline float v9Line(float x,float center,float halfW,float fw){
+    return v9Pulse(x,center-halfW,center+halfW,fw);
+}
 // Native facade preview. Exact original box dimensions and wall classifications;
 // this is an initial material approximation, not the full TSL shader port.
 struct MassOut {
@@ -7,6 +39,13 @@ struct MassOut {
     float3 color;
     float2 wallUV;
     float wallHeight;
+    float wallWidth;
+    float worldY;
+    float3 viewVector;
+    float3 normal;
+    float tone [[flat]];
+    float wallSeed [[flat]];
+    float legacy [[flat]];
     uint material [[flat]];
     uint wallKind [[flat]];
     float seed [[flat]];
@@ -43,10 +82,13 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     uint wallIndex=face==2?2u:face==3?1u:face==4?3u:0u;
     out.wallKind=(uint(info.z)>>(wallIndex*3u))&7u;
     out.wallUV=float2((face==2||face==4)?local.x+dims.x*.5:local.z+dims.z*.5,local.y+dims.y*.5);
-    out.wallHeight=dims.y; out.material=mat; out.seed=info.w; out.face=face;
+    out.wallHeight=dims.y; out.wallWidth=(face==2||face==4)?dims.x:dims.z;
+    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.tone=info.y;
+    out.wallSeed=floor(info.w+(face==2?-37.0f:face==3?17.0f:face==4?37.0f:-17.0f));
+    out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
     return out;
 }
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
+inline float4 v8LegacyFacade(MassOut in) {
     if(in.face<2||in.material>=6||in.wallKind>=3)return float4(in.color,1);
     const float widths[6]={2.6,2.4,2.2,2.7,2.5,2.9};
     const float floors[6]={3.7,3.5,3.4,3.9,3.8,4.1};
@@ -65,4 +107,119 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     if(in.wallKind==2)glass*=.8;
     if(in.wallKind==0 && in.wallUV.y<3.2)glass=mix(glass,float3(.35,.27,.16),.40);
     return float4(mix(in.color,glass,window*.82),1);
+}
+
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
+    if(in.legacy>.5 || in.material>=6)return v8LegacyFacade(in);
+    V9Style s=v9Styles[in.material];
+    bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;
+    bool blank=in.wallKind>=3,front=in.wallKind<=1;
+    float3 base=v9RGB(s.stone),trim=v9RGB(s.trim),glass=v9RGB(s.glass);
+    float3 normal=normalize(in.normal),view=normalize(in.viewVector);
+    // Provisional golden-hour illumination in display space. Full scene
+    // linear HDR, shadows, AO and common lighting are a separate migration.
+    float sun=max(0.0f,dot(normal,normalize(float3(-.65,.42,.62))));
+    float3 light=float3(.57,.64,.73)+sun*float3(.56,.40,.20);
+    if(in.face<2){
+        float grain=v9Hash(floor(in.wallUV*2));
+        return float4(saturate(mix(trim*.42,trim*.62,grain)*light),1);
+    }
+    float width=max(in.wallWidth,.001f),pier=masonry?min(1.2f,width*.2f):0.0f;
+    float inner=max(width-2*pier,.001f);
+    float bays=max(floor(inner/s.bay+.5),1.0f),bayWidth=inner/bays;
+    float bay=(in.wallUV.x-pier)/bayWidth;
+    float2 grid=float2(bay+in.wallSeed,in.worldY/s.floorH);
+    float2 fw=max(fwidth(grid),float2(.0001));
+    float2 q=fract(grid),id=floor(grid);
+    float floorBase=id.y*s.floorH;
+    float bottom=in.worldY-in.wallUV.y,top=bottom+in.wallHeight;
+    bool partial=floorBase<bottom-.05||floorBase+s.floorH>top+.05;
+    bool shop=in.wallKind==0&&id.y==0;
+    bool door=in.wallKind==1&&id.y==0&&floor(bay)==min(floor(saturate(in.tone)*bays),bays-1);
+    bool solid=blank||partial||(!shop&&(in.wallUV.x<pier||in.wallUV.x>width-pier));
+    float coping=1-smoothstep(.29,.35,top-in.worldY);
+    float detail=1-smoothstep(.35,.9,max(fw.x,fw.y));
+    float u=grid.x*bayWidth;
+    float h=in.worldY;
+    float cornice=front?max(v9Pulse(grid.y/6,.86,1,fw.y/6),shop?v9Pulse(grid.y,.86,1,fw.y):0):0;
+    float3 wall=base;
+    if(rear) {
+        wall=in.tone<.58?mix(v9RGB(0x6c3d30),v9RGB(0x8a503e),fract(in.tone*7.31)):
+                           mix(v9RGB(0x9a8669),v9RGB(0xb09a7a),fract(in.tone*5.17));
+        if(blank&&fract(in.tone*3.7)>.74)wall=v9RGB(0x8f8b84);
+    }
+    if(masonry||rear||blank){
+        float row=h/.24,col=u/.56+fmod(floor(row),2.0f)*.5;
+        float2 brickFW=max(fwidth(float2(col,row)),float2(.0001));
+        float brickDetail=1-smoothstep(.5,1.0,max(brickFW.x,brickFW.y));
+        float mortar=max(1-v9Pulse(col,.016/.56,1-.016/.56,brickFW.x),
+                         1-v9Pulse(row,.016/.24,1-.016/.24,brickFW.y));
+        wall*=1+(v9Hash(float2(floor(col),floor(row))+s.seed)-.5)*.14*brickDetail;
+        wall=mix(wall,wall*.62,mortar*(1-coping));
+        float soot=(.5+.5*sin(u*1.4+sin(h*.05)))*.18*(1-smoothstep(0.0f,180.0f,h));
+        wall=mix(wall,v9RGB(0x4a4236),soot);
+        wall=mix(wall,trim,max(cornice*.62+(shop?.28:0),coping*.8));
+    }else{
+        wall=mix(trim,trim*.52,v9Pulse(grid.y,0,.20,fw.y));
+    }
+    wall*=light*(.9+.2*saturate(in.tone));
+    float rnd=v9Hash(id+float2(s.seed,19.4));
+    float3 warm=mix(v9RGB(0xcfe2ff),v9RGB(0xffcf86),step(1-s.warmth,v9Hash(id+float2(s.seed,83.1))));
+    float lit=step(1-s.lit*.65,rnd);
+    float2 paneUV=clamp((q-float2(.25,.21))/float2(.5,.58),0.0f,1.0f);
+    // Cheap parallax interior substitute: stable room grouping and curtain
+    // silhouettes, not original 3D room ray intersection.
+    float room=v9Hash(float2(floor(id.x/3),id.y)+s.seed);
+    float curtain=step(paneUV.x,.10+.16*room)+step(.90-.16*room,paneUV.x);
+    float3 interior=mix(float3(.055,.065,.075),warm*(.24+.34*room),lit);
+    interior=mix(interior,interior*.48,saturate(curtain)*detail);
+    float grime=.52+.25*(1-smoothstep(0.0f,.32,paneUV.y));
+    float3 glazed=mix(interior,glass,grime);
+    if(shop){
+        float shelves=1-.34*step(.76,fract(q.y*3));
+        float shopLit=step(.24,rnd);
+        glazed=mix(glass,warm*(.24+.48*q.y)*shelves*mix(.28f,.88f,shopLit),.62);
+    }
+    float3 reflectDir=reflect(-view,normal);
+    float elev=saturate(reflectDir.y*.65+.38);
+    float fresnel=pow(saturate(1-abs(dot(view,normal))),2.1);
+    float3 sky=mix(v9RGB(0x9cb7c9),v9RGB(0x416b95),saturate(elev*1.4));
+    float az=u*.045+(reflectDir.x+reflectDir.z)*3.8;
+    float tower=.16+.46*v9Hash(float2(floor(az*2.4),s.seed));
+    float reflected=1-smoothstep(tower-.025,tower+.025,elev);
+    float2 reflectedGrid=float2(az*15,elev*30);
+    float2 rf=max(fwidth(reflectedGrid),float2(.0001));
+    float reflectedWindows=v9Pulse(reflectedGrid.x,.32,1,rf.x)*v9Pulse(reflectedGrid.y,.32,1,rf.y);
+    float3 city=mix(v9RGB(0x17232e),v9RGB(0x9b7956),reflectedWindows*.42);
+    float3 environment=mix(sky,city,reflected*.62);
+    float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
+    pane+=pow(max(dot(reflectDir,normalize(float3(-.65,.42,.62))),0.0f),48.0f)*float3(.5,.33,.16);
+    float opening=0,frame=0;
+    if(!solid&&!door){
+        if(masonry){
+            float hx=shop?.11:.25,hy=shop?.10:.21;
+            opening=v9Pulse(grid.x,hx,1-hx,fw.x)*v9Pulse(grid.y,hy,1-hy,fw.y)*(1-cornice)*(1-coping);
+            frame=shop?max(v9Line(grid.y,.70,.015,fw.y),v9Line(grid.x*2,.5,.018,fw.x*2)):
+                       max(v9Line(grid.y,.52,.012,fw.y),v9Line(grid.x,.50,.009,fw.x)*.55);
+            float shade=1-.35*max(smoothstep(1-hy-.14,1-hy,q.y),1-smoothstep(hx,hx+.08,q.x));
+            pane*=mix(1.0f,shade,detail);
+            float sill=v9Pulse(grid.x,max(0.0f,hx-.045),min(1.0f,1-hx+.045),fw.x)*
+                       v9Pulse(grid.y,max(0.0f,hy-.032),hy,fw.y)*(1-cornice);
+            wall=mix(wall,trim*light,sill*.8);
+        }else{
+            opening=v9Pulse(grid.x,.0375,.9625,fw.x)*v9Pulse(grid.y,.215,.9625,fw.y)*(1-coping);
+            if(id.y>=4&&fmod(id.y+s.seed,16)<1)opening=0;
+        }
+    }
+    float3 result=mix(wall,mix(pane,trim*light*.46,frame),opening);
+    // Residential doorway: one tone-selected bay, surround and glazed transom.
+    if(door&&!partial){
+        float surround=v9Pulse(grid.x,.21,.79,fw.x)*v9Pulse(grid.y,0,.86,fw.y);
+        float entry=v9Pulse(grid.x,.27,.73,fw.x)*v9Pulse(grid.y,.065,.8,fw.y);
+        float transom=v9Pulse(grid.y,.67,.78,fw.y);
+        float3 paint=mix(v9RGB(0x203528),v9RGB(0x4c2018),step(.5,fract(in.tone*11.3)));
+        result=mix(result,trim*light*.85,surround);
+        result=mix(result,mix(paint*light,pane,transom),entry);
+    }
+    return float4(saturate(result),1);
 }

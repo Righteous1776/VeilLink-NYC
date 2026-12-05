@@ -480,7 +480,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(2.5,distance-0.5));break}
             }
         }
-        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,0)
+        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setDepthStencilState(depth)
