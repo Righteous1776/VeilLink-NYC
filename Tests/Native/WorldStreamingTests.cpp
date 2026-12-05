@@ -107,7 +107,17 @@ int main(){
     assert(nyc_world_drive_stats(wet).speed>nyc_world_drive_stats(dry).speed);
     auto wd=nyc_world_drive_dynamics(wet);
     assert(wd.slip>0&&wd.grip<.6&&wd.steering>0&&std::isfinite(wd.roll));
+    const auto savedDynamics=nyc_world_capture_drive_continuation(wet);
+    auto invalidDynamics=savedDynamics;invalidDynamics.heave=1;
+    assert(!nyc_world_restore_drive_continuation(wet,&invalidDynamics,1));
+    assert(nyc_world_capture_drive_continuation(wet).wheel==savedDynamics.wheel);
     nyc_world_reset_drive(wet,0);assert(nyc_world_drive_dynamics(wet).wheel==0);
+    assert(nyc_world_restore_drive_continuation(wet,&savedDynamics,0));
+    assert(!nyc_world_restore_drive_continuation(wet,&savedDynamics,1));
+    nyc_world_drive_surface(wet,0,0,0,0,1,1.0/60);
+    assert(nyc_world_restore_drive_continuation(wet,&savedDynamics,1));
+    const auto restoredDynamics=nyc_world_capture_drive_continuation(wet);
+    assert(restoredDynamics.wheel==savedDynamics.wheel&&restoredDynamics.pitchVelocity==savedDynamics.pitchVelocity&&restoredDynamics.roll==savedDynamics.roll);
     nyc_world_destroy(dry);nyc_world_destroy(wet);
     std::cout<<"V13 dry/wet combined grip, wheel contacts and spring state PASS\n";
     std::cout<<"V13 drive analog controls PASS\n";

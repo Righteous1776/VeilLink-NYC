@@ -270,11 +270,17 @@ final class V12SimulationHost {
                     verticalSpeed:mode == .helicopter ? extra?.verticalSpeed ?? 0:0,
                     walkDistance:extra?.walkDistance ?? 0,lean:extra?.lean ?? 0,wheel:extra?.wheel ?? 0,crank:extra?.crank ?? 0,
                     pitch:extra?.pitch ?? 0,roll:extra?.roll ?? 0,rotor:extra?.rotor ?? 0)
-                let status=nyc_world_restore_motion(world,&motion,0)
+                let sedan=mode == .sedan ? extra?.sedan:nil
+                var dynamics=NYCDriveContinuation()
+                if let sedan{
+                    dynamics=NYCDriveContinuation(pitch:sedan.pitch,roll:sedan.roll,heave:sedan.heave,steering:sedan.steering,wheel:sedan.wheel,pitchVelocity:sedan.pitchVelocity,rollVelocity:sedan.rollVelocity,heaveVelocity:sedan.heaveVelocity)
+                }
+                let status=sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,0)==0 ? UInt32(NYC_DRIVE_NO_GROUND):nyc_world_restore_motion(world,&motion,0)
                 if status==UInt32(NYC_DRIVE_CLEAR) {
                     let restoredYaw=Float(extra?.viewYaw ?? saved.observer.yaw)
-                    if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson){
+                    if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson,reverse:sedan?.reverse ?? false){
                         guard nyc_world_restore_motion(world,&motion,1)==0 else{failure?("Player restore commit mismatch");return nil}
+                        if sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,1)==0{failure?("Sedan continuation commit mismatch");return nil}
                         intent=committed;active=mode;previousMode=mode;yaw=committed.yaw;lookOffset=committed.look
                         transitionHeading=saved.heading;pendingPlayerRestore=nil;resumedMotion=true
                         model.journal.record("restoreV3","player mode=\(mode.rawValue) restored after native clearance")
@@ -417,7 +423,11 @@ final class V12SimulationHost {
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,dt:timestep):nil
         let heading=active == .helicopter ? flight.heading:active == .sedan ? drive.heading:active == .walk ? walk.heading:active.groundVehicle ? ride.heading:-Double(yaw)
         let speed=active == .helicopter ? flight.speed:active == .sedan ? drive.speed:active == .walk ? walk.speed:active.groundVehicle ? ride.speed:hypot(stats.vx,stats.vz)
-        let motion=V12PlayerMotionState(viewYaw:Double(yaw),look:Double(lookOffset),verticalSpeed:active == .helicopter ? flight.verticalSpeed:0,walkDistance:walk.distance,lean:ride.lean,wheel:ride.wheel,crank:ride.crank,pitch:flight.pitch,roll:flight.roll,rotor:flight.rotor)
+        var motion=V12PlayerMotionState(viewYaw:Double(yaw),look:Double(lookOffset),verticalSpeed:active == .helicopter ? flight.verticalSpeed:0,walkDistance:walk.distance,lean:ride.lean,wheel:ride.wheel,crank:ride.crank,pitch:flight.pitch,roll:flight.roll,rotor:flight.rotor)
+        if active == .sedan{
+            let d=nyc_world_capture_drive_continuation(world)
+            motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
+        }
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,

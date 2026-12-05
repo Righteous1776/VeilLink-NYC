@@ -42,6 +42,10 @@ NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 typedef struct {double pitch,roll,heave,steering,wheel,grip,slip;uint32_t contacts;} NYCDriveDynamics;
 void nyc_world_drive_surface(NYCWorld *world,double steer,double gas,double brake,uint32_t reverse,double wetness,double seconds);
 NYCDriveDynamics nyc_world_drive_dynamics(const NYCWorld *world);
+// Optional sedan checkpoint extension. Ground contacts are re-probed after restore.
+typedef struct {double pitch,roll,heave,steering,wheel,pitchVelocity,rollVelocity,heaveVelocity;} NYCDriveContinuation;
+NYCDriveContinuation nyc_world_capture_drive_continuation(const NYCWorld *world);
+int nyc_world_restore_drive_continuation(NYCWorld *world,const NYCDriveContinuation *state,uint32_t apply);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 // Check current observer position, including helicopter rotor clearance.

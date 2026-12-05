@@ -225,9 +225,9 @@ final class NYCV8PreviewModel: ObservableObject {
         activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson;reverseSelected=snapshot.reverseSelected
         mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
     }
-    func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool)->V10MobilityState?{
+    func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->V10MobilityState?{
         lock.lock()
-        let ok=mobility.restoreMode(mode,token:token,yaw:yaw,look:look,firstPerson:firstPerson)
+        let ok=mobility.restoreMode(mode,token:token,yaw:yaw,look:look,firstPerson:firstPerson,reverse:reverse)
         let snapshot=mobility
         lock.unlock()
         guard ok else{return nil}

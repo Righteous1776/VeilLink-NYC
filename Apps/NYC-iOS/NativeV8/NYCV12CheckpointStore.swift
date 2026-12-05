@@ -3,13 +3,24 @@ import CryptoKit
 
 /// A bounded, versioned continuation record. Captured values are distinct
 /// from supported restore semantics: no raw pointer or streamed GPU state.
+struct V13SedanContinuation:Codable,Equatable {
+    let pitch,roll,heave,steering,wheel,pitchVelocity,rollVelocity,heaveVelocity:Double
+    let reverse:Bool
+    var valid:Bool{
+        [pitch,roll,heave,steering,wheel,pitchVelocity,rollVelocity,heaveVelocity].allSatisfy{$0.isFinite} &&
+        abs(pitch)<=0.200001 && abs(roll)<=0.220001 && abs(heave)<=0.140001 &&
+        abs(steering)<=0.320001 && abs(wheel)<=3.141593 &&
+        [pitchVelocity,rollVelocity,heaveVelocity].allSatisfy{abs($0)<=4}
+    }
+}
 struct V12PlayerMotionState:Codable,Equatable {
     let viewYaw,look,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor:Double
+    var sedan:V13SedanContinuation? = nil
     var valid:Bool {
         guard [viewYaw,look,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor].allSatisfy({$0.isFinite}) else{return false}
         guard abs(viewYaw)<=Double.pi+0.001,abs(look)<=1.551,abs(verticalSpeed)<=16.001,
               (0.0...100_000_000.0).contains(walkDistance),abs(lean)<=0.481,abs(pitch)<=0.25,abs(roll)<=0.281 else{return false}
-        return [wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001}
+        return [wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} && (sedan?.valid ?? true)
     }
 }
 struct V12CheckpointState:Codable,Equatable {
@@ -31,7 +42,7 @@ struct V12CheckpointState:Codable,Equatable {
               ["clear","overcast","rain","fog"].contains(weatherPhase) else{return false}
         guard [cycleElapsed,weatherElapsed].allSatisfy({$0.isFinite && (0.0...31_622_400.0).contains($0)}) else{return false}
         guard [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0.0...1.0).contains($0)}) else{return false}
-        return (actors?.valid ?? true) && (motion?.valid ?? true)
+        return (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan")
     }
 }
 struct V12CheckpointRecord:Codable,Equatable {
@@ -57,7 +68,9 @@ final class V12CheckpointStore {
     private var pending:(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)?
     private var draining=false
     private var lastError:String?
-    private let maxBytes=64*1024
+    // Bounded route arrays (48x512 traffic and 96x64 pedestrian lanes)
+    // can exceed the former 64 KiB JSON envelope after Base64 encoding.
+    private let maxBytes=512*1024
     init(folder:URL,build:String){self.folder=folder;self.build=build}
     private var validBuild:Bool{build.utf8.count==40 && build.allSatisfy{"0123456789abcdef".contains($0)}}
     static func digest(_ data:Data)->String{SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}

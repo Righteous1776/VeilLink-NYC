@@ -186,6 +186,26 @@ extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
 }
 extern "C" NYCDriveStats nyc_world_drive_stats(const NYCWorld*w){return w?w->drive:NYCDriveStats{};}
 extern "C" NYCDriveDynamics nyc_world_drive_dynamics(const NYCWorld*w){return w?w->dynamics:NYCDriveDynamics{};}
+extern "C" NYCDriveContinuation nyc_world_capture_drive_continuation(const NYCWorld*w){
+    if(!w)return {};
+    const auto&d=w->dynamics;
+    return {d.pitch,d.roll,d.heave,d.steering,d.wheel,w->pitchVelocity,w->rollVelocity,w->heaveVelocity};
+}
+extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveContinuation*s,uint32_t apply){
+    if(!w||!s||apply>1)return 0;
+    for(double v:{s->pitch,s->roll,s->heave,s->steering,s->wheel,s->pitchVelocity,s->rollVelocity,s->heaveVelocity})
+        if(!std::isfinite(v))return 0;
+    if(std::abs(s->pitch)>.200001||std::abs(s->roll)>.220001||std::abs(s->heave)>.140001||
+       std::abs(s->steering)>.320001||std::abs(s->wheel)>3.141593||
+       std::abs(s->pitchVelocity)>4||std::abs(s->rollVelocity)>4||std::abs(s->heaveVelocity)>4)return 0;
+    if(!apply)return 1;
+    if(!w->drive.ready)return 0;
+    w->resetDynamics();
+    w->dynamics.pitch=s->pitch;w->dynamics.roll=s->roll;w->dynamics.heave=s->heave;
+    w->dynamics.steering=s->steering;w->dynamics.wheel=s->wheel;
+    w->pitchVelocity=s->pitchVelocity;w->rollVelocity=s->rollVelocity;w->heaveVelocity=s->heaveVelocity;
+    return 1;
+}
 static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse,double wetness=-1){
     const bool surface=wetness>=0;
     if(!w||!std::isfinite(dt)||dt<=0)return;

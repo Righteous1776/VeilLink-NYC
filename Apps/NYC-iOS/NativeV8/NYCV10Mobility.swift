@@ -132,9 +132,9 @@ struct V10MobilityState {
     }
     // Only the simulation owner calls this after native restore preflight.
     // A newer user request must win over an older continuation.
-    mutating func restoreMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool)->Bool{
+    mutating func restoreMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->Bool{
         guard generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
-        generation &+= 1;active=mode;pending=nil;release();reverseSelected=false
+        generation &+= 1;active=mode;pending=nil;release();reverseSelected=mode == .sedan && reverse
         self.yaw=yaw.remainder(dividingBy:2 * .pi)
         self.look=max(-1.55,min(1.55,look))
         self.firstPerson=mode != .orbit && firstPerson
