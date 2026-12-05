@@ -12,9 +12,9 @@ vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_
     float cs=cos(b.w),sn=sin(b.w);
     float3 p=float3(local.x*cs+local.z*sn,local.y,-local.x*sn+local.z*cs)+a.xyz-float3(u.x,0,u.y);
     uint face=vid/6;float3 n=normals[face];n=float3(n.x*cs+n.z*sn,n.y,-n.x*sn+n.z*cs);
-    bool driving=mode.x>.5;float dist=driving?max(2.5f,mode.z):110.0f;
-    float3 camera=driving?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 target=driving?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+    bool driving=mode.x>.5;float dist=driving?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
+    float3 camera=driving?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
     BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
@@ -46,9 +46,9 @@ kernel void nycV8CullBoroughs(const device float4 *records [[buffer(0)]],
     uint tid [[thread_position_in_grid]]) {
     if(tid>=count)return;
     float4 a=records[tid*4],b=records[tid*4+1];
-    bool driving=mode.x>.5;float dist=driving?max(2.5f,mode.z):110.0f;
-    float3 camera=driving?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 target=driving?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+    bool driving=mode.x>.5;float dist=driving?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
+    float3 camera=driving?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
     float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
     float3 rel=a.xyz+float3(0,b.y*.5,0)-float3(u.x,0,u.y)-camera;
     float radius=length(b.xyz)*.5+0.01;

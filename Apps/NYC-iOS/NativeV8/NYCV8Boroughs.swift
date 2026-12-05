@@ -8,10 +8,10 @@ struct V8ViewFrustum {
     let eye,forward,right,up:SIMD3<Float>
     let aspect:Float
     init(params:SIMD4<Float>,mode:SIMD4<Float>) {
-        let driving=mode.x>0.5,dist=driving ? max(2.5,mode.z):110
+        let driving=mode.x>0.5,dist=driving ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
         let s=sin(params.w),c=cos(params.w)
-        let e=SIMD3<Float>(s*dist,driving ? mode.y+max(2.8,dist*0.5):75,c*dist)
-        let target=driving ? SIMD3<Float>(-s*4,mode.y+1.2,-c*4):SIMD3<Float>(0,10,0)
+        let e=SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
+        let target=driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0)
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
         eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z)
     }

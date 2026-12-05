@@ -20,9 +20,9 @@ vertex TreeOut nycV9TreeVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
  world.y+=sin(time*2.1+g.x*.9+g.z*.7+phase)*.05*uv.z*strength;
  world+=normal*sin(time*8+uv.w*37+g.y*2)*.03*g.w*uv.z*(strength+.25);
  float3 p=world-float3(u.x,0,u.y);
- bool drive=mode.x>.5;float dist=drive?max(2.5f,mode.z):110;
- float3 camera=drive?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
- float3 target=drive?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+ bool drive=mode.x>.5;float dist=drive?max(mode.x>1.5f?1.5f:2.5f,mode.z):110;
+ float3 camera=drive?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+ float3 target=drive?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
  TreeOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);

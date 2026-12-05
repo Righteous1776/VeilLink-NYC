@@ -11,9 +11,9 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     float3 n=raw/max(length(raw),1e-8f);
     float3 p=v.xyz+float3(origin.x-u.x,0,origin.y-u.y);
     const bool driving=mode.x>.5;
-    float dist=driving?max(2.5f,mode.z):110.0f;
-    float3 camera=driving ? float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist) : float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 target=driving ? float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4) : float3(0,10,0);
+    float dist=driving?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
+    float3 camera=driving ? float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist) : float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving ? float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)) : float3(0,10,0);
     float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
@@ -50,14 +50,44 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  uint first=vid/3*3;
  float3 raw=cross(transform*(vertices[first+1].xyz-vertices[first].xyz),transform*(vertices[first+2].xyz-vertices[first].xyz));
  float3 n=raw/max(length(raw),1e-8f);
- bool drive=mode.x>.5;float dist=drive?max(2.5f,mode.z):110.0f;
- float3 camera=drive?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
- float3 target=drive?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+ bool drive=mode.x>.5;float dist=drive?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
+ float3 camera=drive?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+ float3 target=drive?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
  float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
  float z=dot(rel,f),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+}
+
+inline float3 personRotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
+inline float3 personBone(const device float4 *poses,uint frame,uint bone,float3 p,bool normal){
+    const device float4 *b=poses+frame*30+bone*2;
+    return personRotate(b[0],p)*(normal?1:b[1].w)+(normal?float3(0):b[1].xyz);
+}
+vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
+ constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+ constant float4 &frame [[buffer(4)]],constant float &heading [[buffer(5)]]){
+ float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
+ uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
+ float3 pp[3],nn[3];uint frames[3]={0u,f0,f1};
+ for(uint k=0;k<3;k++){
+    pp[k]=mix(personBone(poses,frames[k],i,a.xyz,false),personBone(poses,frames[k],j,a.xyz,false),skin.z);
+    nn[k]=mix(personBone(poses,frames[k],i,b.xyz,true),personBone(poses,frames[k],j,b.xyz,true),skin.z);
+ }
+ float3 p=mix(pp[0],mix(pp[1],pp[2],frame.z),frame.w),n=mix(nn[0],mix(nn[1],nn[2],frame.z),frame.w);
+ float c=cos(heading),s=sin(heading);
+ p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
+ n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
+ float dist=max(1.5f,mode.z);
+ float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
+ float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
+ o.rgb=colors[min(uint(a.w),7u)];o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
 }

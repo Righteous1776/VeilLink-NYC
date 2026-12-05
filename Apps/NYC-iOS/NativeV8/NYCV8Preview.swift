@@ -89,6 +89,7 @@ final class NYCV8PreviewModel: ObservableObject {
     private var trimRequested = false
     private var cameraYaw: Float = 0
     private var driving = false
+    private var walking = false
     private var timeMode:V9TimeMode = .golden
     @Published var timeLabel="Golden · 17:45"
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
@@ -103,16 +104,17 @@ final class NYCV8PreviewModel: ObservableObject {
     func setLook(_ value:Float){lock.lock();lookOffset=value;lock.unlock()}
     func setSteer(_ value:Double) { lock.lock(); input.x=value; lock.unlock() }
     func setThrottle(_ value:Double) { lock.lock(); input.y = -value; lock.unlock() }
-    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled; input = .zero; acceleratorHeld=false;brakeHeld=false;lookOffset=0; lock.unlock() }
+    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled;walking=false; input = .zero; acceleratorHeld=false;brakeHeld=false;lookOffset=0; lock.unlock() }
+    func setWalking(){lock.lock();driving=false;walking=true;input = .zero;acceleratorHeld=false;brakeHeld=false;lookOffset=0;lock.unlock()}
     func move(_ x: Double, _ z: Double) {
         lock.lock(); defer { lock.unlock() }
         input = SIMD2(x, z)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
     func setYaw(_ yaw:Float) { lock.lock(); cameraYaw = yaw; lock.unlock() }
-    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool, Float) {
+    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool, Float, Bool) {
         lock.lock(); defer { lock.unlock() }
-        let result = (input, trimRequested,cameraYaw,driving,lookOffset); trimRequested = false
+        let result = (input, trimRequested,cameraYaw,driving,lookOffset,walking); trimRequested = false
         return result
     }
 }
@@ -151,6 +153,7 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var map=V10OfflineMap()
     @State private var yaw:Float=0
     @State private var driving=false
+    @State private var walking=false
     @State private var look:Float=0
     @State private var lookStart:Float?
     @State private var mapOpen=false
@@ -203,6 +206,7 @@ private struct NYCV8SessionScreen: View {
                     }.buttonStyle(.plain).accessibilityLabel("Open offline city map")
                     Spacer()
                     if map.waypoint != nil {V10Glass{VStack(alignment:.leading,spacing:3){Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if walking{V10Glass{VStack(alignment:.trailing,spacing:3){Text("PEDESTRIAN").font(.caption2);Text("Push stick fully to run").font(.caption2).foregroundColor(.white.opacity(0.7))}}}
                     if driving{V10Glass{VStack(alignment:.trailing,spacing:1){Text("SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}}}}
                 }
                 Spacer(minLength:0)
@@ -214,9 +218,9 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     V10Glass{
                         HStack(spacing:8){
-                            modeButton("globe.americas",title:"Orbit",selected:!driving){resetInput();driving=false;look=0;model.setDriving(false)}
-                            modeButton("car.fill",title:"Drive",selected:driving){resetInput();driving=true;look=0;model.setDriving(true)}
-                            Image(systemName:"figure.walk").opacity(0.28).accessibilityLabel("Walking not yet available")
+                            modeButton("globe.americas",title:"Orbit",selected:!driving && !walking){resetInput();driving=false;walking=false;look=0;model.setDriving(false)}
+                            modeButton("car.fill",title:"Drive",selected:driving){resetInput();driving=true;walking=false;look=0;model.setDriving(true)}
+                            modeButton("figure.walk",title:"Walk",selected:walking){resetInput();driving=false;walking=true;look=0;model.setWalking()}
                             Image(systemName:"bicycle").opacity(0.28).accessibilityLabel("Cycling not yet available")
                             Image(systemName:"airplane").opacity(0.28).accessibilityLabel("Flight not yet available")
                         }
@@ -342,6 +346,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     }
     private let physics = V8PhysicsBridge()
     private var wasDriving=false
+    private var wasWalking=false
+    private var personRenderer:V10PersonRenderer?
     private var actorRenderer:V8ActorRenderer?
     private var treeRenderer:V9TreeRenderer?
     private let frames = DispatchSemaphore(value: 2)
@@ -427,7 +433,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","person-mesh.bin","person-poses.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
                 let url=directory.appendingPathComponent(name)
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
@@ -443,6 +449,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
+            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
@@ -490,11 +497,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (requestedInput, trim, yaw, requestedDriving,lookOffset) = model.takeInput()
+        let (requestedInput, trim, yaw, requestedDriving,lookOffset,requestedWalking) = model.takeInput()
         let facadeComparison=ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
         let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
         let input=canMove ? requestedInput:SIMD2<Double>.zero
         let driving=canMove && requestedDriving
+        let walking=canMove && requestedWalking
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
         let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
         nyc_world_set_pressure(world,pressureLevel)
@@ -502,12 +510,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let c = Double(cos(yaw)), s = Double(sin(yaw))
         let timestep = dt > 0.25 ? 1.0/30 : dt
         if driving {
-            if !wasDriving { nyc_world_reset_drive(world,-Double(yaw)) }
+            if !wasDriving { nyc_world_reset_drive(world,wasWalking ? nyc_world_walk_stats(world).heading : -Double(yaw)) }
             nyc_world_drive_step(world,input.x,-input.y,timestep)
+        } else if walking {
+            if !wasWalking {nyc_world_reset_walk(world,wasDriving ? nyc_world_drive_stats(world).heading : -Double(yaw))}
+            nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
         } else {
             nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
         }
-        wasDriving=driving
+        wasDriving=driving;wasWalking=walking
+        let walk=nyc_world_walk_stats(world)
         let drive=nyc_world_drive_stats(world)
         let stats = nyc_world_stats(world)
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
@@ -605,18 +617,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading)+lookOffset : yaw)
-        var cameraDistance:Float=9
-        if driving && drive.ready != 0 {
-            for distance in stride(from:3.0,through:9.0,by:0.5) {
+        var cameraDistance:Float=walking ? 4.5:9
+        if (driving && drive.ready != 0) || (walking && walk.ready != 0) {
+            for distance in stride(from:walking ? 2.0:3.0,through:walking ? 4.5:9.0,by:0.5) {
                 let p=nyc_world_probe_drive(world,stats.x+Double(sin(params.w))*distance,stats.z+Double(cos(params.w))*distance)
-                if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(2.5,distance-0.5));break}
+                if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(walking ? 1.5:2.5,distance-0.5));break}
             }
         }
         let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
         if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
         if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}
         var environment=timeMode.sample(elapsed:cycleElapsed)
-        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        var cameraMode=SIMD4<Float>(walking ? 2:driving ? 1:0,Float(walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
             fatal("HDR scene allocation failed");return
         }
@@ -724,23 +736,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let treeTriangles=treeRenderer?.triangleCount ?? 0
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
+        let personTriangles=personRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,walk:walk,visible:walking && walk.ready != 0,dt:timestep) ?? 0
         encoder.endEncoding()
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now
-            let speed=Int(abs(drive.speed)*3.6)
-            let pose=V10MapPose(x:stats.x,z:stats.z,heading:driving ? drive.heading : -Double(yaw))
+            let speed=Int((walking ? walk.speed:abs(drive.speed))*3.6)
+            let pose=V10MapPose(x:stats.x,z:stats.z,heading:walking ? walk.heading:driving ? drive.heading : -Double(yaw))
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed;model?.mapPose=pose }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
-            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
+            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
         let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
-            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
+            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && personRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
@@ -756,7 +769,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
-        let coarseGPU=terrainGPU+actorGPU
+        let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
         let hdrBytes=scene.texture.width*scene.texture.height*12
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
@@ -787,6 +800,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                 if logMetrics && resourcesReady && issue==nil {
+                    self.logger.notice("V10_WALK_COMPLETED session=\(journal.session,privacy:.public) triangles=\(personTriangles,privacy:.public) distance=\(walk.distance,privacy:.public)")
                     self.logger.notice("V9_VEHICLES_COMPLETED session=\(journal.session,privacy:.public) actors=\(actors,privacy:.public) taxis=\(taxiCount,privacy:.public) brakes=\(brakeCount,privacy:.public)")
                     self.logger.notice("V9_TREES_COMPLETED session=\(journal.session,privacy:.public) instances=\(trees,privacy:.public) triangles=\(treeTriangles,privacy:.public)")
                     self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public)")

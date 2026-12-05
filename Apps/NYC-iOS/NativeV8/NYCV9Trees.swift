@@ -128,10 +128,10 @@ final class V9TreeRenderer {
             }
         }
         guard let a=assets else{return 0}
-        let drive=mode.x>0.5,dist=drive ? max(2.5,mode.z):110
-        let relative=SIMD3<Float>(sin(params.w)*dist,drive ? mode.y+max(2.8,dist*0.5):75,cos(params.w)*dist)
+        let drive=mode.x>0.5,dist=drive ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
+        let relative=SIMD3<Float>(sin(params.w)*dist,drive ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,cos(params.w)*dist)
         let eye=relative+SIMD3<Float>(params.x,0,params.y)
-        let target=drive ? SIMD3<Float>(-sin(params.w)*4,mode.y+1.2,-cos(params.w)*4):SIMD3<Float>(0,10,0)
+        let target=drive ? SIMD3<Float>(-sin(params.w)*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-cos(params.w)*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0)
         let forward=simd_normalize(target-relative),right=simd_normalize(simd_cross(forward,SIMD3<Float>(0,1,0)))
         if !last.x.isFinite || simd_distance(eye,last)>=4 || abs(params.w-lastYaw)>0.035 || pressure != lastPressure {
             let range:Float=pressure>=2 ? 420:pressure==1 ? 950:1600
