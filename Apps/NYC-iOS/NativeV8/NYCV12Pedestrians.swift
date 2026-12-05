@@ -107,7 +107,7 @@ final class V12PedestrianSimulation {
         for j in 0..<candidates.count where added<2 && people.count<target {
             let id=candidates[(start+j)%candidates.count],r=routes[id]
             let t=max(0,min(1,((x-r.ax)*(r.bx-r.ax)+(z-r.az)*(r.bz-r.az))/(r.length*r.length)))
-            let s=max(0.05,min(r.length-0.05,t*r.length+32))
+            let s=max(0.05,min(r.length-0.05,t*r.length+55))
             guard r.length>0.2 else{continue}
             let p=Person(id:nextID,route:id,s:s,speed:0,distance:0),q=pose(p)
             let d=hypot(q.x-x,q.z-z)
