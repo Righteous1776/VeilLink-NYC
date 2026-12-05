@@ -1190,11 +1190,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison) ?? 0
-        // Restore shared environment/texture bindings after other renderers.
+        // Restore static-scene bindings, retaining the original long-period
+        // harbor clock rather than imposing the shorter precipitation clock.
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
-        encoder.setFragmentBytes(&urban,length:16,index:9)
+        var staticUrban=urban
+        staticUrban.x=facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:86400))
+        encoder.setFragmentBytes(&staticUrban,length:16,index:9)
         lamps.withUnsafeBufferPointer{ptr in
             if let p=ptr.baseAddress{encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
         }
