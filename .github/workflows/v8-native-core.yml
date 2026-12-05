@@ -55,6 +55,8 @@ jobs:
       - run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v8-line-test
           /tmp/v8-line-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV10Navigation.swift Tests/Native/NavigationHarness/main.swift -o /tmp/v10-nav-test
+          /tmp/v10-nav-test Build/NativeWorld
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/MassingHarness/main.swift -o /tmp/v8-mass-test
           /tmp/v8-mass-test Build/NativeWorld
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/StaticHarness/main.swift -o /tmp/v8-static-test

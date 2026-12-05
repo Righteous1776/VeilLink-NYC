@@ -202,6 +202,7 @@ private struct NYCV8SessionScreen: View {
                         }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                     }.buttonStyle(.plain).accessibilityLabel("Open offline city map")
                     Spacer()
+                    if map.waypoint != nil {V10Glass{VStack(alignment:.leading,spacing:3){Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if driving{V10Glass{VStack(alignment:.trailing,spacing:1){Text("SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}}}}
                 }
                 Spacer(minLength:0)
@@ -230,6 +231,7 @@ private struct NYCV8SessionScreen: View {
         }
         .background(Color.black)
         .onAppear{map.load()}
+        .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput();model.lifecycle(active:value == .active)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active && !mapOpen)}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}

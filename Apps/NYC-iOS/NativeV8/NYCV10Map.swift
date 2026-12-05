@@ -56,7 +56,17 @@ private final class V10MapAtlas {
 final class V10OfflineMap:ObservableObject {
     @Published private var atlas:V10MapAtlas?
     @Published private(set) var error:String?
-    @Published var waypoint:SIMD2<Double>?
+    @Published private(set) var waypoint:SIMD2<Double>?
+    @Published private(set) var route:V10Route?
+    @Published private(set) var navigationText="Choose destination"
+    @Published private(set) var remainingMeters:Int?
+    private var router:V10RoadRouter?
+    private var generation=0
+    private var planning=false
+    private var lastRequest=Date.distantPast
+    private var routeSegment=0
+    private var lastPose=V10MapPose()
+    private var routeLoadError:String?
     private var started=false
     var ready:Bool{atlas != nil}
     func load(){
@@ -64,10 +74,45 @@ final class V10OfflineMap:ObservableObject {
         let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
         DispatchQueue.global(qos:.utility).async{[weak self] in
             let result=Result{try V10MapAtlas(directory:directory)}
+            let routing=Result{try V10RoadRouter(directory:directory)}
             DispatchQueue.main.async {
                 switch result{case .success(let atlas):self?.atlas=atlas;case .failure(let error):self?.error=error.localizedDescription}
+                switch routing{case .success(let router):self?.router=router;case .failure(let error):self?.routeLoadError=error.localizedDescription}
+                if let self,self.waypoint != nil {self.plan()}
             }
         }
+    }
+    func choose(_ target:SIMD2<Double>,pose:V10MapPose){
+        generation+=1;planning=false;route=nil;remainingMeters=nil;routeSegment=0;waypoint=target;lastPose=pose;plan()
+    }
+    func clear(){generation+=1;planning=false;waypoint=nil;route=nil;remainingMeters=nil;routeSegment=0;navigationText="Choose destination"}
+    private func plan(){
+        guard let target=waypoint else{return}
+        guard let router else{navigationText=routeLoadError == nil ? "Loading road network…":"Road network unavailable";return}
+        guard !planning else{return}
+        planning=true;lastRequest=Date();generation+=1;let ticket=generation
+        let start=SIMD2(lastPose.x,lastPose.z);navigationText="Calculating road route…"
+        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+            let result=router.route(from:start,to:target)
+            DispatchQueue.main.async{[weak self] in
+                guard let self,self.generation==ticket else{return}
+                self.planning=false;self.route=result;self.routeSegment=0
+                if result==nil{self.remainingMeters=nil;self.navigationText="No connected road route"}
+                else{self.update(self.lastPose)}
+            }
+        }
+    }
+    func update(_ pose:V10MapPose){
+        lastPose=pose
+        guard let target=waypoint,!planning else{return}
+        let p=SIMD2(pose.x,pose.z)
+        guard let route else{return}
+        if route.length<0.01 || (simd_distance(p,route.points.last ?? target)<15 && simd_distance(p,target)<85){remainingMeters=0;navigationText="Destination reached (road access)";return}
+        guard let projection=route.project(p,from:max(0,routeSegment-2)) else{return}
+        routeSegment=max(routeSegment,projection.segment)
+        remainingMeters=Int(max(0,route.length-projection.along).rounded())
+        if projection.distance>35 && Date().timeIntervalSince(lastRequest)>3 {plan();return}
+        navigationText=route.cue(at:projection)
     }
     func street(_ pose:V10MapPose)->String{atlas?.street(at:SIMD2(pose.x,pose.z)) ?? "New York"}
     fileprivate func segments(center:SIMD2<Double>,half:SIMD2<Double>)->[V10MapSegment]{atlas?.visible(center:center,half:half) ?? []}
@@ -102,8 +147,12 @@ struct V10MapCanvas:View {
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
                 let p=point(target)
-                var route=Path();route.move(to:player);route.addLine(to:p)
-                context.stroke(route,with:.color(.yellow.opacity(0.8)),style:StrokeStyle(lineWidth:1.5,dash:[4,4]))
+                if let route=map.route,let first=route.points.first{
+                    var path=Path();path.move(to:point(first))
+                    for q in route.points.dropFirst(){path.addLine(to:point(q))}
+                    context.stroke(path,with:.color(.black.opacity(0.8)),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
+                    context.stroke(path,with:.color(.yellow),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
+                }
                 context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.yellow))
             }
             var arrow=Path()
@@ -137,7 +186,7 @@ struct V10FullMap:View{
                         }
                     }.onEnded{v in
                         if hypot(v.translation.width,v.translation.height)<=8 {
-                            map.waypoint=center+SIMD2((Double(v.location.x)-Double(g.size.width)/2)/scale,(Double(v.location.y)-Double(g.size.height)/2)/scale)
+                            map.choose(center+SIMD2((Double(v.location.x)-Double(g.size.width)/2)/scale,(Double(v.location.y)-Double(g.size.height)/2)/scale),pose:pose)
                         }
                         panStart=nil
                     })
@@ -147,10 +196,10 @@ struct V10FullMap:View{
                     Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}
                     Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}
                     Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}
-                    Button{map.waypoint=nil}label:{Image(systemName:"flag.slash")}
+                    Button{map.clear()}label:{Image(systemName:"flag.slash")}
                     Button(action:close){Image(systemName:"xmark.circle.fill")}
                 }.padding(12).background(.black.opacity(0.8)).buttonStyle(.bordered).padding()
-                VStack{Spacer();HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();if let target=map.waypoint{Text("\(Int(simd_length(target-SIMD2(pose.x,pose.z)))) m straight-line")}}.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
+                VStack{Spacer();HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();if map.waypoint != nil{Text(map.navigationText);if let meters=map.remainingMeters{Text("\(meters) m")}}}.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)
     }

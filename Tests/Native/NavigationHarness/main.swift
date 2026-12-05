@@ -1,0 +1,29 @@
+import Foundation
+import simd
+func lane(_ id:Int,_ x:Double,_ z:Double,_ dx:Double,_ dz:Double,_ length:Double,_ links:[Int])->V10RoadRouter.Lane{
+ V10RoadRouter.Lane(id:id,x:x,z:z,dx:dx,dz:dz,length:length,links:links)
+}
+let lanes=[lane(0,0,0,1,0,100,[1]),lane(1,100,10,0,1,100,[]),lane(2,400,400,1,0,100,[])]
+let curve=V10RoadRouter.Curve(from:0,to:1,x0:100,z0:0,x1:105,z1:0,x2:100,z2:5,x3:100,z3:10)
+let router=try V10RoadRouter(.init(schema:"nyc-native-actors.v2",lanes:lanes,curves:[curve]))
+let a=router.route(from:SIMD2(10,0),to:SIMD2(100,90))!
+precondition(a.length>179 && a.length<185 && a.points.count>=12)
+precondition(a.points.first==SIMD2(10,0) && a.points.last==SIMD2(100,90))
+precondition(router.route(from:SIMD2(100,100),to:SIMD2(0,0))==nil)
+precondition(router.route(from:SIMD2(0,0),to:SIMD2(450,400))==nil)
+precondition(router.route(from:SIMD2(10,0),to:SIMD2(60,0))!.length==50)
+precondition(a.project(SIMD2(50,0))!.along==40)
+let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+let real=try V10RoadRouter(directory:root)
+var found=false
+for l in real.lanes where l.length>100 && !l.links.isEmpty{
+ let b=real.lanes[l.links[0]]
+ if b.length<80{continue}
+ let start=l.point(5),end=b.point(b.length-5)
+ if let route=real.route(from:start,to:end),route.length>20{
+  precondition(simd_distance(route.points.first!,start)<=70 && simd_distance(route.points.last!,end)<=70)
+  found=true;break
+ }
+}
+precondition(found)
+print("V10 navigation: directed links, disconnected rejection, same-lane route, projection and real road graph PASS")
