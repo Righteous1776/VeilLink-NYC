@@ -667,13 +667,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let cpuBytes=nearCPU+coarseCPU
         let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}
-        let nearGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)+staticGPU+sceneryGPU+streetBuffers.values.reduce(0){$0+$1.length}
+        let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
+        let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
+        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
         let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let hdrBytes=scene.texture.width*scene.texture.height*8
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
-        let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
+        let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
+        let coarseIO=(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
+        let captureIO=nearIO+coarseIO
         let captureLegacy=Int(cameraMode.w)
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
@@ -695,8 +699,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
-                if facadeComparison && logMetrics && resourcesReady && issue==nil {
+                if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
+                }
+                if facadeComparison && logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}

@@ -37,3 +37,15 @@ precondition(!near.isEmpty && matched.count==near.count)
 precondition(V9VisualCoverage.skyline(x:0,z:0,pressure:0).count==121)
 precondition(V9VisualCoverage.skyline(x:0,z:0,pressure:2).isEmpty)
 print("V9 skyline exact near/far record equivalence: \(matched.count) original IDs PASS")
+
+let street=try V8LinePack(directory:root,kind:.street)
+var streetCount=0,paintCount=0
+for x in -2...2 {for z in -2...2 {
+    let chunk=try street.read(V8CellID(x:Int32(x),z:Int32(z)))
+    for i in stride(from:0,to:chunk.vertices.count,by:3){
+        streetCount+=1
+        if (0..<3).allSatisfy({abs(chunk.vertices[i+$0].y-0.075)<0.0001}) {paintCount+=1}
+    }
+}}
+precondition(streetCount>100 && paintCount>0)
+print("V9 original Midtown street: \(streetCount) triangles, \(paintCount) at native paint height PASS")
