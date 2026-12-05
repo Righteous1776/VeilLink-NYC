@@ -93,3 +93,16 @@ check(out.count==1 && out[0].id==3 && out[0].z==1 && out[0].elevation==0.62,"ali
 let finished=V13TransitMotion.compose(street:restoredTransit.poses,motions:restoredTransit.transitMotions,tick:156,fraction:0)
 check(finished.count==1 && finished[0].z==0 && finished[0].elevation==0,"alighting finishes on sidewalk")
 print("V13 transit render-only motion and duplicate suppression PASS")
+
+let seated=transit.capture()
+check(seated.passengers?.first?.seat==0,"stable cabin slot assigned")
+let cabin=V13TransitMotion.onboard(seated.passengers![0],busX:100,busZ:200,heading:0)!
+check(cabin.id==3 && abs(cabin.x-100.1)<0.001 && abs(cabin.z-204.55)<0.001 && cabin.speed==0,"cabin local pose rotates with bus")
+let cabinTurn=V13TransitMotion.onboard(seated.passengers![0],busX:100,busZ:200,heading:Double.pi/2)!
+check(abs(cabinTurn.x-95.45)<0.001 && abs(cabinTurn.z-200.1)<0.001,"cabin heading follows bus")
+var duplicate=seated
+var second=seated.passengers![0]
+second = .init(id:2,bus:second.bus,boardedAt:second.boardedAt,stopToken:second.stopToken,distance:second.distance,visits:second.visits,seat:second.seat)
+duplicate.passengers!.append(second)
+check(!duplicate.valid,"duplicate cabin slots rejected")
+print("V13 cabin slot persistence and local pose PASS")

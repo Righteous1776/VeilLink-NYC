@@ -105,7 +105,7 @@ final class V8ActorRenderer {
                 phase=((old?.angle ?? 0)+abs(p.speed)*Float(dt)/0.48).truncatingRemainder(dividingBy:2 * .pi)
                 wheelPhases[p.id]=(elapsed,phase)
             }
-            let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),kind==3 ? 2:0)
+            let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),kind==3 ? (assets.hasBusInterior ? 3:2):0)
             if kind==3 {buses.append(contentsOf:[pose,state])}
             else if kind==2 {suvs.append(contentsOf:[pose,state])}
             else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}

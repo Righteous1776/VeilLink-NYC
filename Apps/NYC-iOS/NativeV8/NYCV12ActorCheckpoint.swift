@@ -18,7 +18,8 @@ struct V12PedestrianCheckpoint:Codable,Equatable {
         let boardedAt,stopToken:UInt64
         let distance:Double
         let visits:UInt32
-        var valid:Bool {id>0 && bus>0 && boardedAt<=316_224_000 && stopToken<=316_224_080 && distance.isFinite && (0...100_000_000).contains(distance)}
+        var seat:Int? = nil
+        var valid:Bool {(seat.map{(0..<12).contains($0)} ?? true) && id>0 && bus>0 && boardedAt<=316_224_000 && stopToken<=316_224_080 && distance.isFinite && (0...100_000_000).contains(distance)}
     }
     let people:[Person]
     var passengers:[Passenger]? = nil
@@ -30,7 +31,10 @@ struct V12PedestrianCheckpoint:Codable,Equatable {
         return ids.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
         Set(ids).count==ids.count && people.allSatisfy{$0.valid && $0.id<nextID} &&
         riders.allSatisfy{$0.valid && $0.id<nextID} &&
-        Dictionary(grouping:riders,by:{$0.bus}).values.allSatisfy{$0.count<=12}
+        Dictionary(grouping:riders,by:{$0.bus}).values.allSatisfy{group in
+            let seats=group.compactMap(\.seat)
+            return group.count<=12 && Set(seats).count==seats.count
+        }
     }
 }
 struct V12TrafficCheckpoint:Codable,Equatable {

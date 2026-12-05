@@ -12,6 +12,17 @@ struct V13TransitMotion {
     let tick:UInt64
     let boarding:Bool
     let ax,az,bx,bz,distance:Double
+    // Fixed standing slots in the central aisle, synchronized with cabin mesh.
+    // Render pose only; no road collision or independent simulated actor.
+    static func onboard(_ rider:V12PedestrianCheckpoint.Passenger,busX:Double,busZ:Double,heading:Double)->V12PedestrianPose?{
+        guard let seat=rider.seat,(0..<12).contains(seat) else{return nil}
+        let x=seat%2==0 ? -0.10:0.10
+        let z = -4.55+Double(seat)*0.70
+        let angle=Double.pi-heading
+        return .init(id:rider.id,x:busX+x*cos(angle)+z*sin(angle),
+                     z:busZ-x*sin(angle)+z*cos(angle),heading:heading,speed:0,
+                     distance:rider.distance,elevation:0.49)
+    }
     static func compose(street:[V12PedestrianPose],motions:[Self],tick:UInt64,fraction:Double)->[V12PedestrianPose]{
         var output=street
         for m in motions{
@@ -57,6 +68,7 @@ final class V12PedestrianSimulation {
     private(set) var retiredPassengers=0
     private(set) var transitMotions:[V13TransitMotion]=[]
     var passengerCount:Int {passengers.count}
+    var onboardPassengers:[V12PedestrianCheckpoint.Passenger] {passengers}
     private var accumulator=0.0
     private var nextID:UInt32=1
     private var cursor=0
@@ -138,6 +150,12 @@ final class V12PedestrianSimulation {
         guard canRestore(state) else{return false}
         people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)}
         passengers=state.passengers ?? []
+        // Old records omitted slots. Allocate once, then preserve across saves.
+        for i in passengers.indices where passengers[i].seat==nil{
+            let bus=passengers[i].bus
+            let occupied=Set(passengers.filter{$0.bus==bus}.compactMap(\.seat))
+            passengers[i].seat=(0..<12).first{!occupied.contains($0)}
+        }
         transitMotions.removeAll(keepingCapacity:true)
         tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;candidateCell=nil;candidates=[]
         poseCache=people.map{pose($0)}
@@ -192,7 +210,9 @@ final class V12PedestrianSimulation {
                 let p=people.remove(at:i),q=pose(p)
                 transitMotions.append(.init(id:p.id,bus:service.bus,tick:trafficTick,boarding:true,
                     ax:q.x,az:q.z,bx:service.doorX,bz:service.doorZ,distance:p.distance))
-                passengers.append(.init(id:p.id,bus:service.bus,boardedAt:trafficTick,stopToken:service.token,distance:p.distance,visits:p.visits))
+                let occupied=Set(passengers.filter{$0.bus==service.bus}.compactMap(\.seat))
+                let seat=(0..<12).first{!occupied.contains($0)}
+                passengers.append(.init(id:p.id,bus:service.bus,boardedAt:trafficTick,stopToken:service.token,distance:p.distance,visits:p.visits,seat:seat))
                 exchanged.insert(p.id);boarded+=1
             }
         }

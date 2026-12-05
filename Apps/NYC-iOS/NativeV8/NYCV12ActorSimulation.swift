@@ -11,6 +11,7 @@ private struct V8ActorIndex: Decodable {
     let suv,bus:Taxi?
     struct BusSign:Decodable {let width,height,bytes:Int;let sha256:String}
     let busSign:BusSign?
+    let busInteriorVertices:Int?
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     struct TransitStop:Decodable {let lane:UInt32;let s:Double}
     let transitStops:[TransitStop]?
@@ -25,6 +26,7 @@ struct V12ActorMeshes {
     let taxiVertices,vertexCount:Int
     let suvMesh,busMesh:Data?
     let busSign:Data?
+    let hasBusInterior:Bool
     let suvVertices,busVertices:Int
 }
 /// Exclusive CPU simulation state, no Metal dependencies.
@@ -86,6 +88,8 @@ private struct V12LoadedActors {
         }
         let suv=try loadFleet("suv",index.suv),bus=try loadFleet("bus",index.bus)
         guard (suv==nil)==(bus==nil) else{throw V8PackError.invalid("Incomplete fleet pack")}
+        let interior=index.busInteriorVertices ?? 0
+        guard interior==0 || (bus != nil && interior>=360 && interior%3==0 && interior<(index.bus?.vertices ?? 0)) else{throw V8PackError.invalid("Bus interior span")}
         var sign:Data?
         if let meta=index.busSign{
             let url=directory.appendingPathComponent("bus-sign.rgba")
@@ -138,7 +142,7 @@ private struct V12LoadedActors {
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
-        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,hasBusInterior:interior>0,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
     }
 }
 
@@ -177,11 +181,23 @@ final class V12ActorSimulation {
                          heading:old.heading+delta*a,speed:old.speed+(p.speed-old.speed)*a,
                          distance:old.distance+(p.distance-old.distance)*a)
         }
-        let visible=V13TransitMotion.compose(street:smooth,motions:transitMotions,tick:trafficStats.tick,fraction:a)
+        var visible=V13TransitMotion.compose(street:smooth,motions:transitMotions,tick:trafficStats.tick,fraction:a)
+        if hasBusInterior {
+            let byID=Dictionary(uniqueKeysWithValues:poses.map{($0.id,$0)})
+            var used=Set(visible.map(\.id))
+            for r in onboardPassengers where !used.contains(r.id){
+                guard let bus=byID[r.bus],hypot(Double(bus.x)-observer.x,Double(bus.z)-observer.y)<=45,
+                      let pose=V13TransitMotion.onboard(r,busX:Double(bus.x),busZ:Double(bus.z),heading:Double(bus.heading)) else{continue}
+                visible.append(pose);used.insert(r.id)
+            }
+        }
         return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,elapsed:elapsed)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
+    private var onboardPassengers:[V12PedestrianCheckpoint.Passenger]=[]
+    private var hasBusInterior=false
+    private var observer=SIMD2<Double>.zero
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0)}
         return (p.crossingCount,p.crossingEntries,p.crossingWaits)
@@ -256,7 +272,7 @@ final class V12ActorSimulation {
         if let received {
             switch received {
             case .success(let value):
-                assets=value.core;pendingMeshes=value.meshes
+                assets=value.core;pendingMeshes=value.meshes;hasBusInterior=value.meshes.hasBusInterior
                 if let saved=pendingRestore {
                     restored=restore(saved,core:value.core)
                     restoreRejected = !restored
@@ -266,6 +282,7 @@ final class V12ActorSimulation {
             }
         }
         guard let assets else { return [] }
+        observer = .init(stats.x,stats.z)
         let quantum=0.1
         let admitted=dt.isFinite ? max(0,min(dt,quantum)):0
         elapsed+=admitted;actorAccumulator+=admitted
@@ -324,6 +341,7 @@ final class V12ActorSimulation {
             if restored {previousPedestrians.removeAll(keepingCapacity:true)}
             pedestrianPoses=p.poses
             transitMotions=p.transitMotions
+            onboardPassengers=p.onboardPassengers
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
             pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)
         }

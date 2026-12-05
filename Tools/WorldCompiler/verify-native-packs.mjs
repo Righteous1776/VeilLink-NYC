@@ -74,7 +74,8 @@ for(const s of index.transitStops){
  if(!Number.isInteger(s.lane)||s.lane<=previousStop||s.lane>=index.lanes.length||!Number.isFinite(s.s)||s.s<12||s.s>index.lanes[s.lane].length-12)throw Error('transit stop invalid');
  previousStop=s.lane;
 }
-const busSign=await readFile(resolve(dir,'bus-sign.rgba')),bs=index.busSign;
+if(!Number.isInteger(index.busInteriorVertices)||index.busInteriorVertices<360||index.busInteriorVertices>=index.bus.vertices||index.busInteriorVertices%3)throw Error('bus interior span');
+ const busSign=await readFile(resolve(dir,'bus-sign.rgba')),bs=index.busSign;
 if(bs?.width!==256||bs?.height!==64||bs.bytes!==65536||busSign.length!==bs.bytes||createHash('sha256').update(busSign).digest('hex')!==bs.sha256)throw Error('bus sign pack mismatch');
 for(const name of ['suv','bus']){
  const mesh=await readFile(resolve(dir,name+'.bin')),meta=index[name];

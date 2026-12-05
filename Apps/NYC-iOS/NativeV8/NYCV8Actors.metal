@@ -50,7 +50,13 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             base=mix(v9EnvRGB(0x15191e),v9EnvRGB(0x213C50),smoothstep(.66f,.72f,p.y)*(1-smoothstep(2.30f,2.34f,p.y)));
             rough=.22f;metal=.4f;
         }else if(part==3){
-            base=v9EnvRGB(0x11161b);rough=.8f;metal=0;
+            base=in.state.w>2.5f?v9EnvRGB(0x396B91):v9EnvRGB(0x11161b);rough=.8f;metal=0;
+        }else if(part==2&&in.state.w>2.5f){
+            base=v9EnvRGB(0x4B5259);rough=.85f;metal=0;
+        }else if(part==4&&in.state.w>2.5f&&abs(p.x)<.65f&&p.y>.6f){
+            base=v9EnvRGB(0xD6B044);rough=.36f;metal=.4f;
+        }else if(part==5&&in.state.w>2.5f&&p.y<2.9f){
+            base=v9EnvRGB(0xBAC2C6);emission=base*.08f;
         }
         if(part==0){
             float doorCenter=p.z>2.0f?4.86f:-1.01f;
@@ -67,6 +73,10 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             float frontGlass=smoothstep(4.95f,5.58f,p.z)*smoothstep(1.24f,1.29f,p.y)*(1-smoothstep(2.35f,2.42f,p.y))*(1-smoothstep(1.12f,1.25f,abs(p.x)));
             float rearGlass=smoothstep(5.0f,5.65f,-p.z)*smoothstep(1.72f,1.76f,p.y)*(1-smoothstep(2.38f,2.44f,p.y))*(1-smoothstep(.91f,.98f,abs(p.x)));
             float glass=max(sideGlass,max(frontGlass,rearGlass));
+            // Near cabin visibility via opaque depth-correct apertures.
+            // The far shell keeps its existing glass shading. No alpha-sort
+            // regression; optical transparent glazing remains a separate task.
+            if(in.state.w>2.5f&&length(in.viewVector)<55.0f&&glass>.72f)discard_fragment();
             float rearMask=smoothstep(5.05f,5.65f,-p.z)*smoothstep(.1f,.35f,-in.modelNormal.z);
             float louvre=(1-smoothstep(.74f,.80f,abs(p.x)))*(1-smoothstep(.30f,.34f,abs(p.y-.98f)))*rearMask;
             base=mix(base,v9EnvRGB(0x1a1e23)*(.4f+.45f*step(.5f,fract(p.y*16))),louvre);

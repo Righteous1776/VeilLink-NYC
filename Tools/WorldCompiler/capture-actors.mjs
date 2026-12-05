@@ -60,8 +60,30 @@ globalThis.nycCaptureActors=()=>{
     for(const side of [-1,1]){
       busPart(new THREE.BoxGeometry(.035,1.94,(b-a)*.46).translate(-1.305,1.43,center+side*(b-a)*.24),()=>1);
     }
-    busPart(new THREE.BoxGeometry(.035,1.94,(b-a)*.94).translate(-1.16,1.43,center),()=>3);
+    // Open aperture leads to actual cabin, not the former dark backing.
   }
+  // Authored native low-floor interior, separate from original exterior.
+  // Part 2: floor/step, part 3: seats, part 4: grab rails, part 5: ceiling.
+  const interiorStart=bus.length;
+  const box=(w,h,d,x,y,z,part)=>busPart(new THREE.BoxGeometry(w,h,d).translate(x,y,z),()=>part);
+  box(2.26,.12,10.6,0,.56,0,2);
+  box(2.10,.06,10.4,0,2.85,0,5);
+  box(2.05,.74,.10,0,1.0,-5.2,2);
+  box(1.06,.68,.55,.58,.96,4.84,2); // dashboard
+  for(const side of [-1,1]){
+    for(const z of [-4.55,-3.75,-2.95,-2.15,-1.35,-.55,.25,1.05,1.85,2.65,3.45]){
+      if(side<0&&(Math.abs(z+1.01)<.88||z>3.3))continue;
+      box(.56,.12,.60,side*.84,1.02,z,3);
+      box(.56,.63,.10,side*.84,1.35,z-.25,3);
+      box(.07,.40,.07,side*.84,.80,z,4);
+    }
+    box(.045,.045,9.4,side*.59,2.61,-.15,4);
+    for(const z of [-4.1,-2.45,.35,2.8]){
+      box(.045,2.00,.045,side*.57,1.62,z,4);
+    }
+  }
+  for(const z of [4.86,-1.01])box(.25,.12,.92,-1.19,.42,z,2);
+  const busInteriorVertices=(bus.length-interiorStart)/9;
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
   // Original road graph using original curb, grid footprint and landmark
   // inputs. Later street-detail obstacles/signals are not yet migrated.
@@ -238,7 +260,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,busSign,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
