@@ -58,7 +58,7 @@ final class V8LinePack {
               index.sourceCount > 0, index.sourceCount <= 1_000_000,
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
               index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
-        else { throw V8PackError.invalid("Unsupported or truncated world pack") }
+        else { throw V8PackError.invalid("Unsupported or truncated \(kind.stem): schema=\(index.schema), cell=\(index.cellMeters), record=\(index.recordBytes), expectedBytes=\(index.bytes), actualBytes=\(fileSize)") }
         var table = [V8CellID:Entry]()
         var cursor = 0
         for e in index.chunks {

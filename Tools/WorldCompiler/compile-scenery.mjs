@@ -6,5 +6,5 @@ const read=async name=>JSON.parse(await readFile(resolve(input,name),'utf8'));
 const {binary,index}=buildStaticPack(await read('scenery.json'),await read('scenery-provenance.json'));
 await mkdir(output,{recursive:true});
 await writeFile(resolve(output,'world-scenery.bin'),binary);
-await writeFile(resolve(output,'world-static.index.json'),JSON.stringify(index)+'\n');
+await writeFile(resolve(output,'world-scenery.index.json'),JSON.stringify(index)+'\n');
 console.log(JSON.stringify({counts:index.counts,degenerate:index.degenerate,chunks:index.chunks.length,fragments:index.fragments,bytes:index.bytes,sha256:index.binarySHA256}));
