@@ -84,6 +84,10 @@ typedef struct {
     uint32_t active, target, signalizedLanes, waiting;
 } NYCTrafficStats;
 void nyc_traffic_set_target(NYCTraffic *traffic,uint32_t target);
+// 0 sedan, 1 taxi, 2 SUV, 3 bus. Stable ID-derived type, no checkpoint ABI change.
+void nyc_traffic_enable_fleet(NYCTraffic *traffic,uint32_t enabled);
+uint32_t nyc_traffic_vehicle_kind(uint32_t id,uint32_t enabled);
+float nyc_traffic_vehicle_radius(const NYCTraffic *traffic,uint32_t id);
 uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
 // Copied synthetic approach states, nearest first, no internal pointers escape.
 enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };

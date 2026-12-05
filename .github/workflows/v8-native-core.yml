@@ -136,6 +136,8 @@ jobs:
           cmp Build/NativeWorld/world-scenery.index.json "$APP/NativeWorld/world-scenery.index.json"
           cmp Build/NativeWorld/sedan.bin "$APP/NativeWorld/sedan.bin"
           cmp Build/NativeWorld/taxi.bin "$APP/NativeWorld/taxi.bin"
+          cmp Build/NativeWorld/suv.bin "$APP/NativeWorld/suv.bin"
+          cmp Build/NativeWorld/bus.bin "$APP/NativeWorld/bus.bin"
           cmp Build/NativeWorld/pedestrian-routes.json "$APP/NativeWorld/pedestrian-routes.json"
           cmp Build/NativeWorld/person-mesh.bin "$APP/NativeWorld/person-mesh.bin"
           cmp Build/NativeWorld/person-poses.bin "$APP/NativeWorld/person-poses.bin"

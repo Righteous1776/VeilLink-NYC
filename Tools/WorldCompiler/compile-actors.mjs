@@ -13,6 +13,12 @@ index.taxi={vertices:taxi.index.vertices,bytes:taxi.index.bytes,sha256:taxi.inde
 await mkdir(out,{recursive:true});
 await writeFile(resolve(out,'sedan.bin'),binary);
 await writeFile(resolve(out,'taxi.bin'),taxi.binary);
+for(const name of ['suv','bus']){
+ const pack=buildActorPack({...capture,mesh:capture[name]},provenance);
+ index[name]={vertices:pack.index.vertices,bytes:pack.index.bytes,sha256:pack.index.sha256};
+ await writeFile(resolve(out,name+'.bin'),pack.binary);
+}
+if(!capture.bus.some((v,i)=>i%9===2&&Math.abs(v)>5.5)||!capture.bus.some((v,i)=>i%9===8&&v===6))throw Error('original bus body/sign missing');
 const person=capture.person;
 function binaryFloats(values){
  if(!Array.isArray(values)||!values.length||!values.every(Number.isFinite))throw Error('invalid pedestrian floats');

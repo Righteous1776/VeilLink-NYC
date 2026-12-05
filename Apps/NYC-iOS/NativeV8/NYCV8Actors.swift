@@ -7,13 +7,14 @@ final class V8ActorRenderer {
     private var assets:V12ActorMeshes?
     private var buffer:MTLBuffer?
     private var taxiBuffer:MTLBuffer?
+    private var suvBuffer,busBuffer:MTLBuffer?
     func install(_ meshes:V12ActorMeshes){precondition(assets==nil);assets=meshes}
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
-    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)}
+    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)+(suvBuffer?.length ?? 0)+(busBuffer?.length ?? 0)}
     private(set) var error:String?
-    var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && error == nil}
+    var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
     private let pipeline:MTLRenderPipelineState
     private let signalPipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
@@ -45,9 +46,17 @@ final class V8ActorRenderer {
             }
             if taxiBuffer==nil {error="Taxi GPU allocation failed";return 0}
         }
+        func fleetBuffer(_ data:Data)->MTLBuffer?{
+            data.withUnsafeBytes{raw in
+                guard let p=raw.baseAddress else{return nil}
+                return device.makeBuffer(bytes:p,length:raw.count,options:.storageModeShared)
+            }
+        }
+        if let suv=assets.suvMesh,suvBuffer==nil{suvBuffer=fleetBuffer(suv);if suvBuffer==nil{error="SUV GPU allocation failed";return 0}}
+        if let bus=assets.busMesh,busBuffer==nil{busBuffer=fleetBuffer(bus);if busBuffer==nil{error="Bus GPU allocation failed";return 0}}
         guard let buffer,let taxiBuffer else{return 0}
         let poses=presentation.traffic,elapsed=presentation.elapsed
-        var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>]()
+        var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>](),suvs=[SIMD4<Float>](),buses=[SIMD4<Float>]()
         let live=Set(poses.map(\.id))
         samples=samples.filter{live.contains($0.key)||$0.key==UInt32.max}
         func brake(_ id:UInt32,_ speed:Float)->Float{
@@ -62,10 +71,13 @@ final class V8ActorRenderer {
             let b=brake(p.id,p.speed)
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
             guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else{continue}
-            let taxi=p.id%5==0
+            let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
+            let taxi=kind==1
             let pose=SIMD4(p.x,0.03,p.z,Float.pi-p.heading)
-            let state=SIMD4<Float>(Float(p.id%5),b,taxi ? 1:0,0)
-            if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
+            let state=SIMD4<Float>(Float(p.id%5),b,taxi ? 1:0,kind==3 ? 2:0)
+            if kind==3 {buses.append(contentsOf:[pose,state])}
+            else if kind==2 {suvs.append(contentsOf:[pose,state])}
+            else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state])}
             if b>0{brakeCount+=1}
         }
@@ -91,6 +103,8 @@ final class V8ActorRenderer {
             }
         }
         submit(sedans,buffer,assets.vertexCount);submit(taxis,taxiBuffer,assets.taxiVertices)
+        if let suvBuffer{submit(suvs,suvBuffer,assets.suvVertices)}
+        if let busBuffer{submit(buses,busBuffer,assets.busVertices)}
         if showSignals {
             var lights=[SIMD4<Float>]()
             for p in presentation.signals {
@@ -108,6 +122,6 @@ final class V8ActorRenderer {
                 }
             }
         }
-        return (sedans.count+taxis.count)/2
+        return (sedans.count+taxis.count+suvs.count+buses.count)/2
     }
 }

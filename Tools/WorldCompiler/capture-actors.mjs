@@ -8,7 +8,7 @@ await build({stdin:{resolveDir:root,sourcefile:'native-actors-entry.js',contents
 import * as THREE from 'three/webgpu';
 import {ThirdPersonControllerManager} from './controllers.js';
 import {buildPersonGeometry,PersonRig} from './pedestrians.js';
-import {BODY_SPECS,buildCarGeometry,buildHelicopterBodyGeometry,buildHelicopterMainRotorGeometry,buildHelicopterTailRotorGeometry} from './actor-models.js';
+import {BODY_SPECS,BUS_SPEC,buildCarGeometry,buildLoftedBusBodyGeometry,buildBusWheelGeo,buildBusSignGeometry,buildHelicopterBodyGeometry,buildHelicopterMainRotorGeometry,buildHelicopterTailRotorGeometry} from './actor-models.js';
 import {buildCityGrid} from './city-grid.js';
 import {buildLandmarks} from './landmarks.js';
 import {buildRoadNetwork} from './road-network.js';
@@ -26,7 +26,23 @@ globalThis.nycCaptureActors=()=>{
   }
   return mesh;
   }
-  const mesh=capture(BODY_SPECS.sedan),taxi=capture(BODY_SPECS.taxi);
+  const mesh=capture(BODY_SPECS.sedan),taxi=capture(BODY_SPECS.taxi),suv=capture(BODY_SPECS.suv);
+  // Preserve original loft, mirrors, pods, wheel geometry and sign panels.
+  // Remap bus-local part IDs into the native actor vertex ABI.
+  const bus=[];
+  function busPart(g,partMap){
+    const p=g.attributes.position,n=g.attributes.normal,part=g.attributes.partId,uv=g.attributes.uv;
+    if(!p||!n||!uv)throw Error('original bus attributes missing');
+    for(let i=0;i<(g.index?g.index.count:p.count);i++){
+      const j=g.index?g.index.getX(i):i;
+      bus.push(p.getX(j),p.getY(j),p.getZ(j),n.getX(j),n.getY(j),n.getZ(j),uv.getX(j),uv.getY(j),partMap(part?part.getX(j):0));
+    }
+  }
+  busPart(buildLoftedBusBodyGeometry(),p=>[0,4,5][p]);
+  for(const side of [-1,1])for(const z of [-BUS_SPEC.wheelZ,BUS_SPEC.wheelZ]){
+    busPart(buildBusWheelGeo(side).translate(side*BUS_SPEC.wheelX,BUS_SPEC.wheelRadius,z),p=>p);
+  }
+  busPart(buildBusSignGeometry(),()=>6);
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
   // Original road graph using original curb, grid footprint and landmark
   // inputs. Later street-detail obstacles/signals are not yet migrated.
@@ -178,7 +194,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){

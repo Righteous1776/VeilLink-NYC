@@ -140,6 +140,17 @@ int main(){
     for(int i=0;i<100;++i)nyc_traffic_step(crossingLease,0,0,.1);
     assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
     nyc_traffic_destroy(crossingLease);
+    auto* fleet=nyc_traffic_create(lanes,3);assert(fleet);
+    nyc_traffic_enable_fleet(fleet,1);
+    assert(nyc_traffic_vehicle_kind(12,1)==3&&nyc_traffic_vehicle_kind(7,1)==2&&nyc_traffic_vehicle_kind(5,1)==1);
+    assert(nyc_traffic_vehicle_kind(12,0)==0);
+    assert(nyc_traffic_vehicle_radius(fleet,12)>6&&nyc_traffic_vehicle_radius(fleet,7)>2.6);
+    NYCTrafficCheckpointMeta fm{0,0,0,13,0,0};
+    NYCTrafficCheckpointCar fc{0,12,0,0,-1,100,0,0};
+    assert(nyc_traffic_restore(fleet,&fm,&fc,1));
+    for(int i=0;i<10;++i)nyc_traffic_step(fleet,0,0,.1);
+    assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].speed<1.2&&poses[0].speed>1);
+    nyc_traffic_destroy(fleet);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

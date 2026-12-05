@@ -8,6 +8,7 @@ private struct V8ActorIndex: Decodable {
     let sha256:String
     struct Taxi:Decodable {let vertices,bytes:Int;let sha256:String}
     let taxi:Taxi
+    let suv,bus:Taxi?
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     let lanes:[Lane]
     let curves:[Curve]
@@ -17,6 +18,8 @@ private struct V8ActorIndex: Decodable {
 struct V12ActorMeshes {
     let mesh,taxiMesh:Data
     let taxiVertices,vertexCount:Int
+    let suvMesh,busMesh:Data?
+    let suvVertices,busVertices:Int
 }
 /// Exclusive CPU simulation state, no Metal dependencies.
 private final class V12ActorCore {
@@ -56,6 +59,27 @@ private struct V12LoadedActors {
               try taxiURL.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.taxi.bytes else{throw V8PackError.invalid("Taxi span")}
         let taxi=try Data(contentsOf:taxiURL)
         guard taxi.count==index.taxi.bytes,SHA256.hash(data:taxi).map({String(format:"%02x",$0)}).joined()==index.taxi.sha256 else{throw V8PackError.invalid("Taxi checksum")}
+        func loadFleet(_ name:String,_ meta:V8ActorIndex.Taxi?)throws->Data?{
+            guard let meta else{return nil}
+            let url=directory.appendingPathComponent(name+".bin")
+            guard meta.vertices>0,meta.vertices<=200_000,meta.vertices%3==0,meta.bytes==meta.vertices*48,
+                  try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==meta.bytes else{throw V8PackError.invalid("Fleet mesh span")}
+            let data=try Data(contentsOf:url)
+            guard data.count==meta.bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==meta.sha256 else{throw V8PackError.invalid("Fleet mesh checksum")}
+            try data.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+                for i in stride(from:0,to:data.count,by:48){
+                    for j in 0..<12{
+                        let o=i+j*4
+                        let bits=(0..<4).reduce(UInt32(0)){$0|UInt32(raw[o+$1])<<($1*8)}
+                        let v=Float(bitPattern:bits)
+                        guard v.isFinite,(j>=3 || abs(v)<=10),(j != 3 || (v>=0 && v<=8 && v.rounded()==v)) else{throw V8PackError.invalid("Fleet vertex")}
+                    }
+                }
+            }
+            return data
+        }
+        let suv=try loadFleet("suv",index.suv),bus=try loadFleet("bus",index.bus)
+        guard (suv==nil)==(bus==nil) else{throw V8PackError.invalid("Incomplete fleet pack")}
         var pedestrians:V12PedestrianSimulation?
         var lanes=[NYCLane]();lanes.reserveCapacity(index.lanes.count)
         for (i,l) in index.lanes.enumerated() {
@@ -68,6 +92,7 @@ private struct V12LoadedActors {
         guard curves.withUnsafeBufferPointer({nyc_traffic_set_links(core,$0.baseAddress,UInt32($0.count))}) != 0 else {
             nyc_traffic_destroy(core);throw V8PackError.invalid("Native traffic rejected connector table")
         }
+        nyc_traffic_enable_fleet(core,suv != nil && bus != nil ? 1:0)
         do {
             if let p=index.pedestrians {
                 let url=directory.appendingPathComponent("pedestrian-routes.json")
@@ -81,7 +106,7 @@ private struct V12LoadedActors {
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
-        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
     }
 }
 
@@ -236,7 +261,7 @@ final class V12ActorSimulation {
         dynamicCircles.removeAll(keepingCapacity:true)
         for p in poses {
             observations.append(.init(key:.init(kind:.traffic,id:p.id),x:Double(p.x),z:Double(p.z)))
-            dynamicCircles.append(.init(x:p.x,z:p.z,radius:2.2))
+            dynamicCircles.append(.init(x:p.x,z:p.z,radius:nyc_traffic_vehicle_radius(assets.traffic,p.id)))
         }
         for p in pedestrianPoses {
             observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))

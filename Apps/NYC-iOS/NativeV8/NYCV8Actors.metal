@@ -26,6 +26,31 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     return out;
 }
 fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
+    if(in.state.w>1.5f){
+        float3 p=in.modelPosition,n=normalize(in.normal);
+        uint part=in.part;
+        float3 base=part==0?v9EnvRGB(0xf0f4f8):part==5?v9EnvRGB(0xc9ced3):part==3?v9EnvRGB(0x9b9fa4):v9EnvRGB(0x1b1f24);
+        float3 emission=0;float rough=.45f,metal=.15f;
+        if(part==0){
+            float side=1-smoothstep(4.98f,5.52f,abs(p.z));
+            float band=smoothstep(.90f,.93f,p.y)*(1-smoothstep(1.17f,1.20f,p.y));
+            float cyan=smoothstep(.84f,.86f,p.y)*(1-smoothstep(.865f,.885f,p.y));
+            base=mix(mix(base,v9EnvRGB(0x0058b8),band),v9EnvRGB(0x00a8e8),cyan);
+            base=mix(base,v9EnvRGB(0x1c2026),1-smoothstep(.50f,.53f,p.y));
+            float sideGlass=side*smoothstep(1.24f,1.28f,p.y)*(1-smoothstep(2.40f,2.44f,p.y));
+            sideGlass*=smoothstep(.025f,.045f,abs(fract(p.z*.8f+.35f)-.5f));
+            float frontGlass=smoothstep(4.95f,5.58f,p.z)*smoothstep(1.24f,1.29f,p.y)*(1-smoothstep(2.35f,2.42f,p.y))*(1-smoothstep(1.12f,1.25f,abs(p.x)));
+            float rearGlass=smoothstep(5.0f,5.65f,-p.z)*smoothstep(1.72f,1.76f,p.y)*(1-smoothstep(2.38f,2.44f,p.y))*(1-smoothstep(.91f,.98f,abs(p.x)));
+            float glass=max(sideGlass,max(frontGlass,rearGlass));
+            base=mix(base,v9EnvRGB(0x142737),glass);rough=mix(.30f,.16f,glass);metal=mix(.22f,.7f,glass);
+            float tail=smoothstep(5.3f,5.7f,-p.z)*(1-smoothstep(.07f,.10f,abs(abs(p.x)-1.04f)))*smoothstep(.94f,.97f,p.y)*(1-smoothstep(1.15f,1.20f,p.y));
+            float head=smoothstep(5.25f,5.7f,p.z)*(1-smoothstep(.045f,.08f,min(length(float2(abs(p.x)-.72f,p.y-.8f)),length(float2(abs(p.x)-.86f,p.y-.8f)))));
+            emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y)+v9EnvRGB(0xd9efff)*head*smoothstep(.6f,1.15f,e.state.x)*2;
+        }else if(part==6){base=v9EnvRGB(0x15191e);rough=.6f;}
+        float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
+        float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+emission;
+        return float4(v9Fog(color,in.viewVector,e),1);
+    }
     if(in.legacy>.5)return float4(in.color,1);
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
     float3 base=v9Decode(in.color);
