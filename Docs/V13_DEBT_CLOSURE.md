@@ -88,3 +88,6 @@ Selected extended gamepad identity is shared with the 30Hz input poll. GCDeviceH
 
 ## 03K individual wheel grip and steering
 Four bounded quasi-static tyre load/force estimates replace the shared friction-circle clamp. Longitudinal and lateral load transfer, axle demand split, mild front brake bias, per-tyre saturation and aggregate chassis acceleration use the same 60Hz integration and wet friction coefficient. Native getter exposes normalized F/m load, force and utilization per wheel; tests check sum of loads and each friction bound. Front mesh wheels use Ackermann steering approximation; NPC/parked geometry unaffected. This is still reduced-order, not a full tyre slip-angle, unsprung mass or drivetrain solver; no claim of measured vehicle fidelity. CI pending.
+
+## 03L first-person windshield glazing
+Adds six vertices in the existing cockpit vertex function, a dedicated alpha-blended fragment pipeline and shared read-only depth state. Sloped windshield follows body suspension, draws after opaque world and bus glazing, and uses bounded Fresnel/analytic sky reflection while retaining actual scene visibility. No new texture or render target. Does not implement physical refraction, windshield wipers, or a rear-view camera/mirror render; those are explicit remaining fidelity gaps. No additional pass in other views. Metal validation pending.

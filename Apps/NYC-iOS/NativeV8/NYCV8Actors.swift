@@ -32,6 +32,7 @@ final class V8ActorRenderer {
     private var nearBusGlass:[SIMD4<Float>]=[]
     private let signalPipeline:MTLRenderPipelineState
     private let cockpitPipeline:MTLRenderPipelineState
+    private let cockpitGlassPipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
         let desc=MTLRenderPipelineDescriptor()
@@ -61,6 +62,13 @@ final class V8ActorRenderer {
         cd.vertexFunction=cv;cd.fragmentFunction=cf
         cd.colorAttachments[0].pixelFormat=color;cd.depthAttachmentPixelFormat=depth
         cockpitPipeline=try device.makeRenderPipelineState(descriptor:cd)
+        guard let cg=library.makeFunction(name:"nycV13CockpitGlassFragment") else{throw V8PackError.invalid("Cockpit glazing shader")}
+        cd.fragmentFunction=cg
+        let ca=cd.colorAttachments[0]!
+        ca.isBlendingEnabled=true
+        ca.sourceRGBBlendFactor = .sourceAlpha;ca.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        ca.sourceAlphaBlendFactor = .one;ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
               driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
@@ -200,6 +208,18 @@ final class V8ActorRenderer {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36)
         }
         return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
+    }
+    // After other opaque geometry and bus glass: the near windshield
+    // blends against the actual scene; it never writes depth.
+    func drawCockpitGlazing(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,drive:NYCDriveStats,dynamics:NYCDriveDynamics){
+        guard drive.ready != 0,mode.w<0.5,V13SedanCamera.isSeat(mode) else{return}
+        var u=params,m=mode
+        var car=SIMD4<Float>(Float.pi-Float(drive.heading),Float(drive.groundY),Float(abs(drive.speed)),Float(dynamics.steering))
+        var spring=SIMD4<Float>(Float(dynamics.pitch),Float(dynamics.roll),Float(dynamics.heave),Float(dynamics.wheel))
+        encoder.setRenderPipelineState(cockpitGlassPipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&car,length:16,index:2)
+        encoder.setVertexBytes(&m,length:16,index:3);encoder.setVertexBytes(&spring,length:16,index:4)
+        encoder.drawPrimitives(type:.triangle,vertexStart:2580,vertexCount:6)
     }
     func drawBusGlazing(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>){
         guard let assets,let busBuffer,!nearBusGlass.isEmpty else{return}

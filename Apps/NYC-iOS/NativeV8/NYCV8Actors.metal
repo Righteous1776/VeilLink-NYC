@@ -279,6 +279,7 @@ struct V13CockpitOut {
     float3 color;
     float3 normal;
     float glow [[flat]];
+    float3 viewVector;
 };
 vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
     constant float4& u [[buffer(1)]],constant float4& car [[buffer(2)]],
@@ -338,7 +339,7 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
         float r=.17f+.025f*cos(b);
         p=float3(r*cos(a),r*sin(a),.025f*sin(b))+float3(.38,.96,.79);
         n=float3(cos(a)*cos(b),sin(a)*cos(b),sin(b));color=float3(.085,.09,.10);
-    }else{
+    }else if(vid<2580u){
         // 13 solid dial marks follow the same speed angle as the needle.
         uint k=vid-(16u*36u+32u*8u*6u),mark=k/36u,j=k%36u;
         float a=mix(-2.2f,2.2f,float(mark)/12.0f);
@@ -348,6 +349,11 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
         float3 m=normals[j/6u];
         n=float3(m.x*cos(a)-m.y*sin(a),m.x*sin(a)+m.y*cos(a),m.z);
         color=float3(.60,.75,.82);glow=.35f;
+    }else{
+        // Source-scale sloping windshield, same body transform as cabin.
+        const float3 glass[4]={float3(-.79f,.94f,1.43f),float3(.79f,.94f,1.43f),float3(.71f,1.42f,.91f),float3(-.71f,1.42f,.91f)};
+        const uint ix[6]={0,1,2,0,2,3};
+        p=glass[ix[vid-2580u]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
     }
     float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
     float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;
@@ -362,10 +368,20 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
     float3 rel=p-eye;float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
     V13CockpitOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    out.color=color;out.normal=n;out.glow=glow;return out;
+    out.color=color;out.normal=n;out.glow=glow;out.viewVector=eye-p;return out;
 }
 fragment float4 nycV13CockpitFragment(V13CockpitOut in [[stage_in]],constant V9Environment& e [[buffer(6)]]){
     float3 base=v9Decode(in.color);
     float3 light=v9Lighting(normalize(in.normal),1.0f,1.0f,e);
     return float4(base*(.30f+light*.60f)+base*in.glow*1.6f,1);
+}
+
+fragment float4 nycV13CockpitGlassFragment(V13CockpitOut in [[stage_in]],constant V9Environment& e [[buffer(6)]]){
+    float3 v=normalize(in.viewVector),n=normalize(in.normal);
+    if(dot(n,v)<0)n=-n;
+    float fresnel=.035f+.965f*pow(1-saturate(dot(n,v)),5.0f);
+    float3 sky=v9Sky(reflect(-v,n).y,e);
+    float3 tint=mix(v9EnvRGB(0x9bb9c9),sky,fresnel);
+    // Keep normal-incidence visibility high; bounded analytic sky reflection.
+    return float4(tint,clamp(.025f+fresnel*.22f,.025f,.20f));
 }
