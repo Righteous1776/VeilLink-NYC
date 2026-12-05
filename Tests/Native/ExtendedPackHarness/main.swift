@@ -1,10 +1,18 @@
 import Foundation
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
 for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
+    print("Opening "+kind.stem)
     let pack=try V8LinePack(directory:root,kind:kind)
     let json=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent(kind.stem+".index.json"))) as! [String:Any]
     let cells=json["chunks"] as! [[String:Any]]
     precondition(!cells.isEmpty)
+    if kind == .terrain {
+        let bytes=try root.appendingPathComponent(kind.stem+".index.json").resourceValues(forKeys:[.fileSizeKey]).fileSize!
+        precondition(bytes<=32*1024*1024)
+        let catalog=json["sidecarDigests"] as! [String]
+        precondition(!catalog.isEmpty && cells.allSatisfy{($0["sidecarRefs"] as? [Int])?.count==2})
+        print("V11 compact terrain index: \(bytes) bytes; \(catalog.count) unique digests")
+    }
     var count=0
     for c in cells.prefix(32) {
         let id=V8CellID(x:Int32(c["x"] as! Int),z:Int32(c["z"] as! Int))

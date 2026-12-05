@@ -5,6 +5,9 @@ import {injectManhattanRestoration,injectTerrainRestoration,facadeInstanceParame
 import {injectManhattanAudit,injectBoroughAudit} from '../../Tools/WorldCompiler/landmark-audit.mjs';
 import {createMaterialRegistry} from '../../Tools/WorldCompiler/material-protocol.mjs';
 import {buildStaticPack} from '../../Tools/WorldCompiler/static-chunks.mjs';
+import {compactSidecarDigests,sidecarDigest,validateSidecarDigestCatalog} from '../../Tools/WorldCompiler/sidecar-digests.mjs';
+import {verifyMaterialPack} from '../../Tools/WorldCompiler/material-protocol.mjs';
+import {verifyAttributePack} from '../../Tools/WorldCompiler/geometry-attributes.mjs';
 test('named mesh ownership survives facade re-emission and borough collection',async()=>{
  const a=injectManhattanRestoration(injectManhattanAudit(await readFile('Engine/Scene/js/landmarks.js','utf8')));
  assert.ok(a.includes('nativeInstanceScopes=boxes.map'));
@@ -30,6 +33,15 @@ test('named fragment runs survive clipping and are verified against actual mater
  assert.equal(report['test-landmark'].min[0],-16);
  assert.equal(report['test-landmark'].max[0],80);
  assert.equal(report['test-landmark'].normalVertices,report['test-landmark'].fragments*3);
+ const originalHashes=p.index.chunks.map(c=>[c.materialSHA256,c.attributeSHA256]);
+ compactSidecarDigests(p.index);
+ validateSidecarDigestCatalog(p.index);
+ assert.deepEqual(p.index.chunks.map(c=>[sidecarDigest(p.index,c,'material'),sidecarDigest(p.index,c,'attribute')]),originalHashes);
+ verifyMaterialPack(p.index,p.binary,p.materialBinary);verifyAttributePack(p.index,p.attributeBinary);
+ const valid=p.index.chunks[0].sidecarRefs[0];
+ p.index.chunks[0].sidecarRefs[0]=p.index.sidecarDigests.length;
+ assert.throws(()=>verifyMaterialPack(p.index,p.binary,p.materialBinary));
+ p.index.chunks[0].sidecarRefs[0]=valid;
  p.index.chunks[0].scopeRuns[0][1]++;
  assert.throws(()=>verifyLandmarkCoverage(p.index,p.binary,p.materialBinary,p.attributeBinary,'test'));
 });

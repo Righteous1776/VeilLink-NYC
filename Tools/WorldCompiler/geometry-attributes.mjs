@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validateSidecarDigestCatalog,sidecarDigest} from './sidecar-digests.mjs';
 const digest=b=>createHash('sha256').update(b).digest('hex');
 export const ATTRIBUTE_SCHEMA='nyc-native-static-attributes.v1',VERTEX_BYTES=12,FRAGMENT_BYTES=36;
 // Capture transformed vertex attributes. Missing normals/UVs are explicit;
@@ -72,10 +73,11 @@ export function attachAttributeIndex(index,binary){
 export function verifyAttributePack(index,binary){
  const p=index.attributeProtocol;
  if(!p||p.schema!==ATTRIBUTE_SCHEMA||p.vertexBytes!==VERTEX_BYTES||p.recordBytes!==FRAGMENT_BYTES||p.bytes!==binary.length||p.bytes!==index.fragments*FRAGMENT_BYTES||digest(binary)!==p.sha256)throw Error('attribute sidecar mismatch');
+ validateSidecarDigestCatalog(index);
  let normals=0,uvs=0;
  for(const c of index.chunks){
   const start=c.offset/48*FRAGMENT_BYTES,end=start+c.count*FRAGMENT_BYTES;
-  if(digest(binary.subarray(start,end))!==c.attributeSHA256)throw Error('attribute cell checksum');
+  if(digest(binary.subarray(start,end))!==sidecarDigest(index,c,'attribute'))throw Error('attribute cell checksum');
   for(let o=start;o<end;o+=VERTEX_BYTES){
    const n=binary.readUInt32LE(o),u=binary.readFloatLE(o+4),v=binary.readFloatLE(o+8);
    const hasNormal=Boolean(n&0x40000000),hasUV=Boolean(n&0x80000000);

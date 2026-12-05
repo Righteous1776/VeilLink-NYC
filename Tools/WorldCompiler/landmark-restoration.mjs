@@ -45,7 +45,7 @@ export function verifyLandmarkCoverage(index,binary,materialBinary,attributeBina
  const actual={};
  for(const cell of index.chunks){
   let i=0;
-  for(const [name,count] of cell.scopeRuns??[]){
+  for(const [name,count] of cell.scopeRuns??(cover.defaultScope==='ground'?[['ground',cell.count]]:[])){
    if(typeof name!=='string'||!/^[-a-z0-9]+$/.test(name)||!Number.isSafeInteger(count)||count<=0||i+count>cell.count)throw Error('invalid landmark scope run');
    const r=actual[name]??(actual[name]={fragments:0,min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity],families:{},colors:{},boxFragments:0,normalVertices:0,uvVertices:0});
    r.fragments+=count;

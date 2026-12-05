@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validateSidecarDigestCatalog,sidecarDigest} from './sidecar-digests.mjs';
 const digest=b=>createHash('sha256').update(b).digest('hex');
 export const MATERIAL_SCHEMA='nyc-native-materials.v1';
 // Browser capture. No scene or source mutation apart from capture metadata.
@@ -82,9 +83,10 @@ export function verifyMaterialPack(index,binary,materialBinary){
  const p=index.materialProtocol;
  if(!p||p.schema!==MATERIAL_SCHEMA||p.recordBytes!==2||p.bytes!==index.fragments*2||p.bytes!==materialBinary.length||digest(materialBinary)!==p.sha256)throw Error('material sidecar mismatch');
  validateMaterials(p.materials);
+ validateSidecarDigestCatalog(index);
  for(const c of index.chunks){
   const start=c.offset/48*2,end=start+c.count*2;
-  if(digest(materialBinary.subarray(start,end))!==c.materialSHA256)throw Error('material cell checksum');
+  if(digest(materialBinary.subarray(start,end))!==sidecarDigest(index,c,'material'))throw Error('material cell checksum');
   for(let i=0;i<c.count;i++){
    const id=materialBinary.readUInt16LE(start+i*2),m=p.materials[id];
    if(!m||m.legacyRGB!==binary.readFloatLE(c.offset+i*48+12))throw Error('material ID/RGB mismatch');

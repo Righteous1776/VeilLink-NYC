@@ -65,6 +65,7 @@ final class V8LinePack {
         let sha256: String
         let materialSHA256:String?
         let attributeSHA256:String?
+        let sidecarRefs:[Int]?
     }
     private struct AttributeIndex:Decodable {
         let schema:String
@@ -83,11 +84,13 @@ final class V8LinePack {
         let chunks: [Entry]
         let materialProtocol:MaterialIndex?
         let attributeProtocol:AttributeIndex?
+        let sidecarDigests:[String]?
     }
     private let entries: [V8CellID: Entry]
     private let handle: FileHandle
     private let materialHandle:FileHandle?
     private let attributeHandle:FileHandle?
+    private let sidecarDigests:[String]?
     let materialTable:[V11MaterialDescriptor]
     private let sourceCount: Int
     private let kind: V8PackKind
@@ -97,8 +100,11 @@ final class V8LinePack {
         let indexURL = directory.appendingPathComponent(kind.stem+".index.json")
         let binaryURL = directory.appendingPathComponent(kind.stem+".bin")
         let indexSize = try indexURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
-        guard indexSize > 0, indexSize <= 32*1024*1024 else { throw V8PackError.invalid("Invalid world index size") }
-        let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL))
+        // Bounded compatibility for already-generated large inline terrain
+        // indices. New terrain compilers enforce the original 32 MiB limit.
+        let maxIndexSize=(kind == .terrain ? 64:32)*1024*1024
+        guard indexSize > 0, indexSize <= maxIndexSize else { throw V8PackError.invalid("Invalid world index size: "+kind.stem+" "+String(indexSize)) }
+        let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL,options:.mappedIfSafe))
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
         guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
               index.sourceCount > 0, index.sourceCount <= (kind == .street ? 2_000_000 : 1_000_000),
@@ -133,6 +139,14 @@ final class V8LinePack {
             guard !FileManager.default.fileExists(atPath:attributeURL.path) else{throw V8PackError.invalid("Orphan attribute sidecar "+kind.stem)}
             attributeHandle=nil
         }
+        let catalog=index.sidecarDigests
+        if let catalog {
+            guard supportsMaterials,materialHandle != nil,attributeHandle != nil,
+                  indexSize<=32*1024*1024,!catalog.isEmpty,catalog.count<=index.chunks.count*2,
+                  catalog.allSatisfy(validDigest),Set(catalog).count==catalog.count
+            else{throw V8PackError.invalid("Invalid sidecar digest catalog")}
+        }
+        sidecarDigests=catalog
         var table = [V8CellID:Entry]()
         var cursor = 0
         for e in index.chunks {
@@ -144,12 +158,19 @@ final class V8LinePack {
                   e.sha256.utf8.count == 64,
                   e.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw V8PackError.invalid("Invalid or duplicate chunk index") }
-            if materialHandle != nil {
-                guard let hash=e.materialSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing material cell checksum")}
-            }else if e.materialSHA256 != nil {throw V8PackError.invalid("Orphan material cell checksum")}
-            if attributeHandle != nil {
-                guard let hash=e.attributeSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing attribute cell checksum")}
-            }else if e.attributeSHA256 != nil {throw V8PackError.invalid("Orphan attribute cell checksum")}
+            if let catalog {
+                guard e.materialSHA256==nil,e.attributeSHA256==nil,let refs=e.sidecarRefs,
+                      refs.count==2,refs.allSatisfy({catalog.indices.contains($0)})
+                else{throw V8PackError.invalid("Invalid sidecar digest reference")}
+            }else{
+                guard e.sidecarRefs==nil else{throw V8PackError.invalid("Orphan sidecar digest reference")}
+                if materialHandle != nil {
+                    guard let hash=e.materialSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing material cell checksum")}
+                }else if e.materialSHA256 != nil {throw V8PackError.invalid("Orphan material cell checksum")}
+                if attributeHandle != nil {
+                    guard let hash=e.attributeSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing attribute cell checksum")}
+                }else if e.attributeSHA256 != nil {throw V8PackError.invalid("Orphan attribute cell checksum")}
+            }
             table[id] = e; cursor += e.bytes
         }
         guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
@@ -239,7 +260,7 @@ final class V8LinePack {
         if let file=materialHandle {
             try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*2))
             guard let materialData=try file.read(upToCount:e.count*2),materialData.count==e.count*2,
-                  let expected=e.materialSHA256,
+                  let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[0]]}) ?? e.materialSHA256,
                   SHA256.hash(data:materialData).map({String(format:"%02x",$0)}).joined()==expected
             else{throw V8PackError.invalid("Material chunk checksum mismatch")}
             ids.reserveCapacity(e.count)
@@ -257,7 +278,7 @@ final class V8LinePack {
         if let file=attributeHandle {
             try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*36))
             guard let a=try file.read(upToCount:e.count*36),a.count==e.count*36,
-                  let expected=e.attributeSHA256,
+                  let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[1]]}) ?? e.attributeSHA256,
                   SHA256.hash(data:a).map({String(format:"%02x",$0)}).joined()==expected
             else{throw V8PackError.invalid("Attribute chunk checksum mismatch")}
             try a.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
