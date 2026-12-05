@@ -171,6 +171,29 @@ int main(){
     for(int i=0;i<75;++i)nyc_world_flight_step(flight,0,1,0,1.0/60);
     assert(nyc_world_stats(flight).z<stopped.z-5);
     nyc_world_destroy(flight);
+    // Low-altitude dynamic footprint prevents descent or horizontal approach.
+    auto*low=nyc_world_create();assert(low);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(low,x,z,nullptr,0,g.data(),2));
+        assert(nyc_world_set_air_cell(low,x,z,nullptr,0));
+    }
+    NYCDynamicCircle pad{0,0,2};
+    assert(nyc_world_set_dynamic(low,&pad,1));
+    assert(nyc_world_probe_spawn(low,1,6.5)==NYC_DRIVE_COLLISION);
+    NYCPlayerMotion air{};air.mode=5;air.altitude=5;
+    assert(nyc_world_restore_motion(low,&air,1)==NYC_DRIVE_CLEAR);
+    for(int i=0;i<120;++i)nyc_world_flight_step(low,0,0,-1,1.0/60);
+    assert(nyc_world_flight_stats(low).altitude>=4&&nyc_world_flight_stats(low).blocked==NYC_DRIVE_COLLISION);
+    assert(nyc_world_set_dynamic(low,nullptr,0));
+    for(int i=0;i<120;++i)nyc_world_flight_step(low,0,0,-1,1.0/60);
+    assert(nyc_world_flight_stats(low).altitude<=.251);
+    air.altitude=2;assert(nyc_world_restore_motion(low,&air,1)==NYC_DRIVE_CLEAR);
+    NYCDynamicCircle nearby{0,-12,1};
+    assert(nyc_world_set_dynamic(low,&nearby,1));
+    for(int i=0;i<120;++i)nyc_world_flight_step(low,0,1,0,1.0/60);
+    assert(nyc_world_stats(low).z>=-4.5-1e-8&&nyc_world_flight_stats(low).blocked==NYC_DRIVE_COLLISION);
+    nyc_world_destroy(low);
+    std::cout<<"V13 low-altitude dynamic clearance PASS\n";
     std::cout<<"V10 flight: resident geometry, ascent, height-dependent collision PASS\n";
     auto*spawn=nyc_world_create();assert(spawn);
     assert(nyc_world_probe_spawn(spawn,0,1.05)==NYC_DRIVE_WAITING);

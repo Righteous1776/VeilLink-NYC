@@ -447,9 +447,21 @@ static uint32_t flightClear(const NYCWorld*w,double x,double z,double y){
     if(y<1){double ground=0;return w->check(x,z,ground,radius);}
     return NYC_DRIVE_CLEAR;
 }
+// Ground actors are represented as bounded planar footprints, not 3D
+// aircraft bodies. Use the existing low-altitude restore threshold.
+static bool flightDynamicOccupied(const NYCWorld*w,double x,double z){
+    for(uint32_t i=0;i<w->dynamicCount;++i){
+        const auto&p=w->dynamic[i];
+        if(std::hypot(x-p.x,z-p.z)<6.5+p.radius)return true;
+    }
+    return false;
+}
 extern "C" uint32_t nyc_world_probe_spawn(const NYCWorld*w,uint32_t helicopter,double radius){
     if(!w||!std::isfinite(radius)||radius<=0||radius>6.5)return NYC_DRIVE_WAITING;
-    if(helicopter)return flightClear(w,w->stats.x,w->stats.z,.25);
+    if(helicopter){
+        const auto status=flightClear(w,w->stats.x,w->stats.z,.25);
+        return status==NYC_DRIVE_CLEAR&&flightDynamicOccupied(w,w->stats.x,w->stats.z)?uint32_t(NYC_DRIVE_COLLISION):status;
+    }
     double y=0;return w->check(w->stats.x,w->stats.z,y,radius);
 }
 extern "C" void nyc_world_reset_flight(NYCWorld*w,double heading){
@@ -473,12 +485,18 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
             // No ground taxi: climb first, then translate. Independent axial checks allow hover.
             const double y=std::clamp(f.altitude+f.verticalSpeed*step,.25,380.0);
             auto status=flightClear(w,s.x,s.z,y);
+            // Block descending into occupied ground footprints. Existing
+            // overlap may escape upward; never trap a vehicle below the cap.
+            if(status==NYC_DRIVE_CLEAR&&y<4&&y<f.altitude&&flightDynamicOccupied(w,s.x,s.z))
+                status=NYC_DRIVE_COLLISION;
             if(status==NYC_DRIVE_CLEAR){f.altitude=y;if(y<=.25||y>=380)f.verticalSpeed=0;}
             else{f.verticalSpeed=0;f.blocked=status;}
             if(f.altitude>1){
                 const double x=std::clamp(s.x+std::sin(f.heading)*f.speed*step,-worldLimit,worldLimit);
                 const double z=std::clamp(s.z-std::cos(f.heading)*f.speed*step,-worldLimit,worldLimit);
                 status=flightClear(w,x,z,f.altitude);
+                if(status==NYC_DRIVE_CLEAR&&f.altitude<4&&!w->dynamicClear(s.x,s.z,x,z,6.5))
+                    status=NYC_DRIVE_COLLISION;
                 if(status==NYC_DRIVE_CLEAR){s.x=x;s.z=z;}else{f.speed=0;f.blocked=status;}
             }else f.speed=0;
         }else{f.speed=0;f.verticalSpeed=0;}
