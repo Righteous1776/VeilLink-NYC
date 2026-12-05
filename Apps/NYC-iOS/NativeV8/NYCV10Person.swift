@@ -114,7 +114,7 @@ final class V10PersonRenderer{
             let stride=max(0.1,1.55*Double(count)/60)
             let frame=(p.distance/stride).truncatingRemainder(dividingBy:1)*Double(count)
             let i=min(count-1,Int(frame))
-            instances.append(SIMD4(Float(p.x),0.16,Float(p.z),Float.pi-Float(p.heading)))
+            instances.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
             instances.append(SIMD4(Float(1+i),Float(1+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
         guard !instances.isEmpty else{return 0}

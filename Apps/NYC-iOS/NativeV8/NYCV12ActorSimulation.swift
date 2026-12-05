@@ -177,9 +177,11 @@ final class V12ActorSimulation {
                          heading:old.heading+delta*a,speed:old.speed+(p.speed-old.speed)*a,
                          distance:old.distance+(p.distance-old.distance)*a)
         }
-        return .init(traffic:poses,pedestrians:smooth,signals:signalPoses,busDoors:busDoors,elapsed:elapsed)
+        let visible=V13TransitMotion.compose(street:smooth,motions:transitMotions,tick:trafficStats.tick,fraction:a)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,elapsed:elapsed)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
+    private var transitMotions:[V13TransitMotion]=[]
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0)}
         return (p.crossingCount,p.crossingEntries,p.crossingWaits)
@@ -271,6 +273,7 @@ final class V12ActorSimulation {
         let shouldStep=actorAccumulator>=quantum-1e-10
         guard shouldStep || restored else{skippedFrames &+= 1;return observations}
         let start=ProcessInfo.processInfo.systemUptime
+        var stepped=false
         if shouldStep {
             actorAccumulator=max(0,actorAccumulator-quantum)
             var obstacles=[NYCDynamicCircle]()
@@ -288,6 +291,7 @@ final class V12ActorSimulation {
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
                 assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,reserveCrossing:reserve)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+                stepped=true
             }else{error="Traffic obstacle or active crossing snapshot rejected"}
         }
         trafficStats=nyc_traffic_stats(assets.traffic)
@@ -300,7 +304,7 @@ final class V12ActorSimulation {
         busDoors.removeAll(keepingCapacity:true)
         for p in poses {let phase=nyc_traffic_bus_door(assets.traffic,p.id);if phase>0{busDoors[p.id]=phase}}
         if let p=assets.pedestrians {
-            if shouldStep {
+            if stepped {
                 var services=[V13TransitService]()
                 var liveBuses=Set<UInt32>()
                 for v in poses where nyc_traffic_vehicle_kind(v.id,1)==3 {
@@ -319,6 +323,7 @@ final class V12ActorSimulation {
             }
             if restored {previousPedestrians.removeAll(keepingCapacity:true)}
             pedestrianPoses=p.poses
+            transitMotions=p.transitMotions
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
             pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)
         }

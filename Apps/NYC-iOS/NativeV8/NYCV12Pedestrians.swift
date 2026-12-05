@@ -3,6 +3,36 @@ import Foundation
 struct V12PedestrianPose {
     let id:UInt32
     let x,z,heading,speed,distance:Double
+    var elevation:Double=0
+}
+// Render-only transfer path; authoritative ownership changes at admission.
+// A snapshot retains the same actor ID until the 0.8 s transition ends.
+struct V13TransitMotion {
+    let id,bus:UInt32
+    let tick:UInt64
+    let boarding:Bool
+    let ax,az,bx,bz,distance:Double
+    static func compose(street:[V12PedestrianPose],motions:[Self],tick:UInt64,fraction:Double)->[V12PedestrianPose]{
+        var output=street
+        for m in motions{
+            guard tick>=m.tick,tick-m.tick<8 else{continue}
+            let t=max(0,min(1,(Double(tick-m.tick)+fraction)/8))
+            let live=street.first{$0.id==m.id}
+            // An alighting actor blends toward its current authoritative
+            // sidewalk pose, not toward a stale landing position.
+            if !m.boarding && live==nil{continue}
+            if m.boarding && live != nil{continue}
+            let bx=live?.x ?? m.bx,bz=live?.z ?? m.bz
+            let dx=bx-m.ax,dz=bz-m.az
+            let length=hypot(dx,dz)
+            let rise=m.boarding ? max(0,(t-0.65)/0.35)*0.62:max(0,1-t/0.35)*0.62
+            let pose=V12PedestrianPose(id:m.id,x:m.ax+dx*t,z:m.az+dz*t,
+                heading:atan2(dx,-dz),speed:min(1.6,length/0.8),distance:m.distance+length*t,elevation:rise)
+            output.removeAll{$0.id==m.id}
+            output.append(pose)
+        }
+        return output
+    }
 }
 struct V12PedestrianRoute {
     let ax,az,bx,bz,length:Double
@@ -25,6 +55,7 @@ final class V12PedestrianSimulation {
     private(set) var boarded=0
     private(set) var alighted=0
     private(set) var retiredPassengers=0
+    private(set) var transitMotions:[V13TransitMotion]=[]
     var passengerCount:Int {passengers.count}
     private var accumulator=0.0
     private var nextID:UInt32=1
@@ -107,6 +138,7 @@ final class V12PedestrianSimulation {
         guard canRestore(state) else{return false}
         people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)}
         passengers=state.passengers ?? []
+        transitMotions.removeAll(keepingCapacity:true)
         tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;candidateCell=nil;candidates=[]
         poseCache=people.map{pose($0)}
         return true
@@ -118,6 +150,7 @@ final class V12PedestrianSimulation {
         let oldCount=passengers.count
         passengers.removeAll{!liveBuses.contains($0.bus)}
         retiredPassengers+=oldCount-passengers.count
+        transitMotions.removeAll{!liveBuses.contains($0.bus) || trafficTick<$0.tick || trafficTick-$0.tick>=8}
         var exchanged=Set<UInt32>()
         for service in services.sorted(by:{$0.bus<$1.bus}){
             guard liveBuses.contains(service.bus),service.doorX.isFinite,service.doorZ.isFinite,
@@ -144,6 +177,8 @@ final class V12PedestrianSimulation {
                 let q=pose(p)
                 if !people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<0.8}){
                     passengers.remove(at:i);people.append(p);exchanged.insert(p.id);alighted+=1
+                    transitMotions.append(.init(id:p.id,bus:service.bus,tick:trafficTick,boarding:false,
+                        ax:service.doorX,az:service.doorZ,bx:q.x,bz:q.z,distance:rider.distance))
                     continue
                 }
             }
@@ -151,10 +186,12 @@ final class V12PedestrianSimulation {
             let eligible=people.indices.filter{i in
                 let p=people[i],q=pose(p)
                 return !exchanged.contains(p.id) && routes[p.route].spawnable && !routes[p.route].crossing &&
-                    hypot(q.x-service.doorX,q.z-service.doorZ)<=2.5 && p.id%3==service.bus%3
+                    hypot(q.x-service.doorX,q.z-service.doorZ)<=2.5 && p.id%3==service.bus%3 && !transitMotions.contains{$0.id==p.id}
             }.sorted{people[$0].id<people[$1].id}
             if let i=eligible.first{
-                let p=people.remove(at:i)
+                let p=people.remove(at:i),q=pose(p)
+                transitMotions.append(.init(id:p.id,bus:service.bus,tick:trafficTick,boarding:true,
+                    ax:q.x,az:q.z,bx:service.doorX,bz:service.doorZ,distance:p.distance))
                 passengers.append(.init(id:p.id,bus:service.bus,boardedAt:trafficTick,stopToken:service.token,distance:p.distance,visits:p.visits))
                 exchanged.insert(p.id);boarded+=1
             }
