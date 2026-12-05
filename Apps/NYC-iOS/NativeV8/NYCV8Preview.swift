@@ -89,6 +89,10 @@ final class NYCV8PreviewModel: ObservableObject {
     private var trimRequested = false
     private var cameraYaw: Float = 0
     private var driving = false
+    private var timeMode:V9TimeMode = .golden
+    @Published var timeLabel="Golden · 17:45"
+    func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
+    func environmentMode()->V9TimeMode {lock.lock();defer{lock.unlock()};return timeMode}
     @Published var speedKPH=0
     func setSteer(_ value:Double) { lock.lock(); input.x=value; lock.unlock() }
     func setThrottle(_ value:Double) { lock.lock(); input.y = -value; lock.unlock() }
@@ -147,9 +151,10 @@ private struct NYCV8SessionScreen: View {
             VStack {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("NYC V8 / "+model.phaseLabel.uppercased()).font(.headline.monospaced())
+                        Text("NYC V9 / "+model.phaseLabel.uppercased()).font(.headline.monospaced())
                         Text(driving ? "Drive test · native vehicle / traffic" : "Original massing + landmark & ground mesh preview").font(.caption)
                         Text(model.status).font(.caption.monospaced())
+                        Text(model.timeLabel).font(.caption2)
                     }
                     Spacer()
                     if !driving {
@@ -158,6 +163,9 @@ private struct NYCV8SessionScreen: View {
                     }
                     Button(driving ? "Orbit" : "Drive") { resetInput(); driving.toggle(); model.setDriving(driving) }.buttonStyle(.borderedProminent)
                     Menu {
+                        Menu("Environment") {
+                            ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}
+                        }
                         Button("Trim cache"){model.requestTrim()}
                         Button("Export black box"){
                             do {document=V8JSONDocument(data:try model.exportData());exporting=true}
@@ -559,6 +567,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(2.5,distance-0.5));break}
             }
         }
+        let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
+        var environment=timeMode.sample(elapsed:now)
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
             fatal("HDR scene allocation failed");return
@@ -573,9 +583,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5) else {fatal("Shadow depth target allocation or encoding failed");return}
+            legacy:cameraMode.w>0.5,environment:environment) else {fatal("Shadow depth target allocation or encoding failed");return}
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setFragmentTexture(shadow,index:0)
+        encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        encoder.setVertexBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         if cameraMode.w < 0.5,let skyPipeline,let skyDepth {
             encoder.setDepthStencilState(skyDepth)
             encoder.setRenderPipelineState(skyPipeline)
@@ -729,6 +741,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
+                        journal.record("environment",timeMode.rawValue)
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint?=resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}

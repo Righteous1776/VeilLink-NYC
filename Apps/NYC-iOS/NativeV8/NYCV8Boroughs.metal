@@ -2,7 +2,7 @@
 using namespace metal;
 struct BoroughOut {float4 position [[position]];float3 color;float2 uv;uint style [[flat]];uint face [[flat]];float seed [[flat]];float legacy [[flat]];};
 vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
-    const device float4 *records [[buffer(0)]],constant float4 &u [[buffer(1)]],const device uint *visible [[buffer(2)]],constant float4 &mode [[buffer(3)]]){
+    const device float4 *records [[buffer(0)]],constant float4 &u [[buffer(1)]],const device uint *visible [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant V9Environment &e [[buffer(6)]]){
     const float3 corners[8]={float3(-1,0,-1),float3(1,0,-1),float3(1,0,1),float3(-1,0,1),float3(-1,1,-1),float3(1,1,-1),float3(1,1,1),float3(-1,1,1)};
     const uint indices[30]={4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
     const float3 normals[5]={float3(0,1,0),float3(0,0,-1),float3(1,0,0),float3(0,0,1),float3(-1,0,0)};
@@ -19,11 +19,11 @@ vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
     BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     float3 base=float3(c.z,c.w,d.x);
-    o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : v9Fog(v9Decode(base)*v9Lighting(n,p.y),camera-p);
+    o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : v9Fog(v9Decode(base)*v9Lighting(n,p.y,1,e),camera-p,e);
     o.uv=float2(face==1||face==3?local.x+b.x*.5:local.z+b.z*.5,local.y);
     o.legacy=mode.w;o.style=uint(a.w);o.face=face;o.seed=c.y;return o;
 }
-fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]]){
+fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]],constant V9Environment &e [[buffer(6)]]){
     if(in.face==0)return float4(in.color,1);
     float2 grid=in.uv/float2(in.style==1?2.8:2.4,in.style==2?4.8:3.5);
     float2 width=max(fwidth(grid),float2(.001));float2 limits=in.style==1?float2(.42,.4):float2(.28,.33);
@@ -32,7 +32,9 @@ fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]]){
     // analytically instead of introducing aliasing or discarding buildings.
     float coverage=4*limits.x*limits.y;
     if(fade>.001){float2 mask=1-smoothstep(limits-width,limits+width,abs(fract(grid)-.5));coverage=mix(coverage,mask.x*mask.y,fade);}
-    return float4(mix(in.color,in.legacy>.5?float3(.13,.22,.28):v9Decode(float3(.13,.22,.28)),coverage*.65),1);
+    float3 pane=in.legacy>.5?float3(.13,.22,.28):v9Sky(.25,e)*.25;
+    if(in.legacy<.5){float lit=step(.72,fract(sin(dot(floor(grid)+in.seed,float2(127.1,311.7)))*43758.5453));pane+=v9EnvRGB(0xffcf86)*lit*e.state.x*.38;}
+    return float4(mix(in.color,pane,coverage*.65),1);
 }
 
 // The four uints match MTLDrawPrimitivesIndirectArguments. The CPU initializes

@@ -32,7 +32,7 @@ final class V9ShadowRenderer {
         }
         guard let source,let command=queue.makeCommandBuffer(),
               let shadow=encode(device:device,command:command,params:.zero,buildings:source,count:1,
-                                staticChunks:[],staticBuffers:[:],sceneryChunks:[],sceneryBuffers:[:],legacy:false) else{completion(false);return}
+                                staticChunks:[],staticBuffers:[:],sceneryChunks:[],sceneryBuffers:[:],legacy:false,environment:.golden) else{completion(false);return}
         let td=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:2,height:1,mipmapped:false)
         td.storageMode = .private;td.usage = [.renderTarget]
         guard let output=device.makeTexture(descriptor:td),let read=device.makeBuffer(length:256,options:.storageModeShared) else{completion(false);return}
@@ -40,7 +40,9 @@ final class V9ShadowRenderer {
         pass.colorAttachments[0].texture=output;pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store;pass.colorAttachments[0].clearColor=MTLClearColorMake(0.5,0.5,0.5,1)
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{completion(false);return}
+        var env=V9Environment.golden
         e.setRenderPipelineState(probe);e.setFragmentTexture(shadow,index:0)
+        e.setFragmentBytes(&env,length:MemoryLayout<V9Environment>.stride,index:6)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
         guard let blit=command.makeBlitCommandEncoder() else{completion(false);return}
         blit.copy(from:output,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
@@ -55,7 +57,7 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool)->MTLTexture? {
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment)->MTLTexture? {
         let size=legacy ? 1:2048
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
@@ -66,7 +68,8 @@ final class V9ShadowRenderer {
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{return nil}
         if !legacy {
             e.setDepthStencilState(depth);e.setCullMode(.none)
-            var u=params
+            var u=params,env=environment
+            e.setVertexBytes(&env,length:MemoryLayout<V9Environment>.stride,index:6)
             e.setVertexBytes(&u,length:16,index:1)
             if let buildings,count>0 {
                 e.setRenderPipelineState(mass);e.setVertexBuffer(buildings,offset:0,index:0)

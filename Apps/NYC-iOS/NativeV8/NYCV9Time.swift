@@ -1,0 +1,50 @@
+import Foundation
+import simd
+
+/// Source: Engine/Scene/js/lighting.js TIME_PRESETS. Colors are linear RGB.
+/// Seven SIMD4 fields match Metal V9Environment (112 bytes).
+struct V9Environment {
+    var sun:SIMD4<Float>       // direction, source intensity
+    var sunColor:SIMD4<Float>
+    var top:SIMD4<Float>
+    var horizon:SIMD4<Float>
+    var hemi:SIMD4<Float>      // linear sky RGB, source hemi intensity
+    var ground:SIMD4<Float>    // linear ground RGB, canyon bounce
+    var state:SIMD4<Float>     // interior glow, wetness, fog density, night factor
+    static func rgb(_ c:UInt32)->SIMD3<Float>{
+        func linear(_ v:UInt32)->Float {let x=Float(v)/255;return x<=0.04045 ? x/12.92:pow((x+0.055)/1.055,2.4)}
+        return SIMD3(linear((c>>16)&255),linear((c>>8)&255),linear(c&255))
+    }
+    static func make(_ dir:SIMD3<Float>,_ intensity:Float,_ sunColor:UInt32,_ top:UInt32,_ horizon:UInt32,_ hemi:UInt32,_ hemiIntensity:Float,_ ground:UInt32,_ bounce:Float,_ glow:Float,_ wet:Float,_ fog:Float,_ night:Float)->Self {
+        func c(_ hex:UInt32,_ w:Float=0)->SIMD4<Float>{let v=rgb(hex);return SIMD4(v.x,v.y,v.z,w)}
+        let n=simd_normalize(dir)
+        return Self(sun:SIMD4(n.x,n.y,n.z,intensity),sunColor:c(sunColor),top:c(top),horizon:c(horizon),hemi:c(hemi,hemiIntensity),ground:c(ground,bounce),state:SIMD4(glow,wet,fog,night))
+    }
+    static let midday=make(SIMD3(-0.34,0.82,-0.46),6.6,0xfff5e8,0x225ea8,0xc8dff5,0xaad2ff,1.58,0xb89678,0.58,0.24,0.08,0.00018,0)
+    static let golden=make(SIMD3(-0.44,0.58,-0.68),5.8,0xffca92,0x2c568c,0xebd1b5,0x9abbe6,1.48,0xc88a62,0.52,0.48,0.28,0.00024,0)
+    static let twilight=make(SIMD3(-0.52,0.36,-0.77),3.1,0xff9466,0x102248,0xb86b6c,0x4c6ca8,0.85,0x6e5048,0.32,1.25,0.55,0.00032,0.28)
+    static let midnight=make(SIMD3(0.42,0.68,-0.60),1.45,0x8cb0e8,0x060c1a,0x182640,0x263a62,0.72,0x382e36,0.18,1.55,0.62,0.00036,0.86)
+    static func blend(_ a:Self,_ b:Self,_ fraction:Float)->Self {
+        let t=max(0,min(1,fraction)),k=t*t*(3-2*t)
+        func mix(_ x:SIMD4<Float>,_ y:SIMD4<Float>)->SIMD4<Float>{x+(y-x)*k}
+        let s=mix(a.sun,b.sun),dir=simd_normalize(SIMD3(s.x,s.y,s.z))
+        return Self(sun:SIMD4(dir.x,dir.y,dir.z,s.w),sunColor:mix(a.sunColor,b.sunColor),top:mix(a.top,b.top),horizon:mix(a.horizon,b.horizon),hemi:mix(a.hemi,b.hemi),ground:mix(a.ground,b.ground),state:mix(a.state,b.state))
+    }
+    // A stylized cycle through the four source presets, not astronomical solar time.
+    static func at(hour:Double)->Self{
+        guard hour.isFinite else{return golden}
+        let h=(hour.truncatingRemainder(dividingBy:24)+24).truncatingRemainder(dividingBy:24)
+        let keys:[(Double,Self)]=[(-1,midnight),(13.5,midday),(17.75,golden),(19.25,twilight),(23,midnight),(37.5,midday)]
+        for i in 0..<keys.count-1 where h>=keys[i].0 && h<=keys[i+1].0{
+            return blend(keys[i].1,keys[i+1].1,Float((h-keys[i].0)/(keys[i+1].0-keys[i].0)))
+        }
+        return golden
+    }
+}
+enum V9TimeMode:String,CaseIterable {
+    case midday,golden,twilight,midnight,cycle
+    var label:String {switch self{case .midday:return "Midday · 13:30";case .golden:return "Golden · 17:45";case .twilight:return "Blue hour · 19:15";case .midnight:return "Night · 23:00";case .cycle:return "Auto cycle"}}
+    func sample(elapsed:Double)->V9Environment{
+        switch self{case .midday:return .midday;case .golden:return .golden;case .twilight:return .twilight;case .midnight:return .midnight;case .cycle:return .at(hour:17.75+elapsed/30)}
+    }
+}

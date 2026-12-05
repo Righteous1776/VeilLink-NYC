@@ -112,19 +112,19 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]]) {
     if(in.legacy>.5)return v8LegacyFacade(in);
     if(in.material>=6){
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
-        float vis=v9ShadowVisibility(shadow,in.shadowPosition,in.normal);
-        float3 color=albedo*v9Lighting(in.normal,in.worldY,vis);
+        float vis=v9ShadowVisibility(shadow,in.shadowPosition,in.normal,e);
+        float3 color=albedo*v9Lighting(in.normal,in.worldY,vis,e);
         float reflectionWeight=0;
         if(in.material==6&&in.face==1){
             // Original golden-hour road wetness, not an arbitrary global gloss.
-            color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,.38,reflectionWeight);
+            color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,e.state.y,reflectionWeight,e);
         }
         // Alpha stores inverse reflection weight (1 = non-reflective).
-        return float4(v9Fog(color,in.viewVector),1-reflectionWeight);
+        return float4(v9Fog(color,in.viewVector,e),1-reflectionWeight);
     }
     V9Style s=v9Styles[in.material];
     bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;
@@ -133,11 +133,11 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 normal=normalize(in.normal),view=normalize(in.viewVector);
     // Provisional golden-hour illumination in display space. Full scene
     // linear HDR, shadows, AO and common lighting are a separate migration.
-    float visibility=v9ShadowVisibility(shadow,in.shadowPosition,normal);
-    float3 light=v9Lighting(normal,in.worldY,visibility);
+    float visibility=v9ShadowVisibility(shadow,in.shadowPosition,normal,e);
+    float3 light=v9Lighting(normal,in.worldY,visibility,e);
     if(in.face<2){
         float grain=v9Hash(floor(in.wallUV*2));
-        return float4(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector),1);
+        return float4(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector,e),1);
     }
     float width=max(in.wallWidth,.001f),pier=masonry?min(1.2f,width*.2f):0.0f;
     float inner=max(width-2*pier,.001f);
@@ -181,28 +181,28 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     // Source default masonry roughness .76 / metalness .06. The curtain
     // wall frames use a provisional .45 / .55.
     wall*=light*(.9+.2*saturate(in.tone));
-    wall+=v9Specular(normal,view,wallAlbedo,masonry?.76:.45,masonry?.06:.55,visibility);
+    wall+=v9Specular(normal,view,wallAlbedo,masonry?.76:.45,masonry?.06:.55,visibility,e);
     float rnd=v9Hash(id+float2(s.seed,19.4));
     float3 warm=mix(v9RGB(0xcfe2ff),v9RGB(0xffcf86),step(1-s.warmth,v9Hash(id+float2(s.seed,83.1))));
-    float lit=step(1-s.lit*.65,rnd);
+    float lit=step(1-s.lit*clamp(e.state.x,.12f,1.0f),rnd);
     float2 paneUV=clamp((q-float2(.25,.21))/float2(.5,.58),0.0f,1.0f);
     // Cheap parallax interior substitute: stable room grouping and curtain
     // silhouettes, not original 3D room ray intersection.
     float room=v9Hash(float2(floor(id.x/3),id.y)+s.seed);
     float curtain=step(paneUV.x,.10+.16*room)+step(.90-.16*room,paneUV.x);
-    float3 interior=mix(v9Decode(float3(.055,.065,.075)),warm*(.24+.34*room),lit);
+    float3 interior=mix(v9Decode(float3(.055,.065,.075)),warm*(.24+.34*room)*e.state.x,lit);
     interior=mix(interior,interior*.48,saturate(curtain)*detail);
     float grime=.52+.25*(1-smoothstep(0.0f,.32,paneUV.y));
     float3 glazed=mix(interior,glass,grime);
     if(shop){
         float shelves=1-.34*step(.76,fract(q.y*3));
         float shopLit=step(.24,rnd);
-        glazed=mix(glass,warm*(.24+.48*q.y)*shelves*mix(.28f,.88f,shopLit),.62);
+        glazed=mix(glass,warm*(.24+.48*q.y)*shelves*mix(.28f,.88f,shopLit)*e.state.x,.62);
     }
     float3 reflectDir=reflect(-view,normal);
     float elev=saturate(reflectDir.y*.65+.38);
     float fresnel=pow(saturate(1-abs(dot(view,normal))),2.1);
-    float3 sky=v9Sky(elev);
+    float3 sky=v9Sky(elev,e);
     float az=u*.045+(reflectDir.x+reflectDir.z)*3.8;
     float tower=.16+.46*v9Hash(float2(floor(az*2.4),s.seed));
     float reflected=1-smoothstep(tower-.025,tower+.025,elev);
@@ -214,7 +214,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
     // Source curtain glass roughness .12 / metalness .72. Masonry windows
     // use a dielectric approximation rather than treating the wall as metal.
-    pane+=v9Specular(normal,view,glass,masonry?.18:.12,masonry?0.0:.72,visibility);
+    pane+=v9Specular(normal,view,glass,masonry?.18:.12,masonry?0.0:.72,visibility,e);
     float opening=0,frame=0;
     if(!solid&&!door){
         if(masonry){
@@ -245,5 +245,5 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
         result=mix(result,trim*light*.85,surround);
         result=mix(result,mix(paint*light,pane,transom),entry);
     }
-    return float4(v9Fog(result,in.viewVector),1);
+    return float4(v9Fog(result,in.viewVector,e),1);
 }

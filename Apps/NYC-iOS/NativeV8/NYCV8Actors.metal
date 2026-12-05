@@ -25,22 +25,22 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;
     return out;
 }
-fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]]) {
     if(in.legacy>.5)return float4(in.color,1);
-    float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal);
+    float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
     float3 base=v9Decode(in.color);
     // Provisional paint/glass/rubber/metal parameters by original part ID.
     const float rough[9]={.11,.12,.90,.24,.82,.43,.34,.30,.35};
     const float metal[9]={.56,.0,.0,.75,.0,.50,.25,.0,.0};
     uint part=min(in.part,8u);
-    float3 color=base*v9Lighting(in.normal,in.localPosition.y,vis);
-    color+=v9Specular(in.normal,in.viewVector,base,rough[part],metal[part],vis);
+    float3 color=base*v9Lighting(in.normal,in.localPosition.y,vis,e);
+    color+=v9Specular(in.normal,in.viewVector,base,rough[part],metal[part],vis,e);
     if(part==0){
         float3 n=normalize(in.normal),view=normalize(in.viewVector),reflected=reflect(-view,n);
         float fresnel=pow(saturate(1-abs(dot(n,view))),2.2);
-        float3 env=mix(v9EnvRGB(0xebd1b5),float3(1),saturate(reflected.y*.55+.5));
+        float3 env=mix(e.horizon.xyz,e.top.xyz,saturate(reflected.y*.55+.5));
         color=mix(color,env,fresnel*.48);
-        color+=v9EnvRGB(0xffca92)*pow(max(dot(reflected,v9Sun()),0.0f),36.0f)*.55*vis;
+        color+=e.sunColor.xyz*pow(max(dot(reflected,v9Sun(e)),0.0f),36.0f)*.55*vis;
         // Original model's rear lamp center/extent; procedural fascia mask
         // on the existing body, since the original material encodes its lamps.
         float3 p=in.modelPosition;
@@ -51,9 +51,10 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     if(part==1){
         float3 n=normalize(in.normal),view=normalize(in.viewVector);
         float fresnel=pow(1-saturate(abs(dot(n,view))),5.0f);
-        color=mix(color,v9Sky(saturate(reflect(-view,n).y)),fresnel*.55+.06);
+        color=mix(color,v9Sky(saturate(reflect(-view,n).y),e),fresnel*.55+.06);
     }
-    if(part==8)color+=v9EnvRGB(0xff170c)*(.20+in.state.y*2.5);
-    if(part==6 && in.state.z>.5)color+=v9EnvRGB(0xffd658)*.35;
-    return float4(v9Fog(color,in.viewVector),1);
+    if(part==7)color+=v9EnvRGB(0xffefd1)*smoothstep(.35f,1.3f,e.state.x)*3.2f;
+    if(part==8)color+=v9EnvRGB(0xff170c)*(.10+e.state.w*.6+in.state.y*2.5);
+    if(part==6 && in.state.z>.5)color+=v9EnvRGB(0xffd658)*(.15+e.state.w*.85);
+    return float4(v9Fog(color,in.viewVector,e),1);
 }

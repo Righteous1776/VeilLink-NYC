@@ -21,7 +21,7 @@ inline float3 roadMasks(float field,float w){
                   smoothstep(level,level+.022,field)*smoothstep(.1,.22,w),
                   smoothstep(.2,.8,w));
 }
-inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight){
+inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight,constant V9Environment &e){
     float3 wet=roadMasks(roadField(p),wetness);
     float damp=wet.x,puddle=wet.y,film=wet.z;
     float pixelSize=length(fwidth(p)),dist=length(viewVector);
@@ -51,11 +51,11 @@ inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float w
         float2 grad=float2(dfdx(h)*dy.y-dfdy(h)*dx.y,dx.x*dfdy(h)-dy.x*dfdx(h))/det;
         n=normalize(n-float3(clamp(grad.x,-.3,.3),0,clamp(grad.y,-.3,.3)));
     }
-    float3 color=base*v9Lighting(n,0,vis);
-    color+=v9Specular(n,view,base,rough,metal,vis);
+    float3 color=base*v9Lighting(n,0,vis,e);
+    color+=v9Specular(n,view,base,rough,metal,vis,e);
     // Analytic sky reflection only: no screen-space scene reflections yet.
     float3 reflected=reflect(-view,n);
-    float3 sky=v9Sky(saturate(reflected.y));
+    float3 sky=v9Sky(saturate(reflected.y),e);
     float reflectWeight=fresnel*max(puddle*.9,film*.28);
     reflectionWeight=reflectWeight;
     return mix(color,sky,reflectWeight);

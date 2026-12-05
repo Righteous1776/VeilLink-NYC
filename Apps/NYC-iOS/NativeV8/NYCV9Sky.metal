@@ -5,14 +5,14 @@ vertex V9SkyOut nycV9SkyVertex(uint i [[vertex_id]]){
     V9SkyOut o;o.position=float4(p[i],.99999,1);o.ndc=p[i];return o;
 }
 fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
-    constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]]) {
+    constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant V9Environment &e [[buffer(6)]]) {
     bool drive=mode.x>.5;float dist=drive?max(2.5f,mode.z):110.0f;
     float3 eye=drive?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
     float3 target=drive?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
     float3 f=normalize(target-eye),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
     float3 ray=normalize(f+r*in.ndc.x*max(u.z,.1f)/1.7320508+up*in.ndc.y/1.7320508);
-    float3 color=v9Sky(max(0.0f,ray.y));
-    float sun=max(dot(ray,v9Sun()),0.0f);
-    color+=v9EnvRGB(0xffca92)*(pow(sun,24.0f)*.22+smoothstep(.99985f,.99997f,sun)*6.0);
+    float3 color=v9Sky(max(0.0f,ray.y),e);
+    float sun=max(dot(ray,v9Sun(e)),0.0f);
+    color+=e.sunColor.xyz*(1-e.state.w)*(pow(sun,24.0f)*.22+smoothstep(.99985f,.99997f,sun)*6.0);
     return float4(color,1);
 }
