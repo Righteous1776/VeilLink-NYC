@@ -110,12 +110,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var lastTime: CFTimeInterval?
     private var lastReport: CFTimeInterval = 0
     private let logger = Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native")
-    private var proofLogged = false
+    private var highestProofCount = 0
     private let proofLock = NSLock()
     private func logFirstMassing(_ instances:Int) {
         proofLock.lock(); defer { proofLock.unlock() }
-        guard !proofLogged else { return }
-        proofLogged = true
+        guard instances > highestProofCount && (highestProofCount == 0 || instances >= highestProofCount + 100 || (highestProofCount <= 100 && instances > 100)) else { return }
+        highestProofCount = instances
         logger.notice("V8_MASSING_GPU_COMPLETED instances=\(instances,privacy:.public)")
     }
     init(model: NYCV8PreviewModel) { self.model = model; super.init() }

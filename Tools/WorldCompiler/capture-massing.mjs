@@ -24,8 +24,9 @@ await build({
       buildCityGrid(scene);
       const result = buildCityBlocks(scene);
       if (!Array.isArray(result.nativeMassing)) throw Error('original capture hook missing');
-      return result.nativeMassing.map((items,mat)=>items.map(b=>({
-        x:b.x,y:b.y,z:b.z,w:b.w,h:b.h,d:b.d,ry:b.ry||0,tone:b.tone??0.5,mat
+      return result.nativeMassing.map((items,mat)=>items.map((b,i)=>({
+        x:b.x,y:b.y,z:b.z,w:b.w,h:b.h,d:b.d,ry:b.ry||0,tone:b.tone??0.5,mat,
+        faces:b.faces??[0,0,0,0], seed:((i*29)%1000)+0.1+0.8*(b.tone??0.5)
       })));
     };
   `,resolveDir:root,sourcefile:'native-massing-entry.js'},

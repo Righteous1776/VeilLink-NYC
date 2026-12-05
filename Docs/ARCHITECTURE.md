@@ -40,3 +40,7 @@ Lanes may develop concurrently using explicit component contracts and scoped dir
 ## V8 visual evidence gate
 
 The native CI builds and packages both world packs, then a separate simulator job launches `--nyc-v8-native-preview`. It requires a completed Metal command with nonempty massing and a landscape screenshot with measurable central scene colors. Screenshots, GPU log and result JSON are uploaded even when the gate fails. This is a smoke heuristic, not an original-fidelity comparison or physical A15 performance result. Unknown-width source roads remain in the line pack and are explicitly counted rather than assigned invented widths.
+
+## V8 facade metadata v2
+
+The massing pack retains the four original WALL_KINDS values (-X,+X,-Z,+Z) and original per-material instance seed formula. The native shader uses material-specific window widths and floor heights plus wall types with analytic antialiasing. This is an initial facade approximation, not TSL/PBR parity. V2 is deliberately versioned; old massing v1 packs must be regenerated. Native GPU completion logging records increasing instance counts rather than only the first partial frame. No screenshot or real-device success is implied by these changes.

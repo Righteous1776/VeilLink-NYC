@@ -15,7 +15,7 @@ enum V8PackError: LocalizedError {
 enum V8PackKind {
     case lines, massing
     var stem: String { self == .lines ? "world-lines" : "world-massing" }
-    var schema: String { self == .lines ? "nyc-native-lines.v1" : "nyc-native-massing.v1" }
+    var schema: String { self == .lines ? "nyc-native-lines.v1" : "nyc-native-massing.v2" }
     var vectorsPerRecord: Int { self == .lines ? 2 : 3 }
 }
 struct V8LineChunk {
@@ -93,7 +93,10 @@ final class V8LinePack {
                 if kind == .massing {
                     let ident = u32(i), mat = u32(i+4)
                     let v = (0..<8).map { Float(bitPattern:u32(i+8+$0*4)) }
-                    guard ident < UInt32(sourceCount), mat <= 6, u32(i+40) == 0, u32(i+44) == 0,
+                    let faceBits = u32(i+40), seed = Float(bitPattern:u32(i+44))
+                    guard ident < UInt32(sourceCount), mat <= 6, faceBits < 4096,
+                          (0..<4).allSatisfy({ ((faceBits >> ($0*3)) & 7) <= 4 }),
+                          seed.isFinite, seed >= 0, seed < 1000,
                           v.allSatisfy({$0.isFinite}), abs(v[0])<=1_000_000, abs(v[2])<=1_000_000,
                           abs(v[1])<=10_000, (3...5).allSatisfy({v[$0]>0 && v[$0]<=10_000}),
                           abs(v[6])<=7, v[7]>=0, v[7]<=1 else {
@@ -101,7 +104,7 @@ final class V8LinePack {
                     }
                     vertices.append(SIMD4(v[0],v[1],v[2],Float(mat)))
                     vertices.append(SIMD4(v[3],v[4],v[5],v[6]))
-                    vertices.append(SIMD4(Float(ident),v[7],0,0))
+                    vertices.append(SIMD4(Float(ident),v[7],Float(faceBits),seed))
                     continue
                 }
                 let type = u32(i), source = u32(i+4)
