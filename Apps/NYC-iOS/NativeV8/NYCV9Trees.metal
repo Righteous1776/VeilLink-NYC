@@ -1,0 +1,55 @@
+#include "NYCV9Environment.h"
+struct TreeOut {
+ float4 position [[position]];float3 normal,local,view,tint;float2 uv;
+ float4 attr;float species [[flat]];float legacy [[flat]];
+};
+vertex TreeOut nycV9TreeVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+ const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
+ const device float4 *instances [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant float &time [[buffer(4)]]){
+ float4 g=mesh[vid*3],n=mesh[vid*3+1],uv=mesh[vid*3+2];
+ const device float4 *i=instances+iid*5;
+ float3x3 mat=float3x3(i[0].xyz,i[1].xyz,i[2].xyz);
+ float3 world=mat*g.xyz+i[3].xyz;
+ float3 normal=normalize(mat[0]*n.x/max(dot(mat[0],mat[0]),1e-6f)+mat[1]*n.y/max(dot(mat[1],mat[1]),1e-6f)+mat[2]*n.z/max(dot(mat[2],mat[2]),1e-6f));
+ float phase=fract(i[4].w)*6.2832;
+ float2 wind=float2(.86,.51);
+ float gust=sin(time*.5-dot(world.xz,wind)*.045)*.5+.5,strength=gust*gust*.7+.3;
+ float h=g.y/11,lean=(sin(time*.85+phase)*.45+.55)*strength*.2,rock=sin(time*.67+phase*1.7)*.06*strength;
+ world+=float3(wind.x*lean-wind.y*rock,0,wind.y*lean+wind.x*rock)*h*h;
+ world.y+=sin(time*2.1+g.x*.9+g.z*.7+phase)*.05*uv.z*strength;
+ world+=normal*sin(time*8+uv.w*37+g.y*2)*.03*g.w*uv.z*(strength+.25);
+ float3 p=world-float3(u.x,0,u.y);
+ bool drive=mode.x>.5;float dist=drive?max(2.5f,mode.z):110;
+ float3 camera=drive?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+ float3 target=drive?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+ TreeOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ o.normal=normal;o.local=p;o.view=-rel;o.tint=i[4].xyz;o.species=floor(i[4].w);
+ o.uv=uv.xy;o.attr=float4(g.w,n.w,uv.z,uv.w);o.legacy=mode.w;return o;
+}
+fragment float4 nycV9TreeFragment(TreeOut in [[stage_in]],bool front [[front_facing]],
+ depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
+ constexpr sampler leafSampler(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
+ float4 leaf=atlas.sample(leafSampler,in.uv);
+ bool foliage=in.attr.x>.5;
+ if(foliage?leaf.a<.5:!front)discard_fragment();
+ float3 base;
+ if(foliage){
+  base=in.tint*leaf.r*1.4;
+  base=mix(base,base*float3(1.25,1.08,.5),smoothstep(.62,1.0,leaf.g)*.55);
+  base=mix(base,base*float3(.8,.92,1.05),(1-smoothstep(0.0,.38,leaf.g))*.45);
+  base=mix(base,v9EnvRGB(0x4a3b2c),leaf.b)*(in.attr.y*.45+.55);
+ }else{
+  float ridge=sin(in.uv.x*31+sin(in.uv.y*8)*1.8)*.5+.5;
+  base=mix(v9EnvRGB(0x2e261f),v9EnvRGB(0x5c5043),ridge);
+  if(in.species<.5)base=mix(v9EnvRGB(0x645e4b),v9EnvRGB(0x948c73),ridge);
+  base*=in.attr.y*.4+.6;
+ }
+ float3 n=normalize(in.normal);
+ float vis=in.legacy>.5?1:v9ShadowVisibility(shadow,in.local,n);
+ float3 color=base*v9Lighting(n,in.local.y,vis);
+ if(foliage)color+=in.tint*float3(1,1.2,.45)*leaf.r*.35*max(dot(-n,v9Sun()),0.0f)*vis;
+ color=v9Fog(color,in.view);
+ return float4(in.legacy>.5?saturate(v9Encode(color)):color,1);
+}
