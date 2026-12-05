@@ -148,7 +148,7 @@ final class V8ActorRenderer {
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))
-            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,0,1.125)])
+            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,Float(dynamics.steering),1.125)])
             if b>0{brakeCount+=1}
         }
         encoder.setRenderPipelineState(pipeline)

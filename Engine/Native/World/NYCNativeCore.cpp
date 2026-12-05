@@ -41,11 +41,12 @@ struct NYCWorld {
     NYCDriveStats drive{};
     double driveAccumulator=0;
     NYCDriveDynamics dynamics{};
+    std::array<NYCDriveWheelForce,4> wheelForces{};
     double pitchVelocity=0,rollVelocity=0,heaveVelocity=0;
     std::array<double,4> contactY{};
     uint32_t contactMask=0;
     unsigned contactClock=0;
-    void resetDynamics(){dynamics={};pitchVelocity=rollVelocity=heaveVelocity=0;contactY={};contactMask=0;contactClock=0;}
+    void resetDynamics(){dynamics={};wheelForces={};pitchVelocity=rollVelocity=heaveVelocity=0;contactY={};contactMask=0;contactClock=0;}
     NYCWalkStats walk{};
     double walkAccumulator=0;
     NYCRideStats ride{};
@@ -206,6 +207,9 @@ extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveCon
     w->pitchVelocity=s->pitchVelocity;w->rollVelocity=s->rollVelocity;w->heaveVelocity=s->heaveVelocity;
     return 1;
 }
+extern "C" NYCDriveWheelForce nyc_world_drive_wheel_force(const NYCWorld*w,uint32_t index){
+    return w&&index<4?w->wheelForces[index]:NYCDriveWheelForce{};
+}
 static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse,double wetness=-1){
     const bool surface=wetness>=0;
     if(!w||!std::isfinite(dt)||dt<=0)return;
@@ -238,17 +242,35 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                 if(surface){
                     auto&v=w->dynamics;
                     const double mu=0.95-0.40*std::clamp(wetness,0.0,1.0);
-                    const double maxAccel=mu*9.81;
                     v.grip=mu;
                     v.steering+=std::clamp(steer*.32-v.steering,-1.6*step,1.6*step);
                     turn=d.speed*std::tan(v.steering)/2.76/(1+std::abs(d.speed)*.045);
                     const double requestedLong=(d.speed-oldSpeed)/step;
                     const double requestedLat=turn*d.speed;
-                    const double requested=std::hypot(requestedLong,requestedLat);
-                    const double ratio=requested>maxAccel?maxAccel/requested:1;
-                    d.speed=oldSpeed+(d.speed-oldSpeed)*ratio;
-                    turn*=ratio;lateral=turn*d.speed;
-                    v.slip=1-ratio;
+                    // Quasi-static load transfer. Each tyre has its own
+                    // friction circle, axle demand and saturation, in F/m units.
+                    constexpr double g=9.81,com=.53,wheelbase=2.76,track=1.66;
+                    const double front=std::clamp(.54-requestedLong*com/(g*wheelbase),.24,.80);
+                    const double left=std::clamp(.5+requestedLat*com/(g*track),.22,.78);
+                    double actualLong=0,actualLat=0,slip=0;
+                    for(unsigned k=0;k<4;++k){
+                        const bool fore=k<2,plus=k%2==1;
+                        const double axle=fore?front:1-front;
+                        const double side=plus?left:1-left;
+                        const double load=axle*side*g;
+                        // Load-proportional drive, mildly front-biased braking.
+                        const double braking=oldSpeed*requestedLong<0?std::clamp(front+.04,.24,.84):front;
+                        const double lx=requestedLong*(fore?braking:1-braking)*side;
+                        const double ly=requestedLat*(fore?.54:.46)*side;
+                        const double demand=std::hypot(lx,ly),capacity=mu*load;
+                        const double scale=demand>capacity?capacity/demand:1;
+                        w->wheelForces[k]={load,lx*scale,ly*scale,capacity>0?demand*scale/capacity:0};
+                        actualLong+=lx*scale;actualLat+=ly*scale;slip=std::max(slip,1-scale);
+                    }
+                    d.speed=oldSpeed+actualLong*step;
+                    if(std::abs(requestedLat)>1e-9)turn*=actualLat/requestedLat;
+                    lateral=turn*d.speed;
+                    v.slip=slip;
                 }
                 d.heading=std::remainder(d.heading+turn*step,6.283185307179586);
             }else{
@@ -298,7 +320,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             spring(v.heave,w->heaveVelocity,std::clamp(avg,-.10,.10),.14);
             const double travel=std::hypot(s.x-oldX,s.z-oldZ)*(d.speed<0?-1:1);
             v.wheel=std::remainder(v.wheel+travel/.35,6.283185307179586);
-            if(!d.ready||d.blocked!=NYC_DRIVE_CLEAR)v.slip=0;
+            if(!d.ready||d.blocked!=NYC_DRIVE_CLEAR){v.slip=0;w->wheelForces={};}
         }
         s.vx=std::sin(d.heading)*d.speed;s.vz=-std::cos(d.heading)*d.speed;
         ++s.tick;w->plan();

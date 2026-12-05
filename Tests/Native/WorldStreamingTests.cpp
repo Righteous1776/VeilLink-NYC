@@ -105,6 +105,15 @@ int main(){
         nyc_world_drive_surface(wet,.6,0,1,0,1,1.0/60);
     }
     assert(nyc_world_drive_stats(wet).speed>nyc_world_drive_stats(dry).speed);
+    double load=0;
+    for(unsigned k=0;k<4;++k){
+        auto f=nyc_world_drive_wheel_force(wet,k);
+        assert(f.load>0&&f.utilization>=0&&f.utilization<=1.000001);
+        assert(std::hypot(f.longitudinal,f.lateral)<=.55*f.load+1e-7);
+        load+=f.load;
+    }
+    assert(std::abs(load-9.81)<1e-8);
+    assert(nyc_world_drive_wheel_force(wet,4).load==0);
     auto wd=nyc_world_drive_dynamics(wet);
     assert(wd.slip>0&&wd.grip<.6&&wd.steering>0&&std::isfinite(wd.roll));
     const auto savedDynamics=nyc_world_capture_drive_continuation(wet);

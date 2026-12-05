@@ -44,6 +44,10 @@ NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 typedef struct {double pitch,roll,heave,steering,wheel,grip,slip;uint32_t contacts;} NYCDriveDynamics;
 void nyc_world_drive_surface(NYCWorld *world,double steer,double gas,double brake,uint32_t reverse,double wetness,double seconds);
 NYCDriveDynamics nyc_world_drive_dynamics(const NYCWorld *world);
+// Per-wheel normalized loads and accelerations (force / vehicle mass).
+// Indices: front model -X,+X; rear model -X,+X.
+typedef struct {double load,longitudinal,lateral,utilization;} NYCDriveWheelForce;
+NYCDriveWheelForce nyc_world_drive_wheel_force(const NYCWorld *world,uint32_t index);
 // Optional sedan checkpoint extension. Ground contacts are re-probed after restore.
 typedef struct {double pitch,roll,heave,steering,wheel,pitchVelocity,rollVelocity,heaveVelocity;} NYCDriveContinuation;
 NYCDriveContinuation nyc_world_capture_drive_continuation(const NYCWorld *world);

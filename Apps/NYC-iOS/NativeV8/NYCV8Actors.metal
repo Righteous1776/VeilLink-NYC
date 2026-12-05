@@ -30,6 +30,16 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
             float cw=cos(suspension.w),sw=sin(suspension.w);
             model.y=.35f+q.x*cw-q.y*sw;model.z=pivot+q.x*sw+q.y*cw;
             mn.y=normal.y*cw-normal.z*sw;mn.z=normal.y*sw+normal.z*cw;
+            if(pivot>0){
+                // Ackermann front-wheel angles, same signed steering as chassis.
+                const float center=mn.x; // preserve normal below
+                float x0=model.x<0?-.83f:.83f;
+                float steer=state.z;
+                float a=atan2(2.76f*sin(steer),2.76f*cos(steer)-x0*sin(steer));
+                float cs=cos(a),sn=sin(a),x=model.x-x0,z=model.z-pivot;
+                model.x=x0+x*cs+z*sn;model.z=pivot-x*sn+z*cs;
+                mn.x=center*cs+mn.z*sn;mn.z=-center*sn+mn.z*cs;
+            }
         }else{
             float cp=cos(suspension.x),sp=sin(suspension.x);
             float cr=cos(suspension.y),sr=sin(suspension.y);
