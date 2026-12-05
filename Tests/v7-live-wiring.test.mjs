@@ -38,3 +38,12 @@ test('live simulation anchors only to admitted animation timestamps',()=>{
  assert.match(m,/if\(!v7Clock\.active\)v7Clock\.setActive\(true,now\);v7Clock\.advance\(now/);
  assert.match(m,/lightingGate\?\.busy[\s\S]*?v7Clock\?\.setActive\(false,now\)/);
 });
+
+test('V7 only asks for startup proof after first actual GPU fence and idles between locked probes',()=>{
+ const m=read('Engine/Scene/js/main.js'),h=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
+ assert.match(m,/result\.status==='completed'&&!firstFrameReady[\s\S]*?reportStage\('v7-first-gpu-completed'\)/);
+ assert.match(m,/if\(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames\.request\)return/);
+ assert.match(h,/stage=="v7-adapter-ready",a\.state == \.booting \{adapterReady=true\}/);
+ assert.match(h,/stage=="v7-first-gpu-completed"[\s\S]*?validateViewport\(ready:true\)/);
+ assert.match(h,/e\.failureReason=firstError/);
+});

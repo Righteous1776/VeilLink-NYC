@@ -4,7 +4,7 @@ import Foundation
 /// Candidate independent of legacy NYCBlackBox; activation is A08 only.
 @MainActor final class NYCJournalV2 {
     enum Code:String,Codable {
-        case launch, transition, frame, visual, checkpoint, heartbeat, fault, recovery, cleanup, pressure, storageError
+        case launch, transition, frame, visual, checkpoint, heartbeat, fault, recovery, cleanup, pressure, storageError, stage, diagnostic
     }
     enum Severity:String,Codable {case info, warning, critical}
     enum Fault:String,Codable {
@@ -34,6 +34,13 @@ import Foundation
         var unknownResources:UInt64?=nil
         var disposedResources:UInt64?=nil
         var failureStage:String?=nil
+        var failureReason:String?=nil
+        var diagnosticEvent:String?=nil
+        var renderObject:String?=nil
+        var contextLost:Bool?=nil
+        var glError:UInt64?=nil
+        var elapsedMs:UInt64?=nil
+        var completedUnits:UInt64?=nil
         var valid:Bool {
             (artifactSHA256.map{$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}} ?? true) &&
             (completionKind.map{["gpu-completed","submitted-only"].contains($0)} ?? true) &&
@@ -44,6 +51,9 @@ import Foundation
             (targetFPS.map{$0>=0 && $0<=240} ?? true) &&
             (thermalState.map{(0...3).contains($0)} ?? true) &&
             (failureStage.map{!$0.isEmpty && $0.utf8.count<=96 && $0.utf8.allSatisfy{(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}} ?? true) &&
+            (failureReason.map{$0.utf8.count<=512} ?? true) &&
+            (diagnosticEvent.map{$0.utf8.count<=96} ?? true) &&
+            (renderObject.map{$0.utf8.count<=160} ?? true) &&
             gpuProcessBytes==nil // unavailable to this adapter
         }
     }

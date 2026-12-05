@@ -1479,6 +1479,9 @@ async function initApp() {
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { v7Clock?.setActive(false,now);lastTime = now; return; }
     if (frameGovernor?.active === false) { v7Clock?.setActive(false,now);lastTime = now; return; }
     if (frameGovernor?.pending) return;
+    // While native input is locked, avoid submitting another full city draw
+    // between proof requests. The first fence must complete before native probes.
+    if(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames.request)return;
     if(v7Scope)window.__NYC_V7_SERVICE_PRESSURE__?.();
     if (isIOS26 && !synchronizeViewport()) return;
     if ((firstFrameReady || v7Scope) && frameGovernor && !frameGovernor.admit(now)) return;
@@ -1563,7 +1566,7 @@ async function initApp() {
       const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,
         cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;
       frameGovernor.track(v7Frames.finish(v7Work,()=>drainGPU('v7-frame'),snapshot,v7Clock.tick).then(result=>{
-        if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');}
+        if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');reportStage('v7-first-gpu-completed');}
       }),error=>{
         v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);
       });

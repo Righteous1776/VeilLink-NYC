@@ -43,7 +43,7 @@ def verify(path,artifacts,session,generation,epoch,viewport,width,height,backend
         # No fault/recovery in evidence window. A separate recovery acceptance
         # gate must select a clean newly captured journal, not splice sessions.
         require(row.get("code") not in ("fault","recovery","storageError"),"fault/recovery/storage event")
-        require(row.get("code") in ("launch","transition","frame","visual","checkpoint","heartbeat","cleanup","pressure"),"unknown event")
+        require(row.get("code") in ("launch","transition","frame","visual","checkpoint","heartbeat","cleanup","pressure","stage","diagnostic"),"unknown event")
         if row["code"] not in ("visual","checkpoint","heartbeat"):continue
         require(row["generation"]==generation and row["lifecycleEpoch"]==epoch,"stale generation or epoch evidence")
         require(row.get("quality")=="original" and row.get("backend")==backend,"wrong backend/quality")

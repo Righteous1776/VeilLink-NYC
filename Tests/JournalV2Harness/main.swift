@@ -22,6 +22,14 @@ func check(_ ok:Bool,_ label:String){precondition(ok,label);print("PASS",label)}
    check(!j.append(scope:s,mono:111,active:111,state:.running,code:.visual,severity:.info,evidence:e),"BB03 untyped hash rejected")
    e.artifactSHA256=nil;e.gpuProcessBytes=1234
    check(!j.append(scope:s,mono:111,active:111,state:.running,code:.heartbeat,severity:.info,evidence:e),"BB03 unavailable GPU process metric rejected")
+   var diag=NYCJournalV2.Evidence()
+   diag.failureStage="ios26-visible-pipeline-precompile";diag.diagnosticEvent="gpu-framebuffer-allocation-failure"
+   diag.failureReason="WebGL framebuffer allocation failed";diag.contextLost=true;diag.glError=37442
+   check(j.append(scope:s,mono:112,active:112,state:.booting,code:.diagnostic,severity:.critical,evidence:diag),"BB04 GPU fault evidence persisted")
+   let diagnostics=try j.exportData()
+   check(String(decoding:diagnostics,as:UTF8.self).contains("gpu-framebuffer-allocation-failure"),"BB04 diagnostic event survives export")
+   diag.failureReason=String(repeating:"x",count:513)
+   check(!j.append(scope:s,mono:113,active:113,state:.booting,code:.diagnostic,severity:.critical,evidence:diag),"BB04 oversize diagnostic refused")
    let invalidFolder=folder.appendingPathComponent("not-a-directory")
    try Data("x".utf8).write(to:invalidFolder)
    let degraded=NYCJournalV2(folder:invalidFolder,sessionID:id)

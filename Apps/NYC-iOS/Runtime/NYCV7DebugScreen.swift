@@ -38,6 +38,8 @@ import Darwin
     private var evidenceRoot:URL?
     private var firstError:String?
     private var firstCause:NYCJournalV2.Fault?
+    private var startupDiagnosticCount=0
+    private var firstGPUCompleted=false
     private var lastStage="cold"
     private var resourceReading=false
     private var nextResourceSample:TimeInterval=0
@@ -52,7 +54,7 @@ import Darwin
         guard let a=authority,let j=journal else{return}
         let t=time()
         var e=NYCJournalV2.Evidence()
-        if code == .fault{e.failureStage=lastStage}
+        if code == .fault{e.failureStage=lastStage;e.failureReason=firstError}
         _=j.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:code,severity:severity,
           backend:.webgl2,quality:.original,faultID:code == .fault ? UUID():nil,cause:cause,evidence:e)
     }
@@ -123,12 +125,24 @@ import Darwin
         }
         let source="window.__NYC_PLATFORM__=Object.freeze(\(try json(profile)));window.__NYC_V7_SCOPE__=Object.freeze(\(try json(scopeJSON)));window.__NYC_IOS_MAJOR__=\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion);window.__NYC_FORCE_WEBGL2__=true;window.__NYC_NATIVE_GAME_UI__=false;"
         c.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        let diagnostics = """
+        window.__NYC_DIAGNOSTIC__ = (event,d) => {
+          if(!/^(gpu-(postpass|program|framebuffer)|startup-(probe|viewport|compile)|offline-hdr-ready|engine-failure|webgl-context-lost|first-frame-render-error|gpu-resource-census)/.test(event))return;
+          const p={protocol:1,type:'nyc.diagnostic',event};
+          for(const k of ['width','height','elapsedMs','glError','contextLost','done','phase','message','reason'])if(['string','number','boolean'].includes(typeof d?.[k]))p[k]=typeof d[k]==='string'?d[k].slice(0,160):d[k];
+          const o=d?.object?.name||d?.name||d?.lastGPUObject?.name;
+          if(typeof o==='string')p.renderObject=o.slice(0,96);
+          try{window.webkit.messageHandlers.veillinkGame.postMessage(p)}catch{}
+        };
+        """
+        c.userContentController.addUserScript(WKUserScript(source:diagnostics,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         let host=NYCWebSessionHost(configuration:c,container:container,inputSink:{[weak self] x in self?.inputEnabled=x})
         current=host
         host.webView?.navigationDelegate=self
         DispatchQueue.main.async {[weak self,weak host] in
             guard let self=self,let host=host,let a=self.authority,a.scope==scope,self.current===host,let id=a.hostID else{return}
             self.bootAt=self.clock.elapsed;self.lastProof=self.clock.elapsed;self.nextProbe=0;self.adapterReady=false
+            self.firstGPUCompleted=false;self.startupDiagnosticCount=0;self.firstError=nil;self.firstCause=nil;self.lastStage="preflight"
             a.preflightSucceeded(hostID:id,scope:scope,backend:.webgl2);self.refresh()
             host.webView?.loadFileURL(city,allowingReadAccessTo:city.deletingLastPathComponent())
         }
@@ -141,12 +155,21 @@ import Darwin
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
         guard isLocal(message),message.name=="veillinkGame",let packet=message.body as? [String:Any],
               packet["protocol"] as? Int==1,let type=packet["type"] as? String,let a=authority else{return}
-        if type=="nyc.failure" {fail(String((packet["detail"] as? String ?? "engine failure").prefix(300)));return}
+        if type=="nyc.diagnostic"{recordDiagnostic(packet);return}
+        if type=="nyc.failure" {fail(bounded(packet["detail"] as? String ?? "engine failure",bytes:480));return}
         guard type=="nyc.stage",let stage=packet["stage"] as? String,stage.count<=96 else{return}
         if stage.utf8.allSatisfy({(48...57).contains($0)||(65...90).contains($0)||(97...122).contains($0)||$0==45||$0==95}) && !stage.isEmpty{lastStage=stage}
         detail=stage
+        if a.state != .running {
+            var e=NYCJournalV2.Evidence();e.failureStage=lastStage
+            let t=time()
+            _=journal?.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:.stage,severity:.info,backend:.webgl2,quality:.original,evidence:e)
+        }
         if stage=="scene-ready",a.state == .running,a.acceptsInput{record(.transition)}
-        if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true;publishRuntimeState();validateViewport(ready:true)}
+        if stage=="v7-adapter-ready",a.state == .booting {adapterReady=true}
+        if stage=="v7-first-gpu-completed",a.state == .booting,adapterReady {
+            firstGPUCompleted=true;publishRuntimeState();validateViewport(ready:true)
+        }
         if stage=="v7-maintenance-begin",a.state == .running{
             guard let units=packet["units"] as? UInt64 else{fail("missing maintenance baseline");return}
             _=time();a.maintenanceBegin();activeProbe=nil;maintenanceBase=units;maintenanceReading=false
@@ -220,7 +243,7 @@ import Darwin
                 guard let self=self else{return}
                 defer{self.saving=false;if self.activeProbe==r{self.activeProbe=nil};self.refresh()}
                 do{try await ingress.receive(Data(text.utf8),request:r);self.lastProof=self.clock.elapsed}
-                catch{if a.isOutstanding(r){a.cancelProbe(r);self.detail="Proof rejected: \(error)"}}
+                catch{if a.isOutstanding(r){a.cancelProbe(r);self.detail="Proof rejected: \(error)";self.recordDiagnostic(["event":"proof-rejected","message":String(describing:error)])}}
             }
         }
     }
@@ -233,7 +256,7 @@ import Darwin
                 else if [.proving,.running].contains(a.state),self.clock.elapsed-self.lastProof>=30{self.fail("V7 frame proof stalled")}
                 else if self.activeProbe != nil,self.clock.elapsed-self.probeAt>=15{self.fail("V7 native probe deadline")}
                 else if self.checkingViewport,self.clock.elapsed-self.viewportStarted>=15{self.fail("V7 viewport probe deadline")}
-                else if a.state == .booting,self.adapterReady{self.validateViewport(ready:true)}
+                else if a.state == .booting,self.adapterReady,self.firstGPUCompleted{self.validateViewport(ready:true)}
                 else if a.state == .maintenance{
                     if let reason=self.maintenance.failure(at:self.clock.elapsed){self.fail(reason)}
                     else{self.readMaintenance()}
@@ -276,12 +299,34 @@ import Darwin
             if let base=self.maintenanceBase,n>base{_=self.maintenance.advance(ticket,completedUnits:n-base,activeNow:self.clock.elapsed)}
         }
     }
+    private func bounded(_ value:String,bytes:Int)->String {
+        let cleaned=value.unicodeScalars.filter{!CharacterSet.controlCharacters.contains($0)}
+        return String(decoding:String(String.UnicodeScalarView(cleaned)).utf8.prefix(bytes),as:UTF8.self)
+    }
+    private func recordDiagnostic(_ packet:[String:Any]){
+        guard let a=authority,let event=packet["event"] as? String,event.utf8.count<=96 else{return}
+        let critical=event.contains("failure") || event.contains("lost") || event=="proof-rejected"
+        // Limit ordinary startup rows so that detailed instrumentation does not
+        // exhaust the proof journal; retain all bounded critical observations.
+        guard critical || (a.state != .running && startupDiagnosticCount<180) else{return}
+        if !critical{startupDiagnosticCount+=1}
+        var e=NYCJournalV2.Evidence()
+        e.failureStage=lastStage;e.diagnosticEvent=event
+        if let v=packet["message"] as? String ?? packet["reason"] as? String{e.failureReason=bounded(v,bytes:480)}
+        if let v=packet["renderObject"] as? String{e.renderObject=bounded(v,bytes:150)}
+        e.contextLost=packet["contextLost"] as? Bool;e.glError=packet["glError"] as? UInt64
+        e.elapsedMs=packet["elapsedMs"] as? UInt64;e.completedUnits=packet["done"] as? UInt64
+        if let w=packet["width"] as? Int,(1...16384).contains(w){e.width=w}
+        if let h=packet["height"] as? Int,(1...16384).contains(h){e.height=h}
+        let t=time()
+        _=journal?.append(scope:a.scope,mono:t.0,active:t.1,state:a.state,code:.diagnostic,severity:critical ? .critical:.info,backend:.webgl2,quality:.original,evidence:e)
+    }
     private func fail(_ reason:String){
         guard let a=authority,let id=a.hostID else{return}
         if firstError==nil{
-            firstError=reason
+            firstError=bounded(reason,bytes:480)
             let lower=reason.lowercased()
-            firstCause=lower.contains("gpu")||lower.contains("context lost") ? .gpuLost : lower.contains("maintenance") ? .maintenanceDeadline : lower.contains("frame proof") ? .frameStall : lower.contains("probe deadline")||lower.contains("webkit") ? .jsUnresponsive : .unknown
+            firstCause=lower.contains("gpu")||lower.contains("context lost")||lower.contains("contextlost\":true")||lower.contains("framebuffer allocation") ? .gpuLost : lower.contains("maintenance") ? .maintenanceDeadline : lower.contains("frame proof") ? .frameStall : lower.contains("probe deadline")||lower.contains("webkit") ? .jsUnresponsive : .unknown
         }
         a.fault(hostID:id,scope:a.scope,reason:reason);refresh()
     }
