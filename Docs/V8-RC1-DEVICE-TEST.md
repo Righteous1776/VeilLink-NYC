@@ -1,6 +1,6 @@
 # Native Integration RC1 — physical-device test protocol
 
-**Status:** experimental, not a release. CI's unsigned arm64 IPA requires authorized device signing. The simulator binary is Debug; the device build is optimized NativeRC. Passing automated acceptance is not proof of the latter running on physical hardware.
+**Status:** experimental, not a release. CI's unsigned arm64 IPA requires authorized device signing. Both simulator and device binaries use the optimized NativeRC configuration, but differ in SDK and architecture. Passing automated acceptance is not proof of the latter running on physical hardware.
 
 ## Obtain the exact build
 - Open the V8 Native Core Actions run for the desired commit.

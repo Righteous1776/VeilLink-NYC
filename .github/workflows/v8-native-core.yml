@@ -59,10 +59,12 @@ jobs:
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V8Derived build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V8Derived build
       - run: |
           set -eu
-          APP=Build/V8Derived/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app
+          APP=Build/V8Derived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+          /usr/libexec/PlistBuddy -c "Delete :NYCBuildCommit" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Add :NYCBuildCommit string $GITHUB_SHA" "$APP/Info.plist"
           cmp Build/NativeWorld/world-lines.bin "$APP/NativeWorld/world-lines.bin"
           cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
           cmp Build/NativeWorld/world-massing.bin "$APP/NativeWorld/world-massing.bin"
@@ -77,7 +79,7 @@ jobs:
           cmp Build/NativeWorld/world-boroughs.index.json "$APP/NativeWorld/world-boroughs.index.json"
           cmp Build/NativeWorld/world-terrain.bin "$APP/NativeWorld/world-terrain.bin"
           cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
-      - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
+      - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/NativeRC-iphonesimulator VeilLinkNYC.app
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-Simulator-App

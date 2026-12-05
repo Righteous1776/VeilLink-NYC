@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual simulator screenshot plus native GPU completion log. Not A15 proof."""
-import json, re, subprocess, time, sys, plistlib
+import json, re, subprocess, time, sys, plistlib, os, hashlib
 from pathlib import Path
 from PIL import Image
 require_static="--require-static" in sys.argv[1:]
@@ -20,9 +20,11 @@ choices=[d for runtime,ds in devices.items() if ".iOS-" in runtime for d in ds i
 if not choices: raise RuntimeError("No available iPhone simulator")
 dev=next((d for d in choices if d["state"]=="Booted"),choices[-1])
 udid=dev["udid"]
-bundle="com.zeostudio.VeilLinkNYC"
 app=str(Path("Build/V8Simulator/VeilLinkNYC.app").resolve())
 plist=plistlib.loads((Path(app)/"Info.plist").read_bytes())
+bundle=plist["CFBundleIdentifier"]
+commit=plist.get("NYCBuildCommit")
+assert bundle=="com.zeostudio.VeilLinkNYC.nativeRC" and commit==os.environ["GITHUB_SHA"],"simulator is not same-commit NativeRC"
 print("Declared orientations:",plist.get("UISupportedInterfaceOrientations"),flush=True)
 print("Simulator:",dev["name"],udid,flush=True)
 try:
@@ -42,7 +44,10 @@ try:
         (out/"gpu-log.txt").write_text(logs)
         image=Image.open(path).convert("RGB")
         raw_width,raw_height=image.size
-        layouts=re.findall(r"V8_LAYOUT width=(\d+) height=(\d+) orientation=(\d+)",logs)
+        session=next((x for x in reversed(sessions(logs)) if x not in old_sessions),None)
+        scoped=[line for line in logs.splitlines() if session and "session="+session in line]
+        scoped_text="\n".join(scoped)
+        layouts=re.findall(r"V8_LAYOUT session=[A-Fa-f0-9-]+ width=(\d+) height=(\d+) orientation=(\d+)",scoped_text)
         lw,lh,orientation=map(int,layouts[-1]) if layouts else (0,0,0)
         landscape=lw>lh and orientation in (3,4)
         # Normalize display-native portrait pixels only after independent
@@ -61,11 +66,9 @@ try:
                    (r>55 and r>g*1.15 and g>b*1.12) or
                    (b>55 and b>r*1.3 and g>r*1.15))
         ratio=colors/max(1,len(pixels))
-        matches=re.findall(r"V8_MASSING_GPU_COMPLETED instances=(\d+)",logs)
+        matches=re.findall(r"V8_MASSING_GPU_COMPLETED session=[A-Fa-f0-9-]+ instances=(\d+)",scoped_text)
         count=max(map(int,matches),default=0)
-        static_count=max(map(int,re.findall(r"V8_STATIC_GPU_COMPLETED triangles=(\d+)",logs)),default=0)
-        session=next((x for x in reversed(sessions(logs)) if x not in old_sessions),None)
-        scoped=[line for line in logs.splitlines() if session and "session="+session in line]
+        static_count=max(map(int,re.findall(r"V8_STATIC_GPU_COMPLETED session=[A-Fa-f0-9-]+ triangles=(\d+)",scoped_text)),default=0)
         first=any(re.search(r"V8_RUNTIME_FIRST_FRAME .*massing=(\d+) static=(\d+)",line) and
                   all(int(v)>100 for v in re.search(r"massing=(\d+) static=(\d+)",line).groups()) for line in scoped)
         metrics=[m for line in scoped if "V8_FRAME_METRICS" in line for m in [re.search(r"candidates=(\d+) visible=(\d+)",line)] if m]
@@ -73,7 +76,7 @@ try:
         selftest=any("V8_RUNTIME_CULL_SELFTEST" in line and "pass=1" in line for line in scoped)
         failed=any("V8_RUNTIME_FAILURE" in line for line in scoped)
         runtime_ok=bool(session and first and len(metrics)>=5 and counts_valid and selftest and not failed)
-        evidence={"device":dev["name"],"screenshot":path.name,"width":width,"height":height,
+        evidence={"device":dev["name"],"commit":commit,"bundleID":bundle,"configuration":"NativeRC","screenshot":path.name,"screenshotSHA256":hashlib.sha256(path.read_bytes()).hexdigest(),"width":width,"height":height,
                   "raw_width":raw_width,"raw_height":raw_height,"layout_width":lw,"layout_height":lh,"interface_orientation":orientation,
                   "normalized_from_display_native":normalized,"actual_landscape":landscape,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
@@ -103,7 +106,7 @@ try:
             restore=any("V8_RUNTIME_RESTORE" in line for line in scoped)
             first=any("V8_RUNTIME_FIRST_FRAME" in line for line in scoped)
             failure=any("V8_RUNTIME_FAILURE" in line for line in scoped)
-            restored={"session":current,"checkpoint_restored":restore,"new_first_frame":first,
+            restored={"commit":commit,"bundleID":bundle,"session":current,"checkpoint_restored":restore,"new_first_frame":first,
                       "failure":failure,"pass":bool(current and restore and first and not failure)}
             (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
             print("Resume:",restored,flush=True)
@@ -111,6 +114,8 @@ try:
             if failure: break
         if not restored.get("pass"): raise RuntimeError("Native observer resume gate failed")
         sim("io",udid,"screenshot",str(out/"resume-frame.png"))
+        restored["screenshotSHA256"]=hashlib.sha256((out/"resume-frame.png").read_bytes()).hexdigest()
+        (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
 finally:
     sim("terminate",udid,bundle,check=False,timeout=30)
     sim("shutdown",udid,check=False,timeout=60)

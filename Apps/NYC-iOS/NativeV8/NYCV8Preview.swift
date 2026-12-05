@@ -206,6 +206,7 @@ private struct NYCV8SessionScreen: View {
 // Record actual UIKit orientation and layout independently of simctl pixels.
 private final class NYCV8LandscapeView: MTKView {
     private let layoutLog=Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native")
+    var runtimeSession=""
     private var lastLayout=""
     private var requested=false
     override func didMoveToWindow() {
@@ -231,7 +232,7 @@ private final class NYCV8LandscapeView: MTKView {
         let key="\(width)x\(height):\(orientation)"
         if key != lastLayout {
             lastLayout=key
-            layoutLog.notice("V8_LAYOUT width=\(width,privacy:.public) height=\(height,privacy:.public) orientation=\(orientation,privacy:.public)")
+            layoutLog.notice("V8_LAYOUT session=\(self.runtimeSession,privacy:.public) width=\(width,privacy:.public) height=\(height,privacy:.public) orientation=\(orientation,privacy:.public)")
         }
     }
 }
@@ -241,6 +242,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
     func makeCoordinator() -> NYCV8Renderer { NYCV8Renderer(model: model) }
     func makeUIView(context: Context) -> MTKView {
         let view = NYCV8LandscapeView(frame:.zero, device:MTLCreateSystemDefaultDevice())
+        view.runtimeSession=model.journal.session
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
         view.clearColor = MTLClearColor(red:0.045,green:0.06,blue:0.08,alpha:1)
@@ -293,14 +295,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         proofLock.lock(); defer { proofLock.unlock() }
         guard instances > highestProofCount && (highestProofCount == 0 || instances >= highestProofCount + 100 || (highestProofCount <= 100 && instances > 100)) else { return }
         highestProofCount = instances
-        logger.notice("V8_MASSING_GPU_COMPLETED instances=\(instances,privacy:.public)")
+        logger.notice("V8_MASSING_GPU_COMPLETED session=\(self.model.journal.session,privacy:.public) instances=\(instances,privacy:.public)")
     }
     private var highestStaticProof = 0
     private func logStatic(_ count:Int) {
         proofLock.lock(); defer { proofLock.unlock() }
         guard count > highestStaticProof && (highestStaticProof == 0 || count >= highestStaticProof+100 || (highestStaticProof <= 100 && count > 100)) else { return }
         highestStaticProof=count
-        logger.notice("V8_STATIC_GPU_COMPLETED triangles=\(count,privacy:.public)")
+        logger.notice("V8_STATIC_GPU_COMPLETED session=\(self.model.journal.session,privacy:.public) triangles=\(count,privacy:.public)")
     }
     init(model: NYCV8PreviewModel) { self.model = model; super.init() }
     deinit { nyc_world_destroy(world) }

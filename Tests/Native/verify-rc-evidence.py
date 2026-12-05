@@ -7,7 +7,8 @@ manifest=json.loads((rc/"build-manifest.json").read_text())
 initial=json.loads((visual/"result.json").read_text())
 resume=json.loads((visual/"resume-result.json").read_text())
 sha=os.environ["GITHUB_SHA"]
-assert manifest["commit"]==sha
+assert manifest["commit"]==sha and initial["commit"]==sha and resume["commit"]==sha
+assert initial["bundleID"]==resume["bundleID"]==manifest["bundleID"] and initial["configuration"]=="NativeRC"
 assert manifest["architecture"]=="arm64" and manifest["platform"]=="iPhoneOS"
 assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.8.0"
 ipa=rc/"NYC-V8-RC1-UNSIGNED.ipa"
@@ -36,10 +37,11 @@ assert initial["same_command_first_frame"] and initial["gpu_culling_selftest"] a
 assert initial["gpu_counts_valid"] and not initial["runtime_failure"]
 assert resume["pass"] and resume["checkpoint_restored"] and resume["new_first_frame"] and not resume["failure"]
 assert initial["runtime_session"] and resume["session"] and initial["runtime_session"]!=resume["session"]
-assert (visual/initial["screenshot"]).is_file() and (visual/"resume-frame.png").is_file()
+with (visual/initial["screenshot"]).open("rb") as f:assert digest_stream(f)==initial["screenshotSHA256"]
+with (visual/"resume-frame.png").open("rb") as f:assert digest_stream(f)==resume["screenshotSHA256"]
 result={"schema":1,"commit":sha,"automatedGate":"PASS","ipaSHA256":manifest["ipaSHA256"],
         "ipaBytes":manifest["ipaBytes"],"simulator":initial["device"],
-        "deviceBuildConfiguration":"NativeRC","simulatorBuildConfiguration":"Debug",
+        "deviceBuildConfiguration":"NativeRC","simulatorBuildConfiguration":"NativeRC",
         "sameSourceCommit":True,"physicalDevice":"NOT TESTED","signing":"UNSIGNED",
         "scope":"source-matched simulator smoke and unsigned device package integrity; not release approval"}
 (rc/"automated-acceptance.json").write_text(json.dumps(result,indent=2)+"\n")
