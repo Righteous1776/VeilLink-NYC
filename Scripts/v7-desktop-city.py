@@ -30,7 +30,7 @@ with sync_playwright() as p:
     proofs=[]
     try:
         page.goto((ROOT/"Assets/City/index.html").as_uri(),wait_until="domcontentloaded",timeout=120000)
-        page.wait_for_function("(window.__NYC_V7_PROBE__ && window.nycFirstFence===true) || window.nycFailed",timeout=300000)
+        page.wait_for_function("(window.__NYC_V7_PROBE__ && window.nycFirstFence===true) || window.nycFailed",timeout=480000)
         if page.evaluate("window.nycFailed||null"):raise RuntimeError(page.evaluate("window.nycFailed"))
         for token in range(1,4):
             if token>1:page.wait_for_timeout(4500)

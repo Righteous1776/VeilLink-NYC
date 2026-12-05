@@ -1,0 +1,126 @@
+name: V7 Render II scene and shadow recovery
+on:
+  push:
+    branches: ['agent-drop/ios26-rc1-recovery/NYC-V7-RENDER-II']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop-city:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NYC_REQUIRE_ENVIRONMENT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-RC-HDR
+          path: Build/Environment
+          run-id: 47455610648
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          node Scripts/verify-source-integrity.mjs
+          npm run build:offline
+          npm run pin:offline
+          npm run verify:pinned
+          npm test
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/v7-desktop-city.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-Render-II-Desktop-Evidence
+          path: Build/V7Desktop/
+          if-no-files-found: warn
+
+  build-and-smoke:
+    needs: desktop-city
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      NYC_REQUIRE_ENVIRONMENT: '1'
+      NYC_RC_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-RC-HDR
+          path: Build/Environment
+          run-id: 47455610648
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: node Scripts/verify-source-integrity.mjs
+      - run: npm ci --no-audit --no-fund
+      - name: Build full offline city, HDR and attribution notices
+        run: |
+          npm run build:offline
+          npm run pin:offline
+          npm run verify:pinned
+          npm test
+          mkdir -p Assets/City/Notices
+          cp Engine/Scene/LICENSE Assets/City/Notices/Original-MIT.txt
+          cp node_modules/three/LICENSE Assets/City/Notices/Three-MIT.txt
+          cp Docs/V7_RC_ATTRIBUTION.txt Assets/City/Notices/Attribution.txt
+      - run: |
+          swift test --package-path Packages/VeilLinkCoreAdapter
+          R=Apps/NYC-iOS/Runtime
+          swiftc -parse-as-library "$R/NYCRuntimeSupervisor.swift" "$R/NYCCheckpointV2Store.swift" "$R/NYCSessionAuthority.swift" Apps/NYC-iOS/NYCCheckpointStore.swift Tests/SessionAuthorityHarness/main.swift -o /tmp/session-authority
+          /tmp/session-authority
+      - run: |
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Compile actual Release simulator candidate with same V7 flag
+        run: |
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath Build/iOSRC-Simulator \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) NYC_V7_PREVIEW' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Run full-quality actual iOS simulator cold launch (INT03)
+        run: |
+          APP=Build/iOSRC-Simulator/Build/Products/Release-iphonesimulator/VeilLinkNYC.app
+          node Scripts/verify-ios-app-bundle.mjs "$APP"
+          python3 Scripts/v7-simulator-smoke.py "$APP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-Render-II-iOS-acceptance
+          path: Build/Diagnostics/
+          if-no-files-found: warn
+
+      - name: Build Release iPhoneOS ARM64 V7 candidate
+        run: |
+          set -euo pipefail
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath Build/iOSDeviceDerivedData \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) NYC_V7_PREVIEW' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
+      - name: Verify actual app and package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=Build/iOSDeviceDerivedData/Build/Products/Release-iphoneos/VeilLinkNYC.app
+          node Scripts/verify-ios-app-bundle.mjs "$APP"
+          bash Scripts/package-unsigned-device-ipa.sh "$APP" Build/DeviceIPA
+          mv Build/DeviceIPA/VeilLinkNYC-unsigned-ios15-arm64.ipa Build/DeviceIPA/VeilLinkNYC-v0.3.0-rc.1-unsigned-arm64.ipa
+          python3 Scripts/verify-unsigned-device-ipa.py Build/DeviceIPA/VeilLinkNYC-v0.3.0-rc.1-unsigned-arm64.ipa Build/DeviceIPA/verification.json
+          printf '%s\n' "$GITHUB_SHA" > Build/DeviceIPA/source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeilLinkNYC-v0.3.0-rc.1-UNSIGNED-engineering-IPA
+          path: Build/DeviceIPA/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

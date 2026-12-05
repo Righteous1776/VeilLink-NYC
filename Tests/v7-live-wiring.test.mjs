@@ -55,3 +55,11 @@ test('V7 startup avoids speculative empty pipeline, retires suspended host and s
  assert.match(m,/assertBootCurrent\(\)/);
  assert.match(h,/active && authority\?\.hostID != nil && authority\?\.state != \.suspended/);
 });
+
+test('V7 prepares full real scene shader state without empty postFX and requires captured original sun node',()=>{
+ const m=read('Engine/Scene/js/main.js'),b=read('Build/City/index.html');
+ assert.match(m,/if \(sceneOnly\) \{[\s\S]*?scenePass\.setup\(\{renderer\}\);[\s\S]*?scenePass\.setSize\(size\.x,size\.y\);[\s\S]*?\} else \{/);
+ assert.match(m,/await precompileShaders\(true,true\)/);
+ assert.match(m,/sunShadowNode:v7SunShadowNode/);
+ assert.match(b,/shadow2\.__NYC_V7_CAPTURE__\?\.\(this\)/);
+});

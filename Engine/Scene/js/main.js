@@ -1244,15 +1244,22 @@ async function initApp() {
   let shaderCompileErrors = 0;
   let firstShaderCompileError = '';
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
-  async function precompileShaders(mobileVisibleOnly = false) {
-    // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
-    // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
-    const priorVisibility = scene.visible;
-    scene.visible = false;
-    try { renderPipeline.render(); }
-    finally { scene.visible = priorVisibility; }
-    if (mobileVisibleOnly) await drainGPU('empty-postfx');
-    markInit('postFX');
+  let v7SunShadowNode = null;
+  async function precompileShaders(mobileVisibleOnly = false, sceneOnly = false) {
+    if (sceneOnly) {
+      // Real scene attachment configuration; never execute the empty SSR/Bloom graph.
+      const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+      if (size.x <= 64 || size.y <= 64) throw Error('V7 scene precompile requires full viewport');
+      scenePass.setup({renderer});
+      scenePass.setSize(size.x,size.y);
+    } else {
+      const priorVisibility = scene.visible;
+      scene.visible = false;
+      try { renderPipeline.render(); }
+      finally { scene.visible = priorVisibility; }
+      if (mobileVisibleOnly) await drainGPU('empty-postfx');
+      markInit('postFX');
+    }
 
     // Every visible object with frustum culling off (like the warm-up frame, see the loop). Plain meshes that share
     // a material share its shader, so one job compiles them in turn (the first build serves the rest); every
@@ -1303,6 +1310,12 @@ async function initApp() {
     const shadow = lightingSystem.sunLight.shadow;
     const previousShadow = [shadow.autoUpdate,shadow.needsUpdate];
     if(mobileVisibleOnly){shadow.autoUpdate=false;shadow.needsUpdate=false;}
+    const savedPipeline = {target:renderer.getRenderTarget(),mrt:renderer.getMRT(),tone:renderer.toneMapping,space:renderer.outputColorSpace,xr:renderer.xr.enabled};
+    if (sceneOnly) {
+      renderer.toneMapping=THREE.NoToneMapping;
+      renderer.outputColorSpace=THREE.ColorManagement.workingColorSpace;
+      renderer.xr.enabled=false;
+    }
     renderer.setRenderTarget(scenePass.renderTarget);
     renderer.setMRT(sceneMRT);
     const compile = async (object) => {
@@ -1310,6 +1323,7 @@ async function initApp() {
       // Yield only BETWEEN render objects, not inside another live compile.
       await nextTask();
       try {
+        if (sceneOnly) assertBootCurrent();
         if (bootFailure || gl?.isContextLost()) throw Error('GPU lost before startup compile');
         await renderer.compileAsync(object, cameraSystem.camera, scene);
         if (mobileVisibleOnly) await drainGPU('compile-' + (object.name || object.type));
@@ -1342,8 +1356,9 @@ async function initApp() {
     };
     try { await Promise.all(Array.from({ length: COMPILE_POOL }, worker)); }
     finally {
-      renderer.setMRT(null);
-      renderer.setRenderTarget(null);
+      renderer.setMRT(savedPipeline.mrt);
+      renderer.setRenderTarget(savedPipeline.target);
+      if(sceneOnly){renderer.xr.enabled=savedPipeline.xr;renderer.toneMapping=savedPipeline.tone;renderer.outputColorSpace=savedPipeline.space;}
       if(mobileVisibleOnly){shadow.autoUpdate=previousShadow[0];shadow.needsUpdate=true;}
       for (const o of culled) o.frustumCulled = true;
     }
@@ -1353,12 +1368,24 @@ async function initApp() {
     if (isIOS26) {
       reportStage('ios26-visible-scene-startup');
       if(v7Scope){
-        // Avoid speculative empty-postFX and 97+ pipeline builds, which the
-        // physical RC1 log showed completing before process termination.
-        // First real scene/MRT and postFX are submitted separately below.
+        // INT03 retry lost context inside the scene/MRT, before SSR/Bloom.
+        // Warm the real scene shaders cooperatively, without a speculative postFX frame.
         reportStage('v7-staged-startup');
         cameraSystem.update(0.016,0);
         updateSceneCulling(cameraSystem.camera.position);
+        const shadow=lightingSystem.sunLight.shadow;
+        shadow.__NYC_V7_CAPTURE__=node=>{
+          if(v7Input)return;
+          if(v7SunShadowNode && v7SunShadowNode!==node)throw Error('V7 SunShadowNode identity changed during locked frame');
+          v7SunShadowNode=node;
+        };
+        reportStage('v7-scene-pipeline-precompile');
+        startupCompilation=true;
+        try { await precompileShaders(true,true); await drainGPU('v7-scene-pipeline-precompile'); }
+        finally {startupCompilation=false;}
+        assertBootCurrent();
+        if(!v7SunShadowNode || shadow.map!==v7SunShadowNode.shadowMap)throw Error('V7 original sun shadow node unavailable');
+        reportStage('v7-scene-pipeline-ready');
       }else if (forceWebGL2 && !useDirectRender) {
         reportStage('ios26-visible-pipeline-precompile');
         startupCompilation=true;
@@ -1570,7 +1597,7 @@ async function initApp() {
         if(!v7Work)return;
         const checkpoint=()=>{assertBootCurrent();if(bootFailure||v7Frames.closed||gl.isContextLost())throw Error('staged first frame retired');};
         const job=(async()=>{
-          await stageV7OriginalFrame({renderer,scenePass,renderPipeline,THREE,check:checkpoint,drain:drainGPU,emit:reportStage});
+          await stageV7OriginalFrame({renderer,scenePass,renderPipeline,THREE,sunShadowNode:v7SunShadowNode,check:checkpoint,drain:drainGPU,emit:reportStage});
           checkpoint();runtimeSubmittedFrames++;warmedUp=true;
           const state=v7Frames.request?playerCheckpoint():null;
           const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;

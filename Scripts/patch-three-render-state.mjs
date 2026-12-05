@@ -32,5 +32,9 @@ export function patchThreeRenderState(source) {
     '      scene.matrixWorldAutoUpdate = false;\n      this.renderShadow(frame);');
   replaceOnce('      shadow2.camera.layers.mask = _shadowCameraLayer;\n      restoreRendererAndSceneState(renderer, scene, _rendererState);',
     '      } catch (error) { nycFailed = true; throw error; } finally {\n        let cleanupFailed = false, firstCleanup;\n        for (const restore of [() => { scene.matrixWorldAutoUpdate = currentMatrixWorldAutoUpdate; }, () => { scene.name = savedSceneName; }, () => renderer.setRenderObjectFunction(currentRenderObjectFunction), () => { shadow2.camera.layers.mask = _shadowCameraLayer; }, () => restoreRendererAndSceneState(renderer, scene, _rendererState)]) {\n          try { restore(); } catch (cleanup) {\n            if (!cleanupFailed) firstCleanup = cleanup; cleanupFailed = true;\n            try { globalThis.__NYC_DIAGNOSTIC__?.("render-state-cleanup-error", {pass:"shadow",message:String(cleanup)}); } catch {}\n          }\n        }\n        if (cleanupFailed && !nycFailed) throw firstCleanup;\n      }');
+  // Capture the exact SunShadowNode created by the scene shader graph. Opt-in
+  // only; all ordinary renderers retain the original shadow implementation.
+  replaceOnce('      this.shadowMap = shadowMap;\n      shadow2.map = shadowMap;\n      this._atlasSize.set(shadowMap.width, shadowMap.height);',
+    '      this.shadowMap = shadowMap;\n      shadow2.map = shadowMap;\n      this._atlasSize.set(shadowMap.width, shadowMap.height);\n      shadow2.__NYC_V7_CAPTURE__?.(this);');
   return source;
 }
