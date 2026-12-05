@@ -33,7 +33,7 @@ struct V11MaterialDescriptor:Decodable,Equatable {
     let transparent,nodeColor,nodeEmission,textureReferenced:Bool
     let parameters:[String:Double]
     var valid:Bool {
-        let families=["standard","texture","unresolved-node","prewar","curtain-wall","chrysler-crown","billboard","landmark-weathered","emissive-trim","striped-stack","glass-band","bridge-lamp","sign"]
+        let families=["standard","texture","unresolved-node","prewar","curtain-wall","chrysler-crown","billboard","landmark-weathered","emissive-trim","striped-stack","glass-band","bridge-lamp","sign","urban-water","park-lawn","road-surface","sidewalk","curb","park-paving","borough-land","bulkhead"]
         return families.contains(family) && [baseRGB,legacyRGB,emissiveRGB].allSatisfy{$0<=0xffffff}
             && [roughness,metalness,opacity,alphaTest].allSatisfy{$0.isFinite && (0...1).contains($0)}
             && emissiveIntensity.isFinite && (0...10000).contains(emissiveIntensity) && (0...2).contains(side)

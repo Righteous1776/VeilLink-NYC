@@ -412,6 +412,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var staticPipeline: MTLRenderPipelineState?
     private var attributePipeline:MTLRenderPipelineState?
     private var materialPipeline:MTLRenderPipelineState?
+    private var harborPipeline:MTLRenderPipelineState?
+    private var urbanEnvironment:V11UrbanEnvironment?
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
     private var staticAttributeBuffers=[V8CellID:MTLBuffer]()
@@ -500,6 +502,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let attributeVS=library.makeFunction(name:"nycV11AttributeVertex"),
               let materialVS=library.makeFunction(name:"nycV11MaterialVertex"),
               let materialFS=library.makeFunction(name:"nycV11MaterialFragment"),
+              let harborFS=library.makeFunction(name:"nycV11HarborFragment"),
               let skyVS=library.makeFunction(name:"nycV9SkyVertex"),
               let skyFS=library.makeFunction(name:"nycV9SkyFragment") else {
             fatal("native core / Metal device / shader library unavailable"); return
@@ -520,6 +523,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             attributePipeline=try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction=materialVS;desc.fragmentFunction=materialFS
             materialPipeline=try device.makeRenderPipelineState(descriptor:desc)
+            desc.vertexFunction=staticVS;desc.fragmentFunction=harborFS
+            harborPipeline=try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
             skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
             shadows=try V9ShadowRenderer(device:device,library:library)
@@ -529,6 +534,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
+            urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
             let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
@@ -585,7 +591,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
         guard phase != .failed && phase != .suspended else{return}
-        guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
@@ -821,6 +827,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
+        var urban=SIMD4<Float>(facadeComparison ? 0:Float(now.truncatingRemainder(dividingBy:86400)),urbanEnvironment.available ? 1:0,0,0)
+        encoder.setFragmentBytes(&urban,length:16,index:9)
         let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
         lamps.withUnsafeBufferPointer{ptr in
             if let p=ptr.baseAddress {encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
@@ -905,7 +914,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline) ?? 0
         encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
-        // This is a flat-color native approximation, not original water TSL.
+        // Source-scale analytic waves; no shoreline geometry or physics change.
+        encoder.setRenderPipelineState(harborPipeline)
         let loX=max(-30000.0,stats.x-1200),hiX=min(30000.0,stats.x+1200)
         let loZ=max(-30050.0,stats.z-1200),hiZ=min(29950.0,stats.z+1200)
         if loX<hiX && loZ<hiZ {
@@ -922,6 +932,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        encoder.setRenderPipelineState(staticPipeline)
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
         streetTriangles+=furnitureTriangles
@@ -961,7 +972,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
+        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)

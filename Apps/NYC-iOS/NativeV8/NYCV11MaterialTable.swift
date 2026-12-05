@@ -10,8 +10,8 @@ enum V11MaterialGPU {
         func f(_ key:String,_ fallback:Double=0)->Float{Float(p[key] ?? fallback)}
         func unit(_ key:String,_ fallback:Double=0)->Float{max(0,min(1,f(key,fallback)))}
         func rgb(_ key:String,_ fallback:UInt32)->Float{Float(max(0,min(Double(0xffffff),p[key] ?? Double(fallback))).rounded())}
-        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9]
-        let family=m.textureReferenced || m.transparent || m.alphaTest>0 ? 0:families[m.family] ?? 0
+        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9,"urban-water":10,"park-lawn":11,"road-surface":12,"sidewalk":13,"curb":14,"park-paving":15,"borough-land":16,"bulkhead":17]
+        let family=(m.textureReferenced && m.family != "borough-land") || m.transparent || m.alphaTest>0 ? 0:families[m.family] ?? 0
         var a=SIMD4<Float>.zero,b=SIMD4<Float>.zero,c=SIMD4<Float>.zero
         var tint=SIMD4<Float>(Float(m.emissiveRGB),Float(m.emissiveIntensity),0,0)
         switch family {
@@ -27,6 +27,10 @@ enum V11MaterialGPU {
             tint.z=rgb("crownGlowColor",0xffe0a3);tint.w=f("crownGlowHeight",9999)
         case 9:
             a=SIMD4(rgb("seamRGB",0x8e9ba8),rgb("frameRGB",0x28323c),rgb("glassRGB",0x162432),rgb("glowRGB",0xffe094))
+        case 11:a=SIMD4(rgb("midRGB",0x36682c),rgb("sunRGB",0x6b9c3e),0,0)
+        case 12,13,14:a=SIMD4(rgb("lightRGB",m.baseRGB),max(0.01,f("panel",1.5)),0,0)
+        case 16:a.x=f("ridge")
+        case 17:a=SIMD4(max(0.01,f("course",0.85)),f("wetLow",-1.95),f("wetHigh",-1),0)
         default:break
         }
         let boxLocal=(family==7 || family==8) && f("boxLocal")==1 && f("boxW")>0 && f("boxH")>0 && f("boxD")>0

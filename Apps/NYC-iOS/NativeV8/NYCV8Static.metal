@@ -81,9 +81,43 @@ inline float v11Pulse(float x,float lo,float hi){
     float fw=max(fwidth(x),.001f);
     return smoothstep(lo-fw,lo+fw,x)*(1-smoothstep(hi-fw,hi+fw,x));
 }
-fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],
+inline float v11FilteredNoise(float2 p,float scale){
+    float fade=1-smoothstep(.15f,.8f,length(fwidth(p*scale)));
+    return mix(.5f,v11Noise(p*scale),fade);
+}
+// Four authored wave scales and RMS slopes, analytic rather than the
+// original baked slope texture; filter subpixel layers before summing.
+inline float3 v11Water(StaticOut in,constant V9Environment &e,float time){
+    float3 p=in.worldPosition,v=normalize(in.viewVector);
+    float pond=smoothstep(-1.2f,-.2f,p.y);
+    const float4 scales=float4(61,23.3,8.7,3.3),angles=float4(0,1.93,4.07,2.71),sigma=float4(.052,.06,.064,.064);
+    float gust=smoothstep(.18f,.82f,v11Noise(p.xz*.0047f+float2(time*.011f,-time*.007f))*.62f+v11Noise(p.xz*.0135f+float2(-time*.009f,time*.013f)+31.7f)*.38f);
+    float energy=mix(.45f,1.3f,gust)*mix(1.0f,.42f,pond);
+    float2 q=p.xz*mix(1.0f,2.6f,pond),slope=float2(0);float variance=energy*energy*.0022f;
+    for(uint i=0;i<4;i++){
+        float2 dir=float2(cos(angles[i]),sin(angles[i]));
+        float phase=dot(q,dir)/scales[i]+time*(.8f*sqrt(scales[i]/9)/scales[i]);
+        float detail=1-smoothstep(.12f,.55f,fwidth(phase));
+        float amp=energy*sigma[i];slope+=dir*cos(phase*2*M_PI_F)*amp*detail;
+        variance+=amp*amp*(1-detail*detail)*.5f;
+    }
+    float3 n=normalize(mix(normalize(in.normal),normalize(float3(-slope.x,1,-slope.y)),smoothstep(.5f,.9f,in.normal.y)));
+    float fresnel=.02f+.98f*pow(1-saturate(dot(n,v)),5.0f);
+    float silt=v11Noise(p.xz*.0031f+7.3f);
+    float3 body=mix(v9EnvRGB(0x162d2c),v9EnvRGB(0x2e3f36),smoothstep(.25f,.85f,silt));
+    body=mix(body,mix(v9EnvRGB(0x24321f),v9EnvRGB(0x33402a),silt),pond);
+    float rough=clamp(pow(variance,.25f)+pond*.05f,.08f,.65f);
+    float3 reflection=v9Sky(reflect(-v,n).y,e);
+    float3 color=mix(body*v9Lighting(n,p.y,1,e),reflection,fresnel)+v9Specular(n,v,body,rough,clamp(fresnel*1.6f,0.0f,.9f),1,e);
+    return v9Fog(color,in.viewVector,e);
+}
+fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]]){
+    if(in.legacy>.5f)return float4(in.color,1);
+    return float4(v11Water(in,e,urban.x),1);
+}
+fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -95,6 +129,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     const device float4 *m=materials+in.materialID*8;
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
+    if(family==10u)return float4(v11Water(in,e,urban.x),1);
     float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
     float3 light=v9Lighting(n,p.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
     if(family==0u)return float4(v9Fog(v9Decode(in.color)*light,in.viewVector,e),1);
@@ -174,7 +209,52 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         base=mix(base,v9EnvRGB(uint(a.z)),inner);
         emission+=v9EnvRGB(uint(a.w))*inner*night*1.4f;
     }
+    if(family==11u){
+        float macro=v11FilteredNoise(p.xz,.06f),mid=v11FilteredNoise(p.xz,.35f),micro=v11FilteredNoise(p.xz,3.8f);
+        float mow=sin(p.x*.55f+p.z*.25f)*.5f+.5f;
+        base=mix(mix(base,v9EnvRGB(uint(a.x)),macro*.45f+mid*.35f+mow*.20f),v9EnvRGB(uint(a.y)),micro*.38f);
+    }else if(family==12u){
+        float patch=v11FilteredNoise(p.xz,.18f),fine=v11FilteredNoise(p.xz,3.2f),grit=v11FilteredNoise(p.xz,16);
+        float stain=smoothstep(.52f,.84f,v11FilteredNoise(p.xz,.42f));
+        base=mix(base,v9EnvRGB(uint(a.x)),fine*.36f+grit*.22f+patch*.26f)*(1-stain*.32f);
+    }else if(family==13u||family==14u){
+        float2 grid=p.xz/a.y;
+        float joints=1-v11Pulse(fract(grid.x),.028f,.972f)*v11Pulse(fract(grid.y),.028f,.972f);
+        float detail=1-smoothstep(.15f,.6f,max(fwidth(grid.x),fwidth(grid.y)));
+        base=mix(base,v9EnvRGB(uint(a.x)),v11FilteredNoise(p.xz,.48f))*(1-joints*.42f*detail);
+        if(family==14u)base*=mix(.68f,1.0f,smoothstep(.5f,.85f,n.y));
+    }else if(family==15u){
+        float style=in.uvValid>.999f?in.uv.x:1;
+        float2 g=p.xz/(style<.5f?.21f:style<1.5f?.45f:.6f);
+        if(style>=.5f&&style<1.5f)g.x=(g.x+fmod(floor(g.y),2.0f))*.5f;
+        float h=v11Hash(floor(g)),d=1-smoothstep(.15f,.65f,max(fwidth(g.x),fwidth(g.y)));
+        float3 lo=v9EnvRGB(style<.5f?0x41413e:style<1.5f?0x9d9c95:0x62686d),hi=v9EnvRGB(style<.5f?0x5c5b57:style<1.5f?0xbab9b1:0x878b8c);
+        base=mix(lo,hi,mix(.5f,h,d))*(1-.42f*d*(1-v11Pulse(fract(g.x),.04f,.96f)*v11Pulse(fract(g.y),.04f,.96f)));
+    }else if(family==16u&&urban.y>.5f){
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float4 lu=landUse.sample(s,(p.xz-float2(-14000,-24000))/float2(32000,52000));
+        float tree=v11FilteredNoise(p.xz,.11f),woods=smoothstep(.35f,.7f,v11FilteredNoise(p.xz,.045f)+tree*.35f);
+        float3 green=mix(v9EnvRGB(0x304221),v9EnvRGB(0x4d5e30),tree);
+        float3 park=mix(v9EnvRGB(0x5c7333),green,woods);
+        float3 urbanGround=mix(v9EnvRGB(0x4c4d4f),v9EnvRGB(0x6e6963),v11FilteredNoise(p.xz,.07f));
+        urbanGround=mix(urbanGround,green,lu.b*.35f);
+        float3 industry=mix(v9EnvRGB(0x807d78),v9EnvRGB(0xb3b0ab),v11FilteredNoise(p.xz,1.0f/26));
+        float marshNoise=v11FilteredNoise(p.xz,.02f);
+        float3 marsh=mix(mix(v9EnvRGB(0x78804f),v9EnvRGB(0x5c6e3d),tree),v9EnvRGB(0x384247),smoothstep(.47f,.5f,marshNoise)*(1-smoothstep(.5f,.53f,marshNoise)));
+        base=mix(mix(mix(urbanGround,industry,lu.g*(1-lu.b*.6f)),marsh,lu.a),park,lu.r);
+        if(a.x>.5f){
+            float steep=smoothstep(.22f,.70f,1-n.y),g=(p.z+p.x*.35f)/3.4f;
+            float joint=(1-v11Pulse(fract(g),.07f,.93f))*(1-smoothstep(.3f,1.0f,fwidth(g)));
+            float3 rock=mix(v9EnvRGB(0x403c38),v9EnvRGB(0x665e54),v11FilteredNoise(float2(p.x+p.z*.12f,p.y),.05f));
+            base=mix(base,rock*(1-.45f*joint),steep);
+        }
+    }else if(family==17u){
+        float course=v11Pulse(fract(p.y/a.x),0,.92f),wet=1-smoothstep(a.y,a.z,p.y);
+        base=mix(v9EnvRGB(0x6b6963),v9EnvRGB(0x8c8780),v11FilteredNoise(float2(p.x+p.z*.09f,p.y),.6f))*mix(.8f,1.0f,course);
+        base=mix(base,v9EnvRGB(0x33382e),wet*.85f);rough=mix(.9f,.45f,wet);
+    }
     float3 reflected=v9Sky(reflect(-normalize(in.viewVector),n).y,e)*mix(.025f,.32f,metal)*(1-rough);
+    if(family==11u)reflected*=.3f;
     float3 color=base*light*(1-metal*.45f)+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+reflected+emission;
     return float4(v9Fog(color,in.viewVector,e),1);
 }
