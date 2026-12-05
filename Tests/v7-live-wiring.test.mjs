@@ -12,7 +12,7 @@ test('live renderer proof happens after draw and only V2 writes in V7',()=>{
  const m=read('Engine/Scene/js/main.js');
  assert.match(m,/if\(v7Scope\)return; \/\/ V2 native actor is the sole writer/);
  assert.match(m,/if\(v7Scope\)\{forceWebGL2=true;requestedDirectRender=false;\}/);
- assert.match(m,/drawWithRecovery\(\);\s+runtimeSubmittedFrames\+\+;[\s\S]*v7Frames\.finish\(v7Work,\(\)=>drainGPU\('v7-frame'\)/);
+ assert.match(m,/await stageV7OriginalFrame\([\s\S]*?v7Frames\.finish\(v7Work,\(\)=>drainGPU\('v7-staged-frame'\)/);
  assert.match(m,/v7Clock\.advance\(now,/);
 });
 
@@ -42,7 +42,7 @@ test('live simulation anchors only to admitted animation timestamps',()=>{
 test('V7 only asks for startup proof after first actual GPU fence and idles between locked probes',()=>{
  const m=read('Engine/Scene/js/main.js'),h=read('Apps/NYC-iOS/Runtime/NYCV7DebugScreen.swift');
  assert.match(m,/result\.status==='completed'&&!firstFrameReady[\s\S]*?reportStage\('v7-first-gpu-completed'\)/);
- assert.match(m,/if\(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames\.request\)return/);
+ assert.match(m,/if\(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames\.request\)\{v7Clock\.setActive\(false,now\);return/);
  assert.match(h,/stage=="v7-adapter-ready",a\.state == \.booting \{adapterReady=true\}/);
  assert.match(h,/stage=="v7-first-gpu-completed"[\s\S]*?validateViewport\(ready:true\)/);
  assert.match(h,/e\.failureReason=firstError/);
@@ -62,4 +62,12 @@ test('V7 prepares full real scene shader state without empty postFX and requires
  assert.match(m,/await precompileShaders\(true,true\)/);
  assert.match(m,/sunShadowNode:v7SunShadowNode/);
  assert.match(b,/shadow2\.__NYC_V7_CAPTURE__\?\.\(this\)/);
+});
+
+test('OMEGA all V7 frames share one staged graph, mutation queue, and real admitted request',()=>{
+ const m=read('Engine/Scene/js/main.js');
+ assert.match(m,/if\(v7Frames\)\{[\s\S]*?v7Frames\.begin\([\s\S]*?shadowBatchSize:v7ShadowPrimed\?0:64/);
+ assert.doesNotMatch(m,/if\(v7Frames&&!v7Input\)\{\s*try\{\s*v7Work/);
+ assert.match(m,/v7Intents\.flush\(/);assert.match(m,/v7Frames\.frameRequest===v7Frames\.request/);
+ assert.match(m,/v7Clock\.stepProof\(now,stepSimulation\)/);assert.match(m,/v7Telemetry\.finish\(\)/);
 });

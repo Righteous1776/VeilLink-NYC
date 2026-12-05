@@ -320,6 +320,16 @@ async function initApp() {
   let v7Frames = null;
   let v7Resources = null;
   let v7Input = !v7Scope;
+  let v7ShadowPrimed=false;
+  const v7Intents=v7Scope?new FrameMutationQueue():null;
+  const v7Telemetry=v7Scope?new FrameTelemetry():null;
+  const deferV7Mutation=(kind,action)=>{
+    if(!v7Frames)return false;
+    if(!v7Input)return true;
+    if(!v7Frames.queue.current&&!frameGovernor?.pending)return false;
+    if(!v7Intents.enqueue(kind,action))diagnostic('gpu-intent-overflow',{kind});
+    return true;
+  };
   if(v7Scope) for(const type of ['keydown','keyup']) window.addEventListener(type,e=>{if(!v7Input){e.preventDefault();e.stopImmediatePropagation();}},true);
   const mobileScheduler = isIOS26 && platform?.schema === 1;
   diagnostic('platform-policy', { platform, mobileScheduler, quality: 'original' });
@@ -472,7 +482,10 @@ async function initApp() {
   const resourceSnapshot = (phase) => {
     // Renderer accounting is an estimate of tracked allocations, not total GPU-process RSS.
     const info = renderer.info;
-    diagnostic('gpu-resource-census', { phase, memory: info?.memory ?? null, render: info?.render ?? null });
+    const memory=info?.memory;
+    diagnostic('gpu-resource-census', { phase, memory: memory ?? null, render: info?.render ?? null,
+      rendererGeometries:Number.isSafeInteger(memory?.geometries)?memory.geometries:null,
+      rendererTextures:Number.isSafeInteger(memory?.textures)?memory.textures:null });
   };
   resourceSnapshot('before-environment');
   let environmentCheckpoint = null;
@@ -823,6 +836,8 @@ async function initApp() {
   let nativeGameHost = null;
 
   function selectMode(mode) {
+    if(deferV7Mutation('mode',()=>selectMode(mode)))return;
+    if(v7Frames)v7ShadowPrimed=false;
     controllerManager.setMode(mode);
     touchControls.setMode(controllerManager.activeMode);
     gamepadControls.reset();
@@ -844,6 +859,8 @@ async function initApp() {
   }
 
   function selectCamera(camId, snap = false) {
+    if(deferV7Mutation('camera',()=>selectCamera(camId,snap)))return;
+    if(v7Frames)v7ShadowPrimed=false;
     cameraSystem.setCameraPreset(camId, snap);
     cameraButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-camera') === camId);
@@ -854,6 +871,7 @@ async function initApp() {
 
   // Steps through CAMERA_PRESETS (V / Shift+V, and the arrows either side of the camera name)
   function cycleCamera(step) {
+    if(deferV7Mutation('cycle',()=>cycleCamera(step)))return;
     const n = CAMERA_PRESETS.length;
     const idx = CAMERA_PRESETS.findIndex((p) => p.id === cameraSystem.activePresetId);
     selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
@@ -893,6 +911,7 @@ async function initApp() {
     if(v7Scope)reportStage('v7-maintenance-complete',{units:runtimeMaintenanceUnits});
   }, showBootFailure) : null;
   function selectTime(timeId) {
+    if(deferV7Mutation('time',()=>selectTime(timeId)))return;
     if(v7Frames&&!v7Input)return; // no second maintenance intent while native gate is locked
     if (lightingGate) {
       if (!lightingGate.busy && lightingSystem.activePresetId === timeId && lightingSystem.envRenderTarget) {
@@ -1061,6 +1080,8 @@ async function initApp() {
   }
 
   function teleportTo(x, z, heading = Math.PI) {
+    if(deferV7Mutation('teleport',()=>teleportTo(x,z,heading)))return;
+    if(v7Frames)v7ShadowPrimed=false;
     const destination = controllerManager.teleportActiveTo(x, z, heading);
     touchControls.reset();
     gamepadControls.reset();
@@ -1245,6 +1266,14 @@ async function initApp() {
   let firstShaderCompileError = '';
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   let v7SunShadowNode = null;
+  const v7GeometryInventory=v7Scope?inventoryGeometry(scene):null;
+  function v7TargetCensus(){
+    if(!v7Scope)return {};
+    const shadow=estimateRenderTarget(v7SunShadowNode?.shadowMap,THREE),mrt=estimateRenderTarget(scenePass.renderTarget,THREE);
+    return {...v7GeometryInventory,shadowEstimateBytes:shadow.attachmentBytes,shadowMSAAEstimateBytes:shadow.multisampleEstimateBytes,
+      mrtEstimateBytes:mrt.attachmentBytes,mrtMSAAEstimateBytes:mrt.multisampleEstimateBytes,
+      unknownAttachments:shadow.unknownAttachments+mrt.unknownAttachments};
+  }
   async function precompileShaders(mobileVisibleOnly = false, sceneOnly = false) {
     if (sceneOnly) {
       // Real scene attachment configuration; never execute the empty SSR/Bloom graph.
@@ -1375,8 +1404,10 @@ async function initApp() {
         updateSceneCulling(cameraSystem.camera.position);
         const shadow=lightingSystem.sunLight.shadow;
         shadow.__NYC_V7_CAPTURE__=node=>{
-          if(v7Input)return;
-          if(v7SunShadowNode && v7SunShadowNode!==node)throw Error('V7 SunShadowNode identity changed during locked frame');
+          if(v7SunShadowNode&&v7SunShadowNode!==node){
+            if(v7Frames?.queue.current)throw Error('V7 SunShadowNode identity changed during owned frame');
+            v7ShadowPrimed=false;
+          }
           v7SunShadowNode=node;
         };
         reportStage('v7-scene-pipeline-precompile');
@@ -1386,6 +1417,7 @@ async function initApp() {
         assertBootCurrent();
         if(!v7SunShadowNode || shadow.map!==v7SunShadowNode.shadowMap)throw Error('V7 original sun shadow node unavailable');
         reportStage('v7-scene-pipeline-ready');
+        diagnostic('gpu-resource-census',{phase:'scene-ready-before-first-shadow',...v7TargetCensus()});
       }else if (forceWebGL2 && !useDirectRender) {
         reportStage('ios26-visible-pipeline-precompile');
         startupCompilation=true;
@@ -1461,7 +1493,7 @@ async function initApp() {
   // suppress liveness evidence. The policy is driven by confirmed GPU frames,
   // not a JavaScript timer or the FPS label.
   Object.defineProperty(window,'__NYC_RUNTIME_HEALTH__',{value:()=>({
-    frames:frameGovernor ? (firstFrameReady?1:0)+frameGovernor.completed : runtimeSubmittedFrames,
+    frames:v7Frames?v7Frames.ledger.completed:(frameGovernor?frameGovernor.completed:runtimeSubmittedFrames),
     maintenanceUnits:runtimeMaintenanceUnits,
     phase:bootFailure?'failed':(document.hidden||runtimeState.active===false)?'paused':lightingGate?.busy?'maintenance':'running',
     completionKind:frameGovernor?'gpu-completed':'submitted-only',
@@ -1494,6 +1526,7 @@ async function initApp() {
     };
     const setV7Input=enabled=>{
       v7Input=enabled===true&&!bootFailure&&!v7Frames.closed;
+      if(!v7Input){v7Intents.clear();v7Telemetry.pauseInteractive();v7ShadowPrimed=false;}
       controllerManager.resetInput();touchControls.setEnabled(v7Input);gamepadControls.setEnabled(v7Input);
       audioSystem.ready=v7Input;
       if(v7Input){
@@ -1504,7 +1537,9 @@ async function initApp() {
     Object.defineProperty(window,'__NYC_V7_RELEASE__',{value:()=>{setV7Input(false);controllerManager.resetInput();}});
     Object.defineProperty(window,'__NYC_V7_PROBE__',{value:r=>v7Frames.probe(r)});
     Object.defineProperty(window,'__NYC_V7_MAINTENANCE_UNITS__',{value:()=>runtimeMaintenanceUnits});
-    Object.defineProperty(window,'__NYC_V7_RESOURCES__',{value:()=>({...v7Resources.metrics(),targetFPS:frameGovernor.targetFPS,rendererMemory:renderer.info?.memory??null})});
+    Object.defineProperty(window,'__NYC_V7_RESOURCES__',{value:()=>({...v7Resources.metrics(),...v7TargetCensus(),...v7Telemetry.metrics(),
+      targetFPS:frameGovernor.targetFPS,simulationDroppedMs:Math.round(v7Clock.droppedSeconds*1000),
+      rendererMemory:renderer.info?.memory??null})});
     Object.defineProperty(window,'__NYC_V7_SERVICE_PRESSURE__',{value:servicePressure});
     Object.defineProperty(window,'__NYC_V7_VIEWPORT__',{value:()=>({revision:viewportRevision,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,backend:'webgl2'})});
     Object.defineProperty(window,'__NYC_V7_STOP__',{value:()=>{
@@ -1515,14 +1550,36 @@ async function initApp() {
     window.addEventListener('pagehide',()=>window.__NYC_V7_STOP__(),{once:true});
     reportStage('v7-adapter-ready');
   }
+  function updateFrameHUD(currentFps){
+      const activeEnt = controllerManager.getActiveEntity();
+      const mode = controllerManager.activeMode;
+      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
+      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
+
+      if (elFps) {
+        elFps.textContent = String(currentFps);
+        elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
+      }
+      if (elSpeed) elSpeed.textContent = String(mph);
+      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
+      document.body.classList.toggle('is-boosting', controllerManager.keys.boost && mph > 0);
+      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
+      // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
+      const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
+      renderLocation(getLocationLabel(where.x, where.z));
+  }
   renderer.setAnimationLoop((now) => {
     if (bootFailure || waitingForFirstFrame || v7Frames?.closed) return;
     if (lightingGate?.busy || (isIOS26 && document.hidden)) { v7Clock?.setActive(false,now);lastTime = now; return; }
     if (frameGovernor?.active === false) { v7Clock?.setActive(false,now);lastTime = now; return; }
     if (frameGovernor?.pending) return;
+    if(v7Frames&&v7Input){
+      v7Intents.flush(()=>v7Input&&!lightingGate?.busy&&!frameGovernor.pending&&!v7Frames.queue.current);
+      if(lightingGate?.busy||v7Frames.closed)return;
+    }
     // While native input is locked, avoid submitting another full city draw
     // between proof requests. The first fence must complete before native probes.
-    if(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames.request)return;
+    if(v7Frames&&firstFrameReady&&!v7Input&&!v7Frames.request){v7Clock.setActive(false,now);return;}
     if(v7Scope)window.__NYC_V7_SERVICE_PRESSURE__?.();
     if (isIOS26 && !synchronizeViewport()) return;
     if ((firstFrameReady || v7Scope) && frameGovernor && !frameGovernor.admit(now)) return;
@@ -1561,7 +1618,11 @@ async function initApp() {
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
     if (isIOS26 || warmedUp) updateSceneCulling(cameraSystem.camera.position);
     };
-    if(v7Clock){if(!v7Clock.active)v7Clock.setActive(true,now);v7Clock.advance(now,(step,time)=>{elapsed=time;simulate(step,time);});}
+    if(v7Clock){
+      const stepSimulation=(step,time)=>{elapsed=time;simulate(step,time);};
+      if(v7Input){if(!v7Clock.active)v7Clock.setActive(true,now);v7Clock.advance(now,stepSimulation);}
+      else{v7Clock.setActive(false,now);v7Clock.stepProof(now,stepSimulation);}
+    }
     else{elapsed+=dt;simulate(dt,elapsed);}
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
@@ -1588,29 +1649,47 @@ async function initApp() {
       const backend = forceWebGL2 ? 'webgl2' : 'webgpu';
       reportStage('first-frame-drawing-' + backend + (useDirectRender ? '-direct' : '-postfx'));
     }
-    let v7Work=null;
-    // Locked startup/proof uses one real scene MRT draw and a separate
-    // original postFX submission. Keep the lease across both fences.
-    if(v7Frames&&!v7Input){
+    // OMEGA: the same owned render graph is used from cold boot through
+    // interactive gameplay. Cold shadow shader variants use bounded batches;
+    // warm frames retain the original cascades with explicit dependencies.
+    if(v7Frames){
       try{
-        v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);
+        const v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);
         if(!v7Work)return;
-        const checkpoint=()=>{assertBootCurrent();if(bootFailure||v7Frames.closed||gl.isContextLost())throw Error('staged first frame retired');};
+        const interactive=v7Input;
+        const checkpoint=()=>{assertBootCurrent();v7Frames.queue.checkpoint(v7Work);if(bootFailure||v7Frames.closed||gl.isContextLost())throw Error('staged frame retired');};
+        v7Telemetry.begin(interactive);
+        const emit=stage=>{
+          v7Telemetry.mark(stage);
+          if(!interactive)reportStage(stage);
+          else bootStage=stage;
+        };
         const job=(async()=>{
-          await stageV7OriginalFrame({renderer,scenePass,renderPipeline,THREE,sunShadowNode:v7SunShadowNode,check:checkpoint,drain:drainGPU,emit:reportStage});
-          checkpoint();runtimeSubmittedFrames++;warmedUp=true;
-          const state=v7Frames.request?playerCheckpoint():null;
+          if(!v7SunShadowNode||v7SunShadowNode.shadowMap!==lightingSystem.sunLight.shadow.map)throw Error('V7 shadow graph identity mismatch');
+          await stageV7OriginalFrame({renderer,scenePass,renderPipeline,THREE,sunShadowNode:v7SunShadowNode,shadowBatchSize:v7ShadowPrimed?0:64,check:checkpoint,drain:drainGPU,emit});
+          checkpoint();v7ShadowPrimed=true;runtimeSubmittedFrames++;warmedUp=true;
+          const state=v7Frames.frameRequest===v7Frames.request&&v7Frames.frameRequest?playerCheckpoint():null;
           const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;
           return v7Frames.finish(v7Work,()=>drainGPU('v7-staged-frame'),snapshot,v7Clock.tick);
         })();
         frameGovernor.track(job.then(result=>{
+          if(result.status!=='completed'){v7Telemetry.abort();return;}
+          v7Telemetry.finish();
           if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');reportStage('v7-first-gpu-completed');}
-        }),error=>{v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);});
-      }catch(error){v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);}
+          if(interactive&&v7Input){
+            const t=performance.now();
+            if(t>=nextResourceSample){
+              nextResourceSample=t+5000;
+              diagnostic('gpu-runtime-telemetry',{...v7TargetCensus(),...v7Telemetry.metrics(),simulationDroppedMs:Math.round(v7Clock.droppedSeconds*1000)});
+            }
+            const fps=v7Telemetry.metrics().measuredFPS;
+            if(fps!==null)updateFrameHUD(Math.round(fps));
+          }
+        }),error=>{v7Telemetry.abort();v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);});
+      }catch(error){v7Telemetry.abort();v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);}
       return;
     }
     try {
-      if(v7Frames){v7Work=v7Frames.begin(viewportRevision,gl.drawingBufferWidth,gl.drawingBufferHeight);if(!v7Work)return;}
       drawWithRecovery();
       runtimeSubmittedFrames++;
     } catch (error) {
@@ -1622,17 +1701,7 @@ async function initApp() {
       warmedUp = true;
       markInit('firstFrame');
     }
-    if(v7Frames){
-      const state=v7Frames.request ? playerCheckpoint():null;
-      const snapshot=state?{activeMode:state.activeMode,entities:state.entities,wallTime:state.savedAt,
-        cameraPreset:cameraSystem.activePresetId,timeOfDay:lightingSystem.activePresetId,simulationClock:elapsed}:null;
-      frameGovernor.track(v7Frames.finish(v7Work,()=>drainGPU('v7-frame'),snapshot,v7Clock.tick).then(result=>{
-        if(result.status==='completed'&&!firstFrameReady){firstFrameReady=true;lastGPUObject.finishStartup?.();resourceSnapshot('v7-first-completed-frame');reportStage('v7-first-gpu-completed');}
-      }),error=>{
-        v7Frames.stop();showBootFailure(error);renderer.setAnimationLoop(null);
-      });
-      if(loadingStatus && !v7Input)loadingStatus.textContent='Verifying sustained full-quality frames…';
-    } else if (!firstFrameReady) {
+    if (!firstFrameReady) {
       if (gl?.isContextLost()) { showBootFailure(Error('GPU context lost during first frame')); renderer.setAnimationLoop(null); return; }
       const visible = hasVisiblePixels();
       if (!blankFrames && !unreadableFrames) diagnostic('first-frame-readback', { visible, backend: backendName, canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height });
@@ -1730,22 +1799,7 @@ async function initApp() {
       frameCount = 0;
       fpsTimer = 0;
 
-      const activeEnt = controllerManager.getActiveEntity();
-      const mode = controllerManager.activeMode;
-      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
-      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
-
-      if (elFps) {
-        elFps.textContent = String(currentFps);
-        elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
-      }
-      if (elSpeed) elSpeed.textContent = String(mph);
-      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
-      document.body.classList.toggle('is-boosting', controllerManager.keys.boost && mph > 0);
-      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
-      // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
-      const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
-      renderLocation(getLocationLabel(where.x, where.z));
+      updateFrameHUD(currentFps);
     }
   });
 }

@@ -7,7 +7,7 @@ test('original HTML HUD still acknowledges the first frame to the native watchdo
  const main=read('Engine/Scene/js/main.js');
  const bridge=read('Apps/NYC-iOS/NYCGameBridge.swift');
  assert.match(contract,/if \(!host\.__NYC_NATIVE_GAME_UI__\) return null/);
- const legacy=main.slice(main.indexOf('} else if (!firstFrameReady) {'));
+ const legacy=main.slice(main.indexOf('if (!firstFrameReady) {',main.indexOf('    // OMEGA:')));
  assert.ok(legacy.indexOf("reportStage('scene-ready')")>legacy.indexOf('firstFrameReady = true') && legacy.indexOf('firstFrameReady = true')>=0);
  assert.match(bridge,/if stage == "scene-ready" \{ ready = true; reachedReady = true; startRuntimeSupervisor\(\) \}/);
 });
