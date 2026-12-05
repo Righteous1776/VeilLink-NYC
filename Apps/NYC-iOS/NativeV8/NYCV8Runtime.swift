@@ -84,6 +84,8 @@ final class V8RuntimeJournal {
         let flying,resourcesReady,terrainReady:Bool
         let expectedMassing,encodedMassing,expectedStatic,encodedStatic:Int
         let expectedTerrain,encodedTerrain,boroughVisible:Int
+        var interiorRoom:Int?=nil
+        var interiorTriangles:Int?=nil
         var classification:String? {
             guard build.utf8.count==40,build.allSatisfy({"0123456789abcdef".contains($0)}),
                   width>0,height>0,width<=16384,height<=16384,x.isFinite,z.isFinite,altitude.isFinite,
@@ -91,6 +93,10 @@ final class V8RuntimeJournal {
             let counts=[expectedMassing,encodedMassing,expectedStatic,encodedStatic,expectedTerrain,encodedTerrain,boroughVisible]
             guard counts.allSatisfy({$0>=0 && $0<=100_000_000}),encodedMassing==expectedMassing,encodedStatic==expectedStatic,
                   encodedTerrain==expectedTerrain else{return nil}
+            if let room=interiorRoom{
+                guard V13InteriorRoom(rawValue:room) != nil,let count=interiorTriangles,count>100,count<=4096 else{return nil}
+                return "interior"
+            }
             if encodedMassing>100 && encodedStatic>100{return "urban"}
             // Require real non-water world geometry, not the analytic harbor
             // plane, sky, actors, HUD or a successful empty command.
@@ -673,5 +679,140 @@ final class V12DeviceTrace {
     func report()->Report{
         lock.lock();defer{lock.unlock()}
         return .init(schema:1,recording:recording,samples:intervals,cpu:totalCPU,gpu:totalGPU,capacityReached:capacityReached)
+    }
+}
+
+
+// Fictional gameplay pavilion. Independent coordinate domain; never
+// subtract its level from the actual exterior world or claim real plans.
+enum V13InteriorRoom:Int,Codable,CaseIterable {
+    case lobby,gallery,cafe,concourse,platform
+    var title:String{
+        switch self{
+        case .lobby:return "CITY PAVILION"
+        case .gallery:return "ARCHITECTURE GALLERY"
+        case .cafe:return "CITY CAFE"
+        case .concourse:return "UNDERGROUND CONCOURSE"
+        case .platform:return "TRANSIT EXHIBIT"
+        }
+    }
+    var floor:Float{rawValue>=3 ? -5:0}
+    var furniture:[V13InteriorBox]{
+        switch self{
+        case .lobby:return [.init(x:-3,z:-1,y:0.55,hx:1.3,hz:0.65,hy:0.55,color:0x806d56),.init(x:3,z:1,y:0.45,hx:1.25,hz:0.55,hy:0.45,color:0x536f76)]
+        case .gallery:return [-2.8,2.8].flatMap{x in [-2.0,1.8].map{z in .init(x:x,z:z,y:0.55,hx:0.55,hz:0.55,hy:0.55,color:0x9b8d77)}}
+        case .cafe:return [-2.7,2.7].flatMap{x in [-2.0,1.8].map{z in .init(x:x,z:z,y:0.45,hx:0.85,hz:0.85,hy:0.45,color:0x805739)}}
+        case .concourse:return [.init(x:-3,z:0,y:0.55,hx:0.7,hz:1.8,hy:0.55,color:0x637883),.init(x:3,z:0,y:0.55,hx:0.7,hz:1.8,hy:0.55,color:0x637883)]
+        case .platform:return [.init(x:-3,z:0,y:0.55,hx:0.75,hz:2.6,hy:0.55,color:0x76838a),.init(x:3,z:0,y:0.45,hx:0.65,hz:1.7,hy:0.45,color:0x566d75)]
+        }
+    }
+    var actionName:String{
+        switch self{case .lobby:return "Read visitor guide";case .gallery:return "Inspect model";case .cafe:return "Rest";case .concourse:return "Read exhibit map";case .platform:return "Inspect transit display"}
+    }
+}
+struct V13InteriorBox{
+    let x,z,y,hx,hz,hy:Double
+    let color:UInt32
+    func blocks(_ px:Double,_ pz:Double,radius:Double)->Bool{
+        abs(px-x)<hx+radius && abs(pz-z)<hz+radius
+    }
+}
+struct V13InteriorState:Codable,Equatable{
+    enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,none}
+    var room:V13InteriorRoom = .lobby
+    var x:Double=0,z:Double=4.8
+    var visited:UInt32=1
+    var used:UInt32=0
+    var valid:Bool{
+        x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
+        visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
+    }
+    func clear(_ px:Double,_ pz:Double)->Bool{
+        abs(px)<=4.65 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
+    }
+    var interaction:Interaction{
+        if abs(x)<=1.0 && z>=4.25{
+            return room == .lobby ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)
+        }
+        if abs(x)<=1.0 && z<=(-4.25),let next=V13InteriorRoom(rawValue:room.rawValue+1){return .door(next)}
+        if abs(x)<=1.0 && abs(z)<=1.0{return .amenity}
+        return .none
+    }
+    var prompt:String{
+        switch interaction{
+        case .exit:return "Return outdoors"
+        case .door(let target):return target.floor==room.floor ? "Enter "+target.title:"Change level · "+target.title
+        case .amenity:return room.actionName
+        case .none:return "Walk to a marked door or exhibit"
+        }
+    }
+    mutating func interact()->Interaction{
+        let action=interaction
+        switch action{
+        case .door(let target):
+            let forward=target.rawValue>room.rawValue
+            room=target;x=0;z=forward ? 4.8:-4.8
+            visited |= 1<<UInt32(target.rawValue)
+        case .amenity:used |= 1<<UInt32(room.rawValue)
+        case .exit,.none:break
+        }
+        return action
+    }
+    mutating func move(x dx:Double,z dz:Double,dt:Double){
+        guard dx.isFinite,dz.isFinite,dt.isFinite,dt>0 else{return}
+        let length=max(1,hypot(dx,dz)),d=min(dt,0.1)*3.2
+        let tx=x+dx/length*d,tz=z+dz/length*d
+        let n=max(1,Int(ceil(hypot(tx-x,tz-z)/0.08)))
+        let sx=(tx-x)/Double(n),sz=(tz-z)/Double(n)
+        for _ in 0..<n{
+            if clear(x+sx,z){x+=sx}
+            if clear(x,z+sz){z+=sz}
+        }
+    }
+    // Box faces with explicit winding; RGB is exact in Float32. One room
+    // mesh is resident at a time and contains no external dependencies.
+    static func mesh(_ room:V13InteriorRoom)->[SIMD4<Float>]{
+        var out=[SIMD4<Float>]()
+        func box(_ b:V13InteriorBox){
+            let y=b.y+Double(room.floor)
+            let corners:[SIMD3<Float>]=[
+                .init(Float(b.x-b.hx),Float(y-b.hy),Float(b.z-b.hz)),
+                .init(Float(b.x+b.hx),Float(y-b.hy),Float(b.z-b.hz)),
+                .init(Float(b.x+b.hx),Float(y+b.hy),Float(b.z-b.hz)),
+                .init(Float(b.x-b.hx),Float(y+b.hy),Float(b.z-b.hz)),
+                .init(Float(b.x-b.hx),Float(y-b.hy),Float(b.z+b.hz)),
+                .init(Float(b.x+b.hx),Float(y-b.hy),Float(b.z+b.hz)),
+                .init(Float(b.x+b.hx),Float(y+b.hy),Float(b.z+b.hz)),
+                .init(Float(b.x-b.hx),Float(y+b.hy),Float(b.z+b.hz))]
+            for i in [0,3,2,0,2,1,4,5,6,4,6,7,0,4,7,0,7,3,1,2,6,1,6,5,0,1,5,0,5,4,3,7,6,3,6,2]{
+                let p=corners[i];out.append(.init(p.x,p.y,p.z,Float(b.color)))
+            }
+        }
+        func add(_ x:Double,_ z:Double,_ y:Double,_ hx:Double,_ hz:Double,_ hy:Double,_ rgb:UInt32){box(.init(x:x,z:z,y:y,hx:hx,hz:hz,hy:hy,color:rgb))}
+        let wall:UInt32=room.rawValue>=3 ? 0x81919a:room == .cafe ? 0xa99179:0xc7c1b3
+        add(0,0,-0.12,5.1,6.1,0.12,0x747c80)
+        add(0,0,3.35,5.1,6.1,0.15,0xabb1ae)
+        for x in [-5.05,5.05]{add(x,0,1.65,0.1,6.1,1.65,wall)}
+        for z in [-6.05,6.05]{
+            add(0,z,1.65,5.1,0.1,1.65,wall)
+            // Solid visual door panel: domain transition is explicit, not
+            // a traversable hole into unresident exterior geometry.
+            if z>0 || room != .platform{
+                add(0,z>0 ? 5.90:-5.90,1.15,0.9,0.05,1.15,0x315c69)
+                add(0,z>0 ? 5.83:-5.83,2.55,0.95,0.04,0.12,0xfefdf1)
+            }
+        }
+        for z in [-4.0,0,4.0]{add(0,z,3.12,2.7,0.12,0.06,0xfefdf1)}
+        for x in [-4.7,4.7]{for z in [-4.0,0,4.0]{add(x,z,1.6,0.17,0.17,1.6,0x9b968b)}}
+        for z in stride(from:-5.0,through:5.0,by:1.0){add(0,z,0.005,4.9,0.008,0.006,0x555e64)}
+        for b in room.furniture{box(b)}
+        if room == .gallery{
+            for b in room.furniture{add(b.x,b.z,1.42,0.35,0.35,0.32,0x557d93);add(b.x,b.z,1.85,0.15,0.15,0.12,0xc1bda4)}
+        }
+        if room.rawValue>=3{
+            add(0,-3.4,0.012,4.7,0.12,0.012,0xd5a64b)
+            add(0,3.4,0.012,4.7,0.12,0.012,0xd5a64b)
+        }
+        return out
     }
 }

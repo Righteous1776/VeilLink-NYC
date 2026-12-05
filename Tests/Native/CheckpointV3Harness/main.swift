@@ -68,3 +68,12 @@ let invalidWater=try JSONDecoder().decode(V13SurfaceWater.self,from:Data(#"{"val
 waterState.surfaceWater=invalidWater
 precondition(!waterState.valid)
 print("V13 checkpoint regional water extension and malformed grid rejection PASS")
+
+var indoorState=state
+indoorState.interior=V13InteriorState()
+precondition(indoorState.valid)
+let indoorBytes=try JSONEncoder().encode(indoorState)
+precondition(try! JSONDecoder().decode(V12CheckpointState.self,from:indoorBytes)==indoorState)
+indoorState.interior?.x=99
+precondition(!indoorState.valid)
+print("V13 indoor checkpoint bounds and roundtrip PASS")

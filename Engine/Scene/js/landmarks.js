@@ -300,6 +300,18 @@ function buildLandmarks(scene) {
     beacon.position.y = 325.2;
     esb.add(beacon);
 
+    // Additional original-style decorative bands confined to the existing
+    // podium footprint, captured by the same offline landmark compiler.
+    for (const y of [4.2, 17.8, 21.5]) {
+      for (const z of [-24.85, 24.85]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(66.8, .45, .28), limestoneTrimMat);
+        band.position.set(0,y,z); esb.add(band);
+      }
+      for (const x of [-33.85,33.85]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(.28,.45,48.8), limestoneTrimMat);
+        band.position.set(x,y,0); esb.add(band);
+      }
+    }
     group.add(esb);
     colliders.push({
       minX: b.cx - 34,
@@ -389,6 +401,14 @@ function buildLandmarks(scene) {
     cBeacon.position.y = curY + 37.5;
     chrysler.add(cBeacon);
 
+    // Recessed bronze/stone decorative pilasters remain within the base
+    // silhouette; no real entrance or service layout inferred.
+    for (const x of [-18,-12,-6,6,12,18]) {
+      for (const z of [-21.85,21.85]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(.34,15,.28), stainlessSteelMat);
+        rib.position.set(x,12,z); chrysler.add(rib);
+      }
+    }
     group.add(chrysler);
     colliders.push({
       minX: b.cx - 33,

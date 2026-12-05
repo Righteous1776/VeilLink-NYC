@@ -34,6 +34,7 @@ struct V12CheckpointState:Codable,Equatable {
     var actors:V12ActorCheckpoint? = nil
     var motion:V12PlayerMotionState? = nil
     var surfaceWater:V13SurfaceWater? = nil
+    var interior:V13InteriorState? = nil
     var valid:Bool {
         guard observer.valid,["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) else{return false}
         guard heading.isFinite,abs(heading)<=Double.pi+0.001,speed.isFinite,abs(speed)<=1000 else{return false}
@@ -43,7 +44,7 @@ struct V12CheckpointState:Codable,Equatable {
               ["clear","overcast","rain","fog"].contains(weatherPhase) else{return false}
         guard [cycleElapsed,weatherElapsed].allSatisfy({$0.isFinite && (0.0...31_622_400.0).contains($0)}) else{return false}
         guard [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0.0...1.0).contains($0)}) else{return false}
-        return (surfaceWater?.valid ?? true) && (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan") && (mode != "sedan" || observer.parked==nil) && !(observer.parkedVehicles ?? []).contains{$0.mode==mode}
+        return (interior?.valid ?? true) && (interior==nil || mode=="walk") && (surfaceWater?.valid ?? true) && (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan") && (mode != "sedan" || observer.parked==nil) && !(observer.parkedVehicles ?? []).contains{$0.mode==mode}
     }
 }
 struct V12CheckpointRecord:Codable,Equatable {

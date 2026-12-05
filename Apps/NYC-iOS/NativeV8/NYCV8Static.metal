@@ -397,3 +397,13 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
 }
+
+
+// Independent authored pavilion materials. Geometry is rendered into the
+// same HDR/depth targets, with fixed indoor lighting and no outdoor fog.
+fragment float4 nycV13InteriorFragment(StaticOut in [[stage_in]]){
+    if(in.rgb==0xfefdf1)return float4(v9Decode(in.color)*2.0f,1);
+    float3 n=normalize(in.normal);
+    float light=.43f+.57f*abs(dot(n,normalize(float3(.35,.88,.30))));
+    return float4(v9Decode(in.color)*light,1);
+}

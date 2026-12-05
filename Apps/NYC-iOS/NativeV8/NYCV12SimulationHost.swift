@@ -20,6 +20,7 @@ struct V12SimulationFrame {
     let worldHour:Double
     let roofCovered:Bool
     let surfaceWater:V13SurfaceWater
+    let interior:V13InteriorState?
     let weatherPhase:String
     let timestep:Double
     let actors:V12ActorPresentation
@@ -71,6 +72,7 @@ final class V12SimulationHost {
     private var cycleElapsed:Double=0
     private var weather=V12Weather()
     private var surfaceWater=V13SurfaceWater()
+    private var interior:V13InteriorState?
     private var previousTimeMode:V9TimeMode = .golden
     private var cameraRig=V10CameraRig()
     private var cadence=V12SimulationCadence()
@@ -195,7 +197,7 @@ final class V12SimulationHost {
     private func updateAudio(_ f:V12SimulationFrame,epoch:UInt64,pressure:UInt32){
         let enable=model.journal.accepts(epoch) && model.journal.hasCurrentRenderProof() && model.wantsSound()
         audio.setActive(enable,epoch:epoch)
-        guard enable,let camera=f.camera else{audioMixer.reset();audioElapsed=0;return}
+        guard enable,f.interior==nil,let camera=f.camera else{audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0;return}
         audioElapsed+=f.timestep
         guard audioElapsed>=0.1-1e-10 else{return}
         audioElapsed=max(0,audioElapsed-0.1)
@@ -299,6 +301,7 @@ final class V12SimulationHost {
                         if sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,1)==0{failure?("Sedan continuation commit mismatch");return nil}
                         intent=committed;active=mode;previousMode=mode;yaw=committed.yaw;lookOffset=committed.look
                         transitionHeading=saved.heading;pendingPlayerRestore=nil;resumedMotion=true
+                        interior=saved.interior;model.setInteriorOccupied(interior != nil)
                         model.journal.record("restoreV3","player mode=\(mode.rawValue) restored after native clearance")
                     }else{reject("generation changed at commit")}
                 }else if status != UInt32(NYC_DRIVE_WAITING) && status != UInt32(NYC_DRIVE_COLLISION){reject("no valid ground")}
@@ -306,9 +309,27 @@ final class V12SimulationHost {
                 // do not move the observer while the restore transaction waits.
             }
         }
+        // Interior domain has exclusive local movement; exterior remains
+        // at its verified return anchor and continues streaming.
+        var changedInterior=false
+        if canMove,!facadeComparison,pendingPlayerRestore==nil,active == .walk,intent.pending==nil,
+           model.takeInteriorAction(generation:intent.generation){
+            if var space=interior{
+                let action=space.interact()
+                if action == .exit{
+                    if nyc_world_probe_spawn(world,0,0.35)==NYC_DRIVE_CLEAR{
+                        interior=nil;model.setInteriorOccupied(false);changedInterior=true
+                        model.journal.record("interior","returned to exterior anchor")
+                    }else{model.journal.record("interior","return anchor obstructed; retained indoor state")}
+                }else{interior=space;changedInterior=true;model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")}
+            }else if nyc_world_walk_stats(world).ready != 0 && nyc_world_probe_spawn(world,0,0.35)==NYC_DRIVE_CLEAR{
+                interior=V13InteriorState();model.setInteriorOccupied(true);changedInterior=true
+                model.journal.record("interior","fictional pavilion entered from verified walking anchor")
+            }
+        }
         var enteredParkedVehicle=false
         var modeChanged=false
-        if canMove,!resumedMotion,pendingPlayerRestore==nil,let target=intent.pending {
+        if canMove,!resumedMotion,pendingPlayerRestore==nil,interior==nil,let target=intent.pending {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
             let d=nyc_world_drive_stats(world),r=nyc_world_ride_stats(world)
@@ -405,9 +426,9 @@ final class V12SimulationHost {
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
         }
-        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged
+        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged && !changedInterior
         let input=acceptsControls ? intent.effectiveInput : SIMD2<Double>.zero
-        let motionStep=resumedMotion || holdForProof ? 0:timestep
+        let motionStep=resumedMotion || holdForProof || changedInterior ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
@@ -418,7 +439,9 @@ final class V12SimulationHost {
             nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,water,motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
-            nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
+            if interior != nil{
+                if acceptsControls{interior?.move(x:input.x*c+input.y*s,z:-input.x*s+input.y*c,dt:motionStep)}
+            }else{nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)}
         case .helicopter:
             if previousMode != active && !enteredParkedVehicle { nyc_world_reset_flight(world,transitionHeading) }
             nyc_world_flight_step(world,input.x,-input.y,acceptsControls ? intent.effectiveLift:0,motionStep)
@@ -450,8 +473,8 @@ final class V12SimulationHost {
         let environment=facadeComparison ? baseline:weather.apply(to:baseline,localCoverage:localCloud)
         // Use the player eye, not the orbit camera. Only apply roof shelter
         // to the first-person walking view; missing cells remain exposed.
-        let roofCovered=active == .walk && intent.firstPerson && walk.ready != 0 &&
-            nyc_world_roof_cover(world,stats.x,stats.z,walk.groundY+Double(active.eyeHeight))==1
+        let roofCovered=interior != nil || (active == .walk && intent.firstPerson && walk.ready != 0 &&
+            nyc_world_roof_cover(world,stats.x,stats.z,walk.groundY+Double(active.eyeHeight))==1)
         let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
@@ -497,10 +520,10 @@ final class V12SimulationHost {
             let d=nyc_world_capture_drive_continuation(world)
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
         }
-        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater):nil
+        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

@@ -293,3 +293,36 @@ precondition(deviceTrace.report().samples.last?.travelMeters["walk"]==5)
 deviceTrace.stop();traceSample(102,2,true,31)
 precondition(deviceTrace.report().samples.count==4)
 print("V12 device QA: completed frame intervals, P50/P95/P99 bins, invalid GPU time, movement, lifecycle gaps, bounded stop PASS")
+
+
+var pavilion=V13InteriorState()
+precondition(pavilion.valid && pavilion.interaction == .exit)
+for room in V13InteriorRoom.allCases{
+    let mesh=V13InteriorState.mesh(room)
+    precondition(mesh.count%3==0 && mesh.count/3>100 && mesh.count/3<=4096)
+    precondition(mesh.allSatisfy{$0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite})
+    precondition(pavilion.room==room)
+    pavilion.x=0;pavilion.z=0
+    precondition(pavilion.interact() == .amenity)
+    if let next=V13InteriorRoom(rawValue:room.rawValue+1){
+        for _ in 0..<25{pavilion.move(x:0,z:-1,dt:0.1)}
+        precondition(pavilion.interact() == .door(next) && pavilion.valid)
+    }
+}
+precondition(pavilion.visited==31 && pavilion.used==31 && pavilion.room.floor == -5)
+for room in V13InteriorRoom.allCases.reversed().dropLast(){
+    pavilion.x=0;pavilion.z=4.8
+    precondition(pavilion.interact() == .door(V13InteriorRoom(rawValue:room.rawValue-1)!))
+}
+precondition(pavilion.room == .lobby && pavilion.interaction == .none)
+pavilion.z=4.8
+precondition(pavilion.interact() == .exit)
+pavilion.x=0;pavilion.z=-1
+for _ in 0..<100{pavilion.move(x:-1,z:0,dt:0.1)}
+precondition(pavilion.valid && pavilion.x > -1.5)
+var indoorEvidence=scene(currentScene,terrain:10)
+indoorEvidence.interiorRoom=0;indoorEvidence.interiorTriangles=120
+precondition(indoorEvidence.classification=="interior")
+indoorEvidence.interiorTriangles=0
+precondition(indoorEvidence.classification==nil)
+print("V13 pavilion all five rooms, amenities, collision, return and geometry evidence PASS")
