@@ -5,6 +5,7 @@ import {verifyLandmarkAudit} from './landmark-audit.mjs';
 import {verifyMaterialPack} from './material-protocol.mjs';
 import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
+import {verifyLandUse} from './urban-environment.mjs';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
 const packs=[['lines','nyc-native-lines.v1',64,48],['massing','nyc-native-massing.v2',64,48],['skyline','nyc-native-massing.v2',256,48],['static','nyc-native-static.v1',64,48],['scenery','nyc-native-static.v1',64,48],['street','nyc-native-static.v1',64,48],['boroughs','nyc-native-boroughs.v1',256,64],['terrain','nyc-native-static.v1',256,48]];
 for(const [name,schema,cell,record] of packs){
@@ -41,6 +42,9 @@ for(const [name,schema,cell,record] of packs){
  if(cursor!==data.length)throw Error(stem+' incomplete coverage');
  console.log(stem+' verified: '+data.length+' bytes; '+index.chunks.length+' cells');
 }
+const landUse=JSON.parse(await readFile(resolve(dir,'world-land-use.index.json'),'utf8'));
+verifyLandUse(landUse,await readFile(resolve(dir,'world-land-use.rgba')));
+console.log('Original land use verified: '+JSON.stringify(landUse.coverage));
 const furniture=JSON.parse(await readFile(resolve(dir,'furniture.index.json'),'utf8'));
 const fm=await readFile(resolve(dir,'furniture-mesh.bin')),fp=await readFile(resolve(dir,'furniture-poses.bin'));
 if(furniture.schema!=='nyc-native-furniture.v1'||fm.length!==furniture.meshBytes||fp.length!==furniture.poseBytes||fp.length!==furniture.instanceCount*80||createHash('sha256').update(fm).digest('hex')!==furniture.meshSHA256||createHash('sha256').update(fp).digest('hex')!==furniture.poseSHA256)throw Error('furniture digest');

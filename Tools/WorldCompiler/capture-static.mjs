@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
 import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterialParameters} from './material-protocol.mjs';
 import {createAttributeCapture,injectBoroughUV} from './geometry-attributes.mjs';
+import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {sourceScope,injectManhattanRestoration,facadeInstanceParameters} from './landmark-restoration.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
@@ -68,7 +69,7 @@ await build({
   plugins:[{name:'capture-original-ground',setup(b){
     b.onLoad({filter:/tsl-materials\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'tsl-materials.js'))return;
-      return {contents:injectTSLMaterialParameters(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
+      return {contents:injectUrbanTSL(injectTSLMaterialParameters(await readFile(args.path,'utf8'))),loader:'js',resolveDir:dirname(args.path)};
     });
     b.onLoad({filter:/landmarks\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'landmarks.js'))return;

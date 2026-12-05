@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
 import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterialParameters} from './material-protocol.mjs';
 import {createAttributeCapture,injectBoroughUV} from './geometry-attributes.mjs';
+import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {sourceScope,injectTerrainRestoration} from './landmark-restoration.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture'),original=resolve(root,'boroughs.js');
@@ -34,7 +35,7 @@ globalThis.nycCaptureTerrain=()=>{
      const key=rgb.toString(16).padStart(6,'0');
      stats.landmarkSwatches[key]=(stats.landmarkSwatches[key]??0)+1;
    }
-   const materialID=registry.register(obj.material,rgb);
+   const materialID=registry.register(obj.material,rgb,obj.name==='Palisades'?{ridge:1}:undefined);
    const scope=ground?'ground':sourceScope(obj);
    addGeometryAudit(emittedScopes,ground?'ground':'landmark',obj.geometry,obj.material,obj.isInstancedMesh?obj.count:1);
    const n=idx?idx.count:pos.count;
@@ -65,11 +66,11 @@ globalThis.nycCaptureTerrain=()=>{
 plugins:[{name:'original-borough-list',setup(b){
     b.onLoad({filter:/tsl-materials\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'tsl-materials.js'))return;
-      return {contents:injectTSLMaterialParameters(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
+      return {contents:injectUrbanTSL(injectTSLMaterialParameters(await readFile(args.path,'utf8'))),loader:'js',resolveDir:dirname(args.path)};
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
  if(resolve(args.path)!==original)return;
- const source=injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(await readFile(args.path,'utf8'))))));
+ const source=injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(injectUrbanBorough(await readFile(args.path,'utf8')))))));
  if(source.split(anchor).length!==2)throw Error('borough capture anchor changed');
  patched++;
  return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
