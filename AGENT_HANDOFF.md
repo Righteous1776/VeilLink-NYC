@@ -80,3 +80,25 @@ Repository checkout branch above; npm ci; node Scripts/verify-source-integrity.m
 Decode Owner V7 export locally (not commit raw user records): JSON -> base64 decode journal -> parse JSONL. Compare code, seq, generation, lifecycleEpoch, state, monotonicElapsedMs, activeElapsedMs and evidence; don't use wall clock. Actual artifact from GH Actions is the authoritative run evidence. Exact earlier V7 desktop and HDR source proof was already handed to PR #19. 
 Rollback: keep release/v0.3.0-rc.1 at 0338e15 and main untouched. Revert eeaf07b in candidate if it worsens runtime, preserve lifecycle fix independently where validated. Never use a broken historical release as stable. 
 **Bottom line:** do not tell Owner another IPA is fixed until actual iOS evidence. This is a real repair candidate plus an explicit handoff, not a victory declaration.
+ 
+## 7. Last update — observed actual staged desktop first GPU completion
+First new desktop job 145468779308 / run 47455787986 failed the strict proof assertion (not the dependency installation, even though the whole command step contains both). **226/226 JavaScript tests passed** (111+115). Native-policy job PASS. Artifact 15904896274, download and inspect events.json/verdict.json/failure.png, ZIP reported SHA256 1f1e016cbff9f0ac794f4750de6baf2feca2d307bd36d53237703277e1fc29aa.
+ 
+Actual events from events.json (monotonic browser host):
+- 412.876786409: v7-staged-scene-mrt-begin
+- 442.799674839: v7-staged-scene-mrt-completed (~29.923s, software renderer, includes CPU issue/fence)
+- 442.804280099: v7-staged-postfx-begin
+- 442.998405025: v7-staged-postfx-submitted
+- 443.402544520: v7-first-gpu-completed
+- No JS page errors or blocked network requests. Zero *accepted* proof packets. Thus actual full scene+postFX commands and both fences completed on desktop, NOT yet verified visible output. No positive INT03 claim.
+- First desktop mock host sent probe immediately at adapter-ready, unlike real native host which waits for first-gpu-completed. First animation tick can be zero, and buildProofPacket correctly refuses tick=0. This is a plausible explanation for the rejected packet, not proved until retest. Fixed ONLY test orchestration in sibling f7689989660d31a9df6c24157539ed51400d3001, run 47456441839; this same test script is copied to this handoff branch. It now waits for real first fence signal, still requires all original 3 correlated positive samples and increasing tick/frame counts. No product code change, no gate relaxation.
+ 
+Snapshot at final handoff commit:
+iOS run 47455610648 (source eeaf07b):
+bake 145468170069: completed/success, active=none, failed=none
+build-and-smoke 145468545544: in_progress/not final, active=Run full-quality actual iOS simulator cold launch (INT03), failed=none
+Desktop retest run 47456441839 (same runtime source; harness timing fix):
+desktop-city 145470973280: in_progress/not final, active=Run pip install playwright==1.56.0, failed=none
+native-policies 145470973703: completed/success, active=none, failed=none
+ 
+**Re-query these run IDs before editing or launching another workflow.** Do not use this snapshot as the latest status; active jobs are not finished. Native simulator Xcode Release compilation has now passed; actual cold start is the remaining decisive test. If it fails, download the failure evidence and follow section 4. Do not claim staged render fixed until device/runtime gates are met. If desktop retest fails for a different reason, inspect exact artifact rather than guessing. The earlier [skip ci] docs-only commit and this [skip ci] docs/harness sync avoid triggering duplicate macOS work.

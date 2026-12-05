@@ -24,19 +24,20 @@ with sync_playwright() as p:
       window.__NYC_IOS_MAJOR__=26;window.__NYC_FORCE_WEBGL2__=true;window.__NYC_NATIVE_GAME_UI__=false;
       window.__NYC_PLATFORM__={schema:1,maximumFPS:60,environmentPack:true,submissionTile:64,thermalState:0,lowPowerMode:false};
       window.webkit={messageHandlers:{nycEnvironment:{postMessage:p=>window.nycReadFace(p.preset,p.lod,p.face)},
-       nycCheckpoint:{postMessage:async()=>''},veillinkGame:{postMessage:p=>{window.nycDesktopStage(p);if(p.type==='nyc.failure')window.nycFailed=p.detail||'failure'}}}};
+       nycCheckpoint:{postMessage:async()=>''},veillinkGame:{postMessage:p=>{window.nycDesktopStage(p);if(p.stage==='v7-first-gpu-completed')window.nycFirstFence=true;if(p.type==='nyc.failure')window.nycFailed=p.detail||'failure'}}}};
       window.__NYC_DIAGNOSTIC__=(event,detail)=>{if(/failure|error|lost/.test(event))window.nycDesktopStage({type:'diagnostic',stage:event,detail:JSON.stringify(detail).slice(0,300)});};
     """)
     proofs=[]
     try:
         page.goto((ROOT/"Assets/City/index.html").as_uri(),wait_until="domcontentloaded",timeout=120000)
-        page.wait_for_function("window.__NYC_V7_PROBE__ || window.nycFailed",timeout=300000)
+        page.wait_for_function("(window.__NYC_V7_PROBE__ && window.nycFirstFence===true) || window.nycFailed",timeout=300000)
         if page.evaluate("window.nycFailed||null"):raise RuntimeError(page.evaluate("window.nycFailed"))
         for token in range(1,4):
             if token>1:page.wait_for_timeout(4500)
             request={"sessionID":scope["sessionID"],"generation":1,"lifecycleEpoch":0,"requestToken":token}
             packet=page.evaluate("r=>Promise.race([window.__NYC_V7_PROBE__(r),new Promise(resolve=>setTimeout(()=>resolve(null),45000))])",request)
-            assert packet and packet["quality"]=="original" and packet["backend"]=="webgl2" and packet["completionKind"]=="gpu-completed"
+            assert packet is not None, f"missing scoped packet at token {token}; last events={events[-6:]}; page errors={errors}"
+            assert packet["quality"]=="original" and packet["backend"]=="webgl2" and packet["completionKind"]=="gpu-completed"
             assert packet["width"]==844 and packet["height"]==390 and packet["visualEvidence"]=="verified"
             raw=bytes(packet["rgba"]);assert len(raw)==64
             levels=[(54*raw[i]+183*raw[i+1]+19*raw[i+2])/256 for i in range(0,64,4)]
