@@ -52,6 +52,36 @@ jobs:
           cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
           cmp Build/NativeWorld/world-massing.bin "$APP/NativeWorld/world-massing.bin"
           cmp Build/NativeWorld/world-massing.index.json "$APP/NativeWorld/world-massing.index.json"
+      - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V8-Simulator-App
+          path: Build/V8SimulatorApp.tar.gz
+          if-no-files-found: error
+  ios-visual-smoke:
+    needs: ios-build
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-Simulator-App
+          path: Build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Pillow
+      - run: |
+          mkdir -p Build/V8Simulator Build/V8Visual
+          tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
+          python Tests/Native/simulator-massing-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V8-Simulator-Visual-Evidence
+          path: Build/V8Visual/
+          if-no-files-found: warn
   world-compiler:
     runs-on: ubuntu-24.04
     steps:

@@ -3,6 +3,7 @@ import UIKit
 import MetalKit
 import QuartzCore
 import simd
+import os
 
 // Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
@@ -108,6 +109,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
     private var lastReport: CFTimeInterval = 0
+    private let logger = Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native")
+    private var proofLogged = false
+    private let proofLock = NSLock()
+    private func logFirstMassing(_ instances:Int) {
+        proofLock.lock(); defer { proofLock.unlock() }
+        guard !proofLogged else { return }
+        proofLogged = true
+        logger.notice("V8_MASSING_GPU_COMPLETED instances=\(instances,privacy:.public)")
+    }
     init(model: NYCV8PreviewModel) { self.model = model; super.init() }
     deinit { nyc_world_destroy(world) }
 
@@ -218,7 +228,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         command.addCompletedHandler { [weak self] cb in
             defer { semaphore.signal() }
             if cb.status != .completed { self?.report("FAIL: GPU \(cb.error?.localizedDescription ?? "command error")") }
-            else if shouldReport { self?.report(hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) }
+            else {
+                if hasLines && issue == nil { self?.logFirstMassing(count3D) }
+                if shouldReport { self?.report(hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) }
+            }
         }
         command.present(drawable)
         submitted = true

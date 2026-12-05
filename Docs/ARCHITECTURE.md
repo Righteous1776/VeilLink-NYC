@@ -36,3 +36,7 @@ Lanes may develop concurrently using explicit component contracts and scoped dir
 - **Runtime/bridge.js**: an intentionally passive protocol boundary, no actual Bluetooth/LAN link and no encryption keys in browser.
 - **Packages/VeilLinkCoreAdapter** (future): independently tested Swift Package for game transport and security; inspect original VeilLink protocols before porting.
 - **Data flow**: native owns peer identity, authenticated encrypted transport and message acceptance; renderer owns visuals and game actions. Players store same city files locally. No 3D world streaming over BLE.
+
+## V8 visual evidence gate
+
+The native CI builds and packages both world packs, then a separate simulator job launches `--nyc-v8-native-preview`. It requires a completed Metal command with nonempty massing and a landscape screenshot with measurable central scene colors. Screenshots, GPU log and result JSON are uploaded even when the gate fails. This is a smoke heuristic, not an original-fidelity comparison or physical A15 performance result. Unknown-width source roads remain in the line pack and are explicitly counted rather than assigned invented widths.
