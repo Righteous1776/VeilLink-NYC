@@ -1,6 +1,6 @@
 #include "NYCV9Environment.h"
 using namespace metal;
-struct BoroughOut {float4 position [[position]];float3 color;float2 uv;uint style [[flat]];uint face [[flat]];float seed [[flat]];};
+struct BoroughOut {float4 position [[position]];float3 color;float2 uv;uint style [[flat]];uint face [[flat]];float seed [[flat]];float legacy [[flat]];};
 vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *records [[buffer(0)]],constant float4 &u [[buffer(1)]],const device uint *visible [[buffer(2)]],constant float4 &mode [[buffer(3)]]){
     const float3 corners[8]={float3(-1,0,-1),float3(1,0,-1),float3(1,0,1),float3(-1,0,1),float3(-1,1,-1),float3(1,1,-1),float3(1,1,1),float3(-1,1,1)};
@@ -19,9 +19,9 @@ vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
     BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     float3 base=float3(c.z,c.w,d.x);
-    o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : saturate(v9Fog(base*v9Lighting(n,p.y),camera-p));
+    o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : v9Fog(v9Decode(base)*v9Lighting(n,p.y),camera-p);
     o.uv=float2(face==1||face==3?local.x+b.x*.5:local.z+b.z*.5,local.y);
-    o.style=uint(a.w);o.face=face;o.seed=c.y;return o;
+    o.legacy=mode.w;o.style=uint(a.w);o.face=face;o.seed=c.y;return o;
 }
 fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]]){
     if(in.face==0)return float4(in.color,1);
@@ -32,7 +32,7 @@ fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]]){
     // analytically instead of introducing aliasing or discarding buildings.
     float coverage=4*limits.x*limits.y;
     if(fade>.001){float2 mask=1-smoothstep(limits-width,limits+width,abs(fract(grid)-.5));coverage=mix(coverage,mask.x*mask.y,fade);}
-    return float4(mix(in.color,float3(.13,.22,.28),coverage*.65),1);
+    return float4(mix(in.color,in.legacy>.5?float3(.13,.22,.28):v9Decode(float3(.13,.22,.28)),coverage*.65),1);
 }
 
 // The four uints match MTLDrawPrimitivesIndirectArguments. The CPU initializes

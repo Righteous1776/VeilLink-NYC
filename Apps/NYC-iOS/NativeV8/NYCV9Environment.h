@@ -3,8 +3,14 @@
 #include <metal_stdlib>
 using namespace metal;
 // Golden-hour source defaults: Engine/Scene/js/tsl-materials.js cityUniforms.
-// Display-space approximation until a common HDR/linear render target is added.
-inline float3 v9EnvRGB(uint c){return float3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0;}
+// Scene-referred linear radiance. Legacy branches bypass this conversion.
+inline float3 v9Decode(float3 c){
+    c=max(c,0.0f);return select(c/12.92,pow((c+.055)/1.055,float3(2.4)),c>0.04045);
+}
+inline float3 v9Encode(float3 c){
+    c=max(c,0.0f);return select(c*12.92,1.055*pow(c,float3(1.0/2.4))-.055,c>0.0031308);
+}
+inline float3 v9EnvRGB(uint c){return v9Decode(float3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0);}
 inline float3 v9Sun(){return normalize(float3(-.66,.34,-.67));}
 inline float3 v9Sky(float elevation){
     return mix(v9EnvRGB(0xebd1b5),v9EnvRGB(0x2c568c),saturate(elevation*1.4));
@@ -13,8 +19,8 @@ inline float3 v9Lighting(float3 normal,float y,float visibility=1.0f){
     float3 n=normalize(normal);
     float canyon=mix(.72,1.0,smoothstep(0.0,65.0,y));
     float skyWeight=.55+.45*saturate(n.y*.5+.5);
-    float3 ambient=float3(.67,.73,.82)*canyon*skyWeight;
-    float3 sunlight=v9EnvRGB(0xffca92)*max(dot(n,v9Sun()),0.0f)*.68*visibility;
+    float3 ambient=float3(.42,.49,.63)*canyon*skyWeight;
+    float3 sunlight=v9EnvRGB(0xffca92)*max(dot(n,v9Sun()),0.0f)*1.65*visibility;
     float bounce=smoothstep(0.0,14.0,y)*(1-smoothstep(22.0,75.0,y));
     return ambient+sunlight+v9EnvRGB(0xe89c68)*bounce*.52*.16;
 }

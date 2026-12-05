@@ -15,7 +15,7 @@ constant V9Style v9Styles[6]={
     {0x3c3631,0x3c3631,0x242220,2.5,3.8,.64,.72,.88,81.9},
     {0xb0bcc8,0xb0bcc8,0x264664,2.9,4.1,.58,.48,.95,94.3}
 };
-inline float3 v9RGB(uint c){return float3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0;}
+inline float3 v9RGB(uint c){return v9EnvRGB(c);}
 inline float v9Hash(float2 p){
     float3 q=fract(float3(p.x,p.y,p.x)*.1031);
     q+=dot(q,q.yzx+33.33);
@@ -111,7 +111,12 @@ inline float4 v8LegacyFacade(MassOut in) {
 }
 
 fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
-    if(in.legacy>.5 || in.material>=6)return v8LegacyFacade(in);
+    if(in.legacy>.5)return v8LegacyFacade(in);
+    if(in.material>=6){
+        float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
+        float vis=v9ShadowVisibility(shadow,in.shadowPosition,in.normal);
+        return float4(v9Fog(albedo*v9Lighting(in.normal,in.worldY,vis),in.viewVector),1);
+    }
     V9Style s=v9Styles[in.material];
     bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;
     bool blank=in.wallKind>=3,front=in.wallKind<=1;
@@ -123,7 +128,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 light=v9Lighting(normal,in.worldY,visibility);
     if(in.face<2){
         float grain=v9Hash(floor(in.wallUV*2));
-        return float4(saturate(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector)),1);
+        return float4(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector),1);
     }
     float width=max(in.wallWidth,.001f),pier=masonry?min(1.2f,width*.2f):0.0f;
     float inner=max(width-2*pier,.001f);
@@ -172,7 +177,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     // silhouettes, not original 3D room ray intersection.
     float room=v9Hash(float2(floor(id.x/3),id.y)+s.seed);
     float curtain=step(paneUV.x,.10+.16*room)+step(.90-.16*room,paneUV.x);
-    float3 interior=mix(float3(.055,.065,.075),warm*(.24+.34*room),lit);
+    float3 interior=mix(v9Decode(float3(.055,.065,.075)),warm*(.24+.34*room),lit);
     interior=mix(interior,interior*.48,saturate(curtain)*detail);
     float grime=.52+.25*(1-smoothstep(0.0f,.32,paneUV.y));
     float3 glazed=mix(interior,glass,grime);
@@ -194,7 +199,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 city=mix(v9RGB(0x17232e),v9RGB(0x9b7956),reflectedWindows*.42);
     float3 environment=mix(sky,city,reflected*.62);
     float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
-    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(.5,.33,.16)*visibility;
+    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(2.0,.98,.36)*visibility;
     float opening=0,frame=0;
     if(!solid&&!door){
         if(masonry){
@@ -222,5 +227,5 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
         result=mix(result,trim*light*.85,surround);
         result=mix(result,mix(paint*light,pane,transom),entry);
     }
-    return float4(saturate(v9Fog(result,in.viewVector)),1);
+    return float4(v9Fog(result,in.viewVector),1);
 }

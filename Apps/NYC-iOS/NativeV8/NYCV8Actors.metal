@@ -28,5 +28,5 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
 fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
     if(in.legacy>.5)return float4(in.color,1);
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal);
-    return float4(saturate(v9Fog(in.color*v9Lighting(in.normal,in.localPosition.y,vis),in.viewVector)),1);
+    return float4(v9Fog(v9Decode(in.color)*v9Lighting(in.normal,in.localPosition.y,vis),in.viewVector),1);
 }

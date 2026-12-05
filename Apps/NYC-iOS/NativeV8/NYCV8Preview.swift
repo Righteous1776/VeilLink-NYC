@@ -275,6 +275,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var skyPipeline:MTLRenderPipelineState?
     private var skyDepth:MTLDepthStencilState?
     private var shadows:V9ShadowRenderer?
+    private var hdr:V9HDRRenderer?
     private var staticBuffers = [V8CellID:MTLBuffer]()
     private var massBuffer: MTLBuffer?
     private var massCount = 0
@@ -347,7 +348,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vs; desc.fragmentFunction = fs
-        desc.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
         desc.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .less; dd.isDepthWriteEnabled = true
@@ -360,6 +361,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
             skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
             shadows=try V9ShadowRenderer(device:device,library:library)
+            hdr=try V9HDRRenderer(device:device,library:library,output:view.colorPixelFormat)
             let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
             skyDepth=device.makeDepthStencilState(descriptor:sd)
             depth = device.makeDepthStencilState(descriptor: dd)
@@ -376,8 +378,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
             terrainRenderer=V8TerrainRenderer(directory:directory)
-            boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
-            actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
+            boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 shadows?.verify(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
@@ -498,6 +500,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
+            fatal("HDR scene allocation failed");return
+        }
+        defer {if !submitted {hdr.release(scene)}}
+        pass.colorAttachments[0].texture=scene.texture
+        pass.colorAttachments[0].storeAction = .store
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
@@ -567,6 +575,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         encoder.endEncoding()
+        guard hdr.composite(command:command,scene:scene.texture,drawable:drawable.texture,legacy:cameraMode.w>0.5) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now
@@ -593,7 +602,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}
         let nearGPU=(massBuffer?.length ?? 0)+staticGPU+sceneryGPU
         let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
-        let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4
+        let hdrBytes=scene.texture.width*scene.texture.height*8
+        let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
@@ -604,7 +614,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let hasLines = count3D > 0
         let semaphore = frames
         command.addCompletedHandler { [weak self] cb in
-            defer { semaphore.signal() }
+            defer { hdr.release(scene);semaphore.signal() }
             if cb.status != .completed { self?.fatal("GPU \(cb.error?.localizedDescription ?? "command error")") }
             else {
                 guard let self else{return}

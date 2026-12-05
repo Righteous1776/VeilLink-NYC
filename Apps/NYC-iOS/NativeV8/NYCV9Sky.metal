@@ -13,6 +13,6 @@ fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
     float3 ray=normalize(f+r*in.ndc.x*max(u.z,.1f)/1.7320508+up*in.ndc.y/1.7320508);
     float3 color=v9Sky(max(0.0f,ray.y));
     float sun=max(dot(ray,v9Sun()),0.0f);
-    color+=v9EnvRGB(0xffca92)*(pow(sun,24.0f)*.17+smoothstep(.99985f,.99997f,sun)*.85);
-    return float4(saturate(color),1);
+    color+=v9EnvRGB(0xffca92)*(pow(sun,24.0f)*.22+smoothstep(.99985f,.99997f,sun)*6.0);
+    return float4(color,1);
 }
