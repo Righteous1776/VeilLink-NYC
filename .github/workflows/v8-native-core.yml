@@ -5,6 +5,8 @@ on:
     paths:
       - 'Engine/Native/**'
       - 'Tests/Native/**'
+      - 'Tools/WorldCompiler/**'
+      - 'Engine/Scene/js/nyc-geodata.js'
       - 'Apps/NYC-iOS/NativeV8/**'
       - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
       - 'project.yml'
@@ -30,3 +32,17 @@ jobs:
       - run: |
           set -o pipefail
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  world-compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test Tests/Native/world-lines.test.mjs
+      - run: node Tools/WorldCompiler/compile-lines.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          path: Build/NativeWorld/
+          if-no-files-found: error

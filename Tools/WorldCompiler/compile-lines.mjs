@@ -1,0 +1,13 @@
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { GEO } from '../../Engine/Scene/js/nyc-geodata.js';
+import { buildLinePack } from './line-chunks.mjs';
+const source = await readFile(new URL('../../Engine/Scene/js/nyc-geodata.js',import.meta.url));
+const sourceHash=createHash('sha256').update(source).digest('hex');
+const out=resolve(process.argv[2]||'Build/NativeWorld');
+const {binary,index}=buildLinePack(GEO,sourceHash);
+await mkdir(out,{recursive:true});
+await writeFile(resolve(out,'world-lines.bin'),binary);
+await writeFile(resolve(out,'world-lines.index.json'),JSON.stringify(index)+'\n');
+console.log(JSON.stringify({schema:index.schema,chunks:index.chunks.length,sourceCount:index.sourceCount,segments:index.segments,fragments:index.fragments,bytes:index.bytes,sha256:index.binarySHA256}));
