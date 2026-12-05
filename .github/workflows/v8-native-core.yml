@@ -34,6 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
+      - run: mkdir -p Build/NativeWorld
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
