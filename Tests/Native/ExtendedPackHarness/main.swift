@@ -1,6 +1,6 @@
 import Foundation
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
-for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline] {
+for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
     let pack=try V8LinePack(directory:root,kind:kind)
     let json=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent(kind.stem+".index.json"))) as! [String:Any]
     let cells=json["chunks"] as! [[String:Any]]

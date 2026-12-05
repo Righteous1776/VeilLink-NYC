@@ -1,0 +1,97 @@
+import {build} from 'esbuild';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {resolve,dirname} from 'node:path';
+const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
+await mkdir(out,{recursive:true});
+const hits={street:0,grid:0,paint:0};
+await build({stdin:{resolveDir:root,sourcefile:'native-street-entry.js',contents:`
+import * as THREE from 'three/webgpu';
+import {buildCityGrid} from './city-grid.js';
+import {buildLandmarks} from './landmarks.js';
+import {buildStreetDetails} from './street-details.js';
+import {buildRoadNetwork} from './road-network.js';
+import {buildRoadPaint} from './road-paint.js';
+globalThis.nycCaptureStreet=()=>{
+ const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
+ const street=buildStreetDetails(scene);
+ const graph=buildRoadNetwork(grid.sidewalks,[...grid.footprints,...landmarks.colliders,...street.footprints]);
+ const paint=buildRoadPaint(scene,graph);
+ scene.updateMatrixWorld(true);
+ const triangles=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,paintStrips:0,trees:street.nativeTrees.length};
+ const matrix=new THREE.Matrix4(),world=new THREE.Matrix4(),pos=new THREE.Vector3();
+ function emit(obj){
+   if(!obj.isMesh||!obj.visible||obj.count===0||obj.material?.transparent||obj.geometry?.isInstancedBufferGeometry)return;
+   const g=obj.geometry,p=g?.attributes?.position,idx=g?.index;
+   if(!p||p.itemSize!==3||Array.isArray(obj.material))throw Error('unsupported street mesh');
+   const n=idx?idx.count:p.count;if(n%3)throw Error('nontriangle street mesh');
+   const count=obj.isInstancedMesh?obj.count:1;
+   const rgb=obj.userData.nativeRGB??obj.material?.color?.getHex()??0x73777a;
+   stats.furnitureMeshes++;stats.furnitureInstances+=count;
+   for(let inst=0;inst<count;inst++){
+     if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);}
+     else world.copy(obj.matrixWorld);
+     for(let i=0;i<n;i+=3){
+       for(let j=0;j<3;j++){pos.fromBufferAttribute(p,idx?idx.getX(i+j):i+j).applyMatrix4(world);triangles.push(pos.x,pos.y,pos.z);}
+       triangles.push(rgb,1);stats.furnitureTriangles++;
+     }
+   }
+ }
+ street.group.traverse(emit);
+ grid.nativeFurniture.forEach(emit);
+ // Original paint strip parameters and dash phase captured from the actual generator.
+ // Keep actual painted intervals instead of drawing entire dashed strips solid.
+ const strips=paint.userData.nativePaint;
+ for(const [ax,az,bx,bz,w,rgb,period,duty,phase,flow] of strips){
+   const length=Math.hypot(bx-ax,bz-az),dx=(bx-ax)/length,dz=(bz-az)/length;
+   if(length<.05)continue;
+   const sx=-dz*w*.5,sz=dx*w*.5;
+   function segment(start,end){
+     if(end-start<.00001)return;
+     const A=[ax+dx*start-sx,.075,az+dz*start-sz],B=[ax+dx*start+sx,.075,az+dz*start+sz];
+     const C=[ax+dx*end+sx,.075,az+dz*end+sz],D=[ax+dx*end-sx,.075,az+dz*end-sz];
+     triangles.push(...A,...B,...C,rgb,2,...A,...C,...D,rgb,2);stats.paintStrips++;
+   }
+   if(duty>=1){segment(0,length);continue;}
+   const min=Math.min(phase,phase+length*flow),max=Math.max(phase,phase+length*flow);
+   for(let k=Math.floor(min/period)-1;k<=Math.ceil(max/period);k++){
+     const a=(period*(k+(1-duty)*.5)-phase)/flow,b=(period*(k+(1+duty)*.5)-phase)/flow;
+     segment(Math.max(0,Math.min(a,b)),Math.min(length,Math.max(a,b)));
+   }
+ }
+ if(stats.paintStrips<1000||stats.furnitureInstances<100||stats.trees<100)throw Error('missing original street content');
+ return {triangles,stats,treeSites:street.nativeTrees};
+};
+`},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'street.js'),
+plugins:[{name:'original-street-capture',setup(b){
+ b.onLoad({filter:/(street-details|city-grid|road-paint)\.js$/},async args=>{
+  const path=resolve(args.path);if(!path.startsWith(root+'/'))return;
+  let src=await readFile(path,'utf8');
+  function replace(a,b){if(src.split(a).length!==2)throw Error('capture anchor changed: '+a);src=src.replace(a,b);}
+  if(path===resolve(root,'street-details.js')){
+    hits.street++;
+    replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions};\n  const treeField = createTreeField(scene, treePositions);');
+    // Capture static signal housing and unlit lens color, not frozen live signals.
+    replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow||mat===pedGlobeGlow)inst.userData.nativeRGB=0xd4d2c8;\n    group.add(inst);');
+    replace('    group.add(shaft);','    // Volumetric shafts are not opaque geometry.');
+    replace('  group.add(steamInstancedSprites);','  // Steam sprites require their original transparent animation.');
+  }else if(path===resolve(root,'city-grid.js')){
+    hits.grid++;
+    replace('  if (benchMatrices.length) {','  const nativeFurniture=[];\n  if (benchMatrices.length) {');
+    replace('    group.add(benchInst);','    group.add(benchInst);nativeFurniture.push(benchInst);');
+    replace('    group.add(poleInst, globeInst);','    group.add(poleInst, globeInst);nativeFurniture.push(poleInst,globeInst);');
+    replace('return { group, sidewalks, footprints, highwayLanes, colliders };','return { group, sidewalks, footprints, highwayLanes, colliders, nativeFurniture };');
+  }else if(path===resolve(root,'road-paint.js')){
+    hits.paint++;
+    replace('  const position = [];','  const nativePaint=[];\n  const position = [];');
+    replace('    if (len < 0.05) return;','    if (len < 0.05) return;\n    nativePaint.push([ax,az,bx,bz,w,col.getHex(),period,duty,phase,flow]);');
+    replace("  mesh.name = 'RoadMarkings';","  mesh.name = 'RoadMarkings';mesh.userData.nativePaint=nativePaint;");
+  }
+  return {contents:src,loader:'js',resolveDir:dirname(path)};
+ });
+}}]});
+if(Object.values(hits).some(n=>n!==1))throw Error('street hook count '+JSON.stringify(hits));
+const provenance={};
+for(const name of ['street-details.js','city-grid.js','city-config.js','road-network.js','road-paint.js','trees.js','landmarks.js','tsl-materials.js','nyc-geodata.js'])
+ provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
+await writeFile(resolve(out,'street-provenance.json'),JSON.stringify(provenance));

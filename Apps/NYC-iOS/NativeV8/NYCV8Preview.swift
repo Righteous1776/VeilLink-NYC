@@ -269,6 +269,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var staticStore: V8LineStore?
     private var sceneryStore: V8LineStore?
     private var skylineStore:V8LineStore?
+    private var streetStore:V8LineStore?
+    private var streetBuffers=[V8CellID:MTLBuffer]()
     private var skylineBuffer:MTLBuffer?
     private var skylineCount=0
     private var lastSkylineVisible=Set<V8CellID>()
@@ -372,8 +374,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin"]
+            let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","world-tree-sites.json"]
             for name in files {
                 let url=directory.appendingPathComponent(name)
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
@@ -382,6 +384,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
@@ -417,7 +420,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.snapshot().phase
         guard phase != .failed && phase != .suspended else{return}
-        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
         defer { if !submitted { frames.signal() } }
@@ -460,6 +463,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
         let skyline=skylineStore.reconcile(V9VisualCoverage.skyline(x:stats.x,z:stats.z,pressure:pressureLevel),trim:trimmed)
         let skylineVisible=Set(skyline.chunks.map(\.id))
+        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:4,pressure:pressureLevel),trim:trimmed)
+        let streetIDs=Set(street.chunks.map(\.id))
+        streetBuffers=streetBuffers.filter{streetIDs.contains($0.key)}
         let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))
         let physicalMass=snapshot.chunks.filter{physicalIDs.contains($0.id)}
         let physicalGround=staticSnapshot.chunks.filter{physicalIDs.contains($0.id)}
@@ -470,6 +476,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
+        for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
+            streetBuffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
+                guard let p=ptr.baseAddress else{return nil}
+                return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
+            }
+            if streetBuffers[chunk.id]==nil {allocationError=true}
+        }
         for chunk in staticSnapshot.chunks where !chunk.vertices.isEmpty && staticBuffers[chunk.id] == nil {
             let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
                 guard let base = ptr.baseAddress else { return nil }
@@ -599,6 +612,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             sceneryTriangles += chunk.vertices.count/3
         }
+        var streetTriangles=0
+        for chunk in street.chunks {
+            guard let buffer=streetBuffers[chunk.id] else{continue}
+            var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
+            encoder.setVertexBuffer(buffer,offset:0,index:0)
+            encoder.setVertexBytes(&params,length:16,index:1)
+            encoder.setVertexBytes(&origin,length:8,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            streetTriangles += chunk.vertices.count/3
+        }
         let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // This is a flat-color native approximation, not original water TSL.
@@ -626,31 +649,31 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let speed=Int(abs(drive.speed)*3.6)
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
         }
-        let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,
+        let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
             boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
-        let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
+        let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
-        let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened &&
+        let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
+        let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
-        let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes
+        let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)
         let cpuBytes=nearCPU+coarseCPU
         let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}
-        let nearGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)+staticGPU+sceneryGPU
+        let nearGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)+staticGPU+sceneryGPU+streetBuffers.values.reduce(0){$0+$1.length}
         let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let hdrBytes=scene.texture.width*scene.texture.height*8
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
-        let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
+        let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
         let captureLegacy=Int(cameraMode.w)
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
@@ -673,6 +696,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                 if facadeComparison && logMetrics && resourcesReady && issue==nil {
+                    self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                     self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}

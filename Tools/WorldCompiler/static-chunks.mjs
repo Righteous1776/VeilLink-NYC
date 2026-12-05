@@ -38,9 +38,9 @@ export function splitTriangle(tri,cell=CELL){
   if(Math.abs(covered-originalArea)>Math.max(1e-7,originalArea*1e-8))throw Error('triangle area not preserved');
   return out;
 }
-export function buildStaticPack(capture,provenance,cell=CELL){
+export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000){
   const flat=capture.triangles;
-  if(!Array.isArray(flat)||flat.length%11||flat.length/11>1_000_000)throw Error('invalid static capture');
+  if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');
   const cells=new Map();let fragments=0,degenerate=0;
   const counts={landmark:0,ground:0};
   for(let i=0;i<flat.length;i+=11){

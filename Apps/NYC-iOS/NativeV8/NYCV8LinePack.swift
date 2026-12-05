@@ -13,12 +13,12 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing, staticMesh, scenery, boroughs, terrain, skyline
+    case lines, massing, staticMesh, scenery, boroughs, terrain, skyline, street
     var stem: String {
-        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .skyline:return "world-skyline"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs"; case .terrain:return "world-terrain" }
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .skyline:return "world-skyline"; case .street:return "world-street"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs"; case .terrain:return "world-terrain" }
     }
     var schema: String {
-        switch self { case .lines:return "nyc-native-lines.v1"; case .massing,.skyline:return "nyc-native-massing.v2"; case .staticMesh,.scenery,.terrain:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing,.skyline:return "nyc-native-massing.v2"; case .staticMesh,.scenery,.terrain,.street:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
     }
     var vectorsPerRecord: Int { self == .lines ? 2 : self == .boroughs ? 4 : 3 }
     var cellMeters:Int { self == .boroughs || self == .terrain || self == .skyline ? 256 : 64 }
@@ -55,7 +55,7 @@ final class V8LinePack {
         let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL))
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
         guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
-              index.sourceCount > 0, index.sourceCount <= 1_000_000,
+              index.sourceCount > 0, index.sourceCount <= (kind == .street ? 2_000_000 : 1_000_000),
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
               index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
         else { throw V8PackError.invalid("Unsupported or truncated \(kind.stem): schema=\(index.schema), cell=\(index.cellMeters), record=\(index.recordBytes), expectedBytes=\(index.bytes), actualBytes=\(fileSize)") }
@@ -109,7 +109,7 @@ final class V8LinePack {
                     for j in stride(from:0,to:16,by:4){vertices.append(SIMD4(v[j],v[j+1],v[j+2],v[j+3]))}
                     continue
                 }
-                if kind == .staticMesh || kind == .scenery || kind == .terrain {
+                if kind == .staticMesh || kind == .scenery || kind == .terrain || kind == .street {
                     for j in 0..<3 {
                         let o = i+j*16
                         let v = (0..<4).map { Float(bitPattern:u32(o+$0*4)) }
