@@ -97,7 +97,7 @@ final class V8LinePack {
                           v.allSatisfy({$0.isFinite}), abs(v[0])<=1_000_000, abs(v[2])<=1_000_000,
                           abs(v[1])<=10_000, (3...5).allSatisfy({v[$0]>0 && v[$0]<=10_000}),
                           abs(v[6])<=7, v[7]>=0, v[7]<=1 else {
-                        throw V8PackError.invalid("Invalid massing record \\(id)")
+                        throw V8PackError.invalid("Invalid massing record \(id)")
                     }
                     vertices.append(SIMD4(v[0],v[1],v[2],Float(mat)))
                     vertices.append(SIMD4(v[3],v[4],v[5],v[6]))
@@ -216,6 +216,6 @@ final class V8LineStore {
         }
         let visible = sorted.compactMap { renderIDs.contains($0.id) ? cache[$0.id] : nil }
         return Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
-            error:fatal ?? (pressure ? "Active geography exceeds preview budget" : nil) ?? failed.values.sorted().first)
+            error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first)
     }
 }

@@ -18,3 +18,9 @@ test('rotated cross-cell box keeps one stable identity and identical bytes',()=>
   assert.equal(found[0][2].readFloatLE(24),40);
   assert.throws(()=>buildMassingPack([[{...box,h:NaN}],[],[],[],[],[]],geo,{}));
 });
+
+test('unknown-width roads remain in geographic source and are explicitly counted',()=>{
+  const a=buildMassingPack(buckets,{...geo,roads:[...geo.roads,['unknown',0,'TW',0,0,[1,1,4,4]]]},{});
+  assert.equal(a.index.counts.unknownWidthRoadRecords,1);
+  assert.equal(a.index.sourceCount,2);
+});

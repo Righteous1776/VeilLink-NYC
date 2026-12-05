@@ -3,7 +3,7 @@ export const CELL=64, STRIDE=48;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export function buildMassingPack(buckets,geo,provenance){
   if(!Array.isArray(buckets)||buckets.length!==6||geo.frame?.units!=='m')throw Error('invalid capture/frame');
-  const cells=new Map(), records=[],counts={building:0,road:0};
+  const cells=new Map(), records=[],counts={building:0,road:0,unknownWidthRoadRecords:0};
   function add(b,kind){
     const {x,y,z,w,h,d,ry,tone,mat}=b;
     if(![x,y,z,w,h,d,ry,tone].every(Number.isFinite)||Math.max(Math.abs(x),Math.abs(z))>1e6||
@@ -35,7 +35,10 @@ export function buildMassingPack(buckets,geo,provenance){
   // are not the original bridge elevations, joints, lanes or terrain.
   for(const r of geo.roads){
     const width=r[1],pts=r[5];
-    if(!Number.isFinite(width)||width<=0||!Array.isArray(pts)||pts.length%2)throw Error('invalid original road');
+    if(!Number.isFinite(width)||width<0||!Array.isArray(pts)||pts.length%2)throw Error('invalid original road');
+    // Source width 0 is unknown, not a zero-width physical road. Preserve its
+    // centerline in the line pack; do not invent a width or silently drop it.
+    if(width===0){counts.unknownWidthRoadRecords++;continue;}
     for(let i=0;i+3<pts.length;i+=2){
       const [x,z,X,Z]=pts.slice(i,i+4),len=Math.hypot(X-x,Z-z);
       if(!len)continue;
