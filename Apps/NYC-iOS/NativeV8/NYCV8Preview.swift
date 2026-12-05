@@ -308,7 +308,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     deinit { nyc_world_destroy(world) }
 
     private func report(_ message: String) {
-        DispatchQueue.main.async { [weak model] in model?.status = message }
+        DispatchQueue.main.async { [weak model] in
+            guard let model else{return}
+            if model.journal.snapshot().phase == .failed && !message.hasPrefix("FAIL:"){return}
+            model.status=message
+        }
     }
     private func fatal(_ message:String) {
         model.journal.transition(.failed,detail:message)
@@ -351,8 +355,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            guard ["world-massing","world-static","world-scenery","world-boroughs","world-terrain"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
-                fatal("offline NativeWorld required pack missing"); return
+            let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin"]
+            for name in files {
+                let url=directory.appendingPathComponent(name)
+                let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
+                guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
@@ -377,7 +385,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
-        guard model.journal.snapshot().phase != .failed else{return}
+        let phase=model.journal.snapshot().phase
+        guard phase != .failed && phase != .suspended else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
@@ -387,7 +396,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (input, trim, yaw, driving) = model.takeInput()
+        let (requestedInput, trim, yaw, requestedDriving) = model.takeInput()
+        let canMove=phase == .firstFrame || phase == .running
+        let input=canMove ? requestedInput:SIMD2<Double>.zero
+        let driving=canMove && requestedDriving
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
         let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
         nyc_world_set_pressure(world,pressureLevel)
@@ -537,10 +549,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
+        let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
+        if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
+        let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened &&
+            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
-        let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
+        let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)
@@ -563,7 +579,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let self else{return}
                 let journal=self.model.journal
                 guard journal.snapshot().phase != .failed && journal.snapshot().phase != .suspended else{return}
-                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue)
+                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -577,7 +593,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint?=issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint?=resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
                 }
                 if shouldReport {

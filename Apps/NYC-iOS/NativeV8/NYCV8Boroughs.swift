@@ -37,6 +37,8 @@ final class V8BoroughRenderer {
     private var count=0
     private var bounds=[V8CellID:(SIMD3<Float>,Float)]()
     private(set) var error:String?
+    private(set) var opened=false
+    private(set) var openFailure:String?
     private(set) var cpuBytes=0
     private(set) var gpuBytes=0
     private(set) var pending=0
@@ -98,6 +100,7 @@ final class V8BoroughRenderer {
         }}
         let snapshot=store.reconcile(demands,trim:pressure>=2)
         cpuBytes=snapshot.bytes;pending=snapshot.pending;error=snapshot.error
+        opened=snapshot.opened;openFailure=snapshot.openFailure
         let current=Set(snapshot.chunks.map(\.id))
         bounds=bounds.filter{current.contains($0.key)}
         let frustum=V8ViewFrustum(params:params,mode:mode)

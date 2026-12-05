@@ -8,6 +8,8 @@ final class V8TerrainRenderer {
     private let store:V8LineStore
     private var buffers=[V8CellID:MTLBuffer]()
     private(set) var error:String?
+    private(set) var opened=false
+    private(set) var openFailure:String?
     private(set) var cpuBytes=0
     private(set) var gpuBytes=0
     private(set) var pending=0
@@ -22,6 +24,7 @@ final class V8TerrainRenderer {
         }}
         let snap=store.reconcile(demands,trim:pressure>=2)
         error=snap.error;cpuBytes=snap.bytes;pending=snap.pending
+        opened=snap.opened;openFailure=snap.openFailure
         let current=Set(snap.chunks.map(\.id))
         buffers=buffers.filter{current.contains($0.key)}
         var total=0

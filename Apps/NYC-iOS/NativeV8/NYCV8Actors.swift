@@ -59,6 +59,7 @@ final class V8ActorRenderer {
     private var assets:V8ActorAssets?
     private var buffer:MTLBuffer?
     private(set) var error:String?
+    var ready:Bool {assets != nil && buffer != nil && error == nil}
     private let pipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }

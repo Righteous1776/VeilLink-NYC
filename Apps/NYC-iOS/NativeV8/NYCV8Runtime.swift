@@ -49,11 +49,11 @@ final class V8RuntimeJournal {
     func record(_ kind:String,_ detail:String) {
         lock.lock();defer{lock.unlock()};append(kind,detail)
     }
-    @discardableResult func completed(massing:Int,triangles:Int,issue:String?)->Bool {
+    @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true)->Bool {
         lock.lock();defer{lock.unlock()}
         guard phase != .failed && phase != .suspended else{return false}
         frames+=1
-        guard issue==nil,massing>100,triangles>100 else{return false}
+        guard issue==nil,resourcesReady,massing>100,triangles>100 else{return false}
         if firstFrameMS==nil {
             firstFrameMS=elapsed();phase = .firstFrame
             append("firstFrame","massing=\(massing) static=\(triangles)")

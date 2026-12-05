@@ -167,6 +167,9 @@ final class V8LineStore {
         let pending: Int
         let bytes: Int
         let error: String?
+        let opened:Bool
+        let activeReady:Bool
+        let openFailure:String?
     }
     private enum Reply {
         case opened(Result<V8LinePack,Error>)
@@ -252,8 +255,11 @@ final class V8LineStore {
                 }
             }
         }
+        let active=Set(sorted.filter{$0.priority == 1}.map(\.id))
+        let activeReady=pack != nil && !active.isEmpty && active.allSatisfy{cache[$0] != nil}
         let visible = sorted.compactMap { renderIDs.contains($0.id) ? cache[$0.id] : nil }
         return Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
-            error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first)
+            error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
+            opened:pack != nil,activeReady:activeReady,openFailure:fatal)
     }
 }
