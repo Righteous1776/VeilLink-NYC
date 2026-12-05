@@ -1,6 +1,6 @@
 #include "NYCV9Environment.h"
 using namespace metal;
-struct StaticOut { float4 position [[position]]; float3 color; };
+struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];};
 vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
     constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
     const float4 v=vertices[vid];
@@ -23,7 +23,12 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     uint rgb=uint(v.w);
     float3 color=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.0;
     float diffuse=.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
-    out.color=mode.w>.5 ? color*diffuse : saturate(v9Fog(color*v9Lighting(n,v.y),camera-p));
+    out.color=mode.w>.5 ? color*diffuse : color;
+    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;
     return out;
 }
-fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]]) {return float4(in.color,1);}
+fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
+    if(in.legacy>.5)return float4(in.color,1);
+    float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal);
+    return float4(saturate(v9Fog(in.color*v9Lighting(in.normal,in.localPosition.y,vis),in.viewVector)),1);
+}

@@ -274,6 +274,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var staticPipeline: MTLRenderPipelineState?
     private var skyPipeline:MTLRenderPipelineState?
     private var skyDepth:MTLDepthStencilState?
+    private var shadows:V9ShadowRenderer?
     private var staticBuffers = [V8CellID:MTLBuffer]()
     private var massBuffer: MTLBuffer?
     private var massCount = 0
@@ -358,6 +359,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
             skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
+            shadows=try V9ShadowRenderer(device:device,library:library)
             let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
             skyDepth=device.makeDepthStencilState(descriptor:sd)
             depth = device.makeDepthStencilState(descriptor: dd)
@@ -491,7 +493,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
+        guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
+            staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
+            legacy:cameraMode.w>0.5) else {fatal("Shadow depth target allocation or encoding failed");return}
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        encoder.setFragmentTexture(shadow,index:0)
         if cameraMode.w < 0.5,let skyPipeline,let skyDepth {
             encoder.setDepthStencilState(skyDepth)
             encoder.setRenderPipelineState(skyPipeline)
@@ -581,7 +587,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}
         let nearGPU=(massBuffer?.length ?? 0)+staticGPU+sceneryGPU
         let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
-        let gpuBytes=nearGPU+coarseGPU
+        let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)

@@ -43,6 +43,7 @@ struct MassOut {
     float worldY;
     float3 viewVector;
     float3 normal;
+    float3 shadowPosition;
     float tone [[flat]];
     float wallSeed [[flat]];
     float legacy [[flat]];
@@ -83,7 +84,7 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     out.wallKind=(uint(info.z)>>(wallIndex*3u))&7u;
     out.wallUV=float2((face==2||face==4)?local.x+dims.x*.5:local.z+dims.z*.5,local.y+dims.y*.5);
     out.wallHeight=dims.y; out.wallWidth=(face==2||face==4)?dims.x:dims.z;
-    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.tone=info.y;
+    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.tone=info.y;
     out.wallSeed=floor(info.w+(face==2?-37.0f:face==3?17.0f:face==4?37.0f:-17.0f));
     out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
     return out;
@@ -109,7 +110,7 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
     if(in.legacy>.5 || in.material>=6)return v8LegacyFacade(in);
     V9Style s=v9Styles[in.material];
     bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;
@@ -118,7 +119,8 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     float3 normal=normalize(in.normal),view=normalize(in.viewVector);
     // Provisional golden-hour illumination in display space. Full scene
     // linear HDR, shadows, AO and common lighting are a separate migration.
-    float3 light=v9Lighting(normal,in.worldY);
+    float visibility=v9ShadowVisibility(shadow,in.shadowPosition,normal);
+    float3 light=v9Lighting(normal,in.worldY,visibility);
     if(in.face<2){
         float grain=v9Hash(floor(in.wallUV*2));
         return float4(saturate(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector)),1);
@@ -192,7 +194,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     float3 city=mix(v9RGB(0x17232e),v9RGB(0x9b7956),reflectedWindows*.42);
     float3 environment=mix(sky,city,reflected*.62);
     float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
-    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(.5,.33,.16);
+    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(.5,.33,.16)*visibility;
     float opening=0,frame=0;
     if(!solid&&!door){
         if(masonry){
