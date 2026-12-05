@@ -46,3 +46,26 @@ let savedBytes=try JSONEncoder().encode(saved)
 precondition(V8ObserverCheckpoint.decode(savedBytes)?.parked==parked)
 let badParked=V8ObserverCheckpoint(x:0,z:0,yaw:0,parked:.init(x:1_000_001,z:0,y:0,heading:0))
 precondition(!badParked.valid)
+
+let scoped=V8RuntimeJournal()
+scoped.transition(.streaming)
+let epoch0=scoped.scope()
+let r0=scoped.beginGPUFrame(epoch:epoch0,now:1)!
+let r1=scoped.beginGPUFrame(epoch:epoch0,now:2)!
+precondition(scoped.beginGPUFrame(epoch:epoch0,now:3)==nil)
+scoped.setSurfacePaused(true,now:3)
+precondition(!scoped.checkGPUStall(now:100))
+scoped.setSurfacePaused(false,now:101)
+precondition(!scoped.finishGPUFrame(r0,now:102))
+precondition(!scoped.completed(massing:500,triangles:500,issue:nil,scope:epoch0))
+precondition(!scoped.checkGPUStall(now:116.9))
+precondition(scoped.checkGPUStall(now:117))
+precondition(scoped.currentPhase() == .failed)
+precondition(!scoped.finishGPUFrame(r1,now:118))
+precondition(scoped.diagnosticSnapshot().gpuOutstanding==0)
+let root=scoped.diagnosticSnapshot().firstFault?.sequence
+for i in 0..<1400 {scoped.record("metric","\(i)")}
+let full=scoped.diagnosticSnapshot()
+precondition(full.normal.count==1024 && full.droppedNormal>0 && full.firstFault?.sequence==root && root != nil)
+precondition(full.staleCallbacks==2)
+print("V12 architecture: scoped GPU receipts, pause-safe independent stall predicate, bounded diagnostic rings and first fault PASS")

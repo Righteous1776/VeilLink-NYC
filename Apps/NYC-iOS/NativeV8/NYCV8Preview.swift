@@ -35,10 +35,11 @@ final class NYCV8PreviewModel: ObservableObject {
         persist()
     }
     // Called on main. A retired session cannot overwrite its successor.
-    func persist(checkpoint next:V8ObserverCheckpoint?=nil) {
-        guard UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session else{return}
+    func persist(checkpoint next:V8ObserverCheckpoint?=nil,scope:UInt64?=nil) {
+        guard UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,scope.map({journal.accepts($0)}) ?? true else{return}
         let snapshot=journal.snapshot()
         phaseLabel=snapshot.phase.rawValue
+        V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
         if let bytes=try? JSONEncoder().encode(snapshot),bytes.count<=256*1024 {
             UserDefaults.standard.set(bytes,forKey:Self.journalKey)
         }
@@ -67,6 +68,8 @@ final class NYCV8PreviewModel: ObservableObject {
             let schema:Int
             let current:V8RuntimeJournal.Snapshot
             let previous:V8RuntimeJournal.Snapshot?
+            let diagnostics:V8RuntimeJournal.Diagnostics
+            let diagnosticsStorageError:String?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
             let cadence:V10FrameGovernor.Snapshot
@@ -85,7 +88,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
     }
     private let lock = NSLock()
     private var mobility = V10MobilityState()
@@ -473,6 +476,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
     private var simulationPaused=false
+    private var healthTimer:DispatchSourceTimer?
     private var worldAuthority=V12WorldAuthority()
     private var parkedSedan:V12ParkedSedan?
     private var lastWorldLog:CFTimeInterval=0
@@ -482,7 +486,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func setSimulationPaused(_ paused:Bool) {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
-        simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction();actorRenderer?.resetFraction()
+        simulationPaused=paused;model.journal.setSurfacePaused(paused);lastTime=nil;worldAuthority.resetFraction();actorRenderer?.resetFraction()
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var cycleElapsed:Double=0
@@ -509,12 +513,27 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         highestStaticProof=count
         logger.notice("V8_STATIC_GPU_COMPLETED session=\(self.model.journal.session,privacy:.public) triangles=\(count,privacy:.public)")
     }
-    init(model: NYCV8PreviewModel) { self.model = model; self.parkedSedan=model.checkpoint?.parked; self.audio=V12CityAudio(journal:model.journal); super.init() }
-    deinit { audio.setActive(false);nyc_world_destroy(world) }
+    init(model: NYCV8PreviewModel) {
+        self.model = model; self.parkedSedan=model.checkpoint?.parked; self.audio=V12CityAudio(journal:model.journal); super.init()
+        let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"nyc.native.health",qos:.utility))
+        timer.schedule(deadline:.now()+1,repeating:1,leeway:.milliseconds(100))
+        timer.setEventHandler{[weak self] in
+            guard let self,self.model.journal.checkGPUStall(now:ProcessInfo.processInfo.systemUptime) else{return}
+            self.audio.setActive(false)
+            // No fabricated completion or semaphore signal; fail closed.
+            let message="GPU stall: no command completion for 15 active seconds"
+            self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
+            V12DiagnosticArchive.shared.submit(self.model.journal.diagnosticSnapshot())
+            self.report("FAIL: "+message)
+            DispatchQueue.main.async{[weak model=self.model] in model?.persist()}
+        }
+        healthTimer=timer;timer.resume()
+    }
+    deinit { healthTimer?.cancel();audio.setActive(false);nyc_world_destroy(world) }
 
-    private func report(_ message: String) {
+    private func report(_ message: String,scope:UInt64?=nil) {
         DispatchQueue.main.async { [weak model] in
-            guard let model else{return}
+            guard let model,scope.map({model.journal.accepts($0)}) ?? true else{return}
             if model.journal.snapshot().phase == .failed && !message.hasPrefix("FAIL:"){return}
             model.status=message
         }
@@ -637,6 +656,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
+        let frameEpoch=model.journal.scope()
         guard !simulationPaused && phase != .failed && phase != .suspended else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
@@ -1154,14 +1174,25 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let completedStatic = staticTriangles
         let hasLines = count3D > 0
         let semaphore = frames
+        guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{return}
+        let journal=model.journal
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);semaphore.signal() }
-            if cb.status != .completed { self?.fatal("GPU \(cb.error?.localizedDescription ?? "command error")") }
+            let accepted=journal.finishGPUFrame(receipt)
+            guard accepted,let self else{return}
+            if cb.status != .completed {
+                let detail="GPU \(cb.error?.localizedDescription ?? "command error")"
+                if journal.scopedFailure(detail,epoch:frameEpoch){
+                    self.audio.setActive(false)
+                    self.logger.error("V8_RUNTIME_FAILURE session=\(journal.session,privacy:.public) reason=\(detail,privacy:.public)")
+                    V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+                    self.report("FAIL: "+detail)
+                    DispatchQueue.main.async{[weak model=self.model] in model?.persist()}
+                }
+            }
             else {
-                guard let self else{return}
-                let journal=self.model.journal
-                guard journal.snapshot().phase != .failed && journal.snapshot().phase != .suspended else{return}
-                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil)
+                guard journal.accepts(frameEpoch) else{return}
+                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -1199,11 +1230,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
-                    DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
+                    DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)}
                 }
                 if shouldReport {
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
-                        String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
+                        String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576),scope:frameEpoch)
                 }
             }
         }
