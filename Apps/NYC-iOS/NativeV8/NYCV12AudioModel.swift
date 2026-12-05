@@ -1,0 +1,92 @@
+import Foundation
+
+struct V12AudioSource: Equatable {
+    let id:UInt32
+    let x,y,z,speed:Double
+}
+struct V12AudioVoice: Equatable {
+    let id:UInt32
+    let x,y,z,gain,rate:Float
+}
+struct V12AudioFrame {
+    let voices:[V12AudioVoice]
+    let wind,rain,traffic,stepGain,playerGain,playerRate:Float
+    let playerKind:Int // 0 none, 1 motor, 2 rotor
+    let yaw:Float
+}
+struct V12AudioMixer {
+    private var lastDistance:Double?
+    private var strideRemainder=0.0
+    mutating func reset(){lastDistance=nil;strideRemainder=0}
+    static func unit(_ x:Double)->Double{x.isFinite ? max(0,min(1,x)):0}
+    mutating func sample(sources:[V12AudioSource],x:Double,y:Double,z:Double,yaw:Double,
+        playerSpeed:Double,playerKind:Int,walking:Bool,walkDistance:Double,
+        rain:Double,pressure:UInt32)->V12AudioFrame {
+        let limit=pressure>=2 ? 2:pressure==1 ? 4:6
+        let ordered=sources.compactMap{s -> (V12AudioSource,Double)? in
+            let d=hypot(hypot(s.x-x,s.z-z),s.y-y)
+            guard d.isFinite,d<=160,s.speed.isFinite else{return nil}
+            return (s,d)
+        }.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1<b.1}
+        var seen=Set<UInt32>()
+        let voices=ordered.filter{seen.insert($0.0.id).inserted}.prefix(limit).map{s,d in
+            let fade=Self.unit((160-d)/48)
+            return V12AudioVoice(id:s.id,x:Float(s.x-x),y:Float(s.y-y),z:Float(s.z-z),
+                gain:Float((0.12+Self.unit(abs(s.speed)/12)*0.12)*fade*fade),
+                rate:Float(0.7+Self.unit(abs(s.speed)/24)*1.35))
+        }
+        let speed=Self.unit(abs(playerSpeed)/32),wet=Self.unit(rain)
+        var step:Float=0
+        if walking,walkDistance.isFinite,walkDistance>=0 {
+            if let lastDistance,walkDistance>=lastDistance,walkDistance-lastDistance<=1 {
+                strideRemainder+=walkDistance-lastDistance
+                let stride=abs(playerSpeed)>2.35 ? 0.88:0.63
+                if strideRemainder>=stride {
+                    strideRemainder=strideRemainder.truncatingRemainder(dividingBy:stride)
+                    step=Float(0.12+0.12*Self.unit(abs(playerSpeed)/4.2))
+                }
+            }else{strideRemainder=0}
+            lastDistance=walkDistance
+        }else{reset()}
+        return .init(voices:Array(voices),wind:Float(0.035+0.14*speed+0.06*wet),
+            rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.count)/18)),
+            stepGain:step,playerGain:playerKind==0 ? 0:Float(0.14+0.13*speed),
+            playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0)
+    }
+}
+
+/// Deterministic procedural mono waveforms inspired by the original game's
+/// combustion pulses, filtered wind and transient footsteps; no external audio.
+enum V12AudioWave:CaseIterable {
+    case engine,rotor,wind,rain,traffic,footstep
+    static let rate=24000
+    func samples()->[Float] {
+        let n=self == .footstep ? 5520:Self.rate*2
+        var seed:UInt32=0x93a517d3,low=0.0,mid=0.0
+        var out=[Float]();out.reserveCapacity(n)
+        for i in 0..<n {
+            let t=Double(i)/Double(Self.rate)
+            seed=1664525 &* seed &+ 1013904223
+            let noise=Double(seed)/Double(UInt32.max)*2-1
+            low+=(noise-low)*0.012;mid+=(noise-mid)*0.16
+            let v:Double
+            switch self {
+            case .engine:
+                let cycle=(t*40).truncatingRemainder(dividingBy:1)
+                v=0.40*sin(2*Double.pi*40*t)+0.18*sin(2*Double.pi*80*t)+0.18*exp(-cycle*7)*sin(2*Double.pi*120*t)+mid*0.15
+            case .rotor:
+                let pulse=(t*20).truncatingRemainder(dividingBy:1)
+                v=sin(2*Double.pi*20*t)*0.22+exp(-pulse*5)*(0.30*mid+0.15*sin(2*Double.pi*60*t))
+            case .wind:v=low*1.7+mid*0.12
+            case .rain:v=(noise-mid)*0.34+mid*0.35
+            case .traffic:v=low*1.4+sin(2*Double.pi*55*t)*0.08+mid*0.08
+            case .footstep:
+                let sole=max(0,t-0.048)
+                v=(mid-low)*(1-exp(-t*1200))*exp(-t*65)+(noise-mid)*0.4*(1-exp(-sole*400))*exp(-sole*45)
+            }
+            let fade=min(1,Double(i)/240,Double(n-1-i)/240)
+            out.append(Float(max(-0.8,min(0.8,v*fade))))
+        }
+        return out
+    }
+}

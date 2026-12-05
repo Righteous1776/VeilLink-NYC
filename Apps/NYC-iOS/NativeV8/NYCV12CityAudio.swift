@@ -1,0 +1,164 @@
+import Foundation
+import AVFoundation
+
+/// One serial owner for AVAudioEngine, plus one coalesced mailbox from rendering.
+/// Audio failures never change game readiness. No mic, network, or background mode.
+final class V12CityAudio {
+    private final class Voice {
+        let node=AVAudioPlayerNode()
+        let pitch=AVAudioUnitVarispeed()
+        var id:UInt32?
+    }
+    private let queue=DispatchQueue(label:"nyc.audio.control",qos:.utility)
+    private let lock=NSLock()
+    private var pending:V12AudioFrame?
+    private var scheduled=false
+    private var wanted=false
+    private var interrupted=false
+    private var engine:AVAudioEngine?
+    private var environment:AVAudioEnvironmentNode?
+    private var motors:[Voice]=[]
+    private var player:Voice?
+    private var rotor:Voice?
+    private var beds:[AVAudioPlayerNode]=[]
+    private var foot:AVAudioPlayerNode?
+    private var footBuffer:AVAudioPCMBuffer?
+    private var tokens:[NSObjectProtocol]=[]
+    private var failed=false
+    private let journal:V8RuntimeJournal
+    init(journal:V8RuntimeJournal){
+        self.journal=journal
+        let center=NotificationCenter.default
+        tokens.append(center.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:nil){[weak self] note in
+            guard let self,let type=note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else{return}
+            let ended=type==AVAudioSession.InterruptionType.ended.rawValue
+            let options=note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            self.queue.async{[weak self] in
+                guard let self else{return}
+                self.interrupted = !ended || options & AVAudioSession.InterruptionOptions.shouldResume.rawValue == 0
+                if self.interrupted {self.engine?.pause()}
+                else if self.isWanted {self.failed=false;self.startIfNeeded()}
+            }
+        })
+        tokens.append(center.addObserver(forName:AVAudioSession.mediaServicesWereResetNotification,object:nil,queue:nil){[weak self] _ in
+            self?.queue.async{[weak self] in
+                guard let self else{return}
+                self.teardown();self.failed=false
+                if self.isWanted && !self.interrupted {self.startIfNeeded()}
+            }
+        })
+    }
+    deinit {
+        for token in tokens{NotificationCenter.default.removeObserver(token)}
+        engine?.stop()
+    }
+    private var isWanted:Bool{lock.lock();defer{lock.unlock()};return wanted}
+    func setActive(_ value:Bool){
+        lock.lock()
+        let changed=wanted != value
+        wanted=value
+        if !value {pending=nil}
+        lock.unlock()
+        guard changed else{return}
+        queue.async{[weak self] in
+            guard let self else{return}
+            if self.isWanted {self.failed=false;self.interrupted=false;self.startIfNeeded()}
+            else {self.teardown()}
+        }
+    }
+    func submit(_ frame:V12AudioFrame){
+        lock.lock()
+        guard wanted else{lock.unlock();return}
+        pending=frame
+        guard !scheduled else{lock.unlock();return}
+        scheduled=true;lock.unlock()
+        queue.async{[weak self] in self?.drain()}
+    }
+    private func drain(){
+        lock.lock();let frame=pending;pending=nil;scheduled=false;let active=wanted;lock.unlock()
+        guard active,!interrupted,let frame else{return}
+        startIfNeeded()
+        guard engine?.isRunning==true,let environment else{return}
+        // Relative listener coordinates avoid large city-coordinate precision loss.
+        environment.listenerPosition=AVAudio3DPoint(x:0,y:0,z:0)
+        environment.listenerVectorOrientation=AVAudio3DVectorOrientation(
+            forward:AVAudio3DVector(x:-sin(frame.yaw),y:0,z:-cos(frame.yaw)),
+            up:AVAudio3DVector(x:0,y:1,z:0))
+        let ids=Set(frame.voices.map{$0.id})
+        for v in motors where v.id.map({!ids.contains($0)}) ?? false {v.id=nil;v.node.volume=0}
+        for s in frame.voices {
+            guard let voice=motors.first(where:{$0.id==s.id}) ?? motors.first(where:{$0.id==nil}) else{continue}
+            voice.id=s.id;voice.node.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
+            voice.node.volume=s.gain
+        }
+        player?.node.volume=frame.playerKind==1 ? frame.playerGain:0
+        player?.pitch.rate=frame.playerRate
+        rotor?.node.volume=frame.playerKind==2 ? frame.playerGain:0
+        rotor?.pitch.rate=0.95+frame.playerRate*0.08
+        if beds.count==3{beds[0].volume=frame.wind;beds[1].volume=frame.rain;beds[2].volume=frame.traffic}
+        if frame.stepGain>0,let foot,let footBuffer {
+            foot.volume=frame.stepGain
+            foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
+            if !foot.isPlaying {foot.play()}
+        }
+    }
+    private func teardown(){
+        engine?.stop();engine=nil;environment=nil;motors=[];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil
+    }
+    private func startIfNeeded(){
+        guard isWanted,!interrupted,!failed,engine?.isRunning != true else{return}
+        do {
+            let session=AVAudioSession.sharedInstance()
+            try session.setCategory(.ambient,mode:.default,options:[])
+            try session.setActive(true)
+            if let engine {try engine.start();return}
+            let graph=AVAudioEngine(),env=AVAudioEnvironmentNode()
+            guard let format=AVAudioFormat(standardFormatWithSampleRate:Double(V12AudioWave.rate),channels:1) else{throw AudioError.format}
+            var buffers:[V12AudioWave:AVAudioPCMBuffer]=[:]
+            for kind in V12AudioWave.allCases {
+                let samples=kind.samples()
+                guard let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(samples.count)),let channel=buffer.floatChannelData?[0] else{throw AudioError.format}
+                buffer.frameLength=AVAudioFrameCount(samples.count)
+                samples.withUnsafeBufferPointer{if let p=$0.baseAddress{channel.update(from:p,count:$0.count)}}
+                buffers[kind]=buffer
+            }
+            graph.attach(env);graph.connect(env,to:graph.mainMixerNode,format:nil)
+            env.distanceAttenuationParameters.distanceAttenuationModel = .inverse
+            env.distanceAttenuationParameters.referenceDistance=5
+            env.distanceAttenuationParameters.maximumDistance=180
+            env.distanceAttenuationParameters.rolloffFactor=1.15
+            func motor(_ kind:V12AudioWave)->Voice{
+                let voice=Voice();graph.attach(voice.node);graph.attach(voice.pitch)
+                graph.connect(voice.node,to:voice.pitch,format:format)
+                graph.connect(voice.pitch,to:graph.mainMixerNode,format:format)
+                voice.node.volume=0
+                voice.node.scheduleBuffer(buffers[kind]!,at:nil,options:.loops,completionHandler:nil)
+                return voice
+            }
+            for _ in 0..<6 {
+                let voice=Voice();graph.attach(voice.node)
+                graph.connect(voice.node,to:env,format:format)
+                voice.node.renderingAlgorithm = .HRTF
+                voice.node.volume=0
+                voice.node.scheduleBuffer(buffers[.engine]!,at:nil,options:.loops,completionHandler:nil)
+                motors.append(voice)
+            }
+            player=motor(.engine);rotor=motor(.rotor)
+            for kind:V12AudioWave in [.wind,.rain,.traffic]{
+                let node=AVAudioPlayerNode();graph.attach(node);graph.connect(node,to:graph.mainMixerNode,format:format)
+                node.volume=0;node.scheduleBuffer(buffers[kind]!,at:nil,options:.loops,completionHandler:nil);beds.append(node)
+            }
+            let foot=AVAudioPlayerNode();graph.attach(foot);graph.connect(foot,to:graph.mainMixerNode,format:format)
+            self.foot=foot;footBuffer=buffers[.footstep]
+            graph.mainMixerNode.outputVolume=0.55
+            graph.prepare();try graph.start()
+            for v in motors {v.node.play()}
+            player?.node.play();rotor?.node.play();for b in beds{b.play()}
+            engine=graph;environment=env
+            journal.record("audio","offline graph ready motors=6 beds=3 player=2 footsteps=1")
+        }catch{
+            teardown();failed=true;journal.record("audio","disabled: "+error.localizedDescription)
+        }
+    }
+    private enum AudioError:Error{case format}
+}

@@ -48,6 +48,8 @@ jobs:
           /tmp/v12-pedestrian-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v12-weather-test
           /tmp/v12-weather-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
+          /tmp/v12-audio-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
           /tmp/v10-hud-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test

@@ -87,6 +87,7 @@ final class V8ActorRenderer {
     private var taxiBuffer:MTLBuffer?
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
+    var audioSources:[V12AudioSource]{poses.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
     var dynamicCircles:[NYCDynamicCircle] {
         poses.map{NYCDynamicCircle(x:$0.x,z:$0.z,radius:2.2)} + pedestrianPoses.map{NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:0.35)}
     }

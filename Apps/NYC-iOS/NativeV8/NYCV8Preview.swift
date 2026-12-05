@@ -25,6 +25,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     init(checkpoint:V8ObserverCheckpoint?=nil) {
         self.checkpoint=checkpoint
+        soundLabel=soundEnabled ? "Sound: On":"Sound: Off"
         mobility.yaw=Float(checkpoint?.yaw ?? 0)
         if let data=UserDefaults.standard.data(forKey:Self.journalKey),data.count<=256*1024 {
             previous=try? JSONDecoder().decode(V8RuntimeJournal.Snapshot.self,from:data)
@@ -100,6 +101,14 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var weatherLabel="Automatic weather"
     func setWeather(_ mode:V12WeatherMode){lock.lock();weatherMode=mode;lock.unlock();weatherLabel=mode.label}
     func environmentSelection()->(V9TimeMode,V12WeatherMode) {lock.lock();defer{lock.unlock()};return (timeMode,weatherMode)}
+    private var soundEnabled=UserDefaults.standard.object(forKey:"NYC.V12.sound") as? Bool ?? true
+    @Published private(set) var soundLabel="Sound"
+    func toggleSound(){
+        lock.lock();soundEnabled.toggle();let value=soundEnabled;lock.unlock()
+        UserDefaults.standard.set(value,forKey:"NYC.V12.sound")
+        soundLabel=value ? "Sound: On":"Sound: Off"
+    }
+    func wantsSound()->Bool{lock.lock();defer{lock.unlock()};return soundEnabled}
     @Published var speedKPH=0
     @Published var altitude=0
     @Published var flightVertical=0.0
@@ -247,6 +256,7 @@ private struct NYCV8SessionScreen: View {
                                 Menu("World cache (restart to apply)") {
                                     ForEach(V10CacheProfile.allCases,id:\.rawValue){p in Button(p.label){profile=p;UserDefaults.standard.set(p.rawValue,forKey:V10CacheProfile.key)}}
                                 }
+                                Button(model.soundLabel){model.toggleSound()}
                                 Button("Trim cache"){model.requestTrim()}
                                 Button("Export black box"){do{resetInput(cancel:true);document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
                                 Button("Resume saved observer"){resetInput();restart(true)}.disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
@@ -470,9 +480,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
         simulationPaused=paused;lastTime=nil;worldAuthority.resetFraction()
+        if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var cycleElapsed:Double=0
     private var weather=V12Weather()
+    private let audio:V12CityAudio
+    private var audioMixer=V12AudioMixer()
+    private var audioElapsed=0.0
     private var previousTimeMode:V9TimeMode = .golden
     private var streetLights:V9StreetLights?
     private var lastReport: CFTimeInterval = 0
@@ -492,8 +506,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         highestStaticProof=count
         logger.notice("V8_STATIC_GPU_COMPLETED session=\(self.model.journal.session,privacy:.public) triangles=\(count,privacy:.public)")
     }
-    init(model: NYCV8PreviewModel) { self.model = model; self.parkedSedan=model.checkpoint?.parked; super.init() }
-    deinit { nyc_world_destroy(world) }
+    init(model: NYCV8PreviewModel) { self.model = model; self.parkedSedan=model.checkpoint?.parked; self.audio=V12CityAudio(journal:model.journal); super.init() }
+    deinit { audio.setActive(false);nyc_world_destroy(world) }
 
     private func report(_ message: String) {
         DispatchQueue.main.async { [weak model] in
@@ -503,6 +517,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
     }
     private func fatal(_ message:String) {
+        audio.setActive(false)
         model.journal.transition(.failed,detail:message)
         logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
         report("FAIL: "+message)
@@ -911,6 +926,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             params.w=1.291
             cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
         }
+        // The camera-relative listener and traffic snapshots are sampled at 10 Hz.
+        let enableAudio=canMove && model.wantsSound() && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test")
+        audio.setActive(enableAudio)
+        if enableAudio {
+            audioElapsed+=timestep
+            if audioElapsed>=0.1-1e-10 {
+                audioElapsed=max(0,audioElapsed-0.1)
+                let angle=Double(params.w),d=Double(cameraMode.z)
+                let offset=active == .orbit ? 110:d<0 ? 0:max(active == .sedan ? 2.5:1.5,d)
+                let eyeY=active == .orbit ? 75:Double(cameraMode.y)+(d<0 ? -d:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
+                let playerSpeed=flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed)
+                let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
+                audio.submit(audioMixer.sample(sources:actorRenderer?.audioSources ?? [],
+                    x:stats.x+sin(angle)*offset,y:eyeY,z:stats.z+cos(angle)*offset,yaw:angle,
+                    playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
+                    rain:Double(weatherUniform.y),pressure:pressureLevel))
+            }
+        }else{audioMixer.reset();audioElapsed=0}
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
             fatal("HDR scene allocation failed");return
         }
