@@ -6,6 +6,7 @@ const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
 await build({stdin:{resolveDir:root,sourcefile:'native-actors-entry.js',contents:`
 import * as THREE from 'three/webgpu';
+import {ThirdPersonControllerManager} from './controllers.js';
 import {buildPersonGeometry,PersonRig} from './pedestrians.js';
 import {BODY_SPECS,buildCarGeometry} from './actor-models.js';
 import {buildCityGrid} from './city-grid.js';
@@ -68,11 +69,72 @@ globalThis.nycCaptureActors=()=>{
     if(frames.length<120*10||frames.length>120*180)throw Error('invalid person gait capture');
     return {speed,frames};
   }
-  return {mesh,taxi,lanes,curves,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)}};
+  // Call the original factory without instantiating browser input/controller state.
+  const bike=ThirdPersonControllerManager.prototype.createCyclistEntity.call({scene:new THREE.Scene()});
+  function flatten(root,groups){
+    root.updateMatrixWorld(true);
+    const out=[],normalMatrix=new THREE.Matrix3(),v=new THREE.Vector3(),n=new THREE.Vector3();
+    root.traverse(obj=>{
+      if(!obj.isMesh||obj.geometry.type==='PlaneGeometry')return;
+      const g=obj.geometry,p=g.attributes.position,norm=g.attributes.normal;
+      if(!p||!norm)return;
+      let group=0;
+      for(let a=obj;a&&a!==root;a=a.parent){if(groups.has(a)){group=groups.get(a);break;}}
+      const rgb=obj.material.color?.getHex()??0x0078e8;
+      normalMatrix.getNormalMatrix(obj.matrixWorld);
+      for(let i=0;i<(g.index?g.index.count:p.count);i++){
+        const j=g.index?g.index.getX(i):i;
+        v.fromBufferAttribute(p,j).applyMatrix4(obj.matrixWorld);n.fromBufferAttribute(norm,j).applyMatrix3(normalMatrix).normalize();
+        out.push(v.x,v.y,v.z,rgb,n.x,n.y,n.z,group,0,0,0,0);
+      }
+    });
+    return out;
+  }
+  const bikeMesh=flatten(bike.mesh,new Map([[bike.frontWheel,1],[bike.rearWheel,2],[bike.crankPivot,3]]));
+  const motor=new THREE.Group(),mat=(color)=>new THREE.MeshStandardMaterial({color});
+  const paint=mat(0x355766),metal=mat(0xaab6bd),rubber=mat(0x202126),seat=mat(0x353238);
+  const front=new THREE.Group(),rear=new THREE.Group();
+  function add(parent,g,m,x,y,z,sx=1,sy=1,sz=1,rx=0,rz=0){
+    const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.set(rx,0,rz);parent.add(o);return o;
+  }
+  for(const [group,z] of [[front,.76],[rear,-.76]]){
+    group.position.set(0,.34,z);motor.add(group);
+    const tire=new THREE.TorusGeometry(.265,.075,16,40);tire.rotateY(Math.PI/2);
+    const rim=new THREE.TorusGeometry(.24,.023,12,40);rim.rotateY(Math.PI/2);
+    add(group,tire,rubber,0,0,0,1.5,1,1);add(group,rim,metal,0,0,0);
+    for(let i=0;i<5;i++){
+      const a=i*Math.PI/5;
+      add(group,new THREE.BoxGeometry(.035,.48,.035),metal,0,0,0,1,1,1,a);
+    }
+  }
+  add(motor,new THREE.SphereGeometry(1,32,20),paint,0,.84,.13,.24,.22,.46);
+  add(motor,new THREE.CapsuleGeometry(.13,.40,8,16),seat,0,.78,-.42,1.35,1,.62,Math.PI/2);
+  add(motor,new THREE.BoxGeometry(.33,.35,.37),metal,0,.48,-.05);
+  for(let i=0;i<5;i++)add(motor,new THREE.BoxGeometry(.37,.025,.4),rubber,0,.36+i*.06,-.05);
+  for(const side of [-1,1]){
+    add(motor,new THREE.CylinderGeometry(.035,.035,.78,14),metal,side*.11,.70,.62,1,1,1,-.28);
+    add(motor,new THREE.CylinderGeometry(.04,.04,.76,14),paint,side*.12,.54,-.25,1,1,1,1.1);
+    add(motor,new THREE.CylinderGeometry(.065,.065,.68,16),metal,side*.18,.33,-.42,1,1,1,Math.PI/2);
+  }
+  add(motor,new THREE.CylinderGeometry(.025,.025,.55,12),metal,0,1.02,.53,1,1,1,0,Math.PI/2);
+  add(motor,new THREE.SphereGeometry(1,20,12),mat(0xffedc1),0,.96,.78,.13,.11,.065);
+  add(motor,new THREE.SphereGeometry(1,16,12),mat(0xe63c32),0,.76,-.86,.12,.05,.04);
+  add(motor,new THREE.SphereGeometry(1,20,12),paint,0,.65,-.73,.20,.09,.25);
+  const motorMesh=flatten(motor,new Map([[front,1],[rear,2]]));
+  const rider=new PersonRig({seed:12.8,scale:1,girth:1,hair:.2});
+  const bikePose=[],motorPose=[];
+  for(let i=0;i<48;i++){
+    rider.ride(new THREE.Group(),i*Math.PI*2/48,bike.bikeFrame);
+    bikePose.push(...rider.pose.slice(0,120));
+  }
+  rider.ride(new THREE.Group(),0,{seat:new THREE.Vector3(0,.78,-.35),bars:new THREE.Vector3(0,1.02,.53),gripHalf:.25,bracket:new THREE.Vector3(0,.44,-.25),crankLength:0});
+  motorPose.push(...rider.pose.slice(0,120));
+  return {mesh,taxi,lanes,curves,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'actors.js')});
 const provenance={};
-for(const name of ['actor-models.js','pedestrians.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
+for(const name of ['actor-models.js','pedestrians.js','controllers.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
   provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 }
 await writeFile(resolve(out,'actors-provenance.json'),JSON.stringify(provenance));

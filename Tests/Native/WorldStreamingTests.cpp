@@ -88,5 +88,21 @@ int main(){
     nyc_world_walk_step(ped,0,1,1.0/60);assert(nyc_world_walk_stats(ped).blocked==NYC_DRIVE_WAITING);
     nyc_world_destroy(ped);
     std::cout<<"V10 pedestrian: readiness, smaller footprint, collision, stop, eviction PASS\n";
+    for(unsigned motor=0;motor<2;++motor){
+        auto*ride=nyc_world_create();assert(ride);
+        nyc_world_ride_step(ride,0,1,motor,1.0/60);
+        assert(nyc_world_ride_stats(ride).blocked==NYC_DRIVE_WAITING);
+        for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+            auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(ride,x,z,&wall,1,g.data(),2));
+        }
+        for(int i=0;i<600;++i)nyc_world_ride_step(ride,0,1,motor,1.0/60);
+        auto state=nyc_world_ride_stats(ride);auto pos=nyc_world_stats(ride);
+        assert(state.blocked==NYC_DRIVE_COLLISION&&state.speed==0&&pos.z<-8&&pos.z>-11.4);
+        assert(std::isfinite(state.wheel)&&std::isfinite(state.crank));
+        for(int i=0;i<60;++i)nyc_world_ride_step(ride,0,-1,motor,1.0/60);
+        assert(nyc_world_stats(ride).z==pos.z);
+        nyc_world_destroy(ride);
+    }
+    std::cout<<"V10 two-wheel: independent clearance, collision, brake, no reverse PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }

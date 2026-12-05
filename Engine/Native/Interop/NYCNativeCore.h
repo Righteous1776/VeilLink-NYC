@@ -35,6 +35,10 @@ typedef struct { double heading,speed,groundY,distance; uint32_t blocked,ready; 
 void nyc_world_reset_walk(NYCWorld *world,double heading);
 void nyc_world_walk_step(NYCWorld *world,double x,double z,double seconds);
 NYCWalkStats nyc_world_walk_stats(const NYCWorld *world);
+typedef struct {double heading,speed,groundY,lean,wheel,crank;uint32_t blocked,ready;} NYCRideStats;
+void nyc_world_reset_ride(NYCWorld *world,double heading);
+void nyc_world_ride_step(NYCWorld *world,double steer,double throttle,uint32_t motor,double seconds);
+NYCRideStats nyc_world_ride_stats(const NYCWorld *world);
 void nyc_world_trim(NYCWorld *world);
 // Reversible pressure mode. 0 normal, 1 suppress prediction/cache, 2 active only.
 void nyc_world_set_pressure(NYCWorld *world,uint32_t level);

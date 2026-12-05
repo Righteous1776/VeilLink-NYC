@@ -26,6 +26,21 @@ const pm=binaryFloats(person.mesh),poses=binaryFloats([...person.idle,...person.
 const sha=b=>createHash('sha256').update(b).digest('hex');
 index.person={vertices:person.mesh.length/12,meshBytes:pm.length,meshSHA256:sha(pm),poseBytes:poses.length,poseSHA256:sha(poses),walkFrames:person.walk.frames.length/120,runFrames:person.run.frames.length/120};
 await writeFile(resolve(out,'person-mesh.bin'),pm);await writeFile(resolve(out,'person-poses.bin'),poses);
+const ride=capture.ride;
+if(ride.bikePose.length!==48*120||ride.motorPose.length!==120)throw Error('ride pose count');
+index.ride={};
+for(const [name,mesh] of [['bike',ride.bikeMesh],['motorcycle',ride.motorMesh]]){
+ if(!mesh.length||mesh.length%36||mesh.length>12*200000)throw Error('ride mesh layout');
+ for(let i=0;i<mesh.length;i+=12){
+  if(mesh.slice(i,i+3).some(x=>Math.abs(x)>4)||!Number.isInteger(mesh[i+3])||mesh[i+3]<0||mesh[i+3]>0xffffff||![0,1,2,3].includes(mesh[i+7]))throw Error('ride mesh values');
+ }
+ const b=binaryFloats(mesh);await writeFile(resolve(out,name+'.bin'),b);
+ index.ride[name]={vertices:mesh.length/12,bytes:b.length,sha256:sha(b)};
+}
+const rider=binaryFloats([...ride.bikePose,...ride.motorPose]);
+await writeFile(resolve(out,'rider-poses.bin'),rider);
+index.ride.poses={bytes:rider.length,sha256:sha(rider),frames:49};
 await writeFile(resolve(out,'actors.index.json'),JSON.stringify(index)+'\n');
+console.log('Two-wheel assets '+JSON.stringify(index.ride));
 console.log('Original pedestrian '+JSON.stringify(index.person));
 console.log(JSON.stringify({vertices:index.vertices,lanes:index.lanes.length,links:index.lanes.reduce((a,l)=>a+l.links.length,0),bytes:index.bytes,sha256:index.sha256}));

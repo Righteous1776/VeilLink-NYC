@@ -31,6 +31,8 @@ struct NYCWorld {
     double driveAccumulator=0;
     NYCWalkStats walk{};
     double walkAccumulator=0;
+    NYCRideStats ride{};
+    double rideAccumulator=0;
     uint32_t check(double x,double z,double &height,double radius=carRadius) const {
         // All intersecting cells must be decoded before moving the footprint.
         for(int cx=tileIndex(x-radius);cx<=tileIndex(x+radius);++cx)
@@ -108,7 +110,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -244,6 +246,50 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
         }
         s.vx=(s.x-oldX)/step;s.vz=(s.z-oldZ)/step;
         p.speed=std::hypot(s.vx,s.vz);p.distance+=p.speed*step;
+        ++s.tick;w->plan();
+    }
+}
+
+extern "C" void nyc_world_reset_ride(NYCWorld*w,double heading){
+    if(!w)return;
+    w->ride={};w->ride.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
+    w->rideAccumulator=0;w->stats.vx=w->stats.vz=0;
+}
+extern "C" NYCRideStats nyc_world_ride_stats(const NYCWorld*w){return w?w->ride:NYCRideStats{};}
+extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint32_t motor,double dt){
+    if(!w||!std::isfinite(dt)||dt<=0)return;
+    steer=safe(steer);throttle=safe(throttle);
+    const double radius=motor?1.15:.65,limit=motor?30:12.8,accel=motor?6.5:9;
+    const double rolling=motor?.18:.08,drag=motor?.0018:.004,coast=motor?.7:.2,brake=motor?10:7.5;
+    w->rideAccumulator+=std::min(dt,.1);
+    for(int i=0;i<6&&w->rideAccumulator>=step-1e-12;++i){
+        w->rideAccumulator=std::max(0.0,w->rideAccumulator-step);
+        auto&s=w->stats;auto&b=w->ride;
+        double ground=b.groundY;
+        b.blocked=w->check(s.x,s.z,ground,radius);b.ready=b.blocked==NYC_DRIVE_CLEAR;
+        double distance=0;
+        if(b.ready){
+            b.groundY=ground;
+            double speed=std::max(0.0,b.speed-(rolling+(throttle<0?-throttle*brake:throttle==0?coast:0))*step)/(1+drag*b.speed*step);
+            if(throttle>0)speed=std::min(limit,speed+accel*throttle*step*(motor?std::min(1.0,13.0/std::max(13.0,speed)):1));
+            b.speed=speed;
+            const double turn=motor?std::min(1.8,0.65*speed)/(1+speed*.045):2.15*std::min(1.0,speed/1.5);
+            b.heading=std::remainder(b.heading+steer*turn*step,6.283185307179586);
+            const double dx=std::sin(b.heading)*speed*step,dz=-std::cos(b.heading)*speed*step;
+            const int n=std::max(1,int(std::ceil(std::hypot(dx,dz)/.15)));
+            for(int k=0;k<n;++k){
+                const double nx=std::clamp(s.x+dx/n,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/n,-worldLimit,worldLimit);
+                b.blocked=w->check(nx,nz,ground,radius);
+                if(b.blocked!=NYC_DRIVE_CLEAR){b.speed=0;break;}
+                distance+=std::hypot(nx-s.x,nz-s.z);s.x=nx;s.z=nz;b.groundY=ground;
+            }
+        }else b.speed=0;
+        const double target=-steer*std::min(1.0,b.speed/(motor?14:9))*(motor?.48:.34);
+        b.lean+=(target-b.lean)*std::min(1.0,step*9);
+        const double delta=distance/(motor?.34:.35);
+        b.wheel=std::remainder(b.wheel+delta,6.283185307179586);
+        if(!motor&&throttle>0)b.crank=std::remainder(b.crank+delta/3.2,6.283185307179586);
+        s.vx=std::sin(b.heading)*b.speed;s.vz=-std::cos(b.heading)*b.speed;
         ++s.tick;w->plan();
     }
 }
