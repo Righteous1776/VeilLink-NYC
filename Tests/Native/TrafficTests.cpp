@@ -163,7 +163,7 @@ int main(){
     auto dwellCount=nyc_traffic_capture(fleet,&dwellMeta,dwellCars,NYC_TRAFFIC_CAPACITY);
     auto wordCount=nyc_traffic_capture_trips(fleet,words,NYC_TRAFFIC_TRIP_WORD_CAPACITY);
     assert(dwellCount==1&&wordCount>=12);
-    assert(nyc_traffic_bus_door(fleet,12)==0);
+    assert(nyc_traffic_bus_door(fleet,12)==0&&nyc_traffic_bus_dwell(fleet,12)==80);
     assert(nyc_traffic_bus_door(fleet,1)==0);
     auto* resumedBus=nyc_traffic_create(lanes,3);assert(resumedBus);
     nyc_traffic_enable_fleet(resumedBus,1);
@@ -176,6 +176,7 @@ int main(){
         nyc_traffic_step(fleet,0,0,.1);nyc_traffic_step(resumedBus,0,0,.1);
         const float phase=nyc_traffic_bus_door(fleet,12);
         assert(phase==nyc_traffic_bus_door(resumedBus,12)&&phase>=0&&phase<=1);
+        assert(nyc_traffic_bus_dwell(fleet,12)==nyc_traffic_bus_dwell(resumedBus,12));
         if(phase>=.99f)opened=true;
         if(opened&&phase==0)closed=true;
         assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1);

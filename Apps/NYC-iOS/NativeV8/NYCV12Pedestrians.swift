@@ -10,11 +10,22 @@ struct V12PedestrianRoute {
     let crossing:Bool
     let links:[Int]
 }
+// Copied transit service point. The door positions use source bus geometry.
+struct V13TransitService {
+    let bus:UInt32
+    let token:UInt64
+    let doorX,doorZ:Double
+}
 final class V12PedestrianSimulation {
     private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0;var deferred=0.0 }
     private let routes:[V12PedestrianRoute]
     private var cells:[V12SimulationCell:[Int]]=[:]
     private var people:[Person]=[]
+    private var passengers:[V12PedestrianCheckpoint.Passenger]=[]
+    private(set) var boarded=0
+    private(set) var alighted=0
+    private(set) var retiredPassengers=0
+    var passengerCount:Int {passengers.count}
     private var accumulator=0.0
     private var nextID:UInt32=1
     private var cursor=0
@@ -87,7 +98,7 @@ final class V12PedestrianSimulation {
     }
     var poses:[V12PedestrianPose] {poseCache}
     func capture()->V12PedestrianCheckpoint {
-        .init(people:people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)},nextID:nextID,tick:tick)
+        .init(people:people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)},passengers:passengers.isEmpty ? nil:passengers,nextID:nextID,tick:tick)
     }
     func canRestore(_ state:V12PedestrianCheckpoint)->Bool {
         state.valid && state.people.allSatisfy{$0.route<routes.count && $0.s<=routes[$0.route].length+1e-8}
@@ -95,9 +106,60 @@ final class V12PedestrianSimulation {
     @discardableResult func restore(_ state:V12PedestrianCheckpoint)->Bool {
         guard canRestore(state) else{return false}
         people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)}
+        passengers=state.passengers ?? []
         tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;candidateCell=nil;candidates=[]
         poseCache=people.map{pose($0)}
         return true
+    }
+    // Transfer only at a validated sidewalk near a fully open stopped bus.
+    // Identity moves between street and onboard collections, never duplicates.
+    // No off-route walking or road teleport: the short door threshold is abstract.
+    func exchangeTransit(_ services:[V13TransitService],liveBuses:Set<UInt32>,trafficTick:UInt64){
+        let oldCount=passengers.count
+        passengers.removeAll{!liveBuses.contains($0.bus)}
+        retiredPassengers+=oldCount-passengers.count
+        var exchanged=Set<UInt32>()
+        for service in services.sorted(by:{$0.bus<$1.bus}){
+            guard liveBuses.contains(service.bus),service.doorX.isFinite,service.doorZ.isFinite,
+                  abs(service.doorX)<=1_000_000,abs(service.doorZ)<=1_000_000 else{continue}
+            let c=Self.cell(service.doorX,service.doorZ)
+            var candidates=Set<Int>()
+            for dx in -1...1 {for dz in -1...1 {
+                candidates.formUnion(cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? [])
+            }}
+            var best:(route:Int,s:Double,d:Double)?
+            // Limit query work; prefer nearest point on validated sidewalk.
+            for id in candidates.sorted().prefix(512){
+                let r=routes[id]
+                let t=max(0,min(1,((service.doorX-r.ax)*(r.bx-r.ax)+(service.doorZ-r.az)*(r.bz-r.az))/(r.length*r.length)))
+                let d=hypot(r.ax+(r.bx-r.ax)*t-service.doorX,r.az+(r.bz-r.az)*t-service.doorZ)
+                if d<=2.5 && d<(best?.d ?? .infinity){best=(id,t*r.length,d)}
+            }
+            guard let curb=best else{continue}
+            // At most one transfer each second per bus. Disembarking precedes boarding.
+            guard (trafficTick+UInt64(service.bus))%10==0 else{continue}
+            if let i=passengers.firstIndex(where:{$0.bus==service.bus && $0.stopToken != service.token && trafficTick >= $0.boardedAt+100}){
+                let rider=passengers[i]
+                let p=Person(id:rider.id,route:curb.route,s:curb.s,speed:0,distance:rider.distance,visits:rider.visits)
+                let q=pose(p)
+                if !people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<0.8}){
+                    passengers.remove(at:i);people.append(p);exchanged.insert(p.id);alighted+=1
+                    continue
+                }
+            }
+            guard passengers.filter({$0.bus==service.bus}).count<12 else{continue}
+            let eligible=people.indices.filter{i in
+                let p=people[i],q=pose(p)
+                return !exchanged.contains(p.id) && routes[p.route].spawnable && !routes[p.route].crossing &&
+                    hypot(q.x-service.doorX,q.z-service.doorZ)<=2.5 && p.id%3==service.bus%3
+            }.sorted{people[$0].id<people[$1].id}
+            if let i=eligible.first{
+                let p=people.remove(at:i)
+                passengers.append(.init(id:p.id,bus:service.bus,boardedAt:trafficTick,stopToken:service.token,distance:p.distance,visits:p.visits))
+                exchanged.insert(p.id);boarded+=1
+            }
+        }
+        poseCache=people.map{pose($0)}
     }
     func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
@@ -181,7 +243,7 @@ final class V12PedestrianSimulation {
             people[i]=p
         }
         defer{poseCache=people.map{pose($0)}}
-        guard people.count<target else{return}
+        guard people.count+passengers.count<target else{return}
         let c=Self.cell(x,z)
         if candidateCell != c {
             var unique=Set<Int>()
@@ -195,7 +257,7 @@ final class V12PedestrianSimulation {
         guard !candidates.isEmpty else{return}
         let start=cursor%candidates.count
         var added=0,scanned=0
-        for j in 0..<min(candidates.count,Self.admissionScanLimit) where added<2 && people.count<target {
+        for j in 0..<min(candidates.count,Self.admissionScanLimit) where added<2 && people.count+passengers.count<target {
             scanned+=1;candidateChecks &+= 1
             let id=candidates[(start+j)%candidates.count],r=routes[id]
             let t=max(0,min(1,((x-r.ax)*(r.bx-r.ax)+(z-r.az)*(r.bz-r.az))/(r.length*r.length)))

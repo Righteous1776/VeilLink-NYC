@@ -280,6 +280,23 @@ final class V12ActorSimulation {
         busDoors.removeAll(keepingCapacity:true)
         for p in poses {let phase=nyc_traffic_bus_door(assets.traffic,p.id);if phase>0{busDoors[p.id]=phase}}
         if let p=assets.pedestrians {
+            if shouldStep {
+                var services=[V13TransitService]()
+                var liveBuses=Set<UInt32>()
+                for v in poses where nyc_traffic_vehicle_kind(v.id,1)==3 {
+                    // Old packs never yield a nonzero dwell, and cannot have passengers.
+                    liveBuses.insert(v.id)
+                    let dwell=nyc_traffic_bus_dwell(assets.traffic,v.id)
+                    guard dwell>=10,dwell<=70,busDoors[v.id]==1 else{continue}
+                    let heading=Double(v.heading)
+                    // Renderer uses pi-heading: local -X curb side, +Z front.
+                    let angle=Double.pi-heading
+                    let dx = -1.45*cos(angle)+4.86*sin(angle)
+                    let dz = 1.45*sin(angle)+4.86*cos(angle)
+                    services.append(.init(bus:v.id,token:trafficStats.tick+UInt64(dwell),doorX:Double(v.x)+dx,doorZ:Double(v.z)+dz))
+                }
+                p.exchangeTransit(services,liveBuses:liveBuses,trafficTick:trafficStats.tick)
+            }
             if restored {previousPedestrians.removeAll(keepingCapacity:true)}
             pedestrianPoses=p.poses
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)

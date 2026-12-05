@@ -13,12 +13,24 @@ struct V12PedestrianCheckpoint:Codable,Equatable {
             deferred.isFinite && (0...0.100001).contains(deferred)
         }
     }
+    struct Passenger:Codable,Equatable {
+        let id,bus:UInt32
+        let boardedAt,stopToken:UInt64
+        let distance:Double
+        let visits:UInt32
+        var valid:Bool {id>0 && bus>0 && boardedAt<=316_224_000 && stopToken<=316_224_080 && distance.isFinite && (0...100_000_000).contains(distance)}
+    }
     let people:[Person]
+    var passengers:[Passenger]? = nil
     let nextID:UInt32
     let tick:UInt64
     var valid:Bool {
-        people.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
-        Set(people.map(\.id)).count==people.count && people.allSatisfy{$0.valid && $0.id<nextID}
+        let riders=passengers ?? []
+        let ids=people.map(\.id)+riders.map(\.id)
+        return ids.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
+        Set(ids).count==ids.count && people.allSatisfy{$0.valid && $0.id<nextID} &&
+        riders.allSatisfy{$0.valid && $0.id<nextID} &&
+        Dictionary(grouping:riders,by:{$0.bus}).values.allSatisfy{$0.count<=12}
     }
 }
 struct V12TrafficCheckpoint:Codable,Equatable {
@@ -46,6 +58,8 @@ struct V12ActorCheckpoint:Codable,Equatable {
     let pedestrians:V12PedestrianCheckpoint?
     let elapsed:Double
     var valid:Bool {
-        traffic.valid && (pedestrians?.valid ?? true) && elapsed.isFinite && (0...31_622_400).contains(elapsed)
+        let ids=Set(traffic.cars.map(\.id))
+        return traffic.valid && (pedestrians?.valid ?? true) && elapsed.isFinite && (0...31_622_400).contains(elapsed) &&
+            (pedestrians?.passengers ?? []).allSatisfy{ids.contains($0.bus) && $0.bus%12==0 && $0.boardedAt<=traffic.tick}
     }
 }
