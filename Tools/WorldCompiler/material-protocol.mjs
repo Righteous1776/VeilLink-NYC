@@ -5,7 +5,7 @@ export const MATERIAL_SCHEMA='nyc-native-materials.v1';
 export function createMaterialRegistry(){
  const materials=[],triangleMaterialIDs=[],keys=new Map();
  const rgbFromSwatch=a=>a.reduce((v,c)=>(v<<8)|Math.round(c*255),0);
- function register(m,legacyRGB){
+ function register(m,legacyRGB,instanceParameters){
   const tag=m.userData?.nativeMaterial;
   const family=tag?.family??(m.colorNode?'unresolved-node':m.map?'texture':'standard');
   const descriptor={
@@ -14,7 +14,7 @@ export function createMaterialRegistry(){
    emissiveRGB:m.emissive?.getHex?.()??0,emissiveIntensity:m.emissiveIntensity??0,
    side:m.side??0,transparent:Boolean(m.transparent),nodeColor:Boolean(m.colorNode),
    nodeEmission:Boolean(m.emissiveNode),textureReferenced:Boolean(tag?.textureReferenced||m.map||m.alphaMap||m.normalMap||m.roughnessMap||m.metalnessMap||m.emissiveMap),
-   parameters:tag?.parameters??{}
+   parameters:{...(tag?.parameters??{}),...(instanceParameters??{})}
   };
   const key=JSON.stringify(descriptor);
   if(!keys.has(key)){

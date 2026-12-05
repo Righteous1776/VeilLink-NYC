@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {validateMaterials,attachMaterialIndex} from './material-protocol.mjs';
+import {addScopeRun} from './landmark-restoration.mjs';
 import {validateCaptureAttributes,extendTriangle,writeVertexAttributes,attachAttributeIndex,FRAGMENT_BYTES,VERTEX_BYTES} from './geometry-attributes.mjs';
 export const CELL=64, STRIDE=48;
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -50,6 +51,8 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
   }
   const attrs=capture.vertexAttributes,hasAttributes=attrs!==undefined;
   if(hasAttributes)validateCaptureAttributes(attrs,flat.length/11);
+  const scopes=capture.triangleScopes,hasScopes=scopes!==undefined,scopeSource={};
+  if(hasScopes&&(!Array.isArray(scopes)||scopes.length!==flat.length/11||scopes.some(s=>typeof s!=='string'||!/^[-a-z0-9]+$/.test(s))))throw Error('invalid source scopes');
   const cells=new Map();let fragments=0,degenerate=0;
   const counts={landmark:0,ground:0};
   for(let i=0;i<flat.length;i+=11){
@@ -58,19 +61,23 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     if(!Number.isInteger(rgb)||rgb<0||rgb>0xffffff||![1,2].includes(category))throw Error('invalid static material');
     const materialID=hasMaterials?ids[i/11]:0;
     if(hasMaterials&&materials[materialID].legacyRGB!==rgb)throw Error('source material RGB mismatch');
+    const scope=hasScopes?scopes[i/11]:null;
+    const row=hasScopes?(scopeSource[scope]??(scopeSource[scope]={sourceTriangles:0,degenerate:0,nonDegenerate:0,fragments:0})):null;
+    if(row)row.sourceTriangles++;
     const parts=splitTriangle(hasAttributes?extendTriangle(tri,attrs,i/11):tri,cell);
-    if(!parts.length){degenerate++;continue;}
+    if(!parts.length){degenerate++;if(row)row.degenerate++;continue;}
+    if(row){row.nonDegenerate++;row.fragments+=parts.length;}
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
       const key=part.x+','+part.z;
-      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[],attributes:[]});
+      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[],attributes:[],scopeRuns:[]});
       const b=Buffer.alloc(STRIDE);
       part.tri.forEach((v,j)=>{
         const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
         local.forEach((n,k)=>b.writeFloatLE(n,j*16+k*4));
         b.writeFloatLE(rgb,j*16+12);
       });
-      const target=cells.get(key);target.records.push(b);if(hasMaterials)target.materialIDs.push(materialID);
+      const target=cells.get(key);target.records.push(b);if(hasScopes)addScopeRun(target.scopeRuns,scope);if(hasMaterials)target.materialIDs.push(materialID);
       if(hasAttributes){
         const a=Buffer.alloc(FRAGMENT_BYTES);
         part.tri.forEach((v,j)=>writeVertexAttributes(a,j*VERTEX_BYTES,v));target.attributes.push(a);
@@ -91,6 +98,7 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     if(hasAttributes){
       const a=Buffer.concat(cell.attributes);entry.attributeSHA256=sha(a);attributeBuffers.push(a);
     }
+    if(hasScopes)entry.scopeRuns=cell.scopeRuns;
     chunks.push(entry);
     buffers.push(buf);offset+=buf.length;
   }
@@ -101,5 +109,6 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
   if(hasMaterials)attachMaterialIndex(index,materials,materialBinary);
   const attributeBinary=hasAttributes?Buffer.concat(attributeBuffers):null;
   if(hasAttributes)attachAttributeIndex(index,attributeBinary);
+  if(hasScopes)index.landmarkCoverage={schema:'nyc-landmark-coverage.v1',source:scopeSource};
   return {binary,index,materialBinary,attributeBinary};
 }
