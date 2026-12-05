@@ -418,6 +418,16 @@ extern "C" void nyc_traffic_step(NYCTraffic*t,double x,double z,double dt){
     t->accumulator+=std::min(dt,.25);
     for(int i=0;i<3&&t->accumulator>=.1-1e-10;++i){t->accumulator=std::max(0.0,t->accumulator-.1);t->tick(x,z);}
 }
+extern "C" float nyc_traffic_bus_door(const NYCTraffic*t,uint32_t actor){
+    if(!t||t->kind(actor)!=3)return 0;
+    for(size_t i=0;i<t->cars.size();++i){
+        const auto&c=t->cars[i];const auto&v=t->trips[i];
+        if(!c.used||c.id!=actor)continue;
+        if(v.actor!=actor||c.link>=0||c.v>.01||!v.dwell)return 0;
+        return float(std::min({1.0,double(80-v.dwell)/10.0,double(v.dwell)/10.0}));
+    }
+    return 0;
+}
 extern "C" uint32_t nyc_traffic_copy(const NYCTraffic*t,NYCTrafficPose*out,uint32_t capacity){
     if(!t||!out)return 0;
     uint32_t n=0;for(const auto&c:t->cars)if(c.used&&n<capacity)out[n++]=t->pose(c);return n;

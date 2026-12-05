@@ -163,19 +163,26 @@ int main(){
     auto dwellCount=nyc_traffic_capture(fleet,&dwellMeta,dwellCars,NYC_TRAFFIC_CAPACITY);
     auto wordCount=nyc_traffic_capture_trips(fleet,words,NYC_TRAFFIC_TRIP_WORD_CAPACITY);
     assert(dwellCount==1&&wordCount>=12);
+    assert(nyc_traffic_bus_door(fleet,12)==0);
+    assert(nyc_traffic_bus_door(fleet,1)==0);
     auto* resumedBus=nyc_traffic_create(lanes,3);assert(resumedBus);
     nyc_traffic_enable_fleet(resumedBus,1);
     assert(nyc_traffic_restore(resumedBus,&dwellMeta,dwellCars,dwellCount));
     assert(nyc_traffic_restore_trips(resumedBus,words,wordCount));
     auto oldVersion=words[0];words[0]=99;
     assert(!nyc_traffic_restore_trips(resumedBus,words,wordCount));words[0]=oldVersion;
+    bool opened=false,closed=false;
     for(int i=0;i<150;++i){
         nyc_traffic_step(fleet,0,0,.1);nyc_traffic_step(resumedBus,0,0,.1);
+        const float phase=nyc_traffic_bus_door(fleet,12);
+        assert(phase==nyc_traffic_bus_door(resumedBus,12)&&phase>=0&&phase<=1);
+        if(phase>=.99f)opened=true;
+        if(opened&&phase==0)closed=true;
         assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1);
         assert(nyc_traffic_copy(resumedBus,restoredPoses,NYC_TRAFFIC_CAPACITY)==1);
         assert(poses[0].x==restoredPoses[0].x&&poses[0].speed==restoredPoses[0].speed);
     }
-    assert(poses[0].x>15.5f);
+    assert(poses[0].x>15.5f&&opened&&closed);
     nyc_traffic_destroy(resumedBus);
     nyc_traffic_destroy(fleet);
     // Real directed OD path through multiple connectors, not local greedy choice.

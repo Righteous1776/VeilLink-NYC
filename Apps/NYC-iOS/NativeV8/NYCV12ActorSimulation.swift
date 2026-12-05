@@ -127,9 +127,10 @@ struct V12ActorPresentation {
     let traffic:[NYCTrafficPose]
     let pedestrians:[V12PedestrianPose]
     let signals:[NYCTrafficSignalPose]
+    let busDoors:[UInt32:Float]
     let elapsed:Double
     var audioSources:[V12AudioSource] {traffic.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
-    static let empty=Self(traffic:[],pedestrians:[],signals:[],elapsed:0)
+    static let empty=Self(traffic:[],pedestrians:[],signals:[],busDoors:[:],elapsed:0)
 }
 
 /// Worker validates the pack and transfers ownership exactly once. The
@@ -156,7 +157,7 @@ final class V12ActorSimulation {
                          heading:old.heading+delta*a,speed:old.speed+(p.speed-old.speed)*a,
                          distance:old.distance+(p.distance-old.distance)*a)
         }
-        return .init(traffic:poses,pedestrians:smooth,signals:signalPoses,elapsed:elapsed)
+        return .init(traffic:poses,pedestrians:smooth,signals:signalPoses,busDoors:busDoors,elapsed:elapsed)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
@@ -164,6 +165,7 @@ final class V12ActorSimulation {
         return (p.crossingCount,p.crossingEntries,p.crossingWaits)
     }
     private var signalPoses:[NYCTrafficSignalPose]=[]
+    private var busDoors:[UInt32:Float]=[:]
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
@@ -275,6 +277,8 @@ final class V12ActorSimulation {
         let count=copyBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses.removeAll(keepingCapacity:true)
         poses.append(contentsOf:copyBuffer.prefix(count))
+        busDoors.removeAll(keepingCapacity:true)
+        for p in poses {let phase=nyc_traffic_bus_door(assets.traffic,p.id);if phase>0{busDoors[p.id]=phase}}
         if let p=assets.pedestrians {
             if restored {previousPedestrians.removeAll(keepingCapacity:true)}
             pedestrianPoses=p.poses

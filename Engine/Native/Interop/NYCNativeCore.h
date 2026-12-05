@@ -113,6 +113,8 @@ uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);
 void nyc_traffic_destroy(NYCTraffic *traffic);
 void nyc_traffic_step(NYCTraffic *traffic,double x,double z,double seconds);
 uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t capacity);
+// Read-only presentation phase derived from authoritative remaining dwell ticks.
+float nyc_traffic_bus_door(const NYCTraffic *traffic,uint32_t actor);
 // Field-wise checkpoint ABI, not a raw memory dump. Restore only on matching
 // validated lane/link pack; all validation precedes mutation.
 typedef struct {uint64_t tick,turns,cursor;uint32_t nextID,junctionCursor,target;} NYCTrafficCheckpointMeta;

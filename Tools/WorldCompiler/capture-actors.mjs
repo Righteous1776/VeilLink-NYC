@@ -53,6 +53,15 @@ globalThis.nycCaptureActors=()=>{
     busPart(buildBusWheelGeo(side).translate(side*BUS_SPEC.wheelX,BUS_SPEC.wheelRadius,z),p=>p===2?7:8);
   }
   busPart(buildBusSignGeometry(),()=>6);
+  // New native door geometry based on the original source door spans.
+  // Closed leaves overlay the original material; recessed backing is not a full interior.
+  for(const [a,b] of [BUS_SPEC.frontDoor,BUS_SPEC.rearDoor]){
+    const center=(a+b)/2;
+    for(const side of [-1,1]){
+      busPart(new THREE.BoxGeometry(.035,1.94,(b-a)*.46).translate(-1.305,1.43,center+side*(b-a)*.24),()=>1);
+    }
+    busPart(new THREE.BoxGeometry(.035,1.94,(b-a)*.94).translate(-1.16,1.43,center),()=>3);
+  }
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
   // Original road graph using original curb, grid footprint and landmark
   // inputs. Later street-detail obstacles/signals are not yet migrated.

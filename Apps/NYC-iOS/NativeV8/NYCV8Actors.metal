@@ -16,6 +16,11 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
         model.z=z0+offset.x*sw+offset.y*cw;
         mn.y=normal.y*cw-normal.z*sw;mn.z=normal.y*sw+normal.z*cw;
     }
+    // Part 1: two physical sliding door leaves per authored doorway.
+    if(state.w>1.5f&&uint(v.w)==1u){
+        float center=model.z>2.0f?4.86f:-1.01f;
+        model.z+=(model.z<center?-1.0f:1.0f)*state.z*.48f;
+    }
     float c=cos(pose.w),s=sin(pose.w);
     float3 p=float3(model.x*c+model.z*s,model.y,-model.x*s+model.z*c)+pose.xyz-float3(u.x,0,u.y);
     float3 n=float3(mn.x*c+mn.z*s,mn.y,-mn.x*s+mn.z*c);
@@ -41,7 +46,17 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         if(part==6){constexpr sampler signSampler(filter::linear,address::clamp_to_edge);return float4(v9Fog(busSign.sample(signSampler,float2(in.uv.x,1-in.uv.y)).rgb,in.viewVector,e),1);}
         float3 base=part==0?v9EnvRGB(0xf0f4f8):part==5?v9EnvRGB(0xc9ced3):(part==3||part==8)?v9EnvRGB(0x9b9fa4):v9EnvRGB(0x1b1f24);
         float3 emission=0;float rough=.45f,metal=.15f;
+        if(part==1){
+            base=mix(v9EnvRGB(0x15191e),v9EnvRGB(0x213C50),smoothstep(.66f,.72f,p.y)*(1-smoothstep(2.30f,2.34f,p.y)));
+            rough=.22f;metal=.4f;
+        }else if(part==3){
+            base=v9EnvRGB(0x11161b);rough=.8f;metal=0;
+        }
         if(part==0){
+            float doorCenter=p.z>2.0f?4.86f:-1.01f;
+            // Cut a curb-side aperture behind the separately drawn leaves.
+            // No depth write through the aperture; the recessed backing is visible.
+            if(in.state.z>.001f&&p.x< -1.0f&&abs(in.modelNormal.x)>.5f&&abs(p.z-doorCenter)<.46f&&p.y>.46f&&p.y<2.40f)discard_fragment();
             float side=(1-smoothstep(4.98f,5.52f,abs(p.z)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
             float band=smoothstep(.90f,.93f,p.y)*(1-smoothstep(1.17f,1.20f,p.y));
             float cyan=smoothstep(.84f,.86f,p.y)*(1-smoothstep(.865f,.885f,p.y));
@@ -52,6 +67,11 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             float frontGlass=smoothstep(4.95f,5.58f,p.z)*smoothstep(1.24f,1.29f,p.y)*(1-smoothstep(2.35f,2.42f,p.y))*(1-smoothstep(1.12f,1.25f,abs(p.x)));
             float rearGlass=smoothstep(5.0f,5.65f,-p.z)*smoothstep(1.72f,1.76f,p.y)*(1-smoothstep(2.38f,2.44f,p.y))*(1-smoothstep(.91f,.98f,abs(p.x)));
             float glass=max(sideGlass,max(frontGlass,rearGlass));
+            float rearMask=smoothstep(5.05f,5.65f,-p.z)*smoothstep(.1f,.35f,-in.modelNormal.z);
+            float louvre=(1-smoothstep(.74f,.80f,abs(p.x)))*(1-smoothstep(.30f,.34f,abs(p.y-.98f)))*rearMask;
+            base=mix(base,v9EnvRGB(0x1a1e23)*(.4f+.45f*step(.5f,fract(p.y*16))),louvre);
+            float plate=(1-smoothstep(.14f,.16f,abs(p.x)))*(1-smoothstep(.05f,.06f,abs(p.y-.77f)))*max(rearMask,smoothstep(5.3f,5.7f,p.z));
+            base=mix(base,v9EnvRGB(0xf2b718),plate);
             if(p.x<0){
                 float door=max(1-smoothstep(.46f,.50f,abs(p.z-4.86f)),1-smoothstep(.47f,.51f,abs(p.z+1.01f)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
                 float frame=door*smoothstep(.42f,.46f,p.y)*(1-smoothstep(2.40f,2.44f,p.y));
@@ -62,7 +82,7 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             float tail=smoothstep(5.3f,5.7f,-p.z)*(1-smoothstep(.07f,.10f,abs(abs(p.x)-1.04f)))*smoothstep(.94f,.97f,p.y)*(1-smoothstep(1.15f,1.20f,p.y));
             float head=smoothstep(5.25f,5.7f,p.z)*(1-smoothstep(.045f,.08f,min(length(float2(abs(p.x)-.72f,p.y-.8f)),length(float2(abs(p.x)-.86f,p.y-.8f)))));
             emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y)+v9EnvRGB(0xd9efff)*head*smoothstep(.6f,1.15f,e.state.x)*2;
-        }else if(part==7){base=v9EnvRGB(0x202020);rough=.9f;metal=0;}else if(part==8){rough=.24f;metal=.75f;}
+        }else if(part==7){base=v9EnvRGB(0x202020);rough=.9f;metal=0;}else if(part==8){rough=.24f;metal=.75f;float2 q=float2(p.z-(p.z<0?-3.6f:3.6f),p.y-.48f);float angle=atan2(q.y,q.x);float lug=(1-smoothstep(.009f,.024f,abs(length(q)-.205f)))*(1-smoothstep(.08f,.22f,abs(sin(angle*5.0f))));base=mix(base,v9EnvRGB(0x53595f),lug*.7f);}
         float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
         float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+emission;
         return float4(v9Fog(color,in.viewVector,e),1);
