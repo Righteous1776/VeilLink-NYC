@@ -23,3 +23,18 @@ precondition(j.snapshot().phase == .failed)
 for i in 0..<200 {j.record("metric","\(i)")}
 precondition(j.snapshot().events.count==128 && j.snapshot().dropped>0)
 print("V8 runtime: checkpoint validation, same-frame evidence, suspend/resume, sticky failure, bounded journal PASS")
+
+var watchdog=V8StartupWatchdog()
+for i in 0...20 {precondition(!watchdog.sample(now:Double(i),active:true,ready:false))}
+precondition(!watchdog.sample(now:21,active:false,ready:false))
+precondition(!watchdog.sample(now:1000,active:true,ready:false))
+for i in 1001..<1040 {precondition(!watchdog.sample(now:Double(i),active:true,ready:false))}
+precondition(watchdog.sample(now:1040,active:true,ready:false))
+let timeout=V8RuntimeJournal();timeout.transition(.streaming)
+precondition(timeout.expireStartup())
+precondition(!timeout.completed(massing:500,triangles:500,issue:nil))
+precondition(!j.expireStartup())
+let started=V8RuntimeJournal();started.transition(.streaming)
+precondition(started.completed(massing:500,triangles:500,issue:nil))
+precondition(!started.expireStartup())
+print("V8 startup watchdog: active-time accounting and first-frame race protection PASS")

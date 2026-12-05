@@ -87,6 +87,30 @@ try:
         print(evidence,flush=True)
         if evidence["pass"]: break
     if not evidence.get("pass"): raise RuntimeError("Native geometry visual gate failed; inspect screenshot and log")
+    if require_runtime:
+        # Relaunch the same installed app with its persisted observer checkpoint.
+        # A new session and a new first-frame event are required.
+        previous_sessions=set(sessions(runtime_logs(udid)))
+        sim("terminate",udid,bundle,check=False,timeout=30)
+        sim("launch","--terminate-running-process",udid,bundle,*launch_args,"--nyc-v8-resume")
+        restored={}
+        for attempt in range(16):
+            time.sleep(5)
+            logs=runtime_logs(udid)
+            (out/"resume-log.txt").write_text(logs)
+            current=next((x for x in reversed(sessions(logs)) if x not in previous_sessions),None)
+            scoped=[line for line in logs.splitlines() if current and "session="+current in line]
+            restore=any("V8_RUNTIME_RESTORE" in line for line in scoped)
+            first=any("V8_RUNTIME_FIRST_FRAME" in line for line in scoped)
+            failure=any("V8_RUNTIME_FAILURE" in line for line in scoped)
+            restored={"session":current,"checkpoint_restored":restore,"new_first_frame":first,
+                      "failure":failure,"pass":bool(current and restore and first and not failure)}
+            (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
+            print("Resume:",restored,flush=True)
+            if restored["pass"]: break
+            if failure: break
+        if not restored.get("pass"): raise RuntimeError("Native observer resume gate failed")
+        sim("io",udid,"screenshot",str(out/"resume-frame.png"))
 finally:
     sim("terminate",udid,bundle,check=False,timeout=30)
     sim("shutdown",udid,check=False,timeout=60)

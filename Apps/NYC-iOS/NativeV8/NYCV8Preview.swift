@@ -11,6 +11,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     @Published var phaseLabel = "boot"
     let journal=V8RuntimeJournal()
+    private var watchdog=V8StartupWatchdog()
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
     private static let checkpointKey="NYC.V8.observer.v1"
@@ -42,8 +43,19 @@ final class NYCV8PreviewModel: ObservableObject {
         }
     }
     func lifecycle(active:Bool) {
+        if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
+    }
+    func checkStartup(active:Bool) {
+        let snapshot=journal.snapshot()
+        guard snapshot.phase != .failed else{return}
+        if watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:active,ready:snapshot.firstFrameMS != nil),journal.expireStartup(){
+            let message="Startup timeout: no qualifying frame after 60 active seconds"
+            status="FAIL: "+message
+            Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(self.journal.session,privacy:.public) reason=\(message,privacy:.public)")
+            persist()
+        }
     }
     func exportData() throws -> Data {
         struct Export:Encodable {
@@ -163,6 +175,7 @@ private struct NYCV8SessionScreen: View {
         }
         .background(Color.black)
         .onChange(of: phase) { value in resetInput();model.lifecycle(active:value == .active) }
+        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active)}
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.requestTrim() }
         .onDisappear { resetInput();model.lifecycle(active:false) }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-V8-blackbox"){ result in

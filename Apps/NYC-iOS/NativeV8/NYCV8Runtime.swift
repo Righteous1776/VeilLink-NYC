@@ -62,8 +62,32 @@ final class V8RuntimeJournal {
         if phase == .firstFrame {phase = .running;append("phase","running")}
         return false
     }
+    // Atomic with GPU completion; a deadline racing a valid first frame
+    // cannot turn that successfully started session into a failure.
+    @discardableResult func expireStartup()->Bool {
+        lock.lock();defer{lock.unlock()}
+        guard firstFrameMS==nil,phase != .failed,phase != .suspended else{return false}
+        phase = .failed
+        append("phase","failed startup deadline; no qualifying frame")
+        return true
+    }
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
         return Snapshot(schema:1,session:session,phase:phase,firstFrameMS:firstFrameMS,frames:frames,dropped:dropped,events:events)
+    }
+}
+
+// Time spent in background or large timer gaps cannot consume the deadline.
+// The timeout is a recoverable diagnostic gate, not evidence of rendering.
+struct V8StartupWatchdog {
+    private var elapsed:Double=0
+    private var previous:Double?
+    mutating func sample(now:Double,active:Bool,ready:Bool)->Bool {
+        guard now.isFinite else{return false}
+        if ready {previous=nil;elapsed=0;return false}
+        guard active else{previous=nil;return false}
+        if let previous {elapsed += min(2,max(0,now-previous))}
+        previous=now
+        return elapsed>=60
     }
 }
