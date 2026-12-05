@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Darwin
 import MetalKit
 import QuartzCore
 import simd
@@ -11,6 +12,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     @Published var phaseLabel = "boot"
     let journal=V8RuntimeJournal()
+    let performance=V8PerformanceWindow()
     private var watchdog=V8StartupWatchdog()
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
@@ -43,6 +45,7 @@ final class NYCV8PreviewModel: ObservableObject {
         }
     }
     func lifecycle(active:Bool) {
+        if !active {performance.reset()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
@@ -63,9 +66,23 @@ final class NYCV8PreviewModel: ObservableObject {
             let current:V8RuntimeJournal.Snapshot
             let previous:V8RuntimeJournal.Snapshot?
             let observer:V8ObserverCheckpoint?
+            let performance:V8PerformanceWindow.Summary
+            let device:DeviceInfo
         }
+        struct DeviceInfo:Encodable {
+            let model,systemVersion,bundleID,version,build,commit:String
+            let physicalMemory:UInt64
+            let maximumFramesPerSecond:Int
+        }
+        let info=Bundle.main.infoDictionary ?? [:]
+        var machine=utsname();uname(&machine)
+        let model=withUnsafeBytes(of:&machine.machine){raw in String(decoding:raw.prefix(while:{$0 != 0}),as:UTF8.self)}
+        let device=DeviceInfo(model:model,systemVersion:UIDevice.current.systemVersion,
+            bundleID:Bundle.main.bundleIdentifier ?? "unknown",version:info["CFBundleShortVersionString"] as? String ?? "unknown",
+            build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
+            physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint()))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint(),performance:performance.snapshot(),device:device))
     }
     private let lock = NSLock()
     private var input = SIMD2<Double>(0, 0)
@@ -555,7 +572,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if first || logMetrics {
                     if let issue {journal.record("resource",issue)}
-                    if logMetrics {journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
+                    if logMetrics {
+                        self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
+                        journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint?=issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
                 }

@@ -50,6 +50,8 @@ jobs:
           /tmp/v8-pressure-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
           /tmp/v8-runtime-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Performance.swift Tests/Native/PerformanceHarness/main.swift -o /tmp/v8-perf-test
+          /tmp/v8-perf-test
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
           swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
@@ -122,7 +124,7 @@ jobs:
       - run: xcodegen generate --spec project.yml
       - run: |
           set -eu
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -derivedDataPath Build/V8Device build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO INFOPLIST_KEY_NYCBuildCommit="$GITHUB_SHA" -derivedDataPath Build/V8Device build
       - run: |
           set -eu
           APP=Build/V8Device/Build/Products/NativeRC-iphoneos/VeilLinkNYC.app
