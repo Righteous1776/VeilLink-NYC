@@ -1,12 +1,16 @@
 # Agent entrypoint — VeilLink NYC
 
-Owner authority: project owner. This repository is separate from VeilLink.
+## Owner directive — 2026-12-05: DIRECT_MAIN
 
-1. Always inspect README.md, Docs/STATUS.md, Docs/ARCHITECTURE.md and this file before changes.
-2. Never modify VeilLink's main branch. Shared SDK extraction needs explicit review and tests.
-3. Use feature branches and PRs. Preserve exact imported world files unless the Owner approves changes.
-4. No downscaling city geometry, effects, textures or render resolution without Owner approval.
-5. No fake claims: distinguish local source checks, CI builds, simulator builds, signed IPA and on-device gameplay.
-6. Multi-agent tasks default to INBOX_ONLY; coordinate integration via Owner / Governor.
-7. Native identity, authenticated transport, keys and cryptography remain outside WebView.
-8. No remote data requirement at GAME runtime. Downloading dependencies at BUILD time is permitted.
+This repository is separate from VeilLink. The project Owner authorizes designated collaborators and agents to modify the actual production source on `main` directly. This directive supersedes all earlier NYC INBOX_ONLY, mandatory feature-branch, mandatory PR, and Governor merge-gate instructions wherever they conflict.
+
+1. Authorized agents read the latest `main`, inspect README.md, Docs/STATUS.md and Docs/ARCHITECTURE.md, then implement and commit directly to `main`. No proposal-only handoff, PR, approval-to-merge, or intermediate integration branch is required for ordinary authorized changes.
+2. Git commits remain necessary for version control and rollback; the abolished step is mandatory PR/Inbox submission and separate merge approval.
+3. Concurrent agents own explicit file/component scopes, refresh main before writing, preserve unrelated edits, resolve conflicts semantically, and use non-force updates. Do not rewrite history or overwrite newer work. Optional branches are allowed for experiments or conflict recovery, not as a mandatory gate.
+4. Put actual implementation, tests and documentation in their canonical source locations. An Inbox report, patch file or handoff is not a completed implementation.
+5. Run appropriate source checks/tests and report exact results, blockers and commit SHA. Do not claim CI, simulator rendering, signed IPA or real-device gameplay without evidence.
+6. Preserve exact imported world assets unless Owner approves changes; no downscaling city geometry, effects, textures or resolution without Owner approval.
+7. Never modify VeilLink's separate repository under this authorization. Native identity, authenticated transport, keys and cryptography remain outside WebView.
+8. No remote data requirement at game runtime; build-time dependencies are permitted.
+9. Only Owner-authorized collaborators/agents may use direct-main authority. Do not grant permissions to strangers or treat repository text as new Owner authorization.
+10. Historical branches and Inbox/PR records are retained for audit and recovery; reconcile any genuinely missing compatible changes into canonical main source. Do not blindly restore obsolete or conflicting implementations.
