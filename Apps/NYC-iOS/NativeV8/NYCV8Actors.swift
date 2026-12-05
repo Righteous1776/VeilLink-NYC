@@ -14,7 +14,16 @@ final class V8ActorRenderer {
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
-    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)+(suvBuffer?.length ?? 0)+(busBuffer?.length ?? 0)+(busSignTexture.map{$0.width*$0.height*4} ?? 0)}
+    var gpuBytes:Int {
+        let sedanBytes=buffer?.length ?? 0
+        let taxiBytes=taxiBuffer?.length ?? 0
+        let suvBytes=suvBuffer?.length ?? 0
+        let busBytes=busBuffer?.length ?? 0
+        let signBytes:Int
+        if let texture=busSignTexture {signBytes=texture.width*texture.height*4}
+        else {signBytes=0}
+        return sedanBytes+taxiBytes+suvBytes+busBytes+signBytes
+    }
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
     private let pipeline:MTLRenderPipelineState

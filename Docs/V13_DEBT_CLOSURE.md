@@ -20,3 +20,5 @@ Original traffic.js Canvas destination texture function extracted at build time;
 
 ## 01F stop-linked door phase and material details
 Authoritative dwell ticks derive a 0–1 door phase (one second opening, six seconds open, one second closing); no independent visual timer. Snapshot carries only copied phase. Source BUS_SPEC door spans define new physical sliding leaf geometry and recessed aperture backing. Metal cuts the curb-side aperture while open and animates separate leaves. Added louvres, plate and wheel lug shading from source dimensions. This is not full interior geometry, actual boarding, or complete source material parity. Native tests compare door state after continuation restore. Physical rendering and asset compiler acceptance pending. Remaining: actual curb-mapped stops, boarding/alighting, real route data and full visual parity.
+
+CI 47535404822 exposed Swift type-check timeout on a compound GPU-byte accounting expression. Split into explicitly typed local totals; rerun required.
