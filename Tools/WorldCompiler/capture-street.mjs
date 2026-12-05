@@ -14,9 +14,13 @@ import {buildRoadNetwork} from './road-network.js';
 import {buildRoadPaint} from './road-paint.js';
 globalThis.nycCaptureStreet=()=>{
  const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
+ console.log('street: base grid and landmarks built');
  const street=buildStreetDetails(scene);
+ console.log('street: original furniture built');
  const graph=buildRoadNetwork(grid.sidewalks,[...grid.footprints,...landmarks.colliders,...street.footprints]);
+ console.log('street: road graph built');
  const paint=buildRoadPaint(scene,graph);
+ console.log('street: road paint built');
  scene.updateMatrixWorld(true);
  const triangles=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,paintStrips:0,trees:street.nativeTrees.length};
  const matrix=new THREE.Matrix4(),world=new THREE.Matrix4(),pos=new THREE.Vector3();
@@ -27,6 +31,7 @@ globalThis.nycCaptureStreet=()=>{
    const n=idx?idx.count:p.count;if(n%3)throw Error('nontriangle street mesh');
    const count=obj.isInstancedMesh?obj.count:1;
    const rgb=obj.userData.nativeRGB??obj.material?.color?.getHex()??0x73777a;
+   if(triangles.length/11+count*n/3>2_000_000)throw Error('street triangle budget exceeded before expansion');
    stats.furnitureMeshes++;stats.furnitureInstances+=count;
    for(let inst=0;inst<count;inst++){
      if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);}
@@ -44,12 +49,14 @@ globalThis.nycCaptureStreet=()=>{
  const strips=paint.userData.nativePaint;
  for(const [ax,az,bx,bz,w,rgb,period,duty,phase,flow] of strips){
    const length=Math.hypot(bx-ax,bz-az),dx=(bx-ax)/length,dz=(bz-az)/length;
+   if(![ax,az,bx,bz,w,rgb,period,duty,phase,flow].every(Number.isFinite)||period<=0||Math.abs(flow)<1e-8||duty<0||duty>1)throw Error('invalid original paint strip');
    if(length<.05)continue;
    const sx=-dz*w*.5,sz=dx*w*.5;
    function segment(start,end){
      if(end-start<.00001)return;
      const A=[ax+dx*start-sx,.075,az+dz*start-sz],B=[ax+dx*start+sx,.075,az+dz*start+sz];
      const C=[ax+dx*end+sx,.075,az+dz*end+sz],D=[ax+dx*end-sx,.075,az+dz*end-sz];
+     if(triangles.length/11>=1_999_998)throw Error('street paint triangle budget exceeded');
      triangles.push(...A,...B,...C,rgb,2,...A,...C,...D,rgb,2);stats.paintStrips++;
    }
    if(duty>=1){segment(0,length);continue;}
@@ -60,7 +67,7 @@ globalThis.nycCaptureStreet=()=>{
    }
  }
  if(stats.paintStrips<1000||stats.furnitureInstances<100||stats.trees<100)throw Error('missing original street content');
- return {triangles,stats,treeSites:street.nativeTrees};
+ return {triangles,stats,treeSites:street.nativeTrees,lamps:street.nativeLamps};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'street.js'),
 plugins:[{name:'original-street-capture',setup(b){
@@ -70,16 +77,16 @@ plugins:[{name:'original-street-capture',setup(b){
   function replace(a,b){if(src.split(a).length!==2)throw Error('capture anchor changed: '+a);src=src.replace(a,b);}
   if(path===resolve(root,'street-details.js')){
     hits.street++;
-    replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions};\n  const treeField = createTreeField(scene, treePositions);');
+    replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions,nativeLamps:{cobra:cobraLampSites,point:[...streetPointSites,...(parkLampSites||[]).map(s=>({x:s.x,y:s.y,z:s.z,color:0xffe4b4,intensity:32,dist:14}))]}};\n  const treeField = createTreeField(scene, treePositions);');
     // Capture static signal housing and unlit lens color, not frozen live signals.
-    replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow||mat===pedGlobeGlow)inst.userData.nativeRGB=0xd4d2c8;\n    group.add(inst);');
+    replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;\n    else if(mat===pedGlobeGlow)inst.userData.nativeRGB=0xfefdf2;\n    group.add(inst);');
     replace('    group.add(shaft);','    // Volumetric shafts are not opaque geometry.');
     replace('  group.add(steamInstancedSprites);','  // Steam sprites require their original transparent animation.');
   }else if(path===resolve(root,'city-grid.js')){
     hits.grid++;
     replace('  if (benchMatrices.length) {','  const nativeFurniture=[];\n  if (benchMatrices.length) {');
     replace('    group.add(benchInst);','    group.add(benchInst);nativeFurniture.push(benchInst);');
-    replace('    group.add(poleInst, globeInst);','    group.add(poleInst, globeInst);nativeFurniture.push(poleInst,globeInst);');
+    replace('    group.add(poleInst, globeInst);','    group.add(poleInst, globeInst);globeInst.userData.nativeRGB=0xfefdf3;nativeFurniture.push(poleInst,globeInst);');
     replace('return { group, sidewalks, footprints, highwayLanes, colliders };','return { group, sidewalks, footprints, highwayLanes, colliders, nativeFurniture };');
   }else if(path===resolve(root,'road-paint.js')){
     hits.paint++;

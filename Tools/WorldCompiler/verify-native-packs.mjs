@@ -12,6 +12,8 @@ for(const [name,schema,cell,record] of packs){
  if(name==='street'){
   const sites=await readFile(resolve(dir,'world-tree-sites.json'));
   if(createHash('sha256').update(sites).digest('hex')!==index.treeSitesSHA256||JSON.parse(sites).length!==index.treeSites)throw Error('tree sites mismatch');
+  const lamps=await readFile(resolve(dir,'world-lamps.json'));
+  if(createHash('sha256').update(lamps).digest('hex')!==index.lampSitesSHA256||JSON.parse(lamps).length!==index.lampSites||index.lampSites<100)throw Error('lamp sites mismatch');
  }
  let cursor=0;
  for(const c of index.chunks){

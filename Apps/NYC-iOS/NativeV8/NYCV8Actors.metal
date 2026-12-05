@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Lamps.h"
 using namespace metal;
 struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;};
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -25,7 +26,7 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;
     return out;
 }
-fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]]) {
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
     if(in.legacy>.5)return float4(in.color,1);
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
     float3 base=v9Decode(in.color);
@@ -33,7 +34,7 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     const float rough[9]={.11,.12,.90,.24,.82,.43,.34,.30,.35};
     const float metal[9]={.56,.0,.0,.75,.0,.50,.25,.0,.0};
     uint part=min(in.part,8u);
-    float3 color=base*v9Lighting(in.normal,in.localPosition.y,vis,e);
+    float3 color=base*(v9Lighting(in.normal,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,in.normal,lamps));
     color+=v9Specular(in.normal,in.viewVector,base,rough[part],metal[part],vis,e);
     if(part==0){
         float3 n=normalize(in.normal),view=normalize(in.viewVector),reflected=reflect(-view,n);

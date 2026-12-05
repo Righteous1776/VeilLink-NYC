@@ -78,6 +78,7 @@ jobs:
           cmp Build/NativeWorld/world-street.bin "$APP/NativeWorld/world-street.bin"
           cmp Build/NativeWorld/world-street.index.json "$APP/NativeWorld/world-street.index.json"
           cmp Build/NativeWorld/world-tree-sites.json "$APP/NativeWorld/world-tree-sites.json"
+          cmp Build/NativeWorld/world-lamps.json "$APP/NativeWorld/world-lamps.json"
           for f in trees.index.json trees-mesh.bin trees-atlas.bin trees-placements.json; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
           cmp Build/NativeWorld/world-static.bin "$APP/NativeWorld/world-static.bin"
           cmp Build/NativeWorld/world-static.index.json "$APP/NativeWorld/world-static.index.json"

@@ -1,6 +1,7 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Lamps.h"
 using namespace metal;
-struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];};
+struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];};
 vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
     constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
     const float4 v=vertices[vid];
@@ -23,12 +24,19 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     uint rgb=uint(v.w);
     float3 color=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.0;
     float diffuse=.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
-    out.color=mode.w>.5 ? color*diffuse : color;
+    out.rgb=rgb;out.color=mode.w>.5 ? color*diffuse : color;
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;
     return out;
 }
-fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]]) {
-    if(in.legacy>.5)return float4(in.color,1);
+fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
+    bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
+    if(in.legacy>.5)return float4(lens?float3(.83,.82,.78):in.color,1);
+    if(lens){
+        float night=smoothstep(.4f,1.1f,e.state.x);
+        float3 day=v9EnvRGB(in.rgb==0xfefdf1?0x8f918c:0xd4d2c8);
+        float3 glow=v9EnvRGB(in.rgb==0xfefdf1?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1?2.1f:1.95f);
+        return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
+    }
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
-    return float4(v9Fog(v9Decode(in.color)*v9Lighting(in.normal,in.localPosition.y,vis,e),in.viewVector,e),1);
+    return float4(v9Fog(v9Decode(in.color)*(v9Lighting(in.normal,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,in.normal,lamps)),in.viewVector,e),1);
 }

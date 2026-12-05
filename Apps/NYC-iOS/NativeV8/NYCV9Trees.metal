@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Lamps.h"
 struct TreeOut {
  float4 position [[position]];float3 normal,local,view,tint;float2 uv;
  float4 attr;float species [[flat]];float legacy [[flat]];
@@ -29,7 +30,7 @@ vertex TreeOut nycV9TreeVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
  o.uv=uv.xy;o.attr=float4(g.w,n.w,uv.z,uv.w);o.legacy=mode.w;return o;
 }
 fragment float4 nycV9TreeFragment(TreeOut in [[stage_in]],bool front [[front_facing]],
- depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]],constant V9Environment &e [[buffer(6)]]){
+ depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
  constexpr sampler leafSampler(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
  float4 leaf=atlas.sample(leafSampler,in.uv);
  bool foliage=in.attr.x>.5;
@@ -48,7 +49,7 @@ fragment float4 nycV9TreeFragment(TreeOut in [[stage_in]],bool front [[front_fac
  }
  float3 n=normalize(in.normal);
  float vis=in.legacy>.5?1:v9ShadowVisibility(shadow,in.local,n,e);
- float3 color=base*v9Lighting(n,in.local.y,vis,e);
+ float3 color=base*(v9Lighting(n,in.local.y,vis,e)+v9LocalLights(in.local,n,lamps));
  if(foliage)color+=in.tint*float3(1,1.2,.45)*leaf.r*.35*max(dot(-n,v9Sun(e)),0.0f)*vis*(e.sun.w/5.8);
  color=v9Fog(color,in.view,e);
  return float4(in.legacy>.5?saturate(v9Encode(color)):color,1);

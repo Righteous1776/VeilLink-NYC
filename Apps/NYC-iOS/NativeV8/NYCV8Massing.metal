@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Lamps.h"
 #include "NYCV9Road.h"
 using namespace metal;
 // V9 facade subset, source: Engine/Scene/js/buildings.js and tsl-materials.js.
@@ -112,7 +113,7 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]]) {
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
     if(in.legacy>.5)return v8LegacyFacade(in);
     if(in.material>=6){
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
@@ -124,6 +125,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
             color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,e.state.y,reflectionWeight,e);
         }
         // Alpha stores inverse reflection weight (1 = non-reflective).
+        color+=albedo*v9LocalLights(in.shadowPosition,in.normal,lamps);
         return float4(v9Fog(color,in.viewVector,e),1-reflectionWeight);
     }
     V9Style s=v9Styles[in.material];
@@ -134,7 +136,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     // Provisional golden-hour illumination in display space. Full scene
     // linear HDR, shadows, AO and common lighting are a separate migration.
     float visibility=v9ShadowVisibility(shadow,in.shadowPosition,normal,e);
-    float3 light=v9Lighting(normal,in.worldY,visibility,e);
+    float3 light=v9Lighting(normal,in.worldY,visibility,e)+v9LocalLights(in.shadowPosition,normal,lamps);
     if(in.face<2){
         float grain=v9Hash(floor(in.wallUV*2));
         return float4(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector,e),1);

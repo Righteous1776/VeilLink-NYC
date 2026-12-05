@@ -307,6 +307,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
+    private var cycleElapsed:Double=0
+    private var previousTimeMode:V9TimeMode = .golden
+    private var streetLights:V9StreetLights?
     private var lastReport: CFTimeInterval = 0
     private let logger = Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native")
     private var highestProofCount = 0
@@ -384,7 +387,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","world-lamps.json","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
                 let url=directory.appendingPathComponent(name)
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
@@ -393,6 +396,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            streetLights=V9StreetLights(directory:directory)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
             terrainRenderer=V8TerrainRenderer(directory:directory)
@@ -568,7 +572,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
-        var environment=timeMode.sample(elapsed:now)
+        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
+        if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}
+        var environment=timeMode.sample(elapsed:cycleElapsed)
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
             fatal("HDR scene allocation failed");return
@@ -587,6 +593,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
+        lamps.withUnsafeBufferPointer{ptr in
+            if let p=ptr.baseAddress {encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
+        }
+        let lampCount=streetLights?.count ?? 0
         encoder.setVertexBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         if cameraMode.w < 0.5,let skyPipeline,let skyDepth {
             encoder.setDepthStencilState(skyDepth)
@@ -678,13 +689,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
-            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,
+            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,streetLights?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
         let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
-            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true
+            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
@@ -741,7 +752,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
-                        journal.record("environment",timeMode.rawValue)
+                        journal.record("environment","\(timeMode.rawValue) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint?=resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
