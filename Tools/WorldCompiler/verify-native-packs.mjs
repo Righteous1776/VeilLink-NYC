@@ -26,4 +26,19 @@ const index=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const data=await readFile(resolve(dir,'sedan.bin'));
 if(index.schema!=='nyc-native-actors.v2'||index.bytes!==data.length||index.vertices*48!==data.length||
  createHash('sha256').update(data).digest('hex')!==index.sha256)throw Error('actor pack mismatch');
+const trees=JSON.parse(await readFile(resolve(dir,'trees.index.json'),'utf8'));
+if(trees.schema!=='nyc-native-trees.v1'||trees.types.length!==15||trees.mips.length!==11||trees.count<=100)throw Error('tree schema');
+for(const name of ['trees-mesh.bin','trees-atlas.bin','trees-placements.json']){
+ const b=await readFile(resolve(dir,name)),f=trees.files[name];
+ if(b.length!==f.bytes||createHash('sha256').update(b).digest('hex')!==f.sha256)throw Error('tree file mismatch '+name);
+}
+const sites=await readFile(resolve(dir,'world-tree-sites.json'));
+if(createHash('sha256').update(sites).digest('hex')!==trees.sourceSitesSHA256)throw Error('tree source mismatch');
+let offset=0;
+for(const t of trees.types){if(t.offset!==offset||t.vertices<=0||t.vertices%3)throw Error('tree mesh span');offset+=t.vertices*48;}
+if(offset!==trees.files['trees-mesh.bin'].bytes)throw Error('tree mesh coverage');
+offset=0;
+for(let i=0;i<trees.mips.length;i++){const m=trees.mips[i],w=1024>>i;if(m.width!==w||m.offset!==offset||m.bytes!==w*w*4)throw Error('tree mip span');offset+=m.bytes;}
+if(offset!==trees.files['trees-atlas.bin'].bytes)throw Error('tree mip coverage');
+if(JSON.parse(await readFile(resolve(dir,'trees-placements.json'),'utf8')).length!==trees.count)throw Error('tree placement count');
 console.log('All native world packages verified');
