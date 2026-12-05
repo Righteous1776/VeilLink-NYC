@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import {build} from 'esbuild';
 import {patchThreePMREM} from './patch-three-pmrem.mjs';
 import {patchThreeRenderState} from './patch-three-render-state.mjs';
+import {patchThreeCooperativeScene} from './patch-three-cooperative-scene.mjs';
 const root=process.cwd();
 const scene=path.join(root,'Engine','Scene');
 const dist=path.join(root,'Build','City');
@@ -33,7 +34,7 @@ const unpatched=patchThreePMREM(result.outputFiles[0].text);
 const auditDir=path.join(root,'Build','CityAudit');
 await fs.mkdir(auditDir,{recursive:true});
 await fs.writeFile(path.join(auditDir,'r187-before-render-state.js'),unpatched);
-const js=patchThreeRenderState(unpatched);
+const js=patchThreeCooperativeScene(patchThreeRenderState(unpatched));
 let standalone=html
  .replace(/<script\b[^>]*type=["']importmap["'][^>]*>[\s\S]*?<\/script>/gi,'')
  .replace(/<link\b[^>]*rel=["'](?:modulepreload|preconnect)["'][^>]*\/?>/gi,'')
