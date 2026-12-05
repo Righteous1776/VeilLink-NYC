@@ -99,6 +99,7 @@ def main():
     shutil.copy2("Build/delivery-run.json",out/"source-run.json")
     shutil.copy2("Build/delivery-jobs.json",out/"source-jobs.json")
     shutil.copy2("Docs/V12_PHASE09_DEVICE_QA.md",out/"DEVICE-QA.md")
+    shutil.copy2("Tools/Release/analyze-v12-device.mjs",out/"analyze-v12-device.mjs")
     shutil.copy2("Config/NativeRC-SpatialAudio.entitlements",out/"requested-spatial-audio.entitlements")
     result={"schema":1,"commit":sha,"sourceRun":int(run_id),"candidate":"V12-RC1","version":"0.12.0","automatedTestCandidateReady":True,
         "physicalDevice":"NOT TESTED","signing":"UNSIGNED","runtimeDefault":"legacy","runtimeOptIn":True,

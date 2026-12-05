@@ -32,6 +32,7 @@ jobs:
           mkdir -p Build
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > Build/delivery-run.json
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" > Build/delivery-jobs.json
+          node Tools/Release/analyze-v12-device.mjs --self-test
           python3 Tools/Release/verify-v12-delivery.py --self-test
           python3 Tools/Release/verify-v12-delivery.py --check-run --sha "$SOURCE_SHA" --run-id "$SOURCE_RUN"
           echo "SOURCE_RUN=$SOURCE_RUN" >> "$GITHUB_ENV"
