@@ -58,9 +58,10 @@ export function extendTriangle(tri,attrs,triangleIndex){
  });
 }
 export function writeVertexAttributes(buffer,offset,v){
- const nValid=v[8]>=.999999&&Math.hypot(v[3],v[4],v[5])>1e-7,uvValid=v[9]>=.999999;
  const snorm=x=>(Math.round(Math.max(-1,Math.min(1,x))*511)&1023);
- const packed=(((nValid?snorm(v[3])|(snorm(v[4])<<10)|(snorm(v[5])<<20):0)>>>0) | (nValid?0x40000000:0) | (uvValid?0x80000000:0))>>>0;
+ const normalBits=(snorm(v[3])|(snorm(v[4])<<10)|(snorm(v[5])<<20))>>>0;
+ const nValid=v[8]>=.999999&&normalBits!==0,uvValid=v[9]>=.999999;
+ const packed=(((nValid?normalBits:0)>>>0) | (nValid?0x40000000:0) | (uvValid?0x80000000:0))>>>0;
  buffer.writeUInt32LE(packed,offset);
  buffer.writeFloatLE(uvValid?v[6]:0,offset+4);buffer.writeFloatLE(uvValid?v[7]:0,offset+8);
 }

@@ -45,12 +45,13 @@ struct V8LineChunk {
     let vertices: [SIMD4<Float>]
     let materialIDs:[UInt16]
     let materialTable:[V11MaterialDescriptor]
-    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[]){
-        self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable
+    let attributes:Data
+    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data()){
+        self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable;self.attributes=attributes
     }
     // GPU callers still use geometry bytes. Streaming accounts for the sidecar separately.
     var bytes: Int { vertices.count * MemoryLayout<SIMD4<Float>>.stride }
-    var residentBytes:Int {bytes+materialIDs.count*MemoryLayout<UInt16>.stride}
+    var residentBytes:Int {bytes+materialIDs.count*MemoryLayout<UInt16>.stride+attributes.count}
     func material(forTriangle index:Int)->V11MaterialDescriptor? {
         guard materialIDs.indices.contains(index),materialTable.indices.contains(Int(materialIDs[index])) else{return nil}
         return materialTable[Int(materialIDs[index])]
@@ -63,6 +64,12 @@ final class V8LinePack {
         let offset, bytes, count: Int
         let sha256: String
         let materialSHA256:String?
+        let attributeSHA256:String?
+    }
+    private struct AttributeIndex:Decodable {
+        let schema:String
+        let vertexBytes,recordBytes,bytes:Int
+        let sha256:String
     }
     private struct MaterialIndex:Decodable {
         let schema:String
@@ -75,10 +82,12 @@ final class V8LinePack {
         let cellMeters, recordBytes, sourceCount, fragments, bytes: Int
         let chunks: [Entry]
         let materialProtocol:MaterialIndex?
+        let attributeProtocol:AttributeIndex?
     }
     private let entries: [V8CellID: Entry]
     private let handle: FileHandle
     private let materialHandle:FileHandle?
+    private let attributeHandle:FileHandle?
     let materialTable:[V11MaterialDescriptor]
     private let sourceCount: Int
     private let kind: V8PackKind
@@ -113,6 +122,17 @@ final class V8LinePack {
             guard !FileManager.default.fileExists(atPath:materialURL.path) else{throw V8PackError.invalid("Orphan material sidecar "+kind.stem)}
             materialTable=[];materialHandle=nil
         }
+        let attributeURL=directory.appendingPathComponent(kind.stem+".attributes.bin")
+        if let a=index.attributeProtocol {
+            let actual=try attributeURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
+            guard supportsMaterials,a.schema=="nyc-native-static-attributes.v1",a.vertexBytes==12,a.recordBytes==36,
+                  a.bytes==index.fragments*36,a.bytes==actual,validDigest(a.sha256)
+            else{throw V8PackError.invalid("Unsupported or corrupt attribute protocol "+kind.stem)}
+            attributeHandle=try FileHandle(forReadingFrom:attributeURL)
+        }else{
+            guard !FileManager.default.fileExists(atPath:attributeURL.path) else{throw V8PackError.invalid("Orphan attribute sidecar "+kind.stem)}
+            attributeHandle=nil
+        }
         var table = [V8CellID:Entry]()
         var cursor = 0
         for e in index.chunks {
@@ -127,17 +147,20 @@ final class V8LinePack {
             if materialHandle != nil {
                 guard let hash=e.materialSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing material cell checksum")}
             }else if e.materialSHA256 != nil {throw V8PackError.invalid("Orphan material cell checksum")}
+            if attributeHandle != nil {
+                guard let hash=e.attributeSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing attribute cell checksum")}
+            }else if e.attributeSHA256 != nil {throw V8PackError.invalid("Orphan attribute cell checksum")}
             table[id] = e; cursor += e.bytes
         }
         guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
         entries = table; sourceCount = index.sourceCount
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
-    deinit { try? handle.close();try? materialHandle?.close() }
+    deinit { try? handle.close();try? materialHandle?.close();try? attributeHandle?.close() }
     var indexedCells:[V8CellID] {Array(entries.keys)}
     func contains(_ id:V8CellID)->Bool {entries[id] != nil}
     func decodedBytes(_ id: V8CellID) -> Int {
-        (entries[id]?.count ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2))
+        (entries[id]?.count ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2) + (attributeHandle == nil ? 0:36))
     }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
@@ -230,7 +253,33 @@ final class V8LinePack {
                 }
             }
         }
-        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable)
+        var attributes=Data()
+        if let file=attributeHandle {
+            try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*36))
+            guard let a=try file.read(upToCount:e.count*36),a.count==e.count*36,
+                  let expected=e.attributeSHA256,
+                  SHA256.hash(data:a).map({String(format:"%02x",$0)}).joined()==expected
+            else{throw V8PackError.invalid("Attribute chunk checksum mismatch")}
+            try a.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+                func word(_ i:Int)->UInt32 {
+                    let low=UInt32(raw[i]) | (UInt32(raw[i+1])<<8)
+                    let high=(UInt32(raw[i+2])<<16) | (UInt32(raw[i+3])<<24)
+                    return low | high
+                }
+                for i in stride(from:0,to:a.count,by:12){
+                    let n=word(i),u=Float(bitPattern:word(i+4)),v=Float(bitPattern:word(i+8))
+                    let x=n&1023,y=(n>>10)&1023,z=(n>>20)&1023
+                    let normalValid=(n&0x40000000) != 0,uvValid=(n&0x80000000) != 0
+                    let nonzero=(x|y|z) != 0
+                    guard x != 512,y != 512,z != 512,normalValid==nonzero,
+                          u.isFinite,v.isFinite,abs(u)<=1_000_000,abs(v)<=1_000_000,
+                          uvValid || (u==0 && v==0)
+                    else{throw V8PackError.invalid("Invalid packed vertex attribute")}
+                }
+            }
+            attributes=a
+        }
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attributes)
     }
 }
 /// All public methods except asynchronous result production are called by the

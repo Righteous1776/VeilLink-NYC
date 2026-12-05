@@ -12,6 +12,7 @@ for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
         precondition(chunk.residentBytes==pack.decodedBytes(id) && chunk.vertices.count==(c["count"] as! Int)*kind.vectorsPerRecord)
         if kind == .scenery || kind == .terrain {
             precondition(chunk.materialIDs.count==chunk.vertices.count/3)
+            precondition(chunk.attributes.count==chunk.vertices.count*12)
             precondition(chunk.material(forTriangle:0) != nil)
         } else {precondition(chunk.materialIDs.isEmpty)}
         count += chunk.vertices.count/kind.vectorsPerRecord

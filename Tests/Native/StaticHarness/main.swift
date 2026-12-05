@@ -12,6 +12,7 @@ for c in near {
     let chunk=try pack.read(id)
     precondition(chunk.vertices.count==(c["count"] as! Int)*3 && chunk.residentBytes==pack.decodedBytes(id))
     precondition(chunk.materialIDs.count==chunk.vertices.count/3)
+    precondition(chunk.attributes.count==chunk.vertices.count*12)
     for j in chunk.materialIDs.indices {
         precondition(chunk.material(forTriangle:j)?.legacyRGB==UInt32(chunk.vertices[j*3].w))
     }
@@ -34,7 +35,7 @@ let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uui
 try FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:true)
 defer{try? FileManager.default.removeItem(at:tmp)}
 let stem="world-static"
-for suffix in [".index.json",".bin",".materials.bin"]{
+for suffix in [".index.json",".bin",".materials.bin",".attributes.bin"]{
     try FileManager.default.copyItem(at:root.appendingPathComponent(stem+suffix),to:tmp.appendingPathComponent(stem+suffix))
 }
 let corruptURL=tmp.appendingPathComponent(stem+".materials.bin")
@@ -44,11 +45,20 @@ try fh.seek(toOffset:0);try fh.write(contentsOf:Data([first ^ 0xff]));try fh.clo
 let corrupted=try V8LinePack(directory:tmp,kind:.staticMesh)
 let c0=chunks[0],id0=V8CellID(x:Int32(c0["x"] as! Int),z:Int32(c0["z"] as! Int))
 do{_ = try corrupted.read(id0);fatalError("corrupt material cell accepted")}catch is V8PackError{}
-var legacy=json;legacy.removeValue(forKey:"materialProtocol")
-legacy["chunks"]=chunks.map{c -> [String:Any] in var copy=c;copy.removeValue(forKey:"materialSHA256");return copy}
+let attributeURL=tmp.appendingPathComponent(stem+".attributes.bin")
+try FileManager.default.removeItem(at:corruptURL)
+try FileManager.default.copyItem(at:root.appendingPathComponent(stem+".materials.bin"),to:corruptURL)
+let ah=try FileHandle(forUpdating:attributeURL)
+let firstAttribute=try ah.read(upToCount:1)!.first!
+try ah.seek(toOffset:0);try ah.write(contentsOf:Data([firstAttribute ^ 0xff]));try ah.close()
+let brokenAttributes=try V8LinePack(directory:tmp,kind:.staticMesh)
+do{_ = try brokenAttributes.read(id0);fatalError("corrupt vertex attributes accepted")}catch is V8PackError{}
+try FileManager.default.removeItem(at:attributeURL)
+var legacy=json;legacy.removeValue(forKey:"materialProtocol");legacy.removeValue(forKey:"attributeProtocol")
+legacy["chunks"]=chunks.map{c -> [String:Any] in var copy=c;copy.removeValue(forKey:"materialSHA256");copy.removeValue(forKey:"attributeSHA256");return copy}
 try FileManager.default.removeItem(at:corruptURL)
 try JSONSerialization.data(withJSONObject:legacy).write(to:tmp.appendingPathComponent(stem+".index.json"))
 let old=try V8LinePack(directory:tmp,kind:.staticMesh)
 let oldChunk=try old.read(id0)
-precondition(oldChunk.materialIDs.isEmpty && oldChunk.bytes==old.decodedBytes(id0))
+precondition(oldChunk.materialIDs.isEmpty && oldChunk.attributes.isEmpty && oldChunk.bytes==old.decodedBytes(id0))
 print("V11 material binding, corruption rejection and v1 compatibility PASS")
