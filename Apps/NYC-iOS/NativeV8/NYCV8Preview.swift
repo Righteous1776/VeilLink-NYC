@@ -701,11 +701,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Density changes govern new admissions; do not delete nearby actors.
         let trafficNight=model.environmentMode().sample(elapsed:cycleElapsed).state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
-        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget) ?? []
+        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96) ?? []
         worldAuthority.reconcile(observations,observerX:stats.x,observerZ:stats.z)
         if now-lastWorldLog>=1 {
             lastWorldLog=now
             let snapshot=worldAuthority.snapshot
+            if let a=actorRenderer {
+                let p=a.pedestrianMetrics
+                model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions)")
+            }
             if let t=actorRenderer?.trafficStats {
                 model.journal.record("trafficSimulation","tick=\(t.tick) active=\(t.active) target=\(t.target) signals=\(t.signalizedLanes) waiting=\(t.waiting) redWait=\(t.redWaitTicks) congestionChoices=\(t.congestionChoices) spawned=\(t.spawned) retired=\(t.retired)")
             }
@@ -985,6 +989,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
         let personTriangles=personRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,walk:walk,visible:walking && walk.ready != 0 && !firstPerson,dt:timestep) ?? 0
+        // The captured Manhattan sidewalk tracks are ground-level. Only
+        // draw in resident physics cells, using the same original person mesh.
+        let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
+            poses:facadeComparison ? []:actorRenderer?.pedestrianPoses ?? [],ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id)))) ?? 0
+        streetTriangles+=pedestrianTriangles
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
         encoder.endEncoding()

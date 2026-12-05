@@ -13,6 +13,8 @@ private struct V8ActorIndex: Decodable {
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     let lanes:[Lane]
     let curves:[Curve]
+    struct Pedestrians:Decodable {let schema:String;let count,bytes:Int;let sha256:String}
+    let pedestrians:Pedestrians?
 }
 private final class V8ActorAssets {
     let mesh:Data
@@ -20,6 +22,7 @@ private final class V8ActorAssets {
     let taxiVertices:Int
     let vertexCount:Int
     let traffic:OpaquePointer
+    let pedestrians:V12PedestrianSimulation?
     init(directory:URL) throws {
         let url=directory.appendingPathComponent("actors.index.json")
         guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else { throw V8PackError.invalid("Actor index size") }
@@ -58,6 +61,18 @@ private final class V8ActorAssets {
         guard curves.withUnsafeBufferPointer({nyc_traffic_set_links(core,$0.baseAddress,UInt32($0.count))}) != 0 else {
             nyc_traffic_destroy(core);throw V8PackError.invalid("Native traffic rejected connector table")
         }
+        do {
+            if let p=index.pedestrians {
+                let url=directory.appendingPathComponent("pedestrian-routes.json")
+                guard p.schema=="nyc-native-pedestrians.v1",p.bytes>0,p.bytes<=64*1024*1024,
+                      try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==p.bytes else{throw V8PackError.invalid("Pedestrian route span")}
+                let raw=try Data(contentsOf:url)
+                guard raw.count==p.bytes,SHA256.hash(data:raw).map({String(format:"%02x",$0)}).joined()==p.sha256 else{throw V8PackError.invalid("Pedestrian route checksum")}
+                let rows=try JSONDecoder().decode([[Double]].self,from:raw)
+                guard rows.count==p.count else{throw V8PackError.invalid("Pedestrian route count")}
+                pedestrians=try V12PedestrianSimulation(rows:rows)
+            }else{pedestrians=nil} // old V11 packs remain readable
+        }catch{nyc_traffic_destroy(core);throw error}
         traffic=core; mesh=data; vertexCount=index.vertices
     }
     deinit { nyc_traffic_destroy(traffic) }
@@ -76,6 +91,8 @@ final class V8ActorRenderer {
     private(set) var taxiCount=0
     private(set) var brakeCount=0
     private(set) var trafficStats=NYCTrafficStats()
+    private(set) var pedestrianPoses:[V12PedestrianPose]=[]
+    private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
     var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)}
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && error == nil}
@@ -92,7 +109,7 @@ final class V8ActorRenderer {
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         if let received {
             switch received {
@@ -108,7 +125,13 @@ final class V8ActorRenderer {
         var output=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
         let count=output.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses=Array(output.prefix(count))
+        if let p=assets.pedestrians {
+            p.advance(x:stats.x,z:stats.z,dt:dt,target:pedestrianTarget)
+            pedestrianPoses=p.poses
+            pedestrianMetrics=(p.spawned,p.retired,p.transitions)
+        }
         return poses.map{V12EntityObservation(key:.init(kind:.traffic,id:$0.id),x:Double($0.x),z:Double($0.z))}
+            + pedestrianPoses.map{V12EntityObservation(key:.init(kind:.pedestrian,id:$0.id),x:$0.x,z:$0.z)}
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
               driving:Bool,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {

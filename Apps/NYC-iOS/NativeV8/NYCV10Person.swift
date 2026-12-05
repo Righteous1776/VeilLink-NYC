@@ -52,6 +52,7 @@ private final class V10PersonAssets{
 final class V10PersonRenderer{
     private let pipeline:MTLRenderPipelineState
     private let ridePipeline:MTLRenderPipelineState
+    private let crowdPipeline:MTLRenderPipelineState
     private let flightPipeline:MTLRenderPipelineState
     private let lock=NSLock()
     private var reply:Result<V10PersonAssets,Error>?
@@ -67,6 +68,8 @@ final class V10PersonRenderer{
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
+        guard let crowdVS=library.makeFunction(name:"nycV12CrowdVertex") else{throw V8PackError.invalid("Crowd shader")}
+        d.vertexFunction=crowdVS;crowdPipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let rideVS=library.makeFunction(name:"nycV10RideVertex") else{throw V8PackError.invalid("Ride shader")}
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
@@ -97,6 +100,32 @@ final class V10PersonRenderer{
         encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
+    }
+    func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>)->Int{
+        guard let a=assets else{return 0}
+        var instances:[SIMD4<Float>]=[]
+        for p in poses {
+            let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
+            guard ready.contains(cell) else{continue}
+            let count=a.index.walkFrames
+            let stride=max(0.1,1.55*Double(count)/60)
+            let frame=(p.distance/stride).truncatingRemainder(dividingBy:1)*Double(count)
+            let i=min(count-1,Int(frame))
+            instances.append(SIMD4(Float(p.x),0.16,Float(p.z),Float.pi-Float(p.heading)))
+            instances.append(SIMD4(Float(1+i),Float(1+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
+        }
+        guard !instances.isEmpty else{return 0}
+        var u=params,m=mode
+        encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
+        encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        instances.withUnsafeBufferPointer{p in
+            if let base=p.baseAddress {
+                encoder.setVertexBytes(base,length:p.count*16,index:4)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices,instanceCount:p.count/2)
+            }
+        }
+        return a.index.vertices/3*(instances.count/2)
     }
     func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool)->Int{
         guard let a=assets,visible else{return 0}

@@ -1,0 +1,118 @@
+import Foundation
+
+struct V12PedestrianPose {
+    let id:UInt32
+    let x,z,heading,speed,distance:Double
+}
+struct V12PedestrianRoute {
+    let ax,az,bx,bz,length:Double
+    let spawnable:Bool
+    let links:[Int]
+}
+final class V12PedestrianSimulation {
+    private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0 }
+    private let routes:[V12PedestrianRoute]
+    private var cells:[V12SimulationCell:[Int]]=[:]
+    private var people:[Person]=[]
+    private var accumulator=0.0
+    private var nextID:UInt32=1
+    private var cursor=0
+    private(set) var spawned=0
+    private(set) var retired=0
+    private(set) var transitions=0
+    static let capacity=96
+    init(rows:[[Double]]) throws {
+        enum Invalid:Error {case routes}
+        guard rows.count>=2,rows.count<=500_000 else{throw Invalid.routes}
+        var decoded:[V12PedestrianRoute]=[]
+        for (i,r) in rows.enumerated() {
+            guard r.count>=6,r.count<=512,r.prefix(4).allSatisfy({$0.isFinite && abs($0)<=1_000_000}),
+                  r[4]==0 || r[4]==1 else{throw Invalid.routes}
+            let length=hypot(r[2]-r[0],r[3]-r[1])
+            guard length>=0.009,length<=10_000 else{throw Invalid.routes}
+            var links:[Int]=[]
+            for v in r.dropFirst(5){
+                guard v.isFinite,v>=0,v<Double(rows.count),v.rounded()==v else{throw Invalid.routes}
+                let j=Int(v),n=rows[j]
+                guard j != i,n.count>=4,hypot(r[2]-n[0],r[3]-n[1])<=0.05 else{throw Invalid.routes}
+                links.append(j)
+            }
+            decoded.append(.init(ax:r[0],az:r[1],bx:r[2],bz:r[3],length:length,spawnable:r[4]==1,links:links))
+        }
+        routes=decoded
+        var memberships=0
+        for (i,r) in routes.enumerated() where r.spawnable {
+            let steps=max(1,Int(ceil(r.length/32)))
+            var seen=Set<V12SimulationCell>()
+            for k in 0...steps {
+                let f=Double(k)/Double(steps)
+                seen.insert(Self.cell(r.ax+(r.bx-r.ax)*f,r.az+(r.bz-r.az)*f))
+            }
+            memberships+=seen.count
+            guard memberships<=4_000_000 else{throw Invalid.routes}
+            for c in seen {cells[c,default:[]].append(i)}
+        }
+    }
+    private static func cell(_ x:Double,_ z:Double)->V12SimulationCell {
+        .init(x:Int32(floor(x/64)),z:Int32(floor(z/64)))
+    }
+    private func pose(_ p:Person)->V12PedestrianPose {
+        let r=routes[p.route],f=p.s/r.length
+        return .init(id:p.id,x:r.ax+(r.bx-r.ax)*f,z:r.az+(r.bz-r.az)*f,heading:atan2(r.bx-r.ax,-(r.bz-r.az)),speed:p.speed,distance:p.distance)
+    }
+    var poses:[V12PedestrianPose] {people.map{pose($0)}}
+    func advance(x:Double,z:Double,dt:Double,target:Int) {
+        guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
+        accumulator+=min(dt,0.1)
+        while accumulator>=0.1-1e-10 {
+            accumulator=max(0,accumulator-0.1)
+            step(x:x,z:z,target:max(0,min(Self.capacity,target)))
+        }
+    }
+    private func step(x:Double,z:Double,target:Int) {
+        let before=people.count
+        people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
+        retired+=before-people.count
+        // Snapshot-based avoidance; no order-dependent position reads.
+        let old=poses
+        for i in people.indices {
+            var p=people[i]
+            let preferred=1.0+Double(p.id%9)*0.08
+            let r=routes[p.route],point=old[i]
+            let proposed=min(r.length,p.s+preferred*0.1)
+            let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
+            if old.contains(where:{$0.id != p.id && hypot($0.x-px,$0.z-pz)<0.65}) {
+                p.speed=0
+            } else {
+                let moved=proposed-p.s;p.s=proposed;p.speed=moved*10;p.distance+=moved
+                if p.s>=r.length-1e-8 {
+                    let next=r.links[Int((UInt64(p.id)+UInt64(p.visits))%UInt64(r.links.count))]
+                    p.route=next;p.s=0;p.visits &+= 1;transitions+=1
+                }
+            }
+            _ = point
+            people[i]=p
+        }
+        guard people.count<target else{return}
+        let c=Self.cell(x,z)
+        var candidates:[Int]=[]
+        for dx in -2...2 {for dz in -2...2 {
+            candidates += cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? []
+        }}
+        candidates=Array(Set(candidates)).sorted()
+        guard !candidates.isEmpty else{return}
+        let start=cursor%candidates.count
+        cursor=(start+17)%candidates.count
+        var added=0
+        for j in 0..<candidates.count where added<2 && people.count<target {
+            let id=candidates[(start+j)%candidates.count],r=routes[id]
+            let t=max(0,min(1,((x-r.ax)*(r.bx-r.ax)+(z-r.az)*(r.bz-r.az))/(r.length*r.length)))
+            let s=max(0.05,min(r.length-0.05,t*r.length+32))
+            guard r.length>0.2 else{continue}
+            let p=Person(id:nextID,route:id,s:s,speed:0,distance:0),q=pose(p)
+            let d=hypot(q.x-x,q.z-z)
+            guard d>=35,d<=130,!people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<1.4}) else{continue}
+            people.append(p);spawned+=1;added+=1;nextID &+= 1
+        }
+    }
+}

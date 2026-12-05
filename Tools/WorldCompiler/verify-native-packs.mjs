@@ -1,3 +1,4 @@
+import {validatePedestrianRoutes} from './pedestrian-routes-pack.mjs';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
@@ -59,6 +60,8 @@ const index=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const data=await readFile(resolve(dir,'sedan.bin'));
 if(index.schema!=='nyc-native-actors.v2'||index.bytes!==data.length||index.vertices*48!==data.length||
  createHash('sha256').update(data).digest('hex')!==index.sha256)throw Error('actor pack mismatch');
+const pr=index.pedestrians,prData=await readFile(resolve(dir,'pedestrian-routes.json'));
+if(pr?.schema!=='nyc-native-pedestrians.v1'||pr.bytes!==prData.length||pr.bytes>64*1024*1024||createHash('sha256').update(prData).digest('hex')!==pr.sha256||validatePedestrianRoutes(JSON.parse(prData)).length!==pr.count)throw Error('pedestrian route pack mismatch');
 const taxi=await readFile(resolve(dir,'taxi.bin'));
 if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
 let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;

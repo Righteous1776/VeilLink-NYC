@@ -12,6 +12,8 @@ import {BODY_SPECS,buildCarGeometry,buildHelicopterBodyGeometry,buildHelicopterM
 import {buildCityGrid} from './city-grid.js';
 import {buildLandmarks} from './landmarks.js';
 import {buildRoadNetwork} from './road-network.js';
+import {createPedestrianRoutes} from './pedestrian-routes.js';
+import {blockAt} from './city-config.js';
 globalThis.nycCaptureActors=()=>{
   function capture(spec){
   const g=buildCarGeometry(spec,true);
@@ -42,6 +44,35 @@ globalThis.nycCaptureActors=()=>{
       curves.push({from,to,x0:c.x0,z0:c.z0,x1:c.x1,z1:c.z1,x2:c.x2,z2:c.z2,x3:c.x3,z3:c.z3});
     }
   });
+  // Same curb and obstacle queries as the original walking graph. Capture
+  // validated sidewalks and corner links, but not road crossings yet.
+  const routes=createPedestrianRoutes(graph,blockAt);
+  const tracks=[],idsByTrack=new Map(),segments=[];
+  for(const e of graph.edges)for(const t of routes.along(e)){
+    if(idsByTrack.has(t))continue;
+    idsByTrack.set(t,segments.length);tracks.push(t);
+    segments.push([t.ax,t.az,t.ax+t.ux*t.len,t.az+t.uz*t.len,1],
+                  [t.ax+t.ux*t.len,t.az+t.uz*t.len,t.ax,t.az,1]);
+  }
+  const originalCount=segments.length;
+  for(const t of tracks)for(const dir of [1,-1]){
+    const id=idsByTrack.get(t)+(dir<0?1:0),links=[];
+    for(const path of routes.nativeLinks(t,dir)){
+      const last=path[path.length-1];
+      if(!idsByTrack.has(last.track))continue;
+      let next=idsByTrack.get(last.track)+(last.dir<0?1:0);
+      for(let k=path.length-2;k>=0;k--){
+        const p=path[k],q=p.track;
+        const a=p.dir>0?0:1,b=1-a;
+        const idx=segments.length;
+        segments.push([q.ax+q.ux*q.len*a,q.az+q.uz*q.len*a,q.ax+q.ux*q.len*b,q.az+q.uz*q.len*b,0,next]);
+        next=idx;
+      }
+      links.push(next);
+    }
+    segments[id].push(...new Set(links.length?links:[id^1]));
+  }
+  if(originalCount===0||segments.length>500000)throw Error('pedestrian route count');
   const g=buildPersonGeometry(1),pos=g.attributes.position,n=g.attributes.normal,skin=g.attributes.skin,hair=g.attributes.hairDelta;
   const person=[];
   for(let i=0;i<(g.index?g.index.count:pos.count);i++){
@@ -138,12 +169,18 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,lanes,curves,heli,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
-`},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'actors.js')});
+ `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
+  build.onLoad({filter:/pedestrian-routes\.js$/},async args=>{
+    const source=await readFile(args.path,'utf8'),needle='return { along, across, next };';
+    if(source.split(needle).length!==2)throw Error('original pedestrian route export changed');
+    return {contents:source.replace(needle,'return { along, across, next, nativeLinks: links };'),loader:'js'};
+  });
+}}],outfile:resolve(out,'actors.js')});
 const provenance={};
-for(const name of ['actor-models.js','pedestrians.js','controllers.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
+for(const name of ['actor-models.js','pedestrians.js','pedestrian-routes.js','controllers.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
   provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 }
 await writeFile(resolve(out,'actors-provenance.json'),JSON.stringify(provenance));

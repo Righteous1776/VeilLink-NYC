@@ -311,6 +311,32 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
 }
 
+vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id]],const device float4 *mesh [[buffer(0)]],
+ constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+ constant float4 *instances [[buffer(4)]]){
+ float4 origin=instances[iid*2],frame=instances[iid*2+1];
+ float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
+ uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
+ float3 pp[3],nn[3];uint frames[3]={0u,f0,f1};
+ for(uint k=0;k<3;k++){
+    pp[k]=mix(personBone(poses,frames[k],i,a.xyz,false),personBone(poses,frames[k],j,a.xyz,false),skin.z);
+    nn[k]=mix(personBone(poses,frames[k],i,b.xyz,true),personBone(poses,frames[k],j,b.xyz,true),skin.z);
+ }
+ float3 p=mix(pp[0],mix(pp[1],pp[2],frame.z),frame.w),n=mix(nn[0],mix(nn[1],nn[2],frame.z),frame.w);
+ float c=cos(origin.w),s=sin(origin.w);
+ p=float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c)+origin.xyz-float3(u.x,0,u.y);
+ n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
+ float3 camera=v10CameraEye(u.w,mode);
+ float3 target=v10CameraTarget(u.w,mode);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
+ o.rgb=colors[min(uint(a.w),7u)];
+ if(uint(a.w)==0u||uint(a.w)==3u){const uint shirts[6]={0x344759,0x735548,0x61705e,0x737b87,0x9b927f,0x443b4b};o.rgb=shirts[iid%6];}o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+}
+
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
 vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],
