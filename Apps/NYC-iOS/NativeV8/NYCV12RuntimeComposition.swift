@@ -1,0 +1,43 @@
+import Foundation
+
+/// Explicit composition for one native surface/session. Construct exactly one
+/// audio graph owner and simulation owner, sharing the model's session journal.
+/// Render resources remain in the coordinator; this is not a second entrypoint.
+final class V12RuntimeComposition {
+    static var candidateEnabled:Bool {
+        let args=ProcessInfo.processInfo.arguments
+        return args.contains("--nyc-v12-simulation-candidate") &&
+            !args.contains("--nyc-v9-facade-comparison") &&
+            !args.contains("--nyc-v11-liberty-capture") &&
+            !args.contains("--nyc-v8-gpu-test")
+    }
+    let audio:V12CityAudio
+    let simulation:V12SimulationHost
+    private let journal:V8RuntimeJournal
+    private var healthTimer:DispatchSourceTimer?
+    init(model:NYCV8PreviewModel){
+        journal=model.journal
+        let audio=V12CityAudio(journal:model.journal)
+        self.audio=audio
+        simulation=V12SimulationHost(model:model,audio:audio)
+        journal.record("composition",Self.candidateEnabled ? "candidate simulation/audio owners":"legacy draw-driven compatibility")
+    }
+    func startHealth(onFailure:@escaping(String)->Void){
+        guard healthTimer==nil else{return}
+        let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"nyc.native.health",qos:.utility))
+        timer.schedule(deadline:.now()+1,repeating:1,leeway:.milliseconds(100))
+        timer.setEventHandler{[weak self] in
+            guard let self else{return}
+            let now=ProcessInfo.processInfo.systemUptime
+            let gpu=self.journal.checkGPUStall(now:now)
+            let sim=self.journal.checkSimulationStall(now:now)
+            let io=self.journal.checkIOStall(now:now)
+            guard gpu || sim || io else{return}
+            self.audio.setActive(false)
+            V12DiagnosticArchive.shared.submit(self.journal.diagnosticSnapshot())
+            onFailure(gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":"Streaming IO stall: no completion within 45 active seconds")
+        }
+        healthTimer=timer;timer.resume()
+    }
+    deinit{healthTimer?.cancel();audio.setActive(false)}
+}

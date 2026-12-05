@@ -18,7 +18,7 @@ final class NYCV8PreviewModel: ObservableObject {
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
     private static let checkpointKey="NYC.V8.observer.v1"
-    private static let candidateEnabled=ProcessInfo.processInfo.arguments.contains("--nyc-v12-simulation-candidate") && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && !ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison") && !ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
+    private static var candidateEnabled:Bool{V12RuntimeComposition.candidateEnabled}
     private static let v3=V12CheckpointStore(folder:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Checkpoint-V3",isDirectory:true),build:Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? "")
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
@@ -446,7 +446,8 @@ private struct NYCV8MetalView: UIViewRepresentable {
 
 private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
-    private let simulation:V12SimulationHost
+    private let runtime:V12RuntimeComposition
+    private var simulation:V12SimulationHost{runtime.simulation}
     // Explicit simulator diagnostic only; normal game spawn and inputs unchanged.
     private let libertyCapture=ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
     private var queue: MTLCommandQueue?
@@ -501,7 +502,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
     private var simulationPaused=false
-    private var healthTimer:DispatchSourceTimer?
     func setSimulationPaused(_ paused:Bool) {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
@@ -509,7 +509,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !simulation.candidate {simulation.legacyPause()}
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
-    private let audio:V12CityAudio
+    private var audio:V12CityAudio{runtime.audio}
     private var audioMixer=V12AudioMixer()
     private var audioElapsed=0.0
     private var streetLights:V9StreetLights?
@@ -531,27 +531,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         logger.notice("V8_STATIC_GPU_COMPLETED session=\(self.model.journal.session,privacy:.public) triangles=\(count,privacy:.public)")
     }
     init(model: NYCV8PreviewModel) {
-        self.model=model;self.simulation=V12SimulationHost(model:model);self.audio=V12CityAudio(journal:model.journal);super.init()
-        let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"nyc.native.health",qos:.utility))
-        timer.schedule(deadline:.now()+1,repeating:1,leeway:.milliseconds(100))
-        timer.setEventHandler{[weak self] in
+        self.model=model;self.runtime=V12RuntimeComposition(model:model);super.init()
+        runtime.startHealth{[weak self] message in
             guard let self else{return}
-            let now=ProcessInfo.processInfo.systemUptime
-            let gpu=self.model.journal.checkGPUStall(now:now)
-            let sim=self.model.journal.checkSimulationStall(now:now)
-            let io=self.model.journal.checkIOStall(now:now)
-            guard gpu || sim || io else{return}
-            self.audio.setActive(false)
-            // No fabricated completion or semaphore signal; fail closed.
-            let message=gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":"Streaming IO stall: no completion within 45 active seconds"
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
-            V12DiagnosticArchive.shared.submit(self.model.journal.diagnosticSnapshot())
             self.report("FAIL: "+message)
             DispatchQueue.main.async{[weak model=self.model] in model?.persist()}
         }
-        healthTimer=timer;timer.resume()
     }
-    deinit {healthTimer?.cancel();audio.setActive(false)}
 
     private func report(_ message: String,scope:UInt64?=nil) {
         DispatchQueue.main.async { [weak model] in
@@ -892,9 +879,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             params.w=1.291
             cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
         }
-        // The camera-relative listener and traffic snapshots are sampled at 10 Hz.
+        // Legacy compatibility only; candidate audio is produced by SimulationHost.
+        if !separateSimulation {
         let enableAudio=canMove && model.wantsSound() && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test")
-        audio.setActive(enableAudio)
+        audio.setActive(enableAudio,epoch:frameEpoch)
         if enableAudio {
             audioElapsed+=timestep
             if audioElapsed>=0.1-1e-10 {
@@ -907,9 +895,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset,y:eyeY,z:stats.z+cos(angle)*offset,yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
-                    rain:Double(weatherUniform.y),pressure:pressureLevel))
+                    rain:Double(weatherUniform.y),pressure:pressureLevel),epoch:frameEpoch)
             }
         }else{audioMixer.reset();audioElapsed=0}
+        }
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,authorize:authorize) else {
             if allocationDeferred {model.requestTrim();return}
             fatal("HDR scene allocation failed");return

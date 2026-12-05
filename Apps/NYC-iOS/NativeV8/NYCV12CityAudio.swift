@@ -1,7 +1,7 @@
 import Foundation
 import AVFoundation
 
-/// One serial owner for AVAudioEngine, plus one coalesced mailbox from rendering.
+/// One serial owner for AVAudioEngine; scoped coalesced state and transient mailbox.
 /// Audio failures never change game readiness. No mic, network, or background mode.
 final class V12CityAudio {
     private final class Voice {
@@ -11,9 +11,8 @@ final class V12CityAudio {
     }
     private let queue=DispatchQueue(label:"nyc.audio.control",qos:.utility)
     private let lock=NSLock()
-    private var pending:V12AudioFrame?
+    private var exchange=V12AudioExchange()
     private var scheduled=false
-    private var wanted=false
     private var interrupted=false
     private var engine:AVAudioEngine?
     private var environment:AVAudioEnvironmentNode?
@@ -36,6 +35,7 @@ final class V12CityAudio {
             self.queue.async{[weak self] in
                 guard let self else{return}
                 self.interrupted = !ended || options & AVAudioSession.InterruptionOptions.shouldResume.rawValue == 0
+                self.lock.lock();self.exchange.discard();self.lock.unlock()
                 if self.interrupted {self.engine?.pause()}
                 else if self.isWanted {self.failed=false;self.startIfNeeded()}
             }
@@ -52,6 +52,7 @@ final class V12CityAudio {
         tokens.append(center.addObserver(forName:AVAudioSession.mediaServicesWereResetNotification,object:nil,queue:nil){[weak self] _ in
             self?.queue.async{[weak self] in
                 guard let self else{return}
+                self.lock.lock();self.exchange.discard();self.lock.unlock()
                 self.teardown();self.failed=false
                 if self.isWanted && !self.interrupted {self.startIfNeeded()}
             }
@@ -61,33 +62,41 @@ final class V12CityAudio {
         for token in tokens{NotificationCenter.default.removeObserver(token)}
         engine?.stop()
     }
-    private var isWanted:Bool{lock.lock();defer{lock.unlock()};return wanted}
-    func setActive(_ value:Bool){
+    private var isWanted:Bool{
+        lock.lock();let active=exchange.active,epoch=exchange.epoch;lock.unlock()
+        return active && journal.accepts(epoch)
+    }
+    func setActive(_ value:Bool,epoch requested:UInt64?=nil){
+        let epoch=requested ?? journal.scope()
+        // Never authorize old-session sound after a lifecycle transition.
+        let desired=value && journal.accepts(epoch)
         lock.lock()
-        let changed=wanted != value
-        wanted=value
-        if !value {pending=nil}
+        let changed=exchange.setActive(desired,epoch:epoch)
         lock.unlock()
         guard changed else{return}
         queue.async{[weak self] in
             guard let self else{return}
-            if self.isWanted {self.failed=false;self.interrupted=false;self.startIfNeeded()}
+            if self.isWanted {self.failed=false;self.startIfNeeded()}
             else {self.teardown()}
         }
     }
-    func submit(_ frame:V12AudioFrame){
+    func submit(_ frame:V12AudioFrame,epoch requested:UInt64?=nil){
+        let epoch=requested ?? journal.scope()
+        guard journal.accepts(epoch) else{return}
         lock.lock()
-        guard wanted else{lock.unlock();return}
-        pending=frame
+        guard exchange.submit(frame,epoch:epoch,now:ProcessInfo.processInfo.systemUptime) else{lock.unlock();return}
         guard !scheduled else{lock.unlock();return}
         scheduled=true;lock.unlock()
         queue.async{[weak self] in self?.drain()}
     }
     private func drain(){
-        lock.lock();let frame=pending;pending=nil;scheduled=false;let active=wanted;lock.unlock()
-        guard active,!interrupted,let frame else{return}
+        lock.lock()
+        let packet=exchange.take(now:ProcessInfo.processInfo.systemUptime)
+        scheduled=false;lock.unlock()
+        guard !interrupted,let packet,journal.accepts(packet.epoch),isWanted else{return}
+        let frame=packet.frame
         startIfNeeded()
-        guard engine?.isRunning==true,let environment else{return}
+        guard engine?.isRunning==true,let environment,journal.accepts(packet.epoch),isWanted else{return}
         // Relative listener coordinates avoid large city-coordinate precision loss.
         environment.listenerPosition=AVAudio3DPoint(x:0,y:0,z:0)
         environment.listenerVectorOrientation=AVAudio3DVectorOrientation(
@@ -105,8 +114,8 @@ final class V12CityAudio {
         rotor?.node.volume=frame.playerKind==2 ? frame.playerGain:0
         rotor?.pitch.rate=0.95+frame.playerRate*0.08
         if beds.count==3{beds[0].volume=frame.wind;beds[1].volume=frame.rain;beds[2].volume=frame.traffic}
-        if frame.stepGain>0,let foot,let footBuffer {
-            foot.volume=frame.stepGain
+        if packet.step>0,let foot,let footBuffer {
+            foot.volume=packet.step
             foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
             if !foot.isPlaying {foot.play()}
         }

@@ -90,3 +90,42 @@ enum V12AudioWave:CaseIterable {
         return out
     }
 }
+
+/// Value mailbox: the newest continuous frame replaces the previous one,
+/// but a fresh transient survives that replacement. At most one footstep is
+/// retained; overdue events are dropped rather than played in a burst.
+struct V12AudioExchange {
+    private(set) var epoch:UInt64=0
+    private(set) var active=false
+    private var frame:V12AudioFrame?
+    private var step:(gain:Float,time:Double)?
+    private(set) var overwrittenSteps:UInt64=0
+    private(set) var expiredSteps:UInt64=0
+    mutating func setActive(_ value:Bool,epoch next:UInt64)->Bool {
+        guard next>=epoch else{return false}
+        let changed=next != epoch || active != value
+        if changed {frame=nil;step=nil}
+        epoch=next;active=value
+        return changed
+    }
+    mutating func discard(){frame=nil;step=nil}
+    mutating func submit(_ value:V12AudioFrame,epoch expected:UInt64,now:Double)->Bool{
+        guard active,expected==epoch,now.isFinite else{return false}
+        frame=value
+        if value.stepGain>0 {
+            if step != nil{overwrittenSteps &+= 1}
+            step=(value.stepGain,now)
+        }
+        return true
+    }
+    mutating func take(now:Double)->(epoch:UInt64,frame:V12AudioFrame,step:Float)?{
+        guard active,let value=frame else{return nil}
+        let event=step;frame=nil;step=nil
+        var gain:Float=0
+        if let event {
+            if now.isFinite,now>=event.time,now-event.time<=0.25{gain=event.gain}
+            else{expiredSteps &+= 1}
+        }
+        return (epoch,value,gain)
+    }
+}

@@ -34,6 +34,9 @@ struct V12SimulationFrame {
 final class V12SimulationHost {
     let candidate:Bool
     private let model:NYCV8PreviewModel
+    private let audio:V12CityAudio
+    private var audioMixer=V12AudioMixer()
+    private var audioElapsed=0.0
     private let world=nyc_world_create()
     var ready:Bool {world != nil}
     private let physics=V8PhysicsBridge()
@@ -67,13 +70,9 @@ final class V12SimulationHost {
     private var inbox=V12PhysicsInbox()
     private var pressure:UInt32=0
     private var pendingMeshes:V12ActorMeshes?
-    init(model:NYCV8PreviewModel){
-        self.model=model;parkedSedan=model.checkpoint?.parked
-        let args=ProcessInfo.processInfo.arguments
-        candidate=args.contains("--nyc-v12-simulation-candidate") &&
-            !args.contains("--nyc-v9-facade-comparison") &&
-            !args.contains("--nyc-v11-liberty-capture") &&
-            !args.contains("--nyc-v8-gpu-test")
+    init(model:NYCV8PreviewModel,audio:V12CityAudio){
+        self.model=model;self.audio=audio;parkedSedan=model.checkpoint?.parked
+        candidate=V12RuntimeComposition.candidateEnabled
     }
     deinit{timer?.cancel();nyc_world_destroy(world)}
     // All setup happens before the first scheduled pulse or legacy draw.
@@ -127,11 +126,13 @@ final class V12SimulationHost {
         let epoch=model.journal.scope(),phase=model.journal.currentPhase()
         let enabled=model.journal.accepts(epoch)
         if ownerEpoch != epoch {
-            ownerEpoch=epoch;resetFraction()
+            ownerEpoch=epoch;resetFraction();audioMixer.reset();audioElapsed=0
+            audio.setActive(false,epoch:epoch)
         }
         let now=ProcessInfo.processInfo.systemUptime
         let dt=cadence.sample(now:now,active:enabled)
         guard enabled,let world else{
+            audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0
             model.journal.acknowledgeSimulationFreeze(epoch:epoch);return
         }
         control.lock()
@@ -142,7 +143,26 @@ final class V12SimulationHost {
         let frame=stepSimulation(world:world,now:now,dt:dt,intent:model.inputSnapshot(),
             canMove:(phase == .firstFrame || phase == .running) && model.journal.hasCurrentRenderProof(),pressureLevel:p,facadeComparison:false)
         transferMeshes()
-        if let frame,model.journal.accepts(epoch){exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)}
+        if let frame,model.journal.accepts(epoch){
+            exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)
+            updateAudio(frame,epoch:epoch,pressure:p)
+        }
+    }
+    private func updateAudio(_ f:V12SimulationFrame,epoch:UInt64,pressure:UInt32){
+        let enable=model.journal.accepts(epoch) && model.journal.hasCurrentRenderProof() && model.wantsSound()
+        audio.setActive(enable,epoch:epoch)
+        guard enable,let camera=f.camera else{audioMixer.reset();audioElapsed=0;return}
+        audioElapsed+=f.timestep
+        guard audioElapsed>=0.1-1e-10 else{return}
+        audioElapsed=max(0,audioElapsed-0.1)
+        let active=f.active,angle=Double(camera.yaw),distance=Double(camera.distance)
+        let flying=active == .helicopter,walking=active == .walk,riding=active == .bicycle || active == .motorcycle
+        let ground=flying ? f.flight.altitude:riding ? f.ride.groundY:walking ? f.walk.groundY:f.drive.groundY
+        let offset=active == .orbit ? 110:distance<0 ? 0:max(active == .sedan ? 2.5:1.5,distance)
+        let eyeY=active == .orbit ? 75:ground+(distance<0 ? -distance:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
+        let speed=flying ? abs(f.flight.speed):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
+        let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset,y:eyeY,z:f.stats.z+cos(angle)*offset,yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y),pressure:pressure),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)
