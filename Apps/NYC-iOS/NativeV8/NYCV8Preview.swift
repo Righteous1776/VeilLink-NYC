@@ -1288,6 +1288,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetTriangles+=pedestrianTriangles
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
+        encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         encoder.endEncoding()
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25

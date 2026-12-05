@@ -47,6 +47,37 @@ inline float v13BusRect(float2 p,float2 halfSize,float radius){
     float edge=max(fwidth(d),.001f);
     return 1-smoothstep(-edge,edge,d);
 }
+struct V13BusGlazing {float cabin,door,glass;};
+inline V13BusGlazing v13BusGlazing(float3 p,float3 normal){
+            const float3 mn=normal;
+            float doorCenter=p.z>2.0f?4.86f:-1.01f;
+            float ax=abs(p.x);
+            float front=smoothstep(.1f,.35f,mn.z)*step(4.88f,p.z);
+            float rear=smoothstep(.1f,.35f,-mn.z)*step(p.z,-4.88f);
+            float side=smoothstep(.5f,.75f,abs(mn.x));
+            float curb=step(p.x,0.0f);
+            float frontGlass=v13BusRect(float2(p.x,p.y-1.82f),float2(1.2f,.58f),.14f)*smoothstep(.012f,.024f,ax)*front;
+            float frontSeal=v13BusRect(float2(p.x,p.y-1.82f),float2(1.24f,.62f),.16f)*front;
+            float signBand=v13BusRect(float2(p.x,p.y-2.55f),float2(1.02f,.16f),.04f)*front;
+            float rearGlass=v13BusRect(float2(p.x,p.y-2.06f),float2(.92f,.36f),.08f)*rear;
+            float rearSeal=v13BusRect(float2(p.x,p.y-2.06f),float2(.96f,.40f),.10f)*rear;
+            float louvre=v13BusRect(float2(p.x,p.y-.98f),float2(.78f,.34f),.05f)*rear;
+            float sideBand=v13BusRect(float2(p.z+.5f,p.y-1.84f),float2(4.82f,.60f),.08f)*side;
+            float mullion=smoothstep(.03f,.045f,abs((fract(p.z*.8f+.35f)-.5f)*1.25f));
+            float sideSeal=v13BusRect(float2(p.z+.5f,p.y-1.84f),float2(4.86f,.64f),.1f)*side;
+            float driverWin=v13BusRect(float2(p.z-4.86f,p.y-1.88f),float2(.5f,.64f),.10f)*side*(1-curb);
+            float doorWidth=p.z>2.0f?.50f:.51f;
+            float doorFrame=v13BusRect(float2(p.z-doorCenter,p.y-1.44f),float2(doorWidth,1.0f),.05f)*side*curb;
+            float doorGlass=v13BusRect(float2(abs(p.z-doorCenter)-doorWidth*.5f,p.y-1.50f),float2(doorWidth*.4f,.84f),.035f)*side*curb;
+            float glass=saturate(max(max(frontGlass,rearGlass),max(max(sideBand*mullion,driverWin),doorGlass)));
+            float seal=saturate(max(max(frontSeal,rearSeal),max(max(sideSeal,signBand),doorFrame)));
+
+    return {max(max(frontGlass,rearGlass),max(sideBand*mullion,driverWin))*(1-doorFrame),doorFrame,glass};
+}
+inline float v13BusLeafGlass(float3 p){
+    float c=p.z>2.0f?4.86f:-1.01f,hw=p.z>2.0f?.50f:.51f;
+    return v13BusRect(float2(abs(p.z-c)-hw*.5f,p.y-1.50f),float2(hw*.4f,.84f),.035f);
+}
 fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],texture2d<float> busSign [[texture(2)]]) {
     if(in.state.w>1.5f){
         float3 p=in.modelPosition,n=normalize(in.normal);
@@ -55,7 +86,9 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         float3 base=part==0?v9EnvRGB(0xf0f4f8):part==5?v9EnvRGB(0xc9ced3):(part==3||part==8)?v9EnvRGB(0x9b9fa4):v9EnvRGB(0x1b1f24);
         float3 emission=0;float rough=.45f,metal=.15f;
         if(part==1){
-            base=mix(v9EnvRGB(0x15191e),v9EnvRGB(0x213C50),smoothstep(.66f,.72f,p.y)*(1-smoothstep(2.30f,2.34f,p.y)));
+            float leaf=v13BusLeafGlass(p);
+            if(in.state.w>2.5f&&leaf>.72f)discard_fragment();
+            base=mix(v9EnvRGB(0x15191e),v9EnvRGB(0x213C50),leaf);
             rough=.22f;metal=.4f;
         }else if(part==3){
             base=in.state.w>2.5f?v9EnvRGB(0x396B91):v9EnvRGB(0x11161b);rough=.8f;metal=0;
@@ -96,7 +129,7 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             // Preserve opaque depth-correct near-cabin cutouts. Door leaves
             // are independent geometry, so exclude body door glass here.
             float cabinGlass=max(max(frontGlass,rearGlass),max(sideBand*mullion,driverWin))*(1-doorFrame);
-            if(in.state.w>2.5f&&length(in.viewVector)<55.0f&&cabinGlass>.72f)discard_fragment();
+            if(in.state.w>2.5f&&(cabinGlass>.72f||doorFrame>.72f))discard_fragment();
             float band=smoothstep(.90f,.93f,p.y)*(1-smoothstep(1.17f,1.20f,p.y));
             float cyan=smoothstep(.84f,.86f,p.y)*(1-smoothstep(.865f,.885f,p.y));
             base=mix(mix(v9EnvRGB(0xf0f4f8),v9EnvRGB(0x0058b8),band),v9EnvRGB(0x00a8e8),cyan);
@@ -160,6 +193,19 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     if(part==8)color+=v9EnvRGB(0xff170c)*(.10+e.state.w*.6+in.state.y*2.5);
     if(part==6 && in.state.z>.5)color+=v9EnvRGB(0xffd658)*(.15+e.state.w*.85);
     return float4(v9Fog(color,in.viewVector,e),1);
+}
+
+fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Environment &e [[buffer(6)]]){
+    if(in.state.w<2.5f||in.legacy>.5f)discard_fragment();
+    float3 n=normalize(in.normal),v=normalize(in.viewVector);
+    if(dot(n,v)<=0)discard_fragment();
+    float glass=0;
+    if(in.part==0)glass=v13BusGlazing(in.modelPosition,in.modelNormal).cabin;
+    else if(in.part==1)glass=v13BusLeafGlass(in.modelPosition);
+    if(glass<=.72f)discard_fragment();
+    float fresnel=.04f+.96f*pow(1-saturate(dot(n,v)),5.0f);
+    float3 tint=mix(v9EnvRGB(0x0e1a26),v9EnvRGB(0x1b3046),saturate((in.modelPosition.y-1.3f)*.8f));
+    return float4(v9Fog(mix(tint,v9Sky(reflect(-v,n).y,e),fresnel),in.viewVector,e),mix(.24f,.78f,fresnel));
 }
 
  // V13 synthetic roadside signal head. Five procedural boxes per instance:

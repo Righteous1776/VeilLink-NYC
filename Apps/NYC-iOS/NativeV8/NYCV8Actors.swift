@@ -27,6 +27,9 @@ final class V8ActorRenderer {
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
     private let pipeline:MTLRenderPipelineState
+    private let glassPipeline:MTLRenderPipelineState
+    private let glassDepth:MTLDepthStencilState
+    private var nearBusGlass:[SIMD4<Float>]=[]
     private let signalPipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
@@ -34,6 +37,19 @@ final class V8ActorRenderer {
         desc.vertexFunction=vs;desc.fragmentFunction=fs
         desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:desc)
+        guard let glass=library.makeFunction(name:"nycV13BusGlassFragment") else{throw V8PackError.invalid("Bus glazing shader")}
+        desc.fragmentFunction=glass
+        let attachment=desc.colorAttachments[0]!
+        attachment.isBlendingEnabled=true
+        attachment.sourceRGBBlendFactor = .sourceAlpha
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.sourceAlphaBlendFactor = .one
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        glassPipeline=try device.makeRenderPipelineState(descriptor:desc)
+        let gd=MTLDepthStencilDescriptor()
+        gd.depthCompareFunction = .lessEqual;gd.isDepthWriteEnabled=false
+        guard let gds=device.makeDepthStencilState(descriptor:gd) else{throw V8PackError.invalid("Bus glazing depth")}
+        glassDepth=gds
         guard let sv=library.makeFunction(name:"nycV13SignalVertex"),let sf=library.makeFunction(name:"nycV13SignalFragment") else {throw V8PackError.invalid("Traffic signal shader unavailable")}
         let sd=MTLRenderPipelineDescriptor()
         sd.vertexFunction=sv;sd.fragmentFunction=sf
@@ -42,6 +58,7 @@ final class V8ActorRenderer {
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
               driving:Bool,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
+        nearBusGlass.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -79,7 +96,8 @@ final class V8ActorRenderer {
         }
         guard let buffer,let taxiBuffer,let busSignTexture else{return 0}
         let poses=presentation.traffic,elapsed=presentation.elapsed
-        var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>](),suvs=[SIMD4<Float>](),buses=[SIMD4<Float>]()
+        var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>](),suvs=[SIMD4<Float>](),buses=[SIMD4<Float>](),nearBuses=[SIMD4<Float>]()
+        var glassInstances=[(distance:Double,pose:SIMD4<Float>,state:SIMD4<Float>)]()
         let live=Set(poses.map(\.id))
         samples=samples.filter{live.contains($0.key)||$0.key==UInt32.max}
         wheelPhases=wheelPhases.filter{live.contains($0.key)}
@@ -105,8 +123,13 @@ final class V8ActorRenderer {
                 phase=((old?.angle ?? 0)+abs(p.speed)*Float(dt)/0.48).truncatingRemainder(dividingBy:2 * .pi)
                 wheelPhases[p.id]=(elapsed,phase)
             }
-            let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),kind==3 ? (assets.hasBusInterior ? 3:2):0)
-            if kind==3 {buses.append(contentsOf:[pose,state])}
+            let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
+            let near=kind==3 && assets.hasBusInterior && distance<=45 && mode.w<0.5
+            let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),kind==3 ? (near ? 3:2):0)
+            if kind==3 {
+                if near{nearBuses.append(contentsOf:[pose,state]);glassInstances.append((distance,pose,state))}
+                else{buses.append(contentsOf:[pose,state])}
+            }
             else if kind==2 {suvs.append(contentsOf:[pose,state])}
             else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state])}
@@ -136,7 +159,11 @@ final class V8ActorRenderer {
         }
         submit(sedans,buffer,assets.vertexCount);submit(taxis,taxiBuffer,assets.taxiVertices)
         if let suvBuffer{submit(suvs,suvBuffer,assets.suvVertices)}
-        if let busBuffer{submit(buses,busBuffer,assets.busVertices)}
+        if let busBuffer{
+            submit(buses,busBuffer,assets.busVertices-assets.busInteriorVertices)
+            submit(nearBuses,busBuffer,assets.busVertices)
+            nearBusGlass=glassInstances.sorted{$0.distance>$1.distance}.flatMap{[$0.pose,$0.state]}
+        }
         if showSignals {
             var lights=[SIMD4<Float>]()
             for p in presentation.signals {
@@ -154,6 +181,27 @@ final class V8ActorRenderer {
                 }
             }
         }
-        return (sedans.count+taxis.count+suvs.count+buses.count)/2
+        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
+    }
+    func drawBusGlazing(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>){
+        guard let assets,let busBuffer,!nearBusGlass.isEmpty else{return}
+        let exterior=assets.busVertices-assets.busInteriorVertices
+        guard exterior>0 else{return}
+        encoder.setRenderPipelineState(glassPipeline)
+        encoder.setDepthStencilState(glassDepth)
+        encoder.setCullMode(.none)
+        var u=params,m=mode
+        encoder.setVertexBytes(&u,length:16,index:1)
+        encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.setVertexBuffer(busBuffer,offset:0,index:0)
+        for i in stride(from:0,to:nearBusGlass.count,by:2){
+            let pair=[nearBusGlass[i],nearBusGlass[i+1]]
+            pair.withUnsafeBufferPointer{p in
+                if let base=p.baseAddress{
+                    encoder.setVertexBytes(base,length:32,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:exterior)
+                }
+            }
+        }
     }
 }

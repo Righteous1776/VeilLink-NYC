@@ -27,6 +27,7 @@ struct V12ActorMeshes {
     let suvMesh,busMesh:Data?
     let busSign:Data?
     let hasBusInterior:Bool
+    let busInteriorVertices:Int
     let suvVertices,busVertices:Int
 }
 /// Exclusive CPU simulation state, no Metal dependencies.
@@ -142,7 +143,7 @@ private struct V12LoadedActors {
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
-        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,hasBusInterior:interior>0,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,hasBusInterior:interior>0,busInteriorVertices:interior,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
     }
 }
 
