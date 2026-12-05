@@ -380,6 +380,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var lastVisible = Set<V8CellID>()
     private var pressure=V8PressurePolicy()
     private let cacheProfile=V10CacheProfile.selected
+    private var memoryPolicy=V10MemoryPolicy()
+    private var expandedCache=false
+    private var memorySampleTime:Double = -100
+    private var memoryHeadroom:UInt64=0
     private var lastMetricLog:CFTimeInterval=0
     private func logFrameMetrics(cpu:Double,gpu:Double,cache:Int,buffers:Int,pressure:UInt32,thermal:Int,candidates:Int,visible:Int) {
         logger.notice("V8_FRAME_METRICS session=\(self.model.journal.session,privacy:.public) cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
@@ -479,13 +483,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
                 guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
             }
-            lineStore = V8LineStore(directory:directory,budget:cacheProfile.mib(24,40),kind:.massing)
-            staticStore = V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.staticMesh)
-            sceneryStore=V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.scenery)
+            lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
+            staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
+            sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
             furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             streetLights=V9StreetLights(directory:directory)
-            streetStore=V8LineStore(directory:directory,budget:cacheProfile.mib(32,48),kind:.street)
-            skylineStore=V8LineStore(directory:directory,budget:cacheProfile.mib(16,24),kind:.skyline)
+            streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
+            skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
@@ -526,7 +530,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
-        let phase=model.journal.snapshot().phase
+        let phase=model.journal.currentPhase()
         guard phase != .failed && phase != .suspended else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
@@ -543,7 +547,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
         var active = canMove ? intent.active : .orbit
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
-        let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
+        if now-memorySampleTime>=1 {
+            memorySampleTime=now
+            memoryHeadroom=UInt64(os_proc_available_memory())
+        }
+        let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
+        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom,thermal:thermal)
+        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:cacheProfile != .standard && !facadeComparison)
+        if candidate != expandedCache {
+            expandedCache=candidate
+            func mib(_ low:Int,_ high:Int)->Int{(candidate ? high:low)*1024*1024}
+            let slots=candidate ? 6:4
+            lineStore.setBudget(mib(24,40),admissions:slots)
+            staticStore.setBudget(mib(32,48),admissions:slots)
+            sceneryStore.setBudget(mib(32,48),admissions:slots)
+            streetStore.setBudget(mib(32,48),admissions:slots)
+            skylineStore.setBudget(mib(16,24),admissions:slots)
+            model.journal.record("cacheBudget",candidate ? "expanded 208 MiB":"standard 136 MiB")
+        }
         let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0
         let requestedFPS=canPromote ? model.frameGovernor.snapshot().targetFPS:30
         if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
@@ -606,14 +627,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let demands = tiles.prefix(count).map {
             V8LineStore.Demand(id:V8CellID(x:$0.x,z:$0.z),priority:$0.state)
         }
-        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (cacheProfile == .expanded ? 12:10):(cacheProfile == .expanded ? 10:9),pressure:pressureLevel)
-        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (cacheProfile == .expanded ? 10:8):(cacheProfile == .expanded ? 9:7),pressure:pressureLevel)
+        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 12:10):(expandedCache ? 10:9),pressure:pressureLevel)
+        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 10:8):(expandedCache ? 9:7),pressure:pressureLevel)
         let snapshot = lineStore.reconcile(massDemands,trim:trimmed)
         let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed)
         let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
         let skyline=skylineStore.reconcile(V9VisualCoverage.skyline(x:stats.x,z:stats.z,pressure:pressureLevel),trim:trimmed)
         let skylineVisible=Set(skyline.chunks.map(\.id))
-        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:cacheProfile == .expanded ? 6:4,pressure:pressureLevel),trim:trimmed)
+        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:expandedCache ? 6:4,pressure:pressureLevel),trim:trimmed)
         let streetIDs=Set(street.chunks.map(\.id))
         streetBuffers=streetBuffers.filter{streetIDs.contains($0.key)}
         let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))
@@ -857,6 +878,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let hdrBytes=hdr.allocatedBytes()
         let gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
         let metalAllocated=Int(device.currentAllocatedSize)
+        let headroom=memoryHeadroom
+        let cacheLimit=expandedCache ? 208:136
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
@@ -887,8 +910,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil)
                 if logMetrics {
                     let pacing=self.model.frameGovernor.snapshot()
-                    self.logger.notice("V10_A15_RUNTIME target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public)")
-                    journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated)")
+                    self.logger.notice("V10_A15_RUNTIME target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")
+                    journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated) headroom=\(headroom) nearMiB=\(cacheLimit)")
                 }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")

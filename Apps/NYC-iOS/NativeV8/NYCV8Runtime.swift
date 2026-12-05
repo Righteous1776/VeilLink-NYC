@@ -71,6 +71,7 @@ final class V8RuntimeJournal {
         append("phase","failed startup deadline; no qualifying frame")
         return true
     }
+    func currentPhase()->Phase {lock.lock();defer{lock.unlock()};return phase}
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
         return Snapshot(schema:1,session:session,phase:phase,firstFrameMS:firstFrameMS,frames:frames,dropped:dropped,events:events)

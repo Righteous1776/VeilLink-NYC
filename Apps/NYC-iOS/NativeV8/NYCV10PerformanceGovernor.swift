@@ -39,3 +39,19 @@ final class V10FrameGovernor {
         return .init(targetFPS:policy.fps,submitted:submitted,completed:completed,backpressure:backpressure)
     }
 }
+
+// Conservative hysteresis on actual process headroom; not a jetsam limit.
+struct V10MemoryPolicy {
+    private(set) var expanded=false
+    private var goodSince:Double?
+    mutating func update(now:Double,headroom:UInt64,physical:UInt64,pressure:UInt32,allowExpansion:Bool)->Bool {
+        let mib:UInt64=1_048_576
+        if !allowExpansion || physical<5*1024*mib || pressure>0 || headroom==0 || headroom<384*mib {
+            expanded=false;goodSince=nil;return expanded
+        }
+        guard headroom>=768*mib else {goodSince=nil;return expanded}
+        if goodSince==nil {goodSince=now}
+        if let start=goodSince,now-start>=5 {expanded=true}
+        return expanded
+    }
+}

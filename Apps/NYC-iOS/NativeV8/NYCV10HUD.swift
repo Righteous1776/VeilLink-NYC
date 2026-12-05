@@ -1,11 +1,12 @@
 import SwiftUI
 
 enum V10CacheProfile:String,CaseIterable {
-    case standard,expanded
+    case automatic,standard,expanded
     static let key="NYC.V10.cacheProfile"
-    static var selected:Self{Self(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .standard}
-    var label:String{self == .standard ? "Standard · 136 MiB":"Expanded · 208 MiB"}
-    func mib(_ standard:Int,_ expanded:Int)->Int{(self == .expanded ? expanded:standard)*1024*1024}
+    static var selected:Self{Self(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .automatic}
+    var label:String {
+        switch self {case .automatic:return "Auto · 136–208 MiB";case .standard:return "Standard · 136 MiB";case .expanded:return "Expanded allowed · 208 MiB"}
+    }
 }
 struct V10Glass<Content:View>:View{
     let content:Content

@@ -92,10 +92,10 @@ final class V8LinePack {
         vertices.reserveCapacity(e.count*kind.vectorsPerRecord)
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             func u32(_ i:Int) -> UInt32 {
-                (0..<4).reduce(UInt32(0)) { $0 | UInt32(raw[i+$1]) << ($1*8) }
+                UInt32(raw[i]) | (UInt32(raw[i+1]) << 8) | (UInt32(raw[i+2]) << 16) | (UInt32(raw[i+3]) << 24)
             }
             func f64(_ i:Int) -> Double {
-                Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
+                Double(bitPattern:UInt64(u32(i)) | (UInt64(u32(i+4)) << 32))
             }
             for i in stride(from:0,to:e.bytes,by:kind.recordBytes) {
                 if kind == .boroughs {
@@ -159,7 +159,7 @@ final class V8LinePack {
 /// All public methods except asynchronous result production are called by the
 /// render owner. A serial worker owns the file handle. Stale jobs are discarded.
 final class V8LineStore {
-    struct Demand {
+    struct Demand:Equatable {
         let id: V8CellID
         let priority: UInt32
         let rank:Int
@@ -187,8 +187,15 @@ final class V8LineStore {
     private var cache = [V8CellID:V8LineChunk]()
     private var failed = [V8CellID:String]()
     private var pending = Set<V8CellID>()
-    private let maxPending = 4
-    private let budget: Int
+    private var maxPending = 4
+    private var budget: Int
+    private var lastDemands:[Demand]=[]
+    private var lastTrim=false
+    private var lastSnapshot:Snapshot?
+    func setBudget(_ bytes:Int,admissions:Int=4){
+        let next=max(0,bytes),slots=max(1,min(8,admissions))
+        if next != budget || slots != maxPending {budget=next;maxPending=slots;lastSnapshot=nil}
+    }
     init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines) {
         self.budget = max(0,budget)
         worker.async { [weak self] in
@@ -204,7 +211,10 @@ final class V8LineStore {
         let result = replies; replies.removeAll(keepingCapacity:true); return result
     }
     func reconcile(_ demands:[Demand], trim:Bool) -> Snapshot {
-        let sorted = demands.sorted {
+        let incoming=drain()
+        if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,trim==lastTrim {return previous}
+        lastDemands=demands;lastTrim=trim;lastSnapshot=nil
+        let ordered = demands.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
             if $0.rank != $1.rank {return $0.rank < $1.rank}
             if $0.id.x != $1.id.x { return $0.id.x < $1.id.x }
@@ -212,7 +222,8 @@ final class V8LineStore {
         }
         // Reserve decoded bytes from the immutable index before scheduling I/O.
         // A stale in-flight job may occupy a worker slot, but cannot enter cache.
-        let incoming = drain()
+        var unique=Set<V8CellID>()
+        let sorted=ordered.filter{unique.insert($0.id).inserted}
         for reply in incoming {
             if case .opened(let result) = reply {
                 switch result {
@@ -266,9 +277,11 @@ final class V8LineStore {
         let active=Set(sorted.filter{$0.priority == 1}.map(\.id))
         let activeReady=pack != nil && !active.isEmpty && active.allSatisfy{cache[$0] != nil}
         let visible = sorted.compactMap { renderIDs.contains($0.id) ? cache[$0.id] : nil }
-        return Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
+        let result=Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
             error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
             opened:pack != nil,activeReady:activeReady,openFailure:fatal)
+        lastSnapshot=result
+        return result
     }
 }
 
@@ -279,7 +292,7 @@ final class V8LineStore {
 enum V9VisualCoverage {
     static func demands(near:[V8LineStore.Demand],x:Double,z:Double,radius:Int,pressure:UInt32)->[V8LineStore.Demand] {
         guard pressure<2,x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{return near}
-        let limit=max(2,min(radius,pressure==1 ? 5:10))
+        let limit=max(2,min(radius,pressure==1 ? 5:12))
         let cx=Int32(floor(x/64)),cz=Int32(floor(z/64))
         var result=[V8CellID:V8LineStore.Demand]()
         for d in near {
