@@ -1,6 +1,7 @@
 import Foundation
 let valid=V8ObserverCheckpoint(x:-128.5,z:320.25,yaw:0.5)
-precondition(V8ObserverCheckpoint.decode(try JSONEncoder().encode(valid))==valid)
+let encoded=try JSONEncoder().encode(valid)
+precondition(V8ObserverCheckpoint.decode(encoded)==valid)
 precondition(V8ObserverCheckpoint.decode(Data("{}".utf8))==nil)
 precondition(!V8ObserverCheckpoint(x:1_000_001,z:0,yaw:0).valid)
 let j=V8RuntimeJournal()

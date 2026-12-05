@@ -4,10 +4,57 @@ import MetalKit
 import QuartzCore
 import simd
 import os
+import UniformTypeIdentifiers
 
 // Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
+    @Published var phaseLabel = "boot"
+    let journal=V8RuntimeJournal()
+    let checkpoint:V8ObserverCheckpoint?
+    private let previous:V8RuntimeJournal.Snapshot?
+    private static let checkpointKey="NYC.V8.observer.v1"
+    private static let journalKey="NYC.V8.journal.v1"
+    private static let ownerKey="NYC.V8.journal.owner"
+    static func savedCheckpoint()->V8ObserverCheckpoint? {
+        V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
+    }
+    init(checkpoint:V8ObserverCheckpoint?=nil) {
+        self.checkpoint=checkpoint
+        cameraYaw=Float(checkpoint?.yaw ?? 0)
+        if let data=UserDefaults.standard.data(forKey:Self.journalKey),data.count<=256*1024 {
+            previous=try? JSONDecoder().decode(V8RuntimeJournal.Snapshot.self,from:data)
+        }else{previous=nil}
+        UserDefaults.standard.set(journal.session,forKey:Self.ownerKey)
+        journal.record("launch",checkpoint == nil ? "fresh observer" : "explicit observer restore")
+        persist()
+    }
+    // Called on main. A retired session cannot overwrite its successor.
+    func persist(checkpoint next:V8ObserverCheckpoint?=nil) {
+        guard UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session else{return}
+        let snapshot=journal.snapshot()
+        phaseLabel=snapshot.phase.rawValue
+        if let bytes=try? JSONEncoder().encode(snapshot),bytes.count<=256*1024 {
+            UserDefaults.standard.set(bytes,forKey:Self.journalKey)
+        }
+        if let next,next.valid,let bytes=try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(bytes,forKey:Self.checkpointKey)
+        }
+    }
+    func lifecycle(active:Bool) {
+        if active {journal.resume()}else{journal.transition(.suspended)}
+        persist()
+    }
+    func exportData() throws -> Data {
+        struct Export:Encodable {
+            let schema:Int
+            let current:V8RuntimeJournal.Snapshot
+            let previous:V8RuntimeJournal.Snapshot?
+            let observer:V8ObserverCheckpoint?
+        }
+        let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint()))
+    }
     private let lock = NSLock()
     private var input = SIMD2<Double>(0, 0)
     private var trimRequested = false
@@ -30,8 +77,36 @@ final class NYCV8PreviewModel: ObservableObject {
     }
 }
 
+private struct V8JSONDocument:FileDocument {
+    static var readableContentTypes:[UTType]{[.json]}
+    var data:Data
+    init(data:Data=Data()){self.data=data}
+    init(configuration:ReadConfiguration)throws{
+        guard let bytes=configuration.file.regularFileContents else{throw CocoaError(.fileReadCorruptFile)}
+        data=bytes
+    }
+    func fileWrapper(configuration:WriteConfiguration)throws->FileWrapper{FileWrapper(regularFileWithContents:data)}
+}
 struct NYCV8PreviewScreen: View {
-    @StateObject private var model = NYCV8PreviewModel()
+    @State private var checkpoint=ProcessInfo.processInfo.arguments.contains("--nyc-v8-resume") ? NYCV8PreviewModel.savedCheckpoint():nil
+    @State private var identity=UUID()
+    var body:some View {
+        NYCV8SessionScreen(checkpoint:checkpoint){resume in
+            checkpoint=resume ? NYCV8PreviewModel.savedCheckpoint():nil
+            identity=UUID()
+        }.id(identity)
+    }
+}
+private struct NYCV8SessionScreen: View {
+    @StateObject private var model:NYCV8PreviewModel
+    let restart:(Bool)->Void
+    @State private var exporting=false
+    @State private var document=V8JSONDocument()
+    init(checkpoint:V8ObserverCheckpoint?,restart:@escaping(Bool)->Void){
+        _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint))
+        _yaw=State(initialValue:Float(checkpoint?.yaw ?? 0))
+        self.restart=restart
+    }
     @Environment(\.scenePhase) private var phase
     @State private var knob = CGSize.zero
     @State private var yaw: Float = 0
@@ -43,7 +118,7 @@ struct NYCV8PreviewScreen: View {
             VStack {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("NYC V8 / METAL LAB").font(.headline.monospaced())
+                        Text("NYC V8 / "+model.phaseLabel.uppercased()).font(.headline.monospaced())
                         Text(driving ? "Drive test · native vehicle / traffic" : "Original massing + landmark & ground mesh preview").font(.caption)
                         Text(model.status).font(.caption.monospaced())
                     }
@@ -53,7 +128,16 @@ struct NYCV8PreviewScreen: View {
                             .onChange(of:yaw) { model.setYaw($0) }.accessibilityLabel("Orbit camera")
                     }
                     Button(driving ? "Orbit" : "Drive") { resetInput(); driving.toggle(); model.setDriving(driving) }.buttonStyle(.borderedProminent)
-                    Button("Trim cache") { model.requestTrim() }.buttonStyle(.bordered)
+                    Menu {
+                        Button("Trim cache"){model.requestTrim()}
+                        Button("Export black box"){
+                            do {document=V8JSONDocument(data:try model.exportData());exporting=true}
+                            catch {model.status="FAIL: export "+error.localizedDescription}
+                        }
+                        Button("Resume saved observer"){resetInput();restart(true)}
+                            .disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
+                        Button("Restart from origin"){resetInput();restart(false)}
+                    } label:{Image(systemName:"ellipsis.circle").font(.title2)}
                 }
                 Spacer()
                 HStack {
@@ -78,9 +162,12 @@ struct NYCV8PreviewScreen: View {
             }.padding(18).foregroundColor(.white)
         }
         .background(Color.black)
-        .onChange(of: phase) { _ in resetInput() }
+        .onChange(of: phase) { value in resetInput();model.lifecycle(active:value == .active) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.requestTrim() }
-        .onDisappear { resetInput() }
+        .onDisappear { resetInput();model.lifecycle(active:false) }
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-V8-blackbox"){ result in
+            if case .failure(let error)=result {model.status="Export: "+error.localizedDescription}
+        }
         .preferredColorScheme(.dark)
     }
     private func resetInput() { knob = .zero; model.move(0,0) }
@@ -160,7 +247,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var pressure=V8PressurePolicy()
     private var lastMetricLog:CFTimeInterval=0
     private func logFrameMetrics(cpu:Double,gpu:Double,cache:Int,buffers:Int,pressure:UInt32,thermal:Int,candidates:Int,visible:Int) {
-        logger.notice("V8_FRAME_METRICS cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
+        logger.notice("V8_FRAME_METRICS session=\(self.model.journal.session,privacy:.public) cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
     }
     private let physics = V8PhysicsBridge()
     private var wasDriving=false
@@ -191,7 +278,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private func report(_ message: String) {
         DispatchQueue.main.async { [weak model] in model?.status = message }
     }
+    private func fatal(_ message:String) {
+        model.journal.transition(.failed,detail:message)
+        logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
+        report("FAIL: "+message)
+        DispatchQueue.main.async{[weak model] in model?.persist()}
+    }
     func configure(_ view: MTKView) {
+        logger.notice("V8_RUNTIME_SESSION session=\(self.model.journal.session,privacy:.public)")
+        model.journal.transition(.metal)
+        if let checkpoint=model.checkpoint {
+            guard let world,nyc_world_restore_observer(world,checkpoint.x,checkpoint.z) != 0 else {
+                fatal("Invalid observer checkpoint");return
+            }
+            model.journal.record("restore","x=\(checkpoint.x) z=\(checkpoint.z)")
+        }
         guard world != nil, let device = view.device, let q = device.makeCommandQueue(),
               let library = device.makeDefaultLibrary(),
               let vs = library.makeFunction(name:"nycV8Vertex"),
@@ -200,7 +301,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let geoFS = library.makeFunction(name:"nycV8MassFragment"),
               let staticVS = library.makeFunction(name:"nycV8StaticVertex"),
               let staticFS = library.makeFunction(name:"nycV8StaticFragment") else {
-            report("FAIL: native core / Metal device / shader library unavailable"); return
+            fatal("native core / Metal device / shader library unavailable"); return
         }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vs; desc.fragmentFunction = fs
@@ -215,10 +316,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             desc.vertexFunction = staticVS; desc.fragmentFunction = staticFS
             staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
             depth = device.makeDepthStencilState(descriptor: dd)
-            guard depth != nil else { report("FAIL: depth state"); return }
+            guard depth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             guard ["world-massing","world-static","world-scenery","world-boroughs","world-terrain"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
-                report("FAIL: offline NativeWorld massing or static pack missing"); return
+                fatal("offline NativeWorld required pack missing"); return
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
@@ -227,12 +328,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             queue = q; view.delegate = self
+            model.journal.transition(.streaming)
             report("Metal pipeline initialized; reading original massing pack")
-        } catch { report("FAIL: pipeline \(error.localizedDescription)") }
+            DispatchQueue.main.async{[weak model] in model?.persist()}
+        } catch { fatal("pipeline \(error.localizedDescription)") }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
+        guard model.journal.snapshot().phase != .failed else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
@@ -407,20 +511,33 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let gpuBytes=nearGPU+coarseGPU
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
+        let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
         let completedStatic = staticTriangles
         let hasLines = count3D > 0
         let semaphore = frames
         command.addCompletedHandler { [weak self] cb in
             defer { semaphore.signal() }
-            if cb.status != .completed { self?.report("FAIL: GPU \(cb.error?.localizedDescription ?? "command error")") }
+            if cb.status != .completed { self?.fatal("GPU \(cb.error?.localizedDescription ?? "command error")") }
             else {
-                if hasLines && issue == nil { self?.logFirstMassing(count3D) }
-                if completedStatic > 0 && issue == nil { self?.logStatic(completedStatic) }
+                guard let self else{return}
+                let journal=self.model.journal
+                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue)
+                if first {
+                    self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
+                }
+                if hasLines && issue == nil { self.logFirstMassing(count3D) }
+                if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
-                if logMetrics {self?.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
+                if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
+                if first || logMetrics {
+                    if let issue {journal.record("resource",issue)}
+                    if logMetrics {journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
+                    let safeCheckpoint:V8ObserverCheckpoint?=issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint)}
+                }
                 if shouldReport {
-                    self?.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
+                    self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
                         String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
                 }
             }
