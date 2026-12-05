@@ -64,6 +64,7 @@ final class V10OfflineMap:ObservableObject {
     private var generation=0
     private var planning=false
     private var lastRequest=Date.distantPast
+    private var lastPlanOrigin=SIMD2<Double>(repeating:0)
     private var routeSegment=0
     private var lastPose=V10MapPose()
     private var routeLoadError:String?
@@ -91,7 +92,7 @@ final class V10OfflineMap:ObservableObject {
         guard let router else{navigationText=routeLoadError == nil ? "Loading road network…":"Road network unavailable";return}
         guard !planning else{return}
         planning=true;lastRequest=Date();generation+=1;let ticket=generation
-        let start=SIMD2(lastPose.x,lastPose.z);navigationText="Calculating road route…"
+        let start=SIMD2(lastPose.x,lastPose.z);lastPlanOrigin=start;navigationText="Calculating road route…"
         DispatchQueue.global(qos:.userInitiated).async{[weak self] in
             let result=router.route(from:start,to:target)
             DispatchQueue.main.async{[weak self] in
@@ -106,10 +107,13 @@ final class V10OfflineMap:ObservableObject {
         lastPose=pose
         guard let target=waypoint,!planning else{return}
         let p=SIMD2(pose.x,pose.z)
-        guard let route else{return}
+        guard let route else{
+            if simd_distance(p,lastPlanOrigin)>35 && Date().timeIntervalSince(lastRequest)>3{plan()}
+            return
+        }
         if route.length<0.01 || (simd_distance(p,route.points.last ?? target)<15 && simd_distance(p,target)<85){remainingMeters=0;navigationText="Destination reached (road access)";return}
         guard let projection=route.project(p,from:max(0,routeSegment-2)) else{return}
-        routeSegment=max(routeSegment,projection.segment)
+        routeSegment=projection.segment
         remainingMeters=Int(max(0,route.length-projection.along).rounded())
         if projection.distance>35 && Date().timeIntervalSince(lastRequest)>3 {plan();return}
         navigationText=route.cue(at:projection)

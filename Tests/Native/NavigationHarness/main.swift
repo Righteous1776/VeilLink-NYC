@@ -13,6 +13,8 @@ precondition(router.route(from:SIMD2(100,100),to:SIMD2(0,0))==nil)
 precondition(router.route(from:SIMD2(0,0),to:SIMD2(450,400))==nil)
 precondition(router.route(from:SIMD2(10,0),to:SIMD2(60,0))!.length==50)
 precondition(a.project(SIMD2(50,0))!.along==40)
+precondition(a.cue(at:a.project(SIMD2(50,0))!).contains("right"))
+precondition(simd_distance(a.point(at:40),SIMD2(50,0))<0.001)
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
 let real=try V10RoadRouter(directory:root)
 var found=false

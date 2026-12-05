@@ -35,20 +35,32 @@ struct V10Route {
         }
         return best
     }
-    // Local geometric maneuver cue, not a street-name/traffic-signal instruction.
+    func point(at distance:Double)->SIMD2<Double>{
+        guard let first=points.first else{return .zero}
+        guard points.count>1 else{return first}
+        let d=max(0,min(length,distance))
+        var lo=0,hi=points.count-1
+        while hi-lo>1{let mid=(hi+lo)/2;if cumulative[mid]<=d{lo=mid}else{hi=mid}}
+        let t=(d-cumulative[lo])/max(0.0001,cumulative[hi]-cumulative[lo])
+        return points[lo]+(points[hi]-points[lo])*t
+    }
+    // Sample route tangents over a 24m window, so small successive
+    // changes along the original Bezier curve still produce a turn cue.
     func cue(at projection:Projection)->String{
         let remaining=max(0,length-projection.along)
         if remaining<15{return "Destination ahead"}
-        guard points.count>2 else{return "Continue straight"}
-        for i in max(1,projection.segment+1)..<points.count-1{
-            let distance=cumulative[i]-projection.along
-            if distance>160{break}
-            let a=points[i]-points[max(0,i-1)],b=points[min(points.count-1,i+1)]-points[i]
-            if simd_length(a)<0.1 || simd_length(b)<0.1{continue}
-            let angle=atan2(a.x*b.y-a.y*b.x,simd_dot(a,b))
-            if abs(angle)>.pi/5 {
-                return (angle>0 ? "Bear right":"Bear left")+" in "+String(max(0,Int(distance.rounded())))+" m"
+        var distance=projection.along
+        let limit=min(length-5,distance+160)
+        while distance<=limit{
+            let center=point(at:distance)
+            let a=center-point(at:distance-12),b=point(at:distance+12)-center
+            if simd_length(a)>2 && simd_length(b)>2{
+                let angle=atan2(a.x*b.y-a.y*b.x,simd_dot(a,b))
+                if abs(angle) > Double.pi/5{
+                    return (angle>0 ? "Bear right":"Bear left")+" in "+String(max(0,Int((distance-projection.along).rounded())))+" m"
+                }
             }
+            distance+=4
         }
         return "Continue straight"
     }
