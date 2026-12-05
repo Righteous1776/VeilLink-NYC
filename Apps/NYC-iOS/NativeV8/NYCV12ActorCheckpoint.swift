@@ -33,14 +33,25 @@ struct V12PedestrianCheckpoint:Codable,Equatable {
         var seat:Int? = nil
         var valid:Bool {(seat.map{(0..<12).contains($0)} ?? true) && id>0 && bus>0 && boardedAt<=316_224_000 && stopToken<=316_224_080 && distance.isFinite && (0...100_000_000).contains(distance)}
     }
+    struct Scheduler:Codable,Equatable {
+        let owner,cursor:Int
+        let cellX,cellZ:Int32?
+        var valid:Bool {
+            guard (0..<96).contains(owner),(0..<500_000).contains(cursor),
+                  (cellX==nil)==(cellZ==nil) else{return false}
+            if let x=cellX,let z=cellZ{return (-15625...15625).contains(x) && (-15625...15625).contains(z)}
+            return cursor==0
+        }
+    }
     let people:[Person]
     var passengers:[Passenger]? = nil
+    var scheduler:Scheduler? = nil
     let nextID:UInt32
     let tick:UInt64
     var valid:Bool {
         let riders=passengers ?? []
         let ids=people.map(\.id)+riders.map(\.id)
-        return ids.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
+        return (scheduler?.valid ?? true) && ids.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
         Set(ids).count==ids.count && people.allSatisfy{$0.valid && $0.id<nextID} &&
         riders.allSatisfy{$0.valid && $0.id<nextID} &&
         Dictionary(grouping:riders,by:{$0.bus}).values.allSatisfy{group in

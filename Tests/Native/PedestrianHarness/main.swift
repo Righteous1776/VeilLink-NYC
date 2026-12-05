@@ -136,3 +136,24 @@ check(first.park==1 && abs(first.industry-128.0/255)<0.0001 && abs(first.suburb-
 check(mask.sample(x:18000,z:0)==nil && mask.sample(x:0,z:28000)==nil && mask.sample(x:.nan,z:0)==nil,"land-use bounds")
 check(V13PopulationLandUse(data:Data())==nil,"land-use byte span")
 print("V13 source land-use channels and area demand PASS")
+
+let liveSchedule=try V12PedestrianSimulation(rows:network)
+for _ in 0..<200{liveSchedule.advance(x:0,z:0,dt:0.1,target:24,hour:8)}
+let savedSchedule=liveSchedule.capture()
+let continuedSchedule=try V12PedestrianSimulation(rows:network)
+check(continuedSchedule.restore(savedSchedule) && continuedSchedule.capture()==savedSchedule,"scheduler cursor round trip")
+for _ in 0..<300{
+    liveSchedule.advance(x:0,z:0,dt:0.1,target:24,hour:8)
+    continuedSchedule.advance(x:0,z:0,dt:0.1,target:24,hour:8)
+}
+check(liveSchedule.capture()==continuedSchedule.capture(),"identical schedule/admission continuation")
+let shortGoal=try V12PedestrianSimulation(rows:[[0,0,0.1,0,1,1],[0.1,0,0,0,1,0]])
+let shortPlan=V12PedestrianCheckpoint(people:[.init(id:1,route:0,s:0,speed:0,distance:0,visits:0,deferred:0,itinerary:.init(phase:0,path:[0],dwell:0,retry:0))],nextID:2,tick:0)
+check(shortGoal.restore(shortPlan),"short goal fixture")
+shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:8)
+check(abs(shortGoal.poses[0].x-0.05)<0.000001,"short goal midpoint clamp")
+shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:8)
+check(shortGoal.arrivals==1 && shortGoal.poses[0].speed==0,"short goal dwell")
+shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:23)
+check(shortGoal.capture().people[0].itinerary?.dwell==19,"phase change preserves active dwell")
+print("V13 schedule continuation and short destination boundary PASS")
