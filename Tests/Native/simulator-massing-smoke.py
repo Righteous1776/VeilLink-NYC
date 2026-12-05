@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual simulator screenshot plus native GPU completion log. Not A15 proof."""
-import json, re, subprocess, time, sys
+import json, re, subprocess, time, sys, plistlib
 from pathlib import Path
 from PIL import Image
 require_static="--require-static" in sys.argv[1:]
@@ -16,6 +16,8 @@ dev=next((d for d in choices if d["state"]=="Booted"),choices[-1])
 udid=dev["udid"]
 bundle="com.zeostudio.VeilLinkNYC"
 app=str(Path("Build/V8Simulator/VeilLinkNYC.app").resolve())
+plist=plistlib.loads((Path(app)/"Info.plist").read_bytes())
+print("Declared orientations:",plist.get("UISupportedInterfaceOrientations"),flush=True)
 print("Simulator:",dev["name"],udid,flush=True)
 try:
     if dev["state"]!="Booted": sim("boot",udid)
@@ -28,10 +30,21 @@ try:
         time.sleep(5)
         path=out/f"frame-{attempt}.png"
         sim("io",udid,"screenshot",str(path))
-        logs=sim("spawn",udid,"log","show","--last","2m","--style","compact","--predicate",
+        logs=sim("spawn",udid,"log","show","--last","15m","--style","compact","--predicate",
                  'subsystem == "com.zeostudio.VeilLinkNYC" AND category == "V8Native"',check=False)
         (out/"gpu-log.txt").write_text(logs)
         image=Image.open(path).convert("RGB")
+        raw_width,raw_height=image.size
+        layouts=re.findall(r"V8_LAYOUT width=(\d+) height=(\d+) orientation=(\d+)",logs)
+        lw,lh,orientation=map(int,layouts[-1]) if layouts else (0,0,0)
+        landscape=lw>lh and orientation in (3,4)
+        # Normalize display-native portrait pixels only after independent
+        # landscape UI evidence; always retain the unmodified screenshot.
+        normalized=False
+        if landscape and raw_width<raw_height:
+            image=image.transpose(Image.Transpose.ROTATE_90 if orientation==3 else Image.Transpose.ROTATE_270)
+            image.save(out/f"landscape-{attempt}.png")
+            normalized=True
         width,height=image.size
         # Center region avoids the header, joystick, and status text. Detect
         # warm/masonry or cool glass pixels, rather than just non-black UI.
@@ -45,9 +58,11 @@ try:
         count=max(map(int,matches),default=0)
         static_count=max(map(int,re.findall(r"V8_STATIC_GPU_COMPLETED triangles=(\d+)",logs)),default=0)
         evidence={"device":dev["name"],"screenshot":path.name,"width":width,"height":height,
+                  "raw_width":raw_width,"raw_height":raw_height,"layout_width":lw,"layout_height":lh,"interface_orientation":orientation,
+                  "normalized_from_display_native":normalized,"actual_landscape":landscape,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
                   "gpu_completed_static_triangles":static_count,"require_static":require_static,
-                  "pass":width>height and ratio>0.02 and count>100 and (not require_static or static_count>100),
+                  "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100),
                   "scope":"Simulator screenshot heuristic + native GPU completion, not fidelity or device certification"}
         (out/"result.json").write_text(json.dumps(evidence,indent=2))
         print(evidence,flush=True)

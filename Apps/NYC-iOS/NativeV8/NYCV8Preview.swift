@@ -78,12 +78,44 @@ struct NYCV8PreviewScreen: View {
     private func resetInput() { knob = .zero; model.move(0,0) }
 }
 
+// Record actual UIKit orientation and layout independently of simctl pixels.
+private final class NYCV8LandscapeView: MTKView {
+    private let layoutLog=Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native")
+    private var lastLayout=""
+    private var requested=false
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { requested=false; return }
+        DispatchQueue.main.async { [weak self] in self?.requestLandscape() }
+    }
+    private func requestLandscape() {
+        guard let scene=window?.windowScene else { return }
+        if #available(iOS 16.0,*), !scene.interfaceOrientation.isLandscape, !requested {
+            requested=true
+            window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscapeRight)) { [weak self] error in
+                self?.layoutLog.error("V8_LANDSCAPE_REQUEST_FAILED \(error.localizedDescription,privacy:.public)")
+            }
+        }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let scene=window?.windowScene else { return }
+        let width=Int(bounds.width),height=Int(bounds.height),orientation=scene.interfaceOrientation.rawValue
+        guard width>0 && height>0 else { return }
+        let key="\(width)x\(height):\(orientation)"
+        if key != lastLayout {
+            lastLayout=key
+            layoutLog.notice("V8_LAYOUT width=\(width,privacy:.public) height=\(height,privacy:.public) orientation=\(orientation,privacy:.public)")
+        }
+    }
+}
 private struct NYCV8MetalView: UIViewRepresentable {
     let model: NYCV8PreviewModel
     let paused: Bool
     func makeCoordinator() -> NYCV8Renderer { NYCV8Renderer(model: model) }
     func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame:.zero, device:MTLCreateSystemDefaultDevice())
+        let view = NYCV8LandscapeView(frame:.zero, device:MTLCreateSystemDefaultDevice())
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
         view.clearColor = MTLClearColor(red:0.045,green:0.06,blue:0.08,alpha:1)
