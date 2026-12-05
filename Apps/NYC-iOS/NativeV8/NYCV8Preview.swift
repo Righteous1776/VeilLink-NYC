@@ -1162,6 +1162,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,camera.yaw)
         let cameraDistance=camera.distance
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        if driving && firstPerson{cameraMode.x=V13SedanCamera.encode(heading:drive.heading)}
         if libertyCapture {
             params.w=1.291
             cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
@@ -1179,8 +1180,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let eyeY=active == .orbit ? 75:Double(cameraMode.y)+(d<0 ? -d:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
                 let playerSpeed=flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed)
                 let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
+                let seat=V13SedanCamera.isSeat(cameraMode) ? V13SedanCamera.offset(encoded:cameraMode.x):SIMD2<Float>.zero
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
-                    x:stats.x+sin(angle)*offset,y:eyeY,z:stats.z+cos(angle)*offset,yaw:angle,
+                    x:stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
                     rain:Double(weatherUniform.y),pressure:pressureLevel),epoch:frameEpoch)
             }

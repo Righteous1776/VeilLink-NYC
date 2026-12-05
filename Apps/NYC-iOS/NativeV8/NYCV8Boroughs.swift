@@ -11,8 +11,9 @@ struct V8ViewFrustum {
         let driving=mode.x>0.5,dist=driving ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
         let s=sin(params.w),c=cos(params.w)
         let first=driving && mode.z<0
-        let e=first ? SIMD3<Float>(0,mode.y-mode.z,0):SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
-        let target=first ? SIMD3<Float>(-s*10,mode.y-mode.z,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
+        let seat=V13SedanCamera.isSeat(mode) ? V13SedanCamera.offset(encoded:mode.x):SIMD2<Float>.zero
+        let e=first ? SIMD3<Float>(seat.x,mode.y-mode.z,seat.y):SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
+        let target=first ? e+SIMD3<Float>(-s*10,0,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
         eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z)
     }

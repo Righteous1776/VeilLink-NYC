@@ -226,3 +226,20 @@ struct V13VehicleHapticGate {
         return event
     }
 }
+
+
+// First-person sedan uses the spare fractional mode.x range. The actual
+// heading (not camera yaw/look direction) anchors the left-seat eye.
+enum V13SedanCamera {
+    static func encode(heading:Double)->Float{
+        guard heading.isFinite else{return 1}
+        let h=heading.truncatingRemainder(dividingBy:2*Double.pi)
+        let wrapped=h>Double.pi ? h-2*Double.pi:h < -Double.pi ? h+2*Double.pi:h
+        return 1+Float(wrapped)/8
+    }
+    static func offset(encoded:Float)->SIMD2<Float>{
+        let a=Float.pi-(encoded-1)*8
+        return SIMD2(0.38*cos(a)-0.12*sin(a),-0.38*sin(a)-0.12*cos(a))
+    }
+    static func isSeat(_ mode:SIMD4<Float>)->Bool{mode.z<0 && mode.x>0.5 && mode.x<1.5}
+}

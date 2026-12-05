@@ -280,17 +280,17 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
         float3(0,.77,1.10),float3(0,.90,1.31),float3(0,.91,1.85), // dash and hood
         float3(-.81,1.19,1.05),float3(.81,1.19,1.05), // A pillars
         float3(-.80,.77,.50),float3(.80,.77,.50), // door shoulders
-        float3(0,1.01,1.20),float3(0,1.03,1.09), // instrument housing and face
-        float3(0,1.03,1.075), // speed needle
-        float3(.42,.86,.98),float3(.42,.89,.925), // infotainment
-        float3(0,.96,.79),float3(0,.96,.79), // rotating steering spokes
-        float3(0,.96,.785),float3(0,.60,.43) // wheel hub and centre console
+        float3(.38,1.01,1.20),float3(.38,1.03,1.09), // instrument housing and face
+        float3(.38,1.03,1.064), // speed needle
+        float3(-.04,.86,.98),float3(-.04,.89,.925), // infotainment
+        float3(.38,.96,.79),float3(.38,.96,.79), // rotating steering spokes
+        float3(.38,.96,.785),float3(0,.60,.43) // wheel hub and centre console
     };
     const float3 sizes[16]={
         float3(.83,.13,.25),float3(.83,.045,.13),float3(.86,.035,.65),
         float3(.042,.24,.055),float3(.042,.24,.055),
         float3(.065,.09,.70),float3(.065,.09,.70),
-        float3(.21,.14,.13),float3(.185,.105,.018),
+        float3(.21,.14,.13),float3(.185,.115,.018),
         float3(.008,.075,.006),float3(.19,.10,.065),float3(.165,.074,.009),
         float3(.155,.019,.026),float3(.019,.155,.026),
         float3(.064,.056,.04),float3(.13,.13,.35)
@@ -320,14 +320,24 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
             n.xy=float2(n.x*cos(a)-n.y*sin(a),n.x*sin(a)+n.y*cos(a));
         }else if(part==11u)glow=.35f;
         p+=centers[part];
-    }else{
+    }else if(vid<16u*36u+32u*8u*6u){
         uint k=vid-16u*36u,quad=k/6u,corner=k%6u;
         const uint qx[6]={0,1,1,0,1,0},qy[6]={0,0,1,0,1,1};
         float a=float(quad/8u+qx[corner])*6.2831853f/32.0f+wheelAngle;
         float b=float(quad%8u+qy[corner])*6.2831853f/8.0f;
         float r=.17f+.025f*cos(b);
-        p=float3(r*cos(a),r*sin(a),.025f*sin(b))+float3(0,.96,.79);
+        p=float3(r*cos(a),r*sin(a),.025f*sin(b))+float3(.38,.96,.79);
         n=float3(cos(a)*cos(b),sin(a)*cos(b),sin(b));color=float3(.085,.09,.10);
+    }else{
+        // 13 solid dial marks follow the same speed angle as the needle.
+        uint k=vid-(16u*36u+32u*8u*6u),mark=k/36u,j=k%36u;
+        float a=mix(-2.2f,2.2f,float(mark)/12.0f);
+        float3 q=corners[indices[j]]*float3(.0035f,mark%3u==0?.013f:.007f,.002f);
+        q.y+=.089f;
+        p=float3(q.x*cos(a)-q.y*sin(a),q.x*sin(a)+q.y*cos(a),q.z)+float3(.38,1.03,1.068);
+        float3 m=normals[j/6u];
+        n=float3(m.x*cos(a)-m.y*sin(a),m.x*sin(a)+m.y*cos(a),m.z);
+        color=float3(.60,.75,.82);glow=.35f;
     }
     float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
     float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;

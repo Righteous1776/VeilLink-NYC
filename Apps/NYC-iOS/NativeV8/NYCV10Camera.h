@@ -4,15 +4,24 @@
 using namespace metal;
 // mode.z < 0 encodes first-person eye height, otherwise chase distance.
 // Shared by geometry, visibility, sky and screen-space reconstruction.
+// First-person sedan mode.x = 1 + authoritative heading / 8.
+// Model +X is the driver's left; offset is independent of look yaw.
+inline float2 v13SedanSeat(float encoded){
+    float a=M_PI_F-(encoded-1.0f)*8.0f;
+    return float2(.38f*cos(a)-.12f*sin(a),-.38f*sin(a)-.12f*cos(a));
+}
 inline float3 v10CameraEye(float yaw,float4 mode){
     if(mode.x<.5f)return float3(sin(yaw)*110,75,cos(yaw)*110);
-    if(mode.z<0)return float3(0,mode.y-mode.z,0);
+    if(mode.z<0){
+        float2 seat=mode.x<1.5f?v13SedanSeat(mode.x):float2(0);
+        return float3(seat.x,mode.y-mode.z,seat.y);
+    }
     float d=max(mode.x>1.5f?1.5f:2.5f,mode.z);
     return float3(sin(yaw)*d,mode.y+(mode.x>1.5f?max(1.8f,d*.4f):max(2.8f,d*.5f)),cos(yaw)*d);
 }
 inline float3 v10CameraTarget(float yaw,float4 mode){
     if(mode.x<.5f)return float3(0,10,0);
-    if(mode.z<0)return float3(-sin(yaw)*10,mode.y-mode.z,-cos(yaw)*10);
+    if(mode.z<0)return v10CameraEye(yaw,mode)+float3(-sin(yaw)*10,0,-cos(yaw)*10);
     float d=mode.x>1.5f?.5f:4.0f;
     return float3(-sin(yaw)*d,mode.y+1.2f,-cos(yaw)*d);
 }
