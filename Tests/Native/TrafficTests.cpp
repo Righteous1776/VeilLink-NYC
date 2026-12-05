@@ -34,6 +34,33 @@ int main(){
     assert(nyc_traffic_completed_turns(parallel)>=2);
     assert(nyc_traffic_peak_concurrent_turns(parallel)>=2);
     nyc_traffic_destroy(parallel);
+    // Crossing approaches share a deterministic, nonoverlapping synthetic phase.
+    const NYCLane crossing[]={{-100,0,1,0,100},{10,0,1,0,100},{0,-100,0,1,100},{0,10,0,1,100}};
+    const NYCLaneLink crossingLinks[]={{0,1,0,0,3,0,7,0,10,0},{2,3,0,0,0,3,0,7,0,10}};
+    auto* signal=nyc_traffic_create(crossing,4);assert(signal);
+    assert(nyc_traffic_set_links(signal,crossingLinks,2));
+    assert(nyc_traffic_stats(signal).signalizedLanes==2);
+    assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_GREEN);
+    assert(nyc_traffic_signal(signal,2)==NYC_SIGNAL_RED);
+    assert(nyc_traffic_signal(signal,1)==NYC_SIGNAL_UNCONTROLLED);
+    nyc_traffic_set_target(signal,8);
+    for(int i=0;i<200;++i){nyc_traffic_step(signal,-40,-40,.1);assert(nyc_traffic_stats(signal).active<=8);}
+    assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_AMBER);
+    for(int i=0;i<20;++i)nyc_traffic_step(signal,-40,-40,.1);
+    assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_RED&&nyc_traffic_signal(signal,2)==NYC_SIGNAL_RED);
+    for(int i=0;i<20;++i)nyc_traffic_step(signal,-40,-40,.1);
+    assert(nyc_traffic_signal(signal,2)==NYC_SIGNAL_GREEN);
+    const auto before=nyc_traffic_stats(signal);
+    nyc_traffic_set_target(signal,0);
+    for(int i=0;i<500;++i){
+        nyc_traffic_step(signal,-40,-40,.1);
+        assert(!(nyc_traffic_signal(signal,0)==NYC_SIGNAL_GREEN&&nyc_traffic_signal(signal,2)==NYC_SIGNAL_GREEN));
+    }
+    assert(nyc_traffic_stats(signal).spawned==before.spawned);
+    assert(nyc_traffic_stats(signal).redWaitTicks>0);
+    nyc_traffic_set_target(signal,9999);
+    assert(nyc_traffic_stats(signal).target==NYC_TRAFFIC_CAPACITY);
+    nyc_traffic_destroy(signal);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

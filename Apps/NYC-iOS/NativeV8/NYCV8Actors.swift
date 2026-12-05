@@ -75,6 +75,7 @@ final class V8ActorRenderer {
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
+    private(set) var trafficStats=NYCTrafficStats()
     var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)}
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && error == nil}
@@ -91,7 +92,7 @@ final class V8ActorRenderer {
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
-    func advance(stats:NYCWorldStats,dt:Double) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         if let received {
             switch received {
@@ -101,7 +102,9 @@ final class V8ActorRenderer {
         }
         guard let assets else { return [] }
         elapsed+=max(0,min(dt,0.1))
+        nyc_traffic_set_target(assets.traffic,target)
         nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
+        trafficStats=nyc_traffic_stats(assets.traffic)
         var output=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
         let count=output.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses=Array(output.prefix(count))

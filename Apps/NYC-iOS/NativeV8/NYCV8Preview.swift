@@ -698,11 +698,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let drive=nyc_world_drive_stats(world)
         let stats = nyc_world_stats(world)
         // Simulation runs before actor encoding; rendering consumes copied poses.
-        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep) ?? []
+        // Density changes govern new admissions; do not delete nearby actors.
+        let trafficNight=model.environmentMode().sample(elapsed:cycleElapsed).state.w
+        let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
+        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget) ?? []
         worldAuthority.reconcile(observations,observerX:stats.x,observerZ:stats.z)
         if now-lastWorldLog>=1 {
             lastWorldLog=now
             let snapshot=worldAuthority.snapshot
+            if let t=actorRenderer?.trafficStats {
+                model.journal.record("trafficSimulation","tick=\(t.tick) active=\(t.active) target=\(t.target) signals=\(t.signalizedLanes) waiting=\(t.waiting) redWait=\(t.redWaitTicks) congestionChoices=\(t.congestionChoices) spawned=\(t.spawned) retired=\(t.retired)")
+            }
             model.journal.record("worldSimulation","tick=\(snapshot.tick) actors=\(snapshot.entities.count) cells=\(snapshot.cells.count) admissions=\(worldAuthority.admitted) retirements=\(worldAuthority.retired) rejected=\(worldAuthority.rejectedSnapshots) discarded=\(worldAuthority.clock.discardedSeconds)")
         }
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))

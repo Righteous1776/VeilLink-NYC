@@ -52,7 +52,7 @@ void nyc_world_trim(NYCWorld *world);
 void nyc_world_set_pressure(NYCWorld *world,uint32_t level);
 NYCWorldStats nyc_world_stats(const NYCWorld *world);
 uint32_t nyc_world_copy_tiles(const NYCWorld *world, NYCTile *out, uint32_t capacity);
-// Local traffic prototype. Original directed lane metadata; fixed population.
+// Native local traffic. Directed lanes, inferred signals and bounded population.
 typedef struct NYCTraffic NYCTraffic;
 typedef struct { float x,z,dx,dz,length; } NYCLane;
 typedef struct { float x,z,heading,speed; uint32_t id,lane; } NYCTrafficPose;
@@ -60,6 +60,15 @@ enum { NYC_TRAFFIC_CAPACITY=48 };
 NYCTraffic *nyc_traffic_create(const NYCLane *lanes,uint32_t count);
 typedef struct { uint32_t from,to; float x0,z0,x1,z1,x2,z2,x3,z3; } NYCLaneLink;
 int nyc_traffic_set_links(NYCTraffic *traffic,const NYCLaneLink *links,uint32_t count);
+// 0 uncontrolled, 1 red, 2 green, 3 amber; inferred signals are not real NYC timings.
+enum { NYC_SIGNAL_UNCONTROLLED=0, NYC_SIGNAL_RED=1, NYC_SIGNAL_GREEN=2, NYC_SIGNAL_AMBER=3 };
+typedef struct {
+    uint64_t tick, redWaitTicks, congestionChoices, spawned, retired;
+    uint32_t active, target, signalizedLanes, waiting;
+} NYCTrafficStats;
+void nyc_traffic_set_target(NYCTraffic *traffic,uint32_t target);
+uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
+NYCTrafficStats nyc_traffic_stats(const NYCTraffic *traffic);
 uint64_t nyc_traffic_completed_turns(const NYCTraffic *traffic);
 uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);
 void nyc_traffic_destroy(NYCTraffic *traffic);
