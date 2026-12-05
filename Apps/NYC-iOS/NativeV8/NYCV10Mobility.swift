@@ -203,3 +203,25 @@ struct V10CameraRig {
         return distance ?? limit
     }
 }
+
+
+// Pure event classifier; no UI or hardware on the simulation/render thread.
+enum V13VehicleHaptic:Equatable {case impact,traction,suspension}
+struct V13VehicleHapticGate {
+    private var previous:(time:Double,speed:Double,blocked:UInt32,heave:Double)?
+    private var lastEvent = -Double.infinity
+    mutating func reset(){previous=nil;lastEvent = -Double.infinity}
+    mutating func sample(now:Double,speed:Double,blocked:UInt32,slip:Double,heave:Double)->V13VehicleHaptic?{
+        guard [now,speed,slip,heave].allSatisfy({$0.isFinite}),speed>=0 else{reset();return nil}
+        defer{previous=(now,speed,blocked,heave)}
+        guard let old=previous,now>old.time,now-old.time<=0.75 else{lastEvent = -Double.infinity;return nil}
+        guard now-lastEvent>=0.35 else{return nil}
+        let event:V13VehicleHaptic?
+        if blocked==2 && old.blocked != 2 && old.speed>1.5 && old.speed-speed>1.0 {event = .impact}
+        else if blocked==0 && speed>3 && slip>0.25 && now-lastEvent>=0.85 {event = .traction}
+        else if blocked==0 && speed>1 && abs(heave-old.heave)>0.025 && now-lastEvent>=0.55 {event = .suspension}
+        else {event=nil}
+        if event != nil{lastEvent=now}
+        return event
+    }
+}

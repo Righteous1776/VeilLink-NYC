@@ -7,6 +7,7 @@ import simd
 import os
 import UniformTypeIdentifiers
 import GameController
+import CoreHaptics
 
 // Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
@@ -115,7 +116,7 @@ final class NYCV8PreviewModel: ObservableObject {
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
-        if !active {performance.reset();frameGovernor.resetCadence()}
+        if !active {performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
@@ -214,6 +215,51 @@ final class NYCV8PreviewModel: ObservableObject {
         soundLabel=value ? "Sound: On":"Sound: Off"
     }
     func wantsSound()->Bool{lock.lock();defer{lock.unlock()};return soundEnabled}
+    @Published private(set) var vehicleHapticsEnabled=UserDefaults.standard.object(forKey:"NYC.V13.vehicleHaptics") as? Bool ?? true
+    private var vehicleHapticPaused=false
+    private var vehicleHapticGate=V13VehicleHapticGate()
+    private var vehicleHapticEngine:CHHapticEngine?
+    func toggleVehicleHaptics(){
+        vehicleHapticsEnabled.toggle()
+        UserDefaults.standard.set(vehicleHapticsEnabled,forKey:"NYC.V13.vehicleHaptics")
+        stopVehicleHaptics()
+    }
+    func setVehicleHapticPaused(_ value:Bool){
+        vehicleHapticPaused=value
+        if value{stopVehicleHaptics()}
+    }
+    private func stopVehicleHaptics(){
+        vehicleHapticGate.reset()
+        vehicleHapticEngine?.stop(completionHandler:nil)
+        vehicleHapticEngine=nil
+    }
+    // Called only from the main-queue render receipt, at most four times/sec.
+    func sampleVehicleHaptics(mode:V10MobilityMode,now:Double,speed:Double,blocked:UInt32,slip:Double,heave:Double){
+        guard vehicleHapticsEnabled,!vehicleHapticPaused,!retiring,requestedMode==nil,activeMode==mode,
+              mode.powered,UIApplication.shared.applicationState == .active else{vehicleHapticGate.reset();return}
+        guard let event=vehicleHapticGate.sample(now:now,speed:speed,blocked:blocked,slip:slip,heave:heave) else{return}
+        if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+            do{
+                let engine:CHHapticEngine
+                if let current=vehicleHapticEngine{engine=current}
+                else{engine=try CHHapticEngine();engine.isAutoShutdownEnabled=true;vehicleHapticEngine=engine}
+                try engine.start()
+                let pulses:[(Double,Float,Float)]
+                switch event{
+                case .impact:pulses=[(0,0.90,0.65),(0.055,0.36,0.25)]
+                case .traction:pulses=[(0,0.30,0.85),(0.065,0.38,0.75),(0.13,0.24,0.65)]
+                case .suspension:pulses=[(0,0.42,0.28)]
+                }
+                let events=pulses.map{p in CHHapticEvent(eventType:.hapticTransient,parameters:[
+                    .init(parameterID:.hapticIntensity,value:p.1),.init(parameterID:.hapticSharpness,value:p.2)],relativeTime:p.0)}
+                let pattern=try CHHapticPattern(events:events,parameters:[])
+                let player=try engine.makePlayer(with:pattern)
+                try player.start(atTime:CHHapticTimeImmediate)
+                return
+            }catch{vehicleHapticEngine=nil}
+        }
+        UIImpactFeedbackGenerator(style:event == .impact ? .heavy:event == .traction ? .light:.medium).impactOccurred()
+    }
     @Published var speedKPH=0
     @Published var altitude=0
     @Published var flightVertical=0.0
@@ -489,7 +535,8 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:mapOpen){_ in resetInput(cancel:true)}
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
-        .onChange(of:mode){_ in lastLookTranslation=0;V10HUDMotion.feedback(.medium)}
+        .onChange(of:paused){value in model.setVehicleHapticPaused(value)}
+        .onChange(of:mode){_ in lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused);V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
             if !message.isEmpty && model.requestedMode==nil{UINotificationFeedbackGenerator().notificationOccurred(.warning)}
         }
@@ -536,6 +583,7 @@ private struct NYCV8SessionScreen: View {
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
                         settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
+                        settingsAction(model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off",icon:"waveform"){model.toggleVehicleHaptics()}.accessibilityIdentifier("nyc.settings.vehicleHaptics")
                         settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
                         settingsAction("Trim cache",icon:"memorychip"){model.requestTrim();settingsOpen=false}
                         Text("World cache · restart to apply").font(.caption).foregroundColor(.secondary)
@@ -1297,7 +1345,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lastReport = now
             let speed=Int((flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed))*3.6)
             let pose=V10MapPose(x:stats.x,z:stats.z,heading:flying ? flight.heading:riding ? ride.heading:walking ? walk.heading:driving ? drive.heading : -Double(yaw))
-            DispatchQueue.main.async { [weak model] in model?.speedKPH=speed;model?.mapPose=pose;model?.altitude=flying ? Int(flight.altitude.rounded(.up)):0;model?.flightVertical=flying ? flight.verticalSpeed:0;model?.flightStatus=flight.blocked==0 ? "Clear":flight.blocked==1 ? "Streaming…":flight.blocked==2 ? "Clearance blocked":"No landing surface" }
+            let motionSpeed=flying ? abs(flight.speed):riding ? ride.speed:abs(drive.speed)
+            let motionBlocked=flying ? flight.blocked:riding ? ride.blocked:drive.blocked
+            let slip=driving ? frame.driveDynamics.slip:0
+            let heave=driving ? frame.driveDynamics.heave:0
+            DispatchQueue.main.async { [weak model] in
+                model?.speedKPH=speed;model?.mapPose=pose;model?.altitude=flying ? Int(flight.altitude.rounded(.up)):0
+                model?.flightVertical=flying ? flight.verticalSpeed:0
+                model?.flightStatus=flight.blocked==0 ? "Clear":flight.blocked==1 ? "Streaming…":flight.blocked==2 ? "Clearance blocked":"No landing surface"
+                model?.sampleVehicleHaptics(mode:active,now:now,speed:motionSpeed,blocked:motionBlocked,slip:slip,heave:heave)
+            }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
             boroughRenderer?.error,terrainRenderer?.error,physicsError,frame.actorError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
