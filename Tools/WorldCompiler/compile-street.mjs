@@ -8,6 +8,7 @@ const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
 const capture=await read('street.json');
 const {binary,index}=buildStaticPack(capture,await read('street-provenance.json'),64,2_000_000,true);
 const furniture=buildFurniture(capture.templates);
+if(furniture.index.instanceCount+capture.stats.nonInstancedMeshes!==capture.stats.furnitureInstances||furniture.index.expandedTriangles+capture.stats.nonInstancedTriangles!==capture.stats.furnitureTriangles||capture.triangles.length/11!==capture.stats.nonInstancedTriangles+capture.stats.paintStrips*2)throw Error('street geometry conservation failed');
 const sites=Buffer.from(JSON.stringify(capture.treeSites)+'\n');
 for(const t of capture.treeSites){
  if(![t.x,t.z,t.scale,t.y??0,t.species??0].every(Number.isFinite)||t.scale<=0||Math.abs(t.x)>1e6||Math.abs(t.z)>1e6)throw Error('invalid original tree site');

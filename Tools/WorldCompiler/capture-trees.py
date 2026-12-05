@@ -12,7 +12,34 @@ with sync_playwright() as p:
         page.route("http://**/*",lambda r:r.abort())
         page.route("https://**/*",lambda r:r.abort())
         page.add_script_tag(path=str(root/"trees.js"))
-        result=page.evaluate("(sites)=>globalThis.nycCaptureTrees(sites)",sites)
+        print("Tree capture: generating original templates and placements",flush=True)
+        meta=page.evaluate("""(sites)=>{
+            globalThis.nativeTrees=globalThis.nycCaptureTrees(sites);
+            const t=globalThis.nativeTrees;
+            return {types:t.types.map(x=>({name:x.name,count:x.vertices.length})),count:t.placements.length,
+                    mips:t.mips.map(x=>({width:x.width,height:x.height}))};
+        }""",sites)
+        assert meta["count"]==len(sites) and len(meta["types"])==15 and len(meta["mips"])==11
+        print("Tree capture generated:",meta["count"],"placements",flush=True)
+        result={"types":[],"placements":[],"mips":[]}
+        for i,t in enumerate(meta["types"]):
+            values=[]
+            assert 0<t["count"]<=16_000_000
+            for start in range(0,t["count"],120_000):
+                end=min(start+120_000,t["count"])
+                part=page.evaluate("([i,a,b])=>globalThis.nativeTrees.types[i].vertices.slice(a,b)",[i,start,end])
+                assert len(part)==end-start
+                values.extend(part)
+            result["types"].append({"name":t["name"],"vertices":values})
+            print("Tree template:",t["name"],len(values)//12,"vertices",flush=True)
+        for i,m in enumerate(meta["mips"]):
+            result["mips"].append(page.evaluate("(i)=>globalThis.nativeTrees.mips[i]",i))
+        for start in range(0,meta["count"],1000):
+            end=min(start+1000,meta["count"])
+            part=page.evaluate("([a,b])=>globalThis.nativeTrees.placements.slice(a,b)",[start,end])
+            assert len(part)==end-start
+            result["placements"].extend(part)
+            if start%10000==0:print("Tree placements transferred:",end,"/",meta["count"],flush=True)
     finally: browser.close()
 assert len(result["types"])==15 and len(result["placements"])==len(sites)>100
 def digest(b):return hashlib.sha256(b).hexdigest()

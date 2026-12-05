@@ -22,7 +22,7 @@ globalThis.nycCaptureStreet=()=>{
  const paint=buildRoadPaint(scene,graph);
  console.log('street: road paint built');
  scene.updateMatrixWorld(true);
- const triangles=[],templates=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,paintStrips:0,trees:street.nativeTrees.length};
+ const triangles=[],templates=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,nonInstancedTriangles:0,nonInstancedMeshes:0,paintStrips:0,trees:street.nativeTrees.length};
  const matrix=new THREE.Matrix4(),world=new THREE.Matrix4(),pos=new THREE.Vector3();
  function emit(obj){
    if(!obj.isMesh||!obj.visible||obj.count===0||obj.material?.transparent||obj.geometry?.isInstancedBufferGeometry)return;
@@ -48,6 +48,7 @@ globalThis.nycCaptureStreet=()=>{
      templates.push({name:obj.name||g.type,vertices,placements,bounds:[sphere.center.x,sphere.center.y,sphere.center.z,sphere.radius]});
      stats.furnitureTriangles+=count*n/3;return;
    }
+   stats.nonInstancedTriangles+=n/3;stats.nonInstancedMeshes++;
    if(triangles.length/11+n/3>2_000_000)throw Error('non-instanced street triangle budget');
    for(let inst=0;inst<count;inst++){
      if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);}

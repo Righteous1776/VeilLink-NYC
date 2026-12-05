@@ -714,14 +714,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
-        let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
+        let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
+        let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
+        let coarseGPU=terrainGPU+actorGPU
         let hdrBytes=scene.texture.width*scene.texture.height*12
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
         let coarseIO=(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
-        let captureIO=nearIO+coarseIO+(treeRenderer?.pending ?? 0)+(furnitureRenderer?.pending ?? 0)
+        let additionalIO=(treeRenderer?.pending ?? 0)+(furnitureRenderer?.pending ?? 0)
+        let captureIO=nearIO+coarseIO+additionalIO
         let captureLegacy=Int(cameraMode.w)
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
