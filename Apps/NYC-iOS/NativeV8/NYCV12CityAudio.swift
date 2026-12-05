@@ -40,6 +40,15 @@ final class V12CityAudio {
                 else if self.isWanted {self.failed=false;self.startIfNeeded()}
             }
         })
+        // Route capability is diagnostic, not a hardware-name whitelist.
+        for name in [AVAudioSession.routeChangeNotification,AVAudioSession.spatialPlaybackCapabilitiesChangedNotification] {
+            tokens.append(center.addObserver(forName:name,object:nil,queue:nil){[weak self] _ in
+                self?.queue.async{[weak self] in
+                    guard let self,let env=self.environment,self.isWanted else{return}
+                    self.configureSpatial(env)
+                }
+            })
+        }
         tokens.append(center.addObserver(forName:AVAudioSession.mediaServicesWereResetNotification,object:nil,queue:nil){[weak self] _ in
             self?.queue.async{[weak self] in
                 guard let self else{return}
@@ -105,13 +114,28 @@ final class V12CityAudio {
     private func teardown(){
         engine?.stop();engine=nil;environment=nil;motors=[];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil
     }
+    private func configureSpatial(_ env:AVAudioEnvironmentNode){
+        let capable=AVAudioSession.sharedInstance().currentRoute.outputs.contains{$0.isSpatialAudioEnabled}
+        // Apple's native environment node adds head pose to the game's listener
+        // orientation. Do not read raw headphone motion or apply a second rotation.
+        if #available(iOS 18.0, *) {
+            #if !targetEnvironment(simulator)
+            env.isListenerHeadTrackingEnabled=true
+            journal.record("spatialAudio","routeSpatial=\(capable) headPoseRequested=true; requires signed entitlement and compatible output")
+            #else
+            journal.record("spatialAudio","simulator; head pose not requested")
+            #endif
+        }else{
+            journal.record("spatialAudio","routeSpatial=\(capable) fixed HRTF fallback")
+        }
+    }
     private func startIfNeeded(){
         guard isWanted,!interrupted,!failed,engine?.isRunning != true else{return}
         do {
             let session=AVAudioSession.sharedInstance()
             try session.setCategory(.ambient,mode:.default,options:[])
             try session.setActive(true)
-            if let engine {try engine.start();return}
+            if let engine {try engine.start();if let environment{configureSpatial(environment)};return}
             let graph=AVAudioEngine(),env=AVAudioEnvironmentNode()
             guard let format=AVAudioFormat(standardFormatWithSampleRate:Double(V12AudioWave.rate),channels:1) else{throw AudioError.format}
             var buffers:[V12AudioWave:AVAudioPCMBuffer]=[:]
@@ -151,6 +175,7 @@ final class V12CityAudio {
             let foot=AVAudioPlayerNode();graph.attach(foot);graph.connect(foot,to:graph.mainMixerNode,format:format)
             self.foot=foot;footBuffer=buffers[.footstep]
             graph.mainMixerNode.outputVolume=0.55
+            configureSpatial(env)
             graph.prepare();try graph.start()
             for v in motors {v.node.play()}
             player?.node.play();rotor?.node.play();for b in beds{b.play()}

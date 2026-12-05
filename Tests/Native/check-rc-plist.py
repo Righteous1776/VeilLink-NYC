@@ -8,6 +8,7 @@ expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleSho
 for k,v in expected.items():
     if info.get(k)!=v:
         raise SystemExit(f"RC Info.plist mismatch: {k}: expected {v!r}, actual {info.get(k)!r}")
+assert info.get("AVGameBypassSystemSpatialAudio") is True,"native custom spatial audio must avoid double spatialization"
 assert info.get("CFBundleExecutable")=="VeilLinkNYC",info.get("CFBundleExecutable")
 assert "UIInterfaceOrientationLandscapeLeft" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"
 assert "UIInterfaceOrientationLandscapeRight" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"

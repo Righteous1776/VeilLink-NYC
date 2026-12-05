@@ -6,6 +6,8 @@
     <string>NYC V11 RC</string>
     <key>NYCReleaseCandidate</key>
     <string>$(NYC_RELEASE_CANDIDATE)</string>
+    <key>AVGameBypassSystemSpatialAudio</key>
+    <true/>
     <key>NYCBuildCommit</key>
     <string>$(NYC_BUILD_COMMIT)</string>
 </dict>

@@ -54,6 +54,7 @@ targets:
           MARKETING_VERSION: "0.11.0"
           INFOPLIST_KEY_CFBundleDisplayName: "NYC V11 RC"
           INFOPLIST_FILE: Config/NativeRC-Info.plist
+          CODE_SIGN_ENTITLEMENTS: Config/NativeRC-SpatialAudio.entitlements
           INFOPLIST_EXPAND_BUILD_SETTINGS: YES
           NYC_RELEASE_CANDIDATE: "V11-RC1"
           NYC_BUILD_COMMIT: "local-unrecorded"
