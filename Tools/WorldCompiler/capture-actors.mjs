@@ -4,6 +4,11 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
+const trafficSource=await readFile(resolve(root,'traffic.js'),'utf8');
+const signStart=trafficSource.indexOf('function createBusDestinationTexture() {');
+const signEnd=trafficSource.indexOf('\nconst clamp =',signStart);
+if(signStart<0||signEnd<=signStart)throw Error('original bus destination function changed');
+const originalBusSign=trafficSource.slice(signStart,signEnd).trim();
 await build({stdin:{resolveDir:root,sourcefile:'native-actors-entry.js',contents:`
 import * as THREE from 'three/webgpu';
 import {ThirdPersonControllerManager} from './controllers.js';
@@ -15,6 +20,11 @@ import {buildRoadNetwork} from './road-network.js';
 import {createPedestrianRoutes} from './pedestrian-routes.js';
 import {blockAt} from './city-config.js';
 globalThis.nycCaptureActors=()=>{
+  ${originalBusSign}
+  const sign=createBusDestinationTexture(),canvas=sign.image;
+  if(canvas.width!==256||canvas.height!==64)throw Error('original bus sign dimensions');
+  const busSign=Array.from(canvas.getContext('2d').getImageData(0,0,256,64).data);
+  sign.dispose();
   function capture(spec){
   const g=buildCarGeometry(spec,true);
   const p=g.attributes.position,n=g.attributes.normal,part=g.attributes.partId,uv=g.attributes.uv;
@@ -40,7 +50,7 @@ globalThis.nycCaptureActors=()=>{
   }
   busPart(buildLoftedBusBodyGeometry(),p=>[0,4,5][p]);
   for(const side of [-1,1])for(const z of [-BUS_SPEC.wheelZ,BUS_SPEC.wheelZ]){
-    busPart(buildBusWheelGeo(side).translate(side*BUS_SPEC.wheelX,BUS_SPEC.wheelRadius,z),p=>p);
+    busPart(buildBusWheelGeo(side).translate(side*BUS_SPEC.wheelX,BUS_SPEC.wheelRadius,z),p=>p===2?7:8);
   }
   busPart(buildBusSignGeometry(),()=>6);
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
@@ -194,7 +204,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,busSign,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
@@ -205,7 +215,7 @@ globalThis.nycCaptureActors=()=>{
   });
 }}],outfile:resolve(out,'actors.js')});
 const provenance={};
-for(const name of ['actor-models.js','pedestrians.js','pedestrian-routes.js','controllers.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
+for(const name of ['actor-models.js','traffic.js','pedestrians.js','pedestrian-routes.js','controllers.js','road-network.js','city-grid.js','city-config.js','landmarks.js','nyc-geodata.js']){
   provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 }
 await writeFile(resolve(out,'actors-provenance.json'),JSON.stringify(provenance));

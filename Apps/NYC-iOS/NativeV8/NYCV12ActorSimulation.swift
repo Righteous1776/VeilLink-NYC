@@ -9,6 +9,8 @@ private struct V8ActorIndex: Decodable {
     struct Taxi:Decodable {let vertices,bytes:Int;let sha256:String}
     let taxi:Taxi
     let suv,bus:Taxi?
+    struct BusSign:Decodable {let width,height,bytes:Int;let sha256:String}
+    let busSign:BusSign?
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     let lanes:[Lane]
     let curves:[Curve]
@@ -19,6 +21,7 @@ struct V12ActorMeshes {
     let mesh,taxiMesh:Data
     let taxiVertices,vertexCount:Int
     let suvMesh,busMesh:Data?
+    let busSign:Data?
     let suvVertices,busVertices:Int
 }
 /// Exclusive CPU simulation state, no Metal dependencies.
@@ -80,6 +83,15 @@ private struct V12LoadedActors {
         }
         let suv=try loadFleet("suv",index.suv),bus=try loadFleet("bus",index.bus)
         guard (suv==nil)==(bus==nil) else{throw V8PackError.invalid("Incomplete fleet pack")}
+        var sign:Data?
+        if let meta=index.busSign{
+            let url=directory.appendingPathComponent("bus-sign.rgba")
+            guard bus != nil,meta.width==256,meta.height==64,meta.bytes==65536,
+                  try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==meta.bytes else{throw V8PackError.invalid("Bus sign span")}
+            let bytes=try Data(contentsOf:url)
+            guard bytes.count==meta.bytes,SHA256.hash(data:bytes).map({String(format:"%02x",$0)}).joined()==meta.sha256 else{throw V8PackError.invalid("Bus sign checksum")}
+            sign=bytes
+        }
         var pedestrians:V12PedestrianSimulation?
         var lanes=[NYCLane]();lanes.reserveCapacity(index.lanes.count)
         for (i,l) in index.lanes.enumerated() {
@@ -106,7 +118,7 @@ private struct V12LoadedActors {
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
-        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
     }
 }
 

@@ -8,11 +8,13 @@ final class V8ActorRenderer {
     private var buffer:MTLBuffer?
     private var taxiBuffer:MTLBuffer?
     private var suvBuffer,busBuffer:MTLBuffer?
+    private var busSignTexture:MTLTexture?
+    private var wheelPhases=[UInt32:(time:Double,angle:Float)]()
     func install(_ meshes:V12ActorMeshes){precondition(assets==nil);assets=meshes}
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
-    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)+(suvBuffer?.length ?? 0)+(busBuffer?.length ?? 0)}
+    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)+(suvBuffer?.length ?? 0)+(busBuffer?.length ?? 0)+(busSignTexture.map{$0.width*$0.height*4} ?? 0)}
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
     private let pipeline:MTLRenderPipelineState
@@ -54,11 +56,24 @@ final class V8ActorRenderer {
         }
         if let suv=assets.suvMesh,suvBuffer==nil{suvBuffer=fleetBuffer(suv);if suvBuffer==nil{error="SUV GPU allocation failed";return 0}}
         if let bus=assets.busMesh,busBuffer==nil{busBuffer=fleetBuffer(bus);if busBuffer==nil{error="Bus GPU allocation failed";return 0}}
-        guard let buffer,let taxiBuffer else{return 0}
+        if busSignTexture==nil {
+            let w=assets.busSign==nil ? 1:256,h=assets.busSign==nil ? 1:64
+            let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm_srgb,width:w,height:h,mipmapped:false)
+            desc.usage = .shaderRead
+            desc.storageMode = .shared
+            guard let texture=device.makeTexture(descriptor:desc) else{error="Bus sign GPU allocation failed";return 0}
+            let bytes=assets.busSign ?? Data([12,15,20,255])
+            bytes.withUnsafeBytes{raw in
+                if let p=raw.baseAddress{texture.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:p,bytesPerRow:w*4)}
+            }
+            busSignTexture=texture
+        }
+        guard let buffer,let taxiBuffer,let busSignTexture else{return 0}
         let poses=presentation.traffic,elapsed=presentation.elapsed
         var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>](),suvs=[SIMD4<Float>](),buses=[SIMD4<Float>]()
         let live=Set(poses.map(\.id))
         samples=samples.filter{live.contains($0.key)||$0.key==UInt32.max}
+        wheelPhases=wheelPhases.filter{live.contains($0.key)}
         func brake(_ id:UInt32,_ speed:Float)->Float{
             let speed=abs(speed)
             if let old=samples[id],elapsed-old.time<0.15{return old.brake}
@@ -74,7 +89,14 @@ final class V8ActorRenderer {
             let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
             let taxi=kind==1
             let pose=SIMD4(p.x,0.03,p.z,Float.pi-p.heading)
-            let state=SIMD4<Float>(Float(p.id%5),b,taxi ? 1:0,kind==3 ? 2:0)
+            var phase=Float(p.id%5)
+            if kind==3 {
+                let old=wheelPhases[p.id]
+                let dt=max(0,min(0.25,elapsed-(old?.time ?? elapsed)))
+                phase=((old?.angle ?? 0)+abs(p.speed)*Float(dt)/0.48).truncatingRemainder(dividingBy:2 * .pi)
+                wheelPhases[p.id]=(elapsed,phase)
+            }
+            let state=SIMD4<Float>(phase,b,taxi ? 1:0,kind==3 ? 2:0)
             if kind==3 {buses.append(contentsOf:[pose,state])}
             else if kind==2 {suvs.append(contentsOf:[pose,state])}
             else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
@@ -90,6 +112,7 @@ final class V8ActorRenderer {
             if b>0{brakeCount+=1}
         }
         encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(busSignTexture,index:2)
         var u=params,c=mode
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&c,length:16,index:3)
         func submit(_ values:[SIMD4<Float>],_ mesh:MTLBuffer,_ vertices:Int){

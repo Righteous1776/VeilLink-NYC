@@ -19,6 +19,12 @@ for(const name of ['suv','bus']){
  await writeFile(resolve(out,name+'.bin'),pack.binary);
 }
 if(!capture.bus.some((v,i)=>i%9===2&&Math.abs(v)>5.5)||!capture.bus.some((v,i)=>i%9===8&&v===6))throw Error('original bus body/sign missing');
+const sign=capture.busSign;
+if(!Array.isArray(sign)||sign.length!==256*64*4||!sign.every(v=>Number.isInteger(v)&&v>=0&&v<=255))throw Error('invalid original bus sign RGBA');
+const signBytes=Buffer.from(sign);
+if(!sign.some((v,i)=>i%4===0&&v>240))throw Error('empty original bus sign');
+index.busSign={width:256,height:64,bytes:signBytes.length,sha256:createHash('sha256').update(signBytes).digest('hex')};
+await writeFile(resolve(out,'bus-sign.rgba'),signBytes);
 const person=capture.person;
 function binaryFloats(values){
  if(!Array.isArray(values)||!values.length||!values.every(Number.isFinite))throw Error('invalid pedestrian floats');

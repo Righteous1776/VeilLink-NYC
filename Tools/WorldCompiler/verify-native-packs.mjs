@@ -66,6 +66,8 @@ const taxi=await readFile(resolve(dir,'taxi.bin'));
 if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
 let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;
 if(!hasSign)throw Error('taxi sign absent');
+const busSign=await readFile(resolve(dir,'bus-sign.rgba')),bs=index.busSign;
+if(bs?.width!==256||bs?.height!==64||bs.bytes!==65536||busSign.length!==bs.bytes||createHash('sha256').update(busSign).digest('hex')!==bs.sha256)throw Error('bus sign pack mismatch');
 for(const name of ['suv','bus']){
  const mesh=await readFile(resolve(dir,name+'.bin')),meta=index[name];
  if(!meta||meta.bytes!==mesh.length||meta.vertices*48!==mesh.length||createHash('sha256').update(mesh).digest('hex')!==meta.sha256)throw Error(name+' pack mismatch');

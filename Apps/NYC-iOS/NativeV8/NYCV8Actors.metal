@@ -2,14 +2,23 @@
 #include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
 using namespace metal;
-struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;};
+struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;float2 uv;float3 modelNormal;};
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
     constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
     float4 v=mesh[vid*3],normal=mesh[vid*3+1],pose=poses[iid*2],state=poses[iid*2+1];
+    float3 model=v.xyz,mn=normal.xyz;
+    if(state.w>1.5f&&(uint(v.w)==7u||uint(v.w)==8u)){
+        float z0=model.z<0?-3.6f:3.6f;
+        float2 offset=float2(model.y-.48f,model.z-z0);
+        float cw=cos(state.x),sw=sin(state.x);
+        model.y=.48f+offset.x*cw-offset.y*sw;
+        model.z=z0+offset.x*sw+offset.y*cw;
+        mn.y=normal.y*cw-normal.z*sw;mn.z=normal.y*sw+normal.z*cw;
+    }
     float c=cos(pose.w),s=sin(pose.w);
-    float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+pose.xyz-float3(u.x,0,u.y);
-    float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
+    float3 p=float3(model.x*c+model.z*s,model.y,-model.x*s+model.z*c)+pose.xyz-float3(u.x,0,u.y);
+    float3 n=float3(mn.x*c+mn.z*s,mn.y,-mn.x*s+mn.z*c);
     float3 camera=v10CameraEye(u.w,mode);
     float3 target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
@@ -22,17 +31,18 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     uint part=min(uint(v.w),8u);
     float3 color=part==0?(state.w>.5?float3(.17,.37,.69):state.z>.5?float3(1.0,190.0/255.0,20.0/255.0):paints[min(uint(state.x),4u)]):parts[part];
     out.color=mode.w>.5 ? color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : color;
-    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;
+    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;out.uv=mesh[vid*3+2].xy;out.modelNormal=normal.xyz;
     return out;
 }
-fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],texture2d<float> busSign [[texture(2)]]) {
     if(in.state.w>1.5f){
         float3 p=in.modelPosition,n=normalize(in.normal);
         uint part=in.part;
-        float3 base=part==0?v9EnvRGB(0xf0f4f8):part==5?v9EnvRGB(0xc9ced3):part==3?v9EnvRGB(0x9b9fa4):v9EnvRGB(0x1b1f24);
+        if(part==6){constexpr sampler signSampler(filter::linear,address::clamp_to_edge);return float4(v9Fog(busSign.sample(signSampler,float2(in.uv.x,1-in.uv.y)).rgb,in.viewVector,e),1);}
+        float3 base=part==0?v9EnvRGB(0xf0f4f8):part==5?v9EnvRGB(0xc9ced3):(part==3||part==8)?v9EnvRGB(0x9b9fa4):v9EnvRGB(0x1b1f24);
         float3 emission=0;float rough=.45f,metal=.15f;
         if(part==0){
-            float side=1-smoothstep(4.98f,5.52f,abs(p.z));
+            float side=(1-smoothstep(4.98f,5.52f,abs(p.z)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
             float band=smoothstep(.90f,.93f,p.y)*(1-smoothstep(1.17f,1.20f,p.y));
             float cyan=smoothstep(.84f,.86f,p.y)*(1-smoothstep(.865f,.885f,p.y));
             base=mix(mix(base,v9EnvRGB(0x0058b8),band),v9EnvRGB(0x00a8e8),cyan);
@@ -42,11 +52,17 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             float frontGlass=smoothstep(4.95f,5.58f,p.z)*smoothstep(1.24f,1.29f,p.y)*(1-smoothstep(2.35f,2.42f,p.y))*(1-smoothstep(1.12f,1.25f,abs(p.x)));
             float rearGlass=smoothstep(5.0f,5.65f,-p.z)*smoothstep(1.72f,1.76f,p.y)*(1-smoothstep(2.38f,2.44f,p.y))*(1-smoothstep(.91f,.98f,abs(p.x)));
             float glass=max(sideGlass,max(frontGlass,rearGlass));
+            if(p.x<0){
+                float door=max(1-smoothstep(.46f,.50f,abs(p.z-4.86f)),1-smoothstep(.47f,.51f,abs(p.z+1.01f)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
+                float frame=door*smoothstep(.42f,.46f,p.y)*(1-smoothstep(2.40f,2.44f,p.y));
+                base=mix(base,v9EnvRGB(0x15191e),frame);
+                glass=max(glass,door*smoothstep(.66f,.72f,p.y)*(1-smoothstep(2.30f,2.34f,p.y)));
+            }
             base=mix(base,v9EnvRGB(0x142737),glass);rough=mix(.30f,.16f,glass);metal=mix(.22f,.7f,glass);
             float tail=smoothstep(5.3f,5.7f,-p.z)*(1-smoothstep(.07f,.10f,abs(abs(p.x)-1.04f)))*smoothstep(.94f,.97f,p.y)*(1-smoothstep(1.15f,1.20f,p.y));
             float head=smoothstep(5.25f,5.7f,p.z)*(1-smoothstep(.045f,.08f,min(length(float2(abs(p.x)-.72f,p.y-.8f)),length(float2(abs(p.x)-.86f,p.y-.8f)))));
             emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y)+v9EnvRGB(0xd9efff)*head*smoothstep(.6f,1.15f,e.state.x)*2;
-        }else if(part==6){base=v9EnvRGB(0x15191e);rough=.6f;}
+        }else if(part==7){base=v9EnvRGB(0x202020);rough=.9f;metal=0;}else if(part==8){rough=.24f;metal=.75f;}
         float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
         float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+emission;
         return float4(v9Fog(color,in.viewVector,e),1);
