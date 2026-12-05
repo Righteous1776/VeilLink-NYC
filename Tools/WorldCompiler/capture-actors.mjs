@@ -80,7 +80,7 @@ globalThis.nycCaptureActors=()=>{
       if(!p||!norm)return;
       let group=0;
       for(let a=obj;a&&a!==root;a=a.parent){if(groups.has(a)){group=groups.get(a);break;}}
-      const rgb=obj.material.color?.getHex()??0x0078e8;
+      const rgb=obj.material===bike.leanPivot.children[3]?.material?0x0078e8:(obj.material.color?.getHex()??0x0078e8);
       normalMatrix.getNormalMatrix(obj.matrixWorld);
       for(let i=0;i<(g.index?g.index.count:p.count);i++){
         const j=g.index?g.index.getX(i):i;

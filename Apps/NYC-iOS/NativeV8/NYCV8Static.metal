@@ -69,7 +69,7 @@ inline float3 personBone(const device float4 *poses,uint frame,uint bone,float3 
 }
 vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
- constant float4 &frame [[buffer(4)]],constant float &heading [[buffer(5)]]){
+ constant float4 &frame [[buffer(4)]],constant float4 &rideState [[buffer(5)]]){
  float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
  uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
  float3 pp[3],nn[3];uint frames[3]={0u,f0,f1};
@@ -78,7 +78,10 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
     nn[k]=mix(personBone(poses,frames[k],i,b.xyz,true),personBone(poses,frames[k],j,b.xyz,true),skin.z);
  }
  float3 p=mix(pp[0],mix(pp[1],pp[2],frame.z),frame.w),n=mix(nn[0],mix(nn[1],nn[2],frame.z),frame.w);
- float c=cos(heading),s=sin(heading);
+ float cl=cos(rideState.y),sl=sin(rideState.y);
+ p=float3(p.x*cl-p.y*sl,p.x*sl+p.y*cl,p.z);
+ n=float3(n.x*cl-n.y*sl,n.x*sl+n.y*cl,n.z);
+ float c=cos(rideState.x),s=sin(rideState.x);
  p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
  n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
  float dist=max(1.5f,mode.z);
@@ -89,5 +92,34 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
  o.rgb=colors[min(uint(a.w),7u)];o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+}
+
+inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
+vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
+ constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],
+ constant uint &motor [[buffer(4)]],constant float4 &state [[buffer(5)]]){
+ float4 a=mesh[vid*3],b=mesh[vid*3+1];
+ float3 p=a.xyz,n=b.xyz;uint part=uint(b.w);
+ if(part==1||part==2){
+    float3 pivot=float3(0,motor?.34f:.38f,(part==1?1.0f:-1.0f)*(motor?.76f:.58f));
+    p=v10RotateX(p-pivot,state.z)+pivot;n=v10RotateX(n,state.z);
+ }else if(part==3){
+    float3 pivot=float3(0,.34f,-.145f);
+    p=v10RotateX(p-pivot,state.w)+pivot;n=v10RotateX(n,state.w);
+ }
+ float cl=cos(state.y),sl=sin(state.y);
+ p=float3(p.x*cl-p.y*sl,p.x*sl+p.y*cl,p.z);
+ n=float3(n.x*cl-n.y*sl,n.x*sl+n.y*cl,n.z);
+ float c=cos(state.x),s=sin(state.x);
+ p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
+ n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
+ float dist=max(1.5f,mode.z);
+ float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
+ float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
 }

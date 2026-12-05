@@ -8,13 +8,20 @@ private struct V10PersonIndex:Decodable{
         let vertices,meshBytes,poseBytes,walkFrames,runFrames:Int
         let meshSHA256,poseSHA256:String
     }
+    struct Mesh:Decodable{let vertices,bytes:Int;let sha256:String}
+    struct Poses:Decodable{let bytes,frames:Int;let sha256:String}
+    struct Ride:Decodable{let bike,motorcycle:Mesh;let poses:Poses}
     let person:Person
+    let ride:Ride
 }
 private final class V10PersonAssets{
-    let mesh,poses:MTLBuffer
+    let mesh,poses,bike,motorcycle,rider:MTLBuffer
+    let rideIndex:V10PersonIndex.Ride
     let index:V10PersonIndex.Person
     init(device:MTLDevice,directory:URL)throws{
-        let idx=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json"))).person
+        let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
+        let idx=decoded.person,ri=decoded.ride
+        guard [ri.bike,ri.motorcycle].allSatisfy({$0.vertices>0 && $0.vertices<=200_000 && $0.vertices%3==0 && $0.bytes==$0.vertices*48}),ri.poses.frames==49,ri.poses.bytes==49*480 else{throw V8PackError.invalid("Ride layout")}
         guard idx.vertices>0,idx.vertices<=200_000,idx.vertices%3==0,idx.meshBytes==idx.vertices*48,
             (10...180).contains(idx.walkFrames),(10...180).contains(idx.runFrames),
             idx.poseBytes==(1+idx.walkFrames+idx.runFrames)*480 else{throw V8PackError.invalid("Person layout")}
@@ -31,11 +38,15 @@ private final class V10PersonAssets{
         }
         mesh=try load("person-mesh.bin",idx.meshBytes,idx.meshSHA256)
         poses=try load("person-poses.bin",idx.poseBytes,idx.poseSHA256)
-        index=idx
+        bike=try load("bike.bin",ri.bike.bytes,ri.bike.sha256)
+        motorcycle=try load("motorcycle.bin",ri.motorcycle.bytes,ri.motorcycle.sha256)
+        rider=try load("rider-poses.bin",ri.poses.bytes,ri.poses.sha256)
+        index=idx;rideIndex=ri
     }
 }
 final class V10PersonRenderer{
     private let pipeline:MTLRenderPipelineState
+    private let ridePipeline:MTLRenderPipelineState
     private let lock=NSLock()
     private var reply:Result<V10PersonAssets,Error>?
     private var assets:V10PersonAssets?
@@ -44,12 +55,14 @@ final class V10PersonRenderer{
     private var phase:Double=0
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
-    var gpuBytes:Int{(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)}
+    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
+        guard let rideVS=library.makeFunction(name:"nycV10RideVertex") else{throw V8PackError.invalid("Ride shader")}
+        d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         DispatchQueue.global(qos:.userInitiated).async{[weak self] in
             let r=Result{try V10PersonAssets(device:device,directory:directory)}
             guard let self else{return}
@@ -69,12 +82,31 @@ final class V10PersonRenderer{
         gait+=(min(1,walk.speed/0.85)-gait)*(1-exp(-max(0,min(0.1,dt))*9))
         let frame=phase*Double(count),i=min(count-1,Int(frame))
         var f=SIMD4<Float>(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(gait))
-        var u=params,m=mode,h=Float.pi-Float(walk.heading)
+        var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(walk.heading),0,0,0)
         encoder.setRenderPipelineState(pipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
-        encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:4,index:5)
+        encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
+    }
+    func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool)->Int{
+        guard let a=assets,visible else{return 0}
+        var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(ride.heading),Float(ride.lean),Float(ride.wheel),Float(ride.crank))
+        var type:UInt32=motor ? 1:0
+        let count=motor ? a.rideIndex.motorcycle.vertices:a.rideIndex.bike.vertices
+        encoder.setRenderPipelineState(ridePipeline);encoder.setCullMode(.none)
+        encoder.setVertexBuffer(motor ? a.motorcycle:a.bike,offset:0,index:0)
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&type,length:4,index:4)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        let cycle=(ride.crank/(2*Double.pi)+1).truncatingRemainder(dividingBy:1)*48
+        let i=min(47,max(0,Int(cycle)))
+        var f=motor ? SIMD4<Float>(48,48,0,1):SIMD4<Float>(Float(i),Float((i+1)%48),Float(cycle-Double(i)),1)
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.rider,offset:0,index:2)
+        encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
+        return (count+a.index.vertices)/3
     }
 }
