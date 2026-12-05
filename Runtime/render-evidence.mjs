@@ -47,7 +47,7 @@ export class RenderEvidenceLedger {
     if(this.viewport && revision<=this.viewport.revision)throw Error('stale viewport');
     this.viewport={revision,width,height};this.frame=null;this.pending=null;this.sample=null;
   }
-  submit(sample){
+  submit(sample,{deferred=false}={}){
     if(this.pending||!this.viewport)throw Error('overlap or missing viewport');
     const visual=['verified','suspect','unverified','failed'].includes(sample?.outcome)?sample.outcome:'unverified';
     // A WebGPU completion never upgrades an absent image. A04 needs native or
@@ -55,13 +55,21 @@ export class RenderEvidenceLedger {
     const outcome=this.backend==='webgpu'?'unverified':visual;
     // Preserve a copy of the exact readback. Native will classify independently.
     const rgba=Array.isArray(sample?.rgba)&&sample.rgba.length===64&&sample.rgba.every(v=>Number.isInteger(v)&&v>=0&&v<=255)?Object.freeze([...sample.rgba]):null;
-    this.pending=Object.freeze({...this.scope,...this.viewport,id:++this.submitted,outcome,rgba});
+    this.pending=Object.freeze({...this.scope,...this.viewport,id:++this.submitted,outcome,rgba,deferred:deferred===true});
     return this.pending;
   }
-  finish(ticket,{gpuCompleted,contextLost=false}={}){
+  finish(ticket,{gpuCompleted,contextLost=false,readback=null}={}){
     if(ticket!==this.pending)return null;
     this.pending=null;
     if(!gpuCompleted||contextLost||ticket.outcome==='failed')return null;
+    // Deferred readback must be from the exclusive current frame's queued
+    // pixel-pack buffer. Independently classify the actual bytes again.
+    if(ticket.deferred){
+      if(this.backend!=='webgl2'||!Array.isArray(readback?.rgba)||readback.rgba.length!==64||
+         !readback.rgba.every(v=>Number.isInteger(v)&&v>=0&&v<=255))return null;
+      const rgba=Object.freeze([...readback.rgba]);
+      ticket={...ticket,rgba,outcome:classifySamples(Uint8Array.from(rgba)).outcome};
+    }else if(readback!==null)return null;
     this.completed++;
     this.frame=Object.freeze({schemaVersion:2,sessionID:this.scope.sessionID,generation:this.scope.generation,
       lifecycleEpoch:this.scope.epoch,backend:this.backend,quality:this.quality,viewportRevision:ticket.revision,
