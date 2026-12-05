@@ -7,7 +7,8 @@ out=Path(sys.argv[2]).resolve()
 source=Path("Build/NativeWorld").resolve()
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC", "wrong RC bundle"
-assert info["CFBundleShortVersionString"]=="0.8.0", "wrong RC version"
+assert info["CFBundleShortVersionString"]=="0.10.0", "wrong RC version"
+assert info["NYCReleaseCandidate"]=="V10-RC1","wrong candidate identity"
 assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"],"missing build provenance"
 assert "iPhoneOS" in info["CFBundleSupportedPlatforms"], "not an iOS device app"
 exe=app/info["CFBundleExecutable"]
@@ -35,13 +36,13 @@ stage=out/"stage"
 if stage.exists():shutil.rmtree(stage)
 payload=stage/"Payload";payload.mkdir(parents=True)
 subprocess.run(["ditto",str(app),str(payload/app.name)],check=True)
-ipa=out/"NYC-V8-RC1-UNSIGNED.ipa"
+ipa=out/"NYC-V10-RC1-UNSIGNED.ipa"
 if ipa.exists():ipa.unlink()
 subprocess.run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)],check=True)
 shutil.rmtree(stage)
 manifest={"schema":1,"commit":run("git","rev-parse","HEAD").strip(),
  "bundleID":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
- "build":info["CFBundleVersion"],"architecture":"arm64","platform":"iPhoneOS",
+ "build":info["CFBundleVersion"],"candidate":info["NYCReleaseCandidate"],"architecture":"arm64","platform":"iPhoneOS",
  "signing":"unsigned; requires authorized signing before device installation",
  "validation":"build and resource integrity only; physical device not tested",
  "nativeAssets":assets,"nativeAssetBytes":sum(a["bytes"] for a in assets),

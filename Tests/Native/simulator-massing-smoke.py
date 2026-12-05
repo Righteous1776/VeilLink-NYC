@@ -26,6 +26,9 @@ plist=plistlib.loads((Path(app)/"Info.plist").read_bytes())
 bundle=plist["CFBundleIdentifier"]
 commit=plist.get("NYCBuildCommit")
 assert bundle=="com.zeostudio.VeilLinkNYC.nativeRC" and commit==os.environ["GITHUB_SHA"],"simulator is not same-commit NativeRC"
+version=plist["CFBundleShortVersionString"]
+candidate=plist["NYCReleaseCandidate"]
+assert version=="0.10.0" and candidate=="V10-RC1","wrong candidate"
 print("Declared orientations:",plist.get("UISupportedInterfaceOrientations"),flush=True)
 print("Simulator:",dev["name"],udid,flush=True)
 try:
@@ -91,7 +94,7 @@ try:
         shadow_test=any("V9_SHADOW_SELFTEST" in line and "pass=1" in line for line in scoped)
         failed=any("V8_RUNTIME_FAILURE" in line for line in scoped)
         runtime_ok=bool(session and first and len(metrics)>=5 and counts_valid and selftest and shadow_test and hdr_test and screen_test and street_count>100 and furniture_count>0 and tree_count>0 and vehicle_counts_valid and not failed)
-        evidence={"device":dev["name"],"commit":commit,"bundleID":bundle,"configuration":"NativeRC","screenshot":path.name,"screenshotSHA256":hashlib.sha256(path.read_bytes()).hexdigest(),"width":width,"height":height,
+        evidence={"device":dev["name"],"commit":commit,"bundleID":bundle,"version":version,"candidate":candidate,"configuration":"NativeRC","screenshot":path.name,"screenshotSHA256":hashlib.sha256(path.read_bytes()).hexdigest(),"width":width,"height":height,
                   "raw_width":raw_width,"raw_height":raw_height,"layout_width":lw,"layout_height":lh,"interface_orientation":orientation,
                   "normalized_from_display_native":normalized,"actual_landscape":landscape,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
@@ -121,7 +124,7 @@ try:
             restore=any("V8_RUNTIME_RESTORE" in line for line in scoped)
             first=any("V8_RUNTIME_FIRST_FRAME" in line for line in scoped)
             failure=any("V8_RUNTIME_FAILURE" in line for line in scoped)
-            restored={"commit":commit,"bundleID":bundle,"session":current,"checkpoint_restored":restore,"new_first_frame":first,
+            restored={"commit":commit,"bundleID":bundle,"version":version,"candidate":candidate,"session":current,"checkpoint_restored":restore,"new_first_frame":first,
                       "failure":failure,"pass":bool(current and restore and first and not failure)}
             (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
             print("Resume:",restored,flush=True)

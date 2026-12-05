@@ -35,6 +35,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
       - run: mkdir -p Build/NativeWorld
+      - run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v10-mobility-test
+          /tmp/v10-mobility-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
+          /tmp/v10-a15-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
+          /tmp/v10-hud-test
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
@@ -173,7 +180,7 @@ jobs:
           python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
       - uses: actions/upload-artifact@v4
         with:
-          name: NYC-V8-RC1-UNSIGNED-arm64
+          name: NYC-V10-RC1-UNSIGNED-arm64
           path: Build/V8RC/
           if-no-files-found: error
   ios-ui-smoke:
@@ -191,12 +198,21 @@ jobs:
       - run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult test
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult INFOPLIST_KEY_NYCBuildCommit="$GITHUB_SHA" test
+          mkdir -p Build/V10UIEvidence
+          xcrun xcresulttool get test-results summary --path Build/V10UI.xcresult > Build/V10UIEvidence/summary.json
+          python3 Tests/Native/write-ui-evidence.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V10-UI-XCResult
+          path: Build/V10UI.xcresult
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: NYC-V10-UI-Evidence
-          path: Build/V10UI.xcresult
+          path: Build/V10UIEvidence/
           if-no-files-found: warn
   rc-acceptance:
     needs: [ios-device-rc, ios-visual-smoke, ios-ui-smoke]
@@ -205,16 +221,20 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: NYC-V8-RC1-UNSIGNED-arm64
+          name: NYC-V10-RC1-UNSIGNED-arm64
           path: Build/V8RC
       - uses: actions/download-artifact@v4
         with:
           name: NYC-V8-Simulator-Visual-Evidence
           path: Build/V8Visual
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V10-UI-Evidence
+          path: Build/V10UIEvidence
       - run: python3 Tests/Native/verify-rc-evidence.py
       - uses: actions/upload-artifact@v4
         with:
-          name: NYC-V8-RC1-Automated-Acceptance
+          name: NYC-V10-RC1-Automated-Acceptance
           path: Build/V8RC/automated-acceptance.json
           if-no-files-found: error
   world-compiler:

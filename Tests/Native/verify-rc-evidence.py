@@ -10,8 +10,10 @@ sha=os.environ["GITHUB_SHA"]
 assert manifest["commit"]==sha and initial["commit"]==sha and resume["commit"]==sha
 assert initial["bundleID"]==resume["bundleID"]==manifest["bundleID"] and initial["configuration"]=="NativeRC"
 assert manifest["architecture"]=="arm64" and manifest["platform"]=="iPhoneOS"
-assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.8.0"
-ipa=rc/"NYC-V8-RC1-UNSIGNED.ipa"
+assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.10.0" and manifest["candidate"]=="V10-RC1"
+assert initial["version"]==resume["version"]==manifest["version"]
+assert initial["candidate"]==resume["candidate"]==manifest["candidate"]
+ipa=rc/"NYC-V10-RC1-UNSIGNED.ipa"
 def digest_stream(f):
     h=hashlib.sha256()
     for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
@@ -25,6 +27,7 @@ with zipfile.ZipFile(ipa) as z:
     prefix=plists[0].rsplit("/",1)[0]+"/"
     info=plistlib.loads(z.read(plists[0]))
     assert info["CFBundleIdentifier"]==manifest["bundleID"] and info["NYCBuildCommit"]==sha
+    assert info["CFBundleShortVersionString"]==manifest["version"] and info["NYCReleaseCandidate"]==manifest["candidate"]
     assert prefix+info["CFBundleExecutable"] in names
     assert any(n.startswith(prefix) and n.endswith(".metallib") for n in names)
     for a in manifest["nativeAssets"]:
@@ -41,10 +44,21 @@ assert resume["pass"] and resume["checkpoint_restored"] and resume["new_first_fr
 assert initial["runtime_session"] and resume["session"] and initial["runtime_session"]!=resume["session"]
 with (visual/initial["screenshot"]).open("rb") as f:assert digest_stream(f)==initial["screenshotSHA256"]
 with (visual/"resume-frame.png").open("rb") as f:assert digest_stream(f)==resume["screenshotSHA256"]
-result={"schema":1,"commit":sha,"automatedGate":"PASS","ipaSHA256":manifest["ipaSHA256"],
+ui_root=Path("Build/V10UIEvidence")
+ui=json.loads((ui_root/"manifest.json").read_text())
+summary_path=ui_root/"summary.json"
+with summary_path.open("rb") as f:assert digest_stream(f)==ui["summarySHA256"]
+summary=json.loads(summary_path.read_text())
+assert ui["commit"]==sha and ui["candidate"]==manifest["candidate"] and ui["configuration"]=="NativeRC"
+assert summary["passedTests"]>=1 and summary["failedTests"]==0
+assert ui["passedTests"]==summary["passedTests"] and ui["failedTests"]==summary["failedTests"]
+facade=json.loads((visual/"facade-ab.json").read_text())
+assert facade["commit"]==sha and facade["pass"]
+result={"schema":2,"commit":sha,"candidate":manifest["candidate"],"version":manifest["version"],"automatedGate":"PASS",
+        "simulatorUISmoke":"PASS","uiTestsPassed":ui["passedTests"],"uiSummarySHA256":ui["summarySHA256"],"facadeComparison":"PASS","ipaSHA256":manifest["ipaSHA256"],
         "ipaBytes":manifest["ipaBytes"],"simulator":initial["device"],
         "deviceBuildConfiguration":"NativeRC","simulatorBuildConfiguration":"NativeRC",
         "sameSourceCommit":True,"physicalDevice":"NOT TESTED","signing":"UNSIGNED",
-        "scope":"source-matched simulator smoke and unsigned device package integrity; not release approval"}
+        "scope":"source-matched simulator visual and UI smoke, facade comparison and unsigned device package integrity; not release approval"}
 (rc/"automated-acceptance.json").write_text(json.dumps(result,indent=2)+"\n")
 print(json.dumps(result,indent=2))

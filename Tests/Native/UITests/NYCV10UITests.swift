@@ -6,6 +6,7 @@ final class NYCV10UITests:XCTestCase {
         continueAfterFailure=false
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v8-native-preview"]
+        XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
         let phase=app.staticTexts["nyc.runtime.phase"]
         let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
