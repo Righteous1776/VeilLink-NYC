@@ -1,0 +1,187 @@
+import Foundation
+import CryptoKit
+import simd
+
+struct V8CellID: Hashable {
+    let x: Int32
+    let z: Int32
+}
+enum V8PackError: LocalizedError {
+    case invalid(String)
+    var errorDescription: String? {
+        switch self { case .invalid(let reason): return reason }
+    }
+}
+struct V8LineChunk {
+    let id: V8CellID
+    let vertices: [SIMD4<Float>]
+    var bytes: Int { vertices.count * MemoryLayout<SIMD4<Float>>.stride }
+}
+/// Open and read on one I/O queue only. No mapping or full-pack read.
+final class V8LinePack {
+    private struct Entry: Decodable {
+        let x, z: Int32
+        let offset, bytes, count: Int
+        let sha256: String
+    }
+    private struct Index: Decodable {
+        let schema: String
+        let cellMeters, recordBytes, sourceCount, fragments, bytes: Int
+        let chunks: [Entry]
+    }
+    private let entries: [V8CellID: Entry]
+    private let handle: FileHandle
+    private let sourceCount: Int
+    static let maxChunkBytes = 1_048_576
+    init(directory: URL) throws {
+        let indexURL = directory.appendingPathComponent("world-lines.index.json")
+        let binaryURL = directory.appendingPathComponent("world-lines.bin")
+        let indexSize = try indexURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
+        guard indexSize > 0, indexSize <= 32*1024*1024 else { throw V8PackError.invalid("Invalid world index size") }
+        let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL))
+        let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
+        guard index.schema == "nyc-native-lines.v1", index.cellMeters == 64, index.recordBytes == 48,
+              index.sourceCount > 0, index.sourceCount <= 1_000_000,
+              index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
+              index.chunks.count <= 500_000, index.fragments == index.bytes/48
+        else { throw V8PackError.invalid("Unsupported or truncated world pack") }
+        var table = [V8CellID:Entry]()
+        var cursor = 0
+        for e in index.chunks {
+            let id = V8CellID(x:e.x,z:e.z)
+            guard abs(Int64(e.x)) <= 15626, abs(Int64(e.z)) <= 15626,
+                  e.count > 0, e.count <= Self.maxChunkBytes/48,
+                  e.bytes == e.count*48, e.offset == cursor,
+                  cursor <= index.bytes-e.bytes, table[id] == nil,
+                  e.sha256.utf8.count == 64,
+                  e.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { throw V8PackError.invalid("Invalid or duplicate chunk index") }
+            table[id] = e; cursor += e.bytes
+        }
+        guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
+        entries = table; sourceCount = index.sourceCount
+        handle = try FileHandle(forReadingFrom:binaryURL)
+    }
+    deinit { try? handle.close() }
+    func read(_ id: V8CellID) throws -> V8LineChunk {
+        guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
+        try handle.seek(toOffset:UInt64(e.offset))
+        guard let data = try handle.read(upToCount:e.bytes), data.count == e.bytes else {
+            throw V8PackError.invalid("Short read for cell \(id)")
+        }
+        let digest = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+        guard digest == e.sha256 else { throw V8PackError.invalid("Chunk checksum mismatch \(id)") }
+        var vertices = [SIMD4<Float>]()
+        vertices.reserveCapacity(e.count*2)
+        try data.withUnsafeBytes { raw in
+            func u32(_ i:Int) -> UInt32 {
+                (0..<4).reduce(UInt32(0)) { $0 | UInt32(raw[i+$1]) << ($1*8) }
+            }
+            func f64(_ i:Int) -> Double {
+                Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
+            }
+            for i in stride(from:0,to:e.bytes,by:48) {
+                let type = u32(i), source = u32(i+4)
+                let x = f64(i+16), z = f64(i+24), X = f64(i+32), Z = f64(i+40)
+                guard (1...4).contains(type), source < UInt32(sourceCount), u32(i+12) == 0,
+                      [x,z,X,Z].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 64 })
+                else { throw V8PackError.invalid("Invalid line record \(id)") }
+                vertices.append(SIMD4(Float(x),Float(z),Float(type),0))
+                vertices.append(SIMD4(Float(X),Float(Z),Float(type),0))
+            }
+        }
+        return V8LineChunk(id:id,vertices:vertices)
+    }
+}
+/// All public methods except asynchronous result production are called by the
+/// render owner. A serial worker owns the file handle. Stale jobs are discarded.
+final class V8LineStore {
+    struct Demand {
+        let id: V8CellID
+        let priority: UInt32
+    }
+    struct Snapshot {
+        let chunks: [V8LineChunk]
+        let resident: Int
+        let pending: Int
+        let bytes: Int
+        let error: String?
+    }
+    private enum Reply {
+        case opened(Result<V8LinePack,Error>)
+        case chunk(V8CellID,Result<V8LineChunk,Error>)
+    }
+    private let worker = DispatchQueue(label:"nyc.v8.line-io",qos:.userInitiated)
+    private let lock = NSLock()
+    private var replies = [Reply]()
+    private var pack: V8LinePack?
+    private var fatal: String?
+    private var cache = [V8CellID:V8LineChunk]()
+    private var failed = [V8CellID:String]()
+    private var pending = Set<V8CellID>()
+    private let maxPending = 4
+    private let budget = 8*1024*1024
+    init(directory: URL) {
+        worker.async { [weak self] in
+            let result = Result { try V8LinePack(directory:directory) }
+            self?.enqueue(.opened(result))
+        }
+    }
+    private func enqueue(_ reply: Reply) {
+        lock.lock(); replies.append(reply); lock.unlock()
+    }
+    private func drain() -> [Reply] {
+        lock.lock(); defer { lock.unlock() }
+        let result = replies; replies.removeAll(keepingCapacity:true); return result
+    }
+    func reconcile(_ demands:[Demand], trim:Bool) -> Snapshot {
+        let sorted = demands.sorted {
+            if $0.priority != $1.priority { return $0.priority < $1.priority }
+            if $0.id.x != $1.id.x { return $0.id.x < $1.id.x }
+            return $0.id.z < $1.id.z
+        }
+        let wanted = Set(sorted.filter{ !trim || $0.priority == 1 }.map(\.id))
+        let renderIDs = Set(sorted.filter{$0.priority <= 2 && wanted.contains($0.id)}.map(\.id))
+        cache = cache.filter{wanted.contains($0.key)}
+        failed = failed.filter{wanted.contains($0.key)}
+        for reply in drain() {
+            switch reply {
+            case .opened(let result):
+                switch result {
+                case .success(let p): pack = p
+                case .failure(let e): fatal = e.localizedDescription
+                }
+            case .chunk(let id,let result):
+                pending.remove(id)
+                guard wanted.contains(id) else { continue }
+                switch result {
+                case .success(let chunk): cache[id] = chunk
+                case .failure(let e): failed[id] = e.localizedDescription
+                }
+            }
+        }
+        var bytes = cache.values.reduce(0){$0+$1.bytes}
+        // Evict lowest-priority entries first. Never drop active data silently:
+        // report if even the active set cannot fit this experimental budget.
+        for demand in sorted.reversed() where bytes > budget && demand.priority > 1 {
+            if let removed = cache.removeValue(forKey:demand.id) { bytes -= removed.bytes }
+        }
+        let pressure = bytes > budget
+        if let pack, !pressure {
+            for demand in sorted where wanted.contains(demand.id) {
+                let id = demand.id
+                if pending.count >= maxPending { break }
+                if cache[id] != nil || failed[id] != nil || pending.contains(id) { continue }
+                if bytes >= budget && demand.priority > 1 { continue }
+                pending.insert(id)
+                worker.async { [weak self,pack] in
+                    let result = Result { try pack.read(id) }
+                    self?.enqueue(.chunk(id,result))
+                }
+            }
+        }
+        let visible = sorted.compactMap { renderIDs.contains($0.id) ? cache[$0.id] : nil }
+        return Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
+            error:fatal ?? (pressure ? "Active geography exceeds preview budget" : nil) ?? failed.values.sorted().first)
+    }
+}

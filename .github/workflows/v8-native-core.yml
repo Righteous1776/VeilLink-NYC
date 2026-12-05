@@ -27,11 +27,23 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/WorldCompiler/compile-lines.mjs
+      - run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v8-line-test
+          /tmp/v8-line-test Build/NativeWorld
       - run: brew install xcodegen
       - run: xcodegen generate --spec project.yml
       - run: |
           set -o pipefail
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V8Derived build
+      - run: |
+          set -eu
+          APP=Build/V8Derived/Build/Products/Debug-iphonesimulator/VeilLinkNYC.app
+          cmp Build/NativeWorld/world-lines.bin "$APP/NativeWorld/world-lines.bin"
+          cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
   world-compiler:
     runs-on: ubuntu-24.04
     steps:

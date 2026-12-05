@@ -1,0 +1,36 @@
+import Foundation
+let root = URL(fileURLWithPath: CommandLine.arguments[1],isDirectory:true)
+let pack = try V8LinePack(directory:root)
+let raw = try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("world-lines.index.json"))) as! [String:Any]
+let chunks = raw["chunks"] as! [[String:Any]]
+precondition(!chunks.isEmpty)
+let first = chunks.first!
+let id = V8CellID(x:Int32(first["x"] as! Int),z:Int32(first["z"] as! Int))
+let chunk = try pack.read(id)
+precondition(chunk.vertices.count == (first["count"] as! Int)*2)
+precondition(chunk.vertices.allSatisfy{$0.x>=0 && $0.x<=64 && $0.y>=0 && $0.y<=64})
+let empty = try pack.read(V8CellID(x:15625,z:15625)); precondition(empty.vertices.isEmpty)
+let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:true)
+defer { try? FileManager.default.removeItem(at:tmp) }
+for name in ["world-lines.bin","world-lines.index.json"] {
+    try FileManager.default.copyItem(at:root.appendingPathComponent(name),to:tmp.appendingPathComponent(name))
+}
+let fh = try FileHandle(forUpdating:tmp.appendingPathComponent("world-lines.bin"))
+let original = try fh.read(upToCount:1)!.first!
+try fh.seek(toOffset:0)
+try fh.write(contentsOf:Data([original ^ 0xff]))
+try fh.close()
+let corrupt = try V8LinePack(directory:tmp)
+do { _ = try corrupt.read(id); fatalError("corrupt chunk accepted") }
+catch let e as V8PackError { print("Expected rejection: \(e.localizedDescription)") }
+let store = V8LineStore(directory:root)
+let demand = V8LineStore.Demand(id:id,priority:1)
+var result = store.reconcile([demand],trim:false)
+for _ in 0..<200 where result.chunks.isEmpty {
+    Thread.sleep(forTimeInterval:0.01); result = store.reconcile([demand],trim:false)
+}
+precondition(result.error == nil && result.chunks.count == 1 && result.pending == 0)
+result = store.reconcile([],trim:false)
+precondition(result.resident == 0 && result.bytes == 0 && result.chunks.isEmpty)
+print("V8 real line pack: indexed read, checksum rejection, async residency and eviction PASS")
