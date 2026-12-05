@@ -39,6 +39,14 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;out.uv=mesh[vid*3+2].xy;out.modelNormal=normal.xyz;
     return out;
 }
+// Port of actor-models.js roundedRect TSL SDF. Explicit ascending smoothstep
+// edges retain the original inverse mask without undefined reversed edges.
+inline float v13BusRect(float2 p,float2 halfSize,float radius){
+    float2 q=abs(p)-halfSize+radius;
+    float d=length(max(q,float2(0)))+min(max(q.x,q.y),0.0f)-radius;
+    float edge=max(fwidth(d),.001f);
+    return 1-smoothstep(-edge,edge,d);
+}
 fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],texture2d<float> busSign [[texture(2)]]) {
     if(in.state.w>1.5f){
         float3 p=in.modelPosition,n=normalize(in.normal);
@@ -63,35 +71,59 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             // Cut a curb-side aperture behind the separately drawn leaves.
             // No depth write through the aperture; the recessed backing is visible.
             if(in.state.z>.001f&&p.x< -1.0f&&abs(in.modelNormal.x)>.5f&&abs(p.z-doorCenter)<.46f&&p.y>.46f&&p.y<2.40f)discard_fragment();
-            float side=(1-smoothstep(4.98f,5.52f,abs(p.z)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
+            // Source authored bus material masks, dimensions and palette.
+            const float3 mn=in.modelNormal;
+            float ax=abs(p.x);
+            float front=smoothstep(.1f,.35f,mn.z)*step(4.88f,p.z);
+            float rear=smoothstep(.1f,.35f,-mn.z)*step(p.z,-4.88f);
+            float side=smoothstep(.5f,.75f,abs(mn.x));
+            float curb=step(p.x,0.0f);
+            float frontGlass=v13BusRect(float2(p.x,p.y-1.82f),float2(1.2f,.58f),.14f)*smoothstep(.012f,.024f,ax)*front;
+            float frontSeal=v13BusRect(float2(p.x,p.y-1.82f),float2(1.24f,.62f),.16f)*front;
+            float signBand=v13BusRect(float2(p.x,p.y-2.55f),float2(1.02f,.16f),.04f)*front;
+            float rearGlass=v13BusRect(float2(p.x,p.y-2.06f),float2(.92f,.36f),.08f)*rear;
+            float rearSeal=v13BusRect(float2(p.x,p.y-2.06f),float2(.96f,.40f),.10f)*rear;
+            float louvre=v13BusRect(float2(p.x,p.y-.98f),float2(.78f,.34f),.05f)*rear;
+            float sideBand=v13BusRect(float2(p.z+.5f,p.y-1.84f),float2(4.82f,.60f),.08f)*side;
+            float mullion=smoothstep(.03f,.045f,abs((fract(p.z*.8f+.35f)-.5f)*1.25f));
+            float sideSeal=v13BusRect(float2(p.z+.5f,p.y-1.84f),float2(4.86f,.64f),.1f)*side;
+            float driverWin=v13BusRect(float2(p.z-4.86f,p.y-1.88f),float2(.5f,.64f),.10f)*side*(1-curb);
+            float doorWidth=p.z>2.0f?.50f:.51f;
+            float doorFrame=v13BusRect(float2(p.z-doorCenter,p.y-1.44f),float2(doorWidth,1.0f),.05f)*side*curb;
+            float doorGlass=v13BusRect(float2(abs(p.z-doorCenter)-doorWidth*.5f,p.y-1.50f),float2(doorWidth*.4f,.84f),.035f)*side*curb;
+            float glass=saturate(max(max(frontGlass,rearGlass),max(max(sideBand*mullion,driverWin),doorGlass)));
+            float seal=saturate(max(max(frontSeal,rearSeal),max(max(sideSeal,signBand),doorFrame)));
+            // Preserve opaque depth-correct near-cabin cutouts. Door leaves
+            // are independent geometry, so exclude body door glass here.
+            float cabinGlass=max(max(frontGlass,rearGlass),max(sideBand*mullion,driverWin))*(1-doorFrame);
+            if(in.state.w>2.5f&&length(in.viewVector)<55.0f&&cabinGlass>.72f)discard_fragment();
             float band=smoothstep(.90f,.93f,p.y)*(1-smoothstep(1.17f,1.20f,p.y));
             float cyan=smoothstep(.84f,.86f,p.y)*(1-smoothstep(.865f,.885f,p.y));
-            base=mix(mix(base,v9EnvRGB(0x0058b8),band),v9EnvRGB(0x00a8e8),cyan);
-            base=mix(base,v9EnvRGB(0x1c2026),1-smoothstep(.50f,.53f,p.y));
-            float sideGlass=side*smoothstep(1.24f,1.28f,p.y)*(1-smoothstep(2.40f,2.44f,p.y));
-            sideGlass*=smoothstep(.025f,.045f,abs(fract(p.z*.8f+.35f)-.5f));
-            float frontGlass=smoothstep(4.95f,5.58f,p.z)*smoothstep(1.24f,1.29f,p.y)*(1-smoothstep(2.35f,2.42f,p.y))*(1-smoothstep(1.12f,1.25f,abs(p.x)));
-            float rearGlass=smoothstep(5.0f,5.65f,-p.z)*smoothstep(1.72f,1.76f,p.y)*(1-smoothstep(2.38f,2.44f,p.y))*(1-smoothstep(.91f,.98f,abs(p.x)));
-            float glass=max(sideGlass,max(frontGlass,rearGlass));
-            // Near cabin visibility via opaque depth-correct apertures.
-            // The far shell keeps its existing glass shading. No alpha-sort
-            // regression; optical transparent glazing remains a separate task.
-            if(in.state.w>2.5f&&length(in.viewVector)<55.0f&&glass>.72f)discard_fragment();
-            float rearMask=smoothstep(5.05f,5.65f,-p.z)*smoothstep(.1f,.35f,-in.modelNormal.z);
-            float louvre=(1-smoothstep(.74f,.80f,abs(p.x)))*(1-smoothstep(.30f,.34f,abs(p.y-.98f)))*rearMask;
+            base=mix(mix(v9EnvRGB(0xf0f4f8),v9EnvRGB(0x0058b8),band),v9EnvRGB(0x00a8e8),cyan);
+            base=mix(base,v9EnvRGB(0x1c2026),1-smoothstep(.50f,.53f,p.y))*(.8f+.2f*smoothstep(.34f,1.2f,p.y));
+            float pod=v13BusRect(float2(ax-.86f,p.y-.8f),float2(.27f,.085f),.06f)*front;
+            float head=max(1-smoothstep(.04f,.05f,length(float2(ax-.72f,p.y-.8f))),1-smoothstep(.04f,.05f,length(float2(ax-.86f,p.y-.8f))))*pod;
+            float turnFront=(1-smoothstep(.035f,.045f,length(float2(ax-1.02f,p.y-.8f))))*pod;
+            float tailCol=v13BusRect(float2(ax-1.04f,p.y-.92f),float2(.075f,.27f),.05f)*rear;
+            float tail=tailCol*smoothstep(.93f,.95f,p.y);
+            float turnRear=tailCol*(1-smoothstep(.90f,.92f,p.y))*smoothstep(.76f,.78f,p.y);
+            float reverseLamp=tailCol*(1-smoothstep(.73f,.75f,p.y));
+            float plate=v13BusRect(float2(p.x,p.y-.77f),float2(.16f,.06f),.008f)*max(front*step(ax,.3f),rear);
+            base=mix(base,v9EnvRGB(0x15191e),seal);
             base=mix(base,v9EnvRGB(0x1a1e23)*(.4f+.45f*step(.5f,fract(p.y*16))),louvre);
-            float plate=(1-smoothstep(.14f,.16f,abs(p.x)))*(1-smoothstep(.05f,.06f,abs(p.y-.77f)))*max(rearMask,smoothstep(5.3f,5.7f,p.z));
+            base=mix(base,v9EnvRGB(0x111418),pod);
+            base=mix(base,mix(v9EnvRGB(0xdcefff),v9EnvRGB(0xffa21a),turnFront),max(head,turnFront));
+            base=mix(base,v9EnvRGB(0x9a0d14),tail);
+            base=mix(base,v9EnvRGB(0xc8641a),turnRear);
+            base=mix(base,v9EnvRGB(0xe8eef2),reverseLamp);
             base=mix(base,v9EnvRGB(0xf2b718),plate);
-            if(p.x<0){
-                float door=max(1-smoothstep(.46f,.50f,abs(p.z-4.86f)),1-smoothstep(.47f,.51f,abs(p.z+1.01f)))*smoothstep(.5f,.75f,abs(in.modelNormal.x));
-                float frame=door*smoothstep(.42f,.46f,p.y)*(1-smoothstep(2.40f,2.44f,p.y));
-                base=mix(base,v9EnvRGB(0x15191e),frame);
-                glass=max(glass,door*smoothstep(.66f,.72f,p.y)*(1-smoothstep(2.30f,2.34f,p.y)));
-            }
-            base=mix(base,v9EnvRGB(0x142737),glass);rough=mix(.30f,.16f,glass);metal=mix(.22f,.7f,glass);
-            float tail=smoothstep(5.3f,5.7f,-p.z)*(1-smoothstep(.07f,.10f,abs(abs(p.x)-1.04f)))*smoothstep(.94f,.97f,p.y)*(1-smoothstep(1.15f,1.20f,p.y));
-            float head=smoothstep(5.25f,5.7f,p.z)*(1-smoothstep(.045f,.08f,min(length(float2(abs(p.x)-.72f,p.y-.8f)),length(float2(abs(p.x)-.86f,p.y-.8f)))));
-            emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y)+v9EnvRGB(0xd9efff)*head*smoothstep(.6f,1.15f,e.state.x)*2;
+            base=mix(base,mix(v9EnvRGB(0x0e1a26),v9EnvRGB(0x1b3046),saturate((p.y-1.3f)*.8f)),glass);
+            rough=mix(mix(.30f,.16f,max(glass,max(head,tailCol))),.70f,seal*(1-glass));
+            metal=mix(.22f,.70f,glass);
+            emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y);
+            emission+=v9EnvRGB(0xd9efff)*(.45f*pod+1.35f*head)*smoothstep(.60f,1.15f,e.state.x);
+            // Turn indicators need a future simulation-owned signal state;
+            // render their source lenses but do not invent a blinking state.
         }else if(part==7){base=v9EnvRGB(0x202020);rough=.9f;metal=0;}else if(part==8){rough=.24f;metal=.75f;float2 q=float2(p.z-(p.z<0?-3.6f:3.6f),p.y-.48f);float angle=atan2(q.y,q.x);float lug=(1-smoothstep(.009f,.024f,abs(length(q)-.205f)))*(1-smoothstep(.08f,.22f,abs(sin(angle*5.0f))));base=mix(base,v9EnvRGB(0x53595f),lug*.7f);}
         float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
         float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+emission;
