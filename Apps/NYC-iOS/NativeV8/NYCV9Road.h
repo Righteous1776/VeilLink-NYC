@@ -21,7 +21,7 @@ inline float3 roadMasks(float field,float w){
                   smoothstep(level,level+.022,field)*smoothstep(.1,.22,w),
                   smoothstep(.2,.8,w));
 }
-inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness){
+inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight){
     float3 wet=roadMasks(roadField(p),wetness);
     float damp=wet.x,puddle=wet.y,film=wet.z;
     float pixelSize=length(fwidth(p)),dist=length(viewVector);
@@ -57,6 +57,7 @@ inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float w
     float3 reflected=reflect(-view,n);
     float3 sky=v9Sky(saturate(reflected.y));
     float reflectWeight=fresnel*max(puddle*.9,film*.28);
+    reflectionWeight=reflectWeight;
     return mix(color,sky,reflectWeight);
 }
 #endif

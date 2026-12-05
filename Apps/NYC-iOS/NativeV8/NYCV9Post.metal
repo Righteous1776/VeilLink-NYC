@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV9Screen.h"
 struct V9PostOut {float4 position [[position]];float2 uv;};
 vertex V9PostOut nycV9PostVertex(uint i [[vertex_id]]){
     const float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
@@ -9,10 +10,29 @@ inline float3 v9Tone(float3 x){
     x=max(x,0.0f);return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
 }
 fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> scene [[texture(0)]],
-    constant uint &legacy [[buffer(0)]]){
+    constant uint &legacy [[buffer(0)]],depth2d<float> depth [[texture(1)]],constant V9ScreenParams &screen [[buffer(1)]]){
     constexpr sampler linearSampler(filter::linear,address::clamp_to_edge);
     float3 c=scene.sample(linearSampler,in.uv).rgb;
     if(legacy!=0)return float4(saturate(c),1);
+    if(screen.flags.x!=0){
+        constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
+        float raw=depth.sample(nearestS,in.uv);
+        if(raw<.999999f){
+            float aspect=max(screen.camera.z,.1f);
+            float3 point=v9ViewPoint(in.uv,raw,aspect);
+            c*=v9ContactAO(depth,in.uv,point,aspect);
+            float weight=1-scene.sample(nearestS,in.uv).a;
+            if(weight>.004f && screen.flags.y!=0){
+                float3 normal=normalize(v9CameraUp(screen));
+                float3 ray=reflect(normalize(point),normal);
+                float3 hit=v9TraceReflection(depth,point+normal*.08f,ray,aspect,screen.flags.y);
+                if(hit.z>0){
+                    float3 reflected=scene.sample(linearSampler,hit.xy).rgb;
+                    c=mix(c,reflected,saturate(weight*hit.z*.85f));
+                }
+            }
+        }
+    }
     // Local highlight diffusion, no extra full-resolution allocation.
     // A bounded 8-neighbor gather is not a multi-scale bloom pyramid.
     float2 texel=1.0/float2(scene.get_width(),scene.get_height());

@@ -1,14 +1,17 @@
 import Metal
 import Foundation
+import simd
 
 /// Two reusable scene targets. Slot ownership ends only at GPU completion.
 /// Resize replaces free slots, never textures still referenced by a command.
 final class V9HDRRenderer {
-    struct Lease {let slot:Int;let texture:MTLTexture}
+    struct Lease {let slot:Int;let texture:MTLTexture;let depth:MTLTexture}
+    private struct Screen {var camera:SIMD4<Float>;var mode:SIMD4<Float>;var flags:SIMD4<UInt32>}
     private let pipeline:MTLRenderPipelineState
     private let fixture:MTLRenderPipelineState
     private let lock=NSLock()
     private var targets:[MTLTexture?]=[nil,nil]
+    private var depths:[MTLTexture?]=[nil,nil]
     private var busy=[false,false]
     init(device:MTLDevice,library:MTLLibrary,output:MTLPixelFormat)throws {
         guard let vs=library.makeFunction(name:"nycV9PostVertex"),
@@ -29,12 +32,15 @@ final class V9HDRRenderer {
         outDesc.storageMode = .private;outDesc.usage=[.renderTarget]
         guard let scene=device.makeTexture(descriptor:desc),let output=device.makeTexture(descriptor:outDesc),
               let command=queue.makeCommandBuffer(),let read=device.makeBuffer(length:256,options:.storageModeShared) else{completion(false);return}
+        let dd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:3,height:1,mipmapped:false)
+        dd.storageMode = .private;dd.usage=[.shaderRead,.renderTarget]
+        guard let dummyDepth=device.makeTexture(descriptor:dd) else{completion(false);return}
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=scene;pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{completion(false);return}
         e.setRenderPipelineState(fixture);e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
-        guard composite(command:command,scene:scene,drawable:output,legacy:false),
+        guard composite(command:command,scene:scene,depth:dummyDepth,drawable:output,legacy:false,params:.zero,mode:.zero,pressure:2),
               let blit=command.makeBlitCommandEncoder() else{completion(false);return}
         blit.copy(from:output,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
                   sourceSize:MTLSize(width:3,height:1,depth:1),to:read,destinationOffset:0,
@@ -53,20 +59,25 @@ final class V9HDRRenderer {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:width,height:height,mipmapped:false)
             d.storageMode = .private;d.usage=[.renderTarget,.shaderRead]
             targets[slot]=device.makeTexture(descriptor:d)
+            let dd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:width,height:height,mipmapped:false)
+            dd.storageMode = .private;dd.usage=[.renderTarget,.shaderRead]
+            depths[slot]=device.makeTexture(descriptor:dd)
         }
-        guard let t=targets[slot] else{return nil}
-        busy[slot]=true;return Lease(slot:slot,texture:t)
+        guard let t=targets[slot],let z=depths[slot] else{targets[slot]=nil;depths[slot]=nil;return nil}
+        busy[slot]=true;return Lease(slot:slot,texture:t,depth:z)
     }
     func release(_ lease:Lease){
         lock.lock();defer{lock.unlock()};busy[lease.slot]=false
     }
-    func composite(command:MTLCommandBuffer,scene:MTLTexture,drawable:MTLTexture,legacy:Bool)->Bool{
+    func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Bool{
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=drawable;p.colorAttachments[0].loadAction = .dontCare
         p.colorAttachments[0].storeAction = .store
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else{return false}
         var flag:UInt32=legacy ? 1:0
         e.setRenderPipelineState(pipeline);e.setFragmentTexture(scene,index:0);e.setFragmentBytes(&flag,length:4,index:0)
+        var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,0,0))
+        e.setFragmentTexture(depth,index:1);e.setFragmentBytes(&screen,length:MemoryLayout<Screen>.stride,index:1)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
         return true
     }

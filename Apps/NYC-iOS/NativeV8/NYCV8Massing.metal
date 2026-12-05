@@ -118,11 +118,13 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
         float vis=v9ShadowVisibility(shadow,in.shadowPosition,in.normal);
         float3 color=albedo*v9Lighting(in.normal,in.worldY,vis);
+        float reflectionWeight=0;
         if(in.material==6&&in.face==1){
             // Original golden-hour road wetness, not an arbitrary global gloss.
-            color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,.38);
+            color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,.38,reflectionWeight);
         }
-        return float4(v9Fog(color,in.viewVector),1);
+        // Alpha stores inverse reflection weight (1 = non-reflective).
+        return float4(v9Fog(color,in.viewVector),1-reflectionWeight);
     }
     V9Style s=v9Styles[in.material];
     bool masonry=in.material<3, rear=in.wallKind==2||in.wallKind==3;

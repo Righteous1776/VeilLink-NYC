@@ -560,6 +560,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         defer {if !submitted {hdr.release(scene)}}
         pass.colorAttachments[0].texture=scene.texture
         pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture=scene.depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store
+        pass.depthAttachment.clearDepth=1
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
@@ -648,7 +652,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
         encoder.endEncoding()
-        guard hdr.composite(command:command,scene:scene.texture,drawable:drawable.texture,legacy:cameraMode.w>0.5) else {fatal("HDR composite encoding failed");return}
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now
@@ -677,7 +681,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
         let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)
-        let hdrBytes=scene.texture.width*scene.texture.height*8
+        let hdrBytes=scene.texture.width*scene.texture.height*12
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
