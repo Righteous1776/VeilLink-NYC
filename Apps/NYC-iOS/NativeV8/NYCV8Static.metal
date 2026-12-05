@@ -123,3 +123,37 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
 }
+
+inline float3 v10RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);}
+inline float3 v10RotateZ(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x*c-p.y*s,p.x*s+p.y*c,p.z);}
+inline float heliWindow(float2 p,float2 halfSize,float radius){
+    float2 q=abs(p)-halfSize+radius;
+    return 1-smoothstep(-.012f,.012f,length(max(q,float2(0)))+min(max(q.x,q.y),0.0f)-radius);
+}
+vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
+ constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant float4 &state [[buffer(5)]]){
+ float4 a=mesh[vid*3],b=mesh[vid*3+1];
+ float3 p=a.xyz,n=b.xyz;uint part=uint(a.w),group=uint(b.w);
+ // Original surface part IDs, approximate original white/navy/gold livery.
+ float3 color=float3(.89,.90,.89);
+ if(part==0){
+    float curve=1.0f-p.z*.085f;
+    color=mix(float3(.10,.16,.25),color,smoothstep(curve-.012f,curve+.012f,p.y));
+    color=mix(color,float3(.79,.59,.20),1-smoothstep(.038f,.055f,abs(p.y-curve-.065f)));
+    float front=heliWindow(float2(p.z-1.74f,p.y-1.42f),float2(.76f,.42f),.14f)*step(.65f,p.z)*smoothstep(.022f,.036f,abs(p.x));
+    float side=heliWindow(float2(p.z-.12f,p.y-1.38f),float2(.88f,.34f),.10f)*step(.45f,abs(n.x));
+    color=mix(color,float3(.11,.23,.32),max(front,side));
+ }else if(part==3||part==4)color=float3(.23,.25,.28);
+ else if(part==5)color=float3(.38,.40,.42);
+ if(group==1){float3 pivot=float3(0,2.66f,-.35f);p=v10RotateY(p-pivot,state.w)+pivot;n=v10RotateY(n,state.w);}
+ if(group==2){float3 pivot=float3(.18f,2.02f,-5.62f);p=v10RotateX(p-pivot,state.w*4)+pivot;n=v10RotateX(n,state.w*4);}
+ p=v10RotateY(v10RotateZ(v10RotateX(p,state.z),state.y),state.x)+float3(0,mode.y,0);
+ n=normalize(v10RotateY(v10RotateZ(v10RotateX(n,state.z),state.y),state.x));
+ float dist=max(1.5f,mode.z);
+ float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
+ float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+}

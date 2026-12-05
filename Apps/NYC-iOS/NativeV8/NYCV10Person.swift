@@ -13,9 +13,11 @@ private struct V10PersonIndex:Decodable{
     struct Ride:Decodable{let bike,motorcycle:Mesh;let poses:Poses}
     let person:Person
     let ride:Ride
+    let helicopter:Mesh
 }
 private final class V10PersonAssets{
-    let mesh,poses,bike,motorcycle,rider:MTLBuffer
+    let mesh,poses,bike,motorcycle,rider,helicopter:MTLBuffer
+    let helicopterVertices:Int
     let rideIndex:V10PersonIndex.Ride
     let index:V10PersonIndex.Person
     init(device:MTLDevice,directory:URL)throws{
@@ -41,12 +43,16 @@ private final class V10PersonAssets{
         bike=try load("bike.bin",ri.bike.bytes,ri.bike.sha256)
         motorcycle=try load("motorcycle.bin",ri.motorcycle.bytes,ri.motorcycle.sha256)
         rider=try load("rider-poses.bin",ri.poses.bytes,ri.poses.sha256)
+        let hi=decoded.helicopter
+        guard hi.vertices>0,hi.vertices<=200_000,hi.vertices%3==0,hi.bytes==hi.vertices*48 else{throw V8PackError.invalid("Helicopter layout")}
+        helicopter=try load("helicopter.bin",hi.bytes,hi.sha256);helicopterVertices=hi.vertices
         index=idx;rideIndex=ri
     }
 }
 final class V10PersonRenderer{
     private let pipeline:MTLRenderPipelineState
     private let ridePipeline:MTLRenderPipelineState
+    private let flightPipeline:MTLRenderPipelineState
     private let lock=NSLock()
     private var reply:Result<V10PersonAssets,Error>?
     private var assets:V10PersonAssets?
@@ -55,7 +61,7 @@ final class V10PersonRenderer{
     private var phase:Double=0
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
-    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length}
+    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Person shader")}
@@ -63,6 +69,8 @@ final class V10PersonRenderer{
         pipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let rideVS=library.makeFunction(name:"nycV10RideVertex") else{throw V8PackError.invalid("Ride shader")}
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
+        guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
+        d.vertexFunction=flightVS;flightPipeline=try device.makeRenderPipelineState(descriptor:d)
         DispatchQueue.global(qos:.userInitiated).async{[weak self] in
             let r=Result{try V10PersonAssets(device:device,directory:directory)}
             guard let self else{return}
@@ -108,5 +116,15 @@ final class V10PersonRenderer{
         encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return (count+a.index.vertices)/3
+    }
+    func drawFlight(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,flight:NYCFlightStats,visible:Bool)->Int{
+        guard let a=assets,visible else{return 0}
+        var u=params,m=mode,state=SIMD4<Float>(Float.pi-Float(flight.heading),Float(flight.roll),Float(flight.pitch),Float(flight.rotor))
+        encoder.setRenderPipelineState(flightPipeline);encoder.setCullMode(.none)
+        encoder.setVertexBuffer(a.helicopter,offset:0,index:0)
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.setVertexBytes(&state,length:16,index:5)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.helicopterVertices)
+        return a.helicopterVertices/3
     }
 }
