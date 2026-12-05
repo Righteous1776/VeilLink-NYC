@@ -71,3 +71,9 @@ test('OMEGA PBO allocation failure retires lane without forged or sync fallback 
  const p=a.probe(req);await assert.rejects(a.finish(a.begin(1,844,390),async()=>{}, {},1),/PBO allocation/);
  assert.equal(await p,null);assert.equal(g.reads,0);assert.equal(a.ledger.completed,0);assert.equal(a.closed,true);
 });
+
+test('OMEGA proof received after frame admission is deferred to the next actual draw',async()=>{
+ const g=gl(),a=new V7LiveFrames(scope,g),first=a.begin(1,844,390),p=a.probe(req);
+ await a.finish(first,async()=>{}, {},1);assert.equal(g.reads,0);
+ await a.finish(a.begin(1,844,390),async()=>{}, {},2);const result=await p;assert.equal(result.completedFrames,2);assert.equal(result.simulationTick,2);
+});

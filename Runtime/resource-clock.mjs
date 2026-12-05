@@ -87,6 +87,14 @@ export class FixedSimulationClock {
     if(this.active===active)return;
     this.active=active;this.last=now;this.accumulator=0;
   }
+  // Locked proof is a deterministic single tick, not elapsed interactive
+  // wall time. Idle startup/proof gaps must never inflate dropped time.
+  stepProof(now,simulate){
+    if(!Number.isFinite(now)||now<0||this.active||(this.last!==null&&now<this.last))throw Error('invalid proof clock');
+    this.last=now;this.accumulator=0;
+    simulate(this.step,(this.tick+1)*this.step);this.tick++;
+    return {steps:1,tick:this.tick,alpha:0};
+  }
   advance(now,simulate){
     if(!Number.isFinite(now)||now<0)throw Error('invalid time');
     if(!this.active)return {steps:0,tick:this.tick,alpha:0};

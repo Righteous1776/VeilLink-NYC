@@ -75,3 +75,10 @@ test('RT01 restore native persisted tick before active clock starts',()=>{
  let time=0;c.advance(1000/60,(_,t)=>time=t);assert.equal(c.tick,601);assert.ok(Math.abs(time-601/60)<=Number.EPSILON*Math.abs(601/60),'fixed-step time within one floating-point rounding unit');
  assert.throws(()=>c.restoreTick(0),/invalid restored/);
 });
+
+test('OMEGA locked proof advances exact one tick without treating idle time as lost interactive simulation',()=>{
+ const c=new FixedSimulationClock();let steps=0;c.stepProof(100,()=>steps++);c.stepProof(10000,()=>steps++);
+ assert.equal(steps,2);assert.equal(c.droppedSeconds,0);assert.equal(c.tick,2);
+ c.setActive(true,10001);assert.equal(c.advance(10001+1000/60,()=>steps++).steps,1);
+ assert.throws(()=>c.stepProof(10050,()=>{}),/proof clock/);
+});
