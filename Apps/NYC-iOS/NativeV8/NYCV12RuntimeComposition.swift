@@ -4,13 +4,13 @@ import Foundation
 /// audio graph owner and simulation owner, sharing the model's session journal.
 /// Render resources remain in the coordinator; this is not a second entrypoint.
 final class V12RuntimeComposition {
-    static var candidateEnabled:Bool {
-        let args=ProcessInfo.processInfo.arguments
-        return args.contains("--nyc-v12-simulation-candidate") &&
-            !args.contains("--nyc-v9-facade-comparison") &&
-            !args.contains("--nyc-v11-liberty-capture") &&
-            !args.contains("--nyc-v8-gpu-test")
-    }
+    static let optInAvailable = Bundle.main.object(forInfoDictionaryKey:"NYCRuntimeOptIn") as? Bool == true
+    // Immutable for the process, including automatic/manual session rebuilds.
+    static let candidateEnabled=V12RuntimeSelection.candidate(
+        arguments:ProcessInfo.processInfo.arguments,
+        preference:UserDefaults.standard.bool(forKey:V12RuntimeSelection.preferenceKey),
+        optInAvailable:optInAvailable)
+
     let audio:V12CityAudio
     let simulation:V12SimulationHost
     private let journal:V8RuntimeJournal

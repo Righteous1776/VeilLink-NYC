@@ -2,7 +2,7 @@
 
 **独立 iOS/iPadOS 纽约城市开放世界游戏**。以完整本地城市模型为基础，规划通过 VeilLink 已认证的蓝牙/局域网通信协议实现多人探索。**游戏与 VeilLink 是两个独立 App。**
 
-> 当前版本：**0.2.1-original-hud-mobile-preview**。已在 GitHub Actions 上通过 **离线资源构建、原有测试与原生 SwiftUI HUD 的 iOS Simulator 编译**。尚无签名 IPA、iPhone 真机 GPU 验证、BLE/LAN 双人游戏或完整 VeilLink SDK。绝不将协议接口占位称为已实现联机。
+> 当前 NativeRC 集成候选：**0.12.0 / V12-RC1**（第九批，待同 SHA CI）。上一个生产 SHA `ad6102638a59` 已通过 8/8 自动化 Job。默认旧运行路径；设置中可显式选择 V12 候选架构，完全退出并重新启动 App 后生效。未签名构建不等同正式发布；A15 真机、AirPods 及完整系统验收仍待验证。详见 [V12 Phase 09](Docs/V12_PHASE09_INTEGRATION.md)。以下旧版记录为历史开发说明。
 
 ## 已实现并提交
 

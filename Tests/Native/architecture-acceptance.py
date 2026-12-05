@@ -18,13 +18,14 @@ def inventory(sha,ui_root=None):
         root=Path(ui_root)
         m=json.loads((root/"manifest.json").read_text())
         assert m["commit"]==sha and m["configuration"]=="NativeRC"
+        assert m["runtimeDefault"]=="legacy" and m["runtimeOptIn"] is True
         assert m["summarySHA256"]==digest(root/"summary.json")
         assert m["testsSHA256"]==digest(root/"tests.json")
         summary=json.loads((root/"summary.json").read_text())
-        assert summary["passedTests"]>=3 and summary["failedTests"]==0
-        required={"testHUDMapRoundTripAndModeRequest","testCandidateHUDMapRoundTripAndModeRequest","testCandidateSimulationDuringRenderAdmissionHold"}
+        assert summary["passedTests"]>=4 and summary["failedTests"]==0
+        required={"testHUDMapRoundTripAndModeRequest","testCandidateHUDMapRoundTripAndModeRequest","testCandidateSimulationDuringRenderAdmissionHold","testRuntimeOptInColdLaunchAndRollback"}
         assert required==set(m["requiredPassedTests"])
-        proof={"commit":sha,"artifact":"NYC-V11-UI-XCResult / NYC-V11-UI-Evidence","testsSHA256":m["testsSHA256"],"summarySHA256":m["summarySHA256"]}
+        proof={"commit":sha,"artifact":"NYC-V12-UI-XCResult / NYC-V12-UI-Evidence","testsSHA256":m["testsSHA256"],"summarySHA256":m["summarySHA256"]}
         observations.append({"scope":"legacy/candidate HUD and deliberate no-new-admission probe","evidence":proof})
         for i in ["QA-009","QA-010","QA-055","QA-056","QA-059","V12-002","V12-029","V12-031"]:
             rows[i]["evidence"].append(proof)

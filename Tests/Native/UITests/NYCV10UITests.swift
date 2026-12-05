@@ -11,13 +11,14 @@ final class NYCV10UITests:XCTestCase {
     private func exerciseHUD(candidate:Bool){
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v8-native-preview"]+(candidate ? ["--nyc-v12-simulation-candidate"]:[])
+        app.launchArguments=["--nyc-v8-native-preview"]+(candidate ? ["--nyc-v12-simulation-candidate"]:["--nyc-v12-legacy-runtime"])
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
         let phase=app.staticTexts["nyc.runtime.phase"]
         let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
         expectation(for:running,evaluatedWith:phase)
         waitForExpectations(timeout:100)
+        XCTAssertEqual(app.staticTexts["nyc.runtime.selection"].label,candidate ? "V12 CANDIDATE":"LEGACY")
         let modes=["orbit","sedan","walk","bicycle","motorcycle","helicopter"]
         for mode in modes{
             XCTAssertTrue(app.buttons["nyc.mode."+mode].exists,"Missing mode "+mode)
@@ -68,6 +69,39 @@ final class NYCV10UITests:XCTestCase {
         let outcomes=XCTAttachment(string:"Accepted: "+accepted.joined(separator:", ")+"; Rejected: "+rejected.joined(separator:", "))
         outcomes.name="Actual spawn outcomes; rejected does not prove travel";outcomes.lifetime = .keepAlways;add(outcomes)
         let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name=(candidate ? "V12 candidate":"V10 legacy")+" HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
+    }
+    func testRuntimeOptInColdLaunchAndRollback(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let selection=app.staticTexts["nyc.runtime.selection"]
+        let settings=app.buttons["nyc.settings"]
+        func ready(_ expected:String){
+            XCTAssertTrue(selection.waitForExistence(timeout:100))
+            XCTAssertEqual(selection.label,expected)
+            let phase=app.staticTexts["nyc.runtime.phase"]
+            let predicate=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:phase)],timeout:100),.completed)
+        }
+        func preference(_ candidate:Bool){
+            settings.tap()
+            let desired=app.buttons[candidate ? "Use V12 candidate on next launch":"Use legacy on next launch"]
+            let opposite=app.buttons[candidate ? "Use legacy on next launch":"Use V12 candidate on next launch"]
+            if desired.exists{desired.tap()}
+            else{XCTAssertTrue(opposite.exists);settings.tap()}
+        }
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-legacy-runtime"]
+        app.launch();ready("LEGACY")
+        preference(true)
+        XCTAssertEqual(selection.label,"LEGACY","Preference must not replace a live owner")
+        app.terminate()
+        app.launchArguments=["--nyc-v8-native-preview"]
+        app.launch();ready("V12 CANDIDATE")
+        preference(false)
+        XCTAssertEqual(selection.label,"V12 CANDIDATE","Rollback must wait for process relaunch")
+        app.terminate();app.launch();ready("LEGACY")
+        let evidence=XCTAttachment(screenshot:app.screenshot())
+        evidence.name="Explicit candidate opt-in and cold-launch legacy rollback";evidence.lifetime = .keepAlways;add(evidence)
     }
     // Real candidate simulation, actual offline world, no new render admission.
     // This does not hold physical GPU commands or simulate a hardware hang.

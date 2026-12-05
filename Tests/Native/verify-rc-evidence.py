@@ -10,10 +10,11 @@ sha=os.environ["GITHUB_SHA"]
 assert manifest["commit"]==sha and initial["commit"]==sha and resume["commit"]==sha
 assert initial["bundleID"]==resume["bundleID"]==manifest["bundleID"] and initial["configuration"]=="NativeRC"
 assert manifest["architecture"]=="arm64" and manifest["platform"]=="iPhoneOS"
-assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.11.0" and manifest["candidate"]=="V11-RC1"
+assert manifest["runtimeDefault"]=="legacy" and manifest["runtimeOptIn"] is True
+assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.12.0" and manifest["candidate"]=="V12-RC1"
 assert initial["version"]==resume["version"]==manifest["version"]
 assert initial["candidate"]==resume["candidate"]==manifest["candidate"]
-ipa=rc/"NYC-V11-RC1-UNSIGNED.ipa"
+ipa=rc/"NYC-V12-RC1-UNSIGNED.ipa"
 def digest_stream(f):
     h=hashlib.sha256()
     for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
@@ -27,6 +28,7 @@ with zipfile.ZipFile(ipa) as z:
     prefix=plists[0].rsplit("/",1)[0]+"/"
     info=plistlib.loads(z.read(plists[0]))
     assert info["CFBundleIdentifier"]==manifest["bundleID"] and info["NYCBuildCommit"]==sha
+    assert info["NYCRuntimeDefault"]=="legacy" and info["NYCRuntimeOptIn"] is True
     assert info["CFBundleShortVersionString"]==manifest["version"] and info["NYCReleaseCandidate"]==manifest["candidate"]
     assert prefix+info["CFBundleExecutable"] in names
     assert any(n.startswith(prefix) and n.endswith(".metallib") for n in names)
@@ -61,7 +63,8 @@ summary_path=ui_root/"summary.json"
 with summary_path.open("rb") as f:assert digest_stream(f)==ui["summarySHA256"]
 summary=json.loads(summary_path.read_text())
 assert ui["commit"]==sha and ui["candidate"]==manifest["candidate"] and ui["configuration"]=="NativeRC"
-assert summary["passedTests"]>=1 and summary["failedTests"]==0
+assert summary["passedTests"]>=4 and summary["failedTests"]==0
+assert ui["runtimeDefault"]=="legacy" and ui["runtimeOptIn"] is True
 assert ui["passedTests"]==summary["passedTests"] and ui["failedTests"]==summary["failedTests"]
 facade=json.loads((visual/"facade-ab.json").read_text())
 assert facade["commit"]==sha and facade["pass"]
@@ -75,7 +78,7 @@ result={"schema":3,"libertyComparison":"PASS","libertyGeometry":hd,"ownerAppIcon
         "simulatorUISmoke":"PASS","uiTestsPassed":ui["passedTests"],"uiSummarySHA256":ui["summarySHA256"],"facadeComparison":"PASS","ipaSHA256":manifest["ipaSHA256"],
         "ipaBytes":manifest["ipaBytes"],"simulator":initial["device"],
         "deviceBuildConfiguration":"NativeRC","simulatorBuildConfiguration":"NativeRC",
-        "sameSourceCommit":True,"physicalDevice":"NOT TESTED","signing":"UNSIGNED",
+        "sameSourceCommit":True,"runtimeDefault":"legacy","runtimeOptIn":True,"physicalDevice":"NOT TESTED","signing":"UNSIGNED",
         "scope":"source-matched simulator visual and UI smoke, facade and Liberty native shader comparisons and unsigned device package integrity; not web parity or release approval"}
 (rc/"automated-acceptance.json").write_text(json.dumps(result,indent=2)+"\n")
 print(json.dumps(result,indent=2))

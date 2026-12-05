@@ -530,3 +530,14 @@ final class V12RecoveryBudget {
     }
     var count:Int{attempts.count}
 }
+
+/// Release selection is resolved once at process launch. Diagnostic and
+/// explicit legacy arguments override both candidate flag and preference.
+enum V12RuntimeSelection {
+    static let preferenceKey="NYC.V12.Candidate.NextLaunch"
+    static func candidate(arguments:[String],preference:Bool,optInAvailable:Bool)->Bool{
+        let exclusions=["--nyc-v12-legacy-runtime","--nyc-v9-facade-comparison","--nyc-v11-liberty-capture","--nyc-v8-gpu-test"]
+        if exclusions.contains(where:{arguments.contains($0)}){return false}
+        return arguments.contains("--nyc-v12-simulation-candidate") || (optInAvailable && preference)
+    }
+}

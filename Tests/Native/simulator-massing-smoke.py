@@ -28,7 +28,7 @@ commit=plist.get("NYCBuildCommit")
 assert bundle=="com.zeostudio.VeilLinkNYC.nativeRC" and commit==os.environ["GITHUB_SHA"],"simulator is not same-commit NativeRC"
 version=plist["CFBundleShortVersionString"]
 candidate=plist["NYCReleaseCandidate"]
-assert version=="0.11.0" and candidate=="V11-RC1","wrong candidate"
+assert version=="0.12.0" and candidate=="V12-RC1","wrong candidate"
 print("Declared orientations:",plist.get("UISupportedInterfaceOrientations"),flush=True)
 print("Simulator:",dev["name"],udid,flush=True)
 try:
@@ -37,7 +37,7 @@ try:
     sim("status_bar",udid,"override","--time","9:41","--dataNetwork","wifi","--wifiMode","active",check=False)
     sim("install",udid,app)
     old_sessions=set(sessions(runtime_logs(udid))) if require_runtime else set()
-    launch_args=["--nyc-v8-native-preview"]+(["--nyc-v8-gpu-test"] if require_runtime else [])
+    launch_args=["--nyc-v8-native-preview","--nyc-v12-legacy-runtime"]+(["--nyc-v8-gpu-test"] if require_runtime else [])
     sim("launch","--terminate-running-process",udid,bundle,*launch_args)
     evidence={}
     for attempt in range(16 if require_runtime else 8):

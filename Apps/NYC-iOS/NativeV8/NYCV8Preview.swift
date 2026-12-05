@@ -294,6 +294,7 @@ private struct NYCV8SessionScreen: View {
     @State private var mapOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
+    @State private var candidateNextLaunch=UserDefaults.standard.bool(forKey:V12RuntimeSelection.preferenceKey)
     @State private var controlEpoch=0
     private var paused:Bool {phase != .active || mapOpen || exporting}
     var body:some View {
@@ -312,7 +313,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")}}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")}}
                         }
                     }
                     Spacer()
@@ -335,6 +336,13 @@ private struct NYCV8SessionScreen: View {
                                 Button(diagnostics ? "Hide diagnostics":"Show diagnostics"){diagnostics.toggle()}
                                 Menu("World cache (restart to apply)") {
                                     ForEach(V10CacheProfile.allCases,id:\.rawValue){p in Button(p.label){profile=p;UserDefaults.standard.set(p.rawValue,forKey:V10CacheProfile.key)}}
+                                }
+                                if V12RuntimeComposition.optInAvailable {
+                                    Button(candidateNextLaunch ? "Use legacy on next launch":"Use V12 candidate on next launch"){
+                                        candidateNextLaunch.toggle()
+                                        UserDefaults.standard.set(candidateNextLaunch,forKey:V12RuntimeSelection.preferenceKey)
+                                        model.status="Runtime preference saved; close and reopen the app to apply"
+                                    }.accessibilityIdentifier("nyc.runtime.nextLaunch")
                                 }
                                 Button(model.soundLabel){model.toggleSound()}
                                 Button("Trim cache"){model.requestTrim()}

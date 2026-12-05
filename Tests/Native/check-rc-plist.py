@@ -4,10 +4,11 @@ import os,plistlib,sys
 from pathlib import Path
 p=Path(sys.argv[1])/"Info.plist"
 info=plistlib.loads(p.read_bytes())
-expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleShortVersionString":"0.11.0","NYCReleaseCandidate":"V11-RC1","NYCBuildCommit":os.environ["GITHUB_SHA"]}
+expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleShortVersionString":"0.12.0","NYCReleaseCandidate":"V12-RC1","NYCBuildCommit":os.environ["GITHUB_SHA"]}
 for k,v in expected.items():
     if info.get(k)!=v:
         raise SystemExit(f"RC Info.plist mismatch: {k}: expected {v!r}, actual {info.get(k)!r}")
+assert info.get("NYCRuntimeDefault")=="legacy" and info.get("NYCRuntimeOptIn") is True,"runtime opt-in policy mismatch"
 assert info.get("AVGameBypassSystemSpatialAudio") is True,"native custom spatial audio must avoid double spatialization"
 assert info.get("CFBundleExecutable")=="VeilLinkNYC",info.get("CFBundleExecutable")
 assert "UIInterfaceOrientationLandscapeLeft" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"

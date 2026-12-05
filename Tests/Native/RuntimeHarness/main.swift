@@ -255,3 +255,12 @@ for id:UInt32 in [11,12,13,13,14,10]{if wholeCoverage.include(id){emittedSkyline
 precondition(emittedSkyline==2 && wholeCoverage.count==5)
 precondition(wholeCoverage.count==nearCoverage.count+emittedSkyline)
 print("V12 scene proof massing: near cross-cell duplicates and near/skyline overlap use unique source identities PASS")
+
+precondition(!V12RuntimeSelection.candidate(arguments:[],preference:false,optInAvailable:true))
+precondition(V12RuntimeSelection.candidate(arguments:[],preference:true,optInAvailable:true))
+precondition(!V12RuntimeSelection.candidate(arguments:[],preference:true,optInAvailable:false))
+precondition(V12RuntimeSelection.candidate(arguments:["--nyc-v12-simulation-candidate"],preference:false,optInAvailable:false))
+for flag in ["--nyc-v12-legacy-runtime","--nyc-v8-gpu-test","--nyc-v9-facade-comparison","--nyc-v11-liberty-capture"] {
+    precondition(!V12RuntimeSelection.candidate(arguments:[flag,"--nyc-v12-simulation-candidate"],preference:true,optInAvailable:true))
+}
+print("V12 RC runtime selection: legacy default, explicit opt-in, diagnostic precedence PASS")
