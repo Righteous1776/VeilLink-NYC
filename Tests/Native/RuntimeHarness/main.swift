@@ -223,3 +223,25 @@ let currentScene=sceneJournal.scope()
 precondition(completeSceneFixture(scene(currentScene,terrain:10)).qualified)
 precondition(sceneJournal.hasCurrentRenderProof())
 print("V12 scene evidence: dense/sparse/airborne land, missing geometry and stale/duplicate receipts PASS")
+
+let recoveryPolicy=V12RecoveryBudget()
+let ample:UInt64=768*1024*1024
+recoveryPolicy.sample(now:0,active:true,healthy:false)
+precondition(!recoveryPolicy.claim(active:true,eligible:false,checkpoint:true,headroom:ample))
+precondition(!recoveryPolicy.claim(active:true,eligible:true,checkpoint:false,headroom:ample))
+precondition(!recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample-1))
+precondition(recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample))
+precondition(!recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample))
+for n in 1...60{recoveryPolicy.sample(now:Double(n),active:true,healthy:true)}
+precondition(recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample))
+for n in 61...120{recoveryPolicy.sample(now:Double(n),active:true,healthy:true)}
+precondition(!recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample))
+recoveryPolicy.sample(now:10000,active:false,healthy:false)
+recoveryPolicy.sample(now:20000,active:true,healthy:true)
+precondition(recoveryPolicy.count==2)
+for n in 1...600{recoveryPolicy.sample(now:20000+Double(n),active:true,healthy:true)}
+precondition(recoveryPolicy.count==0)
+precondition(recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,headroom:ample))
+precondition(rapid.eligibleForRecovery())
+precondition(!retiring.eligibleForRecovery())
+print("V12 bounded recovery: typed fault, one per episode, two per active window, checkpoint/headroom and inactive time PASS")

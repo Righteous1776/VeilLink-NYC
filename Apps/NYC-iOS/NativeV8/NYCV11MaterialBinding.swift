@@ -7,6 +7,7 @@ final class V11MaterialBinding {
     private var table:MTLBuffer?
     private var ids=[V8CellID:MTLBuffer]()
     var bytes:Int{(table?.length ?? 0)+ids.values.reduce(0){$0+$1.length}}
+    func clear(){table=nil;ids.removeAll()}
     func retain(_ cells:Set<V8CellID>){ids=ids.filter{cells.contains($0.key)}}
     func bind(_ chunk:V8LineChunk,device:MTLDevice,encoder:MTLRenderCommandEncoder)->Bool{
         guard !chunk.materialIDs.isEmpty,chunk.materialIDs.count==chunk.vertices.count/3,!chunk.materialTable.isEmpty else{return false}

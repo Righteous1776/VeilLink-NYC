@@ -13,14 +13,19 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var phaseLabel = "boot"
     @Published private(set) var retiring=false
     fileprivate var retireSession:((@escaping(Bool)->Void)->Void)?
-    func requestRestart(resume:Bool,perform:@escaping(Bool)->Void){
+    func requestRestart(resume:Bool,automatic:Bool=false,perform:@escaping(Bool)->Void){
         guard !retiring else{return}
         guard Self.candidateEnabled else{perform(resume);return}
         guard let retireSession else{status="FAIL: runtime owner unavailable; relaunch app";return}
         retiring=true;status="Retiring previous runtime…"
         retireSession{[weak self] drained in
             guard let self else{return}
-            if drained {perform(resume)}
+            if drained {
+                if automatic && (UIApplication.shared.applicationState != .active || UInt64(os_proc_available_memory())<768*1024*1024 || !self.hasRecoveryCheckpoint()) {
+                    self.status="FAIL: automatic recovery refused after retirement; reopen app";self.journal.record("scope","recovery admission refused after drain");self.persist();return
+                }
+                perform(resume)
+            }
             else {self.status="FAIL: old resources still in flight; relaunch app after completion";self.persist()}
         }
     }
@@ -61,6 +66,10 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
+    func hasRecoveryCheckpoint()->Bool{
+        guard Self.candidateEnabled,let r=Self.v3.load(),r.session==journal.session,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
+        return true
+    }
     static func savedCheckpoint()->V8ObserverCheckpoint? {
         if candidateEnabled,let r=v3.load(){return r.state.observer}
         return V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
@@ -255,8 +264,9 @@ private struct V8JSONDocument:FileDocument {
 struct NYCV8PreviewScreen: View {
     @State private var checkpoint=ProcessInfo.processInfo.arguments.contains("--nyc-v8-resume") ? NYCV8PreviewModel.savedCheckpoint():nil
     @State private var identity=UUID()
+    @State private var recovery=V12RecoveryBudget()
     var body:some View {
-        NYCV8SessionScreen(checkpoint:checkpoint){resume in
+        NYCV8SessionScreen(checkpoint:checkpoint,recovery:recovery){resume in
             checkpoint=resume ? NYCV8PreviewModel.savedCheckpoint():nil
             identity=UUID()
         }.id(identity)
@@ -265,11 +275,12 @@ struct NYCV8PreviewScreen: View {
 private struct NYCV8SessionScreen: View {
     @StateObject private var model:NYCV8PreviewModel
     let restart:(Bool)->Void
+    let recovery:V12RecoveryBudget
     @State private var exporting=false
     @State private var document=V8JSONDocument()
-    init(checkpoint:V8ObserverCheckpoint?,restart:@escaping(Bool)->Void){
+    init(checkpoint:V8ObserverCheckpoint?,recovery:V12RecoveryBudget,restart:@escaping(Bool)->Void){
         _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint))
-        self.restart=restart
+        self.restart=restart;self.recovery=recovery
     }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -384,7 +395,18 @@ private struct NYCV8SessionScreen: View {
         .onAppear{map.load()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
-        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:!paused)}
+        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in
+            model.checkStartup(active:!paused)
+            let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
+            recovery.sample(now:ProcessInfo.processInfo.systemUptime,active:!paused,healthy:healthy)
+            if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,model.journal.eligibleForRecovery(),
+               recovery.claim(active:true,eligible:true,checkpoint:model.hasRecoveryCheckpoint(),headroom:UInt64(os_proc_available_memory())){
+                resetInput(cancel:true)
+                model.journal.record("scope","bounded automatic recovery attempt \(recovery.count)")
+                model.persist()
+                model.requestRestart(resume:true,automatic:true,perform:restart)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
         .onDisappear{resetInput(cancel:true);model.lifecycle(active:false)}
         .overlay {
@@ -597,13 +619,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if !model.journal.retirementStatus().acknowledged.contains(.render){
                     simulationPaused=true
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
+                    terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;furnitureRenderer=nil;streetLights=nil
+                    massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
+                    staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
+                    urbanEnvironment=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
                 }
                 drawLock.unlock()
             }
             let status=model.journal.retirementStatus()
             if status.drained {
-                model.journal.record("scope","monitored retirement drained; explicit restart")
+                model.journal.record("scope","monitored retirement drained; restart admitted")
                 model.persist();completion(true);return
             }
             if ProcessInfo.processInfo.systemUptime>=deadline{
@@ -703,16 +729,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
-            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
-            streetLights=V9StreetLights(directory:directory)
+            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
+            streetLights=V9StreetLights(directory:directory,reserve:reserve)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street,reserve:reserve)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline,reserve:reserve)
-            terrainRenderer=V8TerrainRenderer(directory:directory)
-            boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
-            treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
-            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
+            terrainRenderer=V8TerrainRenderer(directory:directory,reserve:reserve)
+            boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat,reserve:reserve)
+            treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
+            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
             actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
-            simulation.configure(directory:directory){[weak self] message in self?.fatal(message)}
+            simulation.configure(directory:directory,reserve:reserve){[weak self] message in self?.fatal(message)}
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
                     guard let self else{return}

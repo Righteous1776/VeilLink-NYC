@@ -91,9 +91,9 @@ final class V12SimulationHost {
         pendingPlayerRestore=state;restoreToken=model.inputSnapshot().generation
         return true
     }
-    func configure(directory:URL,failure:@escaping(String)->Void){
+    func configure(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
-        self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate)
+        self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate,reserve:reserve)
     }
     // Retire on the owner queue after any current native step has returned.
     // No other thread destroys the candidate world or actor core.

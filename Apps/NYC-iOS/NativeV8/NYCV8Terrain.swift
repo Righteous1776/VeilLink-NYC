@@ -18,7 +18,7 @@ final class V8TerrainRenderer {
     private(set) var libertyTriangles=0
     private(set) var activeReady=false
     private(set) var expectedTriangles=0
-    init(directory:URL){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain)}
+    init(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain,reserve:reserve)}
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         let radius=pressure>=2 ? 1:pressure==1 ? 3:4

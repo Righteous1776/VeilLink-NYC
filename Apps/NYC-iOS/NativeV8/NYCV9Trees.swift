@@ -108,13 +108,16 @@ final class V9TreeRenderer {
     private(set) var cpuBytes=0
     private(set) var triangleCount=0
     var ready:Bool {assets != nil && error==nil}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat)throws {
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws {
         let d=MTLRenderPipelineDescriptor()
         d.vertexFunction=library.makeFunction(name:"nycV9TreeVertex")
         d.fragmentFunction=library.makeFunction(name:"nycV9TreeFragment")
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
+        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+            defer{permit?.finish()}
             let result=Result{try V9TreeAssets(device:device,directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=result;self.lock.unlock()

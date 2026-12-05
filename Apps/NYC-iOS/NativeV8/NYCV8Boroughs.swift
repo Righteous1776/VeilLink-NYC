@@ -46,14 +46,14 @@ final class V8BoroughRenderer {
     private(set) var cpuBytes=0
     private(set) var gpuBytes=0
     private(set) var pending=0
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat)throws {
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws {
         guard let vs=library.makeFunction(name:"nycV8BoroughVertex"),let fs=library.makeFunction(name:"nycV8BoroughFragment") else {throw V8PackError.invalid("Borough shaders missing")}
         let desc=MTLRenderPipelineDescriptor()
         desc.vertexFunction=vs;desc.fragmentFunction=fs;desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:desc)
         guard let kernel=library.makeFunction(name:"nycV8CullBoroughs") else {throw V8PackError.invalid("Borough compute kernel missing")}
         cull=try device.makeComputePipelineState(function:kernel)
-        store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs)
+        store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs,reserve:reserve)
     }
     // CI diagnostic using the production compute kernel and actual GPU.
     func verifyCompute(device:MTLDevice,queue:MTLCommandQueue,completion:@escaping(Bool)->Void) {

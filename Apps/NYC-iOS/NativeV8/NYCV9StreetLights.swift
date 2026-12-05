@@ -17,8 +17,11 @@ final class V9StreetLights {
     private(set) var error:String?
     private(set) var count=0
     var ready:Bool {sites != nil && error==nil}
-    init(directory:URL){
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+    init(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil){
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
+        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+            defer{permit?.finish()}
             let result=Result{()throws->SpatialSites in
                 let url=directory.appendingPathComponent("world-street.index.json")
                 let idx=try JSONDecoder().decode(Index.self,from:Data(contentsOf:url))

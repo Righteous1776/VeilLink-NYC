@@ -125,9 +125,12 @@ final class V12ActorSimulation {
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
     private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
     private(set) var error:String?
-    init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false){
+    init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false,reserve:((Int)->V8StreamPermit?)?=nil){
         pendingRestore=restore;self.capturesCheckpoint=capturesCheckpoint
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
+        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+            defer{permit?.finish()}
             let result=Result{try V12LoadedActors(directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=result;self.lock.unlock()

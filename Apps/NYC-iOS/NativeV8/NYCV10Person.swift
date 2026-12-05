@@ -63,7 +63,7 @@ final class V10PersonRenderer{
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
@@ -74,7 +74,10 @@ final class V10PersonRenderer{
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
         d.vertexFunction=flightVS;flightPipeline=try device.makeRenderPipelineState(descriptor:d)
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
+        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+            defer{permit?.finish()}
             let r=Result{try V10PersonAssets(device:device,directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=r;self.lock.unlock()

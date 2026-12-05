@@ -131,6 +131,11 @@ final class V8RuntimeJournal {
     private var pendingFreezeEpoch:UInt64?
     private var proofWatchEpoch:UInt64?
     private var proofWatchStart:Double?
+    private var resumeProofFault=false
+    func eligibleForRecovery()->Bool{
+        lock.lock();defer{lock.unlock()}
+        return phase == .failed && resumeProofFault && retirementEpoch==nil && firstFrameMS != nil
+    }
     private var ioEpoch:UInt64?
     private var ioGraceStart:Double=0
     func freezeRequest()->UInt64?{
@@ -157,7 +162,7 @@ final class V8RuntimeJournal {
         }
         if proofWatchEpoch != epoch {proofWatchEpoch=epoch;proofWatchStart=now;return false}
         guard let since=proofWatchStart,now-since>=30 else{return false}
-        phase = .failed
+        phase = .failed;resumeProofFault=true
         append("phase","failed resume: no qualifying current-epoch GPU proof within 30 active seconds")
         return true
     }
@@ -483,4 +488,30 @@ final class V12ResourceAuthority {
         return .init(sample:sample,leases:leases.count,leasedBytes:leases.values.reduce(0){$0+$1.bytes},peakLeasedBytes:peakLeasedBytes,
                      peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim,ioTickets:io.count,ioBytes:io.values.reduce(0){$0+$1.bytes},peakIOBytes:peakIOBytes,unfinishedIO:io.values.filter{!$0.finished}.count,ioDenied:ioDenied,allocationApproved:allocationApproved,allocationDenied:allocationDenied)
     }
+}
+
+/// Root-owned policy survives replacement of the SwiftUI session. All calls
+/// on main. Active elapsed time never includes suspension or large timer gaps.
+final class V12RecoveryBudget {
+    private var previous:Double?
+    private var activeSeconds=0.0
+    private var healthySeconds=0.0
+    private var attempts:[Double]=[]
+    private var episodeAttempted=false
+    func sample(now:Double,active:Bool,healthy:Bool){
+        guard now.isFinite,active else{previous=nil;return}
+        let delta=previous.map{max(0,min(2,now-$0))} ?? 0
+        previous=now;activeSeconds+=delta
+        attempts.removeAll{activeSeconds-$0>=600}
+        if healthy {
+            healthySeconds+=delta
+            if healthySeconds>=60 {episodeAttempted=false}
+        }else{healthySeconds=0}
+    }
+    func claim(active:Bool,eligible:Bool,checkpoint:Bool,headroom:UInt64)->Bool{
+        guard active,eligible,checkpoint,headroom>=768*1024*1024,!episodeAttempted,attempts.count<2 else{return false}
+        episodeAttempted=true;healthySeconds=0;attempts.append(activeSeconds)
+        return true
+    }
+    var count:Int{attempts.count}
 }

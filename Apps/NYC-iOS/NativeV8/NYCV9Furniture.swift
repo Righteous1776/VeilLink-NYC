@@ -56,12 +56,15 @@ final class V9FurnitureRenderer {
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
     var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Furniture shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
+        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+            defer{permit?.finish()}
             let result=Result{try V9FurnitureAssets(device:device,directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=result;self.lock.unlock()
