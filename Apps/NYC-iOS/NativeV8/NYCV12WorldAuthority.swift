@@ -22,6 +22,10 @@ struct V12WorldClock {
         return elapsed
     }
 
+    mutating func restore(tick:UInt64)->Bool{
+        guard tick<=60*60*24*366*60 else{return false}
+        self.tick=tick;remainder=0;discardedSeconds=0;return true
+    }
     mutating func resetFraction() {
         discardedSeconds += remainder
         remainder = 0
@@ -80,6 +84,11 @@ struct V12WorldAuthority {
 
     mutating func advance(_ delta: Double) -> Double { clock.advance(delta) }
     mutating func resetFraction() { clock.resetFraction() }
+    mutating func restoreClock(tick:UInt64)->Bool{
+        guard snapshot.entities.isEmpty,clock.restore(tick:tick) else{return false}
+        snapshot = .init(tick:clock.tick,seconds:clock.seconds,entities:[:],cells:[:],events:[])
+        return true
+    }
 
     mutating func reconcile(_ observations: [V12EntityObservation], observerX: Double, observerZ: Double) {
         guard observerX.isFinite, observerZ.isFinite, observations.count <= Self.capacity else {

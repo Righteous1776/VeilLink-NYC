@@ -18,13 +18,20 @@ final class NYCV8PreviewModel: ObservableObject {
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
     private static let checkpointKey="NYC.V8.observer.v1"
+    private static let candidateEnabled=ProcessInfo.processInfo.arguments.contains("--nyc-v12-simulation-candidate") && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && !ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison") && !ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
+    private static let v3=V12CheckpointStore(folder:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Checkpoint-V3",isDirectory:true),build:Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? "")
+    let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
     static func savedCheckpoint()->V8ObserverCheckpoint? {
-        V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
+        if candidateEnabled,let r=v3.load(){return r.state.observer}
+        return V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
     }
     init(checkpoint:V8ObserverCheckpoint?=nil) {
         self.checkpoint=checkpoint
+        if Self.candidateEnabled,let checkpoint,let r=Self.v3.load(),r.state.observer==checkpoint{continuation=r.state}else{continuation=nil}
+        if Self.candidateEnabled{Self.v3.activate(session:journal.session)}
+        if let c=continuation,let t=V9TimeMode(rawValue:c.timeMode),let w=V12WeatherMode(rawValue:c.weatherMode){timeMode=t;weatherMode=w;timeLabel=t.label;weatherLabel=w.label}
         soundLabel=soundEnabled ? "Sound: On":"Sound: Off"
         mobility.yaw=Float(checkpoint?.yaw ?? 0)
         if let data=UserDefaults.standard.data(forKey:Self.journalKey),data.count<=256*1024 {
@@ -46,6 +53,11 @@ final class NYCV8PreviewModel: ObservableObject {
         if let next,next.valid,let bytes=try? JSONEncoder().encode(next) {
             UserDefaults.standard.set(bytes,forKey:Self.checkpointKey)
         }
+    }
+    // Main-thread receipt admission; disk work stays on the bounded serial store.
+    func persistV3(_ state:V12CheckpointState,receipt:V8RuntimeJournal.GPUReceipt){
+        guard Self.candidateEnabled,UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,journal.accepts(receipt.epoch) else{return}
+        Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
         if !active {performance.reset();frameGovernor.resetCadence()}
@@ -70,6 +82,7 @@ final class NYCV8PreviewModel: ObservableObject {
             let previous:V8RuntimeJournal.Snapshot?
             let diagnostics:V8RuntimeJournal.Diagnostics
             let diagnosticsStorageError:String?
+            let checkpointV3Error:String?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
             let cadence:V10FrameGovernor.Snapshot
@@ -88,7 +101,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
     }
     private let lock = NSLock()
     private var mobility = V10MobilityState()
@@ -543,6 +556,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }else if let checkpoint=model.checkpoint {
             guard simulation.restore(x:checkpoint.x,z:checkpoint.z) else {
                 fatal("Invalid observer checkpoint");return
+            }
+            if let c=model.continuation{
+                guard simulation.restoreContinuation(c) else{fatal("V3 continuation rejected");return}
+                model.journal.record("restoreV3","tick=\(c.tick) mode=\(c.mode); safe observer resume; transient motion and NPCs rebuilt")
             }
             model.journal.record("restore","x=\(checkpoint.x) z=\(checkpoint.z)")
             logger.notice("V8_RUNTIME_RESTORE session=\(self.model.journal.session,privacy:.public) x=\(checkpoint.x,privacy:.public) z=\(checkpoint.z,privacy:.public)")
@@ -1112,7 +1129,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
-                    DispatchQueue.main.async{[weak model=self.model] in model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)}
+                    let continuation=safeCheckpoint != nil ? frame.continuation:nil
+                    DispatchQueue.main.async{[weak model=self.model] in
+                        model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)
+                        if let continuation{model?.persistV3(continuation,receipt:receipt)}
+                    }
                 }
                 if shouldReport {
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

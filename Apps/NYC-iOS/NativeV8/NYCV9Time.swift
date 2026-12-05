@@ -79,6 +79,12 @@ struct V12Weather {
     private(set) var fog:Double=0
     private(set) var water:Double=0
     private(set) var current:V12WeatherMode = .clear
+    mutating func restore(elapsed:Double,cloud:Double,rain:Double,fog:Double,water:Double,phase:V12WeatherMode)->Bool{
+        guard elapsed.isFinite,elapsed>=0,elapsed<=60*60*24*366,phase != .automatic,
+              [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0...1).contains($0)}) else{return false}
+        self.elapsed=elapsed;self.cloud=cloud;self.rain=rain;self.fog=fog;self.water=water;current=phase
+        return true
+    }
     static func automatic(at time:Double)->V12WeatherMode {
         guard time.isFinite else{return .clear}
         let t=max(0,time).truncatingRemainder(dividingBy:540)

@@ -1,0 +1,134 @@
+import Foundation
+import CryptoKit
+
+/// A bounded, versioned continuation record. Captured values are distinct
+/// from supported restore semantics: no raw pointer or streamed GPU state.
+struct V12CheckpointState:Codable,Equatable {
+    let observer:V8ObserverCheckpoint
+    let mode:String
+    let heading,speed,altitude:Double
+    let firstPerson:Bool
+    let tick:UInt64
+    let timeMode,weatherMode,weatherPhase:String
+    let cycleElapsed,weatherElapsed,cloud,rain,fog,water:Double
+    var valid:Bool {
+        observer.valid && ["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) &&
+        heading.isFinite && abs(heading)<=Double.pi+0.001 && speed.isFinite && abs(speed)<=1000 &&
+        altitude.isFinite && (0...10_000).contains(altitude) && tick<=60*60*24*366*60 &&
+        ["midday","golden","twilight","midnight","cycle"].contains(timeMode) &&
+        ["automatic","clear","overcast","rain","fog"].contains(weatherMode) &&
+        ["clear","overcast","rain","fog"].contains(weatherPhase) &&
+        [cycleElapsed,weatherElapsed].allSatisfy{$0.isFinite && $0>=0 && $0<=60*60*24*366} &&
+        [cloud,rain,fog,water].allSatisfy{$0.isFinite && (0...1).contains($0)}
+    }
+}
+struct V12CheckpointRecord:Codable,Equatable {
+    let schema:Int
+    let build,session:String
+    let sequence,epoch,frameID:UInt64
+    let state:V12CheckpointState
+}
+/// One serial disk writer, two atomic slots, monotonic reserved sequence.
+/// Incompatible and future schema records are protected, not overwritten.
+/// Exact build binding is intentionally conservative until asset identity
+/// migration is specified. Legacy observer storage remains separate.
+final class V12CheckpointStore {
+    private struct Envelope:Codable {let schema:Int;let payload:Data;let checksum:String}
+    private struct Counter:Codable {let sequence:UInt64;let checksum:String}
+    enum Fault:Error {case invalid,protected,sequence,readback,oversized}
+    private enum Slot {case missing,invalid,protected,valid(V12CheckpointRecord)}
+    private let folder:URL
+    private let build:String
+    private let queue=DispatchQueue(label:"nyc.checkpoint.v3",qos:.utility)
+    private let lock=NSLock()
+    private var active:String?
+    private var pending:(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)?
+    private var draining=false
+    private var lastError:String?
+    private let maxBytes=64*1024
+    init(folder:URL,build:String){self.folder=folder;self.build=build}
+    private var validBuild:Bool{build.utf8.count==40 && build.allSatisfy{"0123456789abcdef".contains($0)}}
+    static func digest(_ data:Data)->String{SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
+    private func url(_ name:String)->URL{folder.appendingPathComponent(name)}
+    private func read(_ name:String,max:Int)throws->Data{
+        let path=url(name)
+        guard let size=try path.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=max else{throw Fault.oversized}
+        let data=try Data(contentsOf:path)
+        guard data.count<=max else{throw Fault.oversized}
+        return data
+    }
+    private func inspect(_ name:String)->Slot{
+        guard FileManager.default.fileExists(atPath:url(name).path) else{return .missing}
+        do{
+            let data=try read(name,max:maxBytes)
+            if let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],let schema=object["schema"] as? Int,schema>3{return .protected}
+            let e=try JSONDecoder().decode(Envelope.self,from:data)
+            guard e.schema==3,Self.digest(e.payload)==e.checksum else{return .invalid}
+            let r=try JSONDecoder().decode(V12CheckpointRecord.self,from:e.payload)
+            guard r.schema==3,r.build==build else{return .protected}
+            guard r.sequence>0,r.frameID>0,UUID(uuidString:r.session) != nil,r.state.valid else{return .invalid}
+            return .valid(r)
+        }catch{return .invalid}
+    }
+    private func record(_ slot:Slot)->V12CheckpointRecord?{if case .valid(let r)=slot{return r};return nil}
+    private func loadInternal()->V12CheckpointRecord?{
+        guard validBuild else{return nil}
+        return [inspect("A.json"),inspect("B.json")].compactMap(record).max{$0.sequence<$1.sequence}
+    }
+    func load()->V12CheckpointRecord?{queue.sync{loadInternal()}}
+    func error()->String?{lock.lock();defer{lock.unlock()};return lastError}
+    func activate(session:String){
+        lock.lock();defer{lock.unlock()}
+        active=session;pending=nil
+    }
+    func submit(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState){
+        lock.lock()
+        guard validBuild,active==session,UUID(uuidString:session) != nil,frameID>0,state.valid else{lock.unlock();return}
+        if let old=pending,old.epoch>epoch || (old.epoch==epoch && old.frameID>=frameID){lock.unlock();return}
+        pending=(session,epoch,frameID,state)
+        guard !draining else{lock.unlock();return}
+        draining=true;lock.unlock()
+        queue.async{self.drain()}
+    }
+    private func drain(){
+        while true{
+            lock.lock()
+            guard let next=pending else{draining=false;lock.unlock();return}
+            pending=nil;let accepted=active==next.session;lock.unlock()
+            guard accepted else{continue}
+            do{try write(session:next.session,epoch:next.epoch,frameID:next.frameID,state:next.state)}
+            catch{lock.lock();lastError=String(describing:error);lock.unlock()}
+        }
+    }
+    private func write(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)throws{
+        let a=inspect("A.json"),b=inspect("B.json")
+        if case .protected=a{throw Fault.protected}
+        if case .protected=b{throw Fault.protected}
+        let old=[a,b].compactMap(record).max{$0.sequence<$1.sequence}
+        if let old,old.session==session,
+           (old.epoch>epoch || (old.epoch==epoch && old.frameID>=frameID) || old.state.tick>state.tick){return}
+        let high=old?.sequence ?? 0
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        let watermark:UInt64
+        if FileManager.default.fileExists(atPath:url("sequence.json").path){
+            let counter=try JSONDecoder().decode(Counter.self,from:read("sequence.json",max:1024))
+            guard Self.digest(Data(String(counter.sequence).utf8))==counter.checksum,counter.sequence>=high else{throw Fault.sequence}
+            watermark=counter.sequence
+        }else{
+            guard case .missing=a,case .missing=b else{throw Fault.sequence}
+            watermark=0
+        }
+        guard watermark<UInt64.max else{throw Fault.sequence}
+        let n=watermark+1
+        let r=V12CheckpointRecord(schema:3,build:build,session:session,sequence:n,epoch:epoch,frameID:frameID,state:state)
+        let payload=try encoder.encode(r)
+        let envelope=try encoder.encode(Envelope(schema:3,payload:payload,checksum:Self.digest(payload)))
+        guard envelope.count<=maxBytes else{throw Fault.oversized}
+        // Reserve sequence first. Failed writes leave gaps rather than reuse IDs.
+        try encoder.encode(Counter(sequence:n,checksum:Self.digest(Data(String(n).utf8)))).write(to:url("sequence.json"),options:.atomic)
+        let target=(record(a)?.sequence ?? 0)<=(record(b)?.sequence ?? 0) ? "A.json":"B.json"
+        try envelope.write(to:url(target),options:.atomic)
+        guard record(inspect(target))==r else{throw Fault.readback}
+    }
+}

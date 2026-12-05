@@ -25,6 +25,7 @@ struct V12SimulationFrame {
     let parked:V12ParkedSedan?
     let seconds:Double
     let camera:V12CameraSnapshot?
+    let continuation:V12CheckpointState?
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -75,6 +76,13 @@ final class V12SimulationHost {
         precondition(timer==nil)
         guard let world else{return false}
         return nyc_world_restore_observer(world,x,z) != 0
+    }
+    func restoreContinuation(_ state:V12CheckpointState)->Bool{
+        precondition(timer==nil)
+        guard candidate,state.valid,let t=V9TimeMode(rawValue:state.timeMode),let phase=V12WeatherMode(rawValue:state.weatherPhase),
+              worldAuthority.restoreClock(tick:state.tick),weather.restore(elapsed:state.weatherElapsed,cloud:state.cloud,rain:state.rain,fog:state.fog,water:state.water,phase:phase) else{return false}
+        cycleElapsed=state.cycleElapsed;previousTimeMode=t;parkedSedan=state.observer.parked
+        return true
     }
     func configure(directory:URL,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
@@ -294,9 +302,12 @@ final class V12SimulationHost {
         let count=tiles.withUnsafeMutableBufferPointer{Int(nyc_world_copy_tiles(world,$0.baseAddress,UInt32($0.count)))}
         let camera=candidate ? sampleCamera(world:world,active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,dt:timestep):nil
+        let heading=active == .helicopter ? flight.heading:active == .sedan ? drive.heading:active == .walk ? walk.heading:active.groundVehicle ? ride.heading:-Double(yaw)
+        let speed=active == .helicopter ? flight.speed:active == .sedan ? drive.speed:active == .walk ? walk.speed:active.groundVehicle ? ride.speed:hypot(stats.vx,stats.vz)
+        let continuation:V12CheckpointState? = candidate && !facadeComparison ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,camera:camera)
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,camera:camera,continuation:continuation)
     }
 
 

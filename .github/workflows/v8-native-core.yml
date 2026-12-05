@@ -90,6 +90,8 @@ jobs:
           /tmp/v8-pressure-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
           /tmp/v8-runtime-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-test
+          /tmp/v12-checkpoint-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Performance.swift Tests/Native/PerformanceHarness/main.swift -o /tmp/v8-perf-test
           /tmp/v8-perf-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
