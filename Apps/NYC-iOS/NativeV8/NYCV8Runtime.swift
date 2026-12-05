@@ -16,6 +16,14 @@ struct V8ObserverCheckpoint: Codable, Equatable {
         return value
     }
 }
+/// Source-side unique massing identities, shared across near and skyline
+/// chunks. Each source ID contributes exactly one expected encoded instance.
+struct V12MassingCoverage {
+    private(set) var ids=Set<UInt32>()
+    init(ids:Set<UInt32>=[]){self.ids=ids}
+    @discardableResult mutating func include(_ id:UInt32)->Bool{ids.insert(id).inserted}
+    var count:Int{ids.count}
+}
 /// Single-session journal. GPU callbacks and UI can call it concurrently.
 /// Bounded ring of short events, no device identifiers or network calls.
 final class V8RuntimeJournal {
@@ -246,7 +254,14 @@ final class V8RuntimeJournal {
             staleCallbacks &+= 1;return (false,false,false)
         }
         frames+=1
-        guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{return (true,false,false)}
+        guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{
+            // Bounded diagnostic output; preserve evidence on startup/reproof
+            // even when successful GPU commands do not qualify.
+            if renderProofEpoch != epoch && (frames==1 || frames%60==0) {
+                append("sceneProof","rejected ready=\(evidence.resourcesReady) terrainReady=\(evidence.terrainReady) mass=\(evidence.encodedMassing)/\(evidence.expectedMassing) static=\(evidence.encodedStatic)/\(evidence.expectedStatic) terrain=\(evidence.encodedTerrain)/\(evidence.expectedTerrain) buildLength=\(evidence.build.utf8.count) issue=\(issue ?? "none")")
+            }
+            return (true,false,false)
+        }
         // Out-of-order completions may retire their own leases but never
         // replace a newer proof record.
         if lastSceneReceipt.map({receipt.id>$0}) ?? true {

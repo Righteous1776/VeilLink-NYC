@@ -525,6 +525,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var skylineCount=0
     private var lastSkylineVisible=Set<V8CellID>()
     private var nearIDs=Set<UInt32>()
+    private var expectedUniqueMassing=0
     private var boroughRenderer:V8BoroughRenderer?
     private var terrainRenderer:V8TerrainRenderer?
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
@@ -922,15 +923,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // intersecting cells are resident. Geometry is immutable in this pack.
         let nearChanged=visible != lastVisible
         if nearChanged {
-            var seen = Set<UInt32>()
+            var seen = V12MassingCoverage()
             var instances = [SIMD4<Float>]()
             for chunk in snapshot.chunks {
                 for i in stride(from:0,to:chunk.vertices.count,by:3) {
                     let id = UInt32(chunk.vertices[i+2].x)
-                    if seen.insert(id).inserted { instances.append(contentsOf:chunk.vertices[i..<i+3]) }
+                    if seen.include(id) { instances.append(contentsOf:chunk.vertices[i..<i+3]) }
                 }
             }
-            nearIDs=seen
+            nearIDs=seen.ids
             if instances.isEmpty {
                 massBuffer = nil; massCount = 0; lastVisible = visible
             } else {
@@ -946,13 +947,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         if nearChanged || skylineVisible != lastSkylineVisible {
-            var seen=nearIDs,far=[SIMD4<Float>]()
+            var seen=V12MassingCoverage(ids:nearIDs),far=[SIMD4<Float>]()
             for chunk in skyline.chunks {
                 for i in stride(from:0,to:chunk.vertices.count,by:3) {
                     let id=UInt32(chunk.vertices[i+2].x)
-                    if seen.insert(id).inserted {far.append(contentsOf:chunk.vertices[i..<i+3])}
+                    if seen.include(id) {far.append(contentsOf:chunk.vertices[i..<i+3])}
                 }
             }
+            expectedUniqueMassing=seen.count
             if far.isEmpty {skylineBuffer=nil;skylineCount=0;lastSkylineVisible=skylineVisible}
             else {
                 let next=far.withUnsafeBufferPointer{ptr -> MTLBuffer? in
@@ -1203,7 +1205,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let completedStatic = staticTriangles
         // Expected geometry derives from the same validated resident chunks
         // selected for this frame, not a global Midtown instance threshold.
-        let expectedMassing=snapshot.chunks.reduce(0){$0+$1.vertices.count/3}+skyline.chunks.reduce(0){$0+$1.vertices.count/3}
+        let expectedMassing=expectedUniqueMassing
         let expectedStatic=staticSnapshot.chunks.reduce(0){$0+$1.vertices.count/3}
         let expectedTerrain=terrainRenderer?.expectedTriangles ?? 0
         let terrainReady=terrainRenderer?.activeReady == true

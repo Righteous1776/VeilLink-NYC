@@ -245,3 +245,13 @@ precondition(recoveryPolicy.claim(active:true,eligible:true,checkpoint:true,head
 precondition(rapid.eligibleForRecovery())
 precondition(!retiring.eligibleForRecovery())
 print("V12 bounded recovery: typed fault, one per episode, two per active window, checkpoint/headroom and inactive time PASS")
+
+var nearCoverage=V12MassingCoverage()
+for id:UInt32 in [10,11,10,12,11]{_ = nearCoverage.include(id)}
+precondition(nearCoverage.count==3)
+var wholeCoverage=V12MassingCoverage(ids:nearCoverage.ids)
+var emittedSkyline=0
+for id:UInt32 in [11,12,13,13,14,10]{if wholeCoverage.include(id){emittedSkyline+=1}}
+precondition(emittedSkyline==2 && wholeCoverage.count==5)
+precondition(wholeCoverage.count==nearCoverage.count+emittedSkyline)
+print("V12 scene proof massing: near cross-cell duplicates and near/skyline overlap use unique source identities PASS")
