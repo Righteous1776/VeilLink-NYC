@@ -169,6 +169,8 @@ int main(){
     }
     NYCDynamicCircle dynamic{0,-5,1};
     assert(nyc_world_set_dynamic(spawn,&dynamic,1));
+    NYCDynamicCircle busEnvelope{0,0,6.1f};assert(nyc_world_set_dynamic(spawn,&busEnvelope,1));
+    NYCDynamicCircle tooLarge{0,0,8.1f};assert(!nyc_world_set_dynamic(spawn,&tooLarge,1));
     NYCDynamicCircle invalid{0,0,-1};assert(!nyc_world_set_dynamic(spawn,&invalid,1));
     for(int i=0;i<300;++i)nyc_world_walk_step(spawn,0,-1,1.0/60);
     assert(nyc_world_stats(spawn).z>-3.71&&nyc_world_walk_stats(spawn).blocked==NYC_DRIVE_COLLISION);

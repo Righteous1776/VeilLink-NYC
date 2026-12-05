@@ -7,3 +7,5 @@ Original SUV and lofted MTA-style bus geometry (body, pods, mirror, wheel and si
 02 full destinations/daily schedule, district/time population, crossing signal phase and real DOT timing data (external).
 03 cockpit, suspension/tires, non-sedan persistence, advanced haptics.
 04 occupancy lighting, volumetric cloud, shelter and physical weather. Physical device QA remains distinct.
+
+Cross-system correction: player-world dynamic circle admission accepts finite radii up to 8 m (old limit 5 rejected the 6.1 m bus envelope); tested valid bus and invalid oversize. Terminal retirement threshold follows vehicle radius. Allocation failure in route planning falls back rather than escaping the C ABI.

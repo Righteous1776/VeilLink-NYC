@@ -408,7 +408,7 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
 extern "C" int nyc_world_set_dynamic(NYCWorld*w,const NYCDynamicCircle*p,uint32_t count){
     if(!w||count>NYC_DYNAMIC_CAPACITY||(!p&&count))return 0;
     for(uint32_t i=0;i<count;++i)if(!std::isfinite(p[i].x)||!std::isfinite(p[i].z)||!std::isfinite(p[i].radius)||
-      std::abs(p[i].x)>worldLimit||std::abs(p[i].z)>worldLimit||p[i].radius<=0||p[i].radius>5)return 0;
+      std::abs(p[i].x)>worldLimit||std::abs(p[i].z)>worldLimit||p[i].radius<=0||p[i].radius>8)return 0;
     if(count)std::copy_n(p,count,w->dynamic.begin());
     w->dynamicCount=count;return 1;
 }

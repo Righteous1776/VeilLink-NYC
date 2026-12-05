@@ -111,7 +111,8 @@ struct NYCTraffic {
             // A stable OD target; on arrival/unreachable component try a
             // different deterministic destination after a bounded retry delay.
             if(trip.goal==c.lane)trip.goal=uint32_t((uint64_t(trip.goal)+uint64_t(c.id)*17+1)%lanes.size());
-            trip.route=route(c.lane,trip.goal,load);trip.cursor=0;
+            try{trip.route=route(c.lane,trip.goal,load);}catch(...){trip.route.clear();}
+            trip.cursor=0;
             trip.retry=stats.tick+(trip.route.size()>1?0:100);
             if(trip.route.size()<2){trip.route.clear();trip.goal=uint32_t((uint64_t(trip.goal)+uint64_t(c.id)*31+1)%lanes.size());}
             routeOwner=(i+1)%cars.size();break;
@@ -204,7 +205,7 @@ struct NYCTraffic {
             const auto distance=std::hypot(p.x-x,p.z-z);
             // Retire exhausted graph endpoints only away from the observer.
             if(c.link<0 && !curves.empty() && outgoing[c.lane].empty() &&
-               lanes[c.lane].length-c.s<=2.501 && c.v<.3) ++c.terminalTicks;
+               lanes[c.lane].length-c.s<=radius(c.id)+.301 && c.v<.3) ++c.terminalTicks;
             else c.terminalTicks=0;
             if(distance>keep||(distance>175&&c.terminalTicks>=80)){c.used=false;++stats.retired;}
         }
