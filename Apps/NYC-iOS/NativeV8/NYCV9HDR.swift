@@ -124,7 +124,7 @@ final class V9HDRRenderer {
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else{return false}
         var flag:UInt32=legacy ? 1:0
         e.setRenderPipelineState(pipeline);e.setFragmentTexture(scene,index:0);e.setFragmentBytes(&flag,length:4,index:0)
-        var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,0,0))
+        var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,V13SedanCamera.isSeat(mode) ? 1:0,0))
         e.setFragmentTexture(depth,index:1);e.setFragmentBytes(&screen,length:MemoryLayout<Screen>.stride,index:1)
         var weatherParams=weather
         e.setFragmentBytes(&weatherParams,length:16,index:2)

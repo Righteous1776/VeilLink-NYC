@@ -48,6 +48,7 @@ struct MassOut {
     float3 normal;
     float3 shadowPosition;
     float2 worldXZ;
+    float2 buildingXZ [[flat]];
     float tone [[flat]];
     float wallSeed [[flat]];
     float legacy [[flat]];
@@ -86,7 +87,7 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     out.wallKind=(uint(info.z)>>(wallIndex*3u))&7u;
     out.wallUV=float2((face==2||face==4)?local.x+dims.x*.5:local.z+dims.z*.5,local.y+dims.y*.5);
     out.wallHeight=dims.y; out.wallWidth=(face==2||face==4)?dims.x:dims.z;
-    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.worldXZ=p.xz+u.xy;out.tone=info.y;
+    out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.worldXZ=p.xz+u.xy;out.buildingXZ=center.xz;out.tone=info.y;
     out.wallSeed=floor(info.w+(face==2?-37.0f:face==3?17.0f:face==4?37.0f:-17.0f));
     out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
     return out;
@@ -112,7 +113,7 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant float4 &urban [[buffer(9)]]) {
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant float4 &urban [[buffer(9)]],texture2d<float> landUse [[texture(1)]],constant float4 &atmosphere [[buffer(10)]]) {
     if(in.legacy>.5)return v8LegacyFacade(in);
     if(in.material>=6){
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
@@ -185,7 +186,28 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     wall+=v9Specular(normal,view,wallAlbedo,masonry?.76:.45,masonry?.06:.55,visibility,e);
     float rnd=v9Hash(id+float2(s.seed,19.4));
     float3 warm=mix(v9RGB(0xcfe2ff),v9RGB(0xffcf86),step(1-s.warmth,v9Hash(id+float2(s.seed,83.1))));
-    float lit=step(1-s.lit*clamp(e.state.x,.12f,1.0f),rnd);
+    float occupancy=1,shopSchedule=1;
+    if(atmosphere.z>.5f){
+        float hour=atmosphere.x;
+        float day=smoothstep(6.5f,9.0f,hour)*(1-smoothstep(17.0f,21.0f,hour));
+        float evening=smoothstep(16.0f,19.0f,hour)*(1-smoothstep(22.0f,24.0f,hour));
+        float home=max(evening,.22f+.22f*(1-day));
+        float office=.12f+.88f*day;
+        float4 lu=float4(0);
+        if(urban.y>.5f){
+            constexpr sampler mapSampler(filter::linear,address::clamp_to_edge);
+            float2 uv=(in.buildingXZ-float2(-14000,-24000))/float2(32000,52000);
+            if(all(uv>=0)&&all(uv<1))lu=landUse.sample(mapSampler,uv);
+        }
+        float residential=max(masonry?.75f:.20f,lu.z);
+        occupancy=mix(office,home,residential);
+        occupancy=mix(occupancy,.08f+.75f*day,lu.y);
+        occupancy*=1-.45f*max(lu.x,lu.w);
+        shopSchedule=.10f+.90f*smoothstep(7.0f,10.0f,hour)*(1-smoothstep(20.0f,23.0f,hour));
+    }
+    float roomSeed=v9Hash(float2(floor(id.x/3),id.y)+in.seed);
+    float threshold=1-s.lit*clamp(e.state.x,.12f,1.0f)*occupancy;
+    float lit=atmosphere.z>.5f?smoothstep(threshold-.025f,threshold+.025f,roomSeed):step(threshold,rnd);
     float2 paneUV=clamp((q-float2(.25,.21))/float2(.5,.58),0.0f,1.0f);
     // Cheap parallax interior substitute: stable room grouping and curtain
     // silhouettes, not original 3D room ray intersection.
@@ -197,8 +219,8 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 glazed=mix(interior,glass,grime);
     if(shop){
         float shelves=1-.34*step(.76,fract(q.y*3));
-        float shopLit=step(.24,rnd);
-        glazed=mix(glass,warm*(.24+.48*q.y)*shelves*mix(.28f,.88f,shopLit)*e.state.x,.62);
+        float shopLit=atmosphere.z>.5f?smoothstep(1-shopSchedule-.025f,1-shopSchedule+.025f,rnd):step(.24,rnd);
+        glazed=mix(glass,warm*(.24+.48*q.y)*shelves*mix(.28f,.88f,shopLit)*e.state.x*shopSchedule,.62);
     }
     float3 reflectDir=reflect(-view,normal);
     float elev=saturate(reflectDir.y*.65+.38);

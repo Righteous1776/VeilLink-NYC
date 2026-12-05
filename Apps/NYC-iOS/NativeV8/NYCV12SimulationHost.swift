@@ -17,6 +17,7 @@ struct V12SimulationFrame {
     let timeMode:V9TimeMode
     let environment:V9Environment
     let weatherUniform:SIMD4<Float>
+    let worldHour:Double
     let weatherPhase:String
     let timestep:Double
     let actors:V12ActorPresentation
@@ -202,7 +203,7 @@ final class V12SimulationHost {
         let speed=flying ? abs(f.flight.speed):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
-        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y),pressure:pressure),epoch:epoch)
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*(active == .sedan && distance<0 ? 0.25:1),pressure:pressure),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)
@@ -403,7 +404,9 @@ final class V12SimulationHost {
         case .sedan:
             if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
             let command=acceptsControls ? intent.driveCommand:V13DriveCommand()
-            nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,weather.water,motionStep)
+            let position=nyc_world_stats(world)
+            let coverage=V13Atmosphere.coverage(x:position.x,z:position.z,time:weather.elapsed)
+            nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,weather.water*(0.45+0.55*coverage),motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
@@ -436,14 +439,7 @@ final class V12SimulationHost {
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
-        let populationHour:Double
-        switch timeMode{
-        case .midday:populationHour=13.5
-        case .golden:populationHour=17.75
-        case .twilight:populationHour=19.25
-        case .midnight:populationHour=23
-        case .cycle:populationHour=17.75+cycleElapsed/30
-        }
+        let populationHour=timeMode.hour(elapsed:cycleElapsed)
         let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:96,playerRadius:active == .orbit || (active == .helicopter && flight.altitude>=4) ? 0:active == .helicopter ? 6.5:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,populationHour:populationHour,parked:parkedSedan,parkedVehicles:parkedVehicles) ?? []
         if actorSimulation?.restoreRejected==true && !reportedActorRestore {
             reportedActorRestore=true;model.journal.record("restoreV3","NPC checkpoint rejected by native graph; fresh population; V3 writes inhibited")
@@ -487,7 +483,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

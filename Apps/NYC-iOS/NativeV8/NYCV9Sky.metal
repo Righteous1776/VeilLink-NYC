@@ -12,7 +12,7 @@ inline float v12CloudNoise(float2 p){
         mix(v12CloudHash(i+float2(0,1)),v12CloudHash(i+float2(1,1)),f.x),f.y);
 }
 fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
-    constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]]) {
+    constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]]) {
     float3 eye=v10CameraEye(u.w,mode);
     float3 target=v10CameraTarget(u.w,mode);
     float3 f=normalize(target-eye),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
@@ -21,17 +21,35 @@ fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
     float sun=max(dot(ray,v9Sun(e)),0.0f);
     float cloud=0;
     if(urban.z>.001f && ray.y>0){
-        // Two cloud decks in world coordinates. A camera pan or travel no
-        // longer drags the cloud texture with the player.
-        float2 origin=u.xy+eye.xz;
-        float t=urban.x;
-        float2 p=(origin+ray.xz*max(0.0f,750.0f-eye.y)/max(ray.y,.12f))*.0032f+
-                 float2(t*.012f,t*.006f);
-        float2 upper=(origin+ray.xz*max(0.0f,1400.0f-eye.y)/max(ray.y,.12f))*.0016f+
-                     float2(t*.004f,-t*.009f);
-        float n=v12CloudNoise(p)*.57f+v12CloudNoise(p*2.07f+13)*.28f+v12CloudNoise(upper)*.15f;
-        cloud=smoothstep(.72f-urban.z*.43f,.94f-urban.z*.36f,n)*urban.z*smoothstep(0.0f,.16f,ray.y);
-        color=mix(color,e.horizon.xyz*(.65f+.23f*n),cloud*.83f);
+        // Bounded extinction/scattering through a world-anchored height slab.
+        float3 origin=eye+float3(u.x,0,u.y);
+        float t=urban.x*2*M_PI_F/3600.0f;
+        float2 wind=float2(sin(t),cos(t))*3.0f;
+        float nearT=max(0.0f,(680.0f-origin.y)/ray.y);
+        float farT=min(22000.0f,(1450.0f-origin.y)/ray.y);
+        if(farT>nearT){
+            uint steps=uint(clamp(atmosphere.y,3.0f,8.0f));
+            float stride=(farT-nearT)/float(steps);
+            float transmittance=1;
+            float3 scattering=float3(0);
+            for(uint i=0;i<steps;++i){
+                float3 p=origin+ray*(nearT+(float(i)+.5f)*stride);
+                float height=saturate((p.y-680.0f)/770.0f);
+                float shape=smoothstep(0.0f,.20f,height)*(1-smoothstep(.65f,1.0f,height));
+                float2 uv=p.xz*.0019f+wind+float2(height*2.8f,-height*1.7f);
+                float n=v12CloudNoise(uv)*.72f+v12CloudNoise(uv*2.03f+height*7.0f)*.28f;
+                float density=smoothstep(.78f-urban.z*.48f,.96f-urban.z*.35f,n)*shape*urban.z;
+                float opacity=1-exp(-density*stride*.0024f);
+                float3 lit=mix(e.horizon.xyz*.56f,e.hemi.xyz*.92f,height)*(.82f+.18f*n);
+                lit+=e.sunColor.xyz*pow(sun,6.0f)*.055f*(1-e.state.w);
+                scattering+=transmittance*opacity*lit;
+                transmittance*=1-opacity;
+                if(transmittance<.025f)break;
+            }
+            float fade=smoothstep(0.015f,.12f,ray.y);
+            cloud=(1-transmittance)*fade;
+            color=mix(color,color*transmittance+scattering,fade);
+        }
     }
     color+=e.sunColor.xyz*(1-e.state.w)*(pow(sun,24.0f)*.22+smoothstep(.99985f,.99997f,sun)*6.0)*(1-max(cloud,urban.z*.85f));
     return float4(color,1);

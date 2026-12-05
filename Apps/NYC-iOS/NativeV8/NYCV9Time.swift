@@ -44,6 +44,11 @@ struct V9Environment {
 enum V9TimeMode:String,CaseIterable {
     case midday,golden,twilight,midnight,cycle
     var label:String {switch self{case .midday:return "Midday · 13:30";case .golden:return "Golden · 17:45";case .twilight:return "Blue hour · 19:15";case .midnight:return "Night · 23:00";case .cycle:return "Auto cycle"}}
+    func hour(elapsed:Double)->Double{
+        let h:Double
+        switch self{case .midday:h=13.5;case .golden:h=17.75;case .twilight:h=19.25;case .midnight:h=23;case .cycle:h=17.75+elapsed/30}
+        return h.isFinite ? (h.truncatingRemainder(dividingBy:24)+24).truncatingRemainder(dividingBy:24):17.75
+    }
     func sample(elapsed:Double)->V9Environment{
         switch self{case .midday:return .midday;case .golden:return .golden;case .twilight:return .twilight;case .midnight:return .midnight;case .cycle:return .at(hour:17.75+elapsed/30)}
     }
@@ -135,5 +140,18 @@ struct V12Weather {
     // preserve that ABI while aligning the visual weather clock.
     static func urbanShader(weather:SIMD4<Float>,landUseAvailable:Bool)->SIMD4<Float>{
         SIMD4(weather.x,landUseAvailable ? 1:0,weather.z,weather.y)
+    }
+}
+
+enum V13Atmosphere {
+    static func coverage(x:Double,z:Double,time:Double)->Double{
+        guard x.isFinite,z.isFinite,time.isFinite else{return 1}
+        let t=time.truncatingRemainder(dividingBy:3600)*2*Double.pi/3600
+        let n=0.5+0.28*sin(x*0.0007+z*0.00031+t)+0.18*cos(z*0.00091-x*0.00023-t*2)
+        let q=max(0,min(1,(n-0.18)/0.64))
+        return 0.18+0.82*q*q*(3-2*q)
+    }
+    static func uniform(hour:Double,pressure:UInt32,enabled:Bool)->SIMD4<Float>{
+        SIMD4(Float(hour),pressure==0 ? 8:pressure==1 ? 5:3,enabled ? 1:0,0)
     }
 }

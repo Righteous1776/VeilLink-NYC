@@ -35,6 +35,11 @@ inline float3 v9Fog(float3 color,float3 viewVector,constant V9Environment &e){
 // Bounded footprint filtering removes high frequency rings in distant pixels.
 // Time uses an integer-period animation so the 3600 s weather clock wraps.
 inline float v13WeatherHash(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
+inline float v13SpatialCoverage(float2 p,float time){
+    float t=fmod(time,3600.0f)*2*M_PI_F/3600.0f;
+    float n=.5f+.28f*sin(p.x*.0007f+p.y*.00031f+t)+.18f*cos(p.y*.00091f-p.x*.00023f-t*2);
+    return .18f+.82f*smoothstep(.18f,.82f,n);
+}
 inline float2 v13RippleSlope(float2 world,float time,float rain,float footprint){
     float detail=1-smoothstep(.018f,.13f,footprint);
     if(rain<=.002f||detail<=.001f)return float2(0);

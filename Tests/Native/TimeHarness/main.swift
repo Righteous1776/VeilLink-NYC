@@ -45,3 +45,18 @@ var continued=V12Weather()
 precondition(continued.restore(elapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,phase:weather.current))
 precondition(continued.shader==weather.shader)
 print("V13 weather: shared visual time, dry diagnostic uniform and restored weather phase PASS")
+
+precondition(V9TimeMode.midday.hour(elapsed:0)==13.5)
+precondition(V9TimeMode.cycle.hour(elapsed:720)==17.75)
+precondition(V13Atmosphere.uniform(hour:23,pressure:0,enabled:true)==SIMD4(23,8,1,0))
+precondition(V13Atmosphere.uniform(hour:23,pressure:2,enabled:false)==SIMD4(23,3,0,0))
+var minimum=1.0,maximum=0.0
+for x in stride(from:-14000.0,through:18000.0,by:500){
+    let a=V13Atmosphere.coverage(x:x,z:1200,time:30)
+    let b=V13Atmosphere.coverage(x:x,z:1200,time:3630)
+    precondition((0.179999...1.000001).contains(a) && abs(a-b)<1e-10)
+    precondition(abs(a-V13Atmosphere.coverage(x:x+1,z:1200,time:30))<0.005)
+    minimum=min(minimum,a);maximum=max(maximum,a)
+}
+precondition(maximum-minimum>0.5)
+print("V13 periodic spatial weather, hour and bounded sky quality PASS")

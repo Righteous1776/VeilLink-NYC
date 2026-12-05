@@ -57,7 +57,7 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
                 if(weather.y>.002f){
                     float3 world=v13ViewToWorld(point,screen);
                     float footprint=2.0f*point.z/(1.7320508f*float(depth.get_height()));
-                    float2 slope=v13RippleSlope(world.xz,weather.x,weather.y,footprint)*saturate(weight*2);
+                    float2 slope=v13RippleSlope(world.xz,weather.x,weather.y*v13SpatialCoverage(world.xz,weather.x),footprint)*saturate(weight*2);
                     normal=normalize(normal+v13WorldDirectionToView(float3(slope.x,0,slope.y),screen));
                 }
                 float3 ray=reflect(normalize(point),normal);
@@ -94,11 +94,14 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
             if(visibility<=.001f)continue;
             float3 world=v13ViewToWorld(ray*distances[i],screen);
             float footprint=2.0f*distances[i]/(1.7320508f*float(depth.get_height()));
-            rain+=v13RainSlice(world,weather.x,spacing[i],weather.y*.66f,footprint)*weights[i]*visibility;
+            rain+=v13RainSlice(world,weather.x,spacing[i],weather.y*.66f*v13SpatialCoverage(world.xz,weather.x),footprint)*weights[i]*visibility;
         }
         // Retain a subtle near-camera streak layer, also depth occluded.
-        rain+=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f)*.55f*v13RainVisibility(sceneZ,1.2f);
-        rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f)*.30f*v13RainVisibility(sceneZ,2.4f);
+        if(screen.flags.z==0){
+            float local=v13SpatialCoverage(screen.camera.xy,weather.x);
+            rain+=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f*local)*.55f*v13RainVisibility(sceneZ,1.2f);
+            rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f*local)*.30f*v13RainVisibility(sceneZ,2.4f);
+        }
         c+=float3(.36,.43,.52)*rain*weather.y*.32f;
     }
     return float4(saturate(v9Encode(v9Tone((c+bloom*.018)*1.05))),1);

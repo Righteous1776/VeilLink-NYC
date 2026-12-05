@@ -1246,7 +1246,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
-                    rain:Double(weatherUniform.y),pressure:pressureLevel),epoch:frameEpoch)
+                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*(driving && firstPerson ? 0.25:1),pressure:pressureLevel),epoch:frameEpoch)
             }
         }else{audioMixer.reset();audioElapsed=0}
         }
@@ -1271,6 +1271,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
         var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
+        var atmosphere=V13Atmosphere.uniform(hour:frame.worldHour,pressure:pressureLevel,enabled:!facadeComparison)
+        encoder.setFragmentBytes(&atmosphere,length:16,index:10)
         let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
         lamps.withUnsafeBufferPointer{ptr in
             if let p=ptr.baseAddress {encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
