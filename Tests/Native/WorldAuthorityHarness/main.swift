@@ -45,3 +45,13 @@ check(independent.clock.tick==120,"resume does not replay wall time")
 _ = independent.advance(cadence.sample(now:110,active:true))
 check(independent.clock.tick==120 && independent.clock.discardedSeconds>9,"long scheduler gap discarded")
 print("V12 candidate cadence: independent timestamp fixture PASS (not production GPU fault injection)")
+
+let mailbox=V12ScopedMailbox<[Int]>()
+mailbox.publish([1],epoch:1)
+let held=mailbox.read(epoch:1)!
+mailbox.publish([2],epoch:1)
+precondition(held==[1] && mailbox.read(epoch:1)==[2])
+mailbox.publish([3],epoch:2)
+mailbox.publish([4],epoch:1)
+precondition(mailbox.read(epoch:1)==nil && mailbox.read(epoch:2)==[3])
+print("V12 scoped immutable latest snapshot: same-scope replacement and stale rejection PASS")

@@ -1,0 +1,303 @@
+import Foundation
+import simd
+
+struct V12CameraSnapshot {
+    let yaw,distance:Float
+}
+struct V12SimulationFrame {
+    let active:V10MobilityMode
+    let yaw,lookOffset:Float
+    let firstPerson:Bool
+    let stats:NYCWorldStats
+    let drive:NYCDriveStats
+    let walk:NYCWalkStats
+    let ride:NYCRideStats
+    let flight:NYCFlightStats
+    let timeMode:V9TimeMode
+    let environment:V9Environment
+    let weatherUniform:SIMD4<Float>
+    let weatherPhase:String
+    let timestep:Double
+    let actors:V12ActorPresentation
+    let tiles:[NYCTile]
+    let installed:Set<V8CellID>
+    let physicsError,actorError:String?
+    let parked:V12ParkedSedan?
+    let seconds:Double
+    let camera:V12CameraSnapshot?
+}
+
+/// Sole owner of the C++ world and mutable actor state after preflight.
+/// Candidate mode runs on one serial queue; legacy mode is caller-serialized.
+/// Neither candidate rendering nor GPU completion receives the world handle.
+final class V12SimulationHost {
+    let candidate:Bool
+    private let model:NYCV8PreviewModel
+    private let world=nyc_world_create()
+    var ready:Bool {world != nil}
+    private let physics=V8PhysicsBridge()
+    private var physicsError:String?
+    private var actorSimulation:V12ActorSimulation?
+    private var previousMode:V10MobilityMode = .orbit
+    private var worldAuthority=V12WorldAuthority()
+    private var parkedSedan:V12ParkedSedan?
+    private var lastWorldLog:Double=0
+    private var actorRevision:UInt64?
+    private var authorityParked:V12ParkedSedan?
+    private var authorityObserver:SIMD2<Double>?
+    private var cycleElapsed:Double=0
+    private var weather=V12Weather()
+    private var previousTimeMode:V9TimeMode = .golden
+    private var cameraRig=V10CameraRig()
+    private var cadence=V12SimulationCadence()
+    private var ownerEpoch:UInt64?
+    private var timer:DispatchSourceTimer?
+    private var failure:((String)->Void)?
+    private let executor=DispatchQueue(label:"nyc.native.simulation.owner",qos:.userInteractive)
+    private let exchange=V12ScopedMailbox<V12SimulationFrame>()
+    // Only copied control data crosses this short lock; never run physics,
+    // camera probes, pack decoding, Metal work or arbitrary callbacks under it.
+    private let control=NSLock()
+    private var inbox=V12PhysicsInbox()
+    private var pressure:UInt32=0
+    private var pendingMeshes:V12ActorMeshes?
+    init(model:NYCV8PreviewModel){
+        self.model=model;parkedSedan=model.checkpoint?.parked
+        let args=ProcessInfo.processInfo.arguments
+        candidate=args.contains("--nyc-v12-simulation-candidate") &&
+            !args.contains("--nyc-v9-facade-comparison") &&
+            !args.contains("--nyc-v11-liberty-capture") &&
+            !args.contains("--nyc-v8-gpu-test")
+    }
+    deinit{timer?.cancel();nyc_world_destroy(world)}
+    // All setup happens before the first scheduled pulse or legacy draw.
+    func restore(x:Double,z:Double)->Bool{
+        precondition(timer==nil)
+        guard let world else{return false}
+        return nyc_world_restore_observer(world,x,z) != 0
+    }
+    func configure(directory:URL,failure:@escaping(String)->Void){
+        precondition(timer==nil && actorSimulation==nil)
+        self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory)
+    }
+    func start(){
+        guard candidate,timer==nil else{return}
+        let t=DispatchSource.makeTimerSource(queue:executor)
+        t.schedule(deadline:.now(),repeating:.nanoseconds(16_666_667),leeway:.milliseconds(1))
+        t.setEventHandler{[weak self] in self?.pulse()}
+        timer=t
+        model.journal.record("simulationOwner","candidate exclusive native owner; independent executor and scoped snapshots")
+        t.resume()
+    }
+    private func resetFraction(){
+        cadence.reset();worldAuthority.resetFraction();actorSimulation?.resetFraction()
+    }
+    func legacyPause(){precondition(!candidate);resetFraction()}
+    func setPressure(_ value:UInt32){control.lock();pressure=value;control.unlock()}
+    func offer(_ demand:V12PhysicsDemand)->Bool{
+        precondition(candidate)
+        control.lock();defer{control.unlock()}
+        return inbox.offer(demand)
+    }
+    func read(epoch:UInt64)->V12SimulationFrame?{exchange.read(epoch:epoch)}
+    func takeMeshes()->V12ActorMeshes?{
+        control.lock();defer{control.unlock()}
+        let value=pendingMeshes;pendingMeshes=nil;return value
+    }
+    private func transferMeshes(){
+        guard let meshes=actorSimulation?.takeMeshes() else{return}
+        control.lock();pendingMeshes=meshes;control.unlock()
+    }
+    private func pulse(){
+        let epoch=model.journal.scope(),phase=model.journal.currentPhase()
+        let enabled=model.journal.accepts(epoch)
+        if ownerEpoch != epoch {
+            ownerEpoch=epoch;resetFraction()
+        }
+        let now=ProcessInfo.processInfo.systemUptime
+        let dt=cadence.sample(now:now,active:enabled)
+        guard enabled,let world else{return}
+        control.lock()
+        let batch=inbox.take(epoch:epoch),p=pressure
+        control.unlock()
+        if let batch {physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)}
+        guard model.journal.accepts(epoch) else{return}
+        let frame=stepSimulation(world:world,now:now,dt:dt,intent:model.inputSnapshot(),
+            canMove:phase == .firstFrame || phase == .running,pressureLevel:p,facadeComparison:false)
+        transferMeshes()
+        if let frame,model.journal.accepts(epoch){exchange.publish(frame,epoch:epoch)}
+    }
+    func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
+        precondition(!candidate)
+        guard let world else{return nil}
+        let frame=stepSimulation(world:world,now:now,dt:dt,intent:intent,canMove:canMove,pressureLevel:pressureLevel,facadeComparison:facadeComparison)
+        transferMeshes();return frame
+    }
+    func legacyReconcile(massing:[V8LineChunk],ground:[V8LineChunk])->(String?,Set<V8CellID>){
+        precondition(!candidate)
+        guard let world else{return ("World unavailable",[])}
+        physicsError=physics.reconcile(world:world,massing:massing,ground:ground)
+        return (physicsError,physics.installed)
+    }
+    func legacyCamera(_ f:V12SimulationFrame,dt:Double)->V12CameraSnapshot{
+        precondition(!candidate)
+        guard let world else{return .init(yaw:f.yaw,distance:f.active.chaseDistance)}
+        return sampleCamera(world:world,active:f.active,yaw:f.yaw,lookOffset:f.lookOffset,firstPerson:f.firstPerson,
+            stats:f.stats,drive:f.drive,walk:f.walk,ride:f.ride,flight:f.flight,dt:dt)
+    }
+    private func sampleCamera(world:OpaquePointer,active:V10MobilityMode,yaw:Float,lookOffset:Float,firstPerson:Bool,
+        stats:NYCWorldStats,drive:NYCDriveStats,walk:NYCWalkStats,ride:NYCRideStats,flight:NYCFlightStats,dt:Double)->V12CameraSnapshot{
+        let flying=active == .helicopter,riding=active == .bicycle || active == .motorcycle,driving=active == .sedan,walking=active == .walk
+        let targetYaw=flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw
+        let renderedYaw=cameraRig.sampleYaw(mode:active,targetYaw:targetYaw,dt:dt)
+        var distance=active.chaseDistance
+        if (driving && drive.ready != 0) || (walking && walk.ready != 0) || (riding && ride.ready != 0) {
+            for d in stride(from:walking || riding ? 2.0:3.0,through:Double(distance),by:0.5) {
+                let p=nyc_world_probe_drive(world,stats.x+Double(sin(renderedYaw))*d,stats.z+Double(cos(renderedYaw))*d)
+                if p.blocked==UInt32(NYC_DRIVE_COLLISION){distance=Float(max(walking || riding ? 1.5:2.5,d-0.5));break}
+            }
+        }
+        let chase=cameraRig.sampleDistance(limit:distance,dt:dt)
+        return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase)
+    }
+    private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
+        canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame? {
+        var active=canMove ? intent.active:.orbit
+        nyc_world_set_pressure(world,pressureLevel)
+        let timestep = worldAuthority.advance(dt)
+        var yaw=intent.yaw
+        var lookOffset=intent.look
+        let priorHeading: Double
+        switch previousMode {
+        case .helicopter: priorHeading=nyc_world_flight_stats(world).heading
+        case .bicycle,.motorcycle: priorHeading=nyc_world_ride_stats(world).heading
+        case .walk: priorHeading=nyc_world_walk_stats(world).heading
+        case .sedan: priorHeading=nyc_world_drive_stats(world).heading
+        case .orbit: priorHeading = -Double(yaw)
+        }
+        // Copied previous simulation snapshots: no GPU/worker pointers.
+        let dynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
+        let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
+        if dynamicOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
+        var transitionHeading=priorHeading
+        if canMove,let target=intent.pending {
+            let pos=nyc_world_stats(world)
+            let f=nyc_world_flight_stats(world)
+            let speed=active == .sedan ? nyc_world_drive_stats(world).speed : nyc_world_ride_stats(world).speed
+            let clearance=nyc_world_probe_spawn(world,target == .helicopter ? 1:0,target == .walk ? 0.35:target == .bicycle || target == .motorcycle ? 0.65:1.05)
+            var decision=V10TransitionDecision.evaluate(from:active,to:target,altitude:f.altitude,verticalSpeed:f.verticalSpeed,speed:speed,clearance:clearance)
+            var transfer:(x:Double,z:Double,radius:Double)?
+            var nextParked=parkedSedan
+            func result(_ value:UInt32)->V10TransitionDecision {
+                value==0 ? .accept:value==1 ? .wait:.reject("No clear transfer path")
+            }
+            func vacant(_ x:Double,_ z:Double,_ radius:Double)->Bool {
+                !(actorSimulation?.dynamicCircles ?? []).contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
+            }
+            if decision == .accept && active == .sedan && target == .walk {
+                let d=nyc_world_drive_stats(world)
+                if d.ready==0 {decision = .wait}
+                else {
+                    // Side exit, not a spawn at an unrelated location.
+                    let choices=[1.0,-1.0].map{side in (x:pos.x+cos(priorHeading)*side*2.8,z:pos.z+sin(priorHeading)*side*2.8,radius:0.3)}
+                    var pending=false
+                    for p in choices {
+                        let status=nyc_world_local_transfer(world,p.x,p.z,p.radius,0)
+                        if status==1{pending=true}
+                        if status==0 && vacant(p.x,p.z,p.radius){transfer=p;break}
+                    }
+                    if transfer != nil {nextParked = .init(x:pos.x,z:pos.z,y:d.groundY,heading:priorHeading)}
+                    else {decision=pending ? .wait:.reject("No clear exit beside car")}
+                }
+            } else if target == .sedan, let parked=parkedSedan, decision == .accept {
+                if hypot(parked.x-pos.x,parked.z-pos.z)>4 {decision = .reject("Return to parked car (within 4 m)")}
+                else {
+                    decision=result(nyc_world_local_transfer(world,parked.x,parked.z,1.05,0))
+                    if decision == .accept && !vacant(parked.x,parked.z,1.05){decision = .reject("Car entry obstructed")}
+                    if decision == .accept {transfer=(parked.x,parked.z,1.05);transitionHeading=parked.heading;nextParked=nil}
+                }
+            }
+            if model.resolveMode(target,generation:intent.generation,decision:decision,heading:transitionHeading) {
+                if let p=transfer {
+                    // Serialized world access: no mutation between probe and commit.
+                    guard nyc_world_local_transfer(world,p.x,p.z,p.radius,1)==0 else{failure?("Transfer commit mismatch");return nil}
+                }
+                parkedSedan=nextParked
+                let updatedDynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
+                _ = updatedDynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
+                active=target; yaw = -Float(transitionHeading); lookOffset=0
+                model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
+            }
+        }
+        let input=canMove && intent.pending == nil ? intent.input : SIMD2<Double>.zero
+        let c=Double(cos(yaw)),s=Double(sin(yaw))
+        switch active {
+        case .sedan:
+            if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
+            nyc_world_drive_step(world,input.x,-input.y,timestep)
+        case .walk:
+            if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
+            nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
+        case .helicopter:
+            if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
+            nyc_world_flight_step(world,input.x,-input.y,intent.pending == nil ? intent.lift:0,timestep)
+        case .bicycle,.motorcycle:
+            if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
+            nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,timestep)
+        case .orbit:
+            nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
+        }
+        previousMode=active
+        let flight=nyc_world_flight_stats(world)
+        let ride=nyc_world_ride_stats(world)
+        let walk=nyc_world_walk_stats(world)
+        let drive=nyc_world_drive_stats(world)
+        let stats = nyc_world_stats(world)
+        // The actor simulation owns its mutable state during this step.
+        // Density changes govern new admissions; do not delete nearby actors.
+        // Sample one environment snapshot before all dependent simulation/rendering.
+        let selection=model.environmentSelection()
+        let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
+        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
+        if timeMode == .cycle {cycleElapsed+=timestep}
+        if !facadeComparison {weather.advance(dt:timestep,mode:selection.1)}
+        let baseline=timeMode.sample(elapsed:cycleElapsed)
+        let environment=facadeComparison ? baseline:weather.apply(to:baseline)
+        let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
+        let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
+        let trafficNight=environment.state.w
+        let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
+        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
+        let parkedObservations=parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? []
+        let revision=actorSimulation?.revision ?? 0
+        let observer=SIMD2(stats.x,stats.z)
+        let displaced=authorityObserver.map{hypot($0.x-stats.x,$0.y-stats.z)>=8} ?? true
+        if actorRevision != revision || authorityParked != parkedSedan || displaced {
+            worldAuthority.reconcile(observations+parkedObservations,observerX:stats.x,observerZ:stats.z)
+            actorRevision=revision;authorityParked=parkedSedan;authorityObserver=observer
+        }
+        if now-lastWorldLog>=1 {
+            lastWorldLog=now
+            let snapshot=worldAuthority.snapshot
+            if let a=actorSimulation {
+                let p=a.pedestrianMetrics
+                let work=a.pedestrianWork
+                model.journal.record("entityBudget","simMS=\(a.simulationMS) peakMS=\(a.peakSimulationMS) reusedFrames=\(a.skippedFrames) near=\(work.near) far=\(work.far) neighborChecks=\(work.checks) routeRebuilds=\(work.rebuilds) routeChecks=\(work.candidates)")
+                model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions)")
+            }
+            if let t=actorSimulation?.trafficStats {
+                model.journal.record("trafficSimulation","tick=\(t.tick) active=\(t.active) target=\(t.target) signals=\(t.signalizedLanes) waiting=\(t.waiting) redWait=\(t.redWaitTicks) congestionChoices=\(t.congestionChoices) spawned=\(t.spawned) retired=\(t.retired)")
+            }
+            model.journal.record("worldSimulation","tick=\(snapshot.tick) actors=\(snapshot.entities.count) cells=\(snapshot.cells.count) admissions=\(worldAuthority.admitted) retirements=\(worldAuthority.retired) rejected=\(worldAuthority.rejectedSnapshots) discarded=\(worldAuthority.clock.discardedSeconds)")
+        }
+        var tiles=[NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
+        let count=tiles.withUnsafeMutableBufferPointer{Int(nyc_world_copy_tiles(world,$0.baseAddress,UInt32($0.count)))}
+        let camera=candidate ? sampleCamera(world:world,active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
+            stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,dt:timestep):nil
+        return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
+            stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,camera:camera)
+    }
+
+
+}

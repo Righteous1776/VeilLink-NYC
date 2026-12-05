@@ -137,3 +137,20 @@ struct V12SimulationCadence {
         return now-previous
     }
 }
+
+/// One immutable latest value per scope. Single producer; readers never wait
+/// on a simulation or render operation, only the short copy-out critical section.
+final class V12ScopedMailbox<Value> {
+    private let lock=NSLock()
+    private var slot:(epoch:UInt64,value:Value)?
+    func publish(_ value:Value,epoch:UInt64){
+        lock.lock();defer{lock.unlock()}
+        guard slot.map({epoch >= $0.epoch}) ?? true else{return}
+        slot=(epoch,value)
+    }
+    func read(epoch:UInt64)->Value?{
+        lock.lock();defer{lock.unlock()}
+        guard let slot,slot.epoch==epoch else{return nil}
+        return slot.value
+    }
+}
