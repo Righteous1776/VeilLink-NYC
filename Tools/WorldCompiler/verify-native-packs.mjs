@@ -26,6 +26,10 @@ const index=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const data=await readFile(resolve(dir,'sedan.bin'));
 if(index.schema!=='nyc-native-actors.v2'||index.bytes!==data.length||index.vertices*48!==data.length||
  createHash('sha256').update(data).digest('hex')!==index.sha256)throw Error('actor pack mismatch');
+const taxi=await readFile(resolve(dir,'taxi.bin'));
+if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
+let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;
+if(!hasSign)throw Error('taxi sign absent');
 const trees=JSON.parse(await readFile(resolve(dir,'trees.index.json'),'utf8'));
 if(trees.schema!=='nyc-native-trees.v1'||trees.types.length!==15||trees.mips.length!==11||trees.count<=100)throw Error('tree schema');
 for(const name of ['trees-mesh.bin','trees-atlas.bin','trees-placements.json']){

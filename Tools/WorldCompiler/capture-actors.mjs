@@ -11,7 +11,8 @@ import {buildCityGrid} from './city-grid.js';
 import {buildLandmarks} from './landmarks.js';
 import {buildRoadNetwork} from './road-network.js';
 globalThis.nycCaptureActors=()=>{
-  const g=buildCarGeometry(BODY_SPECS.sedan,true);
+  function capture(spec){
+  const g=buildCarGeometry(spec,true);
   const p=g.attributes.position,n=g.attributes.normal,part=g.attributes.partId,uv=g.attributes.uv;
   if(!p||!n||!part||!uv)throw Error('missing original sedan attributes');
   const mesh=[];
@@ -19,6 +20,9 @@ globalThis.nycCaptureActors=()=>{
     const j=g.index?g.index.getX(i):i;
     mesh.push(p.getX(j),p.getY(j),p.getZ(j),n.getX(j),n.getY(j),n.getZ(j),uv.getX(j),uv.getY(j),part.getX(j));
   }
+  return mesh;
+  }
+  const mesh=capture(BODY_SPECS.sedan),taxi=capture(BODY_SPECS.taxi);
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
   // Original road graph using original curb, grid footprint and landmark
   // inputs. Later street-detail obstacles/signals are not yet migrated.
@@ -36,7 +40,7 @@ globalThis.nycCaptureActors=()=>{
       curves.push({from,to,x0:c.x0,z0:c.z0,x1:c.x1,z1:c.z1,x2:c.x2,z2:c.z2,x3:c.x3,z3:c.z3});
     }
   });
-  return {mesh,lanes,curves};
+  return {mesh,taxi,lanes,curves};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'actors.js')});
 const provenance={};

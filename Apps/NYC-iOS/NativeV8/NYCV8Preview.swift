@@ -376,7 +376,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","world-tree-sites.json","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
                 let url=directory.appendingPathComponent(name)
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
@@ -645,6 +645,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(now.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
+        let taxiCount=actorRenderer?.taxiCount ?? 0
+        let brakeCount=actorRenderer?.brakeCount ?? 0
         encoder.endEncoding()
         guard hdr.composite(command:command,scene:scene.texture,drawable:drawable.texture,legacy:cameraMode.w>0.5) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
@@ -663,7 +665,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
+        let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
@@ -674,7 +676,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
-        let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)
+        let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)
         let hdrBytes=scene.texture.width*scene.texture.height*8
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
@@ -704,6 +706,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                 if logMetrics && resourcesReady && issue==nil {
+                    self.logger.notice("V9_VEHICLES_COMPLETED session=\(journal.session,privacy:.public) actors=\(actors,privacy:.public) taxis=\(taxiCount,privacy:.public) brakes=\(brakeCount,privacy:.public)")
                     self.logger.notice("V9_TREES_COMPLETED session=\(journal.session,privacy:.public) instances=\(trees,privacy:.public) triangles=\(treeTriangles,privacy:.public)")
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }

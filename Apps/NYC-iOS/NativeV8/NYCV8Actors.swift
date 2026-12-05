@@ -8,12 +8,16 @@ private struct V8ActorIndex: Decodable {
     let schema:String
     let vertices,bytes:Int
     let sha256:String
+    struct Taxi:Decodable {let vertices,bytes:Int;let sha256:String}
+    let taxi:Taxi
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     let lanes:[Lane]
     let curves:[Curve]
 }
 private final class V8ActorAssets {
     let mesh:Data
+    let taxiMesh:Data
+    let taxiVertices:Int
     let vertexCount:Int
     let traffic:OpaquePointer
     init(directory:URL) throws {
@@ -36,6 +40,13 @@ private final class V8ActorAssets {
                 }
             }
         }
+        let taxiURL=directory.appendingPathComponent("taxi.bin")
+        guard index.taxi.vertices>0,index.taxi.vertices<=200_000,index.taxi.vertices%3==0,
+              index.taxi.bytes==index.taxi.vertices*48,
+              try taxiURL.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.taxi.bytes else{throw V8PackError.invalid("Taxi span")}
+        let taxi=try Data(contentsOf:taxiURL)
+        guard taxi.count==index.taxi.bytes,SHA256.hash(data:taxi).map({String(format:"%02x",$0)}).joined()==index.taxi.sha256 else{throw V8PackError.invalid("Taxi checksum")}
+        taxiMesh=taxi;taxiVertices=index.taxi.vertices
         var lanes=[NYCLane]();lanes.reserveCapacity(index.lanes.count)
         for (i,l) in index.lanes.enumerated() {
             guard l.id==i,l.links.allSatisfy({$0>=0 && $0<index.lanes.count}) else { throw V8PackError.invalid("Invalid road graph links") }
@@ -58,8 +69,14 @@ final class V8ActorRenderer {
     private var reply:Result<V8ActorAssets,Error>?
     private var assets:V8ActorAssets?
     private var buffer:MTLBuffer?
+    private var taxiBuffer:MTLBuffer?
+    private var elapsed:Double=0
+    private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
+    private(set) var taxiCount=0
+    private(set) var brakeCount=0
+    var gpuBytes:Int {(buffer?.length ?? 0)+(taxiBuffer?.length ?? 0)}
     private(set) var error:String?
-    var ready:Bool {assets != nil && buffer != nil && error == nil}
+    var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && error == nil}
     private let pipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
@@ -90,34 +107,59 @@ final class V8ActorRenderer {
             }
             if buffer==nil {error="Sedan GPU allocation failed";return 0}
         }
-        guard let buffer else { return 0 }
+        if taxiBuffer==nil {
+            taxiBuffer=assets.taxiMesh.withUnsafeBytes{raw in
+                guard let p=raw.baseAddress else{return nil}
+                return device.makeBuffer(bytes:p,length:raw.count,options:.storageModeShared)
+            }
+            if taxiBuffer==nil {error="Taxi GPU allocation failed";return 0}
+        }
+        guard let buffer,let taxiBuffer else{return 0}
+        elapsed+=max(0,min(dt,0.25))
         nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
         var poses=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
         let count=poses.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
-        var transforms=[SIMD4<Float>]()
+        var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>]()
+        let live=Set(poses.prefix(count).map(\.id))
+        samples=samples.filter{live.contains($0.key)||$0.key==UInt32.max}
+        func brake(_ id:UInt32,_ speed:Float)->Float{
+            let speed=abs(speed)
+            if let old=samples[id],elapsed-old.time<0.15{return old.brake}
+            let decel=samples[id].map{(speed-$0.speed)/Float(max(0.15,elapsed-$0.time))} ?? 0
+            let b:Float=(speed<0.3 || decel < -0.8) ? 1:0
+            samples[id]=(speed,elapsed,b);return b
+        }
+        taxiCount=0;brakeCount=0
         for p in poses.prefix(count) {
+            let b=brake(p.id,p.speed)
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
-            guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else { continue }
-            transforms.append(SIMD4(p.x,0.03,p.z,Float.pi-p.heading))
+            guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else{continue}
+            let taxi=p.id%5==0
+            let pose=SIMD4(p.x,0.03,p.z,Float.pi-p.heading)
+            let state=SIMD4<Float>(Float(p.id%5),b,taxi ? 1:0,0)
+            if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
+            else {sedans.append(contentsOf:[pose,state])}
+            if b>0{brakeCount+=1}
         }
-        let npcCount=transforms.count
         if driving && drive.ready != 0 {
-            transforms.append(SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)))
+            let b=brake(UInt32.max,Float(drive.speed))
+            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,0,1)])
+            if b>0{brakeCount+=1}
         }
-        guard !transforms.isEmpty else { return 0 }
         encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer,offset:0,index:0)
         var u=params,c=mode
-        var playerIndex:UInt32=driving && drive.ready != 0 ? UInt32(npcCount) : UInt32.max
-        encoder.setVertexBytes(&u,length:16,index:1)
-        encoder.setVertexBytes(&c,length:16,index:3)
-        encoder.setVertexBytes(&playerIndex,length:4,index:4)
-        transforms.withUnsafeBufferPointer { ptr in
-            if let p=ptr.baseAddress {
-                encoder.setVertexBytes(p,length:ptr.count*16,index:2)
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:assets.vertexCount,instanceCount:ptr.count)
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&c,length:16,index:3)
+        func submit(_ values:[SIMD4<Float>],_ mesh:MTLBuffer,_ vertices:Int){
+            guard !values.isEmpty else{return}
+            encoder.setVertexBuffer(mesh,offset:0,index:0)
+            values.withUnsafeBufferPointer{ptr in
+                if let p=ptr.baseAddress {
+                    encoder.setVertexBytes(p,length:ptr.count*16,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertices,instanceCount:ptr.count/2)
+                }
             }
         }
-        return transforms.count
+        submit(sedans,buffer,assets.vertexCount);submit(taxis,taxiBuffer,assets.taxiVertices)
+        return (sedans.count+taxis.count)/2
     }
 }
