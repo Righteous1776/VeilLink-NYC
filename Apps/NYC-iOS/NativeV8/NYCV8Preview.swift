@@ -539,10 +539,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let now=ProcessInfo.processInfo.systemUptime
             let gpu=self.model.journal.checkGPUStall(now:now)
             let sim=self.model.journal.checkSimulationStall(now:now)
-            guard gpu || sim else{return}
+            let io=self.model.journal.checkIOStall(now:now)
+            guard gpu || sim || io else{return}
             self.audio.setActive(false)
             // No fabricated completion or semaphore signal; fail closed.
-            let message=gpu ? "GPU stall: no command completion for 15 active seconds":"Simulation stall: no snapshot progress for 15 active seconds"
+            let message=gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":"Streaming IO stall: no completion within 45 active seconds"
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
             V12DiagnosticArchive.shared.submit(self.model.journal.diagnosticSnapshot())
             self.report("FAIL: "+message)
@@ -633,13 +634,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
                 guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
             }
-            lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
-            staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
-            sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            let ledger=model.journal.resources
+            let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? { bytes in
+                guard let token=ledger.reserveIO(bytes:bytes) else{return nil}
+                return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
+            }:nil
+            lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
+            staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
+            sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
             furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             streetLights=V9StreetLights(directory:directory)
-            streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
-            skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
+            streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street,reserve:reserve)
+            skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline,reserve:reserve)
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
@@ -697,7 +703,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         lastTime = now
         let (intent, trim) = model.takeInput()
         let facadeComparison=libertyCapture || ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
-        let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
+        let canMove = !facadeComparison && (phase == .firstFrame || phase == .running) && (!simulation.candidate || model.journal.hasCurrentRenderProof())
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
         if now-memorySampleTime>=1 {
             memorySampleTime=now
@@ -777,24 +783,35 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         staticMaterials.retain(staticVisible)
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
+        var allocationDeferred=false
+        func authorize(_ bytes:Int)->Bool{
+            guard simulation.candidate else{return true}
+            let allowed=model.journal.accepts(frameEpoch) && model.journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            if !allowed {allocationDeferred=true}
+            return allowed
+        }
+        func admittedBuffer(_ pointer:UnsafeRawPointer,_ bytes:Int)->MTLBuffer?{
+            guard authorize(bytes) else{return nil}
+            return device.makeBuffer(bytes:pointer,length:bytes,options:.storageModeShared)
+        }
         for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
             streetBuffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
                 guard let p=ptr.baseAddress else{return nil}
-                return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
+                return admittedBuffer(p,chunk.bytes)
             }
             if streetBuffers[chunk.id]==nil {allocationError=true}
         }
         for chunk in staticSnapshot.chunks where !chunk.vertices.isEmpty && staticBuffers[chunk.id] == nil {
             let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
                 guard let base = ptr.baseAddress else { return nil }
-                return device.makeBuffer(bytes:base,length:chunk.bytes,options:.storageModeShared)
+                return admittedBuffer(base,chunk.bytes)
             }
             if let buffer { staticBuffers[chunk.id]=buffer } else { allocationError=true }
         }
         for chunk in scenery.chunks where !chunk.vertices.isEmpty && sceneryBuffers[chunk.id]==nil {
             let buffer=chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
                 guard let p=ptr.baseAddress else {return nil}
-                return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
+                return admittedBuffer(p,chunk.bytes)
             }
             if let buffer {sceneryBuffers[chunk.id]=buffer}else{allocationError=true}
         }
@@ -802,14 +819,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         for chunk in staticSnapshot.chunks where !chunk.attributes.isEmpty && staticAttributeBuffers[chunk.id]==nil {
             staticAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
                 guard let base=raw.baseAddress else{return nil}
-                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+                return admittedBuffer(base,raw.count)
             }
             if staticAttributeBuffers[chunk.id]==nil{allocationError=true}
         }
         for chunk in scenery.chunks where !chunk.attributes.isEmpty && sceneryAttributeBuffers[chunk.id]==nil {
             sceneryAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
                 guard let base=raw.baseAddress else{return nil}
-                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+                return admittedBuffer(base,raw.count)
             }
             if sceneryAttributeBuffers[chunk.id]==nil{allocationError=true}
         }
@@ -831,7 +848,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             } else {
                 let buffer = instances.withUnsafeBufferPointer { ptr -> MTLBuffer? in
                     guard let base = ptr.baseAddress else { return nil }
-                    return device.makeBuffer(bytes:base,length:ptr.count*MemoryLayout<SIMD4<Float>>.stride,options:.storageModeShared)
+                    return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
                 }
                 if let buffer {
                     massBuffer = buffer; massCount = instances.count/3; lastVisible = visible
@@ -852,12 +869,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             else {
                 let next=far.withUnsafeBufferPointer{ptr -> MTLBuffer? in
                     guard let base=ptr.baseAddress else{return nil}
-                    return device.makeBuffer(bytes:base,length:ptr.count*16,options:.storageModeShared)
+                    return admittedBuffer(base,ptr.count*16)
                 }
                 if let next {skylineBuffer=next;skylineCount=far.count/3;lastSkylineVisible=skylineVisible}
                 else {skylineBuffer=nil;skylineCount=0;lastSkylineVisible.removeAll();allocationError=true}
             }
         }
+        if allocationDeferred {model.requestTrim();return}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let firstPerson=active != .orbit && frame.firstPerson
         // Candidate camera uses the exact same frame's collision probe and pose.
@@ -892,7 +910,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     rain:Double(weatherUniform.y),pressure:pressureLevel))
             }
         }else{audioMixer.reset();audioElapsed=0}
-        guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height) else {
+        guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,authorize:authorize) else {
+            if allocationDeferred {model.requestTrim();return}
             fatal("HDR scene allocation failed");return
         }
         defer {if !submitted {hdr.release(scene)}}

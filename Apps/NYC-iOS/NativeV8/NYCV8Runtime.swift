@@ -36,6 +36,7 @@ final class V8RuntimeJournal {
         let gpuOutstanding:Int
         let resources:V12ResourceAuthority.Snapshot
         let simulationHeartbeat:Double?
+        let simulationFreezeEpoch,renderProofEpoch:UInt64?
     }
     struct GPUReceipt:Equatable {
         let epoch,id:UInt64
@@ -66,6 +67,26 @@ final class V8RuntimeJournal {
     private var simulationHeartbeat:Double?
     private var simulationExpected=false
     private var simulationEpoch:UInt64?
+    private var simulationFreezeEpoch,renderProofEpoch:UInt64?
+    private var ioEpoch:UInt64?
+    private var ioGraceStart:Double=0
+    func acknowledgeSimulationFreeze(epoch value:UInt64){
+        lock.lock();defer{lock.unlock()}
+        guard simulationExpected,value==epoch,(surfacePaused || phase == .suspended),simulationFreezeEpoch != value else{return}
+        simulationFreezeEpoch=value;append("scope","simulation frozen at epoch \(value)")
+    }
+    func hasCurrentRenderProof()->Bool{
+        lock.lock();defer{lock.unlock()}
+        return renderProofEpoch==epoch && !surfacePaused && phase != .suspended && phase != .failed
+    }
+    func checkIOStall(now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
+        if ioEpoch != epoch {ioEpoch=epoch;ioGraceStart=now}
+        guard let oldest=resources.oldestUnfinishedIO(),now-max(oldest,ioGraceStart)>=45 else{return false}
+        phase = .failed;append("phase","failed monitored streaming IO no completion within 45 active seconds")
+        return true
+    }
     func expectSimulation(now:Double=ProcessInfo.processInfo.systemUptime){
         lock.lock();defer{lock.unlock()}
         simulationExpected=true;simulationEpoch=epoch;simulationHeartbeat=now
@@ -87,7 +108,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -174,6 +195,7 @@ final class V8RuntimeJournal {
         frames+=1
         let qualifying=diagnosticTerrain.map{$0>1806} ?? (resourcesReady && massing>100 && triangles>100)
         guard issue==nil,qualifying else{return false}
+        if renderProofEpoch != epoch {renderProofEpoch=epoch;append("scope","qualifying GPU frame epoch \(epoch)")}
         if firstFrameMS==nil {
             firstFrameMS=elapsed();phase = .firstFrame
             append("firstFrame",diagnosticTerrain.map{"diagnostic terrain=\($0)"} ?? "massing=\(massing) static=\(triangles)")
@@ -282,6 +304,8 @@ final class V12ResourceAuthority {
         let peakMetalAllocated,peakNearCPU:Int
         let rejected,duplicateReleases:UInt64
         let trimRecommended:Bool
+        let ioTickets,ioBytes,peakIOBytes,unfinishedIO:Int
+        let ioDenied,allocationApproved,allocationDenied:UInt64
     }
     private struct Lease {let epoch:UInt64;let bytes:Int}
     private let lock=NSLock()
@@ -289,6 +313,32 @@ final class V12ResourceAuthority {
     private var leases:[UInt64:Lease]=[:]
     private var peakLeasedBytes=0,peakMetalAllocated=0,peakNearCPU=0
     private var rejected:UInt64=0,duplicateReleases:UInt64=0
+    private struct IOEntry {let bytes:Int;let admitted:Double;var finished:Bool}
+    private var io:[UInt64:IOEntry]=[:]
+    private var nextIO:UInt64=0,ioDenied:UInt64=0,allocationApproved:UInt64=0,allocationDenied:UInt64=0
+    private var peakIOBytes=0
+    // Bounds decoded payload in transit, not temporary decoder allocation or RSS.
+    private let ioBudget=64*1024*1024
+    func reserveIO(bytes:Int,now:Double=ProcessInfo.processInfo.systemUptime)->UInt64?{
+        lock.lock();defer{lock.unlock()}
+        let used=io.values.reduce(0){$0+$1.bytes}
+        guard now.isFinite,now>=0,bytes>=0,bytes<=ioBudget-used,io.count<40,nextIO<UInt64.max else{ioDenied &+= 1;return nil}
+        nextIO+=1;io[nextIO]=IOEntry(bytes:bytes,admitted:now,finished:false)
+        peakIOBytes=max(peakIOBytes,used+bytes);return nextIO
+    }
+    func finishIO(_ token:UInt64){lock.lock();defer{lock.unlock()};if var entry=io[token]{entry.finished=true;io[token]=entry}}
+    func releaseIO(_ token:UInt64){lock.lock();defer{lock.unlock()};io.removeValue(forKey:token)}
+    func oldestUnfinishedIO()->Double?{
+        lock.lock();defer{lock.unlock()};return io.values.filter{!$0.finished}.map(\.admitted).min()
+    }
+    // Synchronous allocation preflight: never counts this as allocated RAM.
+    // A zero OS headroom reading is unknown, not evidence of exhaustion.
+    func authorizeAllocation(bytes:Int,headroom:UInt64)->Bool{
+        lock.lock();defer{lock.unlock()}
+        let ok=bytes>0 && bytes<=256*1024*1024 && (headroom==0 || headroom>=UInt64(bytes)+64*1024*1024)
+        if ok {allocationApproved &+= 1}else{allocationDenied &+= 1}
+        return ok
+    }
     @discardableResult func observe(_ value:Sample)->Bool {
         lock.lock();defer{lock.unlock()}
         guard value.valid,sample.map({value.epoch >= $0.epoch && value.timestamp >= $0.timestamp}) ?? true else{rejected &+= 1;return false}
@@ -311,6 +361,6 @@ final class V12ResourceAuthority {
         lock.lock();defer{lock.unlock()}
         let trim=sample.map{$0.nearCPU>$0.nearBudget || ($0.headroom>0 && $0.headroom<128*1024*1024)} ?? false
         return .init(sample:sample,leases:leases.count,leasedBytes:leases.values.reduce(0){$0+$1.bytes},peakLeasedBytes:peakLeasedBytes,
-                     peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim)
+                     peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim,ioTickets:io.count,ioBytes:io.values.reduce(0){$0+$1.bytes},peakIOBytes:peakIOBytes,unfinishedIO:io.values.filter{!$0.finished}.count,ioDenied:ioDenied,allocationApproved:allocationApproved,allocationDenied:allocationDenied)
     }
 }

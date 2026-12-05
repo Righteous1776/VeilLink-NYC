@@ -131,14 +131,16 @@ final class V12SimulationHost {
         }
         let now=ProcessInfo.processInfo.systemUptime
         let dt=cadence.sample(now:now,active:enabled)
-        guard enabled,let world else{return}
+        guard enabled,let world else{
+            model.journal.acknowledgeSimulationFreeze(epoch:epoch);return
+        }
         control.lock()
         let batch=inbox.take(epoch:epoch),p=pressure
         control.unlock()
         if let batch {physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)}
         guard model.journal.accepts(epoch) else{return}
         let frame=stepSimulation(world:world,now:now,dt:dt,intent:model.inputSnapshot(),
-            canMove:phase == .firstFrame || phase == .running,pressureLevel:p,facadeComparison:false)
+            canMove:(phase == .firstFrame || phase == .running) && model.journal.hasCurrentRenderProof(),pressureLevel:p,facadeComparison:false)
         transferMeshes()
         if let frame,model.journal.accepts(epoch){exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)}
     }
@@ -178,7 +180,10 @@ final class V12SimulationHost {
     private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
         canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame? {
         var intent=intent
-        var active=canMove ? intent.active:.orbit
+        // During post-resume GPU reproof, retain existing mode and native
+        // pose; do not reset vehicle state to orbit or advance player motion.
+        let holdForProof=candidate && !canMove && previousMode != .orbit
+        var active=holdForProof ? previousMode:canMove ? intent.active:.orbit
         nyc_world_set_pressure(world,pressureLevel)
         let timestep = worldAuthority.advance(dt)
         var yaw=intent.yaw
@@ -280,7 +285,7 @@ final class V12SimulationHost {
             }
         }
         let input=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.input : SIMD2<Double>.zero
-        let motionStep=resumedMotion ? 0:timestep
+        let motionStep=resumedMotion || holdForProof ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
@@ -291,7 +296,7 @@ final class V12SimulationHost {
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
         case .helicopter:
             if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
-            nyc_world_flight_step(world,input.x,-input.y,intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.lift:0,motionStep)
+            nyc_world_flight_step(world,input.x,-input.y,canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.lift:0,motionStep)
         case .bicycle,.motorcycle:
             if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
             nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,motionStep)

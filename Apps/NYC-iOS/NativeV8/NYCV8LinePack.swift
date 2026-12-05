@@ -305,6 +305,15 @@ final class V8LinePack {
 }
 /// All public methods except asynchronous result production are called by the
 /// render owner. A serial worker owns the file handle. Stale jobs are discarded.
+/// Permit owns a decoded-payload reservation until both worker and reply
+/// release it. Completion of the read is distinct from consumption of bytes.
+final class V8StreamPermit {
+    private let finished:()->Void
+    private let released:()->Void
+    init(finished:@escaping()->Void,released:@escaping()->Void){self.finished=finished;self.released=released}
+    func finish(){finished()}
+    deinit{released()}
+}
 final class V8LineStore {
     struct Demand:Equatable {
         let id: V8CellID
@@ -323,8 +332,8 @@ final class V8LineStore {
         let openFailure:String?
     }
     private enum Reply {
-        case opened(Result<V8LinePack,Error>)
-        case chunk(V8CellID,Result<V8LineChunk,Error>)
+        case opened(Result<V8LinePack,Error>,V8StreamPermit?)
+        case chunk(V8CellID,Result<V8LineChunk,Error>,V8StreamPermit?)
     }
     private let worker = DispatchQueue(label:"nyc.v8.line-io",qos:.userInitiated)
     private let lock = NSLock()
@@ -339,15 +348,19 @@ final class V8LineStore {
     private var lastDemands:[Demand]=[]
     private var lastTrim=false
     private var lastSnapshot:Snapshot?
+    private let reserve:((Int)->V8StreamPermit?)?
     func setBudget(_ bytes:Int,admissions:Int=4){
         let next=max(0,bytes),slots=max(1,min(8,admissions))
         if next != budget || slots != maxPending {budget=next;maxPending=slots;lastSnapshot=nil}
     }
-    init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines) {
-        self.budget = max(0,budget)
-        worker.async { [weak self] in
+    init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines,reserve:((Int)->V8StreamPermit?)?=nil) {
+        self.budget = max(0,budget);self.reserve=reserve
+        let permit=reserve?(0)
+        if reserve != nil && permit==nil {fatal="Streaming open admission rejected";return}
+        worker.async { [weak self,permit] in
             let result = Result { try V8LinePack(directory:directory,kind:kind) }
-            self?.enqueue(.opened(result))
+            permit?.finish()
+            self?.enqueue(.opened(result,permit))
         }
     }
     private func enqueue(_ reply: Reply) {
@@ -372,7 +385,7 @@ final class V8LineStore {
         var unique=Set<V8CellID>()
         let sorted=ordered.filter{unique.insert($0.id).inserted}
         for reply in incoming {
-            if case .opened(let result) = reply {
+            if case .opened(let result,_) = reply {
                 switch result {
                 case .success(let p): pack = p
                 case .failure(let e): fatal = e.localizedDescription
@@ -395,7 +408,7 @@ final class V8LineStore {
         cache = cache.filter{wanted.contains($0.key)}
         failed = failed.filter{wanted.contains($0.key)}
         for reply in incoming {
-            if case .chunk(let id,let result) = reply {
+            if case .chunk(let id,let result,_) = reply {
                 pending.remove(id)
                 guard wanted.contains(id) else { continue }
                 switch result {
@@ -405,6 +418,7 @@ final class V8LineStore {
             }
         }
         let bytes = cache.values.reduce(0){$0+$1.residentBytes}
+        var admissionDeferred=false
         assert(bytes <= budget && reserved <= budget)
         if let pack {
             for demand in sorted where wanted.contains(demand.id) {
@@ -414,10 +428,13 @@ final class V8LineStore {
                 // not spend an I/O slot opening a file for an empty cell.
                 if !pack.contains(id) {cache[id]=V8LineChunk(id:id,vertices:[]);continue}
                 if pending.count >= maxPending {continue}
+                let permit=reserve?(pack.decodedBytes(id))
+                if reserve != nil && permit==nil {admissionDeferred=true;continue}
                 pending.insert(id)
-                worker.async { [weak self,pack] in
+                worker.async { [weak self,pack,permit] in
                     let result = Result { try pack.read(id) }
-                    self?.enqueue(.chunk(id,result))
+                    permit?.finish()
+                    self?.enqueue(.chunk(id,result,permit))
                 }
             }
         }
@@ -427,7 +444,7 @@ final class V8LineStore {
         let result=Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
             error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
             opened:pack != nil,activeReady:activeReady,openFailure:fatal)
-        lastSnapshot=result
+        lastSnapshot=admissionDeferred ? nil:result
         return result
     }
 }

@@ -93,10 +93,11 @@ final class V9HDRRenderer {
         }
         command.commit()
     }
-    func acquire(device:MTLDevice,width:Int,height:Int)->Lease? {
+    func acquire(device:MTLDevice,width:Int,height:Int,authorize:((Int)->Bool)?=nil)->Lease? {
         lock.lock();defer{lock.unlock()}
         guard width>0,height>0,let slot=busy.firstIndex(of:false) else{return nil}
         if targets[slot]?.width != width || targets[slot]?.height != height {
+            guard width<=16384,height<=16384,authorize?(width*height*12) ?? true else{return nil}
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:width,height:height,mipmapped:false)
             d.storageMode = .private;d.usage=[.renderTarget,.shaderRead]
             targets[slot]=device.makeTexture(descriptor:d)
