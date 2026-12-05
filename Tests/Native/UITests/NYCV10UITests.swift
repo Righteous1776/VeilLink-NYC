@@ -5,9 +5,27 @@ final class NYCV10UITests:XCTestCase {
     func testCandidatePavilionEntryAndReturn(){
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate"]
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate","--nyc-v12-test-lifecycle"]
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
+        let evidence=app.staticTexts["nyc.qa.lifecycle"]
+        func fields()->[String:String]{
+            guard evidence.exists else{return [:]}
+            return Dictionary(uniqueKeysWithValues:evidence.label.split(separator:" ").compactMap{part -> (String,String)? in
+                let pair=part.split(separator:"=",maxSplits:1)
+                return pair.count==2 ? (String(pair[0]),String(pair[1])):nil
+            })
+        }
+        func requireCheckpoint(room:String,after previousSession:String?=nil,restored:Bool=false){
+            let predicate=NSPredicate{_,_ in
+                let value=fields()
+                return value["proof"]=="1" && value["checkpoint"]=="1" && value["checkpointRoom"]==room &&
+                    value["proofEpoch"]==value["epoch"] && value["checkpointFrame"] != "none" &&
+                    (previousSession.map{value["session"] != $0} ?? true) &&
+                    (!restored || value["restored"]=="1")
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100),.completed,"Readback-qualified domain "+room+"; last evidence: "+(evidence.exists ? evidence.label:"absent"))
+        }
         let phase=app.staticTexts["nyc.runtime.phase"]
         let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
         expectation(for:running,evaluatedWith:phase);waitForExpectations(timeout:100)
@@ -27,10 +45,26 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
         XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
         XCTAssertTrue(app.staticTexts["nyc.interior.progress"].exists)
+        // Wait for an actual indoor disk readback, not a previous outdoor save.
+        requireCheckpoint(room:"0")
+        guard let previousSession=fields()["session"] else{XCTFail("Missing indoor owner identity");return}
+        let settings=app.buttons["nyc.settings"]
+        XCTAssertTrue(settings.isHittable);settings.tap()
+        let resume=app.buttons["Resume saved observer"]
+        XCTAssertTrue(resume.waitForExistence(timeout:8));XCTAssertTrue(resume.isEnabled);resume.tap()
+        // The old owner must retire; the new owner must restore native motion
+        // and the indoor state, then produce a new qualified GPU+disk receipt.
+        requireCheckpoint(room:"0",after:previousSession,restored:true)
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:20),.completed,"Restored indoor GPU receipt did not publish")
+        XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
         interact.tap()
         let returned=NSPredicate{_,_ in room.exists && room.label=="PEDESTRIAN" && interact.label=="Enter city pavilion"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:12),.completed,"Return clearance or exterior receipt failed")
         XCTAssertTrue(app.buttons["nyc.mode.sedan"].isEnabled)
+        requireCheckpoint(room:"outdoor")
+        let attachment=XCTAttachment(string:evidence.label)
+        attachment.name="Pavilion entry, readback, new-owner indoor restore and outdoor readback"
+        attachment.lifetime = .keepAlways;add(attachment)
     }
     func testHUDMapRoundTripAndModeRequest(){
         exerciseHUD(candidate:false)
