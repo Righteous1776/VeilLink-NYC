@@ -1,0 +1,7 @@
+# V10 phase 6 — unified mobility and camera
+
+Canonical native Metal path only. Six modes use V10MobilityState, a generation-checked request/commit transition, and the existing C++ simulation controllers. SwiftUI renders acknowledged state. Input is released on transition, map/lifecycle and view disappearance; old-mode events are rejected. Ground spawn probes use resident collision geometry; helicopter spawn probes use its air envelope. Pending cell loads are retried without applying held controls. Moving vehicles and airborne helicopters reject switching. No automatic teleport or persistent parked-vehicle inventory.
+
+V10CameraRig damps yaw with shortest-angle wrapping and third-person outward recovery; collision shortening remains immediate. A common Metal header defines camera eye/target for geometry, GPU borough culling, sky and screen-space post processing. 1P uses approximate eye heights and hides the local avatar/vehicle (not a modeled cockpit); 3P retains previous chase profiles. Orbit remains an observer camera. First person is intentionally not interpolated through vehicle geometry. Camera obstruction still uses ground probes, not 3D ray casts; asset-specific cockpit alignment and physical multitouch acceptance remain pending.
+
+The mobility harness is wired to native CI. Source commit does not establish simulator, A15 real-device, or IPA validation. No city assets, default entrypoint or version were changed.

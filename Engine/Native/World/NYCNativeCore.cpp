@@ -323,6 +323,11 @@ static uint32_t flightClear(const NYCWorld*w,double x,double z,double y){
     if(y<1){double ground=0;return w->check(x,z,ground,radius);}
     return NYC_DRIVE_CLEAR;
 }
+extern "C" uint32_t nyc_world_probe_spawn(const NYCWorld*w,uint32_t helicopter,double radius){
+    if(!w||!std::isfinite(radius)||radius<=0||radius>6.5)return NYC_DRIVE_WAITING;
+    if(helicopter)return flightClear(w,w->stats.x,w->stats.z,.25);
+    double y=0;return w->check(w->stats.x,w->stats.z,y,radius);
+}
 extern "C" void nyc_world_reset_flight(NYCWorld*w,double heading){
     if(!w)return;
     w->flight={};w->flight.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;

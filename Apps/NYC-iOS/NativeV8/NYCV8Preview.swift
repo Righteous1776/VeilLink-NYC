@@ -24,7 +24,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     init(checkpoint:V8ObserverCheckpoint?=nil) {
         self.checkpoint=checkpoint
-        cameraYaw=Float(checkpoint?.yaw ?? 0)
+        mobility.yaw=Float(checkpoint?.yaw ?? 0)
         if let data=UserDefaults.standard.data(forKey:Self.journalKey),data.count<=256*1024 {
             previous=try? JSONDecoder().decode(V8RuntimeJournal.Snapshot.self,from:data)
         }else{previous=nil}
@@ -85,12 +85,12 @@ final class NYCV8PreviewModel: ObservableObject {
         return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint(),performance:performance.snapshot(),device:device))
     }
     private let lock = NSLock()
-    private var input = SIMD2<Double>(0, 0)
+    private var mobility = V10MobilityState()
     private var trimRequested = false
-    private var cameraYaw: Float = 0
-    private var driving = false
-    private var walking = false
-    private var rideMode:UInt32=0
+    @Published private(set) var activeMode: V10MobilityMode = .orbit
+    @Published private(set) var requestedMode: V10MobilityMode?
+    @Published private(set) var firstPerson = false
+    @Published private(set) var mobilityStatus = ""
     private var timeMode:V9TimeMode = .golden
     @Published var timeLabel="Golden · 17:45"
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
@@ -100,26 +100,55 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var flightVertical=0.0
     @Published var flightStatus="Ready"
     @Published var mapPose=V10MapPose()
-    private var acceleratorHeld=false
-    private var brakeHeld=false
-    private var lookOffset:Float=0
-    func pedal(accelerator:Bool,held:Bool){lock.lock();defer{lock.unlock()};if accelerator{acceleratorHeld=held}else{brakeHeld=held};if rideMode != 3 {input.y=brakeHeld ? 1:acceleratorHeld ? -1:0}}
-    func releaseControls(){lock.lock();input = .zero;acceleratorHeld=false;brakeHeld=false;lock.unlock()}
-    func setLook(_ value:Float){lock.lock();lookOffset=value;lock.unlock()}
-    func setSteer(_ value:Double) { lock.lock(); input.x=value; lock.unlock() }
-    func setThrottle(_ value:Double) { lock.lock(); input.y = -value; lock.unlock() }
-    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled;walking=false;rideMode=0; input = .zero; acceleratorHeld=false;brakeHeld=false;lookOffset=0; lock.unlock() }
-    func setWalking(){lock.lock();driving=false;walking=true;rideMode=0;input = .zero;acceleratorHeld=false;brakeHeld=false;lookOffset=0;lock.unlock()}
-    func setRide(_ mode:UInt32){lock.lock();driving=false;walking=false;rideMode=mode;input = .zero;acceleratorHeld=false;brakeHeld=false;lookOffset=0;lock.unlock()}
-    func move(_ x: Double, _ z: Double) {
+    func requestMode(_ mode: V10MobilityMode) {
+        lock.lock(); mobility.request(mode); requestedMode = mobility.pending; lock.unlock()
+        mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
+    }
+    func resolveMode(_ mode: V10MobilityMode, generation: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
+        lock.lock()
+        let accepted = mobility.resolve(mode, generation:generation, decision:decision, heading:heading)
+        lock.unlock()
+        guard accepted else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let snapshot = self.mobility
+            self.lock.unlock()
+            guard snapshot.generation == generation else { return }
+            self.activeMode = snapshot.active
+            self.requestedMode = snapshot.pending
+            self.firstPerson = snapshot.firstPerson
+            if case .reject(let reason) = decision { self.mobilityStatus = reason }
+            else { self.mobilityStatus = "" }
+        }
+        return decision == .accept
+    }
+    func pedal(accelerator: Bool, held: Bool, mode: V10MobilityMode) {
         lock.lock(); defer { lock.unlock() }
-        input = SIMD2(x, z)
+        mobility.pedal(accelerator, held:held, mode:mode)
+    }
+    func releaseControls() { lock.lock(); mobility.release(); lock.unlock() }
+    func resetLook() { lock.lock(); mobility.look=0; lock.unlock() }
+    func lookDelta(_ delta: Float, mode: V10MobilityMode) {
+        lock.lock(); defer { lock.unlock() }
+        guard mobility.active == mode, mobility.pending == nil, delta.isFinite else { return }
+        if mode == .orbit || mode == .walk { mobility.yaw = (mobility.yaw + delta).remainder(dividingBy:2 * .pi) }
+        else { mobility.look = max(-1.55,min(1.55,mobility.look + delta)) }
+    }
+    func togglePerspective() {
+        lock.lock()
+        if mobility.active != .orbit && mobility.pending == nil { mobility.firstPerson.toggle() }
+        let next=mobility.firstPerson
+        lock.unlock()
+        firstPerson=next
+    }
+    func move(_ x: Double, _ z: Double, mode: V10MobilityMode) {
+        lock.lock(); defer { lock.unlock() }; mobility.move(x,z,mode:mode)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
-    func setYaw(_ yaw:Float) { lock.lock(); cameraYaw = yaw; lock.unlock() }
-    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool, Float, Bool, UInt32, Double) {
+    func takeInput() -> (V10MobilityState, Bool) {
         lock.lock(); defer { lock.unlock() }
-        let result = (input, trimRequested,cameraYaw,driving,lookOffset,walking,rideMode,Double(acceleratorHeld ? (brakeHeld ? 0:1):brakeHeld ? -1:0)); trimRequested = false
+        let result = (mobility,trimRequested); trimRequested=false
         return result
     }
 }
@@ -151,18 +180,16 @@ private struct NYCV8SessionScreen: View {
     @State private var document=V8JSONDocument()
     init(checkpoint:V8ObserverCheckpoint?,restart:@escaping(Bool)->Void){
         _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint))
-        _yaw=State(initialValue:Float(checkpoint?.yaw ?? 0))
         self.restart=restart
     }
     @Environment(\.scenePhase) private var phase
     @StateObject private var map=V10OfflineMap()
-    @State private var yaw:Float=0
-    @State private var driving=false
-    @State private var walking=false
-    @State private var rideMode:UInt32=0
-    private var poweredControls:Bool{driving || rideMode != 0}
-    @State private var look:Float=0
-    @State private var lookStart:Float?
+    private var mode: V10MobilityMode { model.activeMode }
+    private var driving: Bool { mode == .sedan }
+    private var walking: Bool { mode == .walk }
+    private var rideMode: UInt32 { mode.rideCode }
+    private var poweredControls: Bool { mode.powered }
+    @State private var lastLookTranslation: Float = 0
     @State private var mapOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
@@ -171,11 +198,10 @@ private struct NYCV8SessionScreen: View {
             NYCV8MetalView(model:model,paused:phase != .active || mapOpen).ignoresSafeArea()
             Color.clear.contentShape(Rectangle()).ignoresSafeArea()
                 .gesture(DragGesture(minimumDistance:4).onChanged{value in
-                    if lookStart==nil{lookStart=poweredControls ? look:yaw}
-                    let next=(lookStart ?? 0)-Float(value.translation.width)*0.006
-                    if poweredControls{look=max(-1.55,min(1.55,next));model.setLook(look)}
-                    else{yaw=next.remainder(dividingBy:2*Float.pi);model.setYaw(yaw)}
-                }.onEnded{_ in lookStart=nil})
+                    let translation=Float(value.translation.width)
+                    model.lookDelta(-(translation-lastLookTranslation)*0.006,mode:mode)
+                    lastLookTranslation=translation
+                }.onEnded{_ in lastLookTranslation=0})
             VStack(spacing:8){
                 HStack(alignment:.top,spacing:10){
                     V10Glass{
@@ -189,7 +215,8 @@ private struct NYCV8SessionScreen: View {
                         HStack(spacing:12){
                             Menu{ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}}label:{Label(model.timeLabel,systemImage:"sun.max").font(.caption2)}
                             Button{resetInput();mapOpen=true}label:{Image(systemName:"map")}
-                            Button{look=0;model.setLook(0)}label:{Image(systemName:"viewfinder")}
+                            Button{model.resetLook()}label:{Image(systemName:"viewfinder")}
+                            Button{model.togglePerspective()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit).accessibilityLabel("Toggle camera perspective")
                             Menu {
                                 Button(diagnostics ? "Hide diagnostics":"Show diagnostics"){diagnostics.toggle()}
                                 Menu("World cache (restart to apply)") {
@@ -219,26 +246,24 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
+                if !model.mobilityStatus.isEmpty {Text(model.mobilityStatus).font(.caption2.bold()).padding(7).background(.black.opacity(0.7),in:Capsule()).allowsHitTesting(false)}
                 if diagnostics || model.status.hasPrefix("FAIL:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
                 HStack(alignment:.bottom,spacing:12){
-                    V10TouchStick(driving:poweredControls && rideMode != 3){x,z in if poweredControls && rideMode != 3{model.setSteer(x)}else{model.move(x,z)}}
+                    V10TouchStick(driving:mode.groundVehicle){ [mode] x,z in model.move(x,z,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
                     Spacer()
                     V10Glass{
                         HStack(spacing:8){
-                            modeButton("globe.americas",title:"Orbit",selected:!driving && !walking && rideMode==0){resetInput();driving=false;walking=false;rideMode=0;look=0;model.setDriving(false)}
-                            modeButton("car.fill",title:"Drive",selected:driving){resetInput();driving=true;walking=false;rideMode=0;look=0;model.setDriving(true)}
-                            modeButton("figure.walk",title:"Walk",selected:walking){resetInput();driving=false;walking=true;rideMode=0;look=0;model.setWalking()}
-                            modeButton("bicycle",title:"Bicycle",selected:rideMode==1){resetInput();driving=false;walking=false;rideMode=1;look=0;model.setRide(1)}
-                            modeButton("motorcycle",title:"Motorcycle",selected:rideMode==2){resetInput();driving=false;walking=false;rideMode=2;look=0;model.setRide(2)}
-                            modeButton("airplane",title:"Helicopter",selected:rideMode==3){resetInput();driving=false;walking=false;rideMode=3;look=0;model.setRide(3)}
+                            ForEach(V10MobilityMode.allCases,id:\.rawValue){candidate in
+                                modeButton(candidate.icon,title:candidate.label,selected:mode==candidate){resetInput();model.requestMode(candidate)}
+                            }
                         }
                     }
                     Spacer()
                     if poweredControls {
-                        V10TouchPedal(title:rideMode==3 ? "DOWN":rideMode==0 ? "BRAKE / REV":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill"){model.pedal(accelerator:false,held:$0)}
-                        V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up"){model.pedal(accelerator:true,held:$0)}
+                        V10TouchPedal(title:rideMode==3 ? "DOWN":rideMode==0 ? "BRAKE / REV":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill"){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
+                        V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up"){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
                     }else{Color.clear.frame(width:140,height:1).allowsHitTesting(false)}
                 }
             }.padding(.horizontal,16).padding(.vertical,8).foregroundColor(.white)
@@ -253,14 +278,15 @@ private struct NYCV8SessionScreen: View {
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose){mapOpen=false}.background(Color.black).ignoresSafeArea()}
         }
-        .onChange(of:mapOpen){_ in resetInput();lookStart=nil}
+        .onChange(of:mapOpen){_ in resetInput()}
+        .onChange(of:mode){_ in lastLookTranslation=0}
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
     }
     private func modeButton(_ icon:String,title:String,selected:Bool,action:@escaping()->Void)->some View {
         Button(action:action){Image(systemName:icon).font(.system(size:17,weight:.semibold)).frame(width:36,height:36).foregroundColor(selected ? .black:.white).background(selected ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:11))}.buttonStyle(.plain).accessibilityLabel(title).disabled(rideMode==3 && model.altitude>1 && !selected)
     }
-    private func resetInput(){model.releaseControls()}
+    private func resetInput(){model.releaseControls();lastLookTranslation=0}
 }
 
 // Record actual UIKit orientation and layout independently of simctl pixels.
@@ -355,9 +381,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         logger.notice("V8_FRAME_METRICS session=\(self.model.journal.session,privacy:.public) cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
     }
     private let physics = V8PhysicsBridge()
-    private var wasDriving=false
-    private var wasWalking=false
-    private var previousRide:UInt32=0
+    private var previousMode: V10MobilityMode = .orbit
+    private var cameraRig = V10CameraRig()
     private var personRenderer:V10PersonRenderer?
     private var actorRenderer:V8ActorRenderer?
     private var treeRenderer:V9TreeRenderer?
@@ -508,38 +533,59 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (requestedInput, trim, yaw, requestedDriving,lookOffset,requestedWalking,requestedRide,requestedLift) = model.takeInput()
+        let (intent, trim) = model.takeInput()
         let facadeComparison=ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
         let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
-        let input=canMove ? requestedInput:SIMD2<Double>.zero
-        let driving=canMove && requestedDriving
-        let walking=canMove && requestedWalking
-        let rideMode:UInt32=canMove ? requestedRide:0
-        let flying=rideMode==3
-        let riding=rideMode==1 || rideMode==2
+        var active = canMove ? intent.active : .orbit
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
         let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
         nyc_world_set_pressure(world,pressureLevel)
         let trimmed=pressureLevel>=2
-        let c = Double(cos(yaw)), s = Double(sin(yaw))
         let timestep = dt > 0.25 ? 1.0/30 : dt
-        let priorHeading=previousRide==3 ? nyc_world_flight_stats(world).heading : previousRide != 0 ? nyc_world_ride_stats(world).heading : wasWalking ? nyc_world_walk_stats(world).heading : wasDriving ? nyc_world_drive_stats(world).heading : -Double(yaw)
-        if driving {
-            if !wasDriving { nyc_world_reset_drive(world,priorHeading) }
+        var yaw=intent.yaw
+        var lookOffset=intent.look
+        let priorHeading: Double
+        switch previousMode {
+        case .helicopter: priorHeading=nyc_world_flight_stats(world).heading
+        case .bicycle,.motorcycle: priorHeading=nyc_world_ride_stats(world).heading
+        case .walk: priorHeading=nyc_world_walk_stats(world).heading
+        case .sedan: priorHeading=nyc_world_drive_stats(world).heading
+        case .orbit: priorHeading = -Double(yaw)
+        }
+        if canMove,let target=intent.pending {
+            let pos=nyc_world_stats(world)
+            let f=nyc_world_flight_stats(world)
+            let speed=active == .sedan ? nyc_world_drive_stats(world).speed : nyc_world_ride_stats(world).speed
+            let clearance=nyc_world_probe_spawn(world,target == .helicopter ? 1:0,target == .walk ? 0.35:target == .bicycle || target == .motorcycle ? 0.65:1.05)
+            let decision=V10TransitionDecision.evaluate(from:active,to:target,altitude:f.altitude,verticalSpeed:f.verticalSpeed,speed:speed,clearance:clearance)
+            if model.resolveMode(target,generation:intent.generation,decision:decision,heading:priorHeading) {
+                active=target; yaw = -Float(priorHeading); lookOffset=0
+                model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
+            }
+        }
+        let input=canMove && intent.pending == nil ? intent.input : SIMD2<Double>.zero
+        let driving=active == .sedan,walking=active == .walk
+        let rideMode=active.rideCode
+        let flying=active == .helicopter
+        let riding=active == .bicycle || active == .motorcycle
+        let c=Double(cos(yaw)),s=Double(sin(yaw))
+        switch active {
+        case .sedan:
+            if previousMode != active { nyc_world_reset_drive(world,priorHeading) }
             nyc_world_drive_step(world,input.x,-input.y,timestep)
-        } else if walking {
-            if !wasWalking {nyc_world_reset_walk(world,priorHeading)}
+        case .walk:
+            if previousMode != active { nyc_world_reset_walk(world,priorHeading) }
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
-        } else if flying {
-            if previousRide != 3 {nyc_world_reset_flight(world,priorHeading)}
-            nyc_world_flight_step(world,input.x,-input.y,requestedLift,timestep)
-        } else if riding {
-            if previousRide != rideMode {nyc_world_reset_ride(world,priorHeading)}
-            nyc_world_ride_step(world,input.x,-input.y,rideMode==2 ? 1:0,timestep)
-        } else {
+        case .helicopter:
+            if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
+            nyc_world_flight_step(world,input.x,-input.y,intent.pending == nil ? intent.lift:0,timestep)
+        case .bicycle,.motorcycle:
+            if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
+            nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,timestep)
+        case .orbit:
             nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
         }
-        wasDriving=driving;wasWalking=walking;previousRide=rideMode
+        previousMode=active
         let flight=nyc_world_flight_stats(world)
         let ride=nyc_world_ride_stats(world)
         let walk=nyc_world_walk_stats(world)
@@ -639,14 +685,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
-        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw)
-        var cameraDistance:Float=flying ? 11.4:riding ? (rideMode==1 ? 4.8:6.5):walking ? 4.5:9
+        let targetYaw=flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw
+        let firstPerson=active != .orbit && intent.firstPerson
+        var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,targetYaw)
+        var cameraDistance=active.chaseDistance
         if (driving && drive.ready != 0) || (walking && walk.ready != 0) || (riding && ride.ready != 0) {
             for distance in stride(from:walking || riding ? 2.0:3.0,through:Double(cameraDistance),by:0.5) {
                 let p=nyc_world_probe_drive(world,stats.x+Double(sin(params.w))*distance,stats.z+Double(cos(params.w))*distance)
                 if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(walking || riding ? 1.5:2.5,distance-0.5));break}
             }
         }
+        let camera=cameraRig.sample(mode:active,targetYaw:targetYaw,limit:cameraDistance,dt:timestep)
+        params.w=camera.0
+        cameraDistance=firstPerson ? -active.eyeHeight:camera.1
         let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
         if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
         if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}
@@ -698,7 +749,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving,
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,
             dt:facadeComparison ? 0:timestep,ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
@@ -759,9 +810,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let treeTriangles=treeRenderer?.triangleCount ?? 0
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
-        let personTriangles=personRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,walk:walk,visible:walking && walk.ready != 0,dt:timestep) ?? 0
-        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0) ?? 0
-        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying) ?? 0
+        let personTriangles=personRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,walk:walk,visible:walking && walk.ready != 0 && !firstPerson,dt:timestep) ?? 0
+        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
+        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
         encoder.endEncoding()
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25

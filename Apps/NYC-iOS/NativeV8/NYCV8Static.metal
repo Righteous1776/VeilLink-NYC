@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
 using namespace metal;
 struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];};
@@ -10,10 +11,8 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     float3 raw=cross(b-a,c-a);
     float3 n=raw/max(length(raw),1e-8f);
     float3 p=v.xyz+float3(origin.x-u.x,0,origin.y-u.y);
-    const bool driving=mode.x>.5;
-    float dist=driving?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
-    float3 camera=driving ? float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist) : float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 target=driving ? float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)) : float3(0,10,0);
+    float3 camera=v10CameraEye(u.w,mode);
+    float3 target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
@@ -50,9 +49,8 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  uint first=vid/3*3;
  float3 raw=cross(transform*(vertices[first+1].xyz-vertices[first].xyz),transform*(vertices[first+2].xyz-vertices[first].xyz));
  float3 n=raw/max(length(raw),1e-8f);
- bool drive=mode.x>.5;float dist=drive?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
- float3 camera=drive?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
- float3 target=drive?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
+ float3 camera=v10CameraEye(u.w,mode);
+ float3 target=v10CameraTarget(u.w,mode);
  float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
  float z=dot(rel,f),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
@@ -84,9 +82,8 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  float c=cos(rideState.x),s=sin(rideState.x);
  p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
  n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
- float dist=max(1.5f,mode.z);
- float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
- float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 camera=v10CameraEye(u.w,mode);
+ float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
@@ -114,9 +111,8 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  float c=cos(state.x),s=sin(state.x);
  p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
  n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
- float dist=max(1.5f,mode.z);
- float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
- float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 camera=v10CameraEye(u.w,mode);
+ float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
@@ -149,9 +145,8 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  if(group==2){float3 pivot=float3(.18f,2.02f,-5.62f);p=v10RotateX(p-pivot,state.w*4)+pivot;n=v10RotateX(n,state.w*4);}
  p=v10RotateY(v10RotateZ(v10RotateX(p,state.z),state.y),state.x)+float3(0,mode.y,0);
  n=normalize(v10RotateY(v10RotateZ(v10RotateX(n,state.z),state.y),state.x));
- float dist=max(1.5f,mode.z);
- float3 camera=float3(sin(u.w)*dist,mode.y+max(1.8f,dist*.4f),cos(u.w)*dist);
- float3 target=float3(-sin(u.w)*.5f,mode.y+1.2,-cos(u.w)*.5f);
+ float3 camera=v10CameraEye(u.w,mode);
+ float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);

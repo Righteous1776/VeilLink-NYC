@@ -1,6 +1,7 @@
 #ifndef NYC_V9_SCREEN_H
 #define NYC_V9_SCREEN_H
 #include "NYCV9Environment.h"
+#include "NYCV10Camera.h"
 struct V9ScreenParams {float4 camera;float4 mode;uint4 flags;};
 inline float v9ViewDepth(float depth){
     constexpr float n=.5f,f=1600.0f;
@@ -16,9 +17,8 @@ inline float2 v9Project(float3 p,float aspect){
 inline bool v9Inside(float2 uv){return all(uv>float2(.002))&&all(uv<float2(.998));}
 inline uint2 v9Pixel(float2 uv,uint2 size){return min(uint2(saturate(uv)*float2(size)),size-1);}
 inline float3 v9CameraUp(V9ScreenParams p){
-    bool drive=p.mode.x>.5;float dist=drive?max(p.mode.x>1.5f?1.5f:2.5f,p.mode.z):110;
-    float3 eye=drive?float3(sin(p.camera.w)*dist,p.mode.y+(p.mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(p.camera.w)*dist):float3(sin(p.camera.w)*110,75,cos(p.camera.w)*110);
-    float3 target=drive?float3(-sin(p.camera.w)*(p.mode.x>1.5f?.5f:4.0f),p.mode.y+1.2,-cos(p.camera.w)*(p.mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
+    float3 eye=v10CameraEye(p.camera.w,p.mode);
+    float3 target=v10CameraTarget(p.camera.w,p.mode);
     float3 f=normalize(target-eye),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
     return float3(r.y,up.y,f.y);
 }

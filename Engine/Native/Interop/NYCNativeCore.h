@@ -31,6 +31,8 @@ void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double se
 NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
+// Check current observer position, including helicopter rotor clearance.
+uint32_t nyc_world_probe_spawn(const NYCWorld *world,uint32_t helicopter,double radius);
 typedef struct { double heading,speed,groundY,distance; uint32_t blocked,ready; } NYCWalkStats;
 void nyc_world_reset_walk(NYCWorld *world,double heading);
 void nyc_world_walk_step(NYCWorld *world,double x,double z,double seconds);

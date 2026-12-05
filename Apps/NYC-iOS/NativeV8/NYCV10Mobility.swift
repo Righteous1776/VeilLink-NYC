@@ -1,0 +1,134 @@
+import Foundation
+
+// One requested/active mode, one transition owner (the render thread).
+enum V10MobilityMode: String, CaseIterable {
+    case orbit, sedan, walk, bicycle, motorcycle, helicopter
+    var label: String {
+        switch self {
+        case .orbit: return "Orbit"
+        case .sedan: return "Drive"
+        case .walk: return "Walk"
+        case .bicycle: return "Bicycle"
+        case .motorcycle: return "Motorcycle"
+        case .helicopter: return "Helicopter"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .orbit: return "globe.americas"
+        case .sedan: return "car.fill"
+        case .walk: return "figure.walk"
+        case .bicycle: return "bicycle"
+        case .motorcycle: return "motorcycle"
+        case .helicopter: return "airplane"
+        }
+    }
+    var powered: Bool { self != .orbit && self != .walk }
+    var groundVehicle: Bool { self == .sedan || self == .bicycle || self == .motorcycle }
+    var rideCode: UInt32 { self == .bicycle ? 1 : self == .motorcycle ? 2 : self == .helicopter ? 3 : 0 }
+    var chaseDistance: Float {
+        switch self {
+        case .orbit: return 110
+        case .sedan: return 9
+        case .walk: return 4.5
+        case .bicycle: return 4.8
+        case .motorcycle: return 6.5
+        case .helicopter: return 11.4
+        }
+    }
+    // Approximate eye anchors pending asset-specific cockpit QA.
+    var eyeHeight: Float {
+        switch self {
+        case .sedan: return 1.35
+        case .walk: return 1.65
+        case .bicycle: return 1.70
+        case .motorcycle: return 1.55
+        case .helicopter: return 2.2
+        case .orbit: return 1.65
+        }
+    }
+}
+
+enum V10TransitionDecision: Equatable {
+    case accept, wait, reject(String)
+    static func evaluate(from: V10MobilityMode, to: V10MobilityMode, altitude: Double,
+                         verticalSpeed: Double, speed: Double, clearance: UInt32) -> Self {
+        if from == to { return .accept }
+        if from == .helicopter && (altitude > 0.5 || abs(verticalSpeed) > 0.5) {
+            return .reject("Land before switching")
+        }
+        if from.groundVehicle && abs(speed) > 0.8 { return .reject("Stop before switching") }
+        if to == .orbit { return .accept }
+        switch clearance {
+        case 0: return .accept
+        case 1: return .wait
+        case 2: return .reject("Spawn obstructed")
+        default: return .reject("No valid ground")
+        }
+    }
+}
+
+struct V10MobilityState {
+    private(set) var active: V10MobilityMode = .orbit
+    private(set) var pending: V10MobilityMode?
+    private(set) var generation: UInt64 = 0
+    var input = SIMD2<Double>.zero
+    var accelerator = false
+    var brake = false
+    var yaw: Float = 0
+    var look: Float = 0
+    var firstPerson = false
+
+    mutating func release() { input = .zero; accelerator = false; brake = false }
+    mutating func request(_ mode: V10MobilityMode) {
+        generation &+= 1
+        release()
+        pending = mode == active ? nil : mode
+    }
+    mutating func resolve(_ mode: V10MobilityMode, generation token: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
+        guard generation == token, pending == mode else { return false }
+        if decision == .wait { return false }
+        pending = nil
+        release()
+        if decision == .accept {
+            active = mode
+            yaw = -Float(heading)
+            look = 0
+            if mode == .orbit { firstPerson = false }
+        }
+        return true
+    }
+    mutating func move(_ x: Double, _ z: Double, mode: V10MobilityMode) {
+        guard pending == nil, mode == active else { return }
+        func axis(_ v: Double) -> Double {
+            guard v.isFinite, abs(v) > 0.07 else { return 0 }
+            return max(-1, min(1, v))
+        }
+        input.x = axis(x)
+        if !active.groundVehicle { input.y = axis(z) }
+    }
+    mutating func pedal(_ up: Bool, held: Bool, mode: V10MobilityMode) {
+        guard pending == nil, mode == active, active.powered else { return }
+        if up { accelerator = held } else { brake = held }
+        if active.groundVehicle { input.y = brake ? 1 : accelerator ? -1 : 0 }
+    }
+    var lift: Double { accelerator == brake ? 0 : accelerator ? 1 : -1 }
+}
+
+struct V10CameraRig {
+    private(set) var yaw: Float?
+    private(set) var distance: Float?
+    private var mode: V10MobilityMode?
+    mutating func sample(mode next: V10MobilityMode, targetYaw: Float, limit: Float, dt: Double) -> (Float, Float) {
+        let t = Float(1 - exp(-12 * max(0, min(dt, 0.1))))
+        if mode != next || yaw == nil || distance == nil {
+            yaw = targetYaw; distance = limit; mode = next
+        } else {
+            let delta = (targetYaw - yaw!).remainder(dividingBy: 2 * .pi)
+            yaw = (yaw! + delta * t).remainder(dividingBy: 2 * .pi)
+            // Collision contraction is immediate; outward recovery is damped.
+            distance = limit < distance! ? limit : distance! + (limit - distance!) * t
+        }
+        return (yaw!, distance!)
+    }
+}

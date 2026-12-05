@@ -1,4 +1,5 @@
 #include "NYCV9Environment.h"
+#include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
 using namespace metal;
 struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;};
@@ -9,10 +10,8 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     float c=cos(pose.w),s=sin(pose.w);
     float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+pose.xyz-float3(u.x,0,u.y);
     float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
-    bool driving=mode.x>.5;
-    float dist=driving?max(mode.x>1.5f?1.5f:2.5f,mode.z):110.0f;
-    float3 camera=driving?float3(sin(u.w)*dist,mode.y+(mode.x>1.5f?max(1.8f,dist*.4f):max(2.8f,dist*.5f)),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 target=driving?float3(-sin(u.w)*(mode.x>1.5f?.5f:4.0f),mode.y+1.2,-cos(u.w)*(mode.x>1.5f?.5f:4.0f)):float3(0,10,0);
+    float3 camera=v10CameraEye(u.w,mode);
+    float3 target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
