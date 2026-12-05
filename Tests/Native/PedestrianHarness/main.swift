@@ -45,3 +45,21 @@ check(!recreated.restore(bad) && recreated.capture()==state,"atomic invalid rout
 for _ in 0..<100{original.advance(x:0,z:0,dt:0.1,target:0);recreated.advance(x:0,z:0,dt:0.1,target:0)}
 check(original.capture()==recreated.capture(),"continued actor identity and motion without new admissions")
 print("V12 pedestrian checkpoint round trip and continuation PASS")
+
+ // A restored pedestrian reaches a crossing, waits on denied lease, then
+ // acquires it and restores the active reservation from the route ID.
+ let crossingRoutes:[[Double]]=[[-10,0,0,0,1,2],[0,0,-10,0,1,0],[0,0,10,0,2,3],[10,0,0,0,2,1]]
+ let crossing=try V12PedestrianSimulation(rows:crossingRoutes)
+ let atCurb=V12PedestrianCheckpoint(people:[.init(id:1,route:0,s:9.99,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:1)
+ check(crossing.restore(atCurb),"curb fixture")
+ crossing.advance(x:0,z:0,dt:0.1,target:0,reserveCrossing:{_ in false})
+ check(crossing.crossingCount==0 && crossing.crossingWaits==1 && crossing.poses[0].x==0,"denied crossing waits at curb")
+ crossing.advance(x:0,z:0,dt:0.1,target:0,reserveCrossing:{_ in true})
+ check(crossing.crossingCount==1 && crossing.crossingEntries==1,"lease permits crossing")
+ let onRoad=crossing.capture()
+ let resumed=try V12PedestrianSimulation(rows:crossingRoutes)
+ check(resumed.restore(onRoad),"restore crossing actor")
+ var leases=0
+ check(resumed.reserveActiveCrossings{_ in leases+=1;return true} && leases==1,"rebuild crossing lease")
+ check(!resumed.reserveActiveCrossings{_ in false},"conflicting restore fails closed")
+ print("V13 crossing admission, waiting and restored reservation PASS")

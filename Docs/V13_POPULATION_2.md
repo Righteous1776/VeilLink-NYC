@@ -1,0 +1,9 @@
+# V13 batch 02A — Population 2.0
+
+Source increment, automated and physical acceptance separate. Existing original sidewalk source stays byte-identical.
+
+- Build-only capture includes original validated signalized crossing tracks (route flag 2, maximum 64 m). Pedestrian pack schema v2; runtime still accepts v1 without crossing flags. Route numbering changes; old checkpoints must not be used against changed route graphs (existing build-qualified checkpoint guard remains).
+- Same simulation owner reconstructs ephemeral crossing leases from active route IDs, admits new crossing actors, then advances traffic. C++ refuses a lease when a vehicle or a committed connector occupies the expanded corridor, protects lane movement, connector acquisition and spawning while occupied, and clears after pedestrians leave. Conservative axis-aligned envelope; not official NYC WALK signal timings, no guaranteed fairness or fully global reservation scheduling. Opposing walkers on the same track are denied admission. Real geometry and congestion require profiling.
+- Stable local directional intent per pedestrian/visit group, penalty for reversal; no destination database, full schedules, social groups or global OD planning.
+- One-tick bounded render-only pose/heading/gait interpolation; authoritative collision/registry/checkpoints use actual poses. No extrapolation; pause/restore resets interpolation. Far actors retain staggered updates except crossing walkers. Existing population caps, original meshes and asset fidelity remain.
+- Native and Swift harness tests cover lease refusal/clearance, curb wait, admission and restored crossing leases. Actual generated crossing counts, device visuals, accessibility, multi-actor stress and performance pending. Prior batch CI UI smoke failed; no new IPA or release claim.

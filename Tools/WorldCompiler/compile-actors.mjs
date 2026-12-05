@@ -49,7 +49,7 @@ await writeFile(resolve(out,'helicopter.bin'),heli);
 const routes=validatePedestrianRoutes(capture.pedestrianRoutes);
 const routesData=Buffer.from(JSON.stringify(routes));
 if(routesData.length>64*1024*1024)throw Error('pedestrian route bytes');
-index.pedestrians={schema:'nyc-native-pedestrians.v1',count:routes.length,bytes:routesData.length,sha256:sha(routesData)};
+index.pedestrians={schema:'nyc-native-pedestrians.v2',count:routes.length,bytes:routesData.length,sha256:sha(routesData)};
 await writeFile(resolve(out,'pedestrian-routes.json'),routesData);
 await writeFile(resolve(out,'actors.index.json'),JSON.stringify(index)+'\n');
 console.log('Original helicopter '+JSON.stringify(index.helicopter));

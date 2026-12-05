@@ -45,7 +45,7 @@ globalThis.nycCaptureActors=()=>{
     }
   });
   // Same curb and obstacle queries as the original walking graph. Capture
-  // validated sidewalks and corner links, but not road crossings yet.
+  // validated sidewalks, corner links and original signalized crossing tracks.
   // Original traffic.js initializes these fields before constructing routes.
   for(const n of graph.nodes)n.road=new Array(n.sideCount).fill(null);
   for(const e of graph.edges){e.to.road[e.inSide]=e;e.from.road[e.outSide]=e;}
@@ -58,6 +58,12 @@ globalThis.nycCaptureActors=()=>{
                   [t.ax+t.ux*t.len,t.az+t.uz*t.len,t.ax,t.az,1]);
   }
   const originalCount=segments.length;
+  for(const n of graph.nodes)for(const t of routes.across(n)){
+    if(idsByTrack.has(t)||t.len>64)continue;
+    idsByTrack.set(t,segments.length);tracks.push(t);
+    segments.push([t.ax,t.az,t.ax+t.ux*t.len,t.az+t.uz*t.len,2],
+                  [t.ax+t.ux*t.len,t.az+t.uz*t.len,t.ax,t.az,2]);
+  }
   for(const t of tracks)for(const dir of [1,-1]){
     const id=idsByTrack.get(t)+(dir<0?1:0),links=[];
     for(const path of routes.nativeLinks(t,dir)){

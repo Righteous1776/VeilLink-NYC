@@ -7,6 +7,7 @@ struct V12PedestrianPose {
 struct V12PedestrianRoute {
     let ax,az,bx,bz,length:Double
     let spawnable:Bool
+    let crossing:Bool
     let links:[Int]
 }
 final class V12PedestrianSimulation {
@@ -34,6 +35,16 @@ final class V12PedestrianSimulation {
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
+    private(set) var crossingEntries:UInt64=0
+    private(set) var crossingWaits:UInt64=0
+    var crossingCount:Int {people.reduce(0){$0+(routes[$1.route].crossing ? 1:0)}}
+    // Rebuild ephemeral crossing leases from checkpointed active route IDs.
+    func reserveActiveCrossings(_ reserve:(V12PedestrianRoute)->Bool)->Bool {
+        for id in Set(people.map(\.route)).sorted() where routes[id].crossing {
+            if !reserve(routes[id]) {return false}
+        }
+        return true
+    }
     static let capacity=96
     init(rows:[[Double]]) throws {
         enum Invalid:Error {case routes}
@@ -41,9 +52,9 @@ final class V12PedestrianSimulation {
         var decoded:[V12PedestrianRoute]=[]
         for (i,r) in rows.enumerated() {
             guard r.count>=6,r.count<=512,r.prefix(4).allSatisfy({$0.isFinite && abs($0)<=1_000_000}),
-                  r[4]==0 || r[4]==1 else{throw Invalid.routes}
+                  r[4]==0 || r[4]==1 || r[4]==2 else{throw Invalid.routes}
             let length=hypot(r[2]-r[0],r[3]-r[1])
-            guard length>=0.009,length<=10_000 else{throw Invalid.routes}
+            guard length>=0.009,length<=10_000,(r[4] != 2 || length<=64) else{throw Invalid.routes}
             var links:[Int]=[]
             for v in r.dropFirst(5){
                 guard v.isFinite,v>=0,v<Double(rows.count),v.rounded()==v else{throw Invalid.routes}
@@ -51,7 +62,7 @@ final class V12PedestrianSimulation {
                 guard j != i,n.count>=4,hypot(r[2]-n[0],r[3]-n[1])<=0.05 else{throw Invalid.routes}
                 links.append(j)
             }
-            decoded.append(.init(ax:r[0],az:r[1],bx:r[2],bz:r[3],length:length,spawnable:r[4]==1,links:links))
+            decoded.append(.init(ax:r[0],az:r[1],bx:r[2],bz:r[3],length:length,spawnable:r[4]==1,crossing:r[4]==2,links:links))
         }
         routes=decoded
         var memberships=0
@@ -88,15 +99,15 @@ final class V12PedestrianSimulation {
         poseCache=people.map{pose($0)}
         return true
     }
-    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0) {
+    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
         while accumulator>=0.1-1e-10 {
             accumulator=max(0,accumulator-0.1)
-            step(x:x,z:z,target:max(0,min(Self.capacity,target)),playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0)
+            step(x:x,z:z,target:max(0,min(Self.capacity,target)),playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0,reserveCrossing:reserveCrossing)
         }
     }
-    private func step(x:Double,z:Double,target:Int,playerRadius:Double) {
+    private func step(x:Double,z:Double,target:Int,playerRadius:Double,reserveCrossing:(V12PedestrianRoute)->Bool) {
         tick &+= 1
         let before=people.count
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
@@ -123,7 +134,7 @@ final class V12PedestrianSimulation {
             let r=routes[p.route],point=old[i]
             // Near actors retain 10 Hz. Outside 128 m, stagger alternate
             // ticks by ID; never accumulate more than one deferred quantum.
-            let far=hypot(point.x-x,point.z-z)>128
+            let far = !r.crossing && hypot(point.x-x,point.z-z)>128
             if far && (tick &+ UInt64(p.id))%2 != 0 {
                 p.deferred=0.1;people[i]=p;continue
             }
@@ -138,8 +149,33 @@ final class V12PedestrianSimulation {
             } else {
                 let moved=proposed-p.s;p.s=proposed;p.speed=moved/elapsed;p.distance+=moved
                 if p.s>=r.length-1e-8 {
-                    let next=r.links[Int((UInt64(p.id)+UInt64(p.visits))%UInt64(r.links.count))]
-                    p.route=next;p.s=0;p.visits &+= 1;transitions+=1
+                    // Stable local intent: vary the preferred travel direction
+                    // per actor and visit group, without a per-frame random source.
+                    let phase=Double((UInt64(p.id)*37+UInt64(p.visits/8)*53)%360)*Double.pi/180
+                    let offset=Int((UInt64(p.id)+UInt64(p.visits))%UInt64(r.links.count))
+                    var next=r.links[offset],best = -Double.infinity
+                    for j in 0..<r.links.count {
+                        let id=r.links[(offset+j)%r.links.count],n=routes[id]
+                        let ux=(n.bx-n.ax)/n.length,uz=(n.bz-n.az)/n.length
+                        let back=ux*(r.bx-r.ax)/r.length+uz*(r.bz-r.az)/r.length
+                        let score=ux*cos(phase)+uz*sin(phase)-(back < -0.8 ? 1.5:0)
+                        if score>best {best=score;next=id}
+                    }
+                    let n=routes[next]
+                    if n.crossing {
+                        // No opposing pedestrians on the same directed track pair.
+                        let opposing=people.contains{q in
+                            guard q.id != p.id else{return false}
+                            let o=routes[q.route]
+                            return o.crossing && hypot(n.ax-o.bx,n.az-o.bz)<0.05 &&
+                                hypot(n.bx-o.ax,n.bz-o.az)<0.05
+                        }
+                        if opposing || occupied(n.bx,n.bz,p.id) || !reserveCrossing(n) {
+                            p.speed=0;crossingWaits &+= 1
+                        }else{
+                            p.route=next;p.s=0;p.visits &+= 1;transitions+=1;crossingEntries &+= 1
+                        }
+                    }else{p.route=next;p.s=0;p.visits &+= 1;transitions+=1}
                 }
             }
             people[i]=p

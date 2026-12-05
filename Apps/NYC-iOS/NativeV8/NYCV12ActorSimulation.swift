@@ -71,12 +71,12 @@ private struct V12LoadedActors {
         do {
             if let p=index.pedestrians {
                 let url=directory.appendingPathComponent("pedestrian-routes.json")
-                guard p.schema=="nyc-native-pedestrians.v1",p.bytes>0,p.bytes<=64*1024*1024,
+                guard ["nyc-native-pedestrians.v1","nyc-native-pedestrians.v2"].contains(p.schema),p.bytes>0,p.bytes<=64*1024*1024,
                       try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==p.bytes else{throw V8PackError.invalid("Pedestrian route span")}
                 let raw=try Data(contentsOf:url)
                 guard raw.count==p.bytes,SHA256.hash(data:raw).map({String(format:"%02x",$0)}).joined()==p.sha256 else{throw V8PackError.invalid("Pedestrian route checksum")}
                 let rows=try JSONDecoder().decode([[Double]].self,from:raw)
-                guard rows.count==p.count else{throw V8PackError.invalid("Pedestrian route count")}
+                guard rows.count==p.count, p.schema != "nyc-native-pedestrians.v1" || rows.allSatisfy({$0.count>4 && $0[4] != 2}) else{throw V8PackError.invalid("Pedestrian route count/schema")}
                 pedestrians=try V12PedestrianSimulation(rows:rows)
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
@@ -109,7 +109,23 @@ final class V12ActorSimulation {
     func takeMeshes()->V12ActorMeshes? {
         let value=pendingMeshes;pendingMeshes=nil;return value
     }
-    var presentation:V12ActorPresentation {.init(traffic:poses,pedestrians:pedestrianPoses,signals:signalPoses,elapsed:elapsed)}
+    var presentation:V12ActorPresentation {
+        // One actor tick of presentation latency, no extrapolation into traffic.
+        let a=max(0,min(1,actorAccumulator/0.1))
+        let smooth=pedestrianPoses.map{p -> V12PedestrianPose in
+            guard let old=previousPedestrians[p.id],hypot(p.x-old.x,p.z-old.z)<=0.35 else{return p}
+            let delta=atan2(sin(p.heading-old.heading),cos(p.heading-old.heading))
+            return .init(id:p.id,x:old.x+(p.x-old.x)*a,z:old.z+(p.z-old.z)*a,
+                         heading:old.heading+delta*a,speed:old.speed+(p.speed-old.speed)*a,
+                         distance:old.distance+(p.distance-old.distance)*a)
+        }
+        return .init(traffic:poses,pedestrians:smooth,signals:signalPoses,elapsed:elapsed)
+    }
+    private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
+    var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
+        guard let p=assets?.pedestrians else{return (0,0,0)}
+        return (p.crossingCount,p.crossingEntries,p.crossingWaits)
+    }
     private var signalPoses:[NYCTrafficSignalPose]=[]
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
@@ -122,7 +138,7 @@ final class V12ActorSimulation {
     private(set) var peakSimulationMS:Double=0
     private(set) var skippedFrames:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
-    func resetFraction(){actorAccumulator=0}
+    func resetFraction(){actorAccumulator=0;previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
     private(set) var trafficStats=NYCTrafficStats()
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
@@ -190,8 +206,18 @@ final class V12ActorSimulation {
             if playerRadius>0 {obstacles.append(.init(x:Float(stats.x),z:Float(stats.z),radius:Float(playerRadius)))}
             if let parked,parked.valid {obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:2.35))}
             let accepted=obstacles.withUnsafeBufferPointer{nyc_traffic_set_obstacles(assets.traffic,$0.baseAddress,UInt32($0.count))}
-            if accepted != 0 {nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)}
-            else {error="Traffic obstacle snapshot rejected"}
+            // Single simulation owner: restore active crossing leases, advance
+            // pedestrians (which may acquire more), then advance the vehicles.
+            // An active conflicting lease fails closed before either population moves.
+            nyc_traffic_clear_crossings(assets.traffic)
+            let reserve:(V12PedestrianRoute)->Bool = {r in
+                nyc_traffic_try_crossing(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
+            }
+            if accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true) {
+                previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
+                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,reserveCrossing:reserve)
+                nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+            }else{error="Traffic obstacle or active crossing snapshot rejected"}
         }
         trafficStats=nyc_traffic_stats(assets.traffic)
         let signalCount=signalBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy_signals(assets.traffic,stats.x,stats.z,$0.baseAddress,UInt32($0.count)))}
@@ -201,7 +227,7 @@ final class V12ActorSimulation {
         poses.removeAll(keepingCapacity:true)
         poses.append(contentsOf:copyBuffer.prefix(count))
         if let p=assets.pedestrians {
-            if shouldStep {p.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius)}
+            if restored {previousPedestrians.removeAll(keepingCapacity:true)}
             pedestrianPoses=p.poses
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
             pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)

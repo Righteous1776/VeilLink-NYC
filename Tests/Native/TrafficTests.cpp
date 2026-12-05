@@ -126,6 +126,20 @@ int main(){
     for(int i=0;i<100;++i)nyc_traffic_step(blocked,0,0,.1);
     assert(nyc_traffic_copy(blocked,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
     nyc_traffic_destroy(blocked);
+    // A crossing reservation blocks the lane until the pedestrian clears it.
+    auto* crossingLease=nyc_traffic_create(lanes,3);assert(crossingLease);
+    assert(nyc_traffic_restore(crossingLease,&bm,&bc,1));
+    assert(nyc_traffic_try_crossing(crossingLease,0,5,0,15));
+    assert(nyc_traffic_try_crossing(crossingLease,0,15,0,5)); // same corridor
+    assert(!nyc_traffic_try_crossing(crossingLease,-50,5,-50,15)); // occupied by car
+    assert(!nyc_traffic_try_crossing(crossingLease,0,0,0,100));
+    for(int i=0;i<300;++i)nyc_traffic_step(crossingLease,0,0,.1);
+    assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].x<-2.79f&&poses[0].x>-3.5f);
+    nyc_traffic_clear_crossings(crossingLease);
+    for(int i=0;i<100;++i)nyc_traffic_step(crossingLease,0,0,.1);
+    assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
+    nyc_traffic_destroy(crossingLease);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

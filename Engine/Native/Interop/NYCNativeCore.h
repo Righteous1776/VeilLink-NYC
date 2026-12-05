@@ -90,6 +90,10 @@ uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NY
 // Player and parked vehicle only. Replaced atomically by simulation owner.
 enum { NYC_TRAFFIC_OBSTACLE_CAPACITY=2 };
 int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circles,uint32_t count);
+// Single-owner crossing leases. Rebuild from active pedestrians each actor tick.
+// A lease cannot be acquired while a car or an existing connector occupies it.
+void nyc_traffic_clear_crossings(NYCTraffic *traffic);
+int nyc_traffic_try_crossing(NYCTraffic *traffic,double ax,double az,double bx,double bz);
 NYCTrafficStats nyc_traffic_stats(const NYCTraffic *traffic);
 uint64_t nyc_traffic_completed_turns(const NYCTraffic *traffic);
 uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);

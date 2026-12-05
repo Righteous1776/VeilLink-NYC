@@ -45,6 +45,22 @@ struct NYCTraffic {
     std::map<Key,std::vector<uint32_t>> signalIndex;
     std::array<NYCDynamicCircle,NYC_TRAFFIC_OBSTACLE_CAPACITY> obstacles{};
     uint32_t obstacleCount=0;
+    struct Crossing {double minX,maxX,minZ,maxZ;};
+    std::array<Crossing,96> crossings{};
+    size_t crossingCount=0;
+    static bool contains(const Crossing&r,double x,double z){
+        return x>=r.minX&&x<=r.maxX&&z>=r.minZ&&z<=r.maxZ;
+    }
+    // Closed slab intersection, conservative expanded crossing corridor.
+    static double entry(const Crossing&r,double x,double z,double nx,double nz){
+        double lo=0,hi=1;
+        auto slab=[&](double p,double d,double a,double b){
+            if(std::abs(d)<1e-12)return p>=a&&p<=b;
+            double t=(a-p)/d,u=(b-p)/d;if(t>u)std::swap(t,u);
+            lo=std::max(lo,t);hi=std::min(hi,u);return lo<=hi;
+        };
+        return slab(x,nx-x,r.minX,r.maxX)&&slab(z,nz-z,r.minZ,r.maxZ)?lo:2.0;
+    }
     // Clip a single tick's displacement against copied dynamic footprints.
     // An already-overlapping vehicle may escape outward, never move deeper.
     double clearFraction(double x,double z,double nx,double nz) const {
@@ -62,11 +78,16 @@ struct NYCTraffic {
             const double enter=(-b-std::sqrt(disc))/a;
             if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
         }
+        for(size_t i=0;i<crossingCount;++i){
+            const double enter=entry(crossings[i],x,z,nx,nz);
+            if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
+        }
         return fraction;
     }
     bool vacant(double x,double z) const {
         for(uint32_t i=0;i<obstacleCount;++i)
             if(std::hypot(x-obstacles[i].x,z-obstacles[i].z)<obstacles[i].radius+2.2)return false;
+        for(size_t i=0;i<crossingCount;++i)if(contains(crossings[i],x,z))return false;
         return true;
     }
     uint32_t signal(uint32_t lane) const {
@@ -349,6 +370,28 @@ extern "C" int nyc_traffic_set_obstacles(NYCTraffic*t,const NYCDynamicCircle*cir
     }
     for(uint32_t i=0;i<count;++i)t->obstacles[i]=circles[i];
     t->obstacleCount=count;return 1;
+}
+extern "C" void nyc_traffic_clear_crossings(NYCTraffic*t){if(t)t->crossingCount=0;}
+extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double bx,double bz){
+    if(!t)return 0;
+    for(double v:{ax,az,bx,bz})if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+    const double length=std::hypot(bx-ax,bz-az);
+    if(length<.009||length>64)return 0;
+    const NYCTraffic::Crossing r{std::min(ax,bx)-2.8,std::max(ax,bx)+2.8,std::min(az,bz)-2.8,std::max(az,bz)+2.8};
+    for(size_t i=0;i<t->crossingCount;++i){
+        const auto&o=t->crossings[i];
+        if(r.minX==o.minX&&r.maxX==o.maxX&&r.minZ==o.minZ&&r.maxZ==o.maxZ)return 1;
+    }
+    if(t->crossingCount>=t->crossings.size())return 0;
+    for(const auto&c:t->cars)if(c.used){
+        const auto p=t->pose(c);
+        if(NYCTraffic::contains(r,p.x,p.z))return 0;
+        if(c.link>=0){
+            const auto&v=t->curves[size_t(c.link)];
+            if(r.minX<=v.maxX&&r.maxX>=v.minX&&r.minZ<=v.maxZ&&r.maxZ>=v.minZ)return 0;
+        }
+    }
+    t->crossings[t->crossingCount++]=r;return 1;
 }
 extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double z,NYCTrafficSignalPose*out,uint32_t capacity){
     if(!t||!out||!capacity||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>1e6||std::abs(z)>1e6)return 0;
