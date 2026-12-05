@@ -57,6 +57,41 @@ struct V13TransitService {
     let token:UInt64
     let doorX,doorZ:Double
 }
+// Original boroughs.js land-use channels: park, industry, suburb, marsh.
+// The mapped bytes are shared immutable source data, not a second GPU texture.
+struct V13PopulationLandUse {
+    struct Sample {
+        let park,industry,suburb,marsh:Double
+        // Blend source channels rather than force an arbitrary district boundary.
+        func activity(phase:Int)->Double{
+            let values:[Double]
+            switch phase {
+            case 0:values=[0.58,0.92,0.78,0.40]
+            case 1:values=[1.0,0.68,0.65,0.40]
+            case 2:values=[0.96,0.45,0.88,0.40]
+            default:values=[0.42,0.40,0.75,0.40]
+            }
+            let weights=[park,industry,suburb,marsh]
+            let sum=weights.reduce(0,+)
+            let weighted=zip(weights,values).reduce(0.0){$0+$1.0*$1.1}
+            return (max(0,1-sum)+weighted)/max(1,sum)
+        }
+    }
+    static let width=1024,height=1664
+    let data:Data
+    init?(data:Data){
+        guard data.count==Self.width*Self.height*4 else{return nil}
+        self.data=data
+    }
+    func sample(x:Double,z:Double)->Sample?{
+        guard x.isFinite,z.isFinite,x >= -14000,x < 18000,z >= -24000,z < 28000 else{return nil}
+        let i=min(Self.width-1,Int((x+14000)/32000*Double(Self.width)))
+        let j=min(Self.height-1,Int((z+24000)/52000*Double(Self.height)))
+        let o=data.startIndex+(j*Self.width+i)*4
+        return .init(park:Double(data[o])/255,industry:Double(data[o+1])/255,
+                     suburb:Double(data[o+2])/255,marsh:Double(data[o+3])/255)
+    }
+}
 // Stylized world-time schedule, not actual Census or observed NYC footfall.
 struct V13PopulationPolicy {
     let phase:Int
@@ -75,6 +110,7 @@ struct V13PopulationPolicy {
 final class V12PedestrianSimulation {
     private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0;var deferred=0.0;var itinerary:V12PedestrianCheckpoint.Itinerary? = nil }
     private let routes:[V12PedestrianRoute]
+    private let landUse:V13PopulationLandUse?
     private var cells:[V12SimulationCell:[Int]]=[:]
     private var people:[Person]=[]
     private var passengers:[V12PedestrianCheckpoint.Passenger]=[]
@@ -120,7 +156,8 @@ final class V12PedestrianSimulation {
         return true
     }
     static let capacity=96
-    init(rows:[[Double]]) throws {
+    init(rows:[[Double]],landUse:V13PopulationLandUse?=nil) throws {
+        self.landUse=landUse
         enum Invalid:Error {case routes}
         guard rows.count>=2,rows.count<=500_000 else{throw Invalid.routes}
         var decoded:[V12PedestrianRoute]=[]
@@ -248,13 +285,15 @@ final class V12PedestrianSimulation {
     }
     // Spatial demand from original sidewalk route coverage, not invented
     // administrative district labels. Bounded nine-cell lookup.
-    private func density(_ x:Double,_ z:Double)->Double{
+    private func density(_ x:Double,_ z:Double,phase:Int?=nil)->Double{
         let c=Self.cell(x,z)
         var total=0
         for dx in -1...1 {for dz in -1...1{
             total+=min(32,cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))]?.count ?? 0)
         }}
-        return min(1,0.40+Double(total)/100)
+        let street=min(1,0.40+Double(total)/100)
+        guard let phase,let sample=landUse?.sample(x:x,z:z) else{return street}
+        return max(0.40,street*sample.activity(phase:phase))
     }
     private func planOne(_ policy:V13PopulationPolicy){
         guard !people.isEmpty else{return}
@@ -274,9 +313,9 @@ final class V12PedestrianSimulation {
                 let dx=gx-origin.x,dz=gz-origin.z,d=hypot(dx,dz)
                 if id != p.route && r.spawnable && d>=18 && d<=160 {
                     let alignment=(dx*cos(angle)+dz*sin(angle))/d
-                    let local=density(gx,gz)
+                    let local=density(gx,gz,phase:policy.phase)
                     let distanceWeight=policy.phase==0 ? 100.0:policy.phase==3 ? 30.0:60.0
-                    let value=alignment*0.4-abs(d-distanceWeight)/120+(policy.phase==3 ? -local:local)*0.45
+                    let value=alignment*0.4-abs(d-distanceWeight)/120 + local*0.45
                     if value>score{best=id;score=value}
                 }
                 for n in r.links where parent[n]==nil && parent.count<256{parent[n]=id;queue.append(n)}
@@ -299,7 +338,7 @@ final class V12PedestrianSimulation {
             accumulator=max(0,accumulator-0.1)
             let policy=hour.map{V13PopulationPolicy(hour:$0)}
             let cap=max(0,min(Self.capacity,target))
-            let demand=policy?.target(cap:cap,streetDensity:density(x,z)) ?? cap
+            let demand=policy.map{$0.target(cap:cap,streetDensity:density(x,z,phase:$0.phase))} ?? cap
             scheduledTarget=demand
             step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0,policy:policy,reserveCrossing:reserveCrossing)
         }
@@ -431,6 +470,11 @@ final class V12PedestrianSimulation {
             let p=Person(id:nextID,route:id,s:s,speed:0,distance:0),q=pose(p)
             let d=hypot(q.x-x,q.z-z)
             guard d>=35,d<=130,!people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<1.4}) else{continue}
+            if let policy,let sample=landUse?.sample(x:q.x,z:q.z){
+                // Deterministic spatial thinning; no repeated random state.
+                let hash=(UInt64(nextID)*2654435761+UInt64(id)*2246822519+tick)%1000
+                if Double(hash)/1000 >= sample.activity(phase:policy.phase){continue}
+            }
             people.append(p);spawned+=1;added+=1;nextID &+= 1
         }
         cursor=(start+max(1,scanned))%candidates.count

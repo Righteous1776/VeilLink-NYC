@@ -39,6 +39,11 @@ private final class V12ActorCore {
     }
     deinit {nyc_traffic_destroy(traffic)}
 }
+private struct V13PopulationLandUseIndex:Decodable {
+    let schema,sha256:String
+    let width,height,bytes:Int
+    let minX,maxX,minZ,maxZ:Double
+}
 private struct V12LoadedActors {
     let meshes:V12ActorMeshes
     let core:V12ActorCore
@@ -139,7 +144,25 @@ private struct V12LoadedActors {
                 guard raw.count==p.bytes,SHA256.hash(data:raw).map({String(format:"%02x",$0)}).joined()==p.sha256 else{throw V8PackError.invalid("Pedestrian route checksum")}
                 let rows=try JSONDecoder().decode([[Double]].self,from:raw)
                 guard rows.count==p.count, p.schema != "nyc-native-pedestrians.v1" || rows.allSatisfy({$0.count>4 && $0[4] != 2}) else{throw V8PackError.invalid("Pedestrian route count/schema")}
-                pedestrians=try V12PedestrianSimulation(rows:rows)
+                let luIndex=directory.appendingPathComponent("world-land-use.index.json")
+                let luRaw=directory.appendingPathComponent("world-land-use.rgba")
+                let hasIndex=FileManager.default.fileExists(atPath:luIndex.path)
+                let hasRaw=FileManager.default.fileExists(atPath:luRaw.path)
+                guard hasIndex==hasRaw else{throw V8PackError.invalid("Incomplete population land-use pack")}
+                var landUse:V13PopulationLandUse?
+                if hasIndex{
+                    let size=try luIndex.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+                    guard size>0,size<=4096 else{throw V8PackError.invalid("Population land-use metadata size")}
+                    let m=try JSONDecoder().decode(V13PopulationLandUseIndex.self,from:Data(contentsOf:luIndex))
+                    guard m.schema=="nyc-land-use.v1",m.width==1024,m.height==1664,m.bytes==1024*1664*4,
+                          m.minX == -14000,m.maxX==18000,m.minZ == -24000,m.maxZ==28000,
+                          try luRaw.resourceValues(forKeys:[.fileSizeKey]).fileSize==m.bytes else{throw V8PackError.invalid("Population land-use metadata")}
+                    let bytes=try Data(contentsOf:luRaw,options:.mappedIfSafe)
+                    guard SHA256.hash(data:bytes).map({String(format:"%02x",$0)}).joined()==m.sha256,
+                          let decoded=V13PopulationLandUse(data:bytes) else{throw V8PackError.invalid("Population land-use digest")}
+                    landUse=decoded
+                }
+                pedestrians=try V12PedestrianSimulation(rows:rows,landUse:landUse)
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)

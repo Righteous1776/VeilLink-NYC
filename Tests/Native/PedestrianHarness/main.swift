@@ -121,3 +121,18 @@ check(scheduledRestore.restore(scheduleState) && scheduledRestore.capture()==sch
 let broken=V12PedestrianCheckpoint(people:[.init(id:1,route:0,s:1,speed:0,distance:0,visits:0,deferred:0,itinerary:.init(phase:0,path:[0,3],dwell:0,retry:5))],nextID:2,tick:0)
 check(!scheduledRestore.restore(broken),"disconnected itinerary rejected")
 print("V13 scheduled destinations, local density and checkpoint PASS")
+
+let industrial=V13PopulationLandUse.Sample(park:0,industry:1,suburb:0,marsh:0)
+let park=V13PopulationLandUse.Sample(park:1,industry:0,suburb:0,marsh:0)
+let residential=V13PopulationLandUse.Sample(park:0,industry:0,suburb:1,marsh:0)
+check(industrial.activity(phase:0)>industrial.activity(phase:3),"industry commute/night")
+check(park.activity(phase:1)>park.activity(phase:3),"park day/night")
+check(residential.activity(phase:3)>industrial.activity(phase:3),"residential night relative demand")
+var lu=Data(repeating:0,count:1024*1664*4)
+lu[0]=255;lu[1]=128;lu[2]=64;lu[3]=32
+let mask=V13PopulationLandUse(data:lu)!
+let first=mask.sample(x:-14000,z:-24000)!
+check(first.park==1 && abs(first.industry-128.0/255)<0.0001 && abs(first.suburb-64.0/255)<0.0001 && abs(first.marsh-32.0/255)<0.0001,"original RGBA order")
+check(mask.sample(x:18000,z:0)==nil && mask.sample(x:0,z:28000)==nil && mask.sample(x:.nan,z:0)==nil,"land-use bounds")
+check(V13PopulationLandUse(data:Data())==nil,"land-use byte span")
+print("V13 source land-use channels and area demand PASS")
