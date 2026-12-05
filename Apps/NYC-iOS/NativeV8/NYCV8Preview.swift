@@ -210,6 +210,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var indoorPrompt="Enter city pavilion"
     @Published private(set) var indoorVisited=0
     @Published private(set) var indoorUsed=0
+    @Published private(set) var indoorNotice:String?
     func requestInteriorAction(){
         lock.lock();defer{lock.unlock()}
         guard mobility.active == .walk,mobility.pending==nil else{return}
@@ -221,14 +222,20 @@ final class NYCV8PreviewModel: ObservableObject {
         interiorRequest=nil
         return request==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil
     }
-    func setInteriorOccupied(_ occupied:Bool){
-        lock.lock();interiorOccupied=occupied;interiorRequest=nil;mobility.release();lock.unlock()
+    func commitInteriorAction(generation:UInt64,occupied:Bool)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard mobility.generation==generation,mobility.active == .walk,mobility.pending==nil else{return false}
+        interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
-    func publishInterior(_ state:V13InteriorState?){
-        indoorTitle=state?.room.title
-        indoorPrompt=state?.prompt ?? "Enter city pavilion"
-        indoorVisited=state.map{Int($0.visited.nonzeroBitCount)} ?? 0
-        indoorUsed=state.map{Int($0.used.nonzeroBitCount)} ?? 0
+    func publishInterior(_ state:V13InteriorState?,notice:String?){
+        let title=state?.room.title,prompt=state?.prompt ?? "Enter city pavilion"
+        let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
+        let used=state.map{$0.used.nonzeroBitCount} ?? 0
+        if indoorTitle != title{indoorTitle=title}
+        if indoorPrompt != prompt{indoorPrompt=prompt}
+        if indoorVisited != visited{indoorVisited=visited}
+        if indoorUsed != used{indoorUsed=used}
+        if indoorNotice != notice{indoorNotice=notice}
     }
     private var mobilityDeadline=V13MobilityDeadline()
     private var trimRequested = false
@@ -363,10 +370,10 @@ final class NYCV8PreviewModel: ObservableObject {
         mobilityStatus=reason;rejectedMode=mode
         journal.record("mobility","request timeout: "+mode.rawValue)
     }
-    func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->V10MobilityState?{
+    func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false,indoor:Bool=false)->V10MobilityState?{
         lock.lock()
         let ok=mobility.restoreMode(mode,token:token,yaw:yaw,look:look,firstPerson:firstPerson,reverse:reverse)
-        if ok{mobilityDeadline.clear()}
+        if ok{mobilityDeadline.clear();interiorOccupied=indoor;interiorRequest=nil}
         let snapshot=mobility
         lock.unlock()
         guard ok else{return nil}
@@ -551,6 +558,7 @@ private struct NYCV8SessionScreen: View {
                         Text(model.indoorTitle ?? "PEDESTRIAN").font(.caption2).accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
+                        if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
                     if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(model.reverseSelected ? "R · Reverse":"D · Drive").font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel("Change drive gear").accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel("Controller connected")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)}
@@ -1173,6 +1181,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }else{
             (physicsError,installed)=simulation.legacyReconcile(massing:physicalMass,ground:physicalGround)
         }
+        if let indoor=frame.interior{
+            submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal)
+            return
+        }
+        interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
         let readyActorCells=Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).intersection(installed)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
@@ -1295,7 +1308,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !separateSimulation {
         let enableAudio=canMove && model.wantsSound() && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test")
         audio.setActive(enableAudio,epoch:frameEpoch)
-        if enableAudio && frame.interior==nil {
+        if enableAudio {
             audioElapsed+=timestep
             if audioElapsed>=0.1-1e-10 {
                 audioElapsed=max(0,audioElapsed-0.1)
@@ -1474,38 +1487,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         if driving && firstPerson && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
         encoder.endEncoding()
-        var indoorDrawn=0
-        var compositeParams=params,compositeMode=cameraMode,compositeWeather=weatherUniform
-        if let indoor=frame.interior{
-            if interiorRoom != indoor.room || interiorBuffer==nil{
-                let vertices=V13InteriorState.mesh(indoor.room)
-                let buffer=vertices.withUnsafeBufferPointer{p->MTLBuffer? in
-                    guard let base=p.baseAddress else{return nil}
-                    return admittedBuffer(base,p.count*MemoryLayout<SIMD4<Float>>.stride)
-                }
-                guard let buffer else{model.requestTrim();return}
-                interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count
-            }
-            guard let interiorPipeline,let interiorBuffer else{fatal("Interior resources unavailable");return}
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor=MTLClearColorMake(0.10,0.13,0.16,1)
-            pass.depthAttachment.loadAction = .clear
-            guard let indoorEncoder=command.makeRenderCommandEncoder(descriptor:pass) else{return}
-            compositeParams=SIMD4(Float(indoor.x),Float(indoor.z),aspect,frame.yaw)
-            compositeMode=SIMD4(2,indoor.room.floor,-1.65,0)
-            compositeWeather = .zero
-            var origin=SIMD2<Float>.zero
-            indoorEncoder.setRenderPipelineState(interiorPipeline)
-            indoorEncoder.setDepthStencilState(depth);indoorEncoder.setCullMode(.none)
-            indoorEncoder.setVertexBuffer(interiorBuffer,offset:0,index:0)
-            indoorEncoder.setVertexBytes(&compositeParams,length:16,index:1)
-            indoorEncoder.setVertexBytes(&origin,length:8,index:2)
-            indoorEncoder.setVertexBytes(&compositeMode,length:16,index:3)
-            indoorEncoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:interiorVertexCount)
-            indoorEncoder.endEncoding()
-            indoorDrawn=interiorVertexCount/3
-        }else{interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0}
-        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:compositeMode.w>0.5,params:compositeParams,mode:compositeMode,pressure:pressureLevel,weather:compositeWeather,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now
@@ -1516,7 +1498,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let slip=driving ? frame.driveDynamics.slip:0
             let heave=driving ? frame.driveDynamics.heave:0
             DispatchQueue.main.async { [weak model] in
-                model?.publishInterior(frame.interior)
+                model?.publishInterior(nil,notice:frame.interiorNotice)
                 model?.speedKPH=speed;model?.mapPose=pose;model?.altitude=flying ? Int(flight.altitude.rounded(.up)):0
                 model?.flightVertical=flying ? flight.verticalSpeed:0
                 model?.flightStatus=flight.blocked==0 ? "Clear":flight.blocked==1 ? "Streaming…":flight.blocked==2 ? "Clearance blocked":"No landing surface"
@@ -1529,7 +1511,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let issue=errors.compactMap{$0}.first
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
-        let resourcesReady=(frame.interior==nil || indoorDrawn>0) && (!separateSimulation || Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).isSubset(of:installed)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
+        let resourcesReady=(!separateSimulation || Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).isSubset(of:installed)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && personRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
@@ -1543,7 +1525,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+(interiorBuffer?.length ?? 0)
+        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
@@ -1593,7 +1575,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     width:proofWidth,height:proofHeight,x:stats.x,z:stats.z,altitude:flying ? flight.altitude:0,
                     flying:flying,resourcesReady:resourcesReady,terrainReady:terrainReady,
                     expectedMassing:expectedMassing,encodedMassing:count3D,expectedStatic:expectedStatic,encodedStatic:completedStatic,
-                    expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0,interiorRoom:frame.interior?.room.rawValue,interiorTriangles:indoorDrawn)
+                    expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0)
                 candidateResult=journal.completeScene(receipt,evidence:evidence,issue:issue)
             }else{candidateResult=nil}
             let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt)
@@ -1666,4 +1648,100 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         model.frameGovernor.submit()
         command.commit()
     }
+
+    // Interior render has its own genuine scene evidence. Outdoor demands
+    // were reconciled above, but no exterior GPU pass or shadow pass is
+    // encoded while inside. The caller holds the same draw lock/frame slot.
+    private func drawInterior(_ indoor:V13InteriorState,frame:V12SimulationFrame,pass:MTLRenderPassDescriptor,drawable:CAMetalDrawable,command:MTLCommandBuffer,device:MTLDevice,depth:MTLDepthStencilState,epoch:UInt64,now:Double,pressure:UInt32,thermal:Int)->Bool{
+        guard indoor.valid,let interiorPipeline,let hdr else{fatal("Invalid interior resources");return false}
+        func authorize(_ bytes:Int)->Bool{
+            !simulation.candidate || (model.journal.accepts(epoch) && model.journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory())))
+        }
+        if interiorRoom != indoor.room || interiorBuffer==nil{
+            let vertices=V13InteriorState.mesh(indoor.room)
+            let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
+            guard vertices.count%3==0,vertices.count/3>100,vertices.count/3<=4096,authorize(bytes) else{model.requestTrim();return false}
+            guard let buffer=vertices.withUnsafeBufferPointer({p->MTLBuffer? in
+                guard let base=p.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
+            }) else{model.requestTrim();return false}
+            interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count
+        }
+        guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
+              let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,authorize:authorize) else{model.requestTrim();return false}
+        var sent=false
+        defer{if !sent{hdr.release(scene)}}
+        pass.colorAttachments[0].texture=scene.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor=MTLClearColorMake(0.10,0.13,0.16,1)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture=scene.depth;pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store;pass.depthAttachment.clearDepth=1
+        guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else{return false}
+        var params=SIMD4<Float>(Float(indoor.x),Float(indoor.z),Float(drawable.texture.width)/Float(drawable.texture.height),frame.yaw)
+        var mode=SIMD4<Float>(2,indoor.room.floor,-1.65,0),origin=SIMD2<Float>.zero
+        encoder.setRenderPipelineState(interiorPipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
+        encoder.setVertexBuffer(buffer,offset:0,index:0)
+        encoder.setVertexBytes(&params,length:16,index:1);encoder.setVertexBytes(&origin,length:8,index:2);encoder.setVertexBytes(&mode,length:16,index:3)
+        let expected=interiorVertexCount/3
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:interiorVertexCount)
+        encoder.endEncoding()
+        let encoded=interiorVertexCount/3
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true) else{fatal("Indoor HDR composite failed");return false}
+        let journal=model.journal,semaphore=frames
+        guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes) else{
+            _=journal.finishGPUFrame(receipt);fatal("Indoor GPU ledger admission failed");return false
+        }
+        let candidate=simulation.candidate
+        let build=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""
+        let width=drawable.texture.width,height=drawable.texture.height
+        let observer=V8ObserverCheckpoint(x:frame.stats.x,z:frame.stats.z,yaw:Double(frame.yaw),parked:frame.parked,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
+        let cpuMS=(CACurrentMediaTime()-now)*1000
+        let sample=now-lastMetricLog>=1
+        if sample{lastMetricLog=now}
+        let publish=now-lastReport>=0.25
+        if publish{lastReport=now}
+        audio.setActive(false,epoch:epoch)
+        command.addCompletedHandler{[weak self] cb in
+            defer{hdr.release(scene);_=journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal()}
+            guard let self else{_=journal.finishGPUFrame(receipt);return}
+            guard cb.status == .completed else{
+                if journal.finishGPUFrame(receipt),journal.scopedFailure("Indoor GPU command failed",epoch:epoch){self.report("FAIL: Indoor GPU command failed",scope:epoch)}
+                return
+            }
+            let qualified:Bool,newEpoch:Bool
+            if candidate{
+                let evidence=V8RuntimeJournal.SceneEvidence(build:build,session:journal.session,epoch:epoch,tick:frame.tick,
+                    width:width,height:height,x:observer.x,z:observer.z,altitude:0,flying:false,resourcesReady:true,terrainReady:false,
+                    expectedMassing:0,encodedMassing:0,expectedStatic:0,encodedStatic:0,expectedTerrain:0,encodedTerrain:0,boroughVisible:0,
+                    interiorRoom:indoor.room.rawValue,interiorTriangles:encoded,expectedInteriorTriangles:expected)
+                let result=journal.completeScene(receipt,evidence:evidence,issue:nil)
+                qualified=result.accepted && result.qualified;newEpoch=result.newEpoch
+            }else{qualified=journal.finishGPUFrame(receipt);newEpoch=false}
+            guard qualified,journal.accepts(epoch) else{return}
+            let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
+            self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false)
+            journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
+            if sample || newEpoch{
+                journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) exteriorDraws=0")
+                DispatchQueue.main.async{[weak model=self.model] in
+                    guard let model,model.journal.accepts(epoch) else{return}
+                    model.persist(checkpoint:observer,scope:epoch)
+                    if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt)}
+                }
+            }
+            if publish{
+                DispatchQueue.main.async{[weak model=self.model] in
+                    guard let model,model.journal.accepts(epoch) else{return}
+                    model.publishInterior(indoor,notice:frame.interiorNotice)
+                    model.speedKPH=0
+                }
+                self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
+            }
+        }
+        command.present(drawable);sent=true;model.frameGovernor.submit();command.commit()
+        return true
+    }
+
 }

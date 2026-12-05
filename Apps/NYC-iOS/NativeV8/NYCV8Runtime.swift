@@ -86,6 +86,7 @@ final class V8RuntimeJournal {
         let expectedTerrain,encodedTerrain,boroughVisible:Int
         var interiorRoom:Int?=nil
         var interiorTriangles:Int?=nil
+        var expectedInteriorTriangles:Int?=nil
         var classification:String? {
             guard build.utf8.count==40,build.allSatisfy({"0123456789abcdef".contains($0)}),
                   width>0,height>0,width<=16384,height<=16384,x.isFinite,z.isFinite,altitude.isFinite,
@@ -94,9 +95,11 @@ final class V8RuntimeJournal {
             guard counts.allSatisfy({$0>=0 && $0<=100_000_000}),encodedMassing==expectedMassing,encodedStatic==expectedStatic,
                   encodedTerrain==expectedTerrain else{return nil}
             if let room=interiorRoom{
-                guard V13InteriorRoom(rawValue:room) != nil,let count=interiorTriangles,count>100,count<=4096 else{return nil}
+                guard V13InteriorRoom(rawValue:room) != nil,let count=interiorTriangles,count>100,count<=4096,
+                      count==expectedInteriorTriangles,encodedMassing==0,encodedStatic==0,encodedTerrain==0,boroughVisible==0 else{return nil}
                 return "interior"
             }
+            guard interiorTriangles==nil,expectedInteriorTriangles==nil else{return nil}
             if encodedMassing>100 && encodedStatic>100{return "urban"}
             // Require real non-water world geometry, not the analytic harbor
             // plane, sky, actors, HUD or a successful empty command.
@@ -706,6 +709,15 @@ enum V13InteriorRoom:Int,Codable,CaseIterable {
         case .platform:return [.init(x:-3,z:0,y:0.55,hx:0.75,hz:2.6,hy:0.55,color:0x76838a),.init(x:3,z:0,y:0.45,hx:0.65,hz:1.7,hy:0.45,color:0x566d75)]
         }
     }
+    var actionFeedback:String{
+        switch self{
+        case .lobby:return "Visitor guide read"
+        case .gallery:return "Art Deco model inspected"
+        case .cafe:return "Rest area visited"
+        case .concourse:return "Exhibit map read"
+        case .platform:return "Transit display inspected"
+        }
+    }
     var actionName:String{
         switch self{case .lobby:return "Read visitor guide";case .gallery:return "Inspect model";case .cafe:return "Rest";case .concourse:return "Read exhibit map";case .platform:return "Inspect transit display"}
     }
@@ -728,7 +740,7 @@ struct V13InteriorState:Codable,Equatable{
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
-        abs(px)<=4.65 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
+        abs(px)<=4.53 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
     }
     var interaction:Interaction{
         if abs(x)<=1.0 && z>=4.25{
@@ -760,8 +772,9 @@ struct V13InteriorState:Codable,Equatable{
     }
     mutating func move(x dx:Double,z dz:Double,dt:Double){
         guard dx.isFinite,dz.isFinite,dt.isFinite,dt>0 else{return}
-        let length=max(1,hypot(dx,dz)),d=min(dt,0.1)*3.2
-        let tx=x+dx/length*d,tz=z+dz/length*d
+        let ax=max(-1,min(1,dx)),az=max(-1,min(1,dz))
+        let length=max(1,hypot(ax,az)),d=min(dt,0.1)*3.2
+        let tx=x+ax/length*d,tz=z+az/length*d
         let n=max(1,Int(ceil(hypot(tx-x,tz-z)/0.08)))
         let sx=(tx-x)/Double(n),sz=(tz-z)/Double(n)
         for _ in 0..<n{
@@ -807,7 +820,30 @@ struct V13InteriorState:Codable,Equatable{
         for z in stride(from:-5.0,through:5.0,by:1.0){add(0,z,0.005,4.9,0.008,0.006,0x555e64)}
         for b in room.furniture{box(b)}
         if room == .gallery{
-            for b in room.furniture{add(b.x,b.z,1.42,0.35,0.35,0.32,0x557d93);add(b.x,b.z,1.85,0.15,0.15,0.12,0xc1bda4)}
+            // Stylized skyline exhibits, not reconstructed real interiors.
+            for (i,b) in room.furniture.enumerated(){
+                add(b.x,b.z,1.42,0.35,0.35,0.32,0x557d93)
+                add(b.x,b.z,1.85,0.20,0.20,0.12,0xc1bda4)
+                add(b.x,b.z,2.07+Double(i%2)*0.15,0.085,0.085,0.15+Double(i%2)*0.15,0xa4a9a7)
+            }
+        }else if room == .cafe{
+            for b in room.furniture{
+                add(b.x,b.z,0.93,0.82,0.82,0.045,0xbd9165)
+                for x in [-0.23,0.23]{add(b.x+x,b.z,1.055,0.09,0.09,0.075,0xe0ddd0)}
+            }
+            add(-4.88,0,2.1,0.04,2.4,0.36,0x4b655e)
+        }else if room == .concourse{
+            for x in [-4.88,4.88]{add(x,0,2.15,0.04,2.7,0.42,0x315c69)}
+        }else if room == .platform{
+            // A stationary fictional transit exhibit inside the existing
+            // nonwalkable furniture footprint; no real station mapping.
+            add(-3,0,1.35,0.70,2.55,0.55,0x9daab1)
+            for z in [-1.8,-0.6,0.6,1.8]{add(-2.29,z,1.53,0.025,0.40,0.24,0x344f62)}
+            add(-2.27,0,0.97,0.018,2.5,0.075,0x315c69)
+            for z in [-2.15,2.15]{add(-3,z,1.95,0.58,0.22,0.05,0x6b777d)}
+        }else{
+            add(-3,-1,1.15,1.25,0.6,0.05,0xc1a989)
+            add(-4.88,0,2.1,0.04,2.2,0.40,0x315c69)
         }
         if room.rawValue>=3{
             add(0,-3.4,0.012,4.7,0.12,0.012,0xd5a64b)

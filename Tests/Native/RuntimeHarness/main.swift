@@ -314,15 +314,17 @@ for room in V13InteriorRoom.allCases.reversed().dropLast(){
     pavilion.x=0;pavilion.z=4.8
     precondition(pavilion.interact() == .door(V13InteriorRoom(rawValue:room.rawValue-1)!))
 }
-precondition(pavilion.room == .lobby && pavilion.interaction == .none)
+precondition(pavilion.room == .lobby && pavilion.interaction == .door(.gallery))
 pavilion.z=4.8
 precondition(pavilion.interact() == .exit)
 pavilion.x=0;pavilion.z=-1
 for _ in 0..<100{pavilion.move(x:-1,z:0,dt:0.1)}
 precondition(pavilion.valid && pavilion.x > -1.5)
-var indoorEvidence=scene(currentScene,terrain:10)
-indoorEvidence.interiorRoom=0;indoorEvidence.interiorTriangles=120
+var indoorEvidence=scene(currentScene)
+indoorEvidence.interiorRoom=0;indoorEvidence.interiorTriangles=120;indoorEvidence.expectedInteriorTriangles=120
 precondition(indoorEvidence.classification=="interior")
+indoorEvidence.interiorTriangles=119
+precondition(indoorEvidence.classification==nil)
 indoorEvidence.interiorTriangles=0
 precondition(indoorEvidence.classification==nil)
 print("V13 pavilion all five rooms, amenities, collision, return and geometry evidence PASS")

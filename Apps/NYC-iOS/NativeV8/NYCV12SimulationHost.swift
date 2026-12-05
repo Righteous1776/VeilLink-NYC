@@ -21,6 +21,7 @@ struct V12SimulationFrame {
     let roofCovered:Bool
     let surfaceWater:V13SurfaceWater
     let interior:V13InteriorState?
+    let interiorNotice:String?
     let weatherPhase:String
     let timestep:Double
     let actors:V12ActorPresentation
@@ -73,6 +74,7 @@ final class V12SimulationHost {
     private var weather=V12Weather()
     private var surfaceWater=V13SurfaceWater()
     private var interior:V13InteriorState?
+    private var interiorNotice:String?
     private var previousTimeMode:V9TimeMode = .golden
     private var cameraRig=V10CameraRig()
     private var cadence=V12SimulationCadence()
@@ -296,12 +298,12 @@ final class V12SimulationHost {
                 let status=sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,0)==0 ? UInt32(NYC_DRIVE_NO_GROUND):nyc_world_restore_motion(world,&motion,0)
                 if status==UInt32(NYC_DRIVE_CLEAR) {
                     let restoredYaw=Float(extra?.viewYaw ?? saved.observer.yaw)
-                    if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson,reverse:sedan?.reverse ?? false){
+                    if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson,reverse:sedan?.reverse ?? false,indoor:saved.interior != nil){
                         guard nyc_world_restore_motion(world,&motion,1)==0 else{failure?("Player restore commit mismatch");return nil}
                         if sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,1)==0{failure?("Sedan continuation commit mismatch");return nil}
                         intent=committed;active=mode;previousMode=mode;yaw=committed.yaw;lookOffset=committed.look
                         transitionHeading=saved.heading;pendingPlayerRestore=nil;resumedMotion=true
-                        interior=saved.interior;model.setInteriorOccupied(interior != nil)
+                        interior=saved.interior;interiorNotice=interior == nil ? nil:"Indoor state restored"
                         model.journal.record("restoreV3","player mode=\(mode.rawValue) restored after native clearance")
                     }else{reject("generation changed at commit")}
                 }else if status != UInt32(NYC_DRIVE_WAITING) && status != UInt32(NYC_DRIVE_COLLISION){reject("no valid ground")}
@@ -314,18 +316,34 @@ final class V12SimulationHost {
         var changedInterior=false
         if canMove,!facadeComparison,pendingPlayerRestore==nil,active == .walk,intent.pending==nil,
            model.takeInteriorAction(generation:intent.generation){
+            // Existing native restore preflight includes dynamic actors, unlike
+            // the simpler static spawn probe. Outdoor position stays unchanged.
+            let walk=nyc_world_walk_stats(world)
+            var anchor=NYCPlayerMotion(mode:2,heading:-Double(yaw),speed:0,altitude:0,verticalSpeed:0,
+                walkDistance:walk.distance,lean:0,wheel:0,crank:0,pitch:0,roll:0,rotor:0)
+            func clearAnchor()->Bool{walk.ready != 0 && nyc_world_restore_motion(world,&anchor,0)==NYC_DRIVE_CLEAR}
             if var space=interior{
                 let action=space.interact()
                 if action == .exit{
-                    if nyc_world_probe_spawn(world,0,0.35)==NYC_DRIVE_CLEAR{
-                        interior=nil;model.setInteriorOccupied(false);changedInterior=true
-                        model.journal.record("interior","returned to exterior anchor")
-                    }else{model.journal.record("interior","return anchor obstructed; retained indoor state")}
-                }else{interior=space;changedInterior=true;model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")}
-            }else if nyc_world_walk_stats(world).ready != 0 && nyc_world_probe_spawn(world,0,0.35)==NYC_DRIVE_CLEAR{
-                interior=V13InteriorState();model.setInteriorOccupied(true);changedInterior=true
-                model.journal.record("interior","fictional pavilion entered from verified walking anchor")
-            }
+                    if clearAnchor(){
+                        if model.commitInteriorAction(generation:intent.generation,occupied:false){
+                            guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior return commit mismatch");return nil}
+                            interior=nil;interiorNotice=nil;changedInterior=true
+                            model.journal.record("interior","returned to verified exterior anchor")
+                        }
+                    }else{interiorNotice="Return area occupied · retry";model.journal.record("interior","return anchor obstructed; retained indoor state")}
+                }else if action != .none && model.commitInteriorAction(generation:intent.generation,occupied:true){
+                    interior=space;changedInterior=true
+                    interiorNotice=action == .amenity ? space.room.actionFeedback:nil
+                    model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")
+                }
+            }else if clearAnchor(){
+                if model.commitInteriorAction(generation:intent.generation,occupied:true){
+                    guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior entry commit mismatch");return nil}
+                    interior=V13InteriorState();interiorNotice="Fictional city pavilion";changedInterior=true
+                    model.journal.record("interior","fictional pavilion entered from verified walking anchor")
+                }
+            }else{interiorNotice="Clear walkway required · retry"}
         }
         var enteredParkedVehicle=false
         var modeChanged=false
@@ -523,7 +541,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 
