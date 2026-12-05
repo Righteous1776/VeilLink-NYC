@@ -185,7 +185,11 @@ final class V12ActorSimulation {
         var rows=[NYCTrafficCheckpointCar](repeating:NYCTrafficCheckpointCar(),count:Int(NYC_TRAFFIC_CAPACITY))
         let count=rows.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture(core.traffic,&meta,$0.baseAddress,UInt32($0.count)))}
         let cars=rows.prefix(count).map{V12TrafficCheckpoint.Car(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
-        let traffic=V12TrafficCheckpoint(tick:meta.tick,turns:meta.turns,cursor:meta.cursor,nextID:meta.nextID,junctionCursor:meta.junctionCursor,target:meta.target,cars:cars)
+        var traffic=V12TrafficCheckpoint(tick:meta.tick,turns:meta.turns,cursor:meta.cursor,nextID:meta.nextID,junctionCursor:meta.junctionCursor,target:meta.target,cars:cars)
+        var words=[UInt32](repeating:0,count:Int(NYC_TRAFFIC_TRIP_WORD_CAPACITY))
+        let tripCount=words.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture_trips(core.traffic,$0.baseAddress,UInt32($0.count)))}
+        guard tripCount>=3 else{return nil}
+        traffic.tripWords=Array(words.prefix(tripCount))
         let value=V12ActorCheckpoint(traffic:traffic,pedestrians:core.pedestrians?.capture(),elapsed:elapsed)
         return value.valid ? value:nil
     }
@@ -198,6 +202,14 @@ final class V12ActorSimulation {
         var meta=NYCTrafficCheckpointMeta(tick:t.tick,turns:t.turns,cursor:t.cursor,nextID:t.nextID,junctionCursor:t.junctionCursor,target:t.target)
         let rows=t.cars.map{NYCTrafficCheckpointCar(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
         guard rows.withUnsafeBufferPointer({nyc_traffic_restore(core.traffic,&meta,$0.baseAddress,UInt32($0.count))}) != 0 else{return false}
+        if let words=t.tripWords {
+            guard words.withUnsafeBufferPointer({nyc_traffic_restore_trips(core.traffic,$0.baseAddress,UInt32($0.count))}) != 0 else{
+                // Reject the continuation without retaining a partial actor restore.
+                var empty=NYCTrafficCheckpointMeta(tick:0,turns:0,cursor:0,nextID:1,junctionCursor:0,target:0)
+                _ = nyc_traffic_restore(core.traffic,&empty,nil,0)
+                return false
+            }
+        }
         if let p=saved.pedestrians { _ = core.pedestrians?.restore(p) }
         elapsed=saved.elapsed;actorAccumulator=0
         return true

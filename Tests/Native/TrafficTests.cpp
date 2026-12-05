@@ -150,6 +150,33 @@ int main(){
     assert(nyc_traffic_restore(fleet,&fm,&fc,1));
     for(int i=0;i<10;++i)nyc_traffic_step(fleet,0,0,.1);
     assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].speed<1.2&&poses[0].speed>1);
+    // Stop on a deterministic long service lane; continue after dwell,
+    // and restore exact route/dwell state through the versioned extension.
+    for(int i=0;i<300;++i){
+        nyc_traffic_step(fleet,0,0,.1);
+        nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY);
+        if(poses[0].x>14.97f&&poses[0].x<15.01f&&poses[0].speed==0)break;
+    }
+    assert(poses[0].x>14.97f&&poses[0].x<15.01f&&poses[0].speed==0);
+    NYCTrafficCheckpointMeta dwellMeta{};NYCTrafficCheckpointCar dwellCars[NYC_TRAFFIC_CAPACITY]{};
+    uint32_t words[NYC_TRAFFIC_TRIP_WORD_CAPACITY]{};
+    auto dwellCount=nyc_traffic_capture(fleet,&dwellMeta,dwellCars,NYC_TRAFFIC_CAPACITY);
+    auto wordCount=nyc_traffic_capture_trips(fleet,words,NYC_TRAFFIC_TRIP_WORD_CAPACITY);
+    assert(dwellCount==1&&wordCount>=12);
+    auto* resumedBus=nyc_traffic_create(lanes,3);assert(resumedBus);
+    nyc_traffic_enable_fleet(resumedBus,1);
+    assert(nyc_traffic_restore(resumedBus,&dwellMeta,dwellCars,dwellCount));
+    assert(nyc_traffic_restore_trips(resumedBus,words,wordCount));
+    auto oldVersion=words[0];words[0]=99;
+    assert(!nyc_traffic_restore_trips(resumedBus,words,wordCount));words[0]=oldVersion;
+    for(int i=0;i<150;++i){
+        nyc_traffic_step(fleet,0,0,.1);nyc_traffic_step(resumedBus,0,0,.1);
+        assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1);
+        assert(nyc_traffic_copy(resumedBus,restoredPoses,NYC_TRAFFIC_CAPACITY)==1);
+        assert(poses[0].x==restoredPoses[0].x&&poses[0].speed==restoredPoses[0].speed);
+    }
+    assert(poses[0].x>15.5f);
+    nyc_traffic_destroy(resumedBus);
     nyc_traffic_destroy(fleet);
     // Real directed OD path through multiple connectors, not local greedy choice.
     const NYCLane odLanes[]={{0,0,1,0,20},{30,0,1,0,20},{60,0,1,0,20},{90,0,1,0,20},{0,40,1,0,20}};

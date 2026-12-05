@@ -53,6 +53,7 @@ struct NYCTraffic {
         uint64_t retry=0;
         size_t cursor=0;
         std::vector<uint32_t> route;
+        uint32_t stopLane=UINT32_MAX,dwell=0;
     };
     std::array<Trip,cap> trips{};
     size_t routeOwner=0;
@@ -100,12 +101,25 @@ struct NYCTraffic {
         }
         return {};
     }
+    Trip& tripFor(size_t i){
+        auto&trip=trips[i];const auto&c=cars[i];
+        if(trip.actor!=c.id){
+            trip=Trip{};trip.actor=c.id;
+            trip.goal=uint32_t((uint64_t(c.id)*2654435761ULL)%lanes.size());
+        }
+        return trip;
+    }
+    // Synthetic service stops on sufficiently long lanes. Not NYC MTA stop inventory.
+    double busStop(uint32_t lane)const {
+        const auto&l=lanes[lane];
+        return l.length>=70 && lane%4==0 ? double(l.length)*.55:-1;
+    }
     void planOne(const std::map<uint32_t,uint32_t>&load){
         if(!fleet||lanes.size()<2)return;
         for(size_t n=0;n<cars.size();++n){
-            const size_t i=(routeOwner+n)%cars.size();const auto&c=cars[i];auto&trip=trips[i];
-            if(!c.used){trip=Trip{};continue;}
-            if(trip.actor!=c.id){trip=Trip{};trip.actor=c.id;trip.goal=uint32_t((uint64_t(c.id)*2654435761ULL)%lanes.size());}
+            const size_t i=(routeOwner+n)%cars.size();const auto&c=cars[i];
+            if(!c.used){trips[i]=Trip{};continue;}
+            auto&trip=tripFor(i);
             if(c.link>=0||stats.tick<trip.retry)continue;
             if(!trip.route.empty()&&trip.cursor+1<trip.route.size()&&trip.route[trip.cursor]==c.lane)continue;
             // A stable OD target; on arrival/unreachable component try a
@@ -214,11 +228,22 @@ struct NYCTraffic {
         for(size_t i=0;i<cars.size();++i){
             const auto&c=cars[i];if(!c.used||c.link>=0)continue;
             const auto&l=lanes[c.lane];
+            auto&trip=tripFor(i);
+            if(kind(c.id)==3&&trip.dwell>0){--trip.dwell;continue;}
             const auto light=signal(c.lane);
             const bool stop=outgoing[c.lane].empty()||light==NYC_SIGNAL_RED||light==NYC_SIGNAL_AMBER;
             double gap=std::max(0.0,double(l.length)-(stop?radius(c.id)+.3:0.0)-c.s);
             for(const auto&o:cars)if(o.used&&o.link<0&&o.lane==c.lane&&o.s>c.s)
                 gap=std::min(gap,std::max(0.0,o.s-c.s-this->gap(c.id,o.id)));
+            if(kind(c.id)==3&&trip.stopLane!=c.lane){
+                const double stopAt=busStop(c.lane);
+                if(stopAt>=0){
+                    if(c.s>stopAt+.02)trip.stopLane=c.lane;
+                    else if(stopAt-c.s<=.02 && c.v<=.3){
+                        trip.stopLane=c.lane;trip.dwell=80;continue;
+                    }else gap=std::min(gap,std::max(0.0,stopAt-c.s));
+                }
+            }
             const double desired=std::min(limit(c.id),std::sqrt(2.0*(kind(c.id)==3?2.0:3.0)*gap));
             velocities[i]=std::clamp(desired,c.v-.45,c.v+(kind(c.id)==3?.11:.2));
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
@@ -237,7 +262,7 @@ struct NYCTraffic {
             c.progress+=delta;c.v=delta*10;
             if(c.progress>=curve.length-1e-6){
                 c.lane=curve.link.to;c.s=0;c.link=-1;c.progress=0;++turns;
-                auto&trip=trips[size_t(&c-cars.data())];
+                auto&trip=tripFor(size_t(&c-cars.data()));trip.stopLane=UINT32_MAX;trip.dwell=0;
                 if(trip.actor==c.id&&trip.cursor+1<trip.route.size()&&trip.route[trip.cursor+1]==c.lane)++trip.cursor;
                 else {trip.route.clear();trip.cursor=0;}
             }
@@ -250,7 +275,7 @@ struct NYCTraffic {
             auto load=[&](uint32_t lane){auto it=laneLoad.find(lane);return it==laneLoad.end()?0u:it->second;};
             for(size_t j=0;j<cars.size();++j){
                 size_t i=(start+j)%cars.size();auto&c=cars[i];
-                if(!c.used||c.link>=0||outgoing[c.lane].empty())continue;
+                if(!c.used||c.link>=0||outgoing[c.lane].empty()||trips[i].dwell>0)continue;
                 const auto state=signal(c.lane);
                 const double remaining=lanes[c.lane].length-c.s;
                 if(state==NYC_SIGNAL_RED||state==NYC_SIGNAL_AMBER){
@@ -354,7 +379,9 @@ struct NYCTraffic {
                 }
             }
             if(!clear)continue;
-            *free={true,id,nextID++,s,0};++added;++stats.active;++stats.spawned;
+            *free={true,id,nextID++,s,0};
+            trips[size_t(free-cars.begin())]=Trip{};
+            ++added;++stats.active;++stats.spawned;
         }
         cursor=(cursor+(candidates.size()<=256?17:std::max(size_t(1),scanned)))%candidates.size();
     }
@@ -538,6 +565,52 @@ extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double 
 }
 extern "C" NYCTrafficStats nyc_traffic_stats(const NYCTraffic*t){return t?t->stats:NYCTrafficStats{};}
 
+extern "C" uint32_t nyc_traffic_capture_trips(const NYCTraffic*t,uint32_t*out,uint32_t capacity){
+    if(!t||!out||capacity<3)return 0;
+    uint32_t n=3,count=0;
+    for(uint32_t i=0;i<t->cars.size();++i){
+        const auto&c=t->cars[i];const auto&v=t->trips[i];
+        if(!c.used||v.actor!=c.id)continue;
+        if(v.route.size()>512||n+9+v.route.size()>capacity)return 0;
+        out[n++]=i;out[n++]=v.actor;out[n++]=v.goal;
+        out[n++]=uint32_t(v.retry);out[n++]=uint32_t(v.retry>>32);
+        out[n++]=uint32_t(v.cursor);out[n++]=v.stopLane;out[n++]=v.dwell;
+        out[n++]=uint32_t(v.route.size());
+        for(auto lane:v.route)out[n++]=lane;
+        ++count;
+    }
+    out[0]=1;out[1]=uint32_t(t->routeOwner);out[2]=count;return n;
+}
+extern "C" int nyc_traffic_restore_trips(NYCTraffic*t,const uint32_t*w,uint32_t count){
+    if(!t||!w||count<3||count>NYC_TRAFFIC_TRIP_WORD_CAPACITY||w[0]!=1||w[1]>=cap||w[2]>cap)return 0;
+    try{
+        std::array<NYCTraffic::Trip,cap> next{};
+        uint32_t pos=3;
+        for(uint32_t j=0;j<w[2];++j){
+            if(count-pos<9)return 0;
+            uint32_t slot=w[pos++],actor=w[pos++],goal=w[pos++];
+            uint64_t retry=w[pos++];retry|=uint64_t(w[pos++])<<32;
+            uint32_t cursor=w[pos++],stop=w[pos++],dwell=w[pos++],len=w[pos++];
+            if(slot>=cap||!t->cars[slot].used||t->cars[slot].id!=actor||next[slot].actor||
+               goal>=t->lanes.size()||retry>316224100||dwell>80||len>512||len>count-pos||
+               (len?cursor>=len:cursor!=0)||(stop!=UINT32_MAX&&stop!=t->cars[slot].lane)||
+               (dwell&&(t->kind(actor)!=3||stop==UINT32_MAX||t->cars[slot].link>=0)))return 0;
+            auto&v=next[slot];v.actor=actor;v.goal=goal;v.retry=retry;v.cursor=cursor;v.stopLane=stop;v.dwell=dwell;
+            for(uint32_t k=0;k<len;++k){
+                uint32_t lane=w[pos++];
+                if(lane>=t->lanes.size())return 0;
+                if(k){
+                    const auto&out=t->outgoing[v.route.back()];
+                    if(std::none_of(out.begin(),out.end(),[&](uint32_t i){return t->curves[i].link.to==lane;}))return 0;
+                }
+                v.route.push_back(lane);
+            }
+            if(len&&(v.route[cursor]!=t->cars[slot].lane||v.route.back()!=goal))return 0;
+        }
+        if(pos!=count)return 0;
+        t->trips=std::move(next);t->routeOwner=w[1];return 1;
+    }catch(...){return 0;}
+}
 extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
     if(!t||!m||!out||capacity<cap)return 0;
     *m={t->stats.tick,t->turns,uint64_t(t->cursor),t->nextID,uint32_t(t->junctionCursor),t->stats.target};

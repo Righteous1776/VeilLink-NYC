@@ -35,8 +35,9 @@ struct V12TrafficCheckpoint:Codable,Equatable {
     let tick,turns,cursor:UInt64
     let nextID,junctionCursor,target:UInt32
     let cars:[Car]
+    var tripWords:[UInt32]? = nil
     var valid:Bool {
-        guard tick<=316_224_000,cursor<=100_000,nextID>0,nextID<UInt32.max-48,junctionCursor<48,target<=48,cars.count<=48 else{return false}
+        guard tick<=316_224_000,cursor<=100_000,nextID>0,nextID<UInt32.max-48,junctionCursor<48,target<=48,cars.count<=48,(tripWords.map{$0.count>=3 && $0.count<=26000} ?? true) else{return false}
         return Set(cars.map(\.id)).count==cars.count && Set(cars.map(\.slot)).count==cars.count && cars.allSatisfy{$0.valid && $0.id<nextID}
     }
 }
