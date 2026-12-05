@@ -2,6 +2,7 @@
 import {build} from 'esbuild';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
@@ -13,10 +14,12 @@ await build({
     import * as THREE from 'three/webgpu';
     import {buildCityGrid} from './city-grid.js';
     import {buildLandmarks} from './landmarks.js';
+    const addGeometryAudit = ${addGeometryAudit.toString()};
     globalThis.nycCaptureStatic=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), landmarks=buildLandmarks(scene);
       if(!grid.nativeStatic)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
+      const emittedScopes={};
       const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
@@ -29,6 +32,7 @@ await build({
         const rgb=override??(obj.material?.color?.getHex()??0xb0b6bb);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
+        addGeometryAudit(emittedScopes,category,g,obj.material,count);
         for(let inst=0;inst<count;inst++){
           if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrices);world.multiplyMatrices(obj.matrixWorld,matrices);}
           else world.copy(obj.matrixWorld);
@@ -46,10 +50,15 @@ await build({
       for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
       landmarks.group.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats};
+      return {triangles:out,stats,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'static.js'),
-  plugins:[{name:'capture-original-ground',setup(b){b.onLoad({filter:/city-grid\.js$/},async args=>{
+  plugins:[{name:'capture-original-ground',setup(b){
+    b.onLoad({filter:/landmarks\\.js$/},async args=>{
+      if(resolve(args.path)!==resolve(root,'landmarks.js'))return;
+      return {contents:injectManhattanAudit(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
+    });
+    b.onLoad({filter:/city-grid\.js$/},async args=>{
     if(resolve(args.path)!==original)return;
     const source=await readFile(args.path,'utf8');
     if(source.split(anchor).length!==2)throw Error('ground capture anchor changed');

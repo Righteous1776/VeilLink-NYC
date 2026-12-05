@@ -1,9 +1,12 @@
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {buildStaticPack} from './static-chunks.mjs';
+import {attachLandmarkAudit} from './landmark-audit.mjs';
 const input=resolve('Build/V8Capture'),output=resolve(process.argv[2]||'Build/NativeWorld');
 const read=async name=>JSON.parse(await readFile(resolve(input,name),'utf8'));
-const {binary,index}=buildStaticPack(await read('static.json'),await read('static-provenance.json'));
+const capture=await read('static.json');
+const {binary,index}=buildStaticPack(capture,await read('static-provenance.json'));
+attachLandmarkAudit(index,capture,'static');
 await mkdir(output,{recursive:true});
 await writeFile(resolve(output,'world-static.bin'),binary);
 await writeFile(resolve(output,'world-static.index.json'),JSON.stringify(index)+'\n');

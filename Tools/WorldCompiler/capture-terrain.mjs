@@ -2,6 +2,7 @@ import {build} from 'esbuild';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {createHash} from 'node:crypto';
+import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture'),original=resolve(root,'boroughs.js');
 await mkdir(out,{recursive:true});
@@ -11,11 +12,12 @@ await build({stdin:{resolveDir:root,sourcefile:'native-terrain-entry.js',content
 import * as THREE from 'three/webgpu';
 import {buildBoroughs} from './boroughs.js';
 const capturedLandmarkRGB = ${capturedLandmarkRGB.toString()};
+const addGeometryAudit = ${addGeometryAudit.toString()};
 globalThis.nycCaptureTerrain=()=>{
  const scene=new THREE.Scene(), group=buildBoroughs(scene).nativeTerrain;
  scene.updateMatrixWorld(true);
  const triangles=[],p=new THREE.Vector3(),matrix=new THREE.Matrix4(),world=new THREE.Matrix4();
- const stats={ground:0,landmark:0,landmarkSwatches:{}};
+ const stats={ground:0,landmark:0,landmarkSwatches:{}},emittedScopes={};
  group.traverse(obj=>{
    if(!obj.isMesh||!obj.visible)return;
    const pos=obj.geometry?.attributes?.position,idx=obj.geometry?.index;
@@ -26,6 +28,7 @@ globalThis.nycCaptureTerrain=()=>{
      const key=rgb.toString(16).padStart(6,'0');
      stats.landmarkSwatches[key]=(stats.landmarkSwatches[key]??0)+1;
    }
+   addGeometryAudit(emittedScopes,ground?'ground':'landmark',obj.geometry,obj.material,obj.isInstancedMesh?obj.count:1);
    const n=idx?idx.count:pos.count;
    if(n%3)throw Error('nontriangle terrain');
    for(let inst=0;inst<(obj.isInstancedMesh?obj.count:1);inst++){
@@ -45,15 +48,15 @@ globalThis.nycCaptureTerrain=()=>{
  for(const key of ['6b9e8c','9e9482']){
    if(!stats.landmarkSwatches[key])throw Error('original copper/granite swatch missing: '+key);
  }
- return {triangles,stats};
+ return {triangles,stats,sourceScopes:group.userData.nativeSourceAudit,emittedScopes};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'terrain.js'),
 plugins:[{name:'original-borough-list',setup(b){b.onLoad({filter:/boroughs\.js$/},async args=>{
  if(resolve(args.path)!==original)return;
- const source=injectLandmarkSwatches(await readFile(args.path,'utf8'));
+ const source=injectBoroughAudit(injectLandmarkSwatches(await readFile(args.path,'utf8')));
  if(source.split(anchor).length!==2)throw Error('borough capture anchor changed');
  patched++;
- return {contents:source.replace(anchor,'  parts.build(group); scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
+ return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
 });}}]});
 if(patched!==1)throw Error('borough hook count');
 const provenance={};
