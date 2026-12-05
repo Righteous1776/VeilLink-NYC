@@ -7,6 +7,7 @@ import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterial
 import {createAttributeCapture,injectBoroughUV} from './geometry-attributes.mjs';
 import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {sourceScope,injectTerrainRestoration} from './landmark-restoration.mjs';
+import {injectLibertyHD} from './liberty-hd.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture'),original=resolve(root,'boroughs.js');
 await mkdir(out,{recursive:true});
@@ -60,7 +61,7 @@ globalThis.nycCaptureTerrain=()=>{
  for(const key of ['6b9e8c','9e9482']){
    if(!stats.landmarkSwatches[key])throw Error('original copper/granite swatch missing: '+key);
  }
- return {triangles,stats,sourceScopes:group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
+ return {triangles,stats,sourceScopes:group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes,libertyEnhancement:group.userData.nativeLibertyEnhancement};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'terrain.js'),
 plugins:[{name:'original-borough-list',setup(b){
@@ -70,10 +71,10 @@ plugins:[{name:'original-borough-list',setup(b){
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
  if(resolve(args.path)!==original)return;
- const source=injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(injectUrbanBorough(await readFile(args.path,'utf8')))))));
+ const source=injectLibertyHD(injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(injectUrbanBorough(await readFile(args.path,'utf8'))))))));
  if(source.split(anchor).length!==2)throw Error('borough capture anchor changed');
  patched++;
- return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
+ return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; group.userData.nativeLibertyEnhancement=nativeLibertyEnhancement; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
 });}}]});
 if(patched!==1)throw Error('borough hook count');
 const provenance={};

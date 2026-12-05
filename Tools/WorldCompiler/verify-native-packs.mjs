@@ -6,6 +6,7 @@ import {verifyMaterialPack} from './material-protocol.mjs';
 import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
 import {verifyLandUse} from './urban-environment.mjs';
+import {verifyLibertyEnhancement} from './liberty-hd.mjs';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
 const packs=[['lines','nyc-native-lines.v1',64,48],['massing','nyc-native-massing.v2',64,48],['skyline','nyc-native-massing.v2',256,48],['static','nyc-native-static.v1',64,48],['scenery','nyc-native-static.v1',64,48],['street','nyc-native-static.v1',64,48],['boroughs','nyc-native-boroughs.v1',256,64],['terrain','nyc-native-static.v1',256,48]];
 for(const [name,schema,cell,record] of packs){
@@ -21,6 +22,7 @@ for(const [name,schema,cell,record] of packs){
   const attributes=verifyAttributePack(index,attributeData);
   if(name==='static'||name==='terrain'){
     const coverage=verifyLandmarkCoverage(index,data,materialData,attributeData,name);
+    if(name==='terrain')console.log('Liberty HD geometry verified: '+JSON.stringify(verifyLibertyEnhancement(index.libertyEnhancement,index,coverage)));
     for(const key of ['empire-state','chrysler','statue-of-liberty'])if(coverage[key])console.log('Landmark restoration '+key+': '+JSON.stringify(coverage[key]));
   }
   console.log('Geometry attributes '+name+': '+JSON.stringify(attributes));

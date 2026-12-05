@@ -9,6 +9,7 @@ const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
 const capture=await read('terrain.json');
 const {binary,index,materialBinary,attributeBinary}=buildStaticPack(capture,await read('terrain-provenance.json'),256);
 index.landmarkSwatches=capture.stats.landmarkSwatches;
+index.libertyEnhancement=capture.libertyEnhancement;
 for(const rgb of [0x6b9e8c,0x9e9482]){
   let found=false;
   for(let offset=12;offset<binary.length;offset+=16){if(binary.readFloatLE(offset)===rgb){found=true;break;}}
