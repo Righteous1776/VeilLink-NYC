@@ -8,7 +8,7 @@ const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
 const original=resolve(root,'city-grid.js');
 const anchor='  group.add(swInstanced, curbInstanced);';
-let patched=0;
+let patched=0,landmarkPatched=0;
 await build({
   stdin:{resolveDir:root,sourcefile:'native-static-entry.js',contents:`
     import * as THREE from 'three/webgpu';
@@ -54,8 +54,9 @@ await build({
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'static.js'),
   plugins:[{name:'capture-original-ground',setup(b){
-    b.onLoad({filter:/landmarks\\.js$/},async args=>{
+    b.onLoad({filter:/landmarks\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'landmarks.js'))return;
+      landmarkPatched++;
       return {contents:injectManhattanAudit(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
     });
     b.onLoad({filter:/city-grid\.js$/},async args=>{
@@ -73,7 +74,7 @@ await build({
     `),loader:'js',resolveDir:dirname(args.path)};
   });}}]
 });
-if(patched!==1)throw Error('static capture hook count');
+if(patched!==1||landmarkPatched!==1)throw Error('static capture hook count');
 const provenance={};
 for(const name of ['city-grid.js','landmarks.js','city-config.js','nyc-geodata.js','tsl-materials.js']){
   provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
