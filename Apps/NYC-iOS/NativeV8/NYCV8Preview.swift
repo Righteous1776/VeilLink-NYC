@@ -23,7 +23,7 @@ final class NYCV8PreviewModel: ObservableObject {
         retireSession{[weak self] drained in
             guard let self else{return}
             if drained {
-                if automatic && (UIApplication.shared.applicationState != .active || UInt64(os_proc_available_memory())<768*1024*1024 || !self.hasRecoveryCheckpoint()) {
+                if automatic && (UIApplication.shared.applicationState != .active || UInt64(os_proc_available_memory())<768*1024*1024 || !self.hasRecoveryCheckpoint(verifyDisk:true)) {
                     self.status="FAIL: automatic recovery refused after retirement; reopen app";self.journal.record("scope","recovery admission refused after drain");self.persist();return
                 }
                 perform(resume)
@@ -75,9 +75,13 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
-    func hasRecoveryCheckpoint(epoch:UInt64?=nil)->Bool{
-        guard Self.candidateEnabled,let r=Self.v3.load(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
+    func hasRecoveryCheckpoint(epoch:UInt64?=nil,verifyDisk:Bool=false)->Bool{
+        guard Self.candidateEnabled,let r=verifyDisk ? Self.v3.load():Self.v3.cachedReadback(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
         return true
+    }
+    static func hasSavedObserver()->Bool {
+        if candidateEnabled, v3.cachedReadback() != nil{return true}
+        return V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey)) != nil
     }
     static func savedCheckpoint()->V8ObserverCheckpoint? {
         if candidateEnabled,let r=v3.load(){return r.state.observer}
@@ -636,7 +640,7 @@ private struct NYCV8SessionScreen: View {
                         }
                         settingsAction("Resume saved observer",icon:"arrow.clockwise"){
                             settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)
-                        }.disabled(model.retiring || NYCV8PreviewModel.savedCheckpoint()==nil)
+                        }.disabled(model.retiring || !NYCV8PreviewModel.hasSavedObserver())
                         settingsAction("Restart from origin",icon:"location"){
                             settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)
                         }.disabled(model.retiring)

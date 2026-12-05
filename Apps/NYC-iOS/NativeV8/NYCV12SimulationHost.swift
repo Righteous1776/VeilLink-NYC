@@ -307,6 +307,7 @@ final class V12SimulationHost {
             }
         }
         var enteredParkedVehicle=false
+        var modeChanged=false
         if canMove,!resumedMotion,pendingPlayerRestore==nil,let target=intent.pending {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
@@ -396,11 +397,15 @@ final class V12SimulationHost {
                     guard nyc_world_restore_motion(world,&m,1)==0 else{failure?("Parked vehicle restore mismatch");return nil}
                     enteredParkedVehicle=true
                 }
-                active=target; yaw = -Float(transitionHeading); lookOffset=0
+                // Resolve the same local input generation, not a newer UI
+                // request. The first published pose now uses the committed
+                // perspective and gear, with neutral controls for this tick.
+                guard intent.resolve(target,generation:intent.generation,decision:.accept,heading:transitionHeading) else{failure?("Local transition snapshot mismatch");return nil}
+                modeChanged=true;active=intent.active;yaw=intent.yaw;lookOffset=intent.look
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
         }
-        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion
+        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged
         let input=acceptsControls ? intent.effectiveInput : SIMD2<Double>.zero
         let motionStep=resumedMotion || holdForProof ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))

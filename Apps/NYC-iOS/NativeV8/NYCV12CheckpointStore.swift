@@ -69,6 +69,8 @@ final class V12CheckpointStore {
     private var pending:(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)?
     private var draining=false
     private var lastError:String?
+    // Last validated disk readback; UI polls never wait on the disk queue.
+    private var verified:V12CheckpointRecord?
     // Bounded route arrays (48x512 traffic and 96x64 pedestrian lanes)
     // can exceed the former 64 KiB JSON envelope after Base64 encoding.
     private let maxBytes=512*1024
@@ -101,13 +103,27 @@ final class V12CheckpointStore {
         guard validBuild else{return nil}
         return [inspect("A.json"),inspect("B.json")].compactMap(record).max{$0.sequence<$1.sequence}
     }
-    func load()->V12CheckpointRecord?{queue.sync{loadInternal()}}
+    func cachedReadback()->V12CheckpointRecord?{
+        lock.lock();defer{lock.unlock()};return verified
+    }
+    // Explicit restore/inspection revalidates both slots, including any
+    // changes since the last successful write.
+    func load()->V12CheckpointRecord?{
+        queue.sync{
+            let current=loadInternal()
+            lock.lock();verified=current;lock.unlock()
+            return current
+        }
+    }
     func error()->String?{lock.lock();defer{lock.unlock()};return lastError}
     func activate(session:String){
-        lock.lock();active=session;pending=nil;lock.unlock()
+        lock.lock();active=session;pending=nil;verified=nil;lastError=nil;lock.unlock()
         // An already admitted write may finish, but no retired writer can
         // commit after this barrier returns. Session creation is infrequent.
-        queue.sync{}
+        queue.sync{
+            let current=loadInternal()
+            lock.lock();if active==session{verified=current};lock.unlock()
+        }
     }
     func submit(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState){
         lock.lock()
@@ -127,17 +143,25 @@ final class V12CheckpointStore {
             guard let next=pending else{draining=false;lock.unlock();return}
             pending=nil;let accepted=active==next.session;lock.unlock()
             guard accepted else{continue}
-            do{try write(session:next.session,epoch:next.epoch,frameID:next.frameID,state:next.state);lock.lock();lastError=nil;lock.unlock()}
-            catch{lock.lock();lastError=String(describing:error);lock.unlock()}
+            do{
+                let record=try write(session:next.session,epoch:next.epoch,frameID:next.frameID,state:next.state)
+                lock.lock()
+                if active==next.session{if let record{verified=record};lastError=nil}
+                lock.unlock()
+            }catch{
+                lock.lock()
+                if active==next.session{lastError=String(describing:error)}
+                lock.unlock()
+            }
         }
     }
-    private func write(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)throws{
+    private func write(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState)throws->V12CheckpointRecord?{
         let a=inspect("A.json"),b=inspect("B.json")
         if case .protected=a{throw Fault.protected}
         if case .protected=b{throw Fault.protected}
         let old=[a,b].compactMap(record).max{$0.sequence<$1.sequence}
         if let old,old.session==session,
-           (old.epoch>epoch || (old.epoch==epoch && old.frameID>=frameID) || old.state.tick>state.tick){return}
+           (old.epoch>epoch || (old.epoch==epoch && old.frameID>=frameID) || old.state.tick>state.tick){return old}
         let high=old?.sequence ?? 0
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
@@ -161,5 +185,6 @@ final class V12CheckpointStore {
         let target=(record(a)?.sequence ?? 0)<=(record(b)?.sequence ?? 0) ? "A.json":"B.json"
         try envelope.write(to:url(target),options:.atomic)
         guard record(inspect(target))==r else{throw Fault.readback}
+        return r
     }
 }

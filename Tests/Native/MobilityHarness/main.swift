@@ -120,3 +120,14 @@ check(!deadline.expired(generation:11,now:109),"stale deadline cannot reject new
 deadline.clear()
 check(!deadline.expired(generation:10,now:120),"resolved request clears deadline")
 print("V13 bounded mobility request deadline PASS")
+
+var localTransition=V10MobilityState()
+check(localTransition.restoreMode(.sedan,token:0,yaw:0,look:0.4,firstPerson:true,reverse:true),"restore first person reverse")
+localTransition.request(.orbit)
+let transitionToken=localTransition.generation
+var simulationCopy=localTransition
+check(localTransition.resolve(.orbit,generation:transitionToken,decision:.accept,heading:0),"owner commits orbit")
+check(simulationCopy.resolve(.orbit,generation:transitionToken,decision:.accept,heading:0),"snapshot mirrors same committed token")
+check(simulationCopy.active == .orbit && !simulationCopy.firstPerson && !simulationCopy.reverseSelected && simulationCopy.pending==nil && simulationCopy.look==0,"first frame uses committed mode")
+check(simulationCopy.driveCommand.gas==0 && simulationCopy.driveCommand.brake==0,"transition controls neutral")
+print("V13 consistent first transition snapshot PASS")
