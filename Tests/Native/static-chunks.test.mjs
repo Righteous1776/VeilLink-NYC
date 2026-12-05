@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {splitTriangle,buildStaticPack} from '../../Tools/WorldCompiler/static-chunks.mjs';
+test('triangle clipping preserves negative-cell boundaries and vertical faces',()=>{
+  const p=splitTriangle([[-16,0,-16],[80,0,-16],[32,0,80]]);
+  assert.ok(p.length>3);
+  const wall=splitTriangle([[64,0,0],[64,100,0],[64,0,80]]);
+  assert.ok(wall.length>1 && wall.every(v=>v.x===1));
+  assert.equal(splitTriangle([[0,0,0],[0,0,0],[0,0,1]]).length,0);
+  assert.throws(()=>splitTriangle([[NaN,0,0],[1,0,0],[0,0,1]]));
+});
+test('deterministic cell-local records, original colors and category counts',()=>{
+  const capture={triangles:[-16,0,-16,80,0,-16,32,0,80,0x987654,2, 1,0,1,1,100,1,1,0,10,0x123456,1]};
+  const a=buildStaticPack(capture,{}),b=buildStaticPack(capture,{});
+  assert.deepEqual(a.index,b.index);assert.ok(a.binary.equals(b.binary));
+  assert.deepEqual(a.index.counts,{landmark:1,ground:1});
+  for(let i=0;i<a.binary.length;i+=16){
+    assert.ok(a.binary.readFloatLE(i)>=0&&a.binary.readFloatLE(i)<=64);
+    assert.ok(a.binary.readFloatLE(i+8)>=0&&a.binary.readFloatLE(i+8)<=64);
+    assert.ok([0x987654,0x123456].includes(a.binary.readFloatLE(i+12)));
+  }
+});
