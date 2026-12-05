@@ -153,9 +153,10 @@ struct V12ActorPresentation {
     let pedestrians:[V12PedestrianPose]
     let signals:[NYCTrafficSignalPose]
     let busDoors:[UInt32:Float]
+    let busIndicators:[UInt32:UInt32]
     let elapsed:Double
     var audioSources:[V12AudioSource] {traffic.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
-    static let empty=Self(traffic:[],pedestrians:[],signals:[],busDoors:[:],elapsed:0)
+    static let empty=Self(traffic:[],pedestrians:[],signals:[],busDoors:[:],busIndicators:[:],elapsed:0)
 }
 
 /// Worker validates the pack and transfers ownership exactly once. The
@@ -192,7 +193,7 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,elapsed:elapsed)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
@@ -205,6 +206,7 @@ final class V12ActorSimulation {
     }
     private var signalPoses:[NYCTrafficSignalPose]=[]
     private var busDoors:[UInt32:Float]=[:]
+    private var busIndicators:[UInt32:UInt32]=[:]
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
@@ -320,7 +322,13 @@ final class V12ActorSimulation {
         poses.removeAll(keepingCapacity:true)
         poses.append(contentsOf:copyBuffer.prefix(count))
         busDoors.removeAll(keepingCapacity:true)
-        for p in poses {let phase=nyc_traffic_bus_door(assets.traffic,p.id);if phase>0{busDoors[p.id]=phase}}
+        busIndicators.removeAll(keepingCapacity:true)
+        for p in poses where nyc_traffic_vehicle_kind(p.id,1)==3 {
+            let phase=nyc_traffic_bus_door(assets.traffic,p.id)
+            if phase>0{busDoors[p.id]=phase}
+            let indicator=nyc_traffic_indicator(assets.traffic,p.id)
+            if indicator>0{busIndicators[p.id]=indicator}
+        }
         if let p=assets.pedestrians {
             if stepped {
                 var services=[V13TransitService]()

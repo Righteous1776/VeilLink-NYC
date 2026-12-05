@@ -155,8 +155,10 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
             metal=mix(.22f,.70f,glass);
             emission+=v9EnvRGB(0xff0a12)*tail*(.75f+1.5f*in.state.y);
             emission+=v9EnvRGB(0xd9efff)*(.45f*pod+1.35f*head)*smoothstep(.60f,1.15f,e.state.x);
-            // Turn indicators need a future simulation-owned signal state;
-            // render their source lenses but do not invent a blinking state.
+            // Fractional variant bits are the simulation-owned blink snapshot.
+            uint blink=uint(round(fract(in.state.w)*8.0f));
+            float on=(blink==1u&&p.x>=0)||(blink==2u&&p.x<0)?1.0f:0.0f;
+            emission+=v9EnvRGB(0xff9a14)*max(turnFront,turnRear)*on*2.0f;
         }else if(part==7){base=v9EnvRGB(0x202020);rough=.9f;metal=0;}else if(part==8){rough=.24f;metal=.75f;float2 q=float2(p.z-(p.z<0?-3.6f:3.6f),p.y-.48f);float angle=atan2(q.y,q.x);float lug=(1-smoothstep(.009f,.024f,abs(length(q)-.205f)))*(1-smoothstep(.08f,.22f,abs(sin(angle*5.0f))));base=mix(base,v9EnvRGB(0x53595f),lug*.7f);}
         float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
         float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,base,rough,metal,vis,e)+emission;

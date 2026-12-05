@@ -26,6 +26,20 @@ int main(){
     assert(nyc_traffic_completed_turns(u)>0);
     assert(nyc_traffic_peak_concurrent_turns(u)==1);
     nyc_traffic_destroy(u);
+    // A bus approaching a known connector indicates its actual turn;
+    // the signal switches with authoritative tick and survives restore.
+    auto*indicator=nyc_traffic_create(connected,2);assert(indicator&&nyc_traffic_set_links(indicator,&link,1));
+    nyc_traffic_enable_fleet(indicator,1);
+    NYCTrafficCheckpointMeta im{0,0,0,13,0,0};
+    NYCTrafficCheckpointCar ic{0,12,0,0,-1,90,0,0};
+    assert(nyc_traffic_restore(indicator,&im,&ic,1));
+    assert(nyc_traffic_indicator(indicator,12)==2);
+    assert(nyc_traffic_indicator(indicator,99)==0);
+    for(int i=0;i<5;++i)nyc_traffic_step(indicator,-10,0,.1);
+    assert(nyc_traffic_indicator(indicator,12)==0);
+    for(int i=0;i<5;++i)nyc_traffic_step(indicator,-10,0,.1);
+    assert(nyc_traffic_indicator(indicator,12)==2);
+    nyc_traffic_destroy(indicator);
     const NYCLane separate[]={{-100,-50,1,0,100},{10,-40,0,1,80},{-100,50,1,0,100},{10,60,0,1,80}};
     const NYCLaneLink separateLinks[]={{0,1,0,-50,8,-50,10,-48,10,-40},{2,3,0,50,8,50,10,52,10,60}};
     auto*parallel=nyc_traffic_create(separate,4);assert(parallel);

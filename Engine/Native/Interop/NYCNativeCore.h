@@ -115,6 +115,9 @@ void nyc_traffic_step(NYCTraffic *traffic,double x,double z,double seconds);
 uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t capacity);
 // Read-only presentation phase derived from authoritative remaining dwell ticks.
 float nyc_traffic_bus_door(const NYCTraffic *traffic,uint32_t actor);
+// Active amber indicator: 0 off, 1 model +X, 2 model -X.
+// Derived from committed or uniquely planned connector and simulation clock.
+uint32_t nyc_traffic_indicator(const NYCTraffic *traffic,uint32_t actor);
 // Remaining service dwell ticks (zero while driving). Read only.
 uint32_t nyc_traffic_bus_dwell(const NYCTraffic *traffic,uint32_t actor);
 // Compiled offline curb-matched stops. Install before any actors are admitted.

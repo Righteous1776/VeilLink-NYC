@@ -139,7 +139,7 @@ struct NYCTraffic {
                 trip.goal=goal->first;
                 try{trip.route=route(c.lane,trip.goal,load);}catch(...){trip.route.clear();}
                 trip.cursor=0;trip.retry=stats.tick+(trip.route.size()>1?0:100);
-                if(trip.route.size()<2){trip.route.clear();trip.goal=goal->first+1;}
+                if(trip.route.size()<2){trip.route.clear();trip.goal=uint32_t((uint64_t(goal->first)+1)%lanes.size());}
                 routeOwner=(i+1)%cars.size();break;
             }
             // A stable OD target; on arrival/unreachable component try a
@@ -486,6 +486,38 @@ extern "C" uint32_t nyc_traffic_bus_dwell(const NYCTraffic*t,uint32_t actor){
     for(size_t i=0;i<t->cars.size();++i){
         const auto&c=t->cars[i];const auto&v=t->trips[i];
         if(c.used&&c.id==actor&&v.actor==actor&&c.link<0&&c.v<=.01)return v.dwell;
+    }
+    return 0;
+}
+extern "C" uint32_t nyc_traffic_indicator(const NYCTraffic*t,uint32_t actor){
+    if(!t||(t->stats.tick%10)>=5)return 0;
+    for(size_t i=0;i<t->cars.size();++i){
+        const auto&c=t->cars[i];
+        if(!c.used||c.id!=actor)continue;
+        const auto&l=t->lanes[c.lane];
+        const auto&trip=t->trips[i];
+        int link=c.link;
+        if(link<0){
+            if(l.length-c.s>18||trip.dwell)return 0;
+            const auto&out=t->outgoing[c.lane];
+            if(trip.actor==actor&&trip.cursor+1<trip.route.size()&&trip.route[trip.cursor]==c.lane){
+                const uint32_t next=trip.route[trip.cursor+1];
+                for(auto k:out)if(t->curves[k].link.to==next){link=int(k);break;}
+            }else if(out.size()==1)link=int(out.front());
+        }
+        if(link<0)return 0;
+        const auto&curve=t->curves[size_t(link)];
+        const auto&to=t->lanes[curve.link.to];
+        double cross=l.dx*to.dz-l.dz*to.dx;
+        const double dot=l.dx*to.dx+l.dz*to.dz;
+        if(std::abs(cross)<.25){
+            if(dot>0)return 0;
+            // U-turn: use connector's actual lateral departure.
+            cross=l.dx*(curve.zs[8]-curve.zs[0])-l.dz*(curve.xs[8]-curve.xs[0]);
+            if(std::abs(cross)<.05)return 0;
+        }
+        // Actor model +X maps to (dz,-dx) in world coordinates.
+        return cross<0?1:2;
     }
     return 0;
 }
