@@ -128,12 +128,33 @@ jobs:
       - run: |
           set -eu
           APP=Build/V8Device/Build/Products/NativeRC-iphoneos/VeilLinkNYC.app
+          /usr/libexec/PlistBuddy -c "Delete :NYCBuildCommit" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Add :NYCBuildCommit string $GITHUB_SHA" "$APP/Info.plist"
           node Tools/WorldCompiler/verify-native-packs.mjs "$APP/NativeWorld"
           python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-RC1-UNSIGNED-arm64
           path: Build/V8RC/
+          if-no-files-found: error
+  rc-acceptance:
+    needs: [ios-device-rc, ios-visual-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-RC1-UNSIGNED-arm64
+          path: Build/V8RC
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-Simulator-Visual-Evidence
+          path: Build/V8Visual
+      - run: python3 Tests/Native/verify-rc-evidence.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V8-RC1-Automated-Acceptance
+          path: Build/V8RC/automated-acceptance.json
           if-no-files-found: error
   world-compiler:
     runs-on: ubuntu-24.04

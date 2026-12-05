@@ -8,6 +8,7 @@ source=Path("Build/NativeWorld").resolve()
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC", "wrong RC bundle"
 assert info["CFBundleShortVersionString"]=="0.8.0", "wrong RC version"
+assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"],"missing build provenance"
 assert "iPhoneOS" in info["CFBundleSupportedPlatforms"], "not an iOS device app"
 exe=app/info["CFBundleExecutable"]
 def run(*a):return subprocess.check_output(a,text=True)
