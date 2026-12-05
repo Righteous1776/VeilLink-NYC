@@ -106,3 +106,18 @@ second = .init(id:2,bus:second.bus,boardedAt:second.boardedAt,stopToken:second.s
 duplicate.passengers!.append(second)
 check(!duplicate.valid,"duplicate cabin slots rejected")
 print("V13 cabin slot persistence and local pose PASS")
+
+let commute=V13PopulationPolicy(hour:8),night=V13PopulationPolicy(hour:23)
+check(commute.phase==0 && night.phase==3 && night.target(cap:96,streetDensity:1)<commute.target(cap:96,streetDensity:1),"day/night schedule")
+check(commute.target(cap:32,streetDensity:1)<=32 && commute.target(cap:96,streetDensity:0.4)<commute.target(cap:96,streetDensity:1),"pressure and spatial density")
+let network:[[Double]]=[[-80,0,-20,0,1,1],[-20,0,40,0,1,2],[40,0,100,0,1,3],[100,0,40,0,1,4],[40,0,-20,0,1,5],[-20,0,-80,0,1,0]]
+let scheduled=try V12PedestrianSimulation(rows:network)
+check(scheduled.restore(.init(people:[.init(id:1,route:0,s:55,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:0)),"schedule fixture")
+for _ in 0..<500{scheduled.advance(x:0,z:0,dt:0.1,target:0,hour:8)}
+check(scheduled.plannedTrips>0 && scheduled.arrivals>0 && scheduled.poses.count==1,"directed schedule arrival")
+let scheduleState=scheduled.capture()
+let scheduledRestore=try V12PedestrianSimulation(rows:network)
+check(scheduledRestore.restore(scheduleState) && scheduledRestore.capture()==scheduleState,"itinerary checkpoint")
+let broken=V12PedestrianCheckpoint(people:[.init(id:1,route:0,s:1,speed:0,distance:0,visits:0,deferred:0,itinerary:.init(phase:0,path:[0,3],dwell:0,retry:5))],nextID:2,tick:0)
+check(!scheduledRestore.restore(broken),"disconnected itinerary rejected")
+print("V13 scheduled destinations, local density and checkpoint PASS")

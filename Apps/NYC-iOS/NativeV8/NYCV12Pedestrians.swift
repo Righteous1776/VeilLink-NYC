@@ -57,8 +57,23 @@ struct V13TransitService {
     let token:UInt64
     let doorX,doorZ:Double
 }
+// Stylized world-time schedule, not actual Census or observed NYC footfall.
+struct V13PopulationPolicy {
+    let phase:Int
+    let demand:Double
+    init(hour:Double){
+        let h=hour.isFinite ? (hour.truncatingRemainder(dividingBy:24)+24).truncatingRemainder(dividingBy:24):13.5
+        if h>=6 && h<10 {phase=0;demand=0.95}      // commute
+        else if h>=10 && h<16 {phase=1;demand=0.86} // errands
+        else if h>=16 && h<21 {phase=2;demand=1.0} // evening
+        else {phase=3;demand=0.36}                 // late night
+    }
+    func target(cap:Int,streetDensity:Double)->Int{
+        Int((Double(max(0,min(96,cap)))*demand*max(0.40,min(1,streetDensity))).rounded())
+    }
+}
 final class V12PedestrianSimulation {
-    private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0;var deferred=0.0 }
+    private struct Person { var id:UInt32;var route:Int;var s,speed,distance:Double;var visits:UInt32=0;var deferred=0.0;var itinerary:V12PedestrianCheckpoint.Itinerary? = nil }
     private let routes:[V12PedestrianRoute]
     private var cells:[V12SimulationCell:[Int]]=[:]
     private var people:[Person]=[]
@@ -75,6 +90,11 @@ final class V12PedestrianSimulation {
     private var candidateCell:V12SimulationCell?
     private var candidates:[Int]=[]
     private var tick:UInt64=0
+    private var itineraryOwner=0
+    private(set) var scheduledTarget=0
+    private(set) var plannedTrips:UInt64=0
+    private(set) var arrivals:UInt64=0
+    var scheduledPeople:Int {people.filter{$0.itinerary != nil}.count}
     private var poseCache:[V12PedestrianPose]=[]
     private(set) var nearUpdates:UInt64=0
     private(set) var farUpdates:UInt64=0
@@ -141,14 +161,22 @@ final class V12PedestrianSimulation {
     }
     var poses:[V12PedestrianPose] {poseCache}
     func capture()->V12PedestrianCheckpoint {
-        .init(people:people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)},passengers:passengers.isEmpty ? nil:passengers,nextID:nextID,tick:tick)
+        .init(people:people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred,itinerary:$0.itinerary)},passengers:passengers.isEmpty ? nil:passengers,nextID:nextID,tick:tick)
     }
     func canRestore(_ state:V12PedestrianCheckpoint)->Bool {
-        state.valid && state.people.allSatisfy{$0.route<routes.count && $0.s<=routes[$0.route].length+1e-8}
+        state.valid && state.people.allSatisfy{p in
+            guard p.route<routes.count,p.s<=routes[p.route].length+1e-8 else{return false}
+            guard let plan=p.itinerary else{return true}
+            if plan.path.isEmpty{return plan.dwell==0}
+            guard plan.path.first==p.route,plan.path.allSatisfy({$0<routes.count}),
+                  let goal=plan.path.last,routes[goal].spawnable,!routes[goal].crossing else{return false}
+            if plan.dwell>0 && (plan.path.count != 1 || routes[p.route].crossing){return false}
+            return zip(plan.path,plan.path.dropFirst()).allSatisfy{routes[$0.0].links.contains($0.1)}
+        }
     }
     @discardableResult func restore(_ state:V12PedestrianCheckpoint)->Bool {
         guard canRestore(state) else{return false}
-        people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)}
+        people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred,itinerary:$0.itinerary)}
         passengers=state.passengers ?? []
         // Old records omitted slots. Allocate once, then preserve across saves.
         for i in passengers.indices where passengers[i].seat==nil{
@@ -157,7 +185,7 @@ final class V12PedestrianSimulation {
             passengers[i].seat=(0..<12).first{!occupied.contains($0)}
         }
         transitMotions.removeAll(keepingCapacity:true)
-        tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;candidateCell=nil;candidates=[]
+        tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;itineraryOwner=0;candidateCell=nil;candidates=[]
         poseCache=people.map{pose($0)}
         return true
     }
@@ -218,19 +246,83 @@ final class V12PedestrianSimulation {
         }
         poseCache=people.map{pose($0)}
     }
-    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
+    // Spatial demand from original sidewalk route coverage, not invented
+    // administrative district labels. Bounded nine-cell lookup.
+    private func density(_ x:Double,_ z:Double)->Double{
+        let c=Self.cell(x,z)
+        var total=0
+        for dx in -1...1 {for dz in -1...1{
+            total+=min(32,cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))]?.count ?? 0)
+        }}
+        return min(1,0.40+Double(total)/100)
+    }
+    private func planOne(_ policy:V13PopulationPolicy){
+        guard !people.isEmpty else{return}
+        for k in 0..<people.count{
+            let i=(itineraryOwner+k)%people.count,p=people[i]
+            if routes[p.route].crossing{continue}
+            if let old=p.itinerary,old.phase==policy.phase,(!old.path.isEmpty || tick<old.retry){continue}
+            let origin=pose(p)
+            // Bounded directed graph walk. Only real reachable sidewalks
+            // may become goals; crossing and corner tracks are transit edges.
+            var queue=[p.route],parent=[p.route:-1],head=0
+            var best:Int?=nil,score = -Double.infinity
+            let angle=Double((UInt64(p.id)*37+UInt64(policy.phase)*73)%360)*Double.pi/180
+            while head<queue.count && head<128{
+                let id=queue[head];head+=1
+                let r=routes[id],gx=(r.ax+r.bx)*0.5,gz=(r.az+r.bz)*0.5
+                let dx=gx-origin.x,dz=gz-origin.z,d=hypot(dx,dz)
+                if id != p.route && r.spawnable && d>=18 && d<=160 {
+                    let alignment=(dx*cos(angle)+dz*sin(angle))/d
+                    let local=density(gx,gz)
+                    let distanceWeight=policy.phase==0 ? 100.0:policy.phase==3 ? 30.0:60.0
+                    let value=alignment*0.4-abs(d-distanceWeight)/120+(policy.phase==3 ? -local:local)*0.45
+                    if value>score{best=id;score=value}
+                }
+                for n in r.links where parent[n]==nil && parent.count<256{parent[n]=id;queue.append(n)}
+            }
+            var path=[Int]()
+            if var n=best{
+                while n>=0 && path.count<64{path.append(n);n=parent[n] ?? -1}
+                if path.last==p.route{path.reverse()}else{path.removeAll()}
+            }
+            people[i].itinerary = .init(phase:policy.phase,path:path,dwell:0,retry:tick+50)
+            if !path.isEmpty{plannedTrips &+= 1}
+            itineraryOwner=(i+1)%people.count
+            return
+        }
+    }
+    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,hour:Double?=nil,reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
         while accumulator>=0.1-1e-10 {
             accumulator=max(0,accumulator-0.1)
-            step(x:x,z:z,target:max(0,min(Self.capacity,target)),playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0,reserveCrossing:reserveCrossing)
+            let policy=hour.map{V13PopulationPolicy(hour:$0)}
+            let cap=max(0,min(Self.capacity,target))
+            let demand=policy?.target(cap:cap,streetDensity:density(x,z)) ?? cap
+            scheduledTarget=demand
+            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0,policy:policy,reserveCrossing:reserveCrossing)
         }
     }
-    private func step(x:Double,z:Double,target:Int,playerRadius:Double,reserveCrossing:(V12PedestrianRoute)->Bool) {
+    private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,reserveCrossing:(V12PedestrianRoute)->Bool) {
         tick &+= 1
         let before=people.count
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
         retired+=before-people.count
+        if let policy{
+            // Gradual, off-near-field retirement after demand declines.
+            if tick%10==0 && people.count+passengers.count>target,
+               let i=people.indices.filter({i in
+                   let p=people[i],q=pose(p)
+                   return routes[p.route].spawnable && hypot(q.x-x,q.z-z)>130
+               }).max(by:{a,b in
+                   let p=pose(people[a]),q=pose(people[b])
+                   return hypot(p.x-x,p.z-z)<hypot(q.x-x,q.z-z)
+               }){
+                people.remove(at:i);retired+=1
+            }
+            planOne(policy)
+        }
         // Snapshot-based avoidance; no order-dependent position reads.
         let old=people.map{pose($0)}
         var neighbors:[V12SimulationCell:[Int]]=[:]
@@ -251,6 +343,15 @@ final class V12PedestrianSimulation {
             var p=people[i]
             let preferred=1.0+Double(p.id%9)*0.08
             let r=routes[p.route],point=old[i]
+            if policy != nil,var plan=p.itinerary,plan.path.count==1,plan.path.first==p.route,
+               p.s>=r.length*0.5 && !r.crossing {
+                if plan.dwell==0 {
+                    plan.dwell=20+plan.phase*15+Int(p.id%11);arrivals &+= 1
+                }
+                plan.dwell-=1
+                if plan.dwell==0{plan.path=[];plan.retry=tick}
+                p.itinerary=plan;p.speed=0;p.deferred=0;people[i]=p;continue
+            }
             // Near actors retain 10 Hz. Outside 128 m, stagger alternate
             // ticks by ID; never accumulate more than one deferred quantum.
             let far = !r.crossing && hypot(point.x-x,point.z-z)>128
@@ -280,6 +381,8 @@ final class V12PedestrianSimulation {
                         let score=ux*cos(phase)+uz*sin(phase)-(back < -0.8 ? 1.5:0)
                         if score>best {best=score;next=id}
                     }
+                    if policy != nil,let plan=p.itinerary,plan.path.count>1,plan.path.first==p.route,
+                       r.links.contains(plan.path[1]){next=plan.path[1]}
                     let n=routes[next]
                     if n.crossing {
                         // No opposing pedestrians on the same directed track pair.
@@ -296,6 +399,11 @@ final class V12PedestrianSimulation {
                         }
                     }else{p.route=next;p.s=0;p.visits &+= 1;transitions+=1}
                 }
+            }
+            if p.route != people[i].route,var plan=p.itinerary {
+                if plan.path.count>1 && plan.path[1]==p.route{plan.path.removeFirst()}
+                else{plan.path=[];plan.dwell=0;plan.retry=tick}
+                p.itinerary=plan
             }
             people[i]=p
         }

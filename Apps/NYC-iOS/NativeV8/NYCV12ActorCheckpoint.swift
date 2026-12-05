@@ -1,16 +1,28 @@
 import Foundation
 
 struct V12PedestrianCheckpoint:Codable,Equatable {
+    struct Itinerary:Codable,Equatable {
+        let phase:Int
+        var path:[Int]
+        var dwell:Int
+        var retry:UInt64
+        var valid:Bool {
+            (0...3).contains(phase) && path.count<=64 &&
+            path.allSatisfy{(0..<500_000).contains($0)} &&
+            Set(path).count==path.count && (0...90).contains(dwell) && retry<=316_224_100
+        }
+    }
     struct Person:Codable,Equatable {
         let id:UInt32
         let route:Int
         let s,speed,distance:Double
         let visits:UInt32
         let deferred:Double
+        var itinerary:Itinerary? = nil
         var valid:Bool {
             id>0 && route>=0 && route<500_000 && s.isFinite && (0...10_000).contains(s) &&
             speed.isFinite && (0...2).contains(speed) && distance.isFinite && (0...100_000_000).contains(distance) &&
-            deferred.isFinite && (0...0.100001).contains(deferred)
+            deferred.isFinite && (0...0.100001).contains(deferred) && (itinerary?.valid ?? true)
         }
     }
     struct Passenger:Codable,Equatable {

@@ -200,6 +200,10 @@ final class V12ActorSimulation {
     private var onboardPassengers:[V12PedestrianCheckpoint.Passenger]=[]
     private var hasBusInterior=false
     private var observer=SIMD2<Double>.zero
+    var populationMetrics:(target:Int,scheduled:Int,trips:UInt64,arrivals:UInt64) {
+        guard let p=assets?.pedestrians else{return (0,0,0,0)}
+        return (p.scheduledTarget,p.scheduledPeople,p.plannedTrips,p.arrivals)
+    }
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0)}
         return (p.crossingCount,p.crossingEntries,p.crossingWaits)
@@ -269,7 +273,7 @@ final class V12ActorSimulation {
         elapsed=saved.elapsed;actorAccumulator=0
         return true
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,parked:V12ParkedSedan?=nil) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,parked:V12ParkedSedan?=nil) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         var restored=false
         if let received {
@@ -309,7 +313,7 @@ final class V12ActorSimulation {
             }
             if accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true) {
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
-                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,reserveCrossing:reserve)
+                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,reserveCrossing:reserve)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 stepped=true
             }else{error="Traffic obstacle or active crossing snapshot rejected"}
