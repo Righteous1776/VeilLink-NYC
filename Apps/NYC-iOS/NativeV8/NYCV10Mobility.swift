@@ -207,7 +207,27 @@ struct V10CameraRig {
 
 
 // Pure event classifier; no UI or hardware on the simulation/render thread.
-enum V13VehicleHaptic:Equatable {case impact,traction,suspension}
+enum V13VehicleHaptic:Equatable {
+    case impact,traction,suspension
+    struct Pulse:Equatable {
+        let time:Double
+        let intensity,sharpness:Float
+    }
+    var pulses:[Pulse] {
+        switch self{
+        case .impact:return [.init(time:0,intensity:0.90,sharpness:0.65),.init(time:0.055,intensity:0.36,sharpness:0.25)]
+        case .traction:return [.init(time:0,intensity:0.30,sharpness:0.85),.init(time:0.065,intensity:0.38,sharpness:0.75),.init(time:0.13,intensity:0.24,sharpness:0.65)]
+        case .suspension:return [.init(time:0,intensity:0.42,sharpness:0.28)]
+        }
+    }
+}
+// Output fallback order is deterministic and never duplicates a successful event.
+enum V13HapticOutput:Equatable {
+    case controller,device,uiKit
+    static func candidates(controller:Bool,device:Bool)->[Self]{
+        (controller ? [.controller]:[]) + (device ? [.device]:[]) + [.uiKit]
+    }
+}
 struct V13VehicleHapticGate {
     private var previous:(time:Double,speed:Double,blocked:UInt32,heave:Double)?
     private var lastEvent = -Double.infinity

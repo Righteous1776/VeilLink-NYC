@@ -219,6 +219,10 @@ final class NYCV8PreviewModel: ObservableObject {
     private var vehicleHapticPaused=false
     private var vehicleHapticGate=V13VehicleHapticGate()
     private var vehicleHapticEngine:CHHapticEngine?
+    private weak var vehicleHapticController:GCController?
+    private var controllerHapticEngine:CHHapticEngine?
+    private var controllerHapticPlayer:CHHapticPatternPlayer?
+    private var deviceHapticPlayer:CHHapticPatternPlayer?
     func toggleVehicleHaptics(){
         vehicleHapticsEnabled.toggle()
         UserDefaults.standard.set(vehicleHapticsEnabled,forKey:"NYC.V13.vehicleHaptics")
@@ -228,37 +232,65 @@ final class NYCV8PreviewModel: ObservableObject {
         vehicleHapticPaused=value
         if value{stopVehicleHaptics()}
     }
+    // Main-queue only; selection follows the same input controller.
+    func setVehicleHapticController(_ controller:GCController?){
+        guard vehicleHapticController !== controller else{return}
+        stopVehicleHaptics()
+        vehicleHapticController=controller
+    }
     private func stopVehicleHaptics(){
         vehicleHapticGate.reset()
+        try? controllerHapticPlayer?.stop(atTime:CHHapticTimeImmediate)
+        try? deviceHapticPlayer?.stop(atTime:CHHapticTimeImmediate)
+        controllerHapticPlayer=nil;deviceHapticPlayer=nil
+        controllerHapticEngine?.stop(completionHandler:nil)
         vehicleHapticEngine?.stop(completionHandler:nil)
-        vehicleHapticEngine=nil
+        controllerHapticEngine=nil;vehicleHapticEngine=nil
     }
     // Called only from the main-queue render receipt, at most four times/sec.
     func sampleVehicleHaptics(mode:V10MobilityMode,now:Double,speed:Double,blocked:UInt32,slip:Double,heave:Double){
         guard vehicleHapticsEnabled,!vehicleHapticPaused,!retiring,requestedMode==nil,activeMode==mode,
               mode.powered,UIApplication.shared.applicationState == .active else{vehicleHapticGate.reset();return}
         guard let event=vehicleHapticGate.sample(now:now,speed:speed,blocked:blocked,slip:slip,heave:heave) else{return}
-        if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+        // Controller capabilities are independent of the phone Taptic Engine.
+        let connected=vehicleHapticController.flatMap{selected in
+            GCController.controllers().first{$0 === selected}
+        }
+        let haptics=connected?.haptics
+        let controllerSupported=haptics?.supportedLocalities.contains(.default) ?? false
+        let deviceSupported=CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        let events=event.pulses.map{p in CHHapticEvent(eventType:.hapticTransient,parameters:[
+            .init(parameterID:.hapticIntensity,value:p.intensity),.init(parameterID:.hapticSharpness,value:p.sharpness)],relativeTime:p.time)}
+        for output in V13HapticOutput.candidates(controller:controllerSupported,device:deviceSupported){
             do{
                 let engine:CHHapticEngine
-                if let current=vehicleHapticEngine{engine=current}
-                else{engine=try CHHapticEngine();engine.isAutoShutdownEnabled=true;vehicleHapticEngine=engine}
-                try engine.start()
-                let pulses:[(Double,Float,Float)]
-                switch event{
-                case .impact:pulses=[(0,0.90,0.65),(0.055,0.36,0.25)]
-                case .traction:pulses=[(0,0.30,0.85),(0.065,0.38,0.75),(0.13,0.24,0.65)]
-                case .suspension:pulses=[(0,0.42,0.28)]
+                switch output{
+                case .controller:
+                    if let current=controllerHapticEngine{engine=current}
+                    else{
+                        guard let made=haptics?.createEngine(withLocality:.default) else{continue}
+                        made.isAutoShutdownEnabled=true;controllerHapticEngine=made;engine=made
+                    }
+                case .device:
+                    if let current=vehicleHapticEngine{engine=current}
+                    else{engine=try CHHapticEngine();engine.isAutoShutdownEnabled=true;vehicleHapticEngine=engine}
+                case .uiKit:
+                    UIImpactFeedbackGenerator(style:event == .impact ? .heavy:event == .traction ? .light:.medium).impactOccurred()
+                    return
                 }
-                let events=pulses.map{p in CHHapticEvent(eventType:.hapticTransient,parameters:[
-                    .init(parameterID:.hapticIntensity,value:p.1),.init(parameterID:.hapticSharpness,value:p.2)],relativeTime:p.0)}
-                let pattern=try CHHapticPattern(events:events,parameters:[])
-                let player=try engine.makePlayer(with:pattern)
+                try engine.start()
+                let player=try engine.makePlayer(with:CHHapticPattern(events:events,parameters:[]))
                 try player.start(atTime:CHHapticTimeImmediate)
+                if output == .controller{controllerHapticPlayer=player}else{deviceHapticPlayer=player}
                 return
-            }catch{vehicleHapticEngine=nil}
+            }catch{
+                if output == .controller{
+                    controllerHapticPlayer=nil;controllerHapticEngine?.stop(completionHandler:nil);controllerHapticEngine=nil
+                }else{
+                    deviceHapticPlayer=nil;vehicleHapticEngine?.stop(completionHandler:nil);vehicleHapticEngine=nil
+                }
+            }
         }
-        UIImpactFeedbackGenerator(style:event == .impact ? .heavy:event == .traction ? .light:.medium).impactOccurred()
     }
     @Published var speedKPH=0
     @Published var altitude=0
@@ -499,11 +531,13 @@ private struct NYCV8SessionScreen: View {
                   let controller=GCController.controllers().first(where:{$0.extendedGamepad != nil}),
                   let pad=controller.extendedGamepad else{
                 if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
+                model.setVehicleHapticController(nil)
                 if controllerConnected{controllerConnected=false}
                 return
             }
             let identity=ObjectIdentifier(controller)
             if controllerIdentity != identity{model.releaseController();controllerIdentity=identity}
+            model.setVehicleHapticController(controller)
             if !controllerConnected{controllerConnected=true}
             model.sampleController(.init(x:Double(pad.leftThumbstick.xAxis.value),
                 z:-Double(pad.leftThumbstick.yAxis.value),gas:Double(pad.rightTrigger.value),
@@ -622,6 +656,7 @@ private struct NYCV8SessionScreen: View {
     private func closeMap(){resetInput(cancel:true);withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}}
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
+        model.setVehicleHapticController(nil)
         lastLookTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerIdentity=nil
     }
 }

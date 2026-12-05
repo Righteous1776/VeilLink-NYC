@@ -102,3 +102,12 @@ check(abs(seatEast.x+0.12)<0.00001 && abs(seatEast.y+0.38)<0.00001,"seat follows
 check(V13SedanCamera.isSeat(.init(V13SedanCamera.encode(heading:Double.pi),0,-1.35,0)),"seat mode range")
 check(!V13SedanCamera.isSeat(.init(2,0,-1.65,0)) && !V13SedanCamera.isSeat(.init(1,0,9,0)),"other views unaffected")
 print("V13 driver seat anchor and mode encoding PASS")
+
+check(V13HapticOutput.candidates(controller:true,device:true)==[.controller,.device,.uiKit],"controller preferred, device fallback")
+check(V13HapticOutput.candidates(controller:true,device:false)==[.controller,.uiKit],"controller independent of device hardware")
+check(V13HapticOutput.candidates(controller:false,device:true)==[.device,.uiKit],"device fallback without controller")
+check(V13HapticOutput.candidates(controller:false,device:false)==[.uiKit],"legacy fallback")
+for event in [V13VehicleHaptic.impact,.traction,.suspension]{
+    check(event.pulses.count<=3 && event.pulses.allSatisfy{(0...0.15).contains($0.time) && (0...1).contains($0.intensity) && (0...1).contains($0.sharpness)},"bounded shared pattern")
+}
+print("V13 controller haptic route order and shared patterns PASS")
