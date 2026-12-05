@@ -22,7 +22,7 @@ globalThis.nycCaptureStreet=()=>{
  const paint=buildRoadPaint(scene,graph);
  console.log('street: road paint built');
  scene.updateMatrixWorld(true);
- const triangles=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,paintStrips:0,trees:street.nativeTrees.length};
+ const triangles=[],templates=[],stats={furnitureMeshes:0,furnitureInstances:0,furnitureTriangles:0,paintStrips:0,trees:street.nativeTrees.length};
  const matrix=new THREE.Matrix4(),world=new THREE.Matrix4(),pos=new THREE.Vector3();
  function emit(obj){
    if(!obj.isMesh||!obj.visible||obj.count===0||obj.material?.transparent||obj.geometry?.isInstancedBufferGeometry)return;
@@ -31,8 +31,24 @@ globalThis.nycCaptureStreet=()=>{
    const n=idx?idx.count:p.count;if(n%3)throw Error('nontriangle street mesh');
    const count=obj.isInstancedMesh?obj.count:1;
    const rgb=obj.userData.nativeRGB??obj.material?.color?.getHex()??0x73777a;
-   if(triangles.length/11+count*n/3>2_000_000)throw Error('street triangle budget exceeded before expansion');
+
    stats.furnitureMeshes++;stats.furnitureInstances+=count;
+   if(obj.isInstancedMesh){
+     const vertices=[],placements=[];
+     g.computeBoundingSphere();
+     const sphere=g.boundingSphere;
+     if(!sphere||!Number.isFinite(sphere.radius))throw Error('invalid furniture bounds');
+     for(let j=0;j<n;j++){pos.fromBufferAttribute(p,idx?idx.getX(j):j);vertices.push(pos.x,pos.y,pos.z,0);}
+     for(let inst=0;inst<count;inst++){
+       obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);
+       const col=new THREE.Color(rgb);
+       if(obj.instanceColor){const tint=new THREE.Color();obj.getColorAt(inst,tint);col.multiply(tint);}
+       placements.push(...world.elements,col.getHex(),0,0,0);
+     }
+     templates.push({name:obj.name||g.type,vertices,placements,bounds:[sphere.center.x,sphere.center.y,sphere.center.z,sphere.radius]});
+     stats.furnitureTriangles+=count*n/3;return;
+   }
+   if(triangles.length/11+n/3>2_000_000)throw Error('non-instanced street triangle budget');
    for(let inst=0;inst<count;inst++){
      if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);}
      else world.copy(obj.matrixWorld);
@@ -67,7 +83,7 @@ globalThis.nycCaptureStreet=()=>{
    }
  }
  if(stats.paintStrips<1000||stats.furnitureInstances<100||stats.trees<100)throw Error('missing original street content');
- return {triangles,stats,treeSites:street.nativeTrees,lamps:street.nativeLamps};
+ return {triangles,templates,stats,treeSites:street.nativeTrees,lamps:street.nativeLamps};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'street.js'),
 plugins:[{name:'original-street-capture',setup(b){

@@ -38,7 +38,7 @@ export function splitTriangle(tri,cell=CELL){
   if(Math.abs(covered-originalArea)>Math.max(1e-7,originalArea*1e-8))throw Error('triangle area not preserved');
   return out;
 }
-export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000){
+export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000,allowGroundOnly=false){
   const flat=capture.triangles;
   if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');
   const cells=new Map();let fragments=0,degenerate=0;
@@ -62,7 +62,7 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
       cells.get(key).records.push(b);fragments++;
     }
   }
-  if(!counts.landmark||!counts.ground)throw Error('missing static geometry category');
+  if((!allowGroundOnly&&!counts.landmark)||!counts.ground)throw Error('missing static geometry category');
   const chunks=[],buffers=[];let offset=0;
   for(const cell of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
     const buf=Buffer.concat(cell.records);

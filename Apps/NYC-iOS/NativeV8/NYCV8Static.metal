@@ -40,3 +40,24 @@ fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> sha
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
     return float4(v9Fog(v9Decode(in.color)*(v9Lighting(in.normal,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,in.normal,lamps)),in.viewVector,e),1);
 }
+
+vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+ const device float4 *vertices [[buffer(0)]],constant float4 &u [[buffer(1)]],
+ const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]]){
+ const device float4 *m=poses+iid*5;
+ float3x3 transform=float3x3(m[0].xyz,m[1].xyz,m[2].xyz);
+ float3 p=transform*vertices[vid].xyz+m[3].xyz-float3(u.x,0,u.y);
+ uint first=vid/3*3;
+ float3 raw=cross(transform*(vertices[first+1].xyz-vertices[first].xyz),transform*(vertices[first+2].xyz-vertices[first].xyz));
+ float3 n=raw/max(length(raw),1e-8f);
+ bool drive=mode.x>.5;float dist=drive?max(2.5f,mode.z):110.0f;
+ float3 camera=drive?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+ float3 target=drive?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+ float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
+ float z=dot(rel,f),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ o.rgb=uint(m[4].x);
+ float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+}

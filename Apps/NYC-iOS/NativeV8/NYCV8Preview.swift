@@ -278,6 +278,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var sceneryStore: V8LineStore?
     private var skylineStore:V8LineStore?
     private var streetStore:V8LineStore?
+    private var furnitureRenderer:V9FurnitureRenderer?
     private var streetBuffers=[V8CellID:MTLBuffer]()
     private var skylineBuffer:MTLBuffer?
     private var skylineCount=0
@@ -387,7 +388,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","world-lamps.json","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
+            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
                 let url=directory.appendingPathComponent(name)
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
@@ -396,6 +397,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
+            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             streetLights=V9StreetLights(directory:directory)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline)
@@ -676,6 +678,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
+        let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
+        streetTriangles+=furnitureTriangles
         let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(now.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
         let taxiCount=actorRenderer?.taxiCount ?? 0
@@ -689,13 +694,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
-            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,streetLights?.error,
+            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
         let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
-            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true
+            boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
@@ -709,14 +714,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU
-        let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)
+        let coarseGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)+(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let hdrBytes=scene.texture.width*scene.texture.height*12
         let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
         let coarseIO=(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
-        let captureIO=nearIO+coarseIO+(treeRenderer?.pending ?? 0)
+        let captureIO=nearIO+coarseIO+(treeRenderer?.pending ?? 0)+(furnitureRenderer?.pending ?? 0)
         let captureLegacy=Int(cameraMode.w)
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
@@ -741,6 +746,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V9_VEHICLES_COMPLETED session=\(journal.session,privacy:.public) actors=\(actors,privacy:.public) taxis=\(taxiCount,privacy:.public) brakes=\(brakeCount,privacy:.public)")
                     self.logger.notice("V9_TREES_COMPLETED session=\(journal.session,privacy:.public) instances=\(trees,privacy:.public) triangles=\(treeTriangles,privacy:.public)")
+                    self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public)")
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
                 if facadeComparison && logMetrics && resourcesReady && issue==nil {

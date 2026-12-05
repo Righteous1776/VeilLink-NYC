@@ -79,6 +79,7 @@ jobs:
           cmp Build/NativeWorld/world-street.index.json "$APP/NativeWorld/world-street.index.json"
           cmp Build/NativeWorld/world-tree-sites.json "$APP/NativeWorld/world-tree-sites.json"
           cmp Build/NativeWorld/world-lamps.json "$APP/NativeWorld/world-lamps.json"
+          for f in furniture.index.json furniture-mesh.bin furniture-poses.bin; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
           for f in trees.index.json trees-mesh.bin trees-atlas.bin trees-placements.json; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
           cmp Build/NativeWorld/world-static.bin "$APP/NativeWorld/world-static.bin"
           cmp Build/NativeWorld/world-static.index.json "$APP/NativeWorld/world-static.index.json"
@@ -184,7 +185,7 @@ jobs:
       - run: |
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
-      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs
+      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs Tests/Native/furniture-pack.test.mjs
       - run: node Tools/WorldCompiler/compile-lines.mjs
       - run: node Tools/WorldCompiler/capture-massing.mjs
       - run: python Tools/WorldCompiler/capture-massing.py

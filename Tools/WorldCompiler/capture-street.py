@@ -15,10 +15,12 @@ with sync_playwright() as p:
         print("Street capture: generating original geometry",flush=True)
         meta=page.evaluate("""() => {
             globalThis.nativeStreetCapture=globalThis.nycCaptureStreet();
-            const {triangles,stats,treeSites,lamps}=globalThis.nativeStreetCapture;
-            return {count:triangles.length,stats,treeSites,lamps};
+            const {triangles,templates,stats,treeSites,lamps}=globalThis.nativeStreetCapture;
+            return {count:triangles.length,templates:templates.map(t=>({name:t.name,bounds:t.bounds,vertices:t.vertices.length,placements:t.placements.length})),stats,treeSites,lamps};
         }""")
         count=meta.pop("count")
+        templates=meta.pop("templates")
+        assert 0<len(templates)<=512
         assert count%11==0 and 0<count<=22_000_000
         print("Street geometry generated:",count//11,"triangles",flush=True)
         step=110_000
@@ -30,6 +32,22 @@ with sync_playwright() as p:
                 if start:f.write(",")
                 f.write(json.dumps(chunk,separators=(",",":"),allow_nan=False)[1:-1])
                 if start%(step*20)==0:print("Street transfer:",start,"/",count,flush=True)
+            f.write('],"templates":[')
+            for i,t in enumerate(templates):
+                if i:f.write(",")
+                f.write(json.dumps({"name":t["name"],"bounds":t["bounds"]},separators=(",",":"),allow_nan=False)[:-1])
+                for key in ("vertices","placements"):
+                    n=t[key]
+                    assert 0<n<=20_000_000
+                    f.write(',"'+key+'":[')
+                    for start in range(0,n,step):
+                        chunk=page.evaluate("([i,k,a,b])=>globalThis.nativeStreetCapture.templates[i][k].slice(a,b)",[i,key,start,min(n,start+step)])
+                        assert len(chunk)==min(step,n-start)
+                        if start:f.write(",")
+                        f.write(json.dumps(chunk,separators=(",",":"),allow_nan=False)[1:-1])
+                    f.write("]")
+                f.write("}")
+                if i%10==0:print("Furniture templates:",i+1,"/",len(templates),flush=True)
             f.write("],"+json.dumps(meta,separators=(",",":"),allow_nan=False)[1:])
         tmp.replace(target)
         print("Original street capture:",meta["stats"],flush=True)

@@ -24,6 +24,14 @@ for(const [name,schema,cell,record] of packs){
  if(cursor!==data.length)throw Error(stem+' incomplete coverage');
  console.log(stem+' verified: '+data.length+' bytes; '+index.chunks.length+' cells');
 }
+const furniture=JSON.parse(await readFile(resolve(dir,'furniture.index.json'),'utf8'));
+const fm=await readFile(resolve(dir,'furniture-mesh.bin')),fp=await readFile(resolve(dir,'furniture-poses.bin'));
+if(furniture.schema!=='nyc-native-furniture.v1'||fm.length!==furniture.meshBytes||fp.length!==furniture.poseBytes||fp.length!==furniture.instanceCount*80||createHash('sha256').update(fm).digest('hex')!==furniture.meshSHA256||createHash('sha256').update(fp).digest('hex')!==furniture.poseSHA256)throw Error('furniture digest');
+let mc=0,pc=0,expanded=0;
+for(const t of furniture.types){if(t.offset!==mc||t.vertices<=0||t.vertices%3)throw Error('furniture mesh span');mc+=t.vertices*16;}
+for(const g of furniture.groups){if(g.offset!==pc||g.count<=0||!furniture.types[g.type])throw Error('furniture instance span');pc+=g.count*80;expanded+=g.count*furniture.types[g.type].vertices/3;}
+if(mc!==fm.length||pc!==fp.length||expanded!==furniture.expandedTriangles)throw Error('furniture incomplete');
+console.log('Furniture verified: '+furniture.instanceCount+' instances, '+expanded+' equivalent triangles');
 const index=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const data=await readFile(resolve(dir,'sedan.bin'));
 if(index.schema!=='nyc-native-actors.v2'||index.bytes!==data.length||index.vertices*48!==data.length||
