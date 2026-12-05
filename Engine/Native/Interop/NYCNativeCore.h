@@ -26,6 +26,13 @@ enum { NYC_DRIVE_CLEAR=0, NYC_DRIVE_WAITING=1, NYC_DRIVE_COLLISION=2, NYC_DRIVE_
 int nyc_world_set_physics_cell(NYCWorld *world,int32_t x,int32_t z,
     const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
 void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
+// Bounded copied dynamic footprints; separate from static streamed collision.
+typedef struct { float x,z,radius; } NYCDynamicCircle;
+enum { NYC_DYNAMIC_CAPACITY=192 };
+int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32_t count);
+// Check a short ground transfer without resetting resident cells; apply only
+// after mobility generation acknowledgement. Static geometry only.
+uint32_t nyc_world_local_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t apply);
 void nyc_world_reset_drive(NYCWorld *world,double heading);
 void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
 NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);

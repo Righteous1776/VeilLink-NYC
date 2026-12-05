@@ -87,6 +87,9 @@ final class V8ActorRenderer {
     private var taxiBuffer:MTLBuffer?
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
+    var dynamicCircles:[NYCDynamicCircle] {
+        poses.map{NYCDynamicCircle(x:$0.x,z:$0.z,radius:2.2)} + pedestrianPoses.map{NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:0.35)}
+    }
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
@@ -109,7 +112,7 @@ final class V8ActorRenderer {
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         if let received {
             switch received {
@@ -126,7 +129,7 @@ final class V8ActorRenderer {
         let count=output.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses=Array(output.prefix(count))
         if let p=assets.pedestrians {
-            p.advance(x:stats.x,z:stats.z,dt:dt,target:pedestrianTarget)
+            p.advance(x:stats.x,z:stats.z,dt:dt,target:pedestrianTarget,playerRadius:playerRadius)
             pedestrianPoses=p.poses
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
         }
@@ -134,7 +137,7 @@ final class V8ActorRenderer {
             + pedestrianPoses.map{V12EntityObservation(key:.init(kind:.pedestrian,id:$0.id),x:$0.x,z:$0.z)}
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
-              driving:Bool,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
+              driving:Bool,parked:V12ParkedSedan?,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -173,6 +176,9 @@ final class V8ActorRenderer {
             if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state])}
             if b>0{brakeCount+=1}
+        }
+        if let parked,parked.valid,ready.contains(V8CellID(x:Int32(floor(parked.x/64)),z:Int32(floor(parked.z/64)))) {
+            sedans.append(contentsOf:[SIMD4(Float(parked.x),Float(parked.y),Float(parked.z),Float.pi-Float(parked.heading)),SIMD4(0,0,0,1)])
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))

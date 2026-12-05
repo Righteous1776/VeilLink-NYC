@@ -61,15 +61,15 @@ final class V12PedestrianSimulation {
         return .init(id:p.id,x:r.ax+(r.bx-r.ax)*f,z:r.az+(r.bz-r.az)*f,heading:atan2(r.bx-r.ax,-(r.bz-r.az)),speed:p.speed,distance:p.distance)
     }
     var poses:[V12PedestrianPose] {people.map{pose($0)}}
-    func advance(x:Double,z:Double,dt:Double,target:Int) {
+    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
         while accumulator>=0.1-1e-10 {
             accumulator=max(0,accumulator-0.1)
-            step(x:x,z:z,target:max(0,min(Self.capacity,target)))
+            step(x:x,z:z,target:max(0,min(Self.capacity,target)),playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0)
         }
     }
-    private func step(x:Double,z:Double,target:Int) {
+    private func step(x:Double,z:Double,target:Int,playerRadius:Double) {
         let before=people.count
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
         retired+=before-people.count
@@ -81,7 +81,8 @@ final class V12PedestrianSimulation {
             let r=routes[p.route],point=old[i]
             let proposed=min(r.length,p.s+preferred*0.1)
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
-            if old.contains(where:{$0.id != p.id && hypot($0.x-px,$0.z-pz)<0.65}) {
+            let approachingPlayer=playerRadius>0 && hypot(px-x,pz-z)<playerRadius+0.55 && hypot(px-x,pz-z)<hypot(point.x-x,point.z-z)
+            if approachingPlayer || old.contains(where:{$0.id != p.id && hypot($0.x-px,$0.z-pz)<0.65}) {
                 p.speed=0
             } else {
                 let moved=proposed-p.s;p.s=proposed;p.speed=moved*10;p.distance+=moved
@@ -90,7 +91,6 @@ final class V12PedestrianSimulation {
                     p.route=next;p.s=0;p.visits &+= 1;transitions+=1
                 }
             }
-            _ = point
             people[i]=p
         }
         guard people.count<target else{return}

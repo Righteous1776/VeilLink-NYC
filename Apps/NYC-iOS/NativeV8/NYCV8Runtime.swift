@@ -1,10 +1,16 @@
 import Foundation
 
+struct V12ParkedSedan: Codable, Equatable {
+    let x,z,y,heading:Double
+    var valid:Bool {x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
+        abs(x)<=1_000_000 && abs(z)<=1_000_000 && y >= -0.1 && y<=0.5 && abs(heading)<=Double.pi+0.001}
+}
 struct V8ObserverCheckpoint: Codable, Equatable {
     let schema:Int
     let x,z,yaw:Double
-    init(x:Double,z:Double,yaw:Double) { schema=1;self.x=x;self.z=z;self.yaw=yaw }
-    var valid:Bool { schema==1 && x.isFinite && z.isFinite && yaw.isFinite && abs(x)<=1_000_000 && abs(z)<=1_000_000 && abs(yaw)<=Double.pi+0.001 }
+    let parked:V12ParkedSedan?
+    init(x:Double,z:Double,yaw:Double,parked:V12ParkedSedan?=nil) { schema=1;self.x=x;self.z=z;self.yaw=yaw;self.parked=parked }
+    var valid:Bool { schema==1 && x.isFinite && z.isFinite && yaw.isFinite && abs(x)<=1_000_000 && abs(z)<=1_000_000 && abs(yaw)<=Double.pi+0.001 && (parked?.valid ?? true) }
     static func decode(_ data:Data?) -> Self? {
         guard let data,data.count<=1024,let value=try? JSONDecoder().decode(Self.self,from:data),value.valid else{return nil}
         return value

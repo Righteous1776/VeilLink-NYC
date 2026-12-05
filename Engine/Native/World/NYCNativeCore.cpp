@@ -27,6 +27,17 @@ struct NYCWorld {
     double accumulator=0;
     uint32_t pressure=0;
     std::map<std::pair<int,int>,PhysicsCell> physics;
+    std::array<NYCDynamicCircle,NYC_DYNAMIC_CAPACITY> dynamic{};
+    uint32_t dynamicCount=0;
+    bool dynamicClear(double x,double z,double nx,double nz,double radius) const {
+        for(uint32_t i=0;i<dynamicCount;++i){
+            const auto& p=dynamic[i];
+            const double current=std::hypot(x-p.x,z-p.z),next=std::hypot(nx-p.x,nz-p.z);
+            // Permit escape if a moving NPC entered the player's footprint.
+            if(next<radius+p.radius && next<current-1e-8)return false;
+        }
+        return true;
+    }
     NYCDriveStats drive{};
     double driveAccumulator=0;
     NYCWalkStats walk{};
@@ -112,7 +123,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -185,6 +196,7 @@ extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,dou
             for(int k=0;k<slices;++k){
                 const double nx=std::clamp(s.x+dx/slices,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
                 d.blocked=w->check(nx,nz,ground);
+                if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius))d.blocked=NYC_DRIVE_COLLISION;
                 if(d.blocked!=NYC_DRIVE_CLEAR){d.speed=0;break;}
                 s.x=nx;s.z=nz;d.groundY=ground;
             }
@@ -234,7 +246,8 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
                 const double dx=x/std::max(magnitude,1e-6)*velocity*step,dz=z/std::max(magnitude,1e-6)*velocity*step;
                 auto attempt=[&](double nx,double nz){
                     double y=p.groundY;
-                    const auto blocked=w->check(nx,nz,y,radius);
+                    auto blocked=w->check(nx,nz,y,radius);
+                    if(blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,radius))blocked=NYC_DRIVE_COLLISION;
                     if(blocked!=NYC_DRIVE_CLEAR){p.blocked=blocked;return false;}
                     if(std::abs(y-p.groundY)>.35){p.blocked=NYC_DRIVE_NO_GROUND;return false;}
                     s.x=nx;s.z=nz;p.groundY=y;return true;
@@ -282,6 +295,7 @@ extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint
             for(int k=0;k<n;++k){
                 const double nx=std::clamp(s.x+dx/n,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/n,-worldLimit,worldLimit);
                 b.blocked=w->check(nx,nz,ground,radius);
+                if(b.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,radius))b.blocked=NYC_DRIVE_COLLISION;
                 if(b.blocked!=NYC_DRIVE_CLEAR){b.speed=0;break;}
                 distance+=std::hypot(nx-s.x,nz-s.z);s.x=nx;s.z=nz;b.groundY=ground;
             }
@@ -364,4 +378,28 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
         s.vx=std::sin(f.heading)*f.speed;s.vz=-std::cos(f.heading)*f.speed;
         ++s.tick;w->plan();
     }
+}
+
+extern "C" int nyc_world_set_dynamic(NYCWorld*w,const NYCDynamicCircle*p,uint32_t count){
+    if(!w||count>NYC_DYNAMIC_CAPACITY||(!p&&count))return 0;
+    for(uint32_t i=0;i<count;++i)if(!std::isfinite(p[i].x)||!std::isfinite(p[i].z)||!std::isfinite(p[i].radius)||
+      std::abs(p[i].x)>worldLimit||std::abs(p[i].z)>worldLimit||p[i].radius<=0||p[i].radius>5)return 0;
+    if(count)std::copy_n(p,count,w->dynamic.begin());
+    w->dynamicCount=count;return 1;
+}
+extern "C" uint32_t nyc_world_local_transfer(NYCWorld*w,double x,double z,double radius,uint32_t apply){
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(radius)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
+       radius<.3||radius>1.15||std::hypot(x-w->stats.x,z-w->stats.z)>4.0)return NYC_DRIVE_COLLISION;
+    const double ox=w->stats.x,oz=w->stats.z;
+    const int steps=std::max(1,int(std::ceil(std::hypot(x-ox,z-oz)/.15)));
+    double last=0;
+    for(int i=0;i<=steps;++i){
+        double height=0;const double f=double(i)/steps;
+        const auto status=w->check(ox+(x-ox)*f,oz+(z-oz)*f,height,i==steps?radius:.3);
+        if(status!=NYC_DRIVE_CLEAR)return status;
+        if(i&&std::abs(height-last)>.35)return NYC_DRIVE_NO_GROUND;
+        last=height;
+    }
+    if(apply){w->stats.x=x;w->stats.z=z;w->stats.vx=w->stats.vz=0;w->plan();}
+    return NYC_DRIVE_CLEAR;
 }

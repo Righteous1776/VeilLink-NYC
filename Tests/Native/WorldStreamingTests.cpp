@@ -144,7 +144,26 @@ int main(){
         assert(nyc_world_set_physics_cell(spawn,x,z,nullptr,0,nullptr,0));
     assert(nyc_world_probe_spawn(spawn,0,1.05)==NYC_DRIVE_NO_GROUND);
     assert(nyc_world_probe_spawn(spawn,0,-1)==NYC_DRIVE_WAITING);
+    // Dynamic snapshots are atomic, and blocked movement does not mutate static cells.
+    assert(nyc_world_restore_observer(spawn,0,0));
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto floor=tileGround(x,z);assert(nyc_world_set_physics_cell(spawn,x,z,nullptr,0,floor.data(),2));
+    }
+    NYCDynamicCircle dynamic{0,-5,1};
+    assert(nyc_world_set_dynamic(spawn,&dynamic,1));
+    NYCDynamicCircle invalid{0,0,-1};assert(!nyc_world_set_dynamic(spawn,&invalid,1));
+    for(int i=0;i<300;++i)nyc_world_walk_step(spawn,0,-1,1.0/60);
+    assert(nyc_world_stats(spawn).z>-3.71&&nyc_world_walk_stats(spawn).blocked==NYC_DRIVE_COLLISION);
+    assert(nyc_world_set_dynamic(spawn,nullptr,0));
+    auto pos=nyc_world_stats(spawn);
+    assert(nyc_world_local_transfer(spawn,pos.x+5,pos.z,.3,0)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_local_transfer(spawn,pos.x+2.8,pos.z,.3,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_stats(spawn).x==pos.x);
+    assert(nyc_world_local_transfer(spawn,pos.x+2.8,pos.z,.3,1)==NYC_DRIVE_CLEAR);
+    assert(std::abs(nyc_world_stats(spawn).x-pos.x-2.8)<1e-8);
+    assert(nyc_world_probe_drive(spawn,pos.x,pos.z).ready);
     nyc_world_destroy(spawn);
+    std::cout<<"V12 dynamic footprints and local transfer PASS\\n";
     std::cout<<"V10 spawn: missing cells, ground, air envelope readiness and obstruction PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }
