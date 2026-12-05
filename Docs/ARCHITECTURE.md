@@ -44,3 +44,7 @@ The native CI builds and packages both world packs, then a separate simulator jo
 ## V8 facade metadata v2
 
 The massing pack retains the four original WALL_KINDS values (-X,+X,-Z,+Z) and original per-material instance seed formula. The native shader uses material-specific window widths and floor heights plus wall types with analytic antialiasing. This is an initial facade approximation, not TSL/PBR parity. V2 is deliberately versioned; old massing v1 packs must be regenerated. Native GPU completion logging records increasing instance counts rather than only the first partial frame. No screenshot or real-device success is implied by these changes.
+
+## V8 batch 4 — original static mesh streaming
+
+Build-time capture extracts the original landmark meshes (including instancing and fitted world transforms) and early Manhattan grid geometry (seawall, road deck, raised sidewalks, curbs and median hedges). It excludes the 60 km water plane and the later park, pier, waterfront and borough stages. Triangle clipping conserves original area and assigns cell-local vertices; the separate static v1 pack is streamed through the existing checked reader with a 32 MiB decoded-cache budget. Metal uses the same perspective as massing and original geometry, but flat normals and approximate base material colors; UVs, textures, original shading and collision are not yet ported. Existing road strip previews remain. GPU completion logs distinguish static triangles from massing. All packs are mandatory for this experimental entrypoint; the legacy default is unchanged.

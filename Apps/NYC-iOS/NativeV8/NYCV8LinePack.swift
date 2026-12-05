@@ -13,9 +13,13 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing
-    var stem: String { self == .lines ? "world-lines" : "world-massing" }
-    var schema: String { self == .lines ? "nyc-native-lines.v1" : "nyc-native-massing.v2" }
+    case lines, massing, staticMesh
+    var stem: String {
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static" }
+    }
+    var schema: String {
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh:return "nyc-native-static.v1" }
+    }
     var vectorsPerRecord: Int { self == .lines ? 2 : 3 }
 }
 struct V8LineChunk {
@@ -90,6 +94,23 @@ final class V8LinePack {
                 Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
             }
             for i in stride(from:0,to:e.bytes,by:48) {
+                if kind == .staticMesh {
+                    for j in 0..<3 {
+                        let o = i+j*16
+                        let v = (0..<4).map { Float(bitPattern:u32(o+$0*4)) }
+                        guard v.allSatisfy({$0.isFinite}), v[0]>=0, v[0]<=64,
+                              v[2]>=0,v[2]<=64,abs(v[1])<=10_000,
+                              v[3]>=0,v[3]<=16_777_215,v[3].rounded(.towardZero)==v[3] else {
+                            throw V8PackError.invalid("Invalid static triangle")
+                        }
+                        vertices.append(SIMD4(v[0],v[1],v[2],v[3]))
+                    }
+                    guard vertices[vertices.count-1].w == vertices[vertices.count-2].w,
+                          vertices[vertices.count-1].w == vertices[vertices.count-3].w else {
+                        throw V8PackError.invalid("Mixed triangle color")
+                    }
+                    continue
+                }
                 if kind == .massing {
                     let ident = u32(i), mat = u32(i+4)
                     let v = (0..<8).map { Float(bitPattern:u32(i+8+$0*4)) }

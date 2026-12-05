@@ -37,7 +37,7 @@ struct NYCV8PreviewScreen: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("NYC V8 / METAL LAB").font(.headline.monospaced())
-                        Text("Original Manhattan massing — material parity pending").font(.caption)
+                        Text("Original massing + landmark & ground mesh preview").font(.caption)
                         Text(model.status).font(.caption.monospaced())
                     }
                     Spacer()
@@ -101,6 +101,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var geoPipeline: MTLRenderPipelineState?
     private var lineStore: V8LineStore?
+    private var staticStore: V8LineStore?
+    private var staticPipeline: MTLRenderPipelineState?
+    private var staticBuffers = [V8CellID:MTLBuffer]()
     private var massBuffer: MTLBuffer?
     private var massCount = 0
     private var lastVisible = Set<V8CellID>()
@@ -118,6 +121,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         highestProofCount = instances
         logger.notice("V8_MASSING_GPU_COMPLETED instances=\(instances,privacy:.public)")
     }
+    private var highestStaticProof = 0
+    private func logStatic(_ count:Int) {
+        proofLock.lock(); defer { proofLock.unlock() }
+        guard count > highestStaticProof && (highestStaticProof == 0 || count >= highestStaticProof+100 || (highestStaticProof <= 100 && count > 100)) else { return }
+        highestStaticProof=count
+        logger.notice("V8_STATIC_GPU_COMPLETED triangles=\(count,privacy:.public)")
+    }
     init(model: NYCV8PreviewModel) { self.model = model; super.init() }
     deinit { nyc_world_destroy(world) }
 
@@ -130,7 +140,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let vs = library.makeFunction(name:"nycV8Vertex"),
               let fs = library.makeFunction(name:"nycV8Fragment"),
               let geoVS = library.makeFunction(name:"nycV8MassVertex"),
-              let geoFS = library.makeFunction(name:"nycV8MassFragment") else {
+              let geoFS = library.makeFunction(name:"nycV8MassFragment"),
+              let staticVS = library.makeFunction(name:"nycV8StaticVertex"),
+              let staticFS = library.makeFunction(name:"nycV8StaticFragment") else {
             report("FAIL: native core / Metal device / shader library unavailable"); return
         }
         let desc = MTLRenderPipelineDescriptor()
@@ -143,13 +155,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             pipeline = try device.makeRenderPipelineState(descriptor: desc)
             desc.vertexFunction = geoVS; desc.fragmentFunction = geoFS
             geoPipeline = try device.makeRenderPipelineState(descriptor:desc)
+            desc.vertexFunction = staticVS; desc.fragmentFunction = staticFS
+            staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil else { report("FAIL: depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            guard FileManager.default.fileExists(atPath:directory.appendingPathComponent("world-massing.index.json").path) else {
-                report("FAIL: offline NativeWorld massing pack missing"); return
+            guard ["world-massing","world-static"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
+                report("FAIL: offline NativeWorld massing or static pack missing"); return
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
+            staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
             queue = q; view.delegate = self
             report("Metal pipeline initialized; reading original massing pack")
         } catch { report("FAIL: pipeline \(error.localizedDescription)") }
@@ -157,7 +172,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
-        guard let world, let queue, let geoPipeline, let depth, let lineStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
         defer { if !submitted { frames.signal() } }
@@ -179,8 +194,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             V8LineStore.Demand(id:V8CellID(x:$0.x,z:$0.z),priority:$0.state)
         }
         let snapshot = lineStore.reconcile(demands,trim:trimmed)
+        let staticSnapshot = staticStore.reconcile(demands,trim:trimmed)
+        let staticVisible = Set(staticSnapshot.chunks.map(\.id))
+        staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
+        for chunk in staticSnapshot.chunks where !chunk.vertices.isEmpty && staticBuffers[chunk.id] == nil {
+            let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
+                guard let base = ptr.baseAddress else { return nil }
+                return device.makeBuffer(bytes:base,length:chunk.bytes,options:.storageModeShared)
+            }
+            if let buffer { staticBuffers[chunk.id]=buffer } else { allocationError=true }
+        }
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
         if visible != lastVisible {
@@ -217,12 +242,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count3D)
         }
+        encoder.setRenderPipelineState(staticPipeline)
+        var staticTriangles = 0
+        for chunk in staticSnapshot.chunks {
+            guard let buffer=staticBuffers[chunk.id] else { continue }
+            var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
+            encoder.setVertexBuffer(buffer,offset:0,index:0)
+            encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+            encoder.setVertexBytes(&origin,length:MemoryLayout<SIMD2<Float>>.stride,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            staticTriangles += chunk.vertices.count/3
+        }
         encoder.endEncoding()
         let shouldReport = now-lastReport >= 0.25
         if shouldReport { lastReport = now }
-        let issue = snapshot.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
-        let detail = "instances \(count3D) / resident \(snapshot.resident) / I/O \(snapshot.pending) / CPU bytes \(snapshot.bytes)"
+        let issue = snapshot.error ?? staticSnapshot.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / I/O \(snapshot.pending+staticSnapshot.pending) / CPU bytes \(snapshot.bytes+staticSnapshot.bytes)"
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
+        let completedStatic = staticTriangles
         let hasLines = count3D > 0
         let semaphore = frames
         command.addCompletedHandler { [weak self] cb in
@@ -230,6 +267,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if cb.status != .completed { self?.report("FAIL: GPU \(cb.error?.localizedDescription ?? "command error")") }
             else {
                 if hasLines && issue == nil { self?.logFirstMassing(count3D) }
+                if completedStatic > 0 && issue == nil { self?.logStatic(completedStatic) }
                 if shouldReport { self?.report(hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) }
             }
         }

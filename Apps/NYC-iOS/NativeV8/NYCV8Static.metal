@@ -1,0 +1,26 @@
+#include <metal_stdlib>
+using namespace metal;
+struct StaticOut { float4 position [[position]]; float3 color; };
+vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]]) {
+    const float4 v=vertices[vid];
+    const uint first=(vid/3)*3;
+    float3 a=vertices[first].xyz,b=vertices[first+1].xyz,c=vertices[first+2].xyz;
+    float3 raw=cross(b-a,c-a);
+    float3 n=raw/max(length(raw),1e-8f);
+    float3 p=v.xyz+float3(origin.x-u.x,0,origin.y-u.y);
+    float3 camera=float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 forward=normalize(float3(0,10,0)-camera);
+    float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+    float3 rel=p-camera;
+    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
+    StaticOut out;
+    out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,
+        z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    uint rgb=uint(v.w);
+    float3 color=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.0;
+    float diffuse=.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
+    out.color=color*diffuse;
+    return out;
+}
+fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]]) {return float4(in.color,1);}
