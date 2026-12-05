@@ -36,3 +36,12 @@ for _ in 0..<600{a.advance(dt:1.0/60,mode:.rain)}
 for _ in 0..<300{b.advance(dt:1.0/30,mode:.rain)}
 precondition(abs(a.rain-b.rain)<1e-9 && abs(a.cloud-b.cloud)<1e-9 && abs(a.water-b.water)<0.001)
 print("V12 weather: automatic timeline, gradual rain/cloud/fog, retained water, frame-rate equivalence PASS")
+
+let uniform=weather.shader
+let urban=V12Weather.urbanShader(weather:uniform,landUseAvailable:true)
+precondition(urban.x==uniform.x && urban.y==1 && urban.z==uniform.z && urban.w==uniform.y)
+precondition(V12Weather.urbanShader(weather:.zero,landUseAvailable:false)==.zero)
+var continued=V12Weather()
+precondition(continued.restore(elapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,phase:weather.current))
+precondition(continued.shader==weather.shader)
+print("V13 weather: shared visual time, dry diagnostic uniform and restored weather phase PASS")

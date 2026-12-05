@@ -89,7 +89,7 @@ final class V9HDRRenderer {
         b.endEncoding()
         command.addCompletedHandler{cb in
             let bytes=read.contents().assumingMemoryBound(to:UInt8.self)
-            completion(cb.status == .completed && bytes[0]>250 && bytes[1]>250 && bytes[4]>250 && bytes[5]>250)
+            completion(cb.status == .completed && bytes[0]>250 && bytes[1]>250 && bytes[2]>250 && bytes[4]>250 && bytes[5]>250 && bytes[6]>250)
         }
         command.commit()
     }

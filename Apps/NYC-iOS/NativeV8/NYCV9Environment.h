@@ -31,6 +31,25 @@ inline float3 v9Fog(float3 color,float3 viewVector,constant V9Environment &e){
     float fog=1-exp(-tau*tau);
     return mix(color,v9Sky(.10,e),fog);
 }
+// World-anchored rain ripple slope, one deterministic event per 0.8 m cell.
+// Bounded footprint filtering removes high frequency rings in distant pixels.
+// Time uses an integer-period animation so the 3600 s weather clock wraps.
+inline float v13WeatherHash(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
+inline float2 v13RippleSlope(float2 world,float time,float rain,float footprint){
+    float detail=1-smoothstep(.018f,.13f,footprint);
+    if(rain<=.002f||detail<=.001f)return float2(0);
+    float2 cell=floor(world/0.8f);
+    float seed=v13WeatherHash(cell);
+    float2 center=(cell+float2(.2f+.6f*v13WeatherHash(cell+17),.2f+.6f*v13WeatherHash(cell+43)))*.8f;
+    float2 delta=world-center;
+    float distance=length(delta);
+    float age=fract(time*.5f+seed);
+    float radius=.02f+.38f*age;
+    float ring=distance-radius;
+    float envelope=(1-smoothstep(.025f,.085f,abs(ring)))*(1-smoothstep(.65f,1.0f,age));
+    float slope=sin(ring*62.0f)*envelope*detail*rain*.065f;
+    return delta/max(distance,.004f)*slope;
+}
 // GGX microfacet direct specular term (Schlick Fresnel, Smith masking).
 // Existing diffuse/ambient and analytic city reflection are retained; not a
 // full energy-conserving BRDF/IBL implementation.

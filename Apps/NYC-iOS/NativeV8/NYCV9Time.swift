@@ -129,5 +129,11 @@ struct V12Weather {
         return e
     }
     private func mix3(_ a:SIMD3<Float>,_ b:SIMD3<Float>,_ t:Float)->SIMD3<Float>{a+(b-a)*max(0,min(1,t))}
+    // A single weather clock drives precipitation and wet-road perturbations.
     var shader:SIMD4<Float> {SIMD4(Float(elapsed.truncatingRemainder(dividingBy:3600)),Float(rain),Float(cloud),Float(water))}
+    // The old urban vector includes availability of baked land-use data;
+    // preserve that ABI while aligning the visual weather clock.
+    static func urbanShader(weather:SIMD4<Float>,landUseAvailable:Bool)->SIMD4<Float>{
+        SIMD4(weather.x,landUseAvailable ? 1:0,weather.z,weather.y)
+    }
 }

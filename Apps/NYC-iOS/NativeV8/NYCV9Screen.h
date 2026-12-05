@@ -16,6 +16,22 @@ inline float2 v9Project(float3 p,float aspect){
 }
 inline bool v9Inside(float2 uv){return all(uv>float2(.002))&&all(uv<float2(.998));}
 inline uint2 v9Pixel(float2 uv,uint2 size){return min(uint2(saturate(uv)*float2(size)),size-1);}
+// Actual scene depth bounds precipitation, independently of AO/SSR flags.
+inline float v13RainVisibility(float sceneZ,float layerZ){
+    return smoothstep(layerZ+.15f,layerZ+1.5f,sceneZ);
+}
+inline float3 v13ViewToWorld(float3 point,V9ScreenParams p){
+    float3 eye=v10CameraEye(p.camera.w,p.mode);
+    float3 target=v10CameraTarget(p.camera.w,p.mode);
+    float3 f=normalize(target-eye),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
+    return float3(p.camera.x,0,p.camera.y)+eye+r*point.x+up*point.y+f*point.z;
+}
+inline float3 v13WorldDirectionToView(float3 dir,V9ScreenParams p){
+    float3 eye=v10CameraEye(p.camera.w,p.mode);
+    float3 target=v10CameraTarget(p.camera.w,p.mode);
+    float3 f=normalize(target-eye),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f);
+    return float3(dot(dir,r),dot(dir,up),dot(dir,f));
+}
 inline float3 v9CameraUp(V9ScreenParams p){
     float3 eye=v10CameraEye(p.camera.w,p.mode);
     float3 target=v10CameraTarget(p.camera.w,p.mode);

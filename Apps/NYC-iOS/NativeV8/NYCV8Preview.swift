@@ -1157,7 +1157,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
-        var urban=SIMD4<Float>(facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:86400)),urbanEnvironment.available ? 1:0,weatherUniform.z,weatherUniform.y)
+        var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
         lamps.withUnsafeBufferPointer{ptr in

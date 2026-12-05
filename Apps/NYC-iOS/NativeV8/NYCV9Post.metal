@@ -23,14 +23,30 @@ inline float v12RainLayer(float2 uv,float time,float aspect,float scale,float sp
     float tail=smoothstep(.08f,.25f,f.y)*(1-smoothstep(.45f,.92f,f.y));
     return streak*tail*step(1-density,h);
 }
+// A fixed number of world-space rain slices, no particle buffer or raymarch.
+// Use screen-projected world cells, not screen-position-only seeds.
+inline float v13RainSlice(float3 world,float time,float spacing,float density,float footprint){
+    float3 p=world;
+    p.x+=p.y*.13f-time*.42f;
+    p.z+=p.y*.07f-time*.19f;
+    float2 cell=floor(p.xz/spacing),q=fract(p.xz/spacing);
+    float h=v13WeatherHash(cell);
+    float2 offset=float2(v13WeatherHash(cell+31),v13WeatherHash(cell+79))*.72f+.14f;
+    float radius=max(.024f,footprint/spacing*.55f);
+    float column=1-smoothstep(radius,radius+.035f,length(q-offset));
+    float age=fract(p.y/(spacing*3.0f)+time*7.0f+h);
+    float streak=smoothstep(.08f,.22f,age)*(1-smoothstep(.48f,.86f,age));
+    return column*streak*step(1-density,h);
+}
 fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> scene [[texture(0)]],
     constant uint &legacy [[buffer(0)]],depth2d<float> depth [[texture(1)]],constant V9ScreenParams &screen [[buffer(1)]],constant float4 &weather [[buffer(2)]]){
     constexpr sampler linearSampler(filter::linear,address::clamp_to_edge);
     float3 c=scene.sample(linearSampler,in.uv).rgb;
     if(legacy!=0)return float4(saturate(c),1);
+    constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
+    float raw=1;
+    if(screen.flags.x!=0||weather.y>.002f)raw=depth.sample(nearestS,in.uv);
     if(screen.flags.x!=0){
-        constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
-        float raw=depth.sample(nearestS,in.uv);
         if(raw<.999999f){
             float aspect=max(screen.camera.z,.1f);
             float3 point=v9ViewPoint(in.uv,raw,aspect);
@@ -38,6 +54,12 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
             float weight=1-scene.sample(nearestS,in.uv).a;
             if(weight>.004f && screen.flags.y!=0){
                 float3 normal=normalize(v9CameraUp(screen));
+                if(weather.y>.002f){
+                    float3 world=v13ViewToWorld(point,screen);
+                    float footprint=2.0f*point.z/(1.7320508f*float(depth.get_height()));
+                    float2 slope=v13RippleSlope(world.xz,weather.x,weather.y,footprint)*saturate(weight*2);
+                    normal=normalize(normal+v13WorldDirectionToView(float3(slope.x,0,slope.y),screen));
+                }
                 float3 ray=reflect(normalize(point),normal);
                 float3 hit=v9TraceReflection(depth,point+normal*.08f,ray,aspect,screen.flags.y);
                 if(hit.z>0){
@@ -60,8 +82,23 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
     // Clear and diagnostic paths preserve the existing composite exactly.
     if(weather.y>.002f){
         float aspect=max(screen.camera.z,.1f);
-        float rain=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f);
-        rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f)*.58f;
+        float sceneZ=raw>=.999999f?1600.0f:v9ViewDepth(raw);
+        float2 ndc=in.uv*float2(2,-2)+float2(-1,1);
+        float3 ray=float3(ndc.x*aspect/1.7320508f,ndc.y/1.7320508f,1);
+        const float distances[3]={4.0f,13.0f,35.0f};
+        const float spacing[3]={.72f,1.15f,2.1f};
+        const float weights[3]={1.0f,.64f,.32f};
+        float rain=0;
+        for(uint i=0;i<3;i++){
+            float visibility=v13RainVisibility(sceneZ,distances[i]);
+            if(visibility<=.001f)continue;
+            float3 world=v13ViewToWorld(ray*distances[i],screen);
+            float footprint=2.0f*distances[i]/(1.7320508f*float(depth.get_height()));
+            rain+=v13RainSlice(world,weather.x,spacing[i],weather.y*.66f,footprint)*weights[i]*visibility;
+        }
+        // Retain a subtle near-camera streak layer, also depth occluded.
+        rain+=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f)*.55f*v13RainVisibility(sceneZ,1.2f);
+        rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f)*.30f*v13RainVisibility(sceneZ,2.4f);
         c+=float3(.36,.43,.52)*rain*weather.y*.32f;
     }
     return float4(saturate(v9Encode(v9Tone((c+bloom*.018)*1.05))),1);
@@ -83,5 +120,7 @@ fragment float4 nycV9ScreenFixture(float4 pixel [[position]],depth2d<float> dept
     float3 point=v9ViewPoint(float2(.25,.75),depth.sample(ns,float2(.5)),1.0f);
     bool projection=abs(z-10)<.01f&&length(v9Project(point,1)-float2(.25,.75))<.0001f;
     bool valid=pixel.x<1?hit.z>.9f&&length(hit.xy-float2(.5))<.01f:hit.z==0;
-    return float4(valid?1:0,projection?1:0,0,1);
+    bool rainDepth=v13RainVisibility(z,4)>.99f&&v13RainVisibility(z,13)==0&&
+        v13RainVisibility(z,35)==0&&v13RainVisibility(1600,35)>.99f;
+    return float4(valid?1:0,projection?1:0,rainDepth?1:0,1);
 }
