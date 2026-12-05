@@ -10,8 +10,9 @@ struct V8ViewFrustum {
     init(params:SIMD4<Float>,mode:SIMD4<Float>) {
         let driving=mode.x>0.5,dist=driving ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
         let s=sin(params.w),c=cos(params.w)
-        let e=SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
-        let target=driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0)
+        let first=driving && mode.z<0
+        let e=first ? SIMD3<Float>(0,mode.y-mode.z,0):SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
+        let target=first ? SIMD3<Float>(-s*10,mode.y-mode.z,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
         eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z)
     }
@@ -32,6 +33,9 @@ final class V8BoroughRenderer {
         var bytes:Int {indices.length+args.length}
         var completedCount:Int {Int(args.contents().assumingMemoryBound(to:UInt32.self)[1])}
     }
+    // HDR lease released after indirect count read on GPU completion.
+    private var scratchIndices:[MTLBuffer?]=[nil,nil]
+    private var scratchArgs:[MTLBuffer?]=[nil,nil]
     private var buffer:MTLBuffer?
     private var previous=Set<V8CellID>()
     private var count=0
@@ -90,7 +94,7 @@ final class V8BoroughRenderer {
         }
         command.commit()
     }
-    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Draw? {
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int)->Draw? {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         var demands=[V8LineStore.Demand]()
         let radius=pressure>=2 ? 1:pressure==1 ? 3:4
@@ -134,12 +138,16 @@ final class V8BoroughRenderer {
                 else {buffer=nil;count=0;previous.removeAll();error="Borough GPU allocation failed"}
             }
         }
-        gpuBytes=buffer?.length ?? 0
+        gpuBytes=(buffer?.length ?? 0)+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}
         guard let buffer,count>0 else{return nil}
-        // Each submission owns its scratch buffers. The command buffer retains
-        // them until completion; no writes race an earlier in-flight frame.
-        guard let indices=device.makeBuffer(length:count*4,options:.storageModePrivate),
-              let args=device.makeBuffer(length:16,options:.storageModeShared),
+        guard scratchIndices.indices.contains(frameSlot) else{error="Invalid frame lease";return nil}
+        let required=count*4
+        if (scratchIndices[frameSlot]?.length ?? 0)<required {
+            let capacity=max(4096,((required+4095)/4096)*4096)
+            scratchIndices[frameSlot]=device.makeBuffer(length:capacity,options:.storageModePrivate)
+        }
+        if scratchArgs[frameSlot]==nil {scratchArgs[frameSlot]=device.makeBuffer(length:16,options:.storageModeShared)}
+        guard let indices=scratchIndices[frameSlot],let args=scratchArgs[frameSlot],
               let compute=command.makeComputeCommandEncoder() else {
             error="Borough compute scratch allocation failed";return nil
         }
@@ -158,7 +166,7 @@ final class V8BoroughRenderer {
         compute.dispatchThreadgroups(MTLSize(width:(count+width-1)/width,height:1,depth:1),
                                     threadsPerThreadgroup:MTLSize(width:width,height:1,depth:1))
         compute.endEncoding()
-        gpuBytes += indices.length+args.length
+        gpuBytes=buffer.length+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}
         return Draw(source:buffer,indices:indices,args:args,candidates:count)
     }
     func draw(_ prepared:Draw,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>) {

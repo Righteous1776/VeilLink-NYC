@@ -6,6 +6,8 @@ final class V9ShadowRenderer {
     private let mass,mesh:MTLRenderPipelineState
     private let depth:MTLDepthStencilState
     private let probe:MTLRenderPipelineState
+    private var targets:[MTLTexture?]=[nil,nil]
+    var allocatedBytes:Int {targets.compactMap{$0}.reduce(0){$0+$1.width*$1.height*4}}
     init(device:MTLDevice,library:MTLLibrary)throws {
         func pipeline(_ name:String)throws -> MTLRenderPipelineState {
             guard let f=library.makeFunction(name:name) else{throw V8PackError.invalid("Missing shadow shader "+name)}
@@ -57,11 +59,16 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment)->MTLTexture? {
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil)->MTLTexture? {
         let size=legacy ? 1:2048
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
-        guard let target=device.makeTexture(descriptor:desc) else{return nil}
+        let target:MTLTexture?
+        if let slot=frameSlot,targets.indices.contains(slot) {
+            if targets[slot]?.width != size {targets[slot]=device.makeTexture(descriptor:desc)}
+            target=targets[slot]
+        } else {target=device.makeTexture(descriptor:desc)}
+        guard let target else{return nil}
         let pass=MTLRenderPassDescriptor()
         pass.depthAttachment.texture=target;pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store;pass.depthAttachment.clearDepth=1

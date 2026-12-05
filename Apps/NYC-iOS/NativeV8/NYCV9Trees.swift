@@ -97,6 +97,9 @@ final class V9TreeRenderer {
     private var instances:MTLBuffer?
     private var last=SIMD3<Float>(repeating:.infinity)
     private var lastYaw:Float = .infinity
+    private var lastAspect:Float = .infinity
+    private var lastMode:Float = .infinity
+    private var lastFirstPerson=false
     private var lastPressure:UInt32=99
     private var levels=[UInt8]()
     private(set) var error:String?
@@ -128,12 +131,10 @@ final class V9TreeRenderer {
             }
         }
         guard let a=assets else{return 0}
-        let drive=mode.x>0.5,dist=drive ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
-        let relative=SIMD3<Float>(sin(params.w)*dist,drive ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,cos(params.w)*dist)
-        let eye=relative+SIMD3<Float>(params.x,0,params.y)
-        let target=drive ? SIMD3<Float>(-sin(params.w)*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-cos(params.w)*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0)
-        let forward=simd_normalize(target-relative),right=simd_normalize(simd_cross(forward,SIMD3<Float>(0,1,0)))
-        if !last.x.isFinite || simd_distance(eye,last)>=4 || abs(params.w-lastYaw)>0.035 || pressure != lastPressure {
+        let frustum=V8ViewFrustum(params:params,mode:mode)
+        let eye=frustum.eye,forward=frustum.forward,right=frustum.right
+        let firstPerson=mode.x>0.5 && mode.z<0
+        if !last.x.isFinite || simd_distance(eye,last)>=4 || abs((params.w-lastYaw).remainder(dividingBy:2 * .pi))>0.035 || pressure != lastPressure || params.z != lastAspect || mode.x != lastMode || firstPerson != lastFirstPerson {
             let range:Float=pressure>=2 ? 420:pressure==1 ? 950:1600
             let radius=Int(ceil(range/200))+1
             let cx=Int32(floor(eye.x/200)),cz=Int32(floor(eye.z/200))
@@ -171,7 +172,7 @@ final class V9TreeRenderer {
                 }) else{error="Tree instance allocation";return 0}
                 instances=b;groups=next
             }
-            last=eye;lastYaw=params.w;lastPressure=pressure
+            last=eye;lastYaw=params.w;lastPressure=pressure;lastAspect=params.z;lastMode=mode.x;lastFirstPerson=firstPerson
         }
         gpuBytes=a.gpuBytes+(instances?.length ?? 0)
         triangleCount=0

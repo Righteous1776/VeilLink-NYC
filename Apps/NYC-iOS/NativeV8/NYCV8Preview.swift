@@ -13,6 +13,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var phaseLabel = "boot"
     let journal=V8RuntimeJournal()
     let performance=V8PerformanceWindow()
+    let frameGovernor=V10FrameGovernor()
     private var watchdog=V8StartupWatchdog()
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
@@ -45,7 +46,7 @@ final class NYCV8PreviewModel: ObservableObject {
         }
     }
     func lifecycle(active:Bool) {
-        if !active {performance.reset()}
+        if !active {performance.reset();frameGovernor.resetCadence()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
@@ -67,6 +68,7 @@ final class NYCV8PreviewModel: ObservableObject {
             let previous:V8RuntimeJournal.Snapshot?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
+            let cadence:V10FrameGovernor.Snapshot
             let device:DeviceInfo
         }
         struct DeviceInfo:Encodable {
@@ -82,7 +84,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint(),performance:performance.snapshot(),device:device))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
     }
     private let lock = NSLock()
     private var mobility = V10MobilityState()
@@ -527,7 +529,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let phase=model.journal.snapshot().phase
         guard phase != .failed && phase != .suspended else{return}
         guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
-              frames.wait(timeout:.now()) == .success else { return }
+              view.drawableSize.width>0,view.drawableSize.height>0 else { return }
+        guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
         defer { if !submitted { frames.signal() } }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
@@ -541,6 +544,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var active = canMove ? intent.active : .orbit
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
         let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
+        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0
+        let requestedFPS=canPromote ? model.frameGovernor.snapshot().targetFPS:30
+        if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
         nyc_world_set_pressure(world,pressureLevel)
         let trimmed=pressureLevel>=2
         let timestep = dt > 0.25 ? 1.0/30 : dt
@@ -715,10 +721,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot)
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5,environment:environment) else {fatal("Shadow depth target allocation or encoding failed");return}
+            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot) else {fatal("Shadow depth target allocation or encoding failed");return}
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
@@ -848,8 +854,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
-        let hdrBytes=scene.texture.width*scene.texture.height*12
-        let gpuBytes=nearGPU+coarseGPU+shadow.width*shadow.height*4+hdrBytes
+        let hdrBytes=hdr.allocatedBytes()
+        let gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
+        let metalAllocated=Int(device.currentAllocatedSize)
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
@@ -877,6 +884,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
+                self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil)
+                if logMetrics {
+                    let pacing=self.model.frameGovernor.snapshot()
+                    self.logger.notice("V10_A15_RUNTIME target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public)")
+                    journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated)")
+                }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")
                     self.logger.notice("V10_RIDE_COMPLETED session=\(journal.session,privacy:.public) mode=\(rideMode,privacy:.public) triangles=\(rideTriangles,privacy:.public) speed=\(ride.speed,privacy:.public)")
@@ -908,6 +921,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         command.present(drawable)
         submitted = true
+        model.frameGovernor.submit()
         command.commit()
     }
 }

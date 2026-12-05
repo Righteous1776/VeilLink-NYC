@@ -104,6 +104,10 @@ final class V9HDRRenderer {
         guard let t=targets[slot],let z=depths[slot] else{targets[slot]=nil;depths[slot]=nil;return nil}
         busy[slot]=true;return Lease(slot:slot,texture:t,depth:z)
     }
+    func allocatedBytes()->Int {
+        lock.lock();defer{lock.unlock()}
+        return targets.compactMap{$0}.reduce(0){$0+$1.width*$1.height*8}+depths.compactMap{$0}.reduce(0){$0+$1.width*$1.height*4}
+    }
     func release(_ lease:Lease){
         lock.lock();defer{lock.unlock()};busy[lease.slot]=false
     }
