@@ -68,6 +68,24 @@ enum V10TransitionDecision: Equatable {
     }
 }
 
+// Analog gamepad inputs are isolated from touch controls.
+struct V13ControllerSample {
+    var x=0.0, z=0.0, gas=0.0, brake=0.0, look=0.0
+    static func axis(_ value:Double)->Double {
+        guard value.isFinite,abs(value)>0.12 else{return 0}
+        return (value<0 ? -1.0:1.0)*min(1,(abs(value)-0.12)/0.88)
+    }
+    static func trigger(_ value:Double)->Double {
+        guard value.isFinite,value>0.05 else{return 0}
+        return min(1,(value-0.05)/0.95)
+    }
+    var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look))}
+    var neutral:Bool {x==0 && z==0 && gas==0 && brake==0 && look==0}
+}
+struct V13DriveCommand {
+    var steer=0.0, gas=0.0, brake=0.0
+    var reverse=false
+}
 struct V10MobilityState {
     private(set) var active: V10MobilityMode = .orbit
     private(set) var pending: V10MobilityMode?
@@ -79,12 +97,44 @@ struct V10MobilityState {
     var look: Float = 0
     var firstPerson = false
 
-    mutating func release() { input = .zero; accelerator = false; brake = false }
+    private(set) var reverseSelected=false
+    private var pad=V13ControllerSample()
+    private var padArmed=false
+    private var touchOwns:Bool {input != .zero || accelerator || brake}
+    mutating func releaseController(){pad = .init();padArmed=false}
+    mutating func release() { input = .zero; accelerator = false; brake = false; releaseController() }
+    mutating func sampleController(_ sample:V13ControllerSample?,mode:V10MobilityMode,dt:Double){
+        guard pending==nil,active==mode,let sample else{releaseController();return}
+        let v=sample.normalized
+        if touchOwns {releaseController();return}
+        if !padArmed {if v.neutral{padArmed=true};return}
+        pad=v
+        if dt.isFinite {
+            let delta=Float(-v.look*1.8*max(0,min(0.05,dt)))
+            if active == .walk || active == .orbit {yaw=(yaw+delta).remainder(dividingBy:2 * .pi)}
+            else {look=max(-1.55,min(1.55,look+delta))}
+        }
+    }
+    var effectiveInput:SIMD2<Double>{
+        if touchOwns{return input}
+        if active.groundVehicle{return .init(pad.x,pad.brake>0 ? pad.brake : -pad.gas)}
+        return .init(pad.x,pad.z)
+    }
+    var effectiveLift:Double{touchOwns ? lift:pad.gas-pad.brake}
+    var driveCommand:V13DriveCommand {
+        .init(steer:touchOwns ? input.x:pad.x,
+              gas:touchOwns ? (accelerator && !brake ? 1:0):(pad.brake>0 ? 0:pad.gas),
+              brake:touchOwns ? (brake ? 1:0):pad.brake,reverse:reverseSelected)
+    }
+    mutating func selectReverse(_ reverse:Bool,stopped:Bool)->Bool {
+        guard active == .sedan,pending==nil,stopped else{return false}
+        release();reverseSelected=reverse;return true
+    }
     // Only the simulation owner calls this after native restore preflight.
     // A newer user request must win over an older continuation.
     mutating func restoreMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool)->Bool{
         guard generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
-        generation &+= 1;active=mode;pending=nil;release()
+        generation &+= 1;active=mode;pending=nil;release();reverseSelected=false
         self.yaw=yaw.remainder(dividingBy:2 * .pi)
         self.look=max(-1.55,min(1.55,look))
         self.firstPerson=mode != .orbit && firstPerson
@@ -105,6 +155,7 @@ struct V10MobilityState {
         release()
         if decision == .accept {
             active = mode
+            reverseSelected=false
             yaw = -Float(heading)
             look = 0
             if mode == .orbit { firstPerson = false }
@@ -117,11 +168,13 @@ struct V10MobilityState {
             guard v.isFinite, abs(v) > 0.07 else { return 0 }
             return max(-1, min(1, v))
         }
+        if axis(x) != 0 || axis(z) != 0 {releaseController()}
         input.x = axis(x)
         if !active.groundVehicle { input.y = axis(z) }
     }
     mutating func pedal(_ up: Bool, held: Bool, mode: V10MobilityMode) {
         guard pending == nil, mode == active, active.powered else { return }
+        if held {releaseController()}
         if up { accelerator = held } else { brake = held }
         if active.groundVehicle { input.y = brake ? 1 : accelerator ? -1 : 0 }
     }

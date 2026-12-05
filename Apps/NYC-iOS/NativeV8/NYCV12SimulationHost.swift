@@ -332,19 +332,21 @@ final class V12SimulationHost {
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
         }
-        let input=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.input : SIMD2<Double>.zero
+        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion
+        let input=acceptsControls ? intent.effectiveInput : SIMD2<Double>.zero
         let motionStep=resumedMotion || holdForProof ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
             if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
-            nyc_world_drive_step(world,input.x,-input.y,motionStep)
+            let command=acceptsControls ? intent.driveCommand:V13DriveCommand()
+            nyc_world_drive_controls(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
         case .helicopter:
             if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
-            nyc_world_flight_step(world,input.x,-input.y,canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.lift:0,motionStep)
+            nyc_world_flight_step(world,input.x,-input.y,acceptsControls ? intent.effectiveLift:0,motionStep)
         case .bicycle,.motorcycle:
             if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
             nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,motionStep)

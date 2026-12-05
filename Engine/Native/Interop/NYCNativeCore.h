@@ -35,6 +35,8 @@ int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32
 uint32_t nyc_world_local_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t apply);
 void nyc_world_reset_drive(NYCWorld *world,double heading);
 void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
+// Separate analog gas/brake and explicit gear; legacy API retained.
+void nyc_world_drive_controls(NYCWorld *world,double steer,double gas,double brake,uint32_t reverse,double seconds);
 NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);

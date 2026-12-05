@@ -6,6 +6,7 @@ import QuartzCore
 import simd
 import os
 import UniformTypeIdentifiers
+import GameController
 
 // Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
@@ -196,6 +197,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var activeMode: V10MobilityMode = .orbit
     @Published private(set) var requestedMode: V10MobilityMode?
     @Published private(set) var firstPerson = false
+    @Published private(set) var reverseSelected=false
     @Published private(set) var mobilityStatus = ""
     private var timeMode:V9TimeMode = .golden
     @Published var timeLabel="Golden · 17:45"
@@ -220,7 +222,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func requestMode(_ mode: V10MobilityMode) {
         lock.lock(); mobility.request(mode); let snapshot=mobility; lock.unlock()
         // Do not publish while holding the render/input lock.
-        activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson
+        activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson;reverseSelected=snapshot.reverseSelected
         mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
     }
     func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool)->V10MobilityState?{
@@ -233,7 +235,7 @@ final class NYCV8PreviewModel: ObservableObject {
             guard let self else{return}
             let current=self.inputSnapshot()
             guard current.generation==snapshot.generation else{return}
-            self.activeMode=current.active;self.requestedMode=current.pending;self.firstPerson=current.firstPerson;self.mobilityStatus=""
+            self.activeMode=current.active;self.requestedMode=current.pending;self.firstPerson=current.firstPerson;self.reverseSelected=current.reverseSelected;self.mobilityStatus=""
         }
         return snapshot
     }
@@ -251,6 +253,7 @@ final class NYCV8PreviewModel: ObservableObject {
             self.activeMode = snapshot.active
             self.requestedMode = snapshot.pending
             self.firstPerson = snapshot.firstPerson
+            self.reverseSelected = snapshot.reverseSelected
             if case .reject(let reason) = decision { self.mobilityStatus = reason }
             else { self.mobilityStatus = "" }
         }
@@ -261,6 +264,17 @@ final class NYCV8PreviewModel: ObservableObject {
         mobility.pedal(accelerator, held:held, mode:mode)
     }
     func releaseControls() { lock.lock(); mobility.release(); lock.unlock() }
+    func releaseController(){lock.lock();mobility.releaseController();lock.unlock()}
+    func sampleController(_ sample:V13ControllerSample?,dt:Double,mode:V10MobilityMode){
+        lock.lock();defer{lock.unlock()};mobility.sampleController(sample,mode:mode,dt:dt)
+    }
+    func toggleGear(){
+        lock.lock()
+        let changed=mobility.selectReverse(!mobility.reverseSelected,stopped:abs(speedKPH)<=1)
+        let reverse=mobility.reverseSelected
+        lock.unlock()
+        if changed{reverseSelected=reverse;V10HUDMotion.feedback(.medium)}
+    }
     func cancelPendingControls(){
         lock.lock();mobility.cancelPending();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus=""
@@ -337,6 +351,9 @@ private struct NYCV8SessionScreen: View {
     @State private var profile=V10CacheProfile.selected
     @State private var candidateNextLaunch=UserDefaults.standard.bool(forKey:V12RuntimeSelection.preferenceKey)
     @State private var controlEpoch=0
+    @State private var controllerIdentity:ObjectIdentifier?
+    @State private var controllerConnected=false
+    @State private var lastControllerTime:Double?
     private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting}
     var body:some View {
         GeometryReader{geometry in
@@ -391,7 +408,7 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     if map.waypoint != nil {V10Glass{VStack(alignment:.leading,spacing:3){Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){Text("PEDESTRIAN").font(.caption2);Text("Push stick fully to run").font(.caption2).foregroundColor(.white.opacity(0.7))}}}
-                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
+                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(model.reverseSelected ? "R · Reverse":"D · Drive").font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel("Change drive gear").accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel("Controller connected")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)}
                         }}}
                 }
@@ -418,7 +435,7 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer(minLength:0)
                     if poweredControls {
-                        V10TouchPedal(title:rideMode==3 ? "DOWN":rideMode==0 ? "BRAKE / REV":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                        V10TouchPedal(title:rideMode==3 ? "DOWN":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                         V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id("gas-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
@@ -428,6 +445,25 @@ private struct NYCV8SessionScreen: View {
         }
         .background(Color.black)
         .onAppear{map.load()}
+        .onReceive(Timer.publish(every:1.0/30,on:.main,in:.common).autoconnect()){_ in
+            let now=ProcessInfo.processInfo.systemUptime
+            let dt=lastControllerTime.map{now-$0} ?? 0
+            lastControllerTime=now
+            guard !paused,!model.retiring,model.requestedMode==nil,
+                  let controller=GCController.controllers().first(where:{$0.extendedGamepad != nil}),
+                  let pad=controller.extendedGamepad else{
+                if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
+                if controllerConnected{controllerConnected=false}
+                return
+            }
+            let identity=ObjectIdentifier(controller)
+            if controllerIdentity != identity{model.releaseController();controllerIdentity=identity}
+            if !controllerConnected{controllerConnected=true}
+            model.sampleController(.init(x:Double(pad.leftThumbstick.xAxis.value),
+                z:-Double(pad.leftThumbstick.yAxis.value),gas:Double(pad.rightTrigger.value),
+                brake:Double(pad.leftTrigger.value),look:Double(pad.rightThumbstick.xAxis.value)),
+                dt:dt,mode:mode)
+        }
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in
@@ -538,7 +574,7 @@ private struct NYCV8SessionScreen: View {
     private func closeMap(){resetInput(cancel:true);withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}}
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
-        lastLookTranslation=0;controlEpoch &+= 1
+        lastLookTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerIdentity=nil
     }
 }
 

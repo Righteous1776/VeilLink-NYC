@@ -73,6 +73,24 @@ int main(){
     assert(nyc_world_drive_stats(empty).blocked==NYC_DRIVE_NO_GROUND);
     nyc_world_destroy(empty);nyc_world_destroy(car);
     std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
+    auto*analog=nyc_world_create();assert(analog);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);
+        assert(nyc_world_set_physics_cell(analog,x,z,nullptr,0,g.data(),2));
+    }
+    for(int i=0;i<60;++i)nyc_world_drive_controls(analog,0,.6,0,0,1.0/60);
+    const double accelerated=nyc_world_drive_stats(analog).speed;
+    assert(accelerated>2.9&&accelerated<3.1);
+    for(int i=0;i<30;++i)nyc_world_drive_controls(analog,0,0,0,0,1.0/60);
+    assert(nyc_world_drive_stats(analog).speed>0&&nyc_world_drive_stats(analog).speed<accelerated);
+    for(int i=0;i<120;++i)nyc_world_drive_controls(analog,0,1,1,0,1.0/60);
+    assert(nyc_world_drive_stats(analog).speed==0);
+    for(int i=0;i<60;++i)nyc_world_drive_controls(analog,0,.6,0,1,1.0/60);
+    assert(nyc_world_drive_stats(analog).speed< -2.9);
+    for(int i=0;i<120;++i)nyc_world_drive_controls(analog,0,0,1,1,1.0/60);
+    assert(nyc_world_drive_stats(analog).speed==0);
+    nyc_world_destroy(analog);
+    std::cout<<"V13 drive analog controls PASS\n";
     auto*ped=nyc_world_create();assert(ped);
     nyc_world_walk_step(ped,0,-1,1.0/60);
     assert(nyc_world_walk_stats(ped).blocked==NYC_DRIVE_WAITING);

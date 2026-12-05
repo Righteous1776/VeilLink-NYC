@@ -176,9 +176,10 @@ extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
     w->driveAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
 extern "C" NYCDriveStats nyc_world_drive_stats(const NYCWorld*w){return w?w->drive:NYCDriveStats{};}
-extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,double dt){
+static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse){
     if(!w||!std::isfinite(dt)||dt<=0)return;
     steer=safe(steer);throttle=safe(throttle);
+    brake=std::clamp(safe(brake),0.0,1.0);
     w->driveAccumulator+=std::min(dt,.1);
     for(int i=0;i<6&&w->driveAccumulator>=step-1e-12;++i){
         w->driveAccumulator=std::max(0.0,w->driveAccumulator-step);
@@ -187,10 +188,27 @@ extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,dou
         d.blocked=w->check(s.x,s.z,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
         if(d.ready){
             d.groundY=ground;
-            const double target=throttle>=0?throttle*maxDriveSpeed:throttle*7.0;
-            const double accel=(std::abs(target)<std::abs(d.speed)||target*d.speed<0)?12:5;
-            d.speed+=std::clamp(target-d.speed,-accel*step,accel*step);
-            d.heading=std::remainder(d.heading+steer*d.speed*.055*step,6.283185307179586);
+            if(separate){
+                const double gas=std::max(0.0,throttle),direction=reverse?-1.0:1.0;
+                const double limit=reverse?7.0:maxDriveSpeed;
+                if(brake>0 || d.speed*direction<-.001){
+                    const double delta=(brake>0?12.0*brake:12.0)*step;
+                    d.speed+=std::clamp(-d.speed,-delta,delta);
+                }else if(gas>0){
+                    const double acceleration=5.0*gas*std::min(1.0,12.0/std::max(12.0,std::abs(d.speed)));
+                    d.speed=direction*std::min(limit,std::abs(d.speed)+acceleration*step);
+                }else{
+                    const double drag=(.45+.012*d.speed*d.speed)*step;
+                    d.speed+=std::clamp(-d.speed,-drag,drag);
+                }
+                const double turn=steer*d.speed*.055/(1+std::abs(d.speed)*.045);
+                d.heading=std::remainder(d.heading+turn*step,6.283185307179586);
+            }else{
+                const double target=throttle>=0?throttle*maxDriveSpeed:throttle*7.0;
+                const double accel=(std::abs(target)<std::abs(d.speed)||target*d.speed<0)?12:5;
+                d.speed+=std::clamp(target-d.speed,-accel*step,accel*step);
+                d.heading=std::remainder(d.heading+steer*d.speed*.055*step,6.283185307179586);
+            }
             const double dx=std::sin(d.heading)*d.speed*step,dz=-std::cos(d.heading)*d.speed*step;
             const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/.25)));
             for(int k=0;k<slices;++k){
@@ -206,6 +224,13 @@ extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,dou
     }
 }
 
+extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,double dt){
+    driveStep(w,steer,throttle,dt,false,0,0);
+}
+extern "C" void nyc_world_drive_controls(NYCWorld*w,double steer,double gas,double brake,uint32_t reverse,double dt){
+    if(reverse>1)return;
+    driveStep(w,steer,gas,dt,true,brake,reverse);
+}
 extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double z){
     NYCDriveStats result{};
     result.blocked=NYC_DRIVE_WAITING;
