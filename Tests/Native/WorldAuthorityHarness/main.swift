@@ -34,3 +34,14 @@ check(a.snapshot.entities.count==1 && a.invalidObservations==2, "reject nonfinit
 a.reconcile([],observerX:0,observerZ:0)
 check(a.snapshot.entities.isEmpty && a.retired==2, "retirement")
 print("V12 world authority: fixed clock, bounded catch-up, pause, identities, spatial cells, LOD, lifecycle, invalid snapshot rejection PASS")
+
+// Candidate scheduling fixture: no drawable or GPU receipt is involved.
+var cadence=V12SimulationCadence(),independent=V12WorldAuthority()
+for i in 0...120{_ = independent.advance(cadence.sample(now:Double(i)/60,active:true))}
+check(independent.clock.tick==120,"timer clock advances without GPU admission")
+_ = independent.advance(cadence.sample(now:10,active:false));independent.resetFraction()
+_ = independent.advance(cadence.sample(now:100,active:true))
+check(independent.clock.tick==120,"resume does not replay wall time")
+_ = independent.advance(cadence.sample(now:110,active:true))
+check(independent.clock.tick==120 && independent.clock.discardedSeconds>9,"long scheduler gap discarded")
+print("V12 candidate cadence: independent timestamp fixture PASS (not production GPU fault injection)")

@@ -169,6 +169,7 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock(); defer { lock.unlock() }; mobility.move(x,z,mode:mode)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
+    func inputSnapshot()->V10MobilityState {lock.lock();defer{lock.unlock()};return mobility}
     func takeInput() -> (V10MobilityState, Bool) {
         lock.lock(); defer { lock.unlock() }
         let result = (mobility,trimRequested); trimRequested=false
@@ -487,6 +488,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
         simulationPaused=paused;model.journal.setSurfacePaused(paused);lastTime=nil;worldAuthority.resetFraction();actorRenderer?.resetFraction()
+        simulationCadence.reset();latestSimulation=nil
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var cycleElapsed:Double=0
@@ -529,7 +531,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         healthTimer=timer;timer.resume()
     }
-    deinit { healthTimer?.cancel();audio.setActive(false);nyc_world_destroy(world) }
+    deinit { simulationTimer?.cancel();healthTimer?.cancel();audio.setActive(false);nyc_world_destroy(world) }
 
     private func report(_ message: String,scope:UInt64?=nil) {
         DispatchQueue.main.async { [weak model] in
@@ -647,55 +649,67 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
             }
             queue = q; view.delegate = self
+            startSimulationCandidate()
             model.journal.transition(.streaming)
             report("Metal pipeline initialized; reading original massing pack")
             DispatchQueue.main.async{[weak model] in model?.persist()}
         } catch { fatal("pipeline \(error.localizedDescription)") }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-    func draw(in view: MTKView) {
-        drawLock.lock(); defer { drawLock.unlock() }
+    private struct SimulationFrame {
+        let active:V10MobilityMode
+        let yaw,lookOffset:Float
+        let firstPerson:Bool
+        let stats:NYCWorldStats
+        let drive:NYCDriveStats
+        let walk:NYCWalkStats
+        let ride:NYCRideStats
+        let flight:NYCFlightStats
+        let timeMode:V9TimeMode
+        let environment:V9Environment
+        let weatherUniform:SIMD4<Float>
+        let weatherPhase:String
+        let timestep:Double
+    }
+    // Transitional candidate: one shared serialization lock, never two
+    // simultaneous world steppers. Production activation requires parity proof.
+    private let separateSimulation=ProcessInfo.processInfo.arguments.contains("--nyc-v12-simulation-candidate")
+        && !ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
+        && !ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
+        && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test")
+    private var simulationTimer:DispatchSourceTimer?
+    private var simulationCadence=V12SimulationCadence()
+    private var latestSimulation:SimulationFrame?
+    private var simulationPressure:UInt32=0
+    private func startSimulationCandidate(){
+        guard separateSimulation,!libertyCapture,simulationTimer==nil else{return}
+        let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"nyc.native.simulation.candidate",qos:.userInteractive))
+        timer.schedule(deadline:.now(),repeating:.nanoseconds(16_666_667),leeway:.milliseconds(1))
+        timer.setEventHandler{[weak self] in self?.candidatePulse()}
+        simulationTimer=timer
+        model.journal.record("simulationOwner","candidate timer; shared render lock; no GPU admission dependency")
+        timer.resume()
+    }
+    private func candidatePulse(){
+        // Never queue behind an encoder or main-thread lifecycle call.
+        guard drawLock.try() else{return}
+        defer{drawLock.unlock()}
         let phase=model.journal.currentPhase()
-        let frameEpoch=model.journal.scope()
-        guard !simulationPaused && phase != .failed && phase != .suspended else{return}
-        guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
-              view.drawableSize.width>0,view.drawableSize.height>0 else { return }
-        guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
-        var submitted = false
-        defer { if !submitted { frames.signal() } }
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = queue.makeCommandBuffer() else { return }
-        let now = CACurrentMediaTime()
-        let dt = lastTime.map { now-$0 } ?? 0
-        lastTime = now
-        let (intent, trim) = model.takeInput()
-        let facadeComparison=libertyCapture || ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
-        let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
-        var active = canMove ? intent.active : .orbit
-        let thermal=ProcessInfo.processInfo.thermalState.rawValue
-        if now-memorySampleTime>=1 {
-            memorySampleTime=now
-            memoryHeadroom=UInt64(os_proc_available_memory())
-        }
-        let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
-        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom,thermal:thermal)
-        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:cacheProfile != .standard && !facadeComparison)
-        if candidate != expandedCache {
-            expandedCache=candidate
-            func mib(_ low:Int,_ high:Int)->Int{(candidate ? high:low)*1024*1024}
-            let slots=candidate ? 6:4
-            lineStore.setBudget(mib(24,40),admissions:slots)
-            staticStore.setBudget(mib(32,48),admissions:slots)
-            sceneryStore.setBudget(mib(32,48),admissions:slots)
-            streetStore.setBudget(mib(32,48),admissions:slots)
-            skylineStore.setBudget(mib(16,24),admissions:slots)
-            model.journal.record("cacheBudget",candidate ? "expanded 208 MiB":"standard 136 MiB")
-        }
-        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0
-        let requestedFPS=canPromote ? model.frameGovernor.snapshot().targetFPS:30
-        if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
+        let enabled = !simulationPaused && phase != .failed && phase != .suspended
+        let now=ProcessInfo.processInfo.systemUptime
+        let dt=simulationCadence.sample(now:now,active:enabled)
+        guard enabled,let world else{return}
+        let intent=model.inputSnapshot()
+        let canMove=phase == .firstFrame || phase == .running
+        latestSimulation=stepSimulation(world:world,now:now,dt:dt,intent:intent,canMove:canMove,
+            pressureLevel:simulationPressure,facadeComparison:false)
+    }
+    // All mutable steps follow the same legacy order. In candidate mode only
+    // the timer invokes this function; draw consumes the last copied values.
+    private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
+        canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->SimulationFrame? {
+        var active=canMove ? intent.active:.orbit
         nyc_world_set_pressure(world,pressureLevel)
-        let trimmed=pressureLevel>=2
         let timestep = worldAuthority.advance(dt)
         var yaw=intent.yaw
         var lookOffset=intent.look
@@ -710,7 +724,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Copied previous simulation snapshots: no GPU/worker pointers.
         let dynamic=(actorRenderer?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
         let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
-        if dynamicOK==0 {fatal("Invalid dynamic actor snapshot");return}
+        if dynamicOK==0 {fatal("Invalid dynamic actor snapshot");return nil}
         var transitionHeading=priorHeading
         if canMove,let target=intent.pending {
             let pos=nyc_world_stats(world)
@@ -751,8 +765,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             if model.resolveMode(target,generation:intent.generation,decision:decision,heading:transitionHeading) {
                 if let p=transfer {
-                    // Same render owner, no physics mutation between probe and commit.
-                    guard nyc_world_local_transfer(world,p.x,p.z,p.radius,1)==0 else{fatal("Transfer commit mismatch");return}
+                    // Serialized world access: no mutation between probe and commit.
+                    guard nyc_world_local_transfer(world,p.x,p.z,p.radius,1)==0 else{fatal("Transfer commit mismatch");return nil}
                 }
                 parkedSedan=nextParked
                 let updatedDynamic=(actorRenderer?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
@@ -762,10 +776,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let input=canMove && intent.pending == nil ? intent.input : SIMD2<Double>.zero
-        let driving=active == .sedan,walking=active == .walk
-        let rideMode=active.rideCode
-        let flying=active == .helicopter
-        let riding=active == .bicycle || active == .motorcycle
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
@@ -789,7 +799,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let walk=nyc_world_walk_stats(world)
         let drive=nyc_world_drive_stats(world)
         let stats = nyc_world_stats(world)
-        // Simulation runs before actor encoding; rendering consumes copied poses.
+        // The actor simulation owns its mutable state during this step.
         // Density changes govern new admissions; do not delete nearby actors.
         // Sample one environment snapshot before all dependent simulation/rendering.
         let selection=model.environmentSelection()
@@ -798,7 +808,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if timeMode == .cycle {cycleElapsed+=timestep}
         if !facadeComparison {weather.advance(dt:timestep,mode:selection.1)}
         let baseline=timeMode.sample(elapsed:cycleElapsed)
-        var environment=facadeComparison ? baseline:weather.apply(to:baseline)
+        let environment=facadeComparison ? baseline:weather.apply(to:baseline)
         let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
@@ -826,6 +836,71 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             model.journal.record("worldSimulation","tick=\(snapshot.tick) actors=\(snapshot.entities.count) cells=\(snapshot.cells.count) admissions=\(worldAuthority.admitted) retirements=\(worldAuthority.retired) rejected=\(worldAuthority.rejectedSnapshots) discarded=\(worldAuthority.clock.discardedSeconds)")
         }
+        return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
+            stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep)
+    }
+
+    func draw(in view: MTKView) {
+        drawLock.lock(); defer { drawLock.unlock() }
+        let phase=model.journal.currentPhase()
+        let frameEpoch=model.journal.scope()
+        guard !simulationPaused && phase != .failed && phase != .suspended else{return}
+        guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
+              view.drawableSize.width>0,view.drawableSize.height>0 else { return }
+        guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
+        var submitted = false
+        defer { if !submitted { frames.signal() } }
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let command = queue.makeCommandBuffer() else { return }
+        let now = CACurrentMediaTime()
+        let dt = lastTime.map { now-$0 } ?? 0
+        lastTime = now
+        let (intent, trim) = model.takeInput()
+        let facadeComparison=libertyCapture || ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
+        let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
+        let thermal=ProcessInfo.processInfo.thermalState.rawValue
+        if now-memorySampleTime>=1 {
+            memorySampleTime=now
+            memoryHeadroom=UInt64(os_proc_available_memory())
+        }
+        let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
+        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom,thermal:thermal)
+        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:cacheProfile != .standard && !facadeComparison)
+        if candidate != expandedCache {
+            expandedCache=candidate
+            func mib(_ low:Int,_ high:Int)->Int{(candidate ? high:low)*1024*1024}
+            let slots=candidate ? 6:4
+            lineStore.setBudget(mib(24,40),admissions:slots)
+            staticStore.setBudget(mib(32,48),admissions:slots)
+            sceneryStore.setBudget(mib(32,48),admissions:slots)
+            streetStore.setBudget(mib(32,48),admissions:slots)
+            skylineStore.setBudget(mib(16,24),admissions:slots)
+            model.journal.record("cacheBudget",candidate ? "expanded 208 MiB":"standard 136 MiB")
+        }
+        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0
+        let requestedFPS=canPromote ? model.frameGovernor.snapshot().targetFPS:30
+        if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
+        let trimmed=pressureLevel>=2
+        simulationPressure=pressureLevel
+        let frame:SimulationFrame?
+        if separateSimulation && !libertyCapture {
+            frame=latestSimulation
+        }else{
+            frame=stepSimulation(world:world,now:now,dt:dt,intent:intent,canMove:canMove,
+                pressureLevel:pressureLevel,facadeComparison:facadeComparison)
+        }
+        guard let frame else{return}
+        let active=frame.active,yaw=frame.yaw,lookOffset=frame.lookOffset
+        let driving=active == .sedan,walking=active == .walk
+        let riding=active == .bicycle || active == .motorcycle,flying=active == .helicopter
+        let rideMode=active.rideCode
+        let stats=frame.stats,drive=frame.drive,walk=frame.walk,ride=frame.ride,flight=frame.flight
+        let timeMode=frame.timeMode,weatherUniform=frame.weatherUniform,weatherPhase=frame.weatherPhase
+        var environment=frame.environment
+        // Camera interpolation/ambient control use render elapsed, not a
+        // repeated copy of the last simulation quantum.
+        let timestep=separateSimulation && !libertyCapture ? max(0,min(dt,0.1)):frame.timestep
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
         let count = tiles.withUnsafeMutableBufferPointer {
             Int(nyc_world_copy_tiles(world,$0.baseAddress,UInt32($0.count)))
@@ -940,7 +1015,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let targetYaw=flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw
-        let firstPerson=active != .orbit && intent.firstPerson
+        let firstPerson=active != .orbit && frame.firstPerson
         let renderedYaw=cameraRig.sampleYaw(mode:active,targetYaw:targetYaw,dt:timestep)
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,renderedYaw)
         var cameraDistance=active.chaseDistance

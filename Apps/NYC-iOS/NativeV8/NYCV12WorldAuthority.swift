@@ -124,3 +124,16 @@ struct V12WorldAuthority {
         snapshot = V12WorldSnapshot(tick: clock.tick, seconds: clock.seconds, entities: records, cells: cells, events: events)
     }
 }
+
+/// Monotonic sampling for the independent candidate. WorldClock remains the
+/// sole fixed-step quantizer; the driver does not invent ticks on missed pulses.
+struct V12SimulationCadence {
+    private var last:Double?
+    mutating func reset(){last=nil}
+    mutating func sample(now:Double,active:Bool)->Double {
+        guard active,now.isFinite else{reset();return 0}
+        let previous=last;last=now
+        guard let previous,now>=previous else{return 0}
+        return now-previous
+    }
+}
