@@ -84,11 +84,12 @@ final class NYCV10UITests:XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:phase)],timeout:100),.completed)
         }
         func preference(_ candidate:Bool){
-            settings.tap()
+            XCTAssertTrue(settings.waitForExistence(timeout:8));XCTAssertTrue(settings.isHittable,"Settings must be a visible real control");settings.tap()
             let desired=app.buttons[candidate ? "Use V12 candidate on next launch":"Use legacy on next launch"]
             let opposite=app.buttons[candidate ? "Use legacy on next launch":"Use V12 candidate on next launch"]
-            if desired.exists{desired.tap()}
-            else{XCTAssertTrue(opposite.exists);settings.tap()}
+            if desired.waitForExistence(timeout:5){XCTAssertTrue(desired.isHittable);desired.tap()}
+            else{XCTAssertTrue(opposite.exists);app.buttons["nyc.settings.close"].tap()}
+            XCTAssertTrue(settings.waitForExistence(timeout:8))
         }
         app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-legacy-runtime"]
         app.launch();ready("LEGACY")
@@ -133,7 +134,8 @@ final class NYCV10UITests:XCTestCase {
         app.activate()
         wait({$0["session"]==afterMap["session"] && $0["epoch"] != afterMap["epoch"] && $0["proof"]=="1" && $0["checkpoint"]=="1"},"Foreground current-epoch proof")
         let afterBackground=fields()
-        app.buttons["nyc.settings"].tap()
+        let settings=app.buttons["nyc.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:8));XCTAssertTrue(settings.isHittable);settings.tap()
         let restore=app.buttons["Resume saved observer"]
         XCTAssertTrue(restore.waitForExistence(timeout:8));XCTAssertTrue(restore.isEnabled);restore.tap()
         wait({$0["session"] != afterBackground["session"] && $0["proof"]=="1" && $0["restored"]=="1" && $0["checkpoint"]=="1"},"Retired old owner, new session V3 native restore and new proof")

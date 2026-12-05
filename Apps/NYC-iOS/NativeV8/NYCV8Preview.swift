@@ -332,11 +332,12 @@ private struct NYCV8SessionScreen: View {
     private var poweredControls: Bool { mode.powered }
     @State private var lastLookTranslation: Float = 0
     @State private var mapOpen=false
+    @State private var settingsOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
     @State private var candidateNextLaunch=UserDefaults.standard.bool(forKey:V12RuntimeSelection.preferenceKey)
     @State private var controlEpoch=0
-    private var paused:Bool {phase != .active || mapOpen || exporting}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting}
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -353,7 +354,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
                         }
                     }
                     Spacer()
@@ -372,31 +373,13 @@ private struct NYCV8SessionScreen: View {
                             Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel("Open map").accessibilityIdentifier("nyc.map.open")
                             Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel("Center camera")
                             Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel("Toggle camera perspective").accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
-                            Menu {
-                                Button(diagnostics ? "Hide diagnostics":"Show diagnostics"){diagnostics.toggle()}
-                                Menu("World cache (restart to apply)") {
-                                    ForEach(V10CacheProfile.allCases,id:\.rawValue){p in Button(p.label){profile=p;UserDefaults.standard.set(p.rawValue,forKey:V10CacheProfile.key)}}
-                                }
-                                if V12RuntimeComposition.optInAvailable {
-                                    Button(candidateNextLaunch ? "Use legacy on next launch":"Use V12 candidate on next launch"){
-                                        candidateNextLaunch.toggle()
-                                        UserDefaults.standard.set(candidateNextLaunch,forKey:V12RuntimeSelection.preferenceKey)
-                                        model.status="Runtime preference saved; close and reopen the app to apply"
-                                    }.accessibilityIdentifier("nyc.runtime.nextLaunch")
-                                }
-                                Button(model.soundLabel){model.toggleSound()}
-                                Button("Trim cache"){model.requestTrim()}
-                                Button(model.deviceRecording ? "Stop & export device QA":"Start device QA recording"){
-                                    if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());resetInput(cancel:true);exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
-                                    else{model.startDeviceRecording()}
-                                }.accessibilityIdentifier("nyc.qa.record")
-                                Button("Export black box"){do{resetInput(cancel:true);document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
-                                Button("Resume saved observer"){resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)}.disabled(model.retiring || NYCV8PreviewModel.savedCheckpoint()==nil)
-                                Button("Restart from origin"){resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)}.disabled(model.retiring)
-                            }label:{Image(systemName:"ellipsis.circle").frame(minWidth:44,minHeight:44)}.accessibilityIdentifier("nyc.settings")
+                            Button{
+                                resetInput(cancel:true);settingsOpen=true
+                            }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
+                            .accessibilityLabel("Settings").accessibilityIdentifier("nyc.settings")
                         }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
-                    }
-                }
+                    }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
+                }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
                     Button{openMap()}label:{
                         VStack(alignment:.leading,spacing:4){
@@ -440,7 +423,7 @@ private struct NYCV8SessionScreen: View {
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .allowsHitTesting(!paused).accessibilityHidden(mapOpen)
+             .allowsHitTesting(!paused).accessibilityHidden(mapOpen || settingsOpen)
         }
         }
         .background(Color.black)
@@ -465,8 +448,10 @@ private struct NYCV8SessionScreen: View {
         .onDisappear{resetInput(cancel:true);model.lifecycle(active:false)}
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
+            if settingsOpen {settingsPanel.zIndex(2)}
         }
         .onChange(of:mapOpen){_ in resetInput(cancel:true)}
+        .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:mode){_ in lastLookTranslation=0;V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
@@ -474,6 +459,66 @@ private struct NYCV8SessionScreen: View {
         }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
+    }
+    // Dedicated modal, not a nested SwiftUI Menu. Keep critical actions at
+    // the top of a scrollable panel; the underlying world/input is suspended.
+    private var settingsPanel:some View {
+        ZStack {
+            Color.black.opacity(0.72).ignoresSafeArea()
+            VStack(alignment:.leading,spacing:8) {
+                HStack {
+                    VStack(alignment:.leading,spacing:2){
+                        Text("NYC SETTINGS").font(.system(size:16,weight:.bold))
+                        Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
+                        .accessibilityLabel("Close settings").accessibilityIdentifier("nyc.settings.close")
+                }
+                ScrollView{
+                    VStack(alignment:.leading,spacing:6){
+                        if V12RuntimeComposition.optInAvailable {
+                            settingsAction(candidateNextLaunch ? "Use legacy on next launch":"Use V12 candidate on next launch",icon:"arrow.triangle.2.circlepath"){
+                                candidateNextLaunch.toggle()
+                                UserDefaults.standard.set(candidateNextLaunch,forKey:V12RuntimeSelection.preferenceKey)
+                                model.status="Runtime preference saved; close and reopen the app to apply"
+                                settingsOpen=false
+                            }.accessibilityIdentifier("nyc.runtime.nextLaunch")
+                        }
+                        settingsAction("Resume saved observer",icon:"arrow.clockwise"){
+                            settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)
+                        }.disabled(model.retiring || NYCV8PreviewModel.savedCheckpoint()==nil)
+                        settingsAction("Restart from origin",icon:"location"){
+                            settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)
+                        }.disabled(model.retiring)
+                        settingsAction(model.deviceRecording ? "Stop & export device QA":"Start device QA recording",icon:"waveform.path.ecg"){
+                            settingsOpen=false
+                            if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
+                            else{model.startDeviceRecording()}
+                        }.accessibilityIdentifier("nyc.qa.record")
+                        settingsAction("Export black box",icon:"square.and.arrow.up"){
+                            settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
+                        }
+                        settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
+                        settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
+                        settingsAction("Trim cache",icon:"memorychip"){model.requestTrim();settingsOpen=false}
+                        Text("World cache · restart to apply").font(.caption).foregroundColor(.secondary)
+                        ForEach(V10CacheProfile.allCases,id:\.rawValue){option in
+                            settingsAction(option.label,icon:profile==option ? "checkmark.circle.fill":"circle"){
+                                profile=option;UserDefaults.standard.set(option.rawValue,forKey:V10CacheProfile.key)
+                            }
+                        }
+                    }
+                }
+            }.padding(12).frame(maxWidth:440).background(.black.opacity(0.94),in:RoundedRectangle(cornerRadius:18))
+             .padding(12).foregroundColor(.white).accessibilityIdentifier("nyc.settings.panel")
+        }
+    }
+    private func settingsAction(_ title:String,icon:String,action:@escaping()->Void)->some View {
+        Button(action:action){
+            HStack{Image(systemName:icon).frame(width:24);Text(title).font(.system(size:13,weight:.medium));Spacer()}
+                .padding(.horizontal,10).frame(minHeight:44).background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8)).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
     }
     private func modeButton(_ candidate:V10MobilityMode,selected:Bool,pending:Bool,action:@escaping()->Void)->some View {
         Button(action:action){
