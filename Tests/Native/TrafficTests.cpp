@@ -130,7 +130,9 @@ int main(){
     NYCTrafficCheckpointCar bc{0,1,0,0,-1,100,0,0};
     assert(nyc_traffic_restore(blocked,&bm,&bc,1));
     NYCDynamicCircle obstacle{0,10,2.0f};
-    assert(nyc_traffic_set_obstacles(blocked,&obstacle,1));
+    NYCDynamicCircle five[5]={obstacle,{100,100,2.35f},{120,100,.8f},{130,100,1.2f},{150,100,6.5f}};
+    assert(nyc_traffic_set_obstacles(blocked,five,5));
+    assert(!nyc_traffic_set_obstacles(blocked,five,6));
     NYCDynamicCircle invalidObstacle{0,10,-1};
     assert(!nyc_traffic_set_obstacles(blocked,&invalidObstacle,1));
     for(int i=0;i<300;++i)nyc_traffic_step(blocked,0,0,.1);

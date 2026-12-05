@@ -42,6 +42,7 @@ let bike=V13ParkedVehicle(mode:"bicycle",x:20,z:30,y:0,heading:0,wheel:1,crank:0
 let motor=V13ParkedVehicle(mode:"motorcycle",x:24,z:30,y:0,heading:1,wheel:1,crank:0,rotor:0)
 let heli=V13ParkedVehicle(mode:"helicopter",x:50,z:30,y:0.25,heading:0,wheel:0,crank:0,rotor:1)
 let parked=V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[bike,motor,heli])
-precondition(parked.valid && V8ObserverCheckpoint.decode(try JSONEncoder().encode(parked))==parked)
+let parkedBytes=try JSONEncoder().encode(parked)
+precondition(parked.valid && V8ObserverCheckpoint.decode(parkedBytes)==parked)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[bike,bike]).valid)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:.init(x:20,z:30,y:0,heading:0),parkedVehicles:[bike]).valid)

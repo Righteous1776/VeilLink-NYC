@@ -1,5 +1,13 @@
 import Foundation
 
+struct V13PedestrianObstacle {
+    let x,z,radius:Double
+    var valid:Bool{x.isFinite && z.isFinite && radius.isFinite && radius>0 && radius<=8}
+    func contains(_ px:Double,_ pz:Double)->Bool {hypot(px-x,pz-z)<radius+0.55}
+    func approaches(_ px:Double,_ pz:Double,fromX:Double,fromZ:Double)->Bool{
+        contains(px,pz) && hypot(px-x,pz-z)<hypot(fromX-x,fromZ-z)-1e-8
+    }
+}
 struct V12PedestrianPose {
     let id:UInt32
     let x,z,heading,speed,distance:Double
@@ -350,7 +358,7 @@ final class V12PedestrianSimulation {
             return
         }
     }
-    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,hour:Double?=nil,reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
+    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,hour:Double?=nil,parkedObstacles:[V13PedestrianObstacle]=[],reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
         while accumulator>=0.1-1e-10 {
@@ -359,10 +367,10 @@ final class V12PedestrianSimulation {
             let cap=max(0,min(Self.capacity,target))
             let demand=policy.map{$0.target(cap:cap,streetDensity:density(x,z,phase:$0.phase))} ?? cap
             scheduledTarget=demand
-            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(3,playerRadius)):0,policy:policy,reserveCrossing:reserveCrossing)
+            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(6.5,playerRadius)):0,policy:policy,parkedObstacles:Array(parkedObstacles.filter{$0.valid}.prefix(4)),reserveCrossing:reserveCrossing)
         }
     }
-    private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,reserveCrossing:(V12PedestrianRoute)->Bool) {
+    private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,parkedObstacles:[V13PedestrianObstacle],reserveCrossing:(V12PedestrianRoute)->Bool) {
         tick &+= 1
         let before=people.count
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
@@ -424,7 +432,8 @@ final class V12PedestrianSimulation {
             let proposed=min(limit,p.s+preferred*elapsed)
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
             let approachingPlayer=playerRadius>0 && hypot(px-x,pz-z)<playerRadius+0.55 && hypot(px-x,pz-z)<hypot(point.x-x,point.z-z)
-            if approachingPlayer || occupied(px,pz,p.id) {
+            let approachingParked=parkedObstacles.contains{$0.approaches(px,pz,fromX:point.x,fromZ:point.z)}
+            if approachingPlayer || approachingParked || occupied(px,pz,p.id) {
                 p.speed=0
             } else {
                 let moved=proposed-p.s;p.s=proposed;p.speed=moved/elapsed;p.distance+=moved
@@ -444,7 +453,8 @@ final class V12PedestrianSimulation {
                     if policy != nil,let plan=p.itinerary,plan.path.count>1,plan.path.first==p.route,
                        r.links.contains(plan.path[1]){next=plan.path[1]}
                     let n=routes[next]
-                    if n.crossing {
+                    if parkedObstacles.contains(where:{$0.approaches(n.ax,n.az,fromX:px,fromZ:pz)}){p.speed=0}
+                    else if n.crossing {
                         // No opposing pedestrians on the same directed track pair.
                         let opposing=people.contains{q in
                             guard q.id != p.id else{return false}
@@ -486,7 +496,7 @@ final class V12PedestrianSimulation {
             guard r.length>0.2 else{continue}
             let p=Person(id:nextID,route:id,s:s,speed:0,distance:0),q=pose(p)
             let d=hypot(q.x-x,q.z-z)
-            guard d>=35,d<=130,!people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<1.4}) else{continue}
+            guard d>=35,d<=130,!parkedObstacles.contains(where:{$0.contains(q.x,q.z)}),!people.contains(where:{let o=pose($0);return hypot(o.x-q.x,o.z-q.z)<1.4}) else{continue}
             if let policy,let sample=landUse?.sample(x:q.x,z:q.z){
                 // Deterministic spatial thinning; no repeated random state.
                 let hash=(UInt64(nextID)*2654435761+UInt64(id)*2246822519+tick)%1000

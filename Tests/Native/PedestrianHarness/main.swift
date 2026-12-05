@@ -157,3 +157,12 @@ check(shortGoal.arrivals==1 && shortGoal.poses[0].speed==0,"short goal dwell")
 shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:23)
 check(shortGoal.capture().people[0].itinerary?.dwell==19,"phase change preserves active dwell")
 print("V13 schedule continuation and short destination boundary PASS")
+
+let parkingWalk=try V12PedestrianSimulation(rows:[[0,0,100,0,1,1],[100,0,0,0,1,0]])
+check(parkingWalk.restore(.init(people:[.init(id:1,route:0,s:10,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:0)),"parked obstacle fixture")
+let parkedCircle=V13PedestrianObstacle(x:15,z:0,radius:1.2)
+for _ in 0..<120{parkingWalk.advance(x:0,z:0,dt:0.1,target:0,parkedObstacles:[parkedCircle])}
+check(parkingWalk.poses[0].x<=13.25 && parkingWalk.poses[0].x>12,"pedestrian holds before parked footprint")
+for _ in 0..<100{parkingWalk.advance(x:0,z:0,dt:0.1,target:0)}
+check(parkingWalk.poses[0].x>15,"pedestrian continues after parked entity removed")
+print("V13 parked obstacle pedestrian approach and release PASS")
