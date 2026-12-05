@@ -49,15 +49,15 @@ final class V8BoroughRenderer {
         cull=try device.makeComputePipelineState(function:kernel)
         store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs)
     }
-    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,trim:Bool)->Draw? {
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Draw? {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         var demands=[V8LineStore.Demand]()
-        let radius=trim ? 1:4
+        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
         for x in -radius...radius {for z in -radius...radius {
             let d=max(abs(x),abs(z))
             demands.append(.init(id:V8CellID(x:cx+Int32(x),z:cz+Int32(z)),priority:d<=1 ? 1:d<=3 ? 2:3))
         }}
-        let snapshot=store.reconcile(demands,trim:trim)
+        let snapshot=store.reconcile(demands,trim:pressure>=2)
         cpuBytes=snapshot.bytes;pending=snapshot.pending;error=snapshot.error
         let current=Set(snapshot.chunks.map(\.id))
         bounds=bounds.filter{current.contains($0.key)}

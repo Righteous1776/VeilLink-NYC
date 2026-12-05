@@ -157,7 +157,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var massBuffer: MTLBuffer?
     private var massCount = 0
     private var lastVisible = Set<V8CellID>()
-    private var trimmed = false
+    private var pressure=V8PressurePolicy()
+    private var lastMetricLog:CFTimeInterval=0
+    private func logFrameMetrics(cpu:Double,gpu:Double,cache:Int,buffers:Int,pressure:UInt32,thermal:Int,candidates:Int,visible:Int) {
+        logger.notice("V8_FRAME_METRICS cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
+    }
     private let physics = V8PhysicsBridge()
     private var wasDriving=false
     private var actorRenderer:V8ActorRenderer?
@@ -239,7 +243,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
         let (input, trim, yaw, driving) = model.takeInput()
-        if trim { nyc_world_trim(world); trimmed = true }
+        let thermal=ProcessInfo.processInfo.thermalState.rawValue
+        let pressureLevel=pressure.update(now:now,memoryWarning:trim,thermal:thermal)
+        nyc_world_set_pressure(world,pressureLevel)
+        let trimmed=pressureLevel>=2
         let c = Double(cos(yaw)), s = Double(sin(yaw))
         let timestep = dt > 0.25 ? 1.0/30 : dt
         if driving {
@@ -317,7 +324,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,0)
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,trim:trimmed)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setDepthStencilState(depth)
         encoder.setRenderPipelineState(geoPipeline)
@@ -389,6 +396,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let cpuBytes=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)
         let gpuBytes=(massBuffer?.length ?? 0)+staticBuffers.values.reduce(0){$0+$1.length}+sceneryBuffers.values.reduce(0){$0+$1.length}+(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
+        let logMetrics=now-lastMetricLog>=1
+        if logMetrics {lastMetricLog=now}
         let completedStatic = staticTriangles
         let hasLines = count3D > 0
         let semaphore = frames
@@ -398,11 +407,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             else {
                 if hasLines && issue == nil { self?.logFirstMassing(count3D) }
                 if completedStatic > 0 && issue == nil { self?.logStatic(completedStatic) }
+                let boroughVisible=boroughDraw?.completedCount ?? 0
+                let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
+                if logMetrics {self?.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if shouldReport {
-                    let boroughVisible=boroughDraw?.completedCount ?? 0
-                    let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                     self?.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
-                        String(format:" / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
+                        String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
                 }
             }
         }

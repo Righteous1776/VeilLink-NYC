@@ -12,15 +12,15 @@ final class V8TerrainRenderer {
     private(set) var gpuBytes=0
     private(set) var pending=0
     init(directory:URL){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain)}
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,trim:Bool)->Int {
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
-        let radius=trim ? 1:4
+        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
         var demands=[V8LineStore.Demand]()
         for x in -radius...radius {for z in -radius...radius {
             let distance=max(abs(x),abs(z))
             demands.append(.init(id:V8CellID(x:cx+Int32(x),z:cz+Int32(z)),priority:distance<=1 ? 1:distance<=3 ? 2:3))
         }}
-        let snap=store.reconcile(demands,trim:trim)
+        let snap=store.reconcile(demands,trim:pressure>=2)
         error=snap.error;cpuBytes=snap.bytes;pending=snap.pending
         let current=Set(snap.chunks.map(\.id))
         buffers=buffers.filter{current.contains($0.key)}

@@ -30,6 +30,8 @@ NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 void nyc_world_trim(NYCWorld *world);
+// Reversible pressure mode. 0 normal, 1 suppress prediction/cache, 2 active only.
+void nyc_world_set_pressure(NYCWorld *world,uint32_t level);
 NYCWorldStats nyc_world_stats(const NYCWorld *world);
 uint32_t nyc_world_copy_tiles(const NYCWorld *world, NYCTile *out, uint32_t capacity);
 // Local traffic prototype. Original directed lane metadata; fixed population.

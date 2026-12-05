@@ -27,6 +27,11 @@ int main(){
     nyc_world_step(w,std::numeric_limits<double>::infinity(),0,1.0/60);assert(std::isfinite(nyc_world_stats(w).x));
     nyc_world_trim(w);for(int i=0;i<10;i++)nyc_world_step(w,0,0,1.0/60);
     assert(nyc_world_stats(w).count==9);
+    nyc_world_set_pressure(w,1);for(int i=0;i<10;i++)nyc_world_step(w,0,0,1.0/60);
+    assert(nyc_world_stats(w).count==25);
+    nyc_world_set_pressure(w,0);for(int i=0;i<10;i++)nyc_world_step(w,1,0,1.0/60);
+    assert(nyc_world_stats(w).count>=25 && nyc_world_stats(w).count<=64);
+    std::cout<<"V8 pressure mode recovery PASS\\n";
     NYCTile one{};assert(nyc_world_copy_tiles(w,&one,1)==1);
     assert(nyc_world_copy_tiles(w,nullptr,1)==0);
     nyc_world_destroy(w);nyc_world_destroy(nullptr);
