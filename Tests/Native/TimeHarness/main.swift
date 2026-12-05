@@ -40,7 +40,7 @@ print("V12 weather: automatic timeline, gradual rain/cloud/fog, retained water, 
 let uniform=weather.shader
 let urban=V12Weather.urbanShader(weather:uniform,landUseAvailable:true)
 precondition(urban.x==uniform.x && urban.y==1 && urban.z==uniform.z && urban.w==uniform.y)
-precondition(V12Weather.urbanShader(weather:.zero,landUseAvailable:false)==.zero)
+precondition(V12Weather.urbanShader(weather:.zero,landUseAvailable:false) == .zero)
 var continued=V12Weather()
 precondition(continued.restore(elapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,phase:weather.current))
 precondition(continued.shader==weather.shader)
