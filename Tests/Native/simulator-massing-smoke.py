@@ -4,11 +4,17 @@ import json, re, subprocess, time, sys, plistlib
 from pathlib import Path
 from PIL import Image
 require_static="--require-static" in sys.argv[1:]
+require_runtime="--require-runtime" in sys.argv[1:]
 out=Path("Build/V8Visual")
 out.mkdir(parents=True,exist_ok=True)
 def cmd(*args,check=True,timeout=180):
     return subprocess.run(args,check=check,timeout=timeout,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT).stdout
 def sim(*args,**kw): return cmd("xcrun","simctl",*args,**kw)
+def runtime_logs(udid):
+    return sim("spawn",udid,"log","show","--last","15m","--style","compact","--predicate",
+               'subsystem == "com.zeostudio.VeilLinkNYC" AND category == "V8Native"',check=False)
+def sessions(logs):
+    return re.findall(r"V8_RUNTIME_SESSION session=([A-Fa-f0-9-]+)",logs)
 devices=json.loads(sim("list","devices","available","-j"))["devices"]
 choices=[d for runtime,ds in devices.items() if ".iOS-" in runtime for d in ds if d.get("isAvailable") and d["name"].startswith("iPhone")]
 if not choices: raise RuntimeError("No available iPhone simulator")
@@ -24,14 +30,15 @@ try:
     sim("bootstatus",udid,"-b",timeout=300)
     sim("status_bar",udid,"override","--time","9:41","--dataNetwork","wifi","--wifiMode","active",check=False)
     sim("install",udid,app)
-    sim("launch","--terminate-running-process",udid,bundle,"--nyc-v8-native-preview")
+    old_sessions=set(sessions(runtime_logs(udid))) if require_runtime else set()
+    launch_args=["--nyc-v8-native-preview"]+(["--nyc-v8-gpu-test"] if require_runtime else [])
+    sim("launch","--terminate-running-process",udid,bundle,*launch_args)
     evidence={}
-    for attempt in range(8):
+    for attempt in range(16 if require_runtime else 8):
         time.sleep(5)
         path=out/f"frame-{attempt}.png"
         sim("io",udid,"screenshot",str(path))
-        logs=sim("spawn",udid,"log","show","--last","15m","--style","compact","--predicate",
-                 'subsystem == "com.zeostudio.VeilLinkNYC" AND category == "V8Native"',check=False)
+        logs=runtime_logs(udid)
         (out/"gpu-log.txt").write_text(logs)
         image=Image.open(path).convert("RGB")
         raw_width,raw_height=image.size
@@ -57,12 +64,24 @@ try:
         matches=re.findall(r"V8_MASSING_GPU_COMPLETED instances=(\d+)",logs)
         count=max(map(int,matches),default=0)
         static_count=max(map(int,re.findall(r"V8_STATIC_GPU_COMPLETED triangles=(\d+)",logs)),default=0)
+        session=next((x for x in reversed(sessions(logs)) if x not in old_sessions),None)
+        scoped=[line for line in logs.splitlines() if session and "session="+session in line]
+        first=any(re.search(r"V8_RUNTIME_FIRST_FRAME .*massing=(\d+) static=(\d+)",line) and
+                  all(int(v)>100 for v in re.search(r"massing=(\d+) static=(\d+)",line).groups()) for line in scoped)
+        metrics=[m for line in scoped if "V8_FRAME_METRICS" in line for m in [re.search(r"candidates=(\d+) visible=(\d+)",line)] if m]
+        counts_valid=all(0<=int(m[2])<=int(m[1]) for m in metrics)
+        selftest=any("V8_RUNTIME_CULL_SELFTEST" in line and "pass=1" in line for line in scoped)
+        failed=any("V8_RUNTIME_FAILURE" in line for line in scoped)
+        runtime_ok=bool(session and first and len(metrics)>=5 and counts_valid and selftest and not failed)
         evidence={"device":dev["name"],"screenshot":path.name,"width":width,"height":height,
                   "raw_width":raw_width,"raw_height":raw_height,"layout_width":lw,"layout_height":lh,"interface_orientation":orientation,
                   "normalized_from_display_native":normalized,"actual_landscape":landscape,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
                   "gpu_completed_static_triangles":static_count,"require_static":require_static,
-                  "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100),
+                  "runtime_session":session,"same_command_first_frame":first,"metric_samples":len(metrics),
+                  "gpu_counts_valid":counts_valid,"gpu_culling_selftest":selftest,"runtime_failure":failed,
+                  "runtime_gate":runtime_ok,"require_runtime":require_runtime,
+                  "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100) and (not require_runtime or runtime_ok),
                   "scope":"Simulator screenshot heuristic + native GPU completion, not fidelity or device certification"}
         (out/"result.json").write_text(json.dumps(evidence,indent=2))
         print(evidence,flush=True)

@@ -98,7 +98,7 @@ jobs:
       - run: |
           mkdir -p Build/V8Simulator Build/V8Visual
           tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
-          python Tests/Native/simulator-massing-smoke.py --require-static
+          python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -49,6 +49,45 @@ final class V8BoroughRenderer {
         cull=try device.makeComputePipelineState(function:kernel)
         store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs)
     }
+    // CI diagnostic using the production compute kernel and actual GPU.
+    func verifyCompute(device:MTLDevice,queue:MTLCommandQueue,completion:@escaping(Bool)->Void) {
+        let positions:[SIMD4<Float>]=[SIMD4(0,0,0,0),SIMD4(0,75,160,0),
+                                       SIMD4(10000,0,0,0),SIMD4(10,0,0,0)]
+        var records=[SIMD4<Float>]()
+        for p in positions {
+            records.append(contentsOf:[p,SIMD4<Float>(2,2,2,0),.zero,.zero])
+        }
+        let source=records.withUnsafeBufferPointer{ptr -> MTLBuffer? in
+            guard let p=ptr.baseAddress else{return nil}
+            return device.makeBuffer(bytes:p,length:ptr.count*16,options:.storageModeShared)
+        }
+        guard let source,let indices=device.makeBuffer(length:16,options:.storageModeShared),
+              let args=device.makeBuffer(length:16,options:.storageModeShared),
+              let command=queue.makeCommandBuffer(),let compute=command.makeComputeCommandEncoder() else {
+            completion(false);return
+        }
+        let words=args.contents().assumingMemoryBound(to:UInt32.self)
+        words[0]=30;words[1]=0;words[2]=0;words[3]=0
+        var count:UInt32=4
+        var u=SIMD4<Float>(0,0,1.777778,0),mode=SIMD4<Float>.zero
+        compute.setComputePipelineState(cull)
+        compute.setBuffer(source,offset:0,index:0)
+        compute.setBuffer(indices,offset:0,index:1)
+        compute.setBuffer(args,offset:0,index:2)
+        compute.setBytes(&count,length:4,index:3)
+        compute.setBytes(&u,length:16,index:4)
+        compute.setBytes(&mode,length:16,index:5)
+        compute.dispatchThreadgroups(MTLSize(width:1,height:1,depth:1),threadsPerThreadgroup:MTLSize(width:4,height:1,depth:1))
+        compute.endEncoding()
+        command.addCompletedHandler{cb in
+            guard cb.status == .completed else{completion(false);return}
+            let result=args.contents().assumingMemoryBound(to:UInt32.self)
+            guard result[0]==30,result[1]==2,result[2]==0,result[3]==0 else{completion(false);return}
+            let ids=indices.contents().assumingMemoryBound(to:UInt32.self)
+            completion(Set([ids[0],ids[1]]) == Set<UInt32>([0,3]))
+        }
+        command.commit()
+    }
     func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Draw? {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         var demands=[V8LineStore.Demand]()

@@ -292,6 +292,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 fatal("Invalid observer checkpoint");return
             }
             model.journal.record("restore","x=\(checkpoint.x) z=\(checkpoint.z)")
+            logger.notice("V8_RUNTIME_RESTORE session=\(self.model.journal.session,privacy:.public) x=\(checkpoint.x,privacy:.public) z=\(checkpoint.z,privacy:.public)")
         }
         guard world != nil, let device = view.device, let q = device.makeCommandQueue(),
               let library = device.makeDefaultLibrary(),
@@ -327,6 +328,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             terrainRenderer=V8TerrainRenderer(directory:directory)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
+                boroughRenderer?.verifyCompute(device:device,queue:q){[weak self] pass in
+                    guard let self else{return}
+                    self.logger.notice("V8_RUNTIME_CULL_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")
+                    self.model.journal.record("gpuSelfTest",pass ? "pass":"fail")
+                    if !pass {self.fatal("GPU culling self-test failed")}
+                }
+            }
             queue = q; view.delegate = self
             model.journal.transition(.streaming)
             report("Metal pipeline initialized; reading original massing pack")
@@ -521,6 +530,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             else {
                 guard let self else{return}
                 let journal=self.model.journal
+                guard journal.snapshot().phase != .failed && journal.snapshot().phase != .suspended else{return}
                 let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
