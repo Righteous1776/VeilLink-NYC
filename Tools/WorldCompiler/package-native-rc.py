@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Package a verified, unsigned physical-iOS build; never install or publish."""
+import hashlib,json,os,plistlib,shutil,subprocess,sys
+from pathlib import Path
+app=Path(sys.argv[1]).resolve()
+out=Path(sys.argv[2]).resolve()
+source=Path("Build/NativeWorld").resolve()
+info=plistlib.loads((app/"Info.plist").read_bytes())
+assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC", "wrong RC bundle"
+assert info["CFBundleShortVersionString"]=="0.8.0", "wrong RC version"
+assert "iPhoneOS" in info["CFBundleSupportedPlatforms"], "not an iOS device app"
+exe=app/info["CFBundleExecutable"]
+def run(*a):return subprocess.check_output(a,text=True)
+assert run("xcrun","lipo","-archs",str(exe)).strip()=="arm64"
+platform=run("xcrun","vtool","-show-build",str(exe))
+assert "platform IOS\n" in platform or "platform IOS " in platform, platform
+assert "IOSSIMULATOR" not in platform
+def digest(p):
+    h=hashlib.sha256()
+    with p.open("rb") as f:
+        for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
+    return h.hexdigest()
+expected={p.name:p for p in source.iterdir() if p.is_file()}
+bundled={p.name:p for p in (app/"NativeWorld").iterdir() if p.is_file()}
+assert expected.keys()==bundled.keys() and len(expected)>=14,"missing or extra native assets"
+assets=[]
+for name,p in sorted(expected.items()):
+    q=bundled[name]
+    assert p.stat().st_size==q.stat().st_size and digest(p)==digest(q),name
+    assets.append({"name":name,"bytes":q.stat().st_size,"sha256":digest(q)})
+assert list(app.rglob("*.metallib")),"Metal shader library missing"
+out.mkdir(parents=True,exist_ok=True)
+stage=out/"stage"
+if stage.exists():shutil.rmtree(stage)
+payload=stage/"Payload";payload.mkdir(parents=True)
+subprocess.run(["ditto",str(app),str(payload/app.name)],check=True)
+ipa=out/"NYC-V8-RC1-UNSIGNED.ipa"
+if ipa.exists():ipa.unlink()
+subprocess.run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)],check=True)
+shutil.rmtree(stage)
+manifest={"schema":1,"commit":run("git","rev-parse","HEAD").strip(),
+ "bundleID":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
+ "build":info["CFBundleVersion"],"architecture":"arm64","platform":"iPhoneOS",
+ "signing":"unsigned; requires authorized signing before device installation",
+ "validation":"build and resource integrity only; physical device not tested",
+ "nativeAssets":assets,"nativeAssetBytes":sum(a["bytes"] for a in assets),
+ "ipaBytes":ipa.stat().st_size,"ipaSHA256":digest(ipa)}
+(out/"build-manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+print(json.dumps({k:v for k,v in manifest.items() if k!="nativeAssets"},indent=2))

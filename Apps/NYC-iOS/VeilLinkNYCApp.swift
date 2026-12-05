@@ -4,7 +4,9 @@ import SwiftUI
 struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
-            #if NYC_V7_PREVIEW
+            #if NYC_V8_RC
+            NYCV8PreviewScreen()
+            #elseif NYC_V7_PREVIEW
             if #available(iOS 26.0, *) {
                 NYCV7DebugScreen()
             } else {

@@ -105,6 +105,34 @@ jobs:
           name: NYC-V8-Simulator-Visual-Evidence
           path: Build/V8Visual/
           if-no-files-found: warn
+  ios-device-rc:
+    needs: [world-compiler, cpp, ios-build]
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          path: Build/NativeWorld
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: brew install xcodegen
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -eu
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -derivedDataPath Build/V8Device build
+      - run: |
+          set -eu
+          APP=Build/V8Device/Build/Products/NativeRC-iphoneos/VeilLinkNYC.app
+          node Tools/WorldCompiler/verify-native-packs.mjs "$APP/NativeWorld"
+          python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V8-RC1-UNSIGNED-arm64
+          path: Build/V8RC/
+          if-no-files-found: error
   world-compiler:
     runs-on: ubuntu-24.04
     steps:

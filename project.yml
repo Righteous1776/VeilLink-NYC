@@ -1,6 +1,10 @@
 name: VeilLinkNYC
 options:
   minimumXcodeGenVersion: 2.38.0
+configs:
+  Debug: debug
+  Release: release
+  NativeRC: release
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -42,3 +46,9 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+      configs:
+        NativeRC:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NYC_V8_RC"
+          PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.nativeRC
+          MARKETING_VERSION: "0.8.0"
+          INFOPLIST_KEY_CFBundleDisplayName: "NYC Native RC"
