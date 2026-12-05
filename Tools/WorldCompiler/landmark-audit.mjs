@@ -92,7 +92,7 @@ export function attachLandmarkAudit(index,capture,pack){
   index.landmarkAudit={schema:'nyc-landmark-audit.v1',pack,sourceScopes:capture.sourceScopes,emittedScopes:capture.emittedScopes,
     sourceScopeMeaning:pack==='static'?'named groups before facade batching':'collector inputs before material batching; direct meshes and list buildings excluded from named source counts',
     emittedScopeMeaning:'all captured mesh triangles after batching, including instancing; grouped by category, not per-landmark binary identity',
-    nativeFormat:'position + flat RGB only; original normals, texture samples, material parameters and node graphs are not retained'};
+    nativeFormat:index.materialProtocol?'position + flat RGB plus fragment material IDs and descriptor table; source normals, UV, texture pixels and node graphs not retained':'position + flat RGB only; original normals, texture samples, material parameters and node graphs are not retained'};
   verifyLandmarkAudit(index,pack);
   return index;
 }

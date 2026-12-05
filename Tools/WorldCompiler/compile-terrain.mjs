@@ -5,7 +5,7 @@ import {attachLandmarkAudit} from './landmark-audit.mjs';
 const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
 const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
 const capture=await read('terrain.json');
-const {binary,index}=buildStaticPack(capture,await read('terrain-provenance.json'),256);
+const {binary,index,materialBinary}=buildStaticPack(capture,await read('terrain-provenance.json'),256);
 index.landmarkSwatches=capture.stats.landmarkSwatches;
 for(const rgb of [0x6b9e8c,0x9e9482]){
   let found=false;
@@ -15,5 +15,7 @@ for(const rgb of [0x6b9e8c,0x9e9482]){
 attachLandmarkAudit(index,capture,'terrain');
 await mkdir(out,{recursive:true});
 await writeFile(resolve(out,'world-terrain.bin'),binary);
+if(!materialBinary)throw Error('material protocol required');
+await writeFile(resolve(out,'world-terrain.materials.bin'),materialBinary);
 await writeFile(resolve(out,'world-terrain.index.json'),JSON.stringify(index)+'\n');
 console.log(JSON.stringify({counts:index.counts,chunks:index.chunks.length,fragments:index.fragments,bytes:index.bytes,sha256:index.binarySHA256}));

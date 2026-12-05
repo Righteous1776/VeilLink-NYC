@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validateMaterials,attachMaterialIndex} from './material-protocol.mjs';
 export const CELL=64, STRIDE=48;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function clip(poly,axis,bound,sign){
@@ -41,36 +42,51 @@ export function splitTriangle(tri,cell=CELL){
 export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000,allowGroundOnly=false){
   const flat=capture.triangles;
   if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');
+  const ids=capture.triangleMaterialIDs,materials=capture.materials,hasMaterials=ids!==undefined||materials!==undefined;
+  if(hasMaterials){
+    validateMaterials(materials);
+    if(!Array.isArray(ids)||ids.length!==flat.length/11||ids.some(id=>!Number.isInteger(id)||id<0||id>=materials.length))throw Error('invalid source material IDs');
+  }
   const cells=new Map();let fragments=0,degenerate=0;
   const counts={landmark:0,ground:0};
   for(let i=0;i<flat.length;i+=11){
     const tri=[flat.slice(i,i+3),flat.slice(i+3,i+6),flat.slice(i+6,i+9)];
     const rgb=flat[i+9],category=flat[i+10];
     if(!Number.isInteger(rgb)||rgb<0||rgb>0xffffff||![1,2].includes(category))throw Error('invalid static material');
+    const materialID=hasMaterials?ids[i/11]:0;
+    if(hasMaterials&&materials[materialID].legacyRGB!==rgb)throw Error('source material RGB mismatch');
     const parts=splitTriangle(tri,cell);
     if(!parts.length){degenerate++;continue;}
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
       const key=part.x+','+part.z;
-      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[]});
+      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[]});
       const b=Buffer.alloc(STRIDE);
       part.tri.forEach((v,j)=>{
         const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
         local.forEach((n,k)=>b.writeFloatLE(n,j*16+k*4));
         b.writeFloatLE(rgb,j*16+12);
       });
-      cells.get(key).records.push(b);fragments++;
+      const target=cells.get(key);target.records.push(b);if(hasMaterials)target.materialIDs.push(materialID);fragments++;
     }
   }
   if((!allowGroundOnly&&!counts.landmark)||!counts.ground)throw Error('missing static geometry category');
-  const chunks=[],buffers=[];let offset=0;
+  const chunks=[],buffers=[],materialBuffers=[];let offset=0;
   for(const cell of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
     const buf=Buffer.concat(cell.records);
     if(buf.length>1_048_576)throw Error('static cell too large '+cell.x+','+cell.z);
-    chunks.push({x:cell.x,z:cell.z,offset,bytes:buf.length,count:cell.records.length,sha256:sha(buf)});
+    const entry={x:cell.x,z:cell.z,offset,bytes:buf.length,count:cell.records.length,sha256:sha(buf)};
+    if(hasMaterials){
+      const m=Buffer.alloc(cell.materialIDs.length*2);
+      cell.materialIDs.forEach((id,j)=>m.writeUInt16LE(id,j*2));entry.materialSHA256=sha(m);materialBuffers.push(m);
+    }
+    chunks.push(entry);
     buffers.push(buf);offset+=buf.length;
   }
   const binary=Buffer.concat(buffers);
-  return {binary,index:{schema:'nyc-native-static.v1',cellMeters:cell,recordBytes:STRIDE,
-    sourceCount:flat.length/11,counts,degenerate,fragments,bytes:binary.length,binarySHA256:sha(binary),sourceProvenance:provenance,chunks}};
+  const index={schema:'nyc-native-static.v1',cellMeters:cell,recordBytes:STRIDE,
+    sourceCount:flat.length/11,counts,degenerate,fragments,bytes:binary.length,binarySHA256:sha(binary),sourceProvenance:provenance,chunks};
+  const materialBinary=hasMaterials?Buffer.concat(materialBuffers):null;
+  if(hasMaterials)attachMaterialIndex(index,materials,materialBinary);
+  return {binary,index,materialBinary};
 }

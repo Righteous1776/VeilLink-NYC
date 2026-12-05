@@ -3,6 +3,7 @@ import {build} from 'esbuild';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
+import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterialParameters} from './material-protocol.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
@@ -15,11 +16,12 @@ await build({
     import {buildCityGrid} from './city-grid.js';
     import {buildLandmarks} from './landmarks.js';
     const addGeometryAudit = ${addGeometryAudit.toString()};
+    const createMaterialRegistry = ${createMaterialRegistry.toString()};
     globalThis.nycCaptureStatic=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), landmarks=buildLandmarks(scene);
       if(!grid.nativeStatic)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
-      const emittedScopes={};
+      const emittedScopes={},registry=createMaterialRegistry();
       const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
@@ -30,6 +32,7 @@ await build({
         // Material base colors are approximate when a TSL color node overrides
         // them; positions and transformations are extracted from the actual mesh.
         const rgb=override??(obj.material?.color?.getHex()??0xb0b6bb);
+        const materialID=registry.register(obj.material,rgb);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
         addGeometryAudit(emittedScopes,category,g,obj.material,count);
@@ -41,7 +44,7 @@ await build({
               p.fromBufferAttribute(pos,idx?idx.getX(i+j):i+j).applyMatrix4(world);
               out.push(p.x,p.y,p.z);
             }
-            out.push(rgb,category==='landmark'?1:2);
+            out.push(rgb,category==='landmark'?1:2);registry.triangleMaterialIDs.push(materialID);
             stats[category+'Triangles']++;
           }
         }
@@ -50,10 +53,14 @@ await build({
       for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
       landmarks.group.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes};
+      return {triangles:out,stats,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'static.js'),
   plugins:[{name:'capture-original-ground',setup(b){
+    b.onLoad({filter:/tsl-materials\.js$/},async args=>{
+      if(resolve(args.path)!==resolve(root,'tsl-materials.js'))return;
+      return {contents:injectTSLMaterialParameters(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
+    });
     b.onLoad({filter:/landmarks\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'landmarks.js'))return;
       landmarkPatched++;

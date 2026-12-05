@@ -3,6 +3,7 @@ import {build} from 'esbuild';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {addGeometryAudit,injectManhattanAudit,injectBoroughAudit} from './landmark-audit.mjs';
+import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterialParameters} from './material-protocol.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
@@ -19,11 +20,12 @@ await build({
     import {buildBoroughs} from './boroughs.js';
     const capturedLandmarkRGB = ${capturedLandmarkRGB.toString()};
     const addGeometryAudit = ${addGeometryAudit.toString()};
+    const createMaterialRegistry = ${createMaterialRegistry.toString()};
     globalThis.nycCaptureScenery=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), bridges=buildBoroughs(scene,{sidewalks:[]});
       if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
-      const emittedScopes={};
+      const emittedScopes={},registry=createMaterialRegistry();
       const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
@@ -34,6 +36,7 @@ await build({
         // Material base colors are approximate when a TSL color node overrides
         // them; positions and transformations are extracted from the actual mesh.
         const rgb=override??capturedLandmarkRGB(obj.material);
+        const materialID=registry.register(obj.material,rgb);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
         addGeometryAudit(emittedScopes,category,g,obj.material,count);
@@ -45,7 +48,7 @@ await build({
               p.fromBufferAttribute(pos,idx?idx.getX(i+j):i+j).applyMatrix4(world);
               out.push(p.x,p.y,p.z);
             }
-            out.push(rgb,category==='landmark'?1:2);
+            out.push(rgb,category==='landmark'?1:2);registry.triangleMaterialIDs.push(materialID);
             stats[category+'Triangles']++;
           }
         }
@@ -54,10 +57,14 @@ await build({
       for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
       for(const object of bridges.nativeBridges)object.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats,sourceScopes:bridges.sourceScopes,emittedScopes};
+      return {triangles:out,stats,sourceScopes:bridges.sourceScopes,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'scenery.js'),
   plugins:[{name:'capture-scenery',setup(b){
+    b.onLoad({filter:/tsl-materials\.js$/},async args=>{
+      if(resolve(args.path)!==resolve(root,'tsl-materials.js'))return;
+      return {contents:injectTSLMaterialParameters(await readFile(args.path,'utf8')),loader:'js',resolveDir:dirname(args.path)};
+    });
     b.onLoad({filter:/city-grid\.js$/},async args=>{
       if(resolve(args.path)!==original)return;
       const source=await readFile(args.path,'utf8');
@@ -74,7 +81,7 @@ await build({
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
       if(resolve(args.path)!==borough)return;
-      const source=injectBoroughAudit(injectLandmarkSwatches(await readFile(args.path,'utf8')));
+      const source=injectBoroughAudit(injectBoroughMaterialParameters(injectLandmarkSwatches(await readFile(args.path,'utf8'))));
       const begin='  // Buildings (generic grid blocks + skyline signatures + island & landmark buildings) in chunked instanced meshes';
       const boundary='  // East River bridges, and the Roosevelt Island Tramway beside the Queensboro Bridge (before the island\'s trees,';
       const finish='  bridgeParts.build(group, { castShadow: true });';
