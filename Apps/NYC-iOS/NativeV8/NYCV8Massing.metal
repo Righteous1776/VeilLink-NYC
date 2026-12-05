@@ -13,28 +13,30 @@ struct MassOut {
     uint face [[flat]];
 };
 vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
-    const device float4 *records [[buffer(0)]], constant float4 &u [[buffer(1)]]) {
+    const device float4 *records [[buffer(0)]], constant float4 &u [[buffer(1)]], constant float4 &mode [[buffer(3)]]) {
     const float3 corners[8]={float3(-1,-1,-1),float3(1,-1,-1),float3(1,-1,1),float3(-1,-1,1),
         float3(-1,1,-1),float3(1,1,-1),float3(1,1,1),float3(-1,1,1)};
     const uint indices[36]={0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
     const float3 normals[6]={float3(0,-1,0),float3(0,1,0),float3(0,0,-1),float3(1,0,0),float3(0,0,1),float3(-1,0,0)};
-    const float3 palette[7]={float3(.73,.65,.52),float3(.55,.29,.22),float3(.38,.24,.18),float3(.19,.35,.47),
-        float3(.25,.27,.29),float3(.58,.61,.64),float3(.18,.19,.21)};
+    const float3 palette[8]={float3(.73,.65,.52),float3(.55,.29,.22),float3(.38,.24,.18),float3(.19,.35,.47),
+        float3(.25,.27,.29),float3(.58,.61,.64),float3(.18,.19,.21),float3(.95,.58,.14)};
     float4 center=records[iid*3],dims=records[iid*3+1],info=records[iid*3+2];
     uint face=vid/6;
     float3 local=corners[indices[vid]]*dims.xyz*.5;
     float cs=cos(dims.w),sn=sin(dims.w);
     float3 p=float3(local.x*cs+local.z*sn,local.y,-local.x*sn+local.z*cs)+center.xyz-float3(u.x,0,u.y);
     float3 n=normals[face]; n=float3(n.x*cs+n.z*sn,n.y,-n.x*sn+n.z*cs);
-    float3 camera=float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 forward=normalize(float3(0,10,0)-camera);
+    const bool driving=mode.x>.5;
+    float3 camera=driving ? float3(sin(u.w)*9,mode.y+4.5,cos(u.w)*9) : float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving ? float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4) : float3(0,10,0);
+    float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
     MassOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,
         z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    uint mat=min(uint(center.w),6u);
+    uint mat=min(uint(center.w),7u);
     float diffuse=.38+.62*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
     out.color=palette[mat]*diffuse*(.85+.3*info.y);
     uint wallIndex=face==2?2u:face==3?1u:face==4?3u:0u;

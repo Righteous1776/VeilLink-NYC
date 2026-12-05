@@ -12,15 +12,17 @@ final class NYCV8PreviewModel: ObservableObject {
     private var input = SIMD2<Double>(0, 0)
     private var trimRequested = false
     private var cameraYaw: Float = 0
+    private var driving = false
+    func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled; input = .zero; lock.unlock() }
     func move(_ x: Double, _ z: Double) {
         lock.lock(); defer { lock.unlock() }
         input = SIMD2(x, z)
     }
     func requestTrim() { lock.lock(); trimRequested = true; lock.unlock() }
     func setYaw(_ yaw:Float) { lock.lock(); cameraYaw = yaw; lock.unlock() }
-    func takeInput() -> (SIMD2<Double>, Bool, Float) {
+    func takeInput() -> (SIMD2<Double>, Bool, Float, Bool) {
         lock.lock(); defer { lock.unlock() }
-        let result = (input, trimRequested,cameraYaw); trimRequested = false
+        let result = (input, trimRequested,cameraYaw,driving); trimRequested = false
         return result
     }
 }
@@ -30,6 +32,7 @@ struct NYCV8PreviewScreen: View {
     @Environment(\.scenePhase) private var phase
     @State private var knob = CGSize.zero
     @State private var yaw: Float = 0
+    @State private var driving = false
     var body: some View {
         ZStack {
             NYCV8MetalView(model: model, paused: phase != .active).ignoresSafeArea()
@@ -37,12 +40,15 @@ struct NYCV8PreviewScreen: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("NYC V8 / METAL LAB").font(.headline.monospaced())
-                        Text("Original massing + landmark & ground mesh preview").font(.caption)
+                        Text(driving ? "Drive test · up/down throttle/reverse · left/right steer" : "Original massing + landmark & ground mesh preview").font(.caption)
                         Text(model.status).font(.caption.monospaced())
                     }
                     Spacer()
-                    Slider(value:$yaw,in:-3.14159...3.14159).frame(width:120)
-                        .onChange(of:yaw) { model.setYaw($0) }.accessibilityLabel("Orbit camera")
+                    if !driving {
+                        Slider(value:$yaw,in:-3.14159...3.14159).frame(width:120)
+                            .onChange(of:yaw) { model.setYaw($0) }.accessibilityLabel("Orbit camera")
+                    }
+                    Button(driving ? "Orbit" : "Drive") { resetInput(); driving.toggle(); model.setDriving(driving) }.buttonStyle(.borderedProminent)
                     Button("Trim cache") { model.requestTrim() }.buttonStyle(.bordered)
                 }
                 Spacer()
@@ -58,7 +64,7 @@ struct NYCV8PreviewScreen: View {
                             knob = CGSize(width:x/scale,height:y/scale)
                             model.move(Double(knob.width/35),Double(knob.height/35))
                         }.onEnded { _ in resetInput() })
-                    .accessibilityLabel("Move streaming observer")
+                    .accessibilityLabel(driving ? "Steering and throttle" : "Move streaming observer")
                     Spacer()
                 }
             }.padding(18).foregroundColor(.white)
@@ -108,6 +114,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var massCount = 0
     private var lastVisible = Set<V8CellID>()
     private var trimmed = false
+    private let physics = V8PhysicsBridge()
+    private var wasDriving=false
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
@@ -181,10 +189,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
-        let (input, trim, yaw) = model.takeInput()
+        let (input, trim, yaw, driving) = model.takeInput()
         if trim { nyc_world_trim(world); trimmed = true }
         let c = Double(cos(yaw)), s = Double(sin(yaw))
-        nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,dt > 0.25 ? 1.0/30 : dt)
+        let timestep = dt > 0.25 ? 1.0/30 : dt
+        if driving {
+            if !wasDriving { nyc_world_reset_drive(world,-Double(yaw)) }
+            nyc_world_drive_step(world,input.x,-input.y,timestep)
+        } else {
+            nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
+        }
+        wasDriving=driving
+        let drive=nyc_world_drive_stats(world)
         let stats = nyc_world_stats(world)
         var tiles = [NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
         let count = tiles.withUnsafeMutableBufferPointer {
@@ -195,6 +211,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let snapshot = lineStore.reconcile(demands,trim:trimmed)
         let staticSnapshot = staticStore.reconcile(demands,trim:trimmed)
+        let physicsError=physics.reconcile(world:world,massing:snapshot.chunks,ground:staticSnapshot.chunks)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         let visible = Set(snapshot.chunks.map(\.id))
@@ -235,12 +252,26 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setDepthStencilState(depth)
         encoder.setRenderPipelineState(geoPipeline)
-        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,yaw)
+        var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading) : yaw)
+        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),0,0)
+        encoder.setVertexBytes(&cameraMode,length:MemoryLayout<SIMD4<Float>>.stride,index:3)
         let count3D = massCount
         if let buffer = massBuffer, count3D > 0 {
             encoder.setVertexBuffer(buffer,offset:0,index:0)
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count3D)
+        }
+        // A clearly labeled diagnostic vehicle proxy, not an original vehicle asset.
+        if driving && drive.ready != 0 {
+            let marker=[SIMD4<Float>(Float(stats.x),Float(drive.groundY)+0.65,Float(stats.z),7),
+                        SIMD4<Float>(1.8,1.2,3.8,-Float(drive.heading)),SIMD4<Float>(0,0.5,0,0)]
+            marker.withUnsafeBufferPointer { ptr in
+                if let p=ptr.baseAddress {
+                    encoder.setVertexBytes(p,length:ptr.count*MemoryLayout<SIMD4<Float>>.stride,index:0)
+                    encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:1)
+                }
+            }
         }
         encoder.setRenderPipelineState(staticPipeline)
         var staticTriangles = 0
@@ -256,8 +287,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.endEncoding()
         let shouldReport = now-lastReport >= 0.25
         if shouldReport { lastReport = now }
-        let issue = snapshot.error ?? staticSnapshot.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / I/O \(snapshot.pending+staticSnapshot.pending) / CPU bytes \(snapshot.bytes+staticSnapshot.bytes)"
+        let issue = snapshot.error ?? staticSnapshot.error ?? physicsError ?? (allocationError ? "Metal buffer allocation failed" : nil)
+        let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
+        let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / I/O \(snapshot.pending+staticSnapshot.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let completedStatic = staticTriangles
         let hasLines = count3D > 0

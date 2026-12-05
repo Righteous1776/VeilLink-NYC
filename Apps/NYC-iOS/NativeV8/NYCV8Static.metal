@@ -2,15 +2,17 @@
 using namespace metal;
 struct StaticOut { float4 position [[position]]; float3 color; };
 vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
-    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]]) {
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
     const float4 v=vertices[vid];
     const uint first=(vid/3)*3;
     float3 a=vertices[first].xyz,b=vertices[first+1].xyz,c=vertices[first+2].xyz;
     float3 raw=cross(b-a,c-a);
     float3 n=raw/max(length(raw),1e-8f);
     float3 p=v.xyz+float3(origin.x-u.x,0,origin.y-u.y);
-    float3 camera=float3(sin(u.w)*110,75,cos(u.w)*110);
-    float3 forward=normalize(float3(0,10,0)-camera);
+    const bool driving=mode.x>.5;
+    float3 camera=driving ? float3(sin(u.w)*9,mode.y+4.5,cos(u.w)*9) : float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving ? float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4) : float3(0,10,0);
+    float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
