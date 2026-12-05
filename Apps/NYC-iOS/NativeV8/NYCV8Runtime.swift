@@ -270,13 +270,13 @@ final class V8RuntimeJournal {
     /// Candidate successful GPU completion: consume the exact receipt and
     /// qualify its evidence atomically. A stale or duplicate callback cannot
     /// advance frame counters, certify a scene, or revive a retired session.
-    func completeScene(_ receipt:GPUReceipt,evidence:SceneEvidence,issue:String?,now:Double=ProcessInfo.processInfo.systemUptime)->(accepted:Bool,first:Bool,qualified:Bool){
+    func completeScene(_ receipt:GPUReceipt,evidence:SceneEvidence,issue:String?,now:Double=ProcessInfo.processInfo.systemUptime)->(accepted:Bool,first:Bool,qualified:Bool,newEpoch:Bool){
         lock.lock();defer{lock.unlock()}
-        guard outstanding[receipt.id]==receipt else{return (false,false,false)}
+        guard outstanding[receipt.id]==receipt else{return (false,false,false,false)}
         outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
         guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed else{
-            staleCallbacks &+= 1;return (false,false,false)
+            staleCallbacks &+= 1;return (false,false,false,false)
         }
         frames+=1
         guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{
@@ -285,24 +285,25 @@ final class V8RuntimeJournal {
             if renderProofEpoch != epoch && (frames==1 || frames%60==0) {
                 append("sceneProof","rejected ready=\(evidence.resourcesReady) terrainReady=\(evidence.terrainReady) mass=\(evidence.encodedMassing)/\(evidence.expectedMassing) static=\(evidence.encodedStatic)/\(evidence.expectedStatic) terrain=\(evidence.encodedTerrain)/\(evidence.expectedTerrain) buildLength=\(evidence.build.utf8.count) issue=\(issue ?? "none")")
             }
-            return (true,false,false)
+            return (true,false,false,false)
         }
         // Out-of-order completions may retire their own leases but never
         // replace a newer proof record.
         if lastSceneReceipt.map({receipt.id>$0}) ?? true {
             lastSceneEvidence=evidence;lastSceneReceipt=receipt.id
         }
-        if renderProofEpoch != epoch {
+        let newEpoch=renderProofEpoch != epoch
+        if newEpoch {
             renderProofEpoch=epoch
             append("scope","qualifying scene \(scene) epoch \(epoch) receipt \(receipt.id) tick \(evidence.tick)")
         }
         if firstFrameMS==nil {
             firstFrameMS=elapsed();phase = .firstFrame
             append("firstFrame","scene=\(scene) massing=\(evidence.encodedMassing) static=\(evidence.encodedStatic) terrain=\(evidence.encodedTerrain)")
-            return (true,true,true)
+            return (true,true,true,newEpoch)
         }
         if phase == .firstFrame {phase = .running;append("phase","running")}
-        return (true,false,true)
+        return (true,false,true,newEpoch)
     }
     // Called from a separate monotonic timer; do not free Metal leases or
     // attempt recovery when a GPU command has not actually completed.

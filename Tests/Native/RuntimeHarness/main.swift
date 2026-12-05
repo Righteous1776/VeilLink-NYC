@@ -199,7 +199,7 @@ func scene(_ e:UInt64,mass:Int=0,ground:Int=0,terrain:Int=0,encodedTerrain:Int?=
           expectedMassing:mass,encodedMassing:mass,expectedStatic:ground,encodedStatic:ground,expectedTerrain:terrain,encodedTerrain:encodedTerrain ?? terrain,boroughVisible:0)
 }
 let sceneEpoch=sceneJournal.scope()
-func completeSceneFixture(_ value:V8RuntimeJournal.SceneEvidence)->(accepted:Bool,first:Bool,qualified:Bool){
+func completeSceneFixture(_ value:V8RuntimeJournal.SceneEvidence)->(accepted:Bool,first:Bool,qualified:Bool,newEpoch:Bool){
     let receipt=sceneJournal.beginGPUFrame(epoch:sceneJournal.scope())!
     return sceneJournal.completeScene(receipt,evidence:value,issue:nil)
 }
@@ -208,7 +208,8 @@ precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,encodedTerrain:0)
 precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,ready:false)).qualified)
 precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,build:"")).qualified)
 precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,session:"other")).qualified)
-precondition(completeSceneFixture(scene(sceneEpoch,terrain:10)).first)
+let initialScene=completeSceneFixture(scene(sceneEpoch,terrain:10))
+precondition(initialScene.first && initialScene.newEpoch && initialScene.qualified)
 precondition(sceneJournal.diagnosticSnapshot().lastSceneEvidence?.classification=="sparse-land")
 precondition(completeSceneFixture(scene(sceneEpoch,terrain:10,flying:true)).qualified)
 precondition(sceneJournal.diagnosticSnapshot().lastSceneEvidence?.classification=="airborne-land")
@@ -220,7 +221,9 @@ precondition(!sceneJournal.completeScene(sceneOld,evidence:scene(sceneEpoch,terr
 precondition(!sceneJournal.completeScene(sceneOld,evidence:scene(sceneEpoch,terrain:10),issue:nil).accepted)
 precondition(!sceneJournal.hasCurrentRenderProof())
 let currentScene=sceneJournal.scope()
-precondition(completeSceneFixture(scene(currentScene,terrain:10)).qualified)
+let resumedScene=completeSceneFixture(scene(currentScene,terrain:10))
+precondition(resumedScene.qualified && resumedScene.newEpoch && !resumedScene.first)
+precondition(!completeSceneFixture(scene(currentScene,terrain:10)).newEpoch)
 precondition(sceneJournal.hasCurrentRenderProof())
 print("V12 scene evidence: dense/sparse/airborne land, missing geometry and stale/duplicate receipts PASS")
 

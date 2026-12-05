@@ -75,8 +75,8 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
-    func hasRecoveryCheckpoint()->Bool{
-        guard Self.candidateEnabled,let r=Self.v3.load(),r.session==journal.session,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
+    func hasRecoveryCheckpoint(epoch:UInt64?=nil)->Bool{
+        guard Self.candidateEnabled,let r=Self.v3.load(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
         return true
     }
     static func savedCheckpoint()->V8ObserverCheckpoint? {
@@ -162,9 +162,11 @@ final class NYCV8PreviewModel: ObservableObject {
         let snapshot=journal.diagnosticSnapshot()
         let proof=journal.hasCurrentRenderProof() && snapshot.renderProofEpoch==snapshot.epoch
         let restored=(snapshot.normal+snapshot.critical).contains{$0.kind=="restoreV3" && $0.detail.contains("restored after native clearance")}
-        let saved=proof && hasRecoveryCheckpoint()
+        let saved=proof && hasRecoveryCheckpoint(epoch:snapshot.epoch)
         let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
-        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus)"
+        let freeze=snapshot.pendingFreezeEpoch.map{String($0)} ?? "none"
+        let proofEpoch=snapshot.renderProofEpoch.map{String($0)} ?? "none"
+        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
     }
     func exportData() throws -> Data {
         struct Export:Encodable {
@@ -595,7 +597,8 @@ private struct NYCV8SessionScreen: View {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}
         }
-        .onChange(of:mapOpen){_ in resetInput(cancel:true)}
+        // openMap/closeMap already synchronously cancel controls. A deferred
+        // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:paused){value in model.setVehicleHapticPaused(value)}
@@ -691,7 +694,7 @@ private struct NYCV8SessionScreen: View {
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
         // Explicit modal boundary even if SwiftUI coalesces representable
         // updates. Journal's idempotent method preserves freeze ownership.
-        model.journal.setSurfacePaused(paused)
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting)
     }
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
@@ -822,8 +825,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var simulationPaused=false
     func setSimulationPaused(_ paused:Bool) {
         drawLock.lock();defer{drawLock.unlock()}
+        // Reconcile the journal even if UIKit's local flag did not change:
+        // a rapid modal open/close may have coalesced representable updates.
+        model.journal.setSurfacePaused(paused)
         guard simulationPaused != paused else{return}
-        simulationPaused=paused;model.journal.setSurfacePaused(paused);lastTime=nil
+        simulationPaused=paused;lastTime=nil
         if !simulation.candidate {simulation.legacyPause()}
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
@@ -1505,7 +1511,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             // Read indirect GPU counts before releasing this frame slot.
-            let candidateResult:(accepted:Bool,first:Bool,qualified:Bool)?
+            let candidateResult:(accepted:Bool,first:Bool,qualified:Bool,newEpoch:Bool)?
             if separateSimulation && cb.status == .completed {
                 let evidence=V8RuntimeJournal.SceneEvidence(build:proofBuild,session:journal.session,epoch:frameEpoch,tick:frame.tick,
                     width:proofWidth,height:proofHeight,x:stats.x,z:stats.z,altitude:flying ? flight.altitude:0,
@@ -1559,7 +1565,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
-                if first || logMetrics {
+                if first || logMetrics || candidateResult?.newEpoch==true {
                     if let issue {journal.record("resource",issue)}
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))

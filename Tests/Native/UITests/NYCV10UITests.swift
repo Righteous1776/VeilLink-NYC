@@ -48,7 +48,8 @@ final class NYCV10UITests:XCTestCase {
                 let value=button.value as? String ?? ""
                 return value=="Selected" || value.hasPrefix("Rejected: ")
             }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:resolved,object:nil)],timeout:25),.completed,"Unresolved request: "+mode)
+            let result=XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:resolved,object:nil)],timeout:25)
+            XCTAssertEqual(result,.completed,"Unresolved request: "+mode+" value="+(button.value as? String ?? "nil")+" status="+(status.exists ? status.label:"absent")+" phase="+phase.label)
             if button.value as? String == "Selected" {
                 accepted.append(mode)
                 let camera=app.buttons["nyc.camera"]
@@ -129,7 +130,7 @@ final class NYCV10UITests:XCTestCase {
         app.buttons["nyc.map.open"].tap()
         let close=app.buttons["nyc.map.close"]
         XCTAssertTrue(close.waitForExistence(timeout:8));close.tap()
-        wait({$0["session"]==before["session"] && $0["epoch"] != before["epoch"] && $0["proof"]=="1"},"Map resume current-epoch proof")
+        wait({$0["session"]==before["session"] && $0["epoch"] != before["epoch"] && $0["proof"]=="1" && $0["checkpoint"]=="1" && $0["proofEpoch"]==$0["epoch"]},"Map resume current-epoch proof and persisted checkpoint")
         let afterMap=fields()
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval:2)
