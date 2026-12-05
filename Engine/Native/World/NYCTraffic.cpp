@@ -111,9 +111,10 @@ struct NYCTraffic {
     }
     std::map<uint32_t,double> transitStops;
     bool explicitStops=false;
+    std::map<uint32_t,std::vector<uint32_t>> transitLegs;
     // Old fixture/pack fallback; production uses compiled curb-matched stops.
     double busStop(uint32_t lane)const {
-        if(explicitStops){auto i=transitStops.find(lane);return i==transitStops.end()?-1:i->second;}
+        if(explicitStops){auto i=transitStops.find(lane);return i==transitStops.end()||(!transitLegs.empty()&&!transitLegs.count(lane))?-1:i->second;}
         const auto&l=lanes[lane];
         return l.length>=70 && lane%4==0 ? double(l.length)*.55:-1;
     }
@@ -125,6 +126,22 @@ struct NYCTraffic {
             auto&trip=tripFor(i);
             if(c.link>=0||stats.tick<trip.retry)continue;
             if(!trip.route.empty()&&trip.cursor+1<trip.route.size()&&trip.route[trip.cursor]==c.lane)continue;
+            // Once at a service endpoint, follow the precompiled reciprocal leg.
+            // The same saved OD route/cursor is used; no second mutable route owner.
+            if(kind(c.id)==3&&!transitLegs.empty()){
+                const auto leg=transitLegs.find(c.lane);
+                if(leg!=transitLegs.end()){
+                    trip.route=leg->second;trip.goal=trip.route.back();trip.cursor=0;trip.retry=stats.tick;
+                    routeOwner=(i+1)%cars.size();break;
+                }
+                auto goal=transitLegs.lower_bound(trip.goal);
+                if(goal==transitLegs.end())goal=transitLegs.begin();
+                trip.goal=goal->first;
+                try{trip.route=route(c.lane,trip.goal,load);}catch(...){trip.route.clear();}
+                trip.cursor=0;trip.retry=stats.tick+(trip.route.size()>1?0:100);
+                if(trip.route.size()<2){trip.route.clear();trip.goal=goal->first+1;}
+                routeOwner=(i+1)%cars.size();break;
+            }
             // A stable OD target; on arrival/unreachable component try a
             // different deterministic destination after a bounded retry delay.
             if(trip.goal==c.lane)trip.goal=uint32_t((uint64_t(trip.goal)+uint64_t(c.id)*17+1)%lanes.size());
@@ -431,7 +448,37 @@ extern "C" int nyc_traffic_set_transit_stops(NYCTraffic*t,const NYCTransitStop*s
             if(v.lane>=t->lanes.size()||!std::isfinite(v.s)||v.s<12||
                v.s>t->lanes[v.lane].length-12||!next.emplace(v.lane,v.s).second)return 0;
         }
-        t->transitStops=std::move(next);t->explicitStops=true;return 1;
+        t->transitStops=std::move(next);t->transitLegs.clear();t->explicitStops=true;return 1;
+    }catch(...){return 0;}
+}
+extern "C" int nyc_traffic_set_transit_lines(NYCTraffic*t,const uint32_t*w,uint32_t count){
+    if(!t||!w||count<2||count>32834||w[0]!=1||w[1]==0||w[1]>64||
+       std::any_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))return 0;
+    try{
+        std::map<uint32_t,std::vector<uint32_t>> next;
+        uint32_t pos=2;
+        for(uint32_t i=0;i<w[1];++i){
+            if(pos>=count)return 0;
+            const uint32_t len=w[pos++];
+            if(len<2||len>512||len>count-pos)return 0;
+            std::vector<uint32_t> leg(w+pos,w+pos+len);pos+=len;
+            if(leg.front()==leg.back()||!t->transitStops.count(leg.front())||!t->transitStops.count(leg.back()))return 0;
+            for(size_t j=0;j<leg.size();++j){
+                if(leg[j]>=t->lanes.size())return 0;
+                if(j){
+                    const auto&out=t->outgoing[leg[j-1]];
+                    if(std::none_of(out.begin(),out.end(),[&](uint32_t k){return t->curves[k].link.to==leg[j];}))return 0;
+                }
+            }
+            if(!next.emplace(leg.front(),std::move(leg)).second)return 0;
+        }
+        if(pos!=count)return 0;
+        for(const auto&entry:next){
+            const auto rev=next.find(entry.second.back());
+            if(rev==next.end()||rev->second.back()!=entry.first)return 0;
+            for(size_t j=1;j+1<entry.second.size();++j)if(next.count(entry.second[j]))return 0;
+        }
+        t->transitLegs=std::move(next);return 1;
     }catch(...){return 0;}
 }
 extern "C" uint32_t nyc_traffic_bus_dwell(const NYCTraffic*t,uint32_t actor){

@@ -211,6 +211,29 @@ int main(){
     assert(nyc_traffic_route(od,0,4,route,8)==0);
     assert(nyc_traffic_route(od,0,3,route,2)==0);
     nyc_traffic_destroy(od);
+    const NYCLane loopLanes[]={{0,0,1,0,100},{100,20,-1,0,100}};
+    const NYCLaneLink loopLinks[]={{0,1,100,0,110,0,110,20,100,20},{1,0,0,20,-10,20,-10,0,0,0}};
+    auto*loop=nyc_traffic_create(loopLanes,2);assert(loop&&nyc_traffic_set_links(loop,loopLinks,2));
+    nyc_traffic_enable_fleet(loop,1);
+    const NYCTransitStop loopStops[]={{0,40},{1,40}};
+    assert(nyc_traffic_set_transit_stops(loop,loopStops,2));
+    const uint32_t fixed[]={1,2,2,0,1,2,1,0},badFixed[]={1,2,2,0,1,2,1,1};
+    assert(nyc_traffic_set_transit_lines(loop,fixed,8));
+    assert(!nyc_traffic_set_transit_lines(loop,badFixed,8));
+    NYCTrafficCheckpointCar loopCar{0,12,0,0,-1,35,0,0};
+    assert(nyc_traffic_restore(loop,&fm,&loopCar,1));
+    bool first=false,second=false,again=false;
+    for(int i=0;i<1800;++i){
+        nyc_traffic_step(loop,50,10,.1);
+        assert(nyc_traffic_copy(loop,poses,NYC_TRAFFIC_CAPACITY)==1);
+        if(nyc_traffic_bus_dwell(loop,12)){
+            if(poses[0].lane==0){if(second)again=true;first=true;}
+            if(poses[0].lane==1&&first)second=true;
+        }
+        if(again)break;
+    }
+    assert(first&&second&&again);
+    nyc_traffic_destroy(loop);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

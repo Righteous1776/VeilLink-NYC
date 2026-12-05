@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {buildActorPack} from './actor-pack.mjs';
 import {validatePedestrianRoutes} from './pedestrian-routes-pack.mjs';
+import {buildTransitLines,validateTransitLines} from './transit-lines.mjs';
 const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
 const read=async name=>JSON.parse(await readFile(resolve(input,name),'utf8'));
 const capture=await read('actors.json'),provenance=await read('actors-provenance.json');
@@ -33,6 +34,9 @@ for(const stop of stops){
  previous=stop.lane;
 }
 index.transitStops=stops;
+index.transitLines=buildTransitLines(index.lanes,stops);
+validateTransitLines(index.lanes,stops,index.transitLines);
+console.log('Synthetic reciprocal transit lines: '+index.transitLines.length/2);
 console.log('Curb-matched synthetic transit stops: '+stops.length);
 const person=capture.person;
 function binaryFloats(values){

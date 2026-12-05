@@ -14,6 +14,7 @@ private struct V8ActorIndex: Decodable {
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     struct TransitStop:Decodable {let lane:UInt32;let s:Double}
     let transitStops:[TransitStop]?
+    let transitLines:[[UInt32]]?
     let lanes:[Lane]
     let curves:[Curve]
     struct Pedestrians:Decodable {let schema:String;let count,bytes:Int;let sha256:String}
@@ -112,6 +113,16 @@ private struct V12LoadedActors {
             let values=stops.map{NYCTransitStop(lane:$0.lane,s:$0.s)}
             guard values.withUnsafeBufferPointer({nyc_traffic_set_transit_stops(core,$0.baseAddress,UInt32($0.count))}) != 0 else{
                 nyc_traffic_destroy(core);throw V8PackError.invalid("Transit stop table")
+            }
+        }
+        if let lines=index.transitLines{
+            guard !lines.isEmpty,lines.count<=64,lines.allSatisfy({$0.count>=2 && $0.count<=512}) else{
+                nyc_traffic_destroy(core);throw V8PackError.invalid("Transit line count")
+            }
+            var words:[UInt32]=[1,UInt32(lines.count)]
+            for leg in lines{words.append(UInt32(leg.count));words.append(contentsOf:leg)}
+            guard words.withUnsafeBufferPointer({nyc_traffic_set_transit_lines(core,$0.baseAddress,UInt32($0.count))}) != 0 else{
+                nyc_traffic_destroy(core);throw V8PackError.invalid("Transit lines")
             }
         }
         do {

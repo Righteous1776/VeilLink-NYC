@@ -66,6 +66,8 @@ const taxi=await readFile(resolve(dir,'taxi.bin'));
 if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
 let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;
 if(!hasSign)throw Error('taxi sign absent');
+ const {validateTransitLines}=await import('./transit-lines.mjs');
+ validateTransitLines(index.lanes,index.transitStops,index.transitLines);
 if(!Array.isArray(index.transitStops)||!index.transitStops.length||index.transitStops.length>index.lanes.length)throw Error('transit stop count');
 let previousStop=-1;
 for(const s of index.transitStops){
