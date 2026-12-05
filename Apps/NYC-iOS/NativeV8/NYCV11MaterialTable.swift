@@ -1,10 +1,10 @@
 import Foundation
 import simd
 
-// Stable shader ABI: six float4s per descriptor. RGB integers fit exactly
+// Stable shader ABI: eight float4s per descriptor. RGB integers fit exactly
 // in float32. Unsupported node/texture families deliberately use legacy RGB.
 enum V11MaterialGPU {
-    static let vectorsPerMaterial=6
+    static let vectorsPerMaterial=8
     static func encode(_ m:V11MaterialDescriptor)->[SIMD4<Float>] {
         let p=m.parameters
         func f(_ key:String,_ fallback:Double=0)->Float{Float(p[key] ?? fallback)}
@@ -29,6 +29,9 @@ enum V11MaterialGPU {
             a=SIMD4(rgb("seamRGB",0x8e9ba8),rgb("frameRGB",0x28323c),rgb("glassRGB",0x162432),rgb("glowRGB",0xffe094))
         default:break
         }
-        return [SIMD4(Float(family),Float(m.baseRGB),Float(m.roughness),Float(m.metalness)),tint,a,b,c,SIMD4(Float(m.legacyRGB),Float(m.opacity),Float(m.side),0)]
+        let boxLocal=(family==7 || family==8) && f("boxLocal")==1 && f("boxW")>0 && f("boxH")>0 && f("boxD")>0
+        let boxCenter=boxLocal ? SIMD4(f("boxX"),f("boxY"),f("boxZ"),max(0,f("cornerPier"))) : .zero
+        let boxSize=boxLocal ? SIMD4(f("boxW"),f("boxH"),f("boxD"),f("boxSeed")) : .zero
+        return [SIMD4(Float(family),Float(m.baseRGB),Float(m.roughness),Float(m.metalness)),tint,a,b,c,SIMD4(Float(m.legacyRGB),Float(m.opacity),Float(m.side),0),boxCenter,boxSize]
     }
 }

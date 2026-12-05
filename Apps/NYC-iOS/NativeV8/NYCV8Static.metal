@@ -84,8 +84,15 @@ inline float v11Pulse(float x,float lo,float hi){
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
     const device float4 *materials [[buffer(8)]]) {
-    if(in.legacy>.5f)return float4(in.color,1);
-    const device float4 *m=materials+in.materialID*6;
+    bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
+    if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
+    if(lens){
+        float night=smoothstep(.4f,1.1f,e.state.x);
+        float3 day=v9EnvRGB(in.rgb==0xfefdf1?0x8f918c:0xd4d2c8);
+        float3 glow=v9EnvRGB(in.rgb==0xfefdf1?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1?2.1f:1.95f);
+        return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
+    }
+    const device float4 *m=materials+in.materialID*8;
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
     float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
@@ -110,8 +117,27 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     else if(family==5u){emission+=float3(.3,.6,1)*night*a.x;}
     else if(family==6u){emission+=v9EnvRGB(uint(m[1].x))*night*a.x;}
     else if(family==7u||family==8u){
-        float2 grid=float2(along/a.x,p.y/a.y),q=fract(grid);
-        float wall=1-smoothstep(.65f,.9f,abs(n.y));
+        float2 grid=float2(along/a.x,p.y/a.y);
+        float wall=1-smoothstep(.65f,.9f,abs(n.y)),solid=0,coping=0;
+        float4 boxCenter=m[6],boxSize=m[7];
+        if(boxSize.x>0&&boxSize.y>0&&boxSize.z>0){
+            bool alongZ=abs(n.x)>=abs(n.z);
+            float width=alongZ?boxSize.z:boxSize.x;
+            float start=(alongZ?boxCenter.z:boxCenter.x)-width*.5f;
+            float s=along-start;
+            float pier=min(boxCenter.w,width*.2f);
+            float inner=max(.01f,width-2*pier);
+            float bays=max(1.0f,floor(inner/a.x+.5f));
+            float wallSeed=floor(boxSize.w+dot(n,float3(17,0,37)));
+            grid.x=(s-pier)/(inner/bays)+wallSeed;
+            float edge=1-step(pier,s)*step(s,width-pier);
+            float bottom=boxCenter.y-boxSize.y*.5f,top=boxCenter.y+boxSize.y*.5f;
+            float floorBase=floor(grid.y)*a.y;
+            float whole=step(bottom-.05f,floorBase)*step(floorBase+a.y,top+.05f);
+            solid=max(edge*(1-step(grid.y,1.0f)),1-whole);
+            coping=(1-step(.32f,top-p.y))*wall;
+        }
+        float2 q=fract(grid);
         float detail=1-smoothstep(.18f,.7f,max(fwidth(grid.x),fwidth(grid.y)));
         float window;
         if(family==7u){
@@ -124,8 +150,9 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
             window=v11Pulse(q.x,c.y,1-c.y)*v11Pulse(q.y,c.z,1-c.y);
             base=v9EnvRGB(uint(b.x));
         }
-        window*=wall*detail;
+        window*=wall*detail*(1-solid)*(1-coping);
         base=mix(base,v9EnvRGB(uint(b.y)),window);
+        base=mix(base,v9EnvRGB(uint(b.x)),coping*detail);
         float lit=step(1-a.z,v11Hash(floor(grid)+float2(c.x,19.4f)));
         float3 warm=mix(v9EnvRGB(0xcfe2ff),v9EnvRGB(0xffcf86),step(1-a.w,v11Hash(floor(grid)+83.1f)));
         emission+=warm*lit*window*night*1.8f;
