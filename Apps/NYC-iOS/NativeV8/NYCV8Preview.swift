@@ -148,6 +148,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var geoPipeline: MTLRenderPipelineState?
     private var lineStore: V8LineStore?
     private var staticStore: V8LineStore?
+    private var sceneryStore: V8LineStore?
+    private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
     private var staticBuffers = [V8CellID:MTLBuffer]()
     private var massBuffer: MTLBuffer?
@@ -209,11 +211,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil else { report("FAIL: depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-            guard ["world-massing","world-static"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
+            guard ["world-massing","world-static","world-scenery"].allSatisfy({FileManager.default.fileExists(atPath:directory.appendingPathComponent($0+".index.json").path)}) else {
                 report("FAIL: offline NativeWorld massing or static pack missing"); return
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
+            sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             queue = q; view.delegate = self
             report("Metal pipeline initialized; reading original massing pack")
@@ -222,7 +225,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         drawLock.lock(); defer { drawLock.unlock() }
-        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let device = view.device,
               frames.wait(timeout:.now()) == .success else { return }
         var submitted = false
         defer { if !submitted { frames.signal() } }
@@ -253,6 +256,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let snapshot = lineStore.reconcile(demands,trim:trimmed)
         let staticSnapshot = staticStore.reconcile(demands,trim:trimmed)
+        let scenery=sceneryStore.reconcile(demands,trim:trimmed)
+        let sceneryIDs=Set(scenery.chunks.map(\.id))
+        sceneryBuffers=sceneryBuffers.filter{sceneryIDs.contains($0.key)}
         let physicsError=physics.reconcile(world:world,massing:snapshot.chunks,ground:staticSnapshot.chunks)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
@@ -264,6 +270,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return device.makeBuffer(bytes:base,length:chunk.bytes,options:.storageModeShared)
             }
             if let buffer { staticBuffers[chunk.id]=buffer } else { allocationError=true }
+        }
+        for chunk in scenery.chunks where !chunk.vertices.isEmpty && sceneryBuffers[chunk.id]==nil {
+            let buffer=chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
+                guard let p=ptr.baseAddress else {return nil}
+                return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
+            }
+            if let buffer {sceneryBuffers[chunk.id]=buffer}else{allocationError=true}
         }
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
@@ -325,6 +338,34 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             staticTriangles += chunk.vertices.count/3
         }
+        var sceneryTriangles=0
+        for chunk in scenery.chunks {
+            guard let buffer=sceneryBuffers[chunk.id] else {continue}
+            var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
+            encoder.setVertexBuffer(buffer,offset:0,index:0)
+            encoder.setVertexBytes(&params,length:16,index:1)
+            encoder.setVertexBytes(&origin,length:8,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            sceneryTriangles += chunk.vertices.count/3
+        }
+        // Original harbor plane at y=-2.2; draw only observer-local portion.
+        // This is a flat-color native approximation, not original water TSL.
+        let loX=max(-30000.0,stats.x-1200),hiX=min(30000.0,stats.x+1200)
+        let loZ=max(-30050.0,stats.z-1200),hiZ=min(29950.0,stats.z+1200)
+        if loX<hiX && loZ<hiZ {
+            let a=Float(loX-stats.x),b=Float(hiX-stats.x),c=Float(loZ-stats.z),e=Float(hiZ-stats.z),rgb=Float(0x355a70)
+            let sea=[SIMD4<Float>(a,-2.2,c,rgb),SIMD4<Float>(a,-2.2,e,rgb),SIMD4<Float>(b,-2.2,c,rgb),
+                     SIMD4<Float>(b,-2.2,c,rgb),SIMD4<Float>(a,-2.2,e,rgb),SIMD4<Float>(b,-2.2,e,rgb)]
+            var origin=SIMD2<Float>(Float(stats.x),Float(stats.z))
+            encoder.setVertexBytes(&params,length:16,index:1)
+            encoder.setVertexBytes(&origin,length:8,index:2)
+            sea.withUnsafeBufferPointer{ptr in
+                if let p=ptr.baseAddress {
+                    encoder.setVertexBytes(p,length:ptr.count*16,index:0)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
+                }
+            }
+        }
         encoder.endEncoding()
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
@@ -332,10 +373,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let speed=Int(abs(drive.speed)*3.6)
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
         }
-        let issue = snapshot.error ?? staticSnapshot.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
+        let issue = snapshot.error ?? staticSnapshot.error ?? scenery.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending)" + motion
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / scenery \(sceneryTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let completedStatic = staticTriangles
         let hasLines = count3D > 0

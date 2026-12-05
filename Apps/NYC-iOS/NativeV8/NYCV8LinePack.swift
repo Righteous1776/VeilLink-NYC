@@ -13,12 +13,12 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing, staticMesh
+    case lines, massing, staticMesh, scenery
     var stem: String {
-        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static" }
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery" }
     }
     var schema: String {
-        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh:return "nyc-native-static.v1" }
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery:return "nyc-native-static.v1" }
     }
     var vectorsPerRecord: Int { self == .lines ? 2 : 3 }
 }
@@ -94,7 +94,7 @@ final class V8LinePack {
                 Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
             }
             for i in stride(from:0,to:e.bytes,by:48) {
-                if kind == .staticMesh {
+                if kind == .staticMesh || kind == .scenery {
                     for j in 0..<3 {
                         let o = i+j*16
                         let v = (0..<4).map { Float(bitPattern:u32(o+$0*4)) }

@@ -61,6 +61,8 @@ jobs:
           cmp Build/NativeWorld/world-massing.index.json "$APP/NativeWorld/world-massing.index.json"
           cmp Build/NativeWorld/world-static.bin "$APP/NativeWorld/world-static.bin"
           cmp Build/NativeWorld/world-static.index.json "$APP/NativeWorld/world-static.index.json"
+          cmp Build/NativeWorld/world-scenery.bin "$APP/NativeWorld/world-scenery.bin"
+          cmp Build/NativeWorld/world-scenery.index.json "$APP/NativeWorld/world-scenery.index.json"
           cmp Build/NativeWorld/sedan.bin "$APP/NativeWorld/sedan.bin"
           cmp Build/NativeWorld/actors.index.json "$APP/NativeWorld/actors.index.json"
       - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
@@ -115,6 +117,9 @@ jobs:
       - run: node Tools/WorldCompiler/capture-static.mjs
       - run: python Tools/WorldCompiler/capture-static.py
       - run: node Tools/WorldCompiler/compile-static.mjs
+      - run: node Tools/WorldCompiler/capture-scenery.mjs
+      - run: python Tools/WorldCompiler/capture-scenery.py
+      - run: node Tools/WorldCompiler/compile-scenery.mjs
       - run: node Tools/WorldCompiler/capture-actors.mjs
       - run: python Tools/WorldCompiler/capture-actors.py
       - run: node Tools/WorldCompiler/compile-actors.mjs

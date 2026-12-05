@@ -1,0 +1,91 @@
+// Build-only original static geometry capture. No changes to original sources.
+import {build} from 'esbuild';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {resolve,dirname} from 'node:path';
+const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
+await mkdir(output,{recursive:true});
+const original=resolve(root,'city-grid.js');
+const borough=resolve(root,'boroughs.js');
+const start='  group.add(swInstanced, curbInstanced);';
+const end='  if (benchMatrices.length) {';
+let patched=0,bridgePatched=0;
+await build({
+  stdin:{resolveDir:root,sourcefile:'native-scenery-entry.js',contents:`
+    import * as THREE from 'three/webgpu';
+    import {buildCityGrid} from './city-grid.js';
+    import {buildBoroughs} from './boroughs.js';
+    globalThis.nycCaptureScenery=()=>{
+      const scene=new THREE.Scene(), grid=buildCityGrid(scene), bridges=buildBoroughs(scene,{sidewalks:[]});
+      if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
+      const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
+      const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
+      function emit(obj,category,override){
+        if(!obj.isMesh||!obj.visible)return;
+        const g=obj.geometry, pos=g?.attributes?.position, idx=g?.index;
+        if(!pos||pos.itemSize!==3||Array.isArray(obj.material))throw Error('unsupported original static mesh');
+        const n=idx?idx.count:pos.count;
+        if(n%3)throw Error('nontriangle mesh');
+        // Material base colors are approximate when a TSL color node overrides
+        // them; positions and transformations are extracted from the actual mesh.
+        const rgb=override??(obj.material?.color?.getHex()??0xb0b6bb);
+        const count=obj.isInstancedMesh?obj.count:1;
+        stats[category+'Meshes']++;
+        for(let inst=0;inst<count;inst++){
+          if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrices);world.multiplyMatrices(obj.matrixWorld,matrices);}
+          else world.copy(obj.matrixWorld);
+          for(let i=0;i<n;i+=3){
+            for(let j=0;j<3;j++){
+              p.fromBufferAttribute(pos,idx?idx.getX(i+j):i+j).applyMatrix4(world);
+              out.push(p.x,p.y,p.z);
+            }
+            out.push(rgb,category==='landmark'?1:2);
+            stats[category+'Triangles']++;
+          }
+        }
+      }
+      scene.updateMatrixWorld(true);
+      for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
+      for(const object of bridges.nativeBridges)object.traverse(obj=>emit(obj,'landmark',null));
+      if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
+      return {triangles:out,stats};
+    };
+  `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'scenery.js'),
+  plugins:[{name:'capture-scenery',setup(b){
+    b.onLoad({filter:/city-grid\.js$/},async args=>{
+      if(resolve(args.path)!==original)return;
+      const source=await readFile(args.path,'utf8');
+      if(source.split(start).length!==2||source.split(end).length!==2)throw Error('park capture anchor changed');
+      patched++;
+      return {contents:source.replace(start,start+'\n const nativeEarly=new Set(group.children);').replace(end,`
+        scene.add(group);
+        return {nativeStatic:group.children.filter(m=>!nativeEarly.has(m)).map(m=>({
+          object:m,rgb:m.material===cpLawnMat?0x4b7042:m.material===cpMeadowMat?0x62894b:
+            m.material===waterMat?0x355a70:m.material===cpDriveMat?0x55585a:
+            m.material===cpPathMat?0x998d76:m.material===pavingMat?0xa49e91:undefined
+        }))};
+        `+end),loader:'js',resolveDir:dirname(args.path)};
+    });
+    b.onLoad({filter:/boroughs\.js$/},async args=>{
+      if(resolve(args.path)!==borough)return;
+      const source=await readFile(args.path,'utf8');
+      const begin='  // Buildings (generic grid blocks + skyline signatures + island & landmark buildings) in chunked instanced meshes';
+      const boundary='  // East River bridges, and the Roosevelt Island Tramway beside the Queensboro Bridge (before the island\'s trees,';
+      const finish='  bridgeParts.build(group, { castShadow: true });';
+      if(source.split(begin).length!==2||source.split(boundary).length!==2||source.split(finish).length!==2)throw Error('bridge capture anchor changed');
+      const b0=source.indexOf(begin),b1=source.indexOf(boundary,b0);
+      if(b1<b0)throw Error('bridge capture anchor order');
+      bridgePatched++;
+      let s=source.slice(0,b0)+'  const lm=createLandmarkMaterials();\n  const nativeEarlier=new Set(group.children);\n'+source.slice(b1);
+      s=s.replace('  buildIslandTrees(group);','  // Trees are not part of the bridge pack.');
+      s=s.replace(finish,finish+'\n  scene.add(group);\n  return {nativeBridges:group.children.filter(m=>!nativeEarlier.has(m))};');
+      return {contents:s,loader:'js',resolveDir:dirname(args.path)};
+    });
+  }}]
+});
+if(patched!==1||bridgePatched!==1)throw Error('scenery hook count');
+const provenance={};
+for(const name of ['city-grid.js','boroughs.js','city-config.js','nyc-geodata.js','tsl-materials.js']){
+  provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
+}
+await writeFile(resolve(output,'scenery-provenance.json'),JSON.stringify(provenance)+'\n');
