@@ -246,7 +246,7 @@ function instrumentWebGLStartup(renderer, emit) {
   backend.createProgram=function(program){
     const detail={stage:program.stage,sourceLength:program.code?.length??0,object:recent,programs:++programs};
     if(gl.isContextLost()){
-      emit('gpu-program-failure',{...detail,reason:'context-lost-before-create'});
+      emit('gpu-program-failure',{...detail,contextLost:true,reason:'context-lost-before-create'});
       const error=Error('WebGL context lost before shader allocation');
       error.nycGPUAllocationFailure=true;
       throw error;
@@ -1473,7 +1473,7 @@ async function initApp() {
   // performance.now() may be later than the first RAF timestamp. Anchor the
   // simulation to the animation clock on admission, never the init clock.
 
-  if (elFps) elFps.textContent = '60';
+  if (elFps) elFps.textContent = v7Scope?'--':'60';
 
   const drawWithRecovery = () => {
     try { drawScene(); }
@@ -1525,8 +1525,9 @@ async function initApp() {
       if(!result.deferred)v7Resources.clearPressure();
     };
     const setV7Input=enabled=>{
+      const wasInteractive=v7Input;
       v7Input=enabled===true&&!bootFailure&&!v7Frames.closed;
-      if(!v7Input){v7Intents.clear();v7Telemetry.pauseInteractive();v7ShadowPrimed=false;}
+      if(wasInteractive&&!v7Input){v7Intents.clear();v7Telemetry.pauseInteractive();v7ShadowPrimed=false;}
       controllerManager.resetInput();touchControls.setEnabled(v7Input);gamepadControls.setEnabled(v7Input);
       audioSystem.ready=v7Input;
       if(v7Input){

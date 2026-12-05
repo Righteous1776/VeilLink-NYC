@@ -41,6 +41,32 @@ import Foundation
         var glError:UInt64?=nil
         var elapsedMs:UInt64?=nil
         var completedUnits:UInt64?=nil
+        var geometryCount:UInt64?=nil
+        var geometryObjects:UInt64?=nil
+        var geometryBuffers:UInt64?=nil
+        var geometrySourceBytes:UInt64?=nil
+        var geometryAttributeBytes:UInt64?=nil
+        var instances:UInt64?=nil
+        var unknownAttributes:UInt64?=nil
+        var shadowEstimateBytes:UInt64?=nil
+        var shadowMSAAEstimateBytes:UInt64?=nil
+        var mrtEstimateBytes:UInt64?=nil
+        var mrtMSAAEstimateBytes:UInt64?=nil
+        var unknownAttachments:UInt64?=nil
+        var rendererGeometries:UInt64?=nil
+        var rendererTextures:UInt64?=nil
+        var renderedFrames:UInt64?=nil
+        var interactiveCompleted:UInt64?=nil
+        var frameElapsedMs:UInt64?=nil
+        var maxFrameElapsedMs:UInt64?=nil
+        var phaseDurationMs:UInt64?=nil
+        var frameP95Ms:UInt64?=nil
+        var simulationDroppedMs:UInt64?=nil
+        var shaderStage:String?=nil
+        var shaderSourceLength:UInt64?=nil
+        var shaderProgramCount:UInt64?=nil
+        var renderMaterial:String?=nil
+        var renderPhase:String?=nil
         var valid:Bool {
             (artifactSHA256.map{$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}} ?? true) &&
             (completionKind.map{["gpu-completed","submitted-only"].contains($0)} ?? true) &&
@@ -54,6 +80,9 @@ import Foundation
             (failureReason.map{$0.utf8.count<=512} ?? true) &&
             (diagnosticEvent.map{$0.utf8.count<=96} ?? true) &&
             (renderObject.map{$0.utf8.count<=160} ?? true) &&
+            (renderMaterial.map{$0.utf8.count<=160} ?? true) &&
+            (shaderStage.map{$0.utf8.count<=32} ?? true) &&
+            (renderPhase.map{$0.utf8.count<=96} ?? true) &&
             gpuProcessBytes==nil // unavailable to this adapter
         }
     }
@@ -99,6 +128,9 @@ import Foundation
     private(set) var storageError=false
     private var firstFault:Row?
     private let encoder=JSONEncoder()
+    private var pendingWrites=0
+    private var flushScheduled=false
+    private(set) var successfulWrites=0
     init(folder:URL,sessionID:UUID=UUID(),normalLimit:Int=1024,criticalLimit:Int=128){
         self.folder=folder;self.sessionID=sessionID
         self.normalLimit=max(1,min(normalLimit,1024));self.criticalLimit=max(1,min(criticalLimit,128))
@@ -127,10 +159,30 @@ import Foundation
             normal.append(r)
             if normal.count>normalLimit{normal.removeFirst();droppedNormal+=1}
         }
-        do{try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-            try exportData().write(to:journalURL,options:.atomic)}
-        catch{storageError=true}
+        pendingWrites+=1
+        // Only ordinary observations can be batched. Frame proof, transition,
+        // checkpoint and all critical rows remain immediately durable.
+        let batchable=(code == .diagnostic || code == .stage || code == .pressure) && priority == .info
+        if !batchable || pendingWrites>=8{flushPending()}
+        else if !flushScheduled{
+            flushScheduled=true
+            Task{ @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds:250_000_000)
+                guard let self=self else{return}
+                self.flushScheduled=false
+                self.flushPending()
+            }
+        }
         return true
+    }
+    @discardableResult func flushPending()->Bool{
+        guard pendingWrites>0 else{return !storageError}
+        do{
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            try exportData().write(to:journalURL,options:.atomic)
+            pendingWrites=0;successfulWrites+=1
+            return !storageError
+        }catch{storageError=true;return false}
     }
     func referencedPixelIDs()->Set<UUID> {
         Set((normal+critical+(firstFault.map{[$0]} ?? [])).compactMap{$0.evidence.visualSampleID})
