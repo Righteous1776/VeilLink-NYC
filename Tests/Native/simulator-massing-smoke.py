@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Actual simulator screenshot plus native GPU completion log. Not A15 proof."""
-import json, re, subprocess, time
+import json, re, subprocess, time, sys
 from pathlib import Path
 from PIL import Image
+require_static="--require-static" in sys.argv[1:]
 out=Path("Build/V8Visual")
 out.mkdir(parents=True,exist_ok=True)
 def cmd(*args,check=True,timeout=180):
@@ -42,14 +43,16 @@ try:
         ratio=colors/max(1,len(pixels))
         matches=re.findall(r"V8_MASSING_GPU_COMPLETED instances=(\d+)",logs)
         count=max(map(int,matches),default=0)
+        static_count=max(map(int,re.findall(r"V8_STATIC_GPU_COMPLETED triangles=(\d+)",logs)),default=0)
         evidence={"device":dev["name"],"screenshot":path.name,"width":width,"height":height,
                   "central_color_ratio":ratio,"gpu_completed_instances":count,
-                  "pass":width>height and ratio>0.02 and count>100,
+                  "gpu_completed_static_triangles":static_count,"require_static":require_static,
+                  "pass":width>height and ratio>0.02 and count>100 and (not require_static or static_count>100),
                   "scope":"Simulator screenshot heuristic + native GPU completion, not fidelity or device certification"}
         (out/"result.json").write_text(json.dumps(evidence,indent=2))
         print(evidence,flush=True)
         if evidence["pass"]: break
-    if not evidence.get("pass"): raise RuntimeError("Native massing visual gate failed; inspect screenshot and log")
+    if not evidence.get("pass"): raise RuntimeError("Native geometry visual gate failed; inspect screenshot and log")
 finally:
     sim("terminate",udid,bundle,check=False,timeout=30)
     sim("shutdown",udid,check=False,timeout=60)
