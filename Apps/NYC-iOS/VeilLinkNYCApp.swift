@@ -11,7 +11,9 @@ struct VeilLinkNYCApp: App {
                 NYCGameScreen()
             }
             #elseif DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v7-webgl2-integration") {
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v8-native-preview") {
+                NYCV8PreviewScreen()
+            } else if ProcessInfo.processInfo.arguments.contains("--nyc-v7-webgl2-integration") {
                 NYCV7DebugScreen()
             } else {
                 NYCGameScreen()

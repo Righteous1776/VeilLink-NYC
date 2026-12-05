@@ -2,7 +2,11 @@
 
 ## Owner direction and implementation status
 
-The target architecture is a native iOS/iPadOS game, with Swift/MetalKit/Metal rendering and native simulation. WKWebView and Three.js remain the legacy compatibility implementation and the reference for visual/gameplay parity, not the long-term renderer. DIRECT_MAIN applies (see AGENTS.md). This decision does not claim that any native city renderer has been implemented or verified yet. The current shipping entrypoint is still NYCGameScreen -> NYCWebView. Do not switch the default until native acceptance gates pass.
+The target architecture is a native iOS/iPadOS game, with Swift/MetalKit/Metal rendering and native simulation. WKWebView and Three.js remain the legacy compatibility implementation and the reference for visual/gameplay parity, not the long-term renderer. DIRECT_MAIN applies (see AGENTS.md). V8 implementation has started: C++20 world scheduling, a stable C ABI, and an opt-in Swift/Metal logical-cell fixture. No original city renderer or device validation is claimed. The current shipping entrypoint is still NYCGameScreen -> NYCWebView. Do not switch the default until native acceptance gates pass.
+
+## V8 concrete baseline
+
+Swift hosts UI and the MetalKit view; C++20 owns logical world coordinates and bounded cell scheduling; Metal shaders draw a logical-cell preview. The C ABI uses caller-owned copied snapshots, with no C++ object layout exposed to Swift. This is an intentional portable boundary, not direct C++ object importing. Default gameplay is unchanged. Debug launch argument: `--nyc-v8-native-preview`. Cell width 64 m, 64 logical slots, active radius 1, resident radius 2, retention radius 3, three-second lookahead, up to four admissions per fixed 60 Hz tick. These values are provisional. Trim is a conservative mode for the preview session. Actual asset I/O, collision, GPU asset residency and city geometry export remain unimplemented. See Tests/Native and the V8 Native Core workflow.
 
 ## Target component boundaries
 

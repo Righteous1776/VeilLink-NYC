@@ -4,6 +4,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++20"
     MARKETING_VERSION: "0.3.0"
     CURRENT_PROJECT_VERSION: "20261205"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -14,6 +15,7 @@ targets:
     platform: iOS
     sources:
       - path: Apps/NYC-iOS
+      - path: Engine/Native/World
       # Source-controlled prebundled HTML. Bundles as City/index.html in .app.
       - path: Assets/City
         type: folder
@@ -24,6 +26,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_OBJC_BRIDGING_HEADER: Engine/Native/Interop/NYCNativeCore.h
         PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
