@@ -1,0 +1,57 @@
+import { createHash } from 'node:crypto';
+export const CELL=64, STRIDE=48;
+const sha=b=>createHash('sha256').update(b).digest('hex');
+export function buildMassingPack(buckets,geo,provenance){
+  if(!Array.isArray(buckets)||buckets.length!==6||geo.frame?.units!=='m')throw Error('invalid capture/frame');
+  const cells=new Map(), records=[],counts={building:0,road:0};
+  function add(b,kind){
+    const {x,y,z,w,h,d,ry,tone,mat}=b;
+    if(![x,y,z,w,h,d,ry,tone].every(Number.isFinite)||Math.max(Math.abs(x),Math.abs(z))>1e6||
+        Math.abs(y)>10000||Math.min(w,h,d)<=0||Math.max(w,h,d)>10000||
+        !Number.isInteger(mat)||mat<0||mat>6||tone<0||tone>1)throw Error('invalid original box');
+    // Index using the exact float32 representation that the runtime draws.
+    const vals=[x,y,z,w,h,d,ry,tone].map(Math.fround);
+    const [X,Y,Z,W,H,D,R]=vals;
+    const ex=(Math.abs(Math.cos(R))*W+Math.abs(Math.sin(R))*D)/2;
+    const ez=(Math.abs(Math.sin(R))*W+Math.abs(Math.cos(R))*D)/2;
+    const id=records.length;
+    if(id>=1_000_000)throw Error('instance ID limit');
+    const rec=Buffer.alloc(STRIDE);
+    rec.writeUInt32LE(id,0);rec.writeUInt32LE(mat,4);
+    vals.forEach((v,i)=>rec.writeFloatLE(v,8+i*4));
+    records.push(rec);counts[kind]++;
+    for(let cx=Math.floor((X-ex)/CELL);cx<=Math.floor((X+ex)/CELL);cx++)
+      for(let cz=Math.floor((Z-ez)/CELL);cz<=Math.floor((Z+ez)/CELL);cz++){
+        const key=cx+','+cz;
+        if(!cells.has(key))cells.set(key,{x:cx,z:cz,ids:[]});
+        cells.get(key).ids.push(id);
+      }
+  }
+  buckets.forEach((items,mat)=>{
+    if(!Array.isArray(items))throw Error('bad bucket');
+    for(const b of items){if(b.mat!==mat)throw Error('material identity mismatch');add(b,'building');}
+  });
+  // Road centerline strips: real width and coordinates. Flat preview surfaces
+  // are not the original bridge elevations, joints, lanes or terrain.
+  for(const r of geo.roads){
+    const width=r[1],pts=r[5];
+    if(!Number.isFinite(width)||width<=0||!Array.isArray(pts)||pts.length%2)throw Error('invalid original road');
+    for(let i=0;i+3<pts.length;i+=2){
+      const [x,z,X,Z]=pts.slice(i,i+4),len=Math.hypot(X-x,Z-z);
+      if(!len)continue;
+      add({x:(x+X)/2,y:0,z:(z+Z)/2,w:len,h:0.12,d:width,ry:-Math.atan2(Z-z,X-x),tone:0.5,mat:6},'road');
+    }
+  }
+  if(counts.building===0||counts.road===0)throw Error('empty massing');
+  const chunks=[],buffers=[];let offset=0,fragments=0;
+  for(const c of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
+    const bytes=Buffer.concat(c.ids.map(id=>records[id]));
+    if(bytes.length>1_048_576)throw Error('cell exceeds reader limit '+c.x+','+c.z);
+    chunks.push({x:c.x,z:c.z,offset,bytes:bytes.length,count:c.ids.length,sha256:sha(bytes)});
+    buffers.push(bytes);offset+=bytes.length;fragments+=c.ids.length;
+  }
+  const binary=Buffer.concat(buffers);
+  const index={schema:'nyc-native-massing.v1',cellMeters:CELL,recordBytes:STRIDE,sourceCount:records.length,
+    fragments,bytes:binary.length,binarySHA256:sha(binary),frame:geo.frame,sourceProvenance:provenance,counts,chunks};
+  return {binary,index};
+}
