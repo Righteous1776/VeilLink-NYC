@@ -25,6 +25,13 @@ struct V8ViewFrustum {
 final class V8BoroughRenderer {
     private let store:V8LineStore
     private let pipeline:MTLRenderPipelineState
+    private let cull:MTLComputePipelineState
+    struct Draw {
+        let source,indices,args:MTLBuffer
+        let candidates:Int
+        var bytes:Int {indices.length+args.length}
+        var completedCount:Int {Int(args.contents().assumingMemoryBound(to:UInt32.self)[1])}
+    }
     private var buffer:MTLBuffer?
     private var previous=Set<V8CellID>()
     private var count=0
@@ -38,9 +45,11 @@ final class V8BoroughRenderer {
         let desc=MTLRenderPipelineDescriptor()
         desc.vertexFunction=vs;desc.fragmentFunction=fs;desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:desc)
+        guard let kernel=library.makeFunction(name:"nycV8CullBoroughs") else {throw V8PackError.invalid("Borough compute kernel missing")}
+        cull=try device.makeComputePipelineState(function:kernel)
         store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs)
     }
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,trim:Bool)->Int {
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,trim:Bool)->Draw? {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         var demands=[V8LineStore.Demand]()
         let radius=trim ? 1:4
@@ -84,13 +93,39 @@ final class V8BoroughRenderer {
             }
         }
         gpuBytes=buffer?.length ?? 0
-        guard let buffer,count>0 else{return 0}
+        guard let buffer,count>0 else{return nil}
+        // Each submission owns its scratch buffers. The command buffer retains
+        // them until completion; no writes race an earlier in-flight frame.
+        guard let indices=device.makeBuffer(length:count*4,options:.storageModePrivate),
+              let args=device.makeBuffer(length:16,options:.storageModeShared),
+              let compute=command.makeComputeCommandEncoder() else {
+            error="Borough compute scratch allocation failed";return nil
+        }
+        let words=args.contents().assumingMemoryBound(to:UInt32.self)
+        words[0]=30;words[1]=0;words[2]=0;words[3]=0
+        var n=UInt32(count)
+        var u=params,m=mode
+        compute.setComputePipelineState(cull)
+        compute.setBuffer(buffer,offset:0,index:0)
+        compute.setBuffer(indices,offset:0,index:1)
+        compute.setBuffer(args,offset:0,index:2)
+        compute.setBytes(&n,length:4,index:3)
+        compute.setBytes(&u,length:16,index:4)
+        compute.setBytes(&m,length:16,index:5)
+        let width=min(cull.maxTotalThreadsPerThreadgroup,max(1,cull.threadExecutionWidth)*4)
+        compute.dispatchThreadgroups(MTLSize(width:(count+width-1)/width,height:1,depth:1),
+                                    threadsPerThreadgroup:MTLSize(width:width,height:1,depth:1))
+        compute.endEncoding()
+        gpuBytes += indices.length+args.length
+        return Draw(source:buffer,indices:indices,args:args,candidates:count)
+    }
+    func draw(_ prepared:Draw,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>) {
         var u=params,m=mode
         encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer,offset:0,index:0)
+        encoder.setVertexBuffer(prepared.source,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1)
+        encoder.setVertexBuffer(prepared.indices,offset:0,index:2)
         encoder.setVertexBytes(&m,length:16,index:3)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:30,instanceCount:count)
-        return count
+        encoder.drawPrimitives(type:.triangle,indirectBuffer:prepared.args,indirectBufferOffset:0)
     }
 }

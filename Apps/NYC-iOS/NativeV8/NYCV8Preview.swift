@@ -306,9 +306,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
-        guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
-        encoder.setDepthStencilState(depth)
-        encoder.setRenderPipelineState(geoPipeline)
         var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading) : yaw)
         var cameraDistance:Float=9
         if driving && drive.ready != 0 {
@@ -318,6 +315,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,0)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,trim:trimmed)
+        guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        encoder.setDepthStencilState(depth)
+        encoder.setRenderPipelineState(geoPipeline)
         encoder.setVertexBytes(&cameraMode,length:MemoryLayout<SIMD4<Float>>.stride,index:3)
         let count3D = massCount
         if let buffer = massBuffer, count3D > 0 {
@@ -325,7 +326,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count3D)
         }
-        let boroughCount=boroughRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,trim:trimmed) ?? 0
+        if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
+        let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving,
             dt:timestep,ready:Set(snapshot.chunks.map(\.id)).intersection(staticVisible),params:params,mode:cameraMode) ?? 0
         // Restore shared camera buffers after actor bindings.
@@ -379,7 +381,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let issue = snapshot.error ?? staticSnapshot.error ?? scenery.error ?? boroughRenderer?.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / boroughs \(boroughCount) / scenery \(sceneryTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / scenery \(sceneryTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let cpuBytes=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+(boroughRenderer?.cpuBytes ?? 0)
@@ -394,9 +396,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if hasLines && issue == nil { self?.logFirstMassing(count3D) }
                 if completedStatic > 0 && issue == nil { self?.logStatic(completedStatic) }
                 if shouldReport {
+                    let boroughVisible=boroughDraw?.completedCount ?? 0
                     let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                     self?.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
-                        String(format:" / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
+                        String(format:" / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576))
                 }
             }
         }
