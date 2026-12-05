@@ -113,6 +113,9 @@ final class NYCV8PreviewModel: ObservableObject {
     // Main-thread receipt admission; disk work stays on the bounded serial store.
     func persistV3(_ state:V12CheckpointState,receipt:V8RuntimeJournal.GPUReceipt){
         guard Self.candidateEnabled,UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,journal.accepts(receipt.epoch) else{return}
+        if !state.valid{
+            journal.record("checkpointV3","invalid snapshot: observer=\(state.observer.valid) actors=\(state.actors?.valid ?? false) motion=\(state.motion?.valid ?? false) mode=\(state.mode)")
+        }
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
@@ -160,7 +163,8 @@ final class NYCV8PreviewModel: ObservableObject {
         let proof=journal.hasCurrentRenderProof() && snapshot.renderProofEpoch==snapshot.epoch
         let restored=(snapshot.normal+snapshot.critical).contains{$0.kind=="restoreV3" && $0.detail.contains("restored after native clearance")}
         let saved=proof && hasRecoveryCheckpoint()
-        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0)"
+        let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
+        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus)"
     }
     func exportData() throws -> Data {
         struct Export:Encodable {
@@ -194,6 +198,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     private let lock = NSLock()
     private var mobility = V10MobilityState()
+    private var mobilityDeadline=V13MobilityDeadline()
     private var trimRequested = false
     @Published private(set) var activeMode: V10MobilityMode = .orbit
     @Published private(set) var requestedMode: V10MobilityMode?
@@ -298,14 +303,34 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var flightStatus="Ready"
     @Published var mapPose=V10MapPose()
     func requestMode(_ mode: V10MobilityMode) {
-        lock.lock(); mobility.request(mode); let snapshot=mobility; lock.unlock()
+        lock.lock(); mobility.request(mode); let snapshot=mobility
+        if snapshot.pending != nil{mobilityDeadline.begin(generation:snapshot.generation,now:ProcessInfo.processInfo.systemUptime)}
+        else{mobilityDeadline.clear()}
+        lock.unlock()
         // Do not publish while holding the render/input lock.
         activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson;reverseSelected=snapshot.reverseSelected
         mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
     }
+    // Main timer also expires requests when the simulation is waiting for
+    // streamed geometry or render proof. No unsafe acceptance on timeout.
+    func expireModeRequest(now:Double){
+        lock.lock()
+        let token=mobility.generation
+        guard let mode=mobility.pending,mobilityDeadline.expired(generation:token,now:now) else{lock.unlock();return}
+        let reason="Clearance unavailable; retry"
+        let resolved=mobility.resolve(mode,generation:token,decision:.reject(reason),heading:0)
+        mobilityDeadline.clear()
+        let snapshot=mobility
+        lock.unlock()
+        guard resolved else{return}
+        activeMode=snapshot.active;requestedMode=snapshot.pending;firstPerson=snapshot.firstPerson;reverseSelected=snapshot.reverseSelected
+        mobilityStatus=reason
+        journal.record("mobility","request timeout: "+mode.rawValue)
+    }
     func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->V10MobilityState?{
         lock.lock()
         let ok=mobility.restoreMode(mode,token:token,yaw:yaw,look:look,firstPerson:firstPerson,reverse:reverse)
+        if ok{mobilityDeadline.clear()}
         let snapshot=mobility
         lock.unlock()
         guard ok else{return nil}
@@ -320,6 +345,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func resolveMode(_ mode: V10MobilityMode, generation: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
         lock.lock()
         let accepted = mobility.resolve(mode, generation:generation, decision:decision, heading:heading)
+        if accepted{mobilityDeadline.clear()}
         lock.unlock()
         guard accepted else { return false }
         DispatchQueue.main.async { [weak self] in
@@ -354,7 +380,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if changed{reverseSelected=reverse;V10HUDMotion.feedback(.medium)}
     }
     func cancelPendingControls(){
-        lock.lock();mobility.cancelPending();let snapshot=mobility;lock.unlock()
+        lock.lock();mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus=""
     }
     func resetLook() { lock.lock(); mobility.look=0; lock.unlock() }
@@ -547,6 +573,7 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in
+            if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
             if !paused{model.sampleQAEvidence()}

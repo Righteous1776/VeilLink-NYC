@@ -111,3 +111,12 @@ for event in [V13VehicleHaptic.impact,.traction,.suspension]{
     check(event.pulses.count<=3 && event.pulses.allSatisfy{(0...0.15).contains($0.time) && (0...1).contains($0.intensity) && (0...1).contains($0.sharpness)},"bounded shared pattern")
 }
 print("V13 controller haptic route order and shared patterns PASS")
+
+var deadline=V13MobilityDeadline()
+deadline.begin(generation:10,now:100)
+check(!deadline.expired(generation:10,now:107.99),"request still waiting")
+check(deadline.expired(generation:10,now:108),"request bounded at eight seconds")
+check(!deadline.expired(generation:11,now:109),"stale deadline cannot reject new request")
+deadline.clear()
+check(!deadline.expired(generation:10,now:120),"resolved request clears deadline")
+print("V13 bounded mobility request deadline PASS")

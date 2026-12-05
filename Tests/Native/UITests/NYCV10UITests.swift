@@ -120,7 +120,8 @@ final class NYCV10UITests:XCTestCase {
         }
         func wait(_ condition:@escaping([String:String])->Bool,_ label:String){
             let predicate=NSPredicate{_,_ in evidence.exists && condition(fields())}
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100),.completed,label)
+            let result=XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100)
+            XCTAssertEqual(result,.completed,label+"; last evidence: "+evidence.label)
         }
         wait({$0["proof"]=="1" && $0["checkpoint"]=="1"},"Initial qualified V3 checkpoint")
         let before=fields()

@@ -263,3 +263,19 @@ enum V13SedanCamera {
     }
     static func isSeat(_ mode:SIMD4<Float>)->Bool{mode.z<0 && mode.x>0.5 && mode.x<1.5}
 }
+
+
+// A request belongs to one generation; a stale deadline cannot cancel a
+// subsequent request or a completed transition.
+struct V13MobilityDeadline {
+    private var token:UInt64?
+    private var start:Double=0
+    mutating func begin(generation:UInt64,now:Double){
+        guard now.isFinite else{clear();return}
+        token=generation;start=now
+    }
+    mutating func clear(){token=nil;start=0}
+    func expired(generation:UInt64,now:Double)->Bool{
+        token==generation && now.isFinite && now>=start && now-start>=8
+    }
+}

@@ -110,7 +110,10 @@ final class V12CheckpointStore {
     }
     func submit(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState){
         lock.lock()
-        guard validBuild,active==session,UUID(uuidString:session) != nil,frameID>0,state.valid else{lock.unlock();return}
+        guard active==session else{lock.unlock();return}
+        guard validBuild,UUID(uuidString:session) != nil,frameID>0,state.valid else{
+            lastError="invalidSnapshotOrBuild";lock.unlock();return
+        }
         if let old=pending,old.epoch>epoch || (old.epoch==epoch && old.frameID>=frameID){lock.unlock();return}
         pending=(session,epoch,frameID,state)
         guard !draining else{lock.unlock();return}
@@ -123,7 +126,7 @@ final class V12CheckpointStore {
             guard let next=pending else{draining=false;lock.unlock();return}
             pending=nil;let accepted=active==next.session;lock.unlock()
             guard accepted else{continue}
-            do{try write(session:next.session,epoch:next.epoch,frameID:next.frameID,state:next.state)}
+            do{try write(session:next.session,epoch:next.epoch,frameID:next.frameID,state:next.state);lock.lock();lastError=nil;lock.unlock()}
             catch{lock.lock();lastError=String(describing:error);lock.unlock()}
         }
     }
