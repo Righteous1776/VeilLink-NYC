@@ -168,7 +168,11 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     }else{
         wall=mix(trim,trim*.52,v9Pulse(grid.y,0,.20,fw.y));
     }
+    float3 wallAlbedo=wall;
+    // Source default masonry roughness .76 / metalness .06. The curtain
+    // wall frames use a provisional .45 / .55.
     wall*=light*(.9+.2*saturate(in.tone));
+    wall+=v9Specular(normal,view,wallAlbedo,masonry?.76:.45,masonry?.06:.55,visibility);
     float rnd=v9Hash(id+float2(s.seed,19.4));
     float3 warm=mix(v9RGB(0xcfe2ff),v9RGB(0xffcf86),step(1-s.warmth,v9Hash(id+float2(s.seed,83.1))));
     float lit=step(1-s.lit*.65,rnd);
@@ -199,7 +203,9 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float3 city=mix(v9RGB(0x17232e),v9RGB(0x9b7956),reflectedWindows*.42);
     float3 environment=mix(sky,city,reflected*.62);
     float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
-    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(2.0,.98,.36)*visibility;
+    // Source curtain glass roughness .12 / metalness .72. Masonry windows
+    // use a dielectric approximation rather than treating the wall as metal.
+    pane+=v9Specular(normal,view,glass,masonry?.18:.12,masonry?0.0:.72,visibility);
     float opening=0,frame=0;
     if(!solid&&!door){
         if(masonry){
@@ -217,7 +223,10 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
             if(id.y>=4&&fmod(id.y+s.seed,16)<1)opening=0;
         }
     }
-    float3 result=mix(wall,mix(pane,trim*light*.46,frame),opening);
+    // Analytic cavity shading at window reveals and sash edges.
+    // This is material-local occlusion, not SSAO or a geometry buffer.
+    float cavity=1-.18*opening*(1-frame)*detail;
+    float3 result=mix(wall,mix(pane*cavity,trim*light*.46,frame),opening);
     // Residential doorway: one tone-selected bay, surround and glazed transom.
     if(door&&!partial){
         float surround=v9Pulse(grid.x,.21,.79,fw.x)*v9Pulse(grid.y,0,.86,fw.y);

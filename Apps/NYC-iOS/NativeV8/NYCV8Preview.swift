@@ -381,6 +381,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
+                hdr?.verify(device:device,queue:q){[weak self] pass in
+                    guard let self else{return}
+                    self.logger.notice("V9_HDR_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")
+                    self.model.journal.record("hdrSelfTest",pass ? "pass":"fail")
+                    if !pass {self.fatal("HDR tone mapping self-test failed")}
+                }
                 shadows?.verify(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
                     self.logger.notice("V9_SHADOW_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")

@@ -29,6 +29,26 @@ inline float3 v9Fog(float3 color,float3 viewVector){
     float fog=1-exp(-max(0.0f,length(viewVector)-45.0f)*.00038);
     return mix(color,v9Sky(.10),fog);
 }
+// GGX microfacet direct specular term (Schlick Fresnel, Smith masking).
+// Existing diffuse/ambient and analytic city reflection are retained; not a
+// full energy-conserving BRDF/IBL implementation.
+inline float3 v9Specular(float3 n,float3 v,float3 base,float roughness,float metalness,float visibility){
+    n=normalize(n);v=normalize(v);float3 l=v9Sun();
+    float nv=max(dot(n,v),0.0f),nl=max(dot(n,l),0.0f);
+    if(nv<=0||nl<=0||visibility<=0)return float3(0);
+    float3 halfV=v+l;
+    float3 hv=halfV/max(length(halfV),.0001f);
+    float nh=saturate(dot(n,hv)),vh=saturate(dot(v,hv));
+    float rough=clamp(roughness,.09f,1.0f),alpha=rough*rough,a2=alpha*alpha;
+    float denom=nh*nh*(a2-1)+1;
+    float D=a2/(M_PI_F*denom*denom+.00001f);
+    float k=(rough+1)*(rough+1)/8;
+    float G=(nv/(nv*(1-k)+k))*(nl/(nl*(1-k)+k));
+    float3 f0=mix(float3(.04),saturate(base),saturate(metalness));
+    float3 F=f0+(1-f0)*pow(1-vh,5.0f);
+    float3 sun=v9EnvRGB(0xffca92)*1.65;
+    return min(D*G*F*sun*nl*visibility/max(4*nv*nl,.0001f),float3(12));
+}
 // Observer-relative directional shadow space. The light points toward the sun.
 // Shared transform for caster and receiver; Metal depth runs from 0 to 1.
 inline float4 v9ShadowClip(float3 p){

@@ -13,5 +13,21 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
     constexpr sampler linearSampler(filter::linear,address::clamp_to_edge);
     float3 c=scene.sample(linearSampler,in.uv).rgb;
     if(legacy!=0)return float4(saturate(c),1);
-    return float4(saturate(v9Encode(v9Tone(c*1.05))),1);
+    // Local highlight diffusion, no extra full-resolution allocation.
+    // A bounded 8-neighbor gather is not a multi-scale bloom pyramid.
+    float2 texel=1.0/float2(scene.get_width(),scene.get_height());
+    const float2 offsets[8]={float2(-1,0),float2(1,0),float2(0,-1),float2(0,1),
+        float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,1)};
+    float3 bloom=0;
+    for(uint i=0;i<8;i++){
+        float3 q=scene.sample(linearSampler,in.uv+offsets[i]*texel*3).rgb;
+        bloom+=max(q-float3(1.0),0.0f);
+    }
+    return float4(saturate(v9Encode(v9Tone((c+bloom*.018)*1.05))),1);
+}
+
+fragment float4 nycV9HDRFixture(float4 pos [[position]]){
+    // Distinct scene radiance beyond 1.0 must survive the intermediate.
+    float value=pos.x<1?0.18:pos.x<2?1.0:4.0;
+    return float4(value,value,value,1);
 }
