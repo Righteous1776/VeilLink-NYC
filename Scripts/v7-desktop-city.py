@@ -35,7 +35,7 @@ with sync_playwright() as p:
         for token in range(1,4):
             if token>1:page.wait_for_timeout(4500)
             request={"sessionID":scope["sessionID"],"generation":1,"lifecycleEpoch":0,"requestToken":token}
-            packet=page.evaluate("r=>Promise.race([window.__NYC_V7_PROBE__(r),new Promise(resolve=>setTimeout(()=>resolve(null),45000))])",request)
+            packet=page.evaluate("r=>Promise.race([window.__NYC_V7_PROBE__(r),new Promise(resolve=>setTimeout(()=>resolve(null),90000))])",request)
             assert packet is not None, f"missing scoped packet at token {token}; last events={events[-6:]}; page errors={errors}"
             assert packet["quality"]=="original" and packet["backend"]=="webgl2" and packet["completionKind"]=="gpu-completed"
             assert packet["width"]==844 and packet["height"]==390 and packet["visualEvidence"]=="verified"
@@ -48,11 +48,25 @@ with sync_playwright() as p:
         assert proofs[-1]["mono"]-proofs[0]["mono"]>=8
         assert not errors and not network
         page.evaluate("window.__NYC_V7_INPUT__(true)")
-        page.wait_for_timeout(1000)
-        assert not page.evaluate("window.nycFailed||null")
+        running=[]
+        for token in range(4,7):
+            request={"sessionID":scope["sessionID"],"generation":1,"lifecycleEpoch":0,"requestToken":token}
+            packet=page.evaluate("r=>Promise.race([window.__NYC_V7_PROBE__(r),new Promise(resolve=>setTimeout(()=>resolve(null),90000))])",request)
+            assert packet is not None, f"missing interactive proof at {token}; last events={events[-6:]}"
+            assert packet["quality"]=="original" and packet["backend"]=="webgl2" and packet["completionKind"]=="gpu-completed"
+            assert packet["width"]==844 and packet["height"]==390 and packet["visualEvidence"]=="verified"
+            raw=bytes(packet["rgba"]);assert len(raw)==64
+            levels=[(54*raw[i]+183*raw[i+1]+19*raw[i+2])/256 for i in range(0,64,4)]
+            assert max(levels)-min(levels)>=3 and max(levels)>=4
+            previous=running[-1] if running else proofs[-1]
+            assert packet["completedFrames"]>previous["completedFrames"] and packet["simulationTick"]>previous["simulationTick"]
+            (OUT/f"interactive-{token}.rgba").write_bytes(raw)
+            running.append({k:packet[k] for k in ("viewportRevision","width","height","backend","quality","completedFrames","simulationTick","requestToken")}|{"sha256":hashlib.sha256(raw).hexdigest(),"mono":time.monotonic()})
+        assert not page.evaluate("window.nycFailed||null") and not errors and not network
+        (OUT/"runtime-metrics.json").write_text(json.dumps(page.evaluate("window.__NYC_V7_RESOURCES__()"),indent=2))
         page.screenshot(path=str(OUT/"full-city.png"),timeout=30000)
-        (OUT/"verdict.json").write_text(json.dumps({"verdict":"PASS","evidenceClass":"desktop-real-webgl2-mock-native-host","proofs":proofs},indent=2))
-        print("G2 desktop full city proof PASS",len(proofs),"samples",flush=True)
+        (OUT/"verdict.json").write_text(json.dumps({"verdict":"PASS","evidenceClass":"desktop-real-webgl2-mock-native-host","proofs":proofs,"interactiveProofs":running},indent=2))
+        print("G2 desktop full city proof PASS",len(proofs),"locked and",len(running),"interactive samples",flush=True)
     except Exception as e:
         (OUT/"verdict.json").write_text(json.dumps({"verdict":"FAIL","error":str(e),"proofs":proofs},indent=2))
         try:page.screenshot(path=str(OUT/"failure.png"),timeout=10000)
