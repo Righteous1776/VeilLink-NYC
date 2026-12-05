@@ -73,5 +73,20 @@ int main(){
     assert(nyc_world_drive_stats(empty).blocked==NYC_DRIVE_NO_GROUND);
     nyc_world_destroy(empty);nyc_world_destroy(car);
     std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
+    auto*ped=nyc_world_create();assert(ped);
+    nyc_world_walk_step(ped,0,-1,1.0/60);
+    assert(nyc_world_walk_stats(ped).blocked==NYC_DRIVE_WAITING);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(ped,x,z,&wall,1,g.data(),2));
+    }
+    for(int i=0;i<600;++i)nyc_world_walk_step(ped,0,-1,1.0/60);
+    auto ps=nyc_world_stats(ped);auto ws=nyc_world_walk_stats(ped);
+    assert(ps.z<-11 && ps.z>-11.7 && ws.speed==0 && ws.blocked==NYC_DRIVE_COLLISION);
+    assert(ws.distance>11 && ws.distance<12);
+    nyc_world_walk_step(ped,0,0,1.0/60);assert(nyc_world_stats(ped).z==ps.z);
+    nyc_world_remove_physics_cell(ped,0,-1);
+    nyc_world_walk_step(ped,0,1,1.0/60);assert(nyc_world_walk_stats(ped).blocked==NYC_DRIVE_WAITING);
+    nyc_world_destroy(ped);
+    std::cout<<"V10 pedestrian: readiness, smaller footprint, collision, stop, eviction PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }

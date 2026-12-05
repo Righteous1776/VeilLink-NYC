@@ -1,4 +1,5 @@
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {buildActorPack} from './actor-pack.mjs';
 const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
@@ -11,5 +12,20 @@ index.taxi={vertices:taxi.index.vertices,bytes:taxi.index.bytes,sha256:taxi.inde
 await mkdir(out,{recursive:true});
 await writeFile(resolve(out,'sedan.bin'),binary);
 await writeFile(resolve(out,'taxi.bin'),taxi.binary);
+const person=capture.person;
+function binaryFloats(values){
+ if(!Array.isArray(values)||!values.length||!values.every(Number.isFinite))throw Error('invalid pedestrian floats');
+ const b=Buffer.alloc(values.length*4);values.forEach((x,i)=>b.writeFloatLE(x,i*4));return b;
+}
+if(person.mesh.length%36||person.mesh.length>12*200000||person.idle.length!==120||person.walk.frames.length%120||person.run.frames.length%120)throw Error('person layout');
+for(let i=0;i<person.mesh.length;i+=12){
+ const v=person.mesh.slice(i,i+12);
+ if(v.slice(0,3).some(x=>Math.abs(x)>3)||!Number.isInteger(v[3])||v[3]<0||v[3]>7||![v[8],v[9]].every(x=>Number.isInteger(x)&&x>=0&&x<15)||v[10]<0||v[10]>1)throw Error('person skin');
+}
+const pm=binaryFloats(person.mesh),poses=binaryFloats([...person.idle,...person.walk.frames,...person.run.frames]);
+const sha=b=>createHash('sha256').update(b).digest('hex');
+index.person={vertices:person.mesh.length/12,meshBytes:pm.length,meshSHA256:sha(pm),poseBytes:poses.length,poseSHA256:sha(poses),walkFrames:person.walk.frames.length/120,runFrames:person.run.frames.length/120};
+await writeFile(resolve(out,'person-mesh.bin'),pm);await writeFile(resolve(out,'person-poses.bin'),poses);
 await writeFile(resolve(out,'actors.index.json'),JSON.stringify(index)+'\n');
+console.log('Original pedestrian '+JSON.stringify(index.person));
 console.log(JSON.stringify({vertices:index.vertices,lanes:index.lanes.length,links:index.lanes.reduce((a,l)=>a+l.links.length,0),bytes:index.bytes,sha256:index.sha256}));

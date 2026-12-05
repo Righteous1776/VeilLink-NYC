@@ -29,17 +29,19 @@ struct NYCWorld {
     std::map<std::pair<int,int>,PhysicsCell> physics;
     NYCDriveStats drive{};
     double driveAccumulator=0;
-    uint32_t check(double x,double z,double &height) const {
+    NYCWalkStats walk{};
+    double walkAccumulator=0;
+    uint32_t check(double x,double z,double &height,double radius=carRadius) const {
         // All intersecting cells must be decoded before moving the footprint.
-        for(int cx=tileIndex(x-carRadius);cx<=tileIndex(x+carRadius);++cx)
-          for(int cz=tileIndex(z-carRadius);cz<=tileIndex(z+carRadius);++cz){
+        for(int cx=tileIndex(x-radius);cx<=tileIndex(x+radius);++cx)
+          for(int cz=tileIndex(z-radius);cz<=tileIndex(z+radius);++cz){
             const auto it=physics.find({cx,cz});
             if(it==physics.end())return NYC_DRIVE_WAITING;
             for(const auto &b:it->second.boxes){
                 const double dx=x-b.x,dz=z-b.z,cs=std::cos(b.yaw),sn=std::sin(b.yaw);
                 const double lx=dx*cs-dz*sn,lz=dx*sn+dz*cs;
                 const double ox=std::max(0.0,std::abs(lx)-b.halfX),oz=std::max(0.0,std::abs(lz)-b.halfZ);
-                if(ox*ox+oz*oz<carRadius*carRadius)return NYC_DRIVE_COLLISION;
+                if(ox*ox+oz*oz<radius*radius)return NYC_DRIVE_COLLISION;
             }
           }
         const auto it=physics.find({tileIndex(x),tileIndex(z)});
@@ -106,7 +108,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -195,4 +197,53 @@ extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double 
     result.blocked=w->check(x,z,result.groundY);
     result.ready=(result.blocked==NYC_DRIVE_CLEAR);
     return result;
+}
+
+extern "C" void nyc_world_reset_walk(NYCWorld*w,double heading){
+    if(!w)return;
+    w->walk={};w->walk.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
+    w->walkAccumulator=0;w->stats.vx=w->stats.vz=0;
+}
+extern "C" NYCWalkStats nyc_world_walk_stats(const NYCWorld*w){return w?w->walk:NYCWalkStats{};}
+extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
+    if(!w||!std::isfinite(dt)||dt<=0)return;
+    x=safe(x);z=safe(z);
+    const double magnitude=std::min(1.0,std::hypot(x,z));
+    const double len=std::hypot(x,z);
+    if(len>1){x/=len;z/=len;}
+    w->walkAccumulator+=std::min(dt,.1);
+    for(int i=0;i<6&&w->walkAccumulator>=step-1e-12;++i){
+        w->walkAccumulator=std::max(0.0,w->walkAccumulator-step);
+        auto&s=w->stats;auto&p=w->walk;
+        constexpr double radius=.30;
+        double ground=p.groundY;
+        p.blocked=w->check(s.x,s.z,ground,radius);p.ready=p.blocked==NYC_DRIVE_CLEAR;
+        const double oldX=s.x,oldZ=s.z;
+        if(p.ready){
+            p.groundY=ground;
+            // Analog stick: gradual walk, full deflection jog/run.
+            const double target=magnitude<=.65 ? magnitude/0.65*1.55 : 1.55+(magnitude-.65)/.35*2.65;
+            const double velocity=p.speed+std::clamp(target-p.speed,-9*step,7*step);
+            if(magnitude>0.02){
+                const double heading=std::atan2(x,-z);
+                p.heading=std::remainder(p.heading+std::clamp(std::remainder(heading-p.heading,6.283185307179586),-8*step,8*step),6.283185307179586);
+                const double dx=x/std::max(magnitude,1e-6)*velocity*step,dz=z/std::max(magnitude,1e-6)*velocity*step;
+                auto attempt=[&](double nx,double nz){
+                    double y=p.groundY;
+                    const auto blocked=w->check(nx,nz,y,radius);
+                    if(blocked!=NYC_DRIVE_CLEAR){p.blocked=blocked;return false;}
+                    if(std::abs(y-p.groundY)>.35){p.blocked=NYC_DRIVE_NO_GROUND;return false;}
+                    s.x=nx;s.z=nz;p.groundY=y;return true;
+                };
+                if(!attempt(std::clamp(s.x+dx,-worldLimit,worldLimit),std::clamp(s.z+dz,-worldLimit,worldLimit))){
+                    // Slide along a wall without bypassing residency/ground checks.
+                    if(std::abs(dx)>1e-8)attempt(std::clamp(s.x+dx,-worldLimit,worldLimit),s.z);
+                    if(std::abs(dz)>1e-8)attempt(s.x,std::clamp(s.z+dz,-worldLimit,worldLimit));
+                }
+            }
+        }
+        s.vx=(s.x-oldX)/step;s.vz=(s.z-oldZ)/step;
+        p.speed=std::hypot(s.vx,s.vz);p.distance+=p.speed*step;
+        ++s.tick;w->plan();
+    }
 }

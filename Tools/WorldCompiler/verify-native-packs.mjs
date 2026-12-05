@@ -40,6 +40,8 @@ const taxi=await readFile(resolve(dir,'taxi.bin'));
 if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
 let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;
 if(!hasSign)throw Error('taxi sign absent');
+const person=index.person,personMesh=await readFile(resolve(dir,'person-mesh.bin')),personPoses=await readFile(resolve(dir,'person-poses.bin'));
+if(!person||person.vertices<=0||person.vertices%3||person.meshBytes!==person.vertices*48||personMesh.length!==person.meshBytes||personPoses.length!==person.poseBytes||person.poseBytes!==(1+person.walkFrames+person.runFrames)*480||createHash('sha256').update(personMesh).digest('hex')!==person.meshSHA256||createHash('sha256').update(personPoses).digest('hex')!==person.poseSHA256)throw Error('person pack mismatch');
 const trees=JSON.parse(await readFile(resolve(dir,'trees.index.json'),'utf8'));
 if(trees.schema!=='nyc-native-trees.v1'||trees.types.length!==15||trees.mips.length!==11||trees.count<=100)throw Error('tree schema');
 for(const name of ['trees-mesh.bin','trees-atlas.bin','trees-placements.json']){
