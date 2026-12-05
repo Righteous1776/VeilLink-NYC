@@ -196,12 +196,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let shouldReport = now-lastReport >= 0.25
         if shouldReport { lastReport = now }
         let issue = snapshot.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
-        let message = issue.map { "FAIL: \($0)" } ?? "GPU completed / lines \(lines) / resident \(snapshot.resident) / I/O \(snapshot.pending) / CPU bytes \(snapshot.bytes)"
+        let detail = "lines \(lines) / resident \(snapshot.resident) / I/O \(snapshot.pending) / CPU bytes \(snapshot.bytes)"
+        let message = issue.map { "FAIL: \($0)" } ?? ((lines > 0 ? "GPU submitted geographic lines / " : "No geographic lines yet / ") + detail)
+        let hasLines = lines > 0
         let semaphore = frames
         command.addCompletedHandler { [weak self] cb in
             defer { semaphore.signal() }
             if cb.status != .completed { self?.report("FAIL: GPU \(cb.error?.localizedDescription ?? "command error")") }
-            else if shouldReport { self?.report(message) }
+            else if shouldReport { self?.report(hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) }
         }
         command.present(drawable)
         submitted = true

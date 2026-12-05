@@ -63,6 +63,7 @@ final class V8LinePack {
         handle = try FileHandle(forReadingFrom:binaryURL)
     }
     deinit { try? handle.close() }
+    func decodedBytes(_ id: V8CellID) -> Int { (entries[id]?.count ?? 0) * 2 * MemoryLayout<SIMD4<Float>>.stride }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
         try handle.seek(toOffset:UInt64(e.offset))
@@ -73,7 +74,7 @@ final class V8LinePack {
         guard digest == e.sha256 else { throw V8PackError.invalid("Chunk checksum mismatch \(id)") }
         var vertices = [SIMD4<Float>]()
         vertices.reserveCapacity(e.count*2)
-        try data.withUnsafeBytes { raw in
+        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             func u32(_ i:Int) -> UInt32 {
                 (0..<4).reduce(UInt32(0)) { $0 | UInt32(raw[i+$1]) << ($1*8) }
             }
@@ -120,8 +121,9 @@ final class V8LineStore {
     private var failed = [V8CellID:String]()
     private var pending = Set<V8CellID>()
     private let maxPending = 4
-    private let budget = 8*1024*1024
-    init(directory: URL) {
+    private let budget: Int
+    init(directory: URL, budget: Int = 8*1024*1024) {
+        self.budget = max(0,budget)
         worker.async { [weak self] in
             let result = Result { try V8LinePack(directory:directory) }
             self?.enqueue(.opened(result))
@@ -140,18 +142,34 @@ final class V8LineStore {
             if $0.id.x != $1.id.x { return $0.id.x < $1.id.x }
             return $0.id.z < $1.id.z
         }
-        let wanted = Set(sorted.filter{ !trim || $0.priority == 1 }.map(\.id))
-        let renderIDs = Set(sorted.filter{$0.priority <= 2 && wanted.contains($0.id)}.map(\.id))
-        cache = cache.filter{wanted.contains($0.key)}
-        failed = failed.filter{wanted.contains($0.key)}
-        for reply in drain() {
-            switch reply {
-            case .opened(let result):
+        // Reserve decoded bytes from the immutable index before scheduling I/O.
+        // A stale in-flight job may occupy a worker slot, but cannot enter cache.
+        let incoming = drain()
+        for reply in incoming {
+            if case .opened(let result) = reply {
                 switch result {
                 case .success(let p): pack = p
                 case .failure(let e): fatal = e.localizedDescription
                 }
-            case .chunk(let id,let result):
+            }
+        }
+        var wanted = Set<V8CellID>()
+        var reserved = 0
+        var pressure = false
+        if let pack {
+            for demand in sorted where !trim || demand.priority == 1 {
+                if wanted.contains(demand.id) { continue }
+                let cost = pack.decodedBytes(demand.id)
+                if cost <= budget-reserved {
+                    wanted.insert(demand.id); reserved += cost
+                } else if demand.priority == 1 { pressure = true }
+            }
+        }
+        let renderIDs = Set(sorted.filter{$0.priority <= 2 && wanted.contains($0.id)}.map(\.id))
+        cache = cache.filter{wanted.contains($0.key)}
+        failed = failed.filter{wanted.contains($0.key)}
+        for reply in incoming {
+            if case .chunk(let id,let result) = reply {
                 pending.remove(id)
                 guard wanted.contains(id) else { continue }
                 switch result {
@@ -160,19 +178,13 @@ final class V8LineStore {
                 }
             }
         }
-        var bytes = cache.values.reduce(0){$0+$1.bytes}
-        // Evict lowest-priority entries first. Never drop active data silently:
-        // report if even the active set cannot fit this experimental budget.
-        for demand in sorted.reversed() where bytes > budget && demand.priority > 1 {
-            if let removed = cache.removeValue(forKey:demand.id) { bytes -= removed.bytes }
-        }
-        let pressure = bytes > budget
-        if let pack, !pressure {
+        let bytes = cache.values.reduce(0){$0+$1.bytes}
+        assert(bytes <= budget && reserved <= budget)
+        if let pack {
             for demand in sorted where wanted.contains(demand.id) {
                 let id = demand.id
                 if pending.count >= maxPending { break }
                 if cache[id] != nil || failed[id] != nil || pending.contains(id) { continue }
-                if bytes >= budget && demand.priority > 1 { continue }
                 pending.insert(id)
                 worker.async { [weak self,pack] in
                     let result = Result { try pack.read(id) }

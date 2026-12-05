@@ -34,3 +34,12 @@ precondition(result.error == nil && result.chunks.count == 1 && result.pending =
 result = store.reconcile([],trim:false)
 precondition(result.resident == 0 && result.bytes == 0 && result.chunks.isEmpty)
 print("V8 real line pack: indexed read, checksum rejection, async residency and eviction PASS")
+
+// A demand larger than the decoded-byte budget must be rejected before I/O.
+let small = V8LineStore(directory:root,budget:1)
+var bounded = small.reconcile([demand],trim:false)
+for _ in 0..<200 where bounded.error == nil {
+    Thread.sleep(forTimeInterval:0.01); bounded = small.reconcile([demand],trim:false)
+}
+precondition(bounded.error != nil && bounded.bytes == 0 && bounded.pending == 0)
+print("V8 reservation: oversized active cell rejected before disk admission PASS")
