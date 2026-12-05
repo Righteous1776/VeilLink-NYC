@@ -30,10 +30,17 @@ final class NYCV8PreviewModel: ObservableObject {
         }
     }
     @Published private(set) var architectureProbe="waiting"
+    @Published private(set) var deviceRecording=false
+    @Published private(set) var qaEvidence="waiting"
     #if targetEnvironment(simulator)
     let architectureProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-render-admission-hold")
     #else
     let architectureProbeEnabled=false
+    #endif
+    #if targetEnvironment(simulator)
+    let qaEvidenceEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-lifecycle")
+    #else
+    let qaEvidenceEnabled=false
     #endif
     private var admissionHoldStart:Double?
     // Explicit simulator acceptance probe only: withhold new draw admissions,
@@ -122,6 +129,37 @@ final class NYCV8PreviewModel: ObservableObject {
             persist()
         }
     }
+    func startDeviceRecording(){
+        journal.deviceTrace.start(now:ProcessInfo.processInfo.systemUptime);deviceRecording=true
+    }
+    func stopDeviceRecording(){journal.deviceTrace.stop();deviceRecording=false}
+    private func processFootprint()->UInt64?{
+        var info=task_vm_info_data_t()
+        let capacity=MemoryLayout<task_vm_info_data_t>.size/MemoryLayout<integer_t>.size
+        var count=mach_msg_type_number_t(capacity)
+        let result=withUnsafeMutablePointer(to:&info){pointer in
+            pointer.withMemoryRebound(to:integer_t.self,capacity:capacity){task_info(mach_task_self_,task_flavor_t(TASK_VM_INFO),$0,&count)}
+        }
+        return result==KERN_SUCCESS && count>=mach_msg_type_number_t(capacity) ? UInt64(info.phys_footprint):nil
+    }
+    func sampleDeviceRecording(active:Bool){
+        guard journal.deviceTrace.isRecording else{if deviceRecording{deviceRecording=false};return}
+        let epoch=journal.scope(),state=journal.snapshot(),pacing=frameGovernor.snapshot()
+        let sample=journal.resources.snapshot().sample
+        let resource=sample?.epoch==epoch ? sample:nil
+        let available=UInt64(os_proc_available_memory())
+        journal.deviceTrace.sample(now:ProcessInfo.processInfo.systemUptime,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
+            completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
+            metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue)
+    }
+    func sampleQAEvidence(){
+        guard qaEvidenceEnabled else{return}
+        let snapshot=journal.diagnosticSnapshot()
+        let proof=journal.hasCurrentRenderProof() && snapshot.renderProofEpoch==snapshot.epoch
+        let restored=(snapshot.normal+snapshot.critical).contains{$0.kind=="restoreV3" && $0.detail.contains("restored after native clearance")}
+        let saved=proof && hasRecoveryCheckpoint()
+        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0)"
+    }
     func exportData() throws -> Data {
         struct Export:Encodable {
             let schema:Int
@@ -134,6 +172,8 @@ final class NYCV8PreviewModel: ObservableObject {
             let performance:V8PerformanceWindow.Summary
             let cadence:V10FrameGovernor.Snapshot
             let device:DeviceInfo
+            let candidateRuntime:Bool
+            let deviceTrace:V12DeviceTrace.Report
         }
         struct DeviceInfo:Encodable {
             let model,systemVersion,bundleID,version,build,commit:String
@@ -148,7 +188,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
     }
     private let lock = NSLock()
     private var mobility = V10MobilityState()
@@ -313,7 +353,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")}}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
                         }
                     }
                     Spacer()
@@ -346,6 +386,10 @@ private struct NYCV8SessionScreen: View {
                                 }
                                 Button(model.soundLabel){model.toggleSound()}
                                 Button("Trim cache"){model.requestTrim()}
+                                Button(model.deviceRecording ? "Stop & export device QA":"Start device QA recording"){
+                                    if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());resetInput(cancel:true);exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
+                                    else{model.startDeviceRecording()}
+                                }.accessibilityIdentifier("nyc.qa.record")
                                 Button("Export black box"){do{resetInput(cancel:true);document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
                                 Button("Resume saved observer"){resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)}.disabled(model.retiring || NYCV8PreviewModel.savedCheckpoint()==nil)
                                 Button("Restart from origin"){resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)}.disabled(model.retiring)
@@ -405,6 +449,8 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in
             model.checkStartup(active:!paused)
+            model.sampleDeviceRecording(active:!paused)
+            if !paused{model.sampleQAEvidence()}
             let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
             recovery.sample(now:ProcessInfo.processInfo.systemUptime,active:!paused,healthy:healthy)
             if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,model.journal.eligibleForRecovery(),
@@ -834,6 +880,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 pressureLevel:pressureLevel,facadeComparison:facadeComparison)
         }
         guard let frame else{return}
+        if !separateSimulation{model.journal.deviceTrace.simulation(epoch:frameEpoch,tick:frame.tick,mode:frame.active.rawValue,x:frame.stats.x,z:frame.stats.z)}
         if let meshes=simulation.takeMeshes(){actorRenderer?.install(meshes)}
         let active=frame.active,yaw=frame.yaw
         let driving=active == .sedan,walking=active == .walk
@@ -1262,6 +1309,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                 self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil)
+                journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressureLevel)
                 if logMetrics {
                     let pacing=self.model.frameGovernor.snapshot()
                     self.logger.notice("V10_A15_RUNTIME session=\(journal.session,privacy:.public) target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")

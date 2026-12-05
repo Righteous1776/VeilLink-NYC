@@ -130,6 +130,7 @@ final class V8RuntimeJournal {
     private var lastGPUProgress:Double?
     private let gpuStallSeconds=15.0
     let resources=V12ResourceAuthority()
+    let deviceTrace=V12DeviceTrace()
     private var simulationHeartbeat:Double?
     private var simulationExpected=false
     private var simulationEpoch:UInt64?
@@ -539,5 +540,113 @@ enum V12RuntimeSelection {
         let exclusions=["--nyc-v12-legacy-runtime","--nyc-v9-facade-comparison","--nyc-v11-liberty-capture","--nyc-v8-gpu-test"]
         if exclusions.contains(where:{arguments.contains($0)}){return false}
         return arguments.contains("--nyc-v12-simulation-candidate") || (optInAvailable && preference)
+    }
+}
+
+/// Session-scoped, opt-in offline device QA recorder. Completed-command
+/// distributions are 0.5 ms buckets, 250 ms overflow; no frame-sized data.
+/// At most 7200 interval samples. No personal identifiers or route names.
+final class V12DeviceTrace {
+    struct Histogram:Codable {
+        private(set) var bins=Array(repeating:0,count:501)
+        private(set) var count=0
+        mutating func add(_ ms:Double){
+            guard ms.isFinite,ms>=0 else{return}
+            let i=Int(min(500,ceil(ms*2)));bins[i]+=1;count+=1
+        }
+        func percentile(_ p:Double)->Double?{
+            guard count>0 else{return nil}
+            let rank=max(1,Int(ceil(Double(count)*p)));var sum=0
+            for (i,n) in bins.enumerated(){sum+=n;if sum>=rank{return Double(i)/2}}
+            return nil
+        }
+    }
+    struct Audio:Codable {
+        let epoch:UInt64
+        let outputTypes:[String]
+        let routeSpatial,headTrackingRequested,engineRunning,wanted,interrupted:Bool
+    }
+    struct Interval:Codable {
+        let elapsed,duration:Double
+        let active,continuous:Bool
+        let epoch:UInt64
+        let phase,mode:String
+        let tick:UInt64?
+        let completed,submitted,backpressure:UInt64
+        let completedFPS,cpuP50,cpuP95,cpuP99,gpuP50,gpuP95,gpuP99:Double?
+        let cpuCount,gpuCount:Int
+        let headroom,footprint:UInt64?
+        let metalAllocated,cacheBytes:Int?
+        let thermal:Int
+        let pressure:UInt32?
+        let audio:Audio?
+        let travelMeters:[String:Double]
+    }
+    struct Report:Codable {
+        let schema:Int
+        let recording:Bool
+        let samples:[Interval]
+        let cpu,gpu:Histogram
+        let capacityReached:Bool
+    }
+    private let lock=NSLock()
+    private var recording=false,capacityReached=false
+    private var began:Double?,last:Double?,lastActive=false,lastEpoch:UInt64?
+    private var intervals=[Interval]()
+    private var cpu=Histogram(),gpu=Histogram(),totalCPU=Histogram(),totalGPU=Histogram()
+    private var latestAudio:Audio?
+    private var motion:(epoch:UInt64,tick:UInt64,mode:String,x:Double,z:Double)?
+    private var distances=[String:Double]()
+    private var lastPressure:UInt32?
+    var isRecording:Bool{lock.lock();defer{lock.unlock()};return recording}
+    func start(now:Double){
+        lock.lock();defer{lock.unlock()}
+        guard now.isFinite,!recording else{return}
+        recording=true;capacityReached=false;began=now;last=nil;lastActive=false;lastEpoch=nil
+        intervals.removeAll(keepingCapacity:true);cpu=Histogram();gpu=Histogram();totalCPU=Histogram();totalGPU=Histogram()
+        motion=nil;distances.removeAll();lastPressure=nil
+    }
+    func stop(){lock.lock();defer{lock.unlock()};recording=false}
+    func frame(cpuMS:Double,gpuMS:Double,pressure:UInt32){
+        lock.lock();defer{lock.unlock()};guard recording else{return}
+        cpu.add(cpuMS);gpu.add(gpuMS);totalCPU.add(cpuMS);totalGPU.add(gpuMS);lastPressure=pressure
+    }
+    func simulation(epoch:UInt64,tick:UInt64,mode:String,x:Double,z:Double){
+        lock.lock();defer{lock.unlock()}
+        guard recording,x.isFinite,z.isFinite,["orbit","walk","sedan","bicycle","motorcycle","helicopter"].contains(mode) else{return}
+        if let prior=motion {
+            guard epoch>=prior.epoch else{return}
+            if epoch==prior.epoch {
+                guard tick>=prior.tick else{return}
+                if tick>prior.tick,mode==prior.mode {
+                    let step=hypot(x-prior.x,z-prior.z)
+                    // Discontinuities are not travel evidence.
+                    if step.isFinite,step<=100{distances[mode,default:0]+=step}
+                }
+            }
+        }
+        motion=(epoch,tick,mode,x,z)
+    }
+    func audio(_ state:Audio){lock.lock();defer{lock.unlock()};latestAudio=state}
+    func sample(now:Double,active:Bool,epoch:UInt64,phase:String,mode:String,completed:UInt64,submitted:UInt64,backpressure:UInt64,headroom:UInt64?,footprint:UInt64?,metalAllocated:Int?,cacheBytes:Int?,thermal:Int){
+        lock.lock();defer{lock.unlock()}
+        guard recording,let began,now.isFinite,now>=began else{return}
+        if let last,now<=last{return}
+        let duration=last.map{now-$0} ?? 0
+        let continuous=active && lastActive && lastEpoch==epoch && duration>0 && duration<=2.5
+        var fps:Double?
+        if continuous,let prior=intervals.last,completed>=prior.completed{fps=Double(completed-prior.completed)/duration}
+        intervals.append(.init(elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
+            tick:motion?.epoch==epoch ? motion?.tick:nil,completed:completed,submitted:submitted,backpressure:backpressure,
+            completedFPS:fps,cpuP50:cpu.percentile(0.5),cpuP95:cpu.percentile(0.95),cpuP99:cpu.percentile(0.99),
+            gpuP50:gpu.percentile(0.5),gpuP95:gpu.percentile(0.95),gpuP99:gpu.percentile(0.99),cpuCount:cpu.count,gpuCount:gpu.count,
+            headroom:headroom,footprint:footprint,metalAllocated:metalAllocated,cacheBytes:cacheBytes,thermal:thermal,pressure:lastPressure,
+            audio:latestAudio?.epoch==epoch ? latestAudio:nil,travelMeters:distances))
+        last=now;lastActive=active;lastEpoch=epoch;cpu=Histogram();gpu=Histogram();lastPressure=nil
+        if intervals.count>=7200{recording=false;capacityReached=true}
+    }
+    func report()->Report{
+        lock.lock();defer{lock.unlock()}
+        return .init(schema:1,recording:recording,samples:intervals,cpu:totalCPU,gpu:totalGPU,capacityReached:capacityReached)
     }
 }

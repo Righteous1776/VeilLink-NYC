@@ -103,6 +103,43 @@ final class NYCV10UITests:XCTestCase {
         let evidence=XCTAttachment(screenshot:app.screenshot())
         evidence.name="Explicit candidate opt-in and cold-launch legacy rollback";evidence.lifetime = .keepAlways;add(evidence)
     }
+    func testCandidateMapBackgroundAndCheckpointRestart(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate","--nyc-v12-test-lifecycle"]
+        app.launch()
+        let evidence=app.staticTexts["nyc.qa.lifecycle"]
+        XCTAssertTrue(evidence.waitForExistence(timeout:100))
+        func fields()->[String:String]{
+            Dictionary(uniqueKeysWithValues:evidence.label.split(separator:" ").compactMap{part -> (String,String)? in
+                let pieces=part.split(separator:"=",maxSplits:1)
+                return pieces.count==2 ? (String(pieces[0]),String(pieces[1])):nil
+            })
+        }
+        func wait(_ condition:@escaping([String:String])->Bool,_ label:String){
+            let predicate=NSPredicate{_,_ in evidence.exists && condition(fields())}
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100),.completed,label)
+        }
+        wait({$0["proof"]=="1" && $0["checkpoint"]=="1"},"Initial qualified V3 checkpoint")
+        let before=fields()
+        app.buttons["nyc.map.open"].tap()
+        let close=app.buttons["nyc.map.close"]
+        XCTAssertTrue(close.waitForExistence(timeout:8));close.tap()
+        wait({$0["session"]==before["session"] && $0["epoch"] != before["epoch"] && $0["proof"]=="1"},"Map resume current-epoch proof")
+        let afterMap=fields()
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval:2)
+        app.activate()
+        wait({$0["session"]==afterMap["session"] && $0["epoch"] != afterMap["epoch"] && $0["proof"]=="1" && $0["checkpoint"]=="1"},"Foreground current-epoch proof")
+        let afterBackground=fields()
+        app.buttons["nyc.settings"].tap()
+        let restore=app.buttons["Resume saved observer"]
+        XCTAssertTrue(restore.waitForExistence(timeout:8));XCTAssertTrue(restore.isEnabled);restore.tap()
+        wait({$0["session"] != afterBackground["session"] && $0["proof"]=="1" && $0["restored"]=="1" && $0["checkpoint"]=="1"},"Retired old owner, new session V3 native restore and new proof")
+        let attachment=XCTAttachment(string:"initial=\(before) map=\(afterMap) foreground=\(afterBackground) restored=\(fields())")
+        attachment.name="Real candidate lifecycle epochs and V3 native restore";attachment.lifetime = .keepAlways;add(attachment)
+    }
     // Real candidate simulation, actual offline world, no new render admission.
     // This does not hold physical GPU commands or simulate a hardware hang.
     func testCandidateSimulationDuringRenderAdmissionHold(){

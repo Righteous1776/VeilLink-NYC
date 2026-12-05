@@ -63,7 +63,7 @@ summary_path=ui_root/"summary.json"
 with summary_path.open("rb") as f:assert digest_stream(f)==ui["summarySHA256"]
 summary=json.loads(summary_path.read_text())
 assert ui["commit"]==sha and ui["candidate"]==manifest["candidate"] and ui["configuration"]=="NativeRC"
-assert summary["passedTests"]>=4 and summary["failedTests"]==0
+assert summary["passedTests"]>=5 and summary["failedTests"]==0
 assert ui["runtimeDefault"]=="legacy" and ui["runtimeOptIn"] is True
 assert ui["passedTests"]==summary["passedTests"] and ui["failedTests"]==summary["failedTests"]
 facade=json.loads((visual/"facade-ab.json").read_text())

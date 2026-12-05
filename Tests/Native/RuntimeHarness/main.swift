@@ -264,3 +264,29 @@ for flag in ["--nyc-v12-legacy-runtime","--nyc-v8-gpu-test","--nyc-v9-facade-com
     precondition(!V12RuntimeSelection.candidate(arguments:[flag,"--nyc-v12-simulation-candidate"],preference:true,optInAvailable:true))
 }
 print("V12 RC runtime selection: legacy default, explicit opt-in, diagnostic precedence PASS")
+
+let deviceTrace=V12DeviceTrace()
+deviceTrace.start(now:0)
+func traceSample(_ now:Double,_ epoch:UInt64,_ active:Bool,_ frames:UInt64){
+    deviceTrace.sample(now:now,active:active,epoch:epoch,phase:"running",mode:"walk",completed:frames,submitted:frames,backpressure:0,headroom:500,footprint:400,metalAllocated:100,cacheBytes:50,thermal:0)
+}
+traceSample(0,1,true,0)
+deviceTrace.simulation(epoch:1,tick:1,mode:"walk",x:0,z:0)
+deviceTrace.simulation(epoch:1,tick:2,mode:"walk",x:3,z:4)
+deviceTrace.simulation(epoch:1,tick:2,mode:"walk",x:3,z:4)
+for _ in 0..<30{deviceTrace.frame(cpuMS:4.1,gpuMS:7.1,pressure:0)}
+deviceTrace.frame(cpuMS:9,gpuMS:-1,pressure:1)
+traceSample(1,1,true,31)
+let trace=deviceTrace.report()
+precondition(trace.samples.count==2 && trace.samples[1].completedFPS==31)
+precondition(trace.samples[1].cpuP50==4.5 && trace.samples[1].cpuP99==9)
+precondition(trace.samples[1].gpuCount==30 && trace.samples[1].gpuP95==7.5)
+precondition(trace.samples[1].travelMeters["walk"]==5)
+deviceTrace.simulation(epoch:2,tick:3,mode:"walk",x:200,z:200)
+traceSample(100,2,false,31)
+traceSample(101,2,true,31)
+precondition(deviceTrace.report().samples.suffix(2).allSatisfy{$0.completedFPS==nil && !$0.continuous})
+precondition(deviceTrace.report().samples.last?.travelMeters["walk"]==5)
+deviceTrace.stop();traceSample(102,2,true,31)
+precondition(deviceTrace.report().samples.count==4)
+print("V12 device QA: completed frame intervals, P50/P95/P99 bins, invalid GPU time, movement, lifecycle gaps, bounded stop PASS")

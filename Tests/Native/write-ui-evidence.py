@@ -5,7 +5,7 @@ from pathlib import Path
 root=Path("Build/V10UIEvidence")
 data=(root/"summary.json").read_bytes()
 summary=json.loads(data)
-assert summary["passedTests"]>=4 and summary["failedTests"]==0,summary
+assert summary["passedTests"]>=5 and summary["failedTests"]==0,summary
 tests=(root/"tests.json").read_bytes()
 def walk(node):
     if isinstance(node,dict):
@@ -14,7 +14,7 @@ def walk(node):
     elif isinstance(node,list):
         for value in node: yield from walk(value)
 records=list(walk(json.loads(tests)))
-required=["testHUDMapRoundTripAndModeRequest","testCandidateHUDMapRoundTripAndModeRequest","testCandidateSimulationDuringRenderAdmissionHold","testRuntimeOptInColdLaunchAndRollback"]
+required=["testHUDMapRoundTripAndModeRequest","testCandidateHUDMapRoundTripAndModeRequest","testCandidateSimulationDuringRenderAdmissionHold","testRuntimeOptInColdLaunchAndRollback","testCandidateMapBackgroundAndCheckpointRestart"]
 for name in required:
     assert any(name in str(n.get("nodeIdentifier","")) and n.get("result")=="Passed" for n in records),f"Missing passing test: {name}"
 app=Path("Build/V10UITestDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app")

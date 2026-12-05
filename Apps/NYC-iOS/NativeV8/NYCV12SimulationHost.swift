@@ -169,6 +169,7 @@ final class V12SimulationHost {
         transferMeshes()
         if let frame,model.journal.accepts(epoch){
             exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)
+            model.journal.deviceTrace.simulation(epoch:epoch,tick:frame.tick,mode:frame.active.rawValue,x:frame.stats.x,z:frame.stats.z)
             updateAudio(frame,epoch:epoch,pressure:p)
             if model.architectureProbeEnabled && now-lastProbeTime>=0.25 {
                 lastProbeTime=now;model.publishArchitectureProbe(tick:worldAuthority.clock.tick,epoch:epoch,now:now)
