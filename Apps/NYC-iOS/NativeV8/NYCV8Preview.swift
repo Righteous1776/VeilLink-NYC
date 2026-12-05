@@ -101,7 +101,9 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var flightStatus="Ready"
     @Published var mapPose=V10MapPose()
     func requestMode(_ mode: V10MobilityMode) {
-        lock.lock(); mobility.request(mode); requestedMode = mobility.pending; lock.unlock()
+        lock.lock(); mobility.request(mode); let snapshot=mobility; lock.unlock()
+        // Do not publish while holding the render/input lock.
+        activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson
         mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
     }
     func resolveMode(_ mode: V10MobilityMode, generation: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
@@ -687,7 +689,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let targetYaw=flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw
         let firstPerson=active != .orbit && intent.firstPerson
-        var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,targetYaw)
+        let renderedYaw=cameraRig.sampleYaw(mode:active,targetYaw:targetYaw,dt:timestep)
+        var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,renderedYaw)
         var cameraDistance=active.chaseDistance
         if (driving && drive.ready != 0) || (walking && walk.ready != 0) || (riding && ride.ready != 0) {
             for distance in stride(from:walking || riding ? 2.0:3.0,through:Double(cameraDistance),by:0.5) {
@@ -695,9 +698,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(walking || riding ? 1.5:2.5,distance-0.5));break}
             }
         }
-        let camera=cameraRig.sample(mode:active,targetYaw:targetYaw,limit:cameraDistance,dt:timestep)
-        params.w=camera.0
-        cameraDistance=firstPerson ? -active.eyeHeight:camera.1
+        let chaseDistance=cameraRig.sampleDistance(limit:cameraDistance,dt:timestep)
+        cameraDistance=firstPerson ? -active.eyeHeight:chaseDistance
         let timeMode=facadeComparison ? V9TimeMode.golden:model.environmentMode()
         if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
         if timeMode == .cycle {cycleElapsed+=max(0,min(timestep,0.25))}

@@ -124,5 +124,27 @@ int main(){
     assert(nyc_world_stats(flight).z<stopped.z-5);
     nyc_world_destroy(flight);
     std::cout<<"V10 flight: resident geometry, ascent, height-dependent collision PASS\n";
+    auto*spawn=nyc_world_create();assert(spawn);
+    assert(nyc_world_probe_spawn(spawn,0,1.05)==NYC_DRIVE_WAITING);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);
+        assert(nyc_world_set_physics_cell(spawn,x,z,nullptr,0,g.data(),2));
+    }
+    assert(nyc_world_probe_spawn(spawn,0,1.05)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_probe_spawn(spawn,1,1.05)==NYC_DRIVE_WAITING);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z)
+        assert(nyc_world_set_air_cell(spawn,x,z,nullptr,0));
+    assert(nyc_world_probe_spawn(spawn,1,1.05)==NYC_DRIVE_CLEAR);
+    NYCObstacle small{0,0,.2f,.2f,0};
+    auto g=tileGround(0,0);
+    assert(nyc_world_set_physics_cell(spawn,0,0,&small,1,g.data(),2));
+    assert(nyc_world_probe_spawn(spawn,0,.35)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_restore_observer(spawn,0,0));
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z)
+        assert(nyc_world_set_physics_cell(spawn,x,z,nullptr,0,nullptr,0));
+    assert(nyc_world_probe_spawn(spawn,0,1.05)==NYC_DRIVE_NO_GROUND);
+    assert(nyc_world_probe_spawn(spawn,0,-1)==NYC_DRIVE_WAITING);
+    nyc_world_destroy(spawn);
+    std::cout<<"V10 spawn: missing cells, ground, air envelope readiness and obstruction PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }

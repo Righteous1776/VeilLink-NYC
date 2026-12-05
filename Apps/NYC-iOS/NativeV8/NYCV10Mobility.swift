@@ -119,16 +119,21 @@ struct V10CameraRig {
     private(set) var yaw: Float?
     private(set) var distance: Float?
     private var mode: V10MobilityMode?
-    mutating func sample(mode next: V10MobilityMode, targetYaw: Float, limit: Float, dt: Double) -> (Float, Float) {
-        let t = Float(1 - exp(-12 * max(0, min(dt, 0.1))))
-        if mode != next || yaw == nil || distance == nil {
-            yaw = targetYaw; distance = limit; mode = next
-        } else {
-            let delta = (targetYaw - yaw!).remainder(dividingBy: 2 * .pi)
-            yaw = (yaw! + delta * t).remainder(dividingBy: 2 * .pi)
-            // Collision contraction is immediate; outward recovery is damped.
-            distance = limit < distance! ? limit : distance! + (limit - distance!) * t
+    private func weight(_ dt: Double) -> Float { Float(1 - exp(-12 * max(0, min(dt, 0.1)))) }
+    mutating func sampleYaw(mode next: V10MobilityMode,targetYaw: Float,dt: Double) -> Float {
+        if mode != next || yaw == nil {
+            yaw=targetYaw; distance=nil; mode=next
+        } else if let previous=yaw {
+            let delta=(targetYaw-previous).remainder(dividingBy:2 * .pi)
+            yaw=(previous+delta*weight(dt)).remainder(dividingBy:2 * .pi)
         }
-        return (yaw!, distance!)
+        return yaw ?? targetYaw
+    }
+    // Probe at the rendered yaw, then apply the resulting safe distance.
+    mutating func sampleDistance(limit: Float,dt: Double) -> Float {
+        if let previous=distance {
+            distance=limit < previous ? limit : previous+(limit-previous)*weight(dt)
+        } else { distance=limit }
+        return distance ?? limit
     }
 }
