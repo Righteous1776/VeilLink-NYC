@@ -274,3 +274,45 @@ extern "C" uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic*t){return
 extern "C" void nyc_traffic_set_target(NYCTraffic*t,uint32_t target){if(t)t->stats.target=std::min(target,uint32_t(cap));}
 extern "C" uint32_t nyc_traffic_signal(const NYCTraffic*t,uint32_t lane){return t?t->signal(lane):uint32_t(NYC_SIGNAL_UNCONTROLLED);}
 extern "C" NYCTrafficStats nyc_traffic_stats(const NYCTraffic*t){return t?t->stats:NYCTrafficStats{};}
+
+extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
+    if(!t||!m||!out||capacity<cap)return 0;
+    *m={t->stats.tick,t->turns,uint64_t(t->cursor),t->nextID,uint32_t(t->junctionCursor),t->stats.target};
+    uint32_t n=0;
+    for(uint32_t i=0;i<t->cars.size();++i){
+        const auto&c=t->cars[i];if(c.used)out[n++]={i,c.id,c.lane,c.terminalTicks,c.link,c.s,c.v,c.progress};
+    }
+    return n;
+}
+extern "C" int nyc_traffic_restore(NYCTraffic*t,const NYCTrafficCheckpointMeta*m,const NYCTrafficCheckpointCar*rows,uint32_t n){
+    if(!t||!m||(!rows&&n)||n>cap||m->nextID==0||m->nextID>UINT32_MAX-cap||
+       m->target>cap||m->junctionCursor>=cap||m->cursor>100000||m->tick>316224000)return 0;
+    std::array<Car,cap> next{};
+    for(uint32_t i=0;i<n;++i){
+        const auto&r=rows[i];
+        if(r.slot>=cap||next[r.slot].used||r.id==0||r.id>=m->nextID||r.lane>=t->lanes.size()||
+           !std::isfinite(r.s)||!std::isfinite(r.speed)||!std::isfinite(r.progress)||
+           r.s<0||r.s>t->lanes[r.lane].length+1e-5||r.speed<0||r.speed>11.0001||
+           r.progress<0||r.link< -1)return 0;
+        if(r.link>=0){
+            if(size_t(r.link)>=t->curves.size())return 0;
+            const auto&c=t->curves[size_t(r.link)];
+            if(c.link.from!=r.lane||r.progress>c.length+1e-5||std::abs(r.s-t->lanes[r.lane].length)>1e-4)return 0;
+        }else if(r.progress!=0)return 0;
+        for(const auto&other:next)if(other.used){
+            if(other.id==r.id)return 0;
+            if(other.link>=0&&r.link>=0){
+                const auto&a=t->curves[size_t(other.link)];const auto&b=t->curves[size_t(r.link)];
+                if(a.link.to==b.link.to||overlaps(a,b))return 0;
+            }
+        }
+        next[r.slot]={true,r.lane,r.id,r.s,r.speed,r.link,r.progress,r.terminalTicks};
+    }
+    t->cars=next;t->accumulator=0;t->turns=m->turns;t->cursor=size_t(m->cursor);
+    t->nextID=m->nextID;t->junctionCursor=m->junctionCursor;
+    t->haveCandidateCell=false;t->candidates.clear();
+    const auto signals=t->stats.signalizedLanes;
+    t->stats={};t->stats.tick=m->tick;t->stats.active=n;t->stats.target=m->target;t->stats.signalizedLanes=signals;
+    t->peakConcurrent=0;for(const auto&c:next)if(c.used&&c.link>=0)++t->peakConcurrent;
+    return 1;
+}

@@ -11,15 +11,17 @@ struct V12CheckpointState:Codable,Equatable {
     let tick:UInt64
     let timeMode,weatherMode,weatherPhase:String
     let cycleElapsed,weatherElapsed,cloud,rain,fog,water:Double
+    var actors:V12ActorCheckpoint? = nil
     var valid:Bool {
-        observer.valid && ["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) &&
-        heading.isFinite && abs(heading)<=Double.pi+0.001 && speed.isFinite && abs(speed)<=1000 &&
-        altitude.isFinite && (0...10_000).contains(altitude) && tick<=60*60*24*366*60 &&
-        ["midday","golden","twilight","midnight","cycle"].contains(timeMode) &&
-        ["automatic","clear","overcast","rain","fog"].contains(weatherMode) &&
-        ["clear","overcast","rain","fog"].contains(weatherPhase) &&
-        [cycleElapsed,weatherElapsed].allSatisfy{$0.isFinite && $0>=0 && $0<=60*60*24*366} &&
-        [cloud,rain,fog,water].allSatisfy{$0.isFinite && (0...1).contains($0)}
+        guard observer.valid,["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) else{return false}
+        guard heading.isFinite,abs(heading)<=Double.pi+0.001,speed.isFinite,abs(speed)<=1000 else{return false}
+        guard altitude.isFinite,(0.0...10_000.0).contains(altitude),tick<=1_897_344_000 else{return false}
+        guard ["midday","golden","twilight","midnight","cycle"].contains(timeMode),
+              ["automatic","clear","overcast","rain","fog"].contains(weatherMode),
+              ["clear","overcast","rain","fog"].contains(weatherPhase) else{return false}
+        guard [cycleElapsed,weatherElapsed].allSatisfy({$0.isFinite && (0.0...31_622_400.0).contains($0)}) else{return false}
+        guard [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0.0...1.0).contains($0)}) else{return false}
+        return actors?.valid ?? true
     }
 }
 struct V12CheckpointRecord:Codable,Equatable {
@@ -78,8 +80,10 @@ final class V12CheckpointStore {
     func load()->V12CheckpointRecord?{queue.sync{loadInternal()}}
     func error()->String?{lock.lock();defer{lock.unlock()};return lastError}
     func activate(session:String){
-        lock.lock();defer{lock.unlock()}
-        active=session;pending=nil
+        lock.lock();active=session;pending=nil;lock.unlock()
+        // An already admitted write may finish, but no retired writer can
+        // commit after this barrier returns. Session creation is infrequent.
+        queue.sync{}
     }
     func submit(session:String,epoch:UInt64,frameID:UInt64,state:V12CheckpointState){
         lock.lock()

@@ -75,6 +75,30 @@ int main(){
     assert(nyc_traffic_completed_turns(waiting)==0);
     for(int i=0;i<200;++i)nyc_traffic_step(waiting,-40,-40,.1);
     assert(nyc_traffic_completed_turns(waiting)>0);
+    NYCTrafficCheckpointMeta meta{};
+    NYCTrafficCheckpointCar saved[NYC_TRAFFIC_CAPACITY]{};
+    const auto savedCount=nyc_traffic_capture(waiting,&meta,saved,NYC_TRAFFIC_CAPACITY);
+    assert(savedCount>0);
+    auto*restored=nyc_traffic_create(crossing,4);assert(restored);
+    assert(nyc_traffic_set_links(restored,crossingLinks,2));
+    assert(nyc_traffic_restore(restored,&meta,saved,savedCount));
+    assert(nyc_traffic_stats(restored).tick==meta.tick);
+    assert(nyc_traffic_signal(restored,0)==nyc_traffic_signal(waiting,0));
+    NYCTrafficPose restoredPoses[NYC_TRAFFIC_CAPACITY]{};
+    const auto oldCount=nyc_traffic_copy(waiting,poses,NYC_TRAFFIC_CAPACITY);
+    assert(nyc_traffic_copy(restored,restoredPoses,NYC_TRAFFIC_CAPACITY)==oldCount);
+    for(uint32_t i=0;i<oldCount;++i){
+        assert(restoredPoses[i].id==poses[i].id&&restoredPoses[i].lane==poses[i].lane&&restoredPoses[i].x==poses[i].x&&restoredPoses[i].z==poses[i].z);
+    }
+    auto invalid=saved[0];invalid.lane=999999;
+    assert(!nyc_traffic_restore(restored,&meta,&invalid,1));
+    assert(nyc_traffic_stats(restored).active==savedCount);
+    nyc_traffic_set_target(restored,0);nyc_traffic_set_target(waiting,0);
+    for(int i=0;i<120;++i){nyc_traffic_step(restored,-40,-40,.1);nyc_traffic_step(waiting,-40,-40,.1);}
+    const auto n1=nyc_traffic_copy(restored,restoredPoses,NYC_TRAFFIC_CAPACITY),n2=nyc_traffic_copy(waiting,poses,NYC_TRAFFIC_CAPACITY);
+    assert(n1==n2);
+    for(uint32_t i=0;i<n1;++i){assert(restoredPoses[i].id==poses[i].id&&restoredPoses[i].x==poses[i].x&&restoredPoses[i].z==poses[i].z);}
+    nyc_traffic_destroy(restored);
     nyc_traffic_destroy(waiting);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";

@@ -81,6 +81,12 @@ uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);
 void nyc_traffic_destroy(NYCTraffic *traffic);
 void nyc_traffic_step(NYCTraffic *traffic,double x,double z,double seconds);
 uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t capacity);
+// Field-wise checkpoint ABI, not a raw memory dump. Restore only on matching
+// validated lane/link pack; all validation precedes mutation.
+typedef struct {uint64_t tick,turns,cursor;uint32_t nextID,junctionCursor,target;} NYCTrafficCheckpointMeta;
+typedef struct {uint32_t slot,id,lane,terminalTicks;int32_t link;double s,speed,progress;} NYCTrafficCheckpointCar;
+uint32_t nyc_traffic_capture(const NYCTraffic *traffic,NYCTrafficCheckpointMeta *meta,NYCTrafficCheckpointCar *out,uint32_t capacity);
+int nyc_traffic_restore(NYCTraffic *traffic,const NYCTrafficCheckpointMeta *meta,const NYCTrafficCheckpointCar *cars,uint32_t count);
 #ifdef __cplusplus
 }
 #endif

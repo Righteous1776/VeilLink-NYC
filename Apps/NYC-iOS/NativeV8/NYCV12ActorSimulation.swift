@@ -101,6 +101,10 @@ final class V12ActorSimulation {
     private var reply:Result<V12LoadedActors,Error>?
     private var assets:V12ActorCore?
     private var pendingMeshes:V12ActorMeshes?
+    private var pendingRestore:V12ActorCheckpoint?
+    private let capturesCheckpoint:Bool
+    private(set) var checkpoint:V12ActorCheckpoint?
+    private(set) var restoreRejected=false
     func takeMeshes()->V12ActorMeshes? {
         let value=pendingMeshes;pendingMeshes=nil;return value
     }
@@ -121,18 +125,48 @@ final class V12ActorSimulation {
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
     private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
     private(set) var error:String?
-    init(directory:URL){
+    init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false){
+        pendingRestore=restore;self.capturesCheckpoint=capturesCheckpoint
         DispatchQueue.global(qos:.userInitiated).async{[weak self] in
             let result=Result{try V12LoadedActors(directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
+    private func capture(core:V12ActorCore)->V12ActorCheckpoint?{
+        var meta=NYCTrafficCheckpointMeta()
+        var rows=[NYCTrafficCheckpointCar](repeating:NYCTrafficCheckpointCar(),count:Int(NYC_TRAFFIC_CAPACITY))
+        let count=rows.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture(core.traffic,&meta,$0.baseAddress,UInt32($0.count)))}
+        let cars=rows.prefix(count).map{V12TrafficCheckpoint.Car(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
+        let traffic=V12TrafficCheckpoint(tick:meta.tick,turns:meta.turns,cursor:meta.cursor,nextID:meta.nextID,junctionCursor:meta.junctionCursor,target:meta.target,cars:cars)
+        let value=V12ActorCheckpoint(traffic:traffic,pedestrians:core.pedestrians?.capture(),elapsed:elapsed)
+        return value.valid ? value:nil
+    }
+    private func restore(_ saved:V12ActorCheckpoint,core:V12ActorCore)->Bool{
+        guard saved.valid else{return false}
+        if let p=saved.pedestrians {
+            guard core.pedestrians?.canRestore(p)==true else{return false}
+        }
+        let t=saved.traffic
+        var meta=NYCTrafficCheckpointMeta(tick:t.tick,turns:t.turns,cursor:t.cursor,nextID:t.nextID,junctionCursor:t.junctionCursor,target:t.target)
+        let rows=t.cars.map{NYCTrafficCheckpointCar(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
+        guard rows.withUnsafeBufferPointer({nyc_traffic_restore(core.traffic,&meta,$0.baseAddress,UInt32($0.count))}) != 0 else{return false}
+        if let p=saved.pedestrians { _ = core.pedestrians?.restore(p) }
+        elapsed=saved.elapsed;actorAccumulator=0
+        return true
+    }
     func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
+        var restored=false
         if let received {
             switch received {
-            case .success(let value): assets=value.core;pendingMeshes=value.meshes
+            case .success(let value):
+                assets=value.core;pendingMeshes=value.meshes
+                if let saved=pendingRestore {
+                    restored=restore(saved,core:value.core)
+                    restoreRejected = !restored
+                    pendingRestore=nil
+                }
             case .failure(let e): error=e.localizedDescription
             }
         }
@@ -141,16 +175,19 @@ final class V12ActorSimulation {
         let admitted=dt.isFinite ? max(0,min(dt,quantum)):0
         elapsed+=admitted;actorAccumulator+=admitted
         nyc_traffic_set_target(assets.traffic,target)
-        guard actorAccumulator>=quantum-1e-10 else{skippedFrames &+= 1;return observations}
-        actorAccumulator=max(0,actorAccumulator-quantum)
+        let shouldStep=actorAccumulator>=quantum-1e-10
+        guard shouldStep || restored else{skippedFrames &+= 1;return observations}
         let start=ProcessInfo.processInfo.systemUptime
-        nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+        if shouldStep {
+            actorAccumulator=max(0,actorAccumulator-quantum)
+            nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+        }
         trafficStats=nyc_traffic_stats(assets.traffic)
         let count=copyBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses.removeAll(keepingCapacity:true)
         poses.append(contentsOf:copyBuffer.prefix(count))
         if let p=assets.pedestrians {
-            p.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius)
+            if shouldStep {p.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius)}
             pedestrianPoses=p.poses
             pedestrianMetrics=(p.spawned,p.retired,p.transitions)
             pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)
@@ -165,6 +202,7 @@ final class V12ActorSimulation {
             observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))
             dynamicCircles.append(.init(x:Float(p.x),z:Float(p.z),radius:0.35))
         }
+        if capturesCheckpoint {checkpoint=capture(core:assets)}
         revision &+= 1
         simulationMS=(ProcessInfo.processInfo.systemUptime-start)*1000
         peakSimulationMS=max(peakSimulationMS,simulationMS)

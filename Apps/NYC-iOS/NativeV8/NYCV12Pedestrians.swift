@@ -75,6 +75,19 @@ final class V12PedestrianSimulation {
         return .init(id:p.id,x:r.ax+(r.bx-r.ax)*f,z:r.az+(r.bz-r.az)*f,heading:atan2(r.bx-r.ax,-(r.bz-r.az)),speed:p.speed,distance:p.distance)
     }
     var poses:[V12PedestrianPose] {poseCache}
+    func capture()->V12PedestrianCheckpoint {
+        .init(people:people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)},nextID:nextID,tick:tick)
+    }
+    func canRestore(_ state:V12PedestrianCheckpoint)->Bool {
+        state.valid && state.people.allSatisfy{$0.route<routes.count && $0.s<=routes[$0.route].length+1e-8}
+    }
+    @discardableResult func restore(_ state:V12PedestrianCheckpoint)->Bool {
+        guard canRestore(state) else{return false}
+        people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred)}
+        tick=state.tick;nextID=state.nextID;accumulator=0;cursor=0;candidateCell=nil;candidates=[]
+        poseCache=people.map{pose($0)}
+        return true
+    }
     func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)

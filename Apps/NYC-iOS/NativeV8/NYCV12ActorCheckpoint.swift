@@ -1,0 +1,50 @@
+import Foundation
+
+struct V12PedestrianCheckpoint:Codable,Equatable {
+    struct Person:Codable,Equatable {
+        let id:UInt32
+        let route:Int
+        let s,speed,distance:Double
+        let visits:UInt32
+        let deferred:Double
+        var valid:Bool {
+            id>0 && route>=0 && route<500_000 && s.isFinite && (0...10_000).contains(s) &&
+            speed.isFinite && (0...2).contains(speed) && distance.isFinite && (0...100_000_000).contains(distance) &&
+            deferred.isFinite && (0...0.100001).contains(deferred)
+        }
+    }
+    let people:[Person]
+    let nextID:UInt32
+    let tick:UInt64
+    var valid:Bool {
+        people.count<=96 && nextID>0 && nextID<UInt32.max-96 && tick<=316_224_000 &&
+        Set(people.map(\.id)).count==people.count && people.allSatisfy{$0.valid && $0.id<nextID}
+    }
+}
+struct V12TrafficCheckpoint:Codable,Equatable {
+    struct Car:Codable,Equatable {
+        let slot,id,lane,terminalTicks:UInt32
+        let link:Int32
+        let s,speed,progress:Double
+        var valid:Bool {
+            slot<48 && id>0 && lane<100_000 && link>=(-1) && link<200_000 &&
+            s.isFinite && (0...10_001).contains(s) && speed.isFinite && (0...11.001).contains(speed) &&
+            progress.isFinite && (0...251).contains(progress)
+        }
+    }
+    let tick,turns,cursor:UInt64
+    let nextID,junctionCursor,target:UInt32
+    let cars:[Car]
+    var valid:Bool {
+        guard tick<=316_224_000,cursor<=100_000,nextID>0,nextID<UInt32.max-48,junctionCursor<48,target<=48,cars.count<=48 else{return false}
+        return Set(cars.map(\.id)).count==cars.count && Set(cars.map(\.slot)).count==cars.count && cars.allSatisfy{$0.valid && $0.id<nextID}
+    }
+}
+struct V12ActorCheckpoint:Codable,Equatable {
+    let traffic:V12TrafficCheckpoint
+    let pedestrians:V12PedestrianCheckpoint?
+    let elapsed:Double
+    var valid:Bool {
+        traffic.valid && (pedestrians?.valid ?? true) && elapsed.isFinite && (0...31_622_400).contains(elapsed)
+    }
+}

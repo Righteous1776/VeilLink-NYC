@@ -33,3 +33,15 @@ check(lod.farUpdates==4 && lod.nearUpdates==0,"far actors staggered 5 Hz")
 check(lod.poses.count==2,"far LOD keeps identities")
 _ = far
 print("V12 pedestrian budgets: cached route index, bounded admission, measured near/far work PASS")
+
+let original=try V12PedestrianSimulation(rows:routes)
+for _ in 0..<100{original.advance(x:0,z:0,dt:0.1,target:8)}
+let state=original.capture()
+let recreated=try V12PedestrianSimulation(rows:routes)
+check(recreated.restore(state),"restore checkpoint")
+check(recreated.capture()==state,"exact pedestrian state round trip")
+let bad=V12PedestrianCheckpoint(people:[.init(id:1,route:999,s:0,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:1)
+check(!recreated.restore(bad) && recreated.capture()==state,"atomic invalid route rejection")
+for _ in 0..<100{original.advance(x:0,z:0,dt:0.1,target:0);recreated.advance(x:0,z:0,dt:0.1,target:0)}
+check(original.capture()==recreated.capture(),"continued actor identity and motion without new admissions")
+print("V12 pedestrian checkpoint round trip and continuation PASS")
