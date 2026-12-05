@@ -101,6 +101,7 @@ final class V12SimulationHost {
         t.setEventHandler{[weak self] in self?.pulse()}
         timer=t
         model.journal.record("simulationOwner","candidate exclusive native owner; independent executor and scoped snapshots")
+        model.journal.expectSimulation()
         t.resume()
     }
     private func resetFraction(){
@@ -139,7 +140,7 @@ final class V12SimulationHost {
         let frame=stepSimulation(world:world,now:now,dt:dt,intent:model.inputSnapshot(),
             canMove:phase == .firstFrame || phase == .running,pressureLevel:p,facadeComparison:false)
         transferMeshes()
-        if let frame,model.journal.accepts(epoch){exchange.publish(frame,epoch:epoch)}
+        if let frame,model.journal.accepts(epoch){exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)}
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)

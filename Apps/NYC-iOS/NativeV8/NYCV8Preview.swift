@@ -535,10 +535,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"nyc.native.health",qos:.utility))
         timer.schedule(deadline:.now()+1,repeating:1,leeway:.milliseconds(100))
         timer.setEventHandler{[weak self] in
-            guard let self,self.model.journal.checkGPUStall(now:ProcessInfo.processInfo.systemUptime) else{return}
+            guard let self else{return}
+            let now=ProcessInfo.processInfo.systemUptime
+            let gpu=self.model.journal.checkGPUStall(now:now)
+            let sim=self.model.journal.checkSimulationStall(now:now)
+            guard gpu || sim else{return}
             self.audio.setActive(false)
             // No fabricated completion or semaphore signal; fail closed.
-            let message="GPU stall: no command completion for 15 active seconds"
+            let message=gpu ? "GPU stall: no command completion for 15 active seconds":"Simulation stall: no snapshot progress for 15 active seconds"
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
             V12DiagnosticArchive.shared.submit(self.model.journal.diagnosticSnapshot())
             self.report("FAIL: "+message)
@@ -700,7 +704,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             memoryHeadroom=UInt64(os_proc_available_memory())
         }
         let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
-        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom,thermal:thermal)
+        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom || (simulation.candidate && model.journal.resources.snapshot().trimRecommended),thermal:thermal)
         let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:cacheProfile != .standard && !facadeComparison)
         if candidate != expandedCache {
             expandedCache=candidate
@@ -1078,6 +1082,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let coarseIO=(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
         let additionalIO=(treeRenderer?.pending ?? 0)+(furnitureRenderer?.pending ?? 0)
         let captureIO=nearIO+coarseIO+additionalIO
+        if logMetrics {
+            _ = model.journal.resources.observe(.init(nearCPU:nearCPU,coarseCPU:coarseCPU,nearGPU:nearGPU,coarseGPU:coarseGPU,hdr:hdrBytes,shadow:shadows?.allocatedBytes ?? 0,metalAllocated:metalAllocated,headroom:Int(clamping:headroom),nearBudget:cacheLimit*1024*1024,pendingIO:captureIO,epoch:frameEpoch,timestamp:now))
+        }
         let captureLegacy=Int(cameraMode.w)
         let libertyTriangles=terrainRenderer?.libertyTriangles ?? 0
         let libertyPending=terrainRenderer?.pending ?? -1
@@ -1089,8 +1096,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let semaphore = frames
         guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{return}
         let journal=model.journal
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes) else{
+            _ = journal.finishGPUFrame(receipt)
+            fatal("GPU resource ledger admission mismatch");return
+        }
         command.addCompletedHandler { [weak self] cb in
-            defer { hdr.release(scene);semaphore.signal() }
+            defer { _ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);hdr.release(scene);semaphore.signal() }
             let accepted=journal.finishGPUFrame(receipt)
             guard accepted,let self else{return}
             if cb.status != .completed {

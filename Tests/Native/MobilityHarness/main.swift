@@ -44,8 +44,8 @@ precondition(restoreMode.restoreMode(.motorcycle,token:restoreGeneration,yaw:0.5
 precondition(restoreMode.active == .motorcycle && restoreMode.firstPerson && restoreMode.input == .zero)
 precondition(!restoreMode.restoreMode(.sedan,token:restoreGeneration,yaw:0,look:0,firstPerson:false))
 var superseded=V10MobilityState()
-let stale=superseded.generation
+let restoreStaleGeneration=superseded.generation
 superseded.request(.walk)
-precondition(!superseded.restoreMode(.sedan,token:stale,yaw:0,look:0,firstPerson:false))
+precondition(!superseded.restoreMode(.sedan,token:restoreStaleGeneration,yaw:0,look:0,firstPerson:false))
 precondition(superseded.pending == .walk)
 print("V12 restore generation and control reset PASS")

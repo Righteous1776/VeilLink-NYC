@@ -5,7 +5,9 @@ import simd
 /// Two reusable scene targets. Slot ownership ends only at GPU completion.
 /// Resize replaces free slots, never textures still referenced by a command.
 final class V9HDRRenderer {
-    struct Lease {let slot:Int;let texture:MTLTexture;let depth:MTLTexture}
+    struct Lease {let slot:Int;let generation:UInt64;let texture:MTLTexture;let depth:MTLTexture
+        var bytes:Int{texture.width*texture.height*8+depth.width*depth.height*4}
+    }
     private struct Screen {var camera:SIMD4<Float>;var mode:SIMD4<Float>;var flags:SIMD4<UInt32>}
     private let pipeline:MTLRenderPipelineState
     private let fixture:MTLRenderPipelineState
@@ -14,6 +16,7 @@ final class V9HDRRenderer {
     private var targets:[MTLTexture?]=[nil,nil]
     private var depths:[MTLTexture?]=[nil,nil]
     private var busy=[false,false]
+    private var generations:[UInt64]=[0,0]
     init(device:MTLDevice,library:MTLLibrary,output:MTLPixelFormat)throws {
         guard let vs=library.makeFunction(name:"nycV9PostVertex"),
               let fs=library.makeFunction(name:"nycV9PostFragment") else{throw V8PackError.invalid("Missing HDR composite shaders")}
@@ -102,14 +105,16 @@ final class V9HDRRenderer {
             depths[slot]=device.makeTexture(descriptor:dd)
         }
         guard let t=targets[slot],let z=depths[slot] else{targets[slot]=nil;depths[slot]=nil;return nil}
-        busy[slot]=true;return Lease(slot:slot,texture:t,depth:z)
+        busy[slot]=true;generations[slot] &+= 1;return Lease(slot:slot,generation:generations[slot],texture:t,depth:z)
     }
     func allocatedBytes()->Int {
         lock.lock();defer{lock.unlock()}
         return targets.compactMap{$0}.reduce(0){$0+$1.width*$1.height*8}+depths.compactMap{$0}.reduce(0){$0+$1.width*$1.height*4}
     }
     func release(_ lease:Lease){
-        lock.lock();defer{lock.unlock()};busy[lease.slot]=false
+        lock.lock();defer{lock.unlock()}
+        guard busy.indices.contains(lease.slot),busy[lease.slot],generations[lease.slot]==lease.generation else{return}
+        busy[lease.slot]=false
     }
     func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float> = .zero)->Bool{
         let p=MTLRenderPassDescriptor()

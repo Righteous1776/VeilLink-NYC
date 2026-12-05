@@ -34,6 +34,8 @@ final class V8RuntimeJournal {
         let firstFault:Event?
         let droppedNormal,droppedCritical,staleCallbacks:UInt64
         let gpuOutstanding:Int
+        let resources:V12ResourceAuthority.Snapshot
+        let simulationHeartbeat:Double?
     }
     struct GPUReceipt:Equatable {
         let epoch,id:UInt64
@@ -60,10 +62,32 @@ final class V8RuntimeJournal {
     private var outstanding:[UInt64:GPUReceipt]=[:]
     private var lastGPUProgress:Double?
     private let gpuStallSeconds=15.0
+    let resources=V12ResourceAuthority()
+    private var simulationHeartbeat:Double?
+    private var simulationExpected=false
+    private var simulationEpoch:UInt64?
+    func expectSimulation(now:Double=ProcessInfo.processInfo.systemUptime){
+        lock.lock();defer{lock.unlock()}
+        simulationExpected=true;simulationEpoch=epoch;simulationHeartbeat=now
+    }
+    func pulseSimulation(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
+        lock.lock();defer{lock.unlock()}
+        guard simulationExpected,value==epoch,!surfacePaused,phase != .suspended,phase != .failed,now.isFinite else{return}
+        simulationEpoch=value;simulationHeartbeat=now
+    }
+    func checkSimulationStall(now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
+        // A fresh active epoch receives a full timeout grace interval.
+        if simulationEpoch != epoch {simulationEpoch=epoch;simulationHeartbeat=now;return false}
+        guard let last=simulationHeartbeat,now-last>=15 else{return false}
+        phase = .failed;append("phase","failed SimulationHost no published progress for 15 active seconds")
+        return true
+    }
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -89,7 +113,8 @@ final class V8RuntimeJournal {
     }
     @discardableResult func finishGPUFrame(_ receipt:GPUReceipt,now:Double=ProcessInfo.processInfo.systemUptime)->Bool {
         lock.lock();defer{lock.unlock()}
-        guard outstanding.removeValue(forKey:receipt.id)==receipt else{return false}
+        guard outstanding[receipt.id]==receipt else{return false}
+        outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
         let current=receipt.epoch==epoch && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
@@ -236,4 +261,56 @@ final class V12DiagnosticArchive {
     }
     private var storageError:String?
     func error()->String?{lock.lock();defer{lock.unlock()};return storageError}
+}
+
+/// Session-wide accounting of observed resource ownership. GPU leases refer
+/// to a subset of Metal allocation, not additional bytes. CPU cache sizes are
+/// payload estimates, not RSS. Never add these fields to infer physical RAM.
+final class V12ResourceAuthority {
+    struct Sample:Codable,Equatable {
+        let nearCPU,coarseCPU,nearGPU,coarseGPU,hdr,shadow,metalAllocated,headroom,nearBudget,pendingIO:Int
+        let epoch:UInt64
+        let timestamp:Double
+        var valid:Bool{
+            timestamp.isFinite && timestamp>=0 &&
+            [nearCPU,coarseCPU,nearGPU,coarseGPU,hdr,shadow,metalAllocated,headroom,nearBudget,pendingIO].allSatisfy{$0>=0 && $0<=Int.max/16}
+        }
+    }
+    struct Snapshot:Codable {
+        let sample:Sample?
+        let leases,leasedBytes,peakLeasedBytes:Int
+        let peakMetalAllocated,peakNearCPU:Int
+        let rejected,duplicateReleases:UInt64
+        let trimRecommended:Bool
+    }
+    private struct Lease {let epoch:UInt64;let bytes:Int}
+    private let lock=NSLock()
+    private var sample:Sample?
+    private var leases:[UInt64:Lease]=[:]
+    private var peakLeasedBytes=0,peakMetalAllocated=0,peakNearCPU=0
+    private var rejected:UInt64=0,duplicateReleases:UInt64=0
+    @discardableResult func observe(_ value:Sample)->Bool {
+        lock.lock();defer{lock.unlock()}
+        guard value.valid,sample.map({value.epoch >= $0.epoch && value.timestamp >= $0.timestamp}) ?? true else{rejected &+= 1;return false}
+        sample=value;peakMetalAllocated=max(peakMetalAllocated,value.metalAllocated);peakNearCPU=max(peakNearCPU,value.nearCPU)
+        return true
+    }
+    @discardableResult func admit(id:UInt64,epoch:UInt64,bytes:Int)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard id>0,bytes>0,bytes<=Int.max/16,leases.count<2,leases[id]==nil else{rejected &+= 1;return false}
+        leases[id]=Lease(epoch:epoch,bytes:bytes)
+        peakLeasedBytes=max(peakLeasedBytes,leases.values.reduce(0){$0+$1.bytes})
+        return true
+    }
+    @discardableResult func release(id:UInt64,epoch:UInt64)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard leases[id]?.epoch==epoch else{duplicateReleases &+= 1;return false}
+        leases.removeValue(forKey:id);return true
+    }
+    func snapshot()->Snapshot{
+        lock.lock();defer{lock.unlock()}
+        let trim=sample.map{$0.nearCPU>$0.nearBudget || ($0.headroom>0 && $0.headroom<128*1024*1024)} ?? false
+        return .init(sample:sample,leases:leases.count,leasedBytes:leases.values.reduce(0){$0+$1.bytes},peakLeasedBytes:peakLeasedBytes,
+                     peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim)
+    }
 }
