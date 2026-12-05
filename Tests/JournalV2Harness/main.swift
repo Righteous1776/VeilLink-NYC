@@ -30,6 +30,18 @@ func check(_ ok:Bool,_ label:String){precondition(ok,label);print("PASS",label)}
    check(String(decoding:diagnostics,as:UTF8.self).contains("gpu-framebuffer-allocation-failure"),"BB04 diagnostic event survives export")
    diag.failureReason=String(repeating:"x",count:513)
    check(!j.append(scope:s,mono:113,active:113,state:.booting,code:.diagnostic,severity:.critical,evidence:diag),"BB04 oversize diagnostic refused")
+   let batched=NYCJournalV2(folder:folder.appendingPathComponent("batch"),sessionID:id)
+   for i in 1...7 {
+     check(batched.append(scope:s,mono:UInt64(i),active:UInt64(i),state:.booting,code:.diagnostic,severity:.info),"OMEGA buffered diagnostic")
+   }
+   check(batched.successfulWrites==0,"OMEGA ordinary rows do not rewrite whole journal individually")
+   check(batched.append(scope:s,mono:8,active:8,state:.booting,code:.stage,severity:.info),"OMEGA threshold flush")
+   check(batched.successfulWrites==1,"OMEGA batch threshold persists")
+   _=batched.append(scope:s,mono:9,active:9,state:.booting,code:.diagnostic,severity:.info)
+   _=batched.append(scope:s,mono:10,active:10,state:.failed,code:.fault,severity:.critical,faultID:fault,cause:.gpuLost)
+   let batchDisk=try Data(contentsOf:folder.appendingPathComponent("batch").appendingPathComponent("v7-"+id.uuidString+".jsonl"))
+   let batchExport=try batched.exportData()
+   check(batched.successfulWrites==2 && batchDisk==batchExport,"OMEGA fault flush preserves every preceding row")
    let invalidFolder=folder.appendingPathComponent("not-a-directory")
    try Data("x".utf8).write(to:invalidFolder)
    let degraded=NYCJournalV2(folder:invalidFolder,sessionID:id)
