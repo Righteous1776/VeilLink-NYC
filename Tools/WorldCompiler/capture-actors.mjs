@@ -46,6 +46,9 @@ globalThis.nycCaptureActors=()=>{
   });
   // Same curb and obstacle queries as the original walking graph. Capture
   // validated sidewalks and corner links, but not road crossings yet.
+  // Original traffic.js initializes these fields before constructing routes.
+  for(const n of graph.nodes)n.road=new Array(n.sideCount).fill(null);
+  for(const e of graph.edges){e.to.road[e.inSide]=e;e.from.road[e.outSide]=e;}
   const routes=createPedestrianRoutes(graph,blockAt);
   const tracks=[],idsByTrack=new Map(),segments=[];
   for(const e of graph.edges)for(const t of routes.along(e)){
