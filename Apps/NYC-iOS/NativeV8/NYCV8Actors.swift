@@ -56,7 +56,7 @@ final class V8ActorRenderer {
         sd.colorAttachments[0].pixelFormat=color;sd.depthAttachmentPixelFormat=depth
         signalPipeline=try device.makeRenderPipelineState(descriptor:sd)
     }
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
               driving:Bool,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
@@ -142,12 +142,14 @@ final class V8ActorRenderer {
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))
-            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,0,1)])
+            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,0,1.125)])
             if b>0{brakeCount+=1}
         }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(busSignTexture,index:2)
         var u=params,c=mode
+        var suspension=SIMD4<Float>(Float(dynamics.pitch),Float(dynamics.roll),Float(dynamics.heave),Float(dynamics.wheel))
+        encoder.setVertexBytes(&suspension,length:16,index:4)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&c,length:16,index:3)
         func submit(_ values:[SIMD4<Float>],_ mesh:MTLBuffer,_ vertices:Int){
             guard !values.isEmpty else{return}
@@ -192,7 +194,8 @@ final class V8ActorRenderer {
         encoder.setRenderPipelineState(glassPipeline)
         encoder.setDepthStencilState(glassDepth)
         encoder.setCullMode(.none)
-        var u=params,m=mode
+        var u=params,m=mode,suspension=SIMD4<Float>.zero
+        encoder.setVertexBytes(&suspension,length:16,index:4)
         encoder.setVertexBytes(&u,length:16,index:1)
         encoder.setVertexBytes(&m,length:16,index:3)
         encoder.setVertexBuffer(busBuffer,offset:0,index:0)

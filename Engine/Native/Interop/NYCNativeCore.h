@@ -38,6 +38,10 @@ void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double se
 // Separate analog gas/brake and explicit gear; legacy API retained.
 void nyc_world_drive_controls(NYCWorld *world,double steer,double gas,double brake,uint32_t reverse,double seconds);
 NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
+// Reduced-order sedan dynamics. Positive pitch raises the nose; positive roll raises +X.
+typedef struct {double pitch,roll,heave,steering,wheel,grip,slip;uint32_t contacts;} NYCDriveDynamics;
+void nyc_world_drive_surface(NYCWorld *world,double steer,double gas,double brake,uint32_t reverse,double wetness,double seconds);
+NYCDriveDynamics nyc_world_drive_dynamics(const NYCWorld *world);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 // Check current observer position, including helicopter rotor clearance.

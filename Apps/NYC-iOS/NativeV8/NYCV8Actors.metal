@@ -5,7 +5,7 @@ using namespace metal;
 struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;float2 uv;float3 modelNormal;};
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
-    constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
+    constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant float4 &suspension [[buffer(4)]]) {
     float4 v=mesh[vid*3],normal=mesh[vid*3+1],pose=poses[iid*2],state=poses[iid*2+1];
     float3 model=v.xyz,mn=normal.xyz;
     if(state.w>1.5f&&(uint(v.w)==7u||uint(v.w)==8u)){
@@ -20,6 +20,26 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     if(state.w>1.5f&&uint(v.w)==1u){
         float center=model.z>2.0f?4.86f:-1.01f;
         model.z+=(model.z<center?-1.0f:1.0f)*state.z*.48f;
+    }
+    // Only the active player sedan uses the simulation-owned body state.
+    if(state.w>1.1f&&state.w<1.5f){
+        const uint part=uint(v.w);
+        if(part==2u||part==3u){
+            const float pivot=model.z<0?-1.38f:1.38f;
+            float2 q=float2(model.y-.35f,model.z-pivot);
+            float cw=cos(suspension.w),sw=sin(suspension.w);
+            model.y=.35f+q.x*cw-q.y*sw;model.z=pivot+q.x*sw+q.y*cw;
+            mn.y=normal.y*cw-normal.z*sw;mn.z=normal.y*sw+normal.z*cw;
+        }else{
+            float cp=cos(suspension.x),sp=sin(suspension.x);
+            float cr=cos(suspension.y),sr=sin(suspension.y);
+            float y=model.y-.5f;
+            model.y=y*cp+model.z*sp;model.z=model.z*cp-y*sp;
+            y=model.y;
+            model.y=.5f+y*cr+model.x*sr+suspension.z;model.x=model.x*cr-y*sr;
+            float ny=mn.y;mn.y=ny*cp+mn.z*sp;mn.z=mn.z*cp-ny*sp;
+            ny=mn.y;mn.y=ny*cr+mn.x*sr;mn.x=mn.x*cr-ny*sr;
+        }
     }
     float c=cos(pose.w),s=sin(pose.w);
     float3 p=float3(model.x*c+model.z*s,model.y,-model.x*s+model.z*c)+pose.xyz-float3(u.x,0,u.y);

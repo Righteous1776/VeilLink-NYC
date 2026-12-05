@@ -90,6 +90,26 @@ int main(){
     for(int i=0;i<120;++i)nyc_world_drive_controls(analog,0,0,1,1,1.0/60);
     assert(nyc_world_drive_stats(analog).speed==0);
     nyc_world_destroy(analog);
+    auto*dry=nyc_world_create();auto*wet=nyc_world_create();assert(dry&&wet);
+    for(auto*w:{dry,wet})for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(w,x,z,nullptr,0,g.data(),2));
+    }
+    for(int i=0;i<120;++i){
+        nyc_world_drive_surface(dry,0,1,0,0,0,1.0/60);
+        nyc_world_drive_surface(wet,0,1,0,0,1,1.0/60);
+    }
+    auto pitch=nyc_world_drive_dynamics(dry);
+    assert(pitch.contacts==15&&pitch.pitch>0&&pitch.grip>.9&&std::abs(pitch.wheel)>0.01);
+    for(int i=0;i<30;++i){
+        nyc_world_drive_surface(dry,.6,0,1,0,0,1.0/60);
+        nyc_world_drive_surface(wet,.6,0,1,0,1,1.0/60);
+    }
+    assert(nyc_world_drive_stats(wet).speed>nyc_world_drive_stats(dry).speed);
+    auto wd=nyc_world_drive_dynamics(wet);
+    assert(wd.slip>0&&wd.grip<.6&&wd.steering>0&&std::isfinite(wd.roll));
+    nyc_world_reset_drive(wet,0);assert(nyc_world_drive_dynamics(wet).wheel==0);
+    nyc_world_destroy(dry);nyc_world_destroy(wet);
+    std::cout<<"V13 dry/wet combined grip, wheel contacts and spring state PASS\n";
     std::cout<<"V13 drive analog controls PASS\n";
     auto*ped=nyc_world_create();assert(ped);
     nyc_world_walk_step(ped,0,-1,1.0/60);

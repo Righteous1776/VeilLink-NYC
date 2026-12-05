@@ -40,6 +40,12 @@ struct NYCWorld {
     }
     NYCDriveStats drive{};
     double driveAccumulator=0;
+    NYCDriveDynamics dynamics{};
+    double pitchVelocity=0,rollVelocity=0,heaveVelocity=0;
+    std::array<double,4> contactY{};
+    uint32_t contactMask=0;
+    unsigned contactClock=0;
+    void resetDynamics(){dynamics={};pitchVelocity=rollVelocity=heaveVelocity=0;contactY={};contactMask=0;contactClock=0;}
     NYCWalkStats walk{};
     double walkAccumulator=0;
     NYCRideStats ride{};
@@ -59,6 +65,9 @@ struct NYCWorld {
                 if(ox*ox+oz*oz<radius*radius)return NYC_DRIVE_COLLISION;
             }
           }
+        return groundAt(x,z,height);
+    }
+    uint32_t groundAt(double x,double z,double&height)const {
         const auto it=physics.find({tileIndex(x),tileIndex(z)});
         if(it==physics.end())return NYC_DRIVE_WAITING;
         double best=-std::numeric_limits<double>::infinity();
@@ -123,7 +132,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->drive={};w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -173,10 +182,12 @@ extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
     if(!w)return;
     w->drive={};w->drive.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
-    w->driveAccumulator=0;w->stats.vx=w->stats.vz=0;
+    w->resetDynamics();w->driveAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
 extern "C" NYCDriveStats nyc_world_drive_stats(const NYCWorld*w){return w?w->drive:NYCDriveStats{};}
-static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse){
+extern "C" NYCDriveDynamics nyc_world_drive_dynamics(const NYCWorld*w){return w?w->dynamics:NYCDriveDynamics{};}
+static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse,double wetness=-1){
+    const bool surface=wetness>=0;
     if(!w||!std::isfinite(dt)||dt<=0)return;
     steer=safe(steer);throttle=safe(throttle);
     brake=std::clamp(safe(brake),0.0,1.0);
@@ -184,6 +195,8 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
     for(int i=0;i<6&&w->driveAccumulator>=step-1e-12;++i){
         w->driveAccumulator=std::max(0.0,w->driveAccumulator-step);
         auto&s=w->stats;auto&d=w->drive;
+        const double oldSpeed=d.speed,oldX=s.x,oldZ=s.z;
+        double lateral=0;
         double ground=d.groundY;
         d.blocked=w->check(s.x,s.z,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
         if(d.ready){
@@ -201,7 +214,22 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     const double drag=(.45+.012*d.speed*d.speed)*step;
                     d.speed+=std::clamp(-d.speed,-drag,drag);
                 }
-                const double turn=steer*d.speed*.055/(1+std::abs(d.speed)*.045);
+                double turn=steer*d.speed*.055/(1+std::abs(d.speed)*.045);
+                if(surface){
+                    auto&v=w->dynamics;
+                    const double mu=0.95-0.40*std::clamp(wetness,0.0,1.0);
+                    const double maxAccel=mu*9.81;
+                    v.grip=mu;
+                    v.steering+=std::clamp(steer*.32-v.steering,-1.6*step,1.6*step);
+                    turn=d.speed*std::tan(v.steering)/2.76/(1+std::abs(d.speed)*.045);
+                    const double requestedLong=(d.speed-oldSpeed)/step;
+                    const double requestedLat=turn*d.speed;
+                    const double requested=std::hypot(requestedLong,requestedLat);
+                    const double ratio=requested>maxAccel?maxAccel/requested:1;
+                    d.speed=oldSpeed+(d.speed-oldSpeed)*ratio;
+                    turn*=ratio;lateral=turn*d.speed;
+                    v.slip=1-ratio;
+                }
                 d.heading=std::remainder(d.heading+turn*step,6.283185307179586);
             }else{
                 const double target=throttle>=0?throttle*maxDriveSpeed:throttle*7.0;
@@ -219,6 +247,39 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                 s.x=nx;s.z=nz;d.groundY=ground;
             }
         }else d.speed=0;
+        if(surface){
+            auto&v=w->dynamics;
+            // Four wheel contact probes on the source sedan's 2.76 m wheelbase
+            // and 1.66 m track. Sample at 20 Hz; integrate springs at 60 Hz.
+            if(w->contactClock++%3==0){
+                w->contactMask=0;
+                const double a=3.141592653589793-d.heading,cs=std::cos(a),sn=std::sin(a);
+                for(unsigned k=0;k<4;++k){
+                    const double x=(k%2==0?-.83:.83),z=k<2?1.38:-1.38;
+                    double y=0;
+                    if(w->groundAt(s.x+x*cs+z*sn,s.z-x*sn+z*cs,y)==NYC_DRIVE_CLEAR){
+                        w->contactY[k]=y;w->contactMask|=1u<<k;
+                    }
+                }
+            }
+            v.contacts=w->contactMask;
+            const bool full=w->contactMask==15&&d.ready;
+            const auto&h=w->contactY;
+            const double grade=full?std::atan2((h[0]+h[1]-h[2]-h[3])*.5,2.76):0;
+            const double bank=full?std::atan2((h[1]+h[3]-h[0]-h[2])*.5,1.66):0;
+            const double avg=full?(h[0]+h[1]+h[2]+h[3])*.25-d.groundY:0;
+            const double longitudinal=std::clamp((d.speed-oldSpeed)/step,-12.0,12.0);
+            auto spring=[](double&position,double&velocity,double target,double limit){
+                velocity+=(64*(target-position)-14*velocity)*step;
+                position=std::clamp(position+velocity*step,-limit,limit);
+            };
+            spring(v.pitch,w->pitchVelocity,std::clamp(grade+longitudinal*.009,-.16,.16),.20);
+            spring(v.roll,w->rollVelocity,std::clamp(bank+lateral*.012,-.18,.18),.22);
+            spring(v.heave,w->heaveVelocity,std::clamp(avg,-.10,.10),.14);
+            const double travel=std::hypot(s.x-oldX,s.z-oldZ)*(d.speed<0?-1:1);
+            v.wheel=std::remainder(v.wheel+travel/.35,6.283185307179586);
+            if(!d.ready||d.blocked!=NYC_DRIVE_CLEAR)v.slip=0;
+        }
         s.vx=std::sin(d.heading)*d.speed;s.vz=-std::cos(d.heading)*d.speed;
         ++s.tick;w->plan();
     }
@@ -230,6 +291,10 @@ extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,dou
 extern "C" void nyc_world_drive_controls(NYCWorld*w,double steer,double gas,double brake,uint32_t reverse,double dt){
     if(reverse>1)return;
     driveStep(w,steer,gas,dt,true,brake,reverse);
+}
+extern "C" void nyc_world_drive_surface(NYCWorld*w,double steer,double gas,double brake,uint32_t reverse,double wetness,double dt){
+    if(reverse>1)return;
+    driveStep(w,steer,gas,dt,true,brake,reverse,std::clamp(std::isfinite(wetness)?wetness:0.0,0.0,1.0));
 }
 extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double z){
     NYCDriveStats result{};
@@ -459,7 +524,7 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
     w->accumulator=w->driveAccumulator=w->walkAccumulator=w->rideAccumulator=w->flightAccumulator=0;
     w->stats.vx=w->stats.vz=0;
     switch(m->mode){
-        case 1:w->drive={m->heading,m->speed,ground,NYC_DRIVE_CLEAR,1};break;
+        case 1:w->drive={m->heading,m->speed,ground,NYC_DRIVE_CLEAR,1};w->resetDynamics();break;
         case 2:w->walk={m->heading,m->speed,ground,m->walkDistance,NYC_DRIVE_CLEAR,1};break;
         case 3:case 4:w->ride={m->heading,m->speed,ground,m->lean,m->wheel,m->crank,NYC_DRIVE_CLEAR,1};break;
         case 5:w->flight={m->heading,m->speed,m->altitude,m->verticalSpeed,m->pitch,m->roll,m->rotor,NYC_DRIVE_CLEAR,1};break;
