@@ -124,6 +124,14 @@ final class V12SimulationHost {
         control.lock();pendingMeshes=meshes;control.unlock()
     }
     private func pulse(){
+        // Serial executor has finished all previous native mutations. Acknowledge
+        // even if UI already resumed; do not publish or step in this pulse.
+        if let freeze=model.journal.freezeRequest(){
+            resetFraction();audioMixer.reset();audioElapsed=0
+            audio.setActive(false,epoch:model.journal.scope())
+            _ = model.journal.acknowledgeSimulationFreeze(epoch:freeze)
+            return
+        }
         let epoch=model.journal.scope(),phase=model.journal.currentPhase()
         let enabled=model.journal.accepts(epoch)
         if ownerEpoch != epoch {
@@ -134,14 +142,15 @@ final class V12SimulationHost {
         let dt=cadence.sample(now:now,active:enabled)
         guard enabled,let world else{
             audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0
-            model.journal.acknowledgeSimulationFreeze(epoch:epoch);return
+            return
         }
         control.lock()
         let batch=inbox.take(epoch:epoch),p=pressure
         control.unlock()
         if let batch {physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)}
         guard model.journal.accepts(epoch) else{return}
-        let frame=stepSimulation(world:world,now:now,dt:dt,intent:model.inputSnapshot(),
+        let admitted=model.journal.waitingForResumeProof() ? 0:dt
+        let frame=stepSimulation(world:world,now:now,dt:admitted,intent:model.inputSnapshot(),
             canMove:(phase == .firstFrame || phase == .running) && model.journal.hasCurrentRenderProof(),pressureLevel:p,facadeComparison:false)
         transferMeshes()
         if let frame,model.journal.accepts(epoch){
@@ -206,7 +215,7 @@ final class V12SimulationHost {
         var intent=intent
         // During post-resume GPU reproof, retain existing mode and native
         // pose; do not reset vehicle state to orbit or advance player motion.
-        let holdForProof=candidate && !canMove && previousMode != .orbit
+        let holdForProof=candidate && !canMove && model.journal.waitingForResumeProof()
         var active=holdForProof ? previousMode:canMove ? intent.active:.orbit
         nyc_world_set_pressure(world,pressureLevel)
         let timestep = worldAuthority.advance(dt)

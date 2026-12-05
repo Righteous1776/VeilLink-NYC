@@ -32,10 +32,11 @@ final class V12RuntimeComposition {
             let gpu=self.journal.checkGPUStall(now:now)
             let sim=self.journal.checkSimulationStall(now:now)
             let io=self.journal.checkIOStall(now:now)
-            guard gpu || sim || io else{return}
+            let proof=self.journal.checkResumeProofStall(now:now)
+            guard gpu || sim || io || proof else{return}
             self.audio.setActive(false)
             V12DiagnosticArchive.shared.submit(self.journal.diagnosticSnapshot())
-            onFailure(gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":"Streaming IO stall: no completion within 45 active seconds")
+            onFailure(gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":io ? "Streaming IO stall: no completion within 45 active seconds":"Resume proof timeout: no qualifying frame within 30 active seconds")
         }
         healthTimer=timer;timer.resume()
     }

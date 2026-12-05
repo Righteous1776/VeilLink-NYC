@@ -37,6 +37,7 @@ final class V8RuntimeJournal {
         let resources:V12ResourceAuthority.Snapshot
         let simulationHeartbeat:Double?
         let simulationFreezeEpoch,renderProofEpoch:UInt64?
+        let pendingFreezeEpoch:UInt64?
     }
     struct GPUReceipt:Equatable {
         let epoch,id:UInt64
@@ -68,16 +69,44 @@ final class V8RuntimeJournal {
     private var simulationExpected=false
     private var simulationEpoch:UInt64?
     private var simulationFreezeEpoch,renderProofEpoch:UInt64?
+    // An actual owner boundary must acknowledge every pause transaction,
+    // including a pause/resume entirely between two simulation pulses.
+    private var pendingFreezeEpoch:UInt64?
+    private var proofWatchEpoch:UInt64?
+    private var proofWatchStart:Double?
     private var ioEpoch:UInt64?
     private var ioGraceStart:Double=0
-    func acknowledgeSimulationFreeze(epoch value:UInt64){
+    func freezeRequest()->UInt64?{
+        lock.lock();defer{lock.unlock()};return pendingFreezeEpoch
+    }
+    // Called exclusively on the serial simulation owner, between pulses.
+    @discardableResult func acknowledgeSimulationFreeze(epoch value:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard simulationExpected,value==epoch,(surfacePaused || phase == .suspended),simulationFreezeEpoch != value else{return}
-        simulationFreezeEpoch=value;append("scope","simulation frozen at epoch \(value)")
+        guard simulationExpected,pendingFreezeEpoch==value else{return false}
+        pendingFreezeEpoch=nil
+        simulationFreezeEpoch=value
+        append("scope","simulation frozen at epoch \(value)")
+        return true
+    }
+    func waitingForResumeProof()->Bool{
+        lock.lock();defer{lock.unlock()}
+        return simulationExpected && firstFrameMS != nil && renderProofEpoch != epoch
+    }
+    func checkResumeProofStall(now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
+              pendingFreezeEpoch==nil,firstFrameMS != nil,renderProofEpoch != epoch else{
+            proofWatchEpoch=nil;proofWatchStart=nil;return false
+        }
+        if proofWatchEpoch != epoch {proofWatchEpoch=epoch;proofWatchStart=now;return false}
+        guard let since=proofWatchStart,now-since>=30 else{return false}
+        phase = .failed
+        append("phase","failed resume: no qualifying current-epoch GPU proof within 30 active seconds")
+        return true
     }
     func hasCurrentRenderProof()->Bool{
         lock.lock();defer{lock.unlock()}
-        return renderProofEpoch==epoch && !surfacePaused && phase != .suspended && phase != .failed
+        return renderProofEpoch==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
     }
     func checkIOStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
@@ -90,6 +119,7 @@ final class V8RuntimeJournal {
     func expectSimulation(now:Double=ProcessInfo.processInfo.systemUptime){
         lock.lock();defer{lock.unlock()}
         simulationExpected=true;simulationEpoch=epoch;simulationHeartbeat=now
+        if surfacePaused || phase == .suspended {pendingFreezeEpoch=epoch}
     }
     func pulseSimulation(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
         lock.lock();defer{lock.unlock()}
@@ -108,12 +138,12 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
         lock.lock();defer{lock.unlock()}
-        return value==epoch && !surfacePaused && phase != .suspended && phase != .failed
+        return value==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
     }
     // Surface/modal and app lifecycle both invalidate old frame evidence.
     // Outstanding GPU receipts remain owned until real callbacks arrive.
@@ -121,11 +151,12 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard surfacePaused != paused else{return}
         surfacePaused=paused;epoch &+= 1;lastGPUProgress=outstanding.isEmpty ? nil:now
+        if paused && simulationExpected {pendingFreezeEpoch=epoch}
         append("scope",paused ? "surface paused":"surface resumed")
     }
     func beginGPUFrame(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime)->GPUReceipt? {
         lock.lock();defer{lock.unlock()}
-        guard value==epoch,!surfacePaused,phase != .suspended,phase != .failed,outstanding.count<2,now.isFinite else{return nil}
+        guard value==epoch,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed,outstanding.count<2,now.isFinite else{return nil}
         nextGPU &+= 1
         let receipt=GPUReceipt(epoch:value,id:nextGPU)
         if outstanding.isEmpty{lastGPUProgress=now}
@@ -137,7 +168,7 @@ final class V8RuntimeJournal {
         guard outstanding[receipt.id]==receipt else{return false}
         outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
-        let current=receipt.epoch==epoch && !surfacePaused && phase != .suspended && phase != .failed
+        let current=receipt.epoch==epoch && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
         return current
     }
@@ -176,7 +207,7 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard phase != .failed, phase != next else{return}
         // A late GPU completion must never revive a failed or suspended session.
-        if next == .suspended {beforeSuspend=phase;epoch &+= 1;lastGPUProgress=nil}
+        if next == .suspended {beforeSuspend=phase;epoch &+= 1;lastGPUProgress=nil;if simulationExpected{pendingFreezeEpoch=epoch}}
         else if phase == .suspended && next != .failed {return}
         phase=next;append("phase",next.rawValue+" "+detail)
     }
@@ -191,7 +222,7 @@ final class V8RuntimeJournal {
     }
     @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true,diagnosticTerrain:Int?=nil,scope:UInt64?=nil)->Bool {
         lock.lock();defer{lock.unlock()}
-        guard phase != .failed && phase != .suspended,!surfacePaused,scope.map({$0==epoch}) ?? true else{return false}
+        guard phase != .failed && phase != .suspended,pendingFreezeEpoch==nil,!surfacePaused,scope.map({$0==epoch}) ?? true else{return false}
         frames+=1
         let qualifying=diagnosticTerrain.map{$0>1806} ?? (resourcesReady && massing>100 && triangles>100)
         guard issue==nil,qualifying else{return false}
