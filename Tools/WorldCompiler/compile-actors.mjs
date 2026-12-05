@@ -1,0 +1,10 @@
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {buildActorPack} from './actor-pack.mjs';
+const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
+const read=async name=>JSON.parse(await readFile(resolve(input,name),'utf8'));
+const {binary,index}=buildActorPack(await read('actors.json'),await read('actors-provenance.json'));
+await mkdir(out,{recursive:true});
+await writeFile(resolve(out,'sedan.bin'),binary);
+await writeFile(resolve(out,'actors.index.json'),JSON.stringify(index)+'\n');
+console.log(JSON.stringify({vertices:index.vertices,lanes:index.lanes.length,links:index.lanes.reduce((a,l)=>a+l.links.length,0),bytes:index.bytes,sha256:index.sha256}));
