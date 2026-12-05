@@ -15,6 +15,8 @@ typedef struct {
 // Single-owner API. Serialize calls; no pointers into internal storage escape.
 NYCWorld *nyc_world_create(void);
 void nyc_world_destroy(NYCWorld *world);
+// Restore observer only; reset motion, physical cells and streaming schedule.
+int nyc_world_restore_observer(NYCWorld *world,double x,double z);
 void nyc_world_step(NYCWorld *world, double inputX, double inputZ, double seconds);
 // Native driving fixture; collision data copied into world-owned spatial cells.
 typedef struct { float x,z,halfX,halfZ,yaw; } NYCObstacle;

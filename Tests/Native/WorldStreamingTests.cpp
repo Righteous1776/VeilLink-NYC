@@ -34,7 +34,17 @@ int main(){
     std::cout<<"V8 pressure mode recovery PASS\\n";
     NYCTile one{};assert(nyc_world_copy_tiles(w,&one,1)==1);
     assert(nyc_world_copy_tiles(w,nullptr,1)==0);
+    assert(!nyc_world_restore_observer(w,std::numeric_limits<double>::quiet_NaN(),0));
+    assert(!nyc_world_restore_observer(w,1000001,0));
+    assert(nyc_world_restore_observer(w,-128.5,320.25));
+    auto restored=nyc_world_stats(w);
+    assert(restored.x==-128.5&&restored.z==320.25&&restored.vx==0&&restored.vz==0&&restored.tick==0);
+    for(int i=0;i<30;i++)nyc_world_step(w,0,0,1.0/60);
+    NYCTile restoredTiles[64];auto restoredCount=nyc_world_copy_tiles(w,restoredTiles,64);
+    for(unsigned i=0;i<restoredCount;++i)assert(std::abs(restoredTiles[i].x+3)<=2&&std::abs(restoredTiles[i].z-5)<=2);
+    assert(nyc_world_probe_drive(w,-128.5,320.25).blocked==NYC_DRIVE_WAITING);
     nyc_world_destroy(w);nyc_world_destroy(nullptr);
+    std::cout<<"V8 observer restore: validated coordinates, reset motion and physics, replan PASS\n";
     auto*car=nyc_world_create();assert(car);
     nyc_world_drive_step(car,0,1,1.0/60);
     assert(nyc_world_drive_stats(car).blocked==NYC_DRIVE_WAITING);

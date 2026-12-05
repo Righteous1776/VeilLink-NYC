@@ -104,6 +104,11 @@ struct NYCWorld {
 };
 extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{}; }
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
+extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
+    w->slots={};w->stats={};w->physics.clear();w->drive={};w->accumulator=0;w->driveAccumulator=0;
+    w->stats.x=x;w->stats.z=z;w->plan();return 1;
+}
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
     if(!w||!std::isfinite(dt)||dt<=0)return;
     x=safe(x);z=safe(z);
