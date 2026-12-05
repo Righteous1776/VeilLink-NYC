@@ -371,7 +371,7 @@ final class V12SimulationHost {
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
-        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
+        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,parked:parkedSedan) ?? []
         if actorSimulation?.restoreRejected==true && !reportedActorRestore {
             reportedActorRestore=true;model.journal.record("restoreV3","NPC checkpoint rejected by native graph; fresh population; V3 writes inhibited")
         }

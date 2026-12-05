@@ -83,6 +83,13 @@ typedef struct {
 } NYCTrafficStats;
 void nyc_traffic_set_target(NYCTraffic *traffic,uint32_t target);
 uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
+// Copied synthetic approach states, nearest first, no internal pointers escape.
+enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };
+typedef struct { float x,z,dx,dz; uint32_t lane,state; } NYCTrafficSignalPose;
+uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NYCTrafficSignalPose *out,uint32_t capacity);
+// Player and parked vehicle only. Replaced atomically by simulation owner.
+enum { NYC_TRAFFIC_OBSTACLE_CAPACITY=2 };
+int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circles,uint32_t count);
 NYCTrafficStats nyc_traffic_stats(const NYCTraffic *traffic);
 uint64_t nyc_traffic_completed_turns(const NYCTraffic *traffic);
 uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);

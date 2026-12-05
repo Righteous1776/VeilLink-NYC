@@ -43,9 +43,16 @@ int main(){
     assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_GREEN);
     assert(nyc_traffic_signal(signal,2)==NYC_SIGNAL_RED);
     assert(nyc_traffic_signal(signal,1)==NYC_SIGNAL_UNCONTROLLED);
+    NYCTrafficSignalPose lights[NYC_TRAFFIC_SIGNAL_CAPACITY]{};
+    assert(nyc_traffic_copy_signals(signal,0,0,lights,NYC_TRAFFIC_SIGNAL_CAPACITY)==2);
+    assert(lights[0].lane==0&&lights[0].state==NYC_SIGNAL_GREEN);
+    assert(lights[1].lane==2&&lights[1].state==NYC_SIGNAL_RED);
+    assert(nyc_traffic_copy_signals(signal,0,0,lights,1)==1);
+    assert(nyc_traffic_copy_signals(signal,1000,1000,lights,NYC_TRAFFIC_SIGNAL_CAPACITY)==0);
     nyc_traffic_set_target(signal,8);
     for(int i=0;i<200;++i){nyc_traffic_step(signal,-40,-40,.1);assert(nyc_traffic_stats(signal).active<=8);}
     assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_AMBER);
+    assert(nyc_traffic_copy_signals(signal,0,0,lights,NYC_TRAFFIC_SIGNAL_CAPACITY)==2&&lights[0].state==NYC_SIGNAL_AMBER);
     for(int i=0;i<20;++i)nyc_traffic_step(signal,-40,-40,.1);
     assert(nyc_traffic_signal(signal,0)==NYC_SIGNAL_RED&&nyc_traffic_signal(signal,2)==NYC_SIGNAL_RED);
     for(int i=0;i<20;++i)nyc_traffic_step(signal,-40,-40,.1);
@@ -71,6 +78,7 @@ int main(){
     for(int i=0;i<160;++i)nyc_traffic_step(waiting,-40,-40,.1);
     auto count=nyc_traffic_copy(waiting,poses,NYC_TRAFFIC_CAPACITY);
     assert(count==1&&poses[0].lane==0);
+    assert(poses[0].x<=-2.49); // red stop line before connector
     assert(nyc_traffic_stats(waiting).redWaitTicks>0);
     assert(nyc_traffic_completed_turns(waiting)==0);
     for(int i=0;i<200;++i)nyc_traffic_step(waiting,-40,-40,.1);
@@ -100,6 +108,24 @@ int main(){
     for(uint32_t i=0;i<n1;++i){assert(restoredPoses[i].id==poses[i].id&&restoredPoses[i].x==poses[i].x&&restoredPoses[i].z==poses[i].z);}
     nyc_traffic_destroy(restored);
     nyc_traffic_destroy(waiting);
+    // Player/parked avoidance on an isolated lane: deterministic restored
+    // actor stops before the footprint, invalid replacement is atomic,
+    // clearing the obstacle permits travel again.
+    auto* blocked=nyc_traffic_create(lanes,3);assert(blocked);
+    NYCTrafficCheckpointMeta bm{0,0,0,2,0,0};
+    NYCTrafficCheckpointCar bc{0,1,0,0,-1,100,0,0};
+    assert(nyc_traffic_restore(blocked,&bm,&bc,1));
+    NYCDynamicCircle obstacle{0,10,2.0f};
+    assert(nyc_traffic_set_obstacles(blocked,&obstacle,1));
+    NYCDynamicCircle invalidObstacle{0,10,-1};
+    assert(!nyc_traffic_set_obstacles(blocked,&invalidObstacle,1));
+    for(int i=0;i<300;++i)nyc_traffic_step(blocked,0,0,.1);
+    assert(nyc_traffic_copy(blocked,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].x<-4.19f&&poses[0].x>-5.0f);
+    assert(nyc_traffic_set_obstacles(blocked,nullptr,0));
+    for(int i=0;i<100;++i)nyc_traffic_step(blocked,0,0,.1);
+    assert(nyc_traffic_copy(blocked,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
+    nyc_traffic_destroy(blocked);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

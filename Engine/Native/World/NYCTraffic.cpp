@@ -42,6 +42,33 @@ struct NYCTraffic {
     uint64_t turns=0;
     std::vector<uint8_t> signals; // 0 uncontrolled, 1 X axis, 2 Z axis
     NYCTrafficStats stats{0,0,0,0,0,0,cap,0,0};
+    std::map<Key,std::vector<uint32_t>> signalIndex;
+    std::array<NYCDynamicCircle,NYC_TRAFFIC_OBSTACLE_CAPACITY> obstacles{};
+    uint32_t obstacleCount=0;
+    // Clip a single tick's displacement against copied dynamic footprints.
+    // An already-overlapping vehicle may escape outward, never move deeper.
+    double clearFraction(double x,double z,double nx,double nz) const {
+        const double dx=nx-x,dz=nz-z,a=dx*dx+dz*dz;
+        if(a<=1e-12)return 1;
+        double fraction=1;
+        for(uint32_t i=0;i<obstacleCount;++i){
+            const auto&o=obstacles[i];
+            const double ox=x-o.x,oz=z-o.z,r=o.radius+2.2;
+            const double b=ox*dx+oz*dz,c=ox*ox+oz*oz-r*r;
+            if(c<=0){if(b<0)fraction=0;continue;}
+            if(b>=0)continue;
+            const double disc=b*b-a*c;
+            if(disc<0)continue;
+            const double enter=(-b-std::sqrt(disc))/a;
+            if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
+        }
+        return fraction;
+    }
+    bool vacant(double x,double z) const {
+        for(uint32_t i=0;i<obstacleCount;++i)
+            if(std::hypot(x-obstacles[i].x,z-obstacles[i].z)<obstacles[i].radius+2.2)return false;
+        return true;
+    }
     uint32_t signal(uint32_t lane) const {
         if(lane>=signals.size()||signals[lane]==0)return NYC_SIGNAL_UNCONTROLLED;
         // 48 s cycle at 10 Hz: 20 s green, 2 s amber, 2 s all-red per axis.
@@ -83,31 +110,46 @@ struct NYCTraffic {
         for(size_t i=0;i<cars.size();++i){
             const auto&c=cars[i];if(!c.used||c.link>=0)continue;
             const auto&l=lanes[c.lane];
-            double gap=std::max(0.0,double(l.length)-(outgoing[c.lane].empty()?2.5:0.0)-c.s);
+            const auto light=signal(c.lane);
+            const bool stop=outgoing[c.lane].empty()||light==NYC_SIGNAL_RED||light==NYC_SIGNAL_AMBER;
+            double gap=std::max(0.0,double(l.length)-(stop?2.5:0.0)-c.s);
             for(const auto&o:cars)if(o.used&&o.link<0&&o.lane==c.lane&&o.s>c.s)
                 gap=std::min(gap,std::max(0.0,o.s-c.s-spacing));
             const double desired=std::min(11.0,std::sqrt(2.0*3.0*gap));
             velocities[i]=std::clamp(desired,c.v-.45,c.v+.2);
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
+            const auto p=pose(c);
+            advances[i]*=clearFraction(p.x,p.z,p.x+l.dx*advances[i],p.z+l.dz*advances[i]);
         }
         for(size_t i=0;i<cars.size();++i)if(cars[i].used&&cars[i].link<0){cars[i].s+=advances[i];cars[i].v=advances[i]*10;}
         // Each reserved connector owns its expanded control-point hull AABB.
         // Disjoint junctions can proceed concurrently. This remains conservative.
         for(auto&c:cars)if(c.used&&c.link>=0){
             const auto&curve=curves[size_t(c.link)];
-            c.progress=std::min(curve.length,c.progress+.4);c.v=4;
+            const auto start=pose(c);
+            auto next=c;next.progress=std::min(curve.length,c.progress+.4);
+            const auto end=pose(next);
+            const double delta=(next.progress-c.progress)*clearFraction(start.x,start.z,end.x,end.z);
+            c.progress+=delta;c.v=delta*10;
             if(c.progress>=curve.length-1e-6){
                 c.lane=curve.link.to;c.s=0;c.link=-1;c.progress=0;++turns;
             }
         }
         {
             const size_t start=junctionCursor;
+            std::map<uint32_t,uint32_t> laneLoad;
+            for(const auto&o:cars)if(o.used)++laneLoad[o.link>=0?curves[size_t(o.link)].link.to:o.lane];
+            auto load=[&](uint32_t lane){auto it=laneLoad.find(lane);return it==laneLoad.end()?0u:it->second;};
             for(size_t j=0;j<cars.size();++j){
                 size_t i=(start+j)%cars.size();auto&c=cars[i];
-                if(!c.used||c.link>=0||lanes[c.lane].length-c.s>1e-4)continue;
-                if(outgoing[c.lane].empty())continue;
+                if(!c.used||c.link>=0||outgoing[c.lane].empty())continue;
                 const auto state=signal(c.lane);
-                if(state==NYC_SIGNAL_RED||state==NYC_SIGNAL_AMBER){++stats.redWaitTicks;++stats.waiting;continue;}
+                const double remaining=lanes[c.lane].length-c.s;
+                if(state==NYC_SIGNAL_RED||state==NYC_SIGNAL_AMBER){
+                    if(remaining<=2.501){++stats.redWaitTicks;++stats.waiting;}
+                    continue;
+                }
+                if(remaining>1e-4)continue;
                 bool admitted=false;
                 // Rank local continuations by downstream population, then a
                 // stable per-vehicle rotation. Keep original reservation checks.
@@ -117,15 +159,29 @@ struct NYCTraffic {
                 const size_t offset=(size_t(c.id)+size_t(c.lane))%options.size();
                 for(size_t n=0;n<options.size();++n){
                     const uint32_t k=options[(offset+n)%options.size()];
-                    uint32_t occupancy=0;
-                    for(const auto&o:cars)if(o.used&&o.id!=c.id&&
-                        (o.link>=0?curves[size_t(o.link)].link.to:o.lane)==curves[k].link.to)++occupancy;
-                    ranked.emplace_back(occupancy,k);
+                    const uint32_t to=curves[k].link.to;
+                    // Bounded two-lane lookahead, not a global OD planner.
+                    // Prefer available downstream continuations over dead ends.
+                    uint32_t onward=cap+1;
+                    const auto& after=outgoing[to];
+                    for(size_t j=0;j<std::min(after.size(),size_t(16));++j){
+                        const auto next=curves[after[j]].link.to;
+                        if(next!=c.lane&&next!=to)onward=std::min(onward,load(next));
+                    }
+                    ranked.emplace_back(4*load(to)+onward,k);
                 }
                 std::stable_sort(ranked.begin(),ranked.end(),[](const auto&a,const auto&b){return a.first<b.first;});
                 for(const auto& choice:ranked){
                     const uint32_t k=choice.second;
                     const auto&curve=curves[k];bool clear=true;
+                    // Check each sampled swept segment against player/parked
+                    // footprints before acquiring the existing junction reservation.
+                    for(int a=1;a<=16;++a){
+                        if(!vacant(curve.xs[a-1],curve.zs[a-1])||
+                           clearFraction(curve.xs[a-1],curve.zs[a-1],curve.xs[a],curve.zs[a])<1||
+                           !vacant(curve.xs[a],curve.zs[a])){clear=false;break;}
+                    }
+                    if(!clear)continue;
                     for(const auto&o:cars)if(o.used&&o.id!=c.id){
                         if(o.link>=0){
                             const auto&other=curves[size_t(o.link)];
@@ -138,7 +194,12 @@ struct NYCTraffic {
                         }
                         if(!clear)break;
                     }
-                    if(clear){c.link=int(k);c.progress=0;c.v=4;admitted=true;if(k!=options[offset])++stats.congestionChoices;break;}
+                    if(clear){
+                        --laneLoad[c.lane];++laneLoad[curve.link.to];
+                        c.link=int(k);c.progress=0;c.v=4;admitted=true;
+                        if(k!=options[offset])++stats.congestionChoices;
+                        break;
+                    }
                 }
                 if(admitted)junctionCursor=(i+1)%cars.size();else ++stats.waiting;
             }
@@ -170,7 +231,7 @@ struct NYCTraffic {
             const auto&l=lanes[id];if(l.length<12)continue;
             double s=std::clamp((x-l.x)*l.dx+(z-l.z)*l.dz+55.0,5.0,double(l.length)-5.0);
             const double px=l.x+l.dx*s,pz=l.z+l.dz*s,dist=std::hypot(px-x,pz-z);
-            if(dist<spawnNear||dist>spawnFar)continue;
+            if(dist<spawnNear||dist>spawnFar||!vacant(px,pz))continue;
             bool clear=true;
             for(const auto&o:cars)if(o.used){
                 auto p=pose(o);if(std::hypot(p.x-px,p.z-pz)<spacing){clear=false;break;}
@@ -263,7 +324,13 @@ extern "C" int nyc_traffic_set_links(NYCTraffic*t,const NYCLaneLink*links,uint32
             }
             if(crossing){signals[i]=uint8_t(axis(l)+1);++signalCount;}
         }
+        std::map<Key,std::vector<uint32_t>> signalIndex;
+        for(uint32_t i=0;i<signals.size();++i)if(signals[i]){
+            const auto&l=t->lanes[i];
+            signalIndex[key(l.x+double(l.dx)*l.length,l.z+double(l.dz)*l.length)].push_back(i);
+        }
         t->curves=std::move(curves);t->outgoing=std::move(outgoing);
+        t->signalIndex=std::move(signalIndex);
         t->signals=std::move(signals);t->stats.signalizedLanes=signalCount;return 1;
     }catch(...){return 0;}
 }
@@ -273,6 +340,44 @@ extern "C" uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic*t){return
 
 extern "C" void nyc_traffic_set_target(NYCTraffic*t,uint32_t target){if(t)t->stats.target=std::min(target,uint32_t(cap));}
 extern "C" uint32_t nyc_traffic_signal(const NYCTraffic*t,uint32_t lane){return t?t->signal(lane):uint32_t(NYC_SIGNAL_UNCONTROLLED);}
+extern "C" int nyc_traffic_set_obstacles(NYCTraffic*t,const NYCDynamicCircle*circles,uint32_t count){
+    if(!t||(!circles&&count)||count>NYC_TRAFFIC_OBSTACLE_CAPACITY)return 0;
+    for(uint32_t i=0;i<count;++i){
+        const auto&o=circles[i];
+        if(!std::isfinite(o.x)||!std::isfinite(o.z)||!std::isfinite(o.radius)||
+           std::abs(o.x)>1e6||std::abs(o.z)>1e6||o.radius<=0||o.radius>8)return 0;
+    }
+    for(uint32_t i=0;i<count;++i)t->obstacles[i]=circles[i];
+    t->obstacleCount=count;return 1;
+}
+extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double z,NYCTrafficSignalPose*out,uint32_t capacity){
+    if(!t||!out||!capacity||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>1e6||std::abs(z)>1e6)return 0;
+    capacity=std::min(capacity,uint32_t(NYC_TRAFFIC_SIGNAL_CAPACITY));
+    std::array<std::pair<double,uint32_t>,NYC_TRAFFIC_SIGNAL_CAPACITY> nearest{};
+    uint32_t n=0;
+    const auto[cx,cz]=key(x,z);
+    for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
+        auto it=t->signalIndex.find({cx+dx,cz+dz});if(it==t->signalIndex.end())continue;
+        for(uint32_t lane:it->second){
+            const auto&l=t->lanes[lane];
+            const double px=l.x+double(l.dx)*l.length,pz=l.z+double(l.dz)*l.length;
+            const double distance=std::hypot(px-x,pz-z);
+            if(distance>175)continue;
+            const auto value=std::make_pair(distance,lane);
+            uint32_t i=n;
+            if(n==capacity){if(!(value<nearest[n-1]))continue;i=n-1;}
+            else ++n;
+            while(i>0&&value<nearest[i-1]){nearest[i]=nearest[i-1];--i;}
+            nearest[i]=value;
+        }
+    }
+    for(uint32_t i=0;i<n;++i){
+        const auto lane=nearest[i].second;const auto&l=t->lanes[lane];
+        const double s=std::max(0.0,double(l.length)-2.5);
+        out[i]={float(l.x+l.dx*s-3*l.dz),float(l.z+l.dz*s+3*l.dx),l.dx,l.dz,lane,t->signal(lane)};
+    }
+    return n;
+}
 extern "C" NYCTrafficStats nyc_traffic_stats(const NYCTraffic*t){return t?t->stats:NYCTrafficStats{};}
 
 extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){

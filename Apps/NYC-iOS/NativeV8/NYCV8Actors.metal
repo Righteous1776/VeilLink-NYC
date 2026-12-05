@@ -58,3 +58,35 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     if(part==6 && in.state.z>.5)color+=v9EnvRGB(0xffd658)*(.15+e.state.w*.85);
     return float4(v9Fog(color,in.viewVector,e),1);
 }
+
+ // V13 synthetic roadside signal head. Five procedural boxes per instance:
+ // pole, housing and three independently colored emissive lenses.
+ struct SignalOut {float4 position [[position]];float3 color;float3 viewVector;float glow [[flat]];};
+ vertex SignalOut nycV13SignalVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+     constant float4 &u [[buffer(1)]],constant float4 *signals [[buffer(2)]],
+     constant float4 &mode [[buffer(3)]]) {
+     const float3 corners[8]={float3(-1,-1,-1),float3(1,-1,-1),float3(1,1,-1),float3(-1,1,-1),float3(-1,-1,1),float3(1,-1,1),float3(1,1,1),float3(-1,1,1)};
+     const uint indices[36]={0,3,2,0,2,1,4,5,6,4,6,7,0,4,7,0,7,3,1,2,6,1,6,5,0,1,5,0,5,4,3,7,6,3,6,2};
+     uint part=vid/36;
+     const float3 centers[5]={float3(0,1.55,0),float3(0,3.05,0),float3(0,3.27,.18),float3(0,3.05,.18),float3(0,2.83,.18)};
+     const float3 halfSizes[5]={float3(.055,1.55,.055),float3(.18,.36,.16),float3(.115,.085,.035),float3(.115,.085,.035),float3(.115,.085,.035)};
+     float4 signal=signals[iid];float3 v=centers[part]+corners[indices[vid%36]]*halfSizes[part];
+     float c=cos(signal.z),s=sin(signal.z);
+     float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+float3(signal.x-u.x,.03,signal.y-u.y);
+     float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
+     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+     float3 rel=p-camera;
+     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+     SignalOut out;
+     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+     out.viewVector=camera-p;
+     uint state=uint(signal.w);
+     bool lit=(part==2&&state==1)||(part==3&&state==3)||(part==4&&state==2);
+     out.color=part==0?float3(.18,.2,.22):part==1?float3(.12,.11,.06):lit?(part==2?float3(1,.035,.015):part==3?float3(1,.57,.035):float3(.025,1,.2)):float3(.025,.028,.025);
+     out.glow=lit?1:0;
+     return out;
+ }
+ fragment float4 nycV13SignalFragment(SignalOut in [[stage_in]],constant V9Environment &e [[buffer(6)]]) {
+     float3 color=v9Decode(in.color)*(in.glow>0?3.5f:0.65f);
+     return float4(v9Fog(color,in.viewVector,e),1);
+ }

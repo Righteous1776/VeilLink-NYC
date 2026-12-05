@@ -89,9 +89,10 @@ private struct V12LoadedActors {
 struct V12ActorPresentation {
     let traffic:[NYCTrafficPose]
     let pedestrians:[V12PedestrianPose]
+    let signals:[NYCTrafficSignalPose]
     let elapsed:Double
     var audioSources:[V12AudioSource] {traffic.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
-    static let empty=Self(traffic:[],pedestrians:[],elapsed:0)
+    static let empty=Self(traffic:[],pedestrians:[],signals:[],elapsed:0)
 }
 
 /// Worker validates the pack and transfers ownership exactly once. The
@@ -108,7 +109,9 @@ final class V12ActorSimulation {
     func takeMeshes()->V12ActorMeshes? {
         let value=pendingMeshes;pendingMeshes=nil;return value
     }
-    var presentation:V12ActorPresentation {.init(traffic:poses,pedestrians:pedestrianPoses,elapsed:elapsed)}
+    var presentation:V12ActorPresentation {.init(traffic:poses,pedestrians:pedestrianPoses,signals:signalPoses,elapsed:elapsed)}
+    private var signalPoses:[NYCTrafficSignalPose]=[]
+    private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
     private var copyBuffer=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
@@ -158,7 +161,7 @@ final class V12ActorSimulation {
         elapsed=saved.elapsed;actorAccumulator=0
         return true
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,parked:V12ParkedSedan?=nil) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         var restored=false
         if let received {
@@ -183,9 +186,17 @@ final class V12ActorSimulation {
         let start=ProcessInfo.processInfo.systemUptime
         if shouldStep {
             actorAccumulator=max(0,actorAccumulator-quantum)
-            nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+            var obstacles=[NYCDynamicCircle]()
+            if playerRadius>0 {obstacles.append(.init(x:Float(stats.x),z:Float(stats.z),radius:Float(playerRadius)))}
+            if let parked,parked.valid {obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:2.35))}
+            let accepted=obstacles.withUnsafeBufferPointer{nyc_traffic_set_obstacles(assets.traffic,$0.baseAddress,UInt32($0.count))}
+            if accepted != 0 {nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)}
+            else {error="Traffic obstacle snapshot rejected"}
         }
         trafficStats=nyc_traffic_stats(assets.traffic)
+        let signalCount=signalBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy_signals(assets.traffic,stats.x,stats.z,$0.baseAddress,UInt32($0.count)))}
+        signalPoses.removeAll(keepingCapacity:true)
+        signalPoses.append(contentsOf:signalBuffer.prefix(signalCount))
         let count=copyBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
         poses.removeAll(keepingCapacity:true)
         poses.append(contentsOf:copyBuffer.prefix(count))

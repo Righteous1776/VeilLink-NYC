@@ -15,15 +15,21 @@ final class V8ActorRenderer {
     private(set) var error:String?
     var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && error == nil}
     private let pipeline:MTLRenderPipelineState
+    private let signalPipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
         let desc=MTLRenderPipelineDescriptor()
         desc.vertexFunction=vs;desc.fragmentFunction=fs
         desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:desc)
+        guard let sv=library.makeFunction(name:"nycV13SignalVertex"),let sf=library.makeFunction(name:"nycV13SignalFragment") else {throw V8PackError.invalid("Traffic signal shader unavailable")}
+        let sd=MTLRenderPipelineDescriptor()
+        sd.vertexFunction=sv;sd.fragmentFunction=sf
+        sd.colorAttachments[0].pixelFormat=color;sd.depthAttachmentPixelFormat=depth
+        signalPipeline=try device.makeRenderPipelineState(descriptor:sd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
-              driving:Bool,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
+              driving:Bool,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -85,6 +91,23 @@ final class V8ActorRenderer {
             }
         }
         submit(sedans,buffer,assets.vertexCount);submit(taxis,taxiBuffer,assets.taxiVertices)
+        if showSignals {
+            var lights=[SIMD4<Float>]()
+            for p in presentation.signals {
+                let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
+                guard ready.contains(cell) else{continue}
+                lights.append(SIMD4(p.x,p.z,atan2(p.dx,-p.dz),Float(p.state)))
+            }
+            if !lights.isEmpty {
+                encoder.setRenderPipelineState(signalPipeline)
+                lights.withUnsafeBufferPointer{ ptr in
+                    if let base=ptr.baseAddress {
+                        encoder.setVertexBytes(base,length:ptr.count*16,index:2)
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:180,instanceCount:ptr.count)
+                    }
+                }
+            }
+        }
         return (sedans.count+taxis.count)/2
     }
 }

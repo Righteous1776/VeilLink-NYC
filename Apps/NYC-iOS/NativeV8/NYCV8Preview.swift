@@ -1153,7 +1153,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
-            ready:readyActorCells,params:params,mode:cameraMode) ?? 0
+            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison) ?? 0
         // Restore shared environment/texture bindings after other renderers.
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
