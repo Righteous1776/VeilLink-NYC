@@ -140,6 +140,18 @@ int main(){
     for(int i=0;i<100;++i)nyc_traffic_step(blocked,0,0,.1);
     assert(nyc_traffic_copy(blocked,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
     nyc_traffic_destroy(blocked);
+    // New crossing admission follows the conflicting signal; existing
+    // reservations survive a phase flip and don't need a second green/WALK.
+    auto*walkSignal=nyc_traffic_create(crossing,4);assert(walkSignal&&nyc_traffic_set_links(walkSignal,crossingLinks,2));
+    nyc_traffic_set_target(walkSignal,0);
+    assert(!nyc_traffic_try_crossing_entry(walkSignal,0,-5,0,5));
+    for(int i=0;i<220;++i)nyc_traffic_step(walkSignal,0,0,.1);
+    assert(nyc_traffic_try_crossing_entry(walkSignal,0,-5,0,5));
+    for(int i=0;i<260;++i)nyc_traffic_step(walkSignal,0,0,.1);
+    nyc_traffic_clear_crossings(walkSignal);
+    assert(!nyc_traffic_try_crossing_entry(walkSignal,0,-5,0,5));
+    assert(nyc_traffic_try_crossing(walkSignal,0,-5,0,5));
+    nyc_traffic_destroy(walkSignal);
     // A crossing reservation blocks the lane until the pedestrian clears it.
     auto* crossingLease=nyc_traffic_create(lanes,3);assert(crossingLease);
     assert(nyc_traffic_restore(crossingLease,&bm,&bc,1));

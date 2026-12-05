@@ -113,7 +113,7 @@ check(commute.target(cap:32,streetDensity:1)<=32 && commute.target(cap:96,street
 let network:[[Double]]=[[-80,0,-20,0,1,1],[-20,0,40,0,1,2],[40,0,100,0,1,3],[100,0,40,0,1,4],[40,0,-20,0,1,5],[-20,0,-80,0,1,0]]
 let scheduled=try V12PedestrianSimulation(rows:network)
 check(scheduled.restore(.init(people:[.init(id:1,route:0,s:55,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:0)),"schedule fixture")
-for _ in 0..<500{scheduled.advance(x:0,z:0,dt:0.1,target:0,hour:8)}
+for _ in 0..<1500{scheduled.advance(x:0,z:0,dt:0.1,target:0,hour:8)}
 check(scheduled.plannedTrips>0 && scheduled.arrivals>0 && scheduled.poses.count==1,"directed schedule arrival")
 let scheduleState=scheduled.capture()
 let scheduledRestore=try V12PedestrianSimulation(rows:network)

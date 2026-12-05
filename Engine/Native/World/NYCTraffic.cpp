@@ -648,6 +648,32 @@ extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double 
     }
     t->crossings[t->crossingCount++]=r;return 1;
 }
+extern "C" int nyc_traffic_try_crossing_entry(NYCTraffic*t,double ax,double az,double bx,double bz){
+    if(!t)return 0;
+    for(double v:{ax,az,bx,bz})if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+    const double length=std::hypot(bx-ax,bz-az);
+    if(length<.009||length>64)return 0;
+    const double ux=(bx-ax)/length,uz=(bz-az)/length;
+    // Nearby inferred traffic approaches which cross the walking direction.
+    // Endpoint distance allows for the original graph's setback at junctions.
+    const auto[cx,cz]=key((ax+bx)*.5,(az+bz)*.5);
+    for(int dx=-1;dx<=1;++dx)for(int dz=-1;dz<=1;++dz){
+        auto found=t->signalIndex.find({cx+dx,cz+dz});
+        if(found==t->signalIndex.end())continue;
+        for(uint32_t i:found->second){
+            const auto&l=t->lanes[i];
+            if(std::abs(l.dx*ux+l.dz*uz)>.55)continue;
+            const double px=l.x+l.dx*l.length,pz=l.z+l.dz*l.length;
+            const double s=std::clamp((px-ax)*ux+(pz-az)*uz,0.0,length);
+            if(std::hypot(px-ax-ux*s,pz-az-uz*s)>12)continue;
+            const uint64_t local=(t->stats.tick+(t->signals[i]==2?240:0))%480;
+            // No new admission in the last 5 s of a conflicting red.
+            // A long crossing can outlast red; existing leases still hold.
+            if(t->signal(i)!=NYC_SIGNAL_RED||local>=430)return 0;
+        }
+    }
+    return nyc_traffic_try_crossing(t,ax,az,bx,bz);
+}
 extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double z,NYCTrafficSignalPose*out,uint32_t capacity){
     if(!t||!out||!capacity||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>1e6||std::abs(z)>1e6)return 0;
     capacity=std::min(capacity,uint32_t(NYC_TRAFFIC_SIGNAL_CAPACITY));

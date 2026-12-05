@@ -107,6 +107,9 @@ int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circle
 // A lease cannot be acquired while a car or an existing connector occupies it.
 void nyc_traffic_clear_crossings(NYCTraffic *traffic);
 int nyc_traffic_try_crossing(NYCTraffic *traffic,double ax,double az,double bx,double bz);
+// New entrants additionally require conflicting inferred signals to be red.
+// Existing active leases must use try_crossing to finish during phase changes.
+int nyc_traffic_try_crossing_entry(NYCTraffic *traffic,double ax,double az,double bx,double bz);
 NYCTrafficStats nyc_traffic_stats(const NYCTraffic *traffic);
 uint64_t nyc_traffic_completed_turns(const NYCTraffic *traffic);
 uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);

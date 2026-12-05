@@ -311,9 +311,12 @@ final class V12ActorSimulation {
             let reserve:(V12PedestrianRoute)->Bool = {r in
                 nyc_traffic_try_crossing(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
             }
+            let entry:(V12PedestrianRoute)->Bool = {r in
+                nyc_traffic_try_crossing_entry(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
+            }
             if accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true) {
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
-                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,reserveCrossing:reserve)
+                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,reserveCrossing:entry)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 stepped=true
             }else{error="Traffic obstacle or active crossing snapshot rejected"}
