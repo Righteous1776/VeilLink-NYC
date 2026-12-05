@@ -222,8 +222,8 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if driving {
-                        V10TouchPedal(title:"BRAKE / REV",icon:"pedal.brake"){model.pedal(accelerator:false,held:$0)}
-                        V10TouchPedal(title:"GAS",icon:"pedal.accelerator"){model.pedal(accelerator:true,held:$0)}
+                        V10TouchPedal(title:"BRAKE / REV",icon:"stop.fill"){model.pedal(accelerator:false,held:$0)}
+                        V10TouchPedal(title:"GAS",icon:"arrow.up"){model.pedal(accelerator:true,held:$0)}
                     }else{Color.clear.frame(width:140,height:1).allowsHitTesting(false)}
                 }
             }.padding(.horizontal,16).padding(.vertical,8).foregroundColor(.white)
@@ -234,7 +234,10 @@ private struct NYCV8SessionScreen: View {
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active && !mapOpen)}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
         .onDisappear{resetInput();model.lifecycle(active:false)}
-        .fullScreenCover(isPresented:$mapOpen){V10FullMap(map:map,pose:model.mapPose){mapOpen=false}}
+        .overlay {
+            if mapOpen {V10FullMap(map:map,pose:model.mapPose){mapOpen=false}.background(Color.black).ignoresSafeArea()}
+        }
+        .onChange(of:mapOpen){_ in resetInput();lookStart=nil}
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
     }

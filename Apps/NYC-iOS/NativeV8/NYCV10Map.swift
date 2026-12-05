@@ -112,7 +112,7 @@ struct V10MapCanvas:View {
             arrow.move(to:a(10,0));arrow.addLine(to:a(-6,5));arrow.addLine(to:a(-3,0));arrow.addLine(to:a(-6,-5));arrow.closeSubpath()
             context.fill(arrow,with:.color(.white));context.stroke(arrow,with:.color(.black),lineWidth:1)
         }.background(Color(red:0.09,green:0.12,blue:0.15))
-        .overlay(alignment:.topLeading){Text("N ↗").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
+        .overlay(alignment:.topLeading){Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
         .overlay{if !map.ready{Text(map.error == nil ? "Loading offline map…":"Map unavailable").font(.caption2).padding(8).background(.black.opacity(0.7))}}
         .clipped()
     }
@@ -132,7 +132,8 @@ struct V10FullMap:View{
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
-                            center=start-SIMD2(Double(v.translation.width)/scale,Double(v.translation.height)/scale)
+                            let next=start-SIMD2(Double(v.translation.width)/scale,Double(v.translation.height)/scale)
+                            center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)))
                         }
                     }.onEnded{v in
                         if hypot(v.translation.width,v.translation.height)<=8 {
