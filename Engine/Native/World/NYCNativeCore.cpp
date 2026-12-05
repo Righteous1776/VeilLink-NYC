@@ -181,3 +181,12 @@ extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,dou
         ++s.tick;w->plan();
     }
 }
+
+extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double z){
+    NYCDriveStats result{};
+    result.blocked=NYC_DRIVE_WAITING;
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return result;
+    result.blocked=w->check(x,z,result.groundY);
+    result.ready=(result.blocked==NYC_DRIVE_CLEAR);
+    return result;
+}
