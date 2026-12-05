@@ -468,10 +468,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         logger.notice("V8_FRAME_METRICS session=\(self.model.journal.session,privacy:.public) cpu_ms=\(cpu,privacy:.public) gpu_ms=\(gpu,privacy:.public) cache_bytes=\(cache,privacy:.public) buffer_bytes=\(buffers,privacy:.public) pressure=\(pressure,privacy:.public) thermal=\(thermal,privacy:.public) candidates=\(candidates,privacy:.public) visible=\(visible,privacy:.public)")
     }
     private let physics = V8PhysicsBridge()
+    private var physicsInbox=V12PhysicsInbox()
+    private var candidatePhysicsError:String?
     private var previousMode: V10MobilityMode = .orbit
     private var cameraRig = V10CameraRig()
     private var personRenderer:V10PersonRenderer?
     private var actorRenderer:V8ActorRenderer?
+    private var actorSimulation:V12ActorSimulation?
     private var treeRenderer:V9TreeRenderer?
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
@@ -487,8 +490,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     func setSimulationPaused(_ paused:Bool) {
         drawLock.lock();defer{drawLock.unlock()}
         guard simulationPaused != paused else{return}
-        simulationPaused=paused;model.journal.setSurfacePaused(paused);lastTime=nil;worldAuthority.resetFraction();actorRenderer?.resetFraction()
-        simulationCadence.reset();latestSimulation=nil
+        simulationPaused=paused;model.journal.setSurfacePaused(paused);lastTime=nil;worldAuthority.resetFraction();actorSimulation?.resetFraction()
+        simulationCadence.reset();latestSimulation=nil;physicsInbox.reset()
         if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var cycleElapsed:Double=0
@@ -621,7 +624,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
-            actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            actorSimulation=V12ActorSimulation(directory:directory)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
@@ -670,6 +674,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let weatherUniform:SIMD4<Float>
         let weatherPhase:String
         let timestep:Double
+        let actors:V12ActorPresentation
     }
     // Transitional candidate: one shared serialization lock, never two
     // simultaneous world steppers. Production activation requires parity proof.
@@ -699,6 +704,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let now=ProcessInfo.processInfo.systemUptime
         let dt=simulationCadence.sample(now:now,active:enabled)
         guard enabled,let world else{return}
+        if let batch=physicsInbox.take(epoch:model.journal.scope()){
+            candidatePhysicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)
+        }
         let intent=model.inputSnapshot()
         let canMove=phase == .firstFrame || phase == .running
         latestSimulation=stepSimulation(world:world,now:now,dt:dt,intent:intent,canMove:canMove,
@@ -722,7 +730,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         case .orbit: priorHeading = -Double(yaw)
         }
         // Copied previous simulation snapshots: no GPU/worker pointers.
-        let dynamic=(actorRenderer?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
+        let dynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
         let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
         if dynamicOK==0 {fatal("Invalid dynamic actor snapshot");return nil}
         var transitionHeading=priorHeading
@@ -738,7 +746,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 value==0 ? .accept:value==1 ? .wait:.reject("No clear transfer path")
             }
             func vacant(_ x:Double,_ z:Double,_ radius:Double)->Bool {
-                !(actorRenderer?.dynamicCircles ?? []).contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
+                !(actorSimulation?.dynamicCircles ?? []).contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
             }
             if decision == .accept && active == .sedan && target == .walk {
                 let d=nyc_world_drive_stats(world)
@@ -769,7 +777,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     guard nyc_world_local_transfer(world,p.x,p.z,p.radius,1)==0 else{fatal("Transfer commit mismatch");return nil}
                 }
                 parkedSedan=nextParked
-                let updatedDynamic=(actorRenderer?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
+                let updatedDynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
                 _ = updatedDynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
                 active=target; yaw = -Float(transitionHeading); lookOffset=0
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
@@ -813,9 +821,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
-        let observations=actorRenderer?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
+        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:trafficNight>0.65 ? 40:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:1.2) ?? []
         let parkedObservations=parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? []
-        let revision=actorRenderer?.revision ?? 0
+        let revision=actorSimulation?.revision ?? 0
         let observer=SIMD2(stats.x,stats.z)
         let displaced=authorityObserver.map{hypot($0.x-stats.x,$0.y-stats.z)>=8} ?? true
         if actorRevision != revision || authorityParked != parkedSedan || displaced {
@@ -825,20 +833,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if now-lastWorldLog>=1 {
             lastWorldLog=now
             let snapshot=worldAuthority.snapshot
-            if let a=actorRenderer {
+            if let a=actorSimulation {
                 let p=a.pedestrianMetrics
                 let work=a.pedestrianWork
                 model.journal.record("entityBudget","simMS=\(a.simulationMS) peakMS=\(a.peakSimulationMS) reusedFrames=\(a.skippedFrames) near=\(work.near) far=\(work.far) neighborChecks=\(work.checks) routeRebuilds=\(work.rebuilds) routeChecks=\(work.candidates)")
                 model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions)")
             }
-            if let t=actorRenderer?.trafficStats {
+            if let t=actorSimulation?.trafficStats {
                 model.journal.record("trafficSimulation","tick=\(t.tick) active=\(t.active) target=\(t.target) signals=\(t.signalizedLanes) waiting=\(t.waiting) redWait=\(t.redWaitTicks) congestionChoices=\(t.congestionChoices) spawned=\(t.spawned) retired=\(t.retired)")
             }
             model.journal.record("worldSimulation","tick=\(snapshot.tick) actors=\(snapshot.entities.count) cells=\(snapshot.cells.count) admissions=\(worldAuthority.admitted) retirements=\(worldAuthority.retired) rejected=\(worldAuthority.rejectedSnapshots) discarded=\(worldAuthority.clock.discardedSeconds)")
         }
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep)
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty)
     }
 
     func draw(in view: MTKView) {
@@ -891,6 +899,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 pressureLevel:pressureLevel,facadeComparison:facadeComparison)
         }
         guard let frame else{return}
+        if let meshes=actorSimulation?.takeMeshes(){actorRenderer?.install(meshes)}
         let active=frame.active,yaw=frame.yaw,lookOffset=frame.lookOffset
         let driving=active == .sedan,walking=active == .walk
         let riding=active == .bicycle || active == .motorcycle,flying=active == .helicopter
@@ -925,7 +934,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         sceneryBuffers=sceneryBuffers.filter{sceneryIDs.contains($0.key)}
         sceneryAttributeBuffers=sceneryAttributeBuffers.filter{sceneryIDs.contains($0.key)}
         sceneryMaterials.retain(sceneryIDs)
-        let physicsError=physics.reconcile(world:world,massing:physicalMass,ground:physicalGround)
+        let physicsError:String?
+        if separateSimulation && !libertyCapture {
+            let demand=V12PhysicsDemand(epoch:frameEpoch,massing:physicalMass,ground:physicalGround)
+            physicsError=physicsInbox.offer(demand) ? candidatePhysicsError:"Candidate physics demand rejected"
+        }else{
+            physicsError=physics.reconcile(world:world,massing:physicalMass,ground:physicalGround)
+        }
+        let readyActorCells=Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).intersection(physics.installed)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         staticAttributeBuffers=staticAttributeBuffers.filter{staticVisible.contains($0.key)}
@@ -1044,7 +1060,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let eyeY=active == .orbit ? 75:Double(cameraMode.y)+(d<0 ? -d:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
                 let playerSpeed=flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed)
                 let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
-                audio.submit(audioMixer.sample(sources:actorRenderer?.audioSources ?? [],
+                audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset,y:eyeY,z:stats.z+cos(angle)*offset,yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
                     rain:Double(weatherUniform.y),pressure:pressureLevel))
@@ -1099,8 +1115,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,parked:facadeComparison ? nil:parkedSedan,
-            ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))),params:params,mode:cameraMode) ?? 0
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving && !firstPerson,parked:facadeComparison ? nil:parkedSedan,presentation:frame.actors,
+            ready:readyActorCells,params:params,mode:cameraMode) ?? 0
         // Restore shared environment/texture bindings after other renderers.
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
@@ -1192,7 +1208,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // The captured Manhattan sidewalk tracks are ground-level. Only
         // draw in resident physics cells, using the same original person mesh.
         let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
-            poses:facadeComparison ? []:actorRenderer?.pedestrianPoses ?? [],ready:Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id)))) ?? 0
+            poses:facadeComparison ? []:frame.actors.pedestrians,ready:readyActorCells) ?? 0
         streetTriangles+=pedestrianTriangles
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
@@ -1206,12 +1222,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async { [weak model] in model?.speedKPH=speed;model?.mapPose=pose;model?.altitude=flying ? Int(flight.altitude.rounded(.up)):0;model?.flightVertical=flying ? flight.verticalSpeed:0;model?.flightStatus=flight.blocked==0 ? "Clear":flight.blocked==1 ? "Streaming…":flight.blocked==2 ? "Clearance blocked":"No landing surface" }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
-            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
+            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorSimulation?.error,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
-        let resourcesReady=snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
+        let resourcesReady=(!separateSimulation || Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).isSubset(of:physics.installed)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && personRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""

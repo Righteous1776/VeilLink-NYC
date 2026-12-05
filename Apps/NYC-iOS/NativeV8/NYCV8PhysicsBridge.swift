@@ -1,11 +1,11 @@
 import Foundation
 import simd
 
-/// Called exclusively by the renderer owner. A cell is physics-ready only
+/// Called exclusively by the world mutation owner. A cell is physics-ready only
 /// after both verified resource packs have delivered its data (including
 /// explicitly empty cells). Retains no raw pointers into Swift arrays.
 final class V8PhysicsBridge {
-    private var installed = Set<V8CellID>()
+    private(set) var installed = Set<V8CellID>()
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
         let m=Dictionary(uniqueKeysWithValues:massing.map{($0.id,$0)})
         let g=Dictionary(uniqueKeysWithValues:ground.map{($0.id,$0)})
@@ -49,4 +49,35 @@ final class V8PhysicsBridge {
         }
         return error
     }
+}
+
+/// Immutable verified chunk demand, coalesced to one pending batch. The
+/// candidate scheduler installs it before stepping the world. A new scope
+/// rejects a previous surface/lifecycle's queued data, without evicting live cells.
+struct V12PhysicsDemand {
+    let epoch:UInt64
+    let massing,ground:[V8LineChunk]
+    static let limit=128
+    var valid:Bool {
+        massing.count<=Self.limit && ground.count<=Self.limit &&
+        Set(massing.map(\.id)).count==massing.count && Set(ground.map(\.id)).count==ground.count &&
+        massing.allSatisfy{$0.vertices.count%3==0} && ground.allSatisfy{$0.vertices.count%3==0}
+    }
+}
+struct V12PhysicsInbox {
+    private var pending:V12PhysicsDemand?
+    private(set) var replaced:UInt64=0
+    private(set) var rejected:UInt64=0
+    @discardableResult mutating func offer(_ demand:V12PhysicsDemand)->Bool{
+        guard demand.valid else{rejected &+= 1;return false}
+        if pending != nil{replaced &+= 1}
+        pending=demand;return true
+    }
+    mutating func take(epoch:UInt64)->V12PhysicsDemand?{
+        let value=pending;pending=nil
+        guard let value else{return nil}
+        guard value.epoch==epoch else{rejected &+= 1;return nil}
+        return value
+    }
+    mutating func reset(){pending=nil}
 }

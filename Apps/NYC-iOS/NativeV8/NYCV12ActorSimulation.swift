@@ -1,0 +1,173 @@
+import Foundation
+import CryptoKit
+
+private struct V8ActorIndex: Decodable {
+    struct Lane: Decodable { let id:Int; let x,z,dx,dz,length:Float; let links:[Int] }
+    let schema:String
+    let vertices,bytes:Int
+    let sha256:String
+    struct Taxi:Decodable {let vertices,bytes:Int;let sha256:String}
+    let taxi:Taxi
+    struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
+    let lanes:[Lane]
+    let curves:[Curve]
+    struct Pedestrians:Decodable {let schema:String;let count,bytes:Int;let sha256:String}
+    let pedestrians:Pedestrians?
+}
+struct V12ActorMeshes {
+    let mesh,taxiMesh:Data
+    let taxiVertices,vertexCount:Int
+}
+/// Exclusive CPU simulation state, no Metal dependencies.
+private final class V12ActorCore {
+    let traffic:OpaquePointer
+    let pedestrians:V12PedestrianSimulation?
+    init(traffic:OpaquePointer,pedestrians:V12PedestrianSimulation?){
+        self.traffic=traffic;self.pedestrians=pedestrians
+    }
+    deinit {nyc_traffic_destroy(traffic)}
+}
+private struct V12LoadedActors {
+    let meshes:V12ActorMeshes
+    let core:V12ActorCore
+    init(directory:URL) throws {
+        let url=directory.appendingPathComponent("actors.index.json")
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else { throw V8PackError.invalid("Actor index size") }
+        let index=try JSONDecoder().decode(V8ActorIndex.self,from:Data(contentsOf:url))
+        guard index.schema=="nyc-native-actors.v2",index.vertices>0,index.vertices<=200_000,index.vertices%3==0,
+              index.bytes==index.vertices*48,!index.lanes.isEmpty,index.lanes.count<=100_000 else { throw V8PackError.invalid("Actor pack schema") }
+        let binary=directory.appendingPathComponent("sedan.bin")
+        guard try binary.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.bytes else { throw V8PackError.invalid("Actor pack length") }
+        let data=try Data(contentsOf:binary)
+        guard data.count==index.bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==index.sha256 else { throw V8PackError.invalid("Actor checksum") }
+        try data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            for i in stride(from:0,to:data.count,by:48) {
+                for j in 0..<12 {
+                    let offset=i+j*4
+                    let bits=(0..<4).reduce(UInt32(0)){$0|UInt32(raw[offset+$1])<<($1*8)}
+                    let f=Float(bitPattern:bits)
+                    guard f.isFinite,(j>=3 || abs(f)<=10),(j != 3 || (f>=0 && f<=8 && f.rounded()==f)) else { throw V8PackError.invalid("Invalid sedan vertex") }
+                }
+            }
+        }
+        let taxiURL=directory.appendingPathComponent("taxi.bin")
+        guard index.taxi.vertices>0,index.taxi.vertices<=200_000,index.taxi.vertices%3==0,
+              index.taxi.bytes==index.taxi.vertices*48,
+              try taxiURL.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.taxi.bytes else{throw V8PackError.invalid("Taxi span")}
+        let taxi=try Data(contentsOf:taxiURL)
+        guard taxi.count==index.taxi.bytes,SHA256.hash(data:taxi).map({String(format:"%02x",$0)}).joined()==index.taxi.sha256 else{throw V8PackError.invalid("Taxi checksum")}
+        var pedestrians:V12PedestrianSimulation?
+        var lanes=[NYCLane]();lanes.reserveCapacity(index.lanes.count)
+        for (i,l) in index.lanes.enumerated() {
+            guard l.id==i,l.links.allSatisfy({$0>=0 && $0<index.lanes.count}) else { throw V8PackError.invalid("Invalid road graph links") }
+            lanes.append(NYCLane(x:l.x,z:l.z,dx:l.dx,dz:l.dz,length:l.length))
+        }
+        guard let core=lanes.withUnsafeBufferPointer({nyc_traffic_create($0.baseAddress,UInt32($0.count))}) else { throw V8PackError.invalid("Native traffic rejected graph") }
+        guard index.curves.count<=200_000 else {nyc_traffic_destroy(core);throw V8PackError.invalid("Curve table size")}
+        let curves=index.curves.map{NYCLaneLink(from:$0.from,to:$0.to,x0:$0.x0,z0:$0.z0,x1:$0.x1,z1:$0.z1,x2:$0.x2,z2:$0.z2,x3:$0.x3,z3:$0.z3)}
+        guard curves.withUnsafeBufferPointer({nyc_traffic_set_links(core,$0.baseAddress,UInt32($0.count))}) != 0 else {
+            nyc_traffic_destroy(core);throw V8PackError.invalid("Native traffic rejected connector table")
+        }
+        do {
+            if let p=index.pedestrians {
+                let url=directory.appendingPathComponent("pedestrian-routes.json")
+                guard p.schema=="nyc-native-pedestrians.v1",p.bytes>0,p.bytes<=64*1024*1024,
+                      try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==p.bytes else{throw V8PackError.invalid("Pedestrian route span")}
+                let raw=try Data(contentsOf:url)
+                guard raw.count==p.bytes,SHA256.hash(data:raw).map({String(format:"%02x",$0)}).joined()==p.sha256 else{throw V8PackError.invalid("Pedestrian route checksum")}
+                let rows=try JSONDecoder().decode([[Double]].self,from:raw)
+                guard rows.count==p.count else{throw V8PackError.invalid("Pedestrian route count")}
+                pedestrians=try V12PedestrianSimulation(rows:rows)
+            }else{pedestrians=nil} // old V11 packs remain readable
+        }catch{nyc_traffic_destroy(core);throw error}
+        self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices)
+    }
+}
+
+/// Value-only actor data consumed by render and audio. Arrays are copy-on-write.
+struct V12ActorPresentation {
+    let traffic:[NYCTrafficPose]
+    let pedestrians:[V12PedestrianPose]
+    let elapsed:Double
+    var audioSources:[V12AudioSource] {traffic.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
+    static let empty=Self(traffic:[],pedestrians:[],elapsed:0)
+}
+
+/// Worker validates the pack and transfers ownership exactly once. The
+/// simulation owner alone advances/destroys the CPU graph; render only gets mesh bytes.
+final class V12ActorSimulation {
+    private let lock=NSLock()
+    private var reply:Result<V12LoadedActors,Error>?
+    private var assets:V12ActorCore?
+    private var pendingMeshes:V12ActorMeshes?
+    func takeMeshes()->V12ActorMeshes? {
+        let value=pendingMeshes;pendingMeshes=nil;return value
+    }
+    var presentation:V12ActorPresentation {.init(traffic:poses,pedestrians:pedestrianPoses,elapsed:elapsed)}
+    private var elapsed:Double=0
+    private var poses:[NYCTrafficPose]=[]
+    private var copyBuffer=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
+    private var actorAccumulator=0.0
+    private var observations:[V12EntityObservation]=[]
+    private(set) var revision:UInt64=0
+    private(set) var simulationMS:Double=0
+    private(set) var peakSimulationMS:Double=0
+    private(set) var skippedFrames:UInt64=0
+    private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
+    func resetFraction(){actorAccumulator=0}
+    private(set) var dynamicCircles:[NYCDynamicCircle]=[]
+    private(set) var trafficStats=NYCTrafficStats()
+    private(set) var pedestrianPoses:[V12PedestrianPose]=[]
+    private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
+    private(set) var error:String?
+    init(directory:URL){
+        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+            let result=Result{try V12LoadedActors(directory:directory)}
+            guard let self else{return}
+            self.lock.lock();self.reply=result;self.lock.unlock()
+        }
+    }
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double) -> [V12EntityObservation] {
+        lock.lock();let received=reply;reply=nil;lock.unlock()
+        if let received {
+            switch received {
+            case .success(let value): assets=value.core;pendingMeshes=value.meshes
+            case .failure(let e): error=e.localizedDescription
+            }
+        }
+        guard let assets else { return [] }
+        let quantum=0.1
+        let admitted=dt.isFinite ? max(0,min(dt,quantum)):0
+        elapsed+=admitted;actorAccumulator+=admitted
+        nyc_traffic_set_target(assets.traffic,target)
+        guard actorAccumulator>=quantum-1e-10 else{skippedFrames &+= 1;return observations}
+        actorAccumulator=max(0,actorAccumulator-quantum)
+        let start=ProcessInfo.processInfo.systemUptime
+        nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+        trafficStats=nyc_traffic_stats(assets.traffic)
+        let count=copyBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
+        poses.removeAll(keepingCapacity:true)
+        poses.append(contentsOf:copyBuffer.prefix(count))
+        if let p=assets.pedestrians {
+            p.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius)
+            pedestrianPoses=p.poses
+            pedestrianMetrics=(p.spawned,p.retired,p.transitions)
+            pedestrianWork=(p.nearUpdates,p.farUpdates,p.avoidanceChecks,p.candidateRebuilds,p.candidateChecks)
+        }
+        observations.removeAll(keepingCapacity:true)
+        dynamicCircles.removeAll(keepingCapacity:true)
+        for p in poses {
+            observations.append(.init(key:.init(kind:.traffic,id:p.id),x:Double(p.x),z:Double(p.z)))
+            dynamicCircles.append(.init(x:p.x,z:p.z,radius:2.2))
+        }
+        for p in pedestrianPoses {
+            observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))
+            dynamicCircles.append(.init(x:Float(p.x),z:Float(p.z),radius:0.35))
+        }
+        revision &+= 1
+        simulationMS=(ProcessInfo.processInfo.systemUptime-start)*1000
+        peakSimulationMS=max(peakSimulationMS,simulationMS)
+        return observations
+    }
+}
