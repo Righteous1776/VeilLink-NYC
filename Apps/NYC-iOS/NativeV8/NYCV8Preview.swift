@@ -34,6 +34,11 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var architectureProbe="waiting"
     @Published private(set) var deviceRecording=false
     @Published private(set) var qaEvidence="waiting"
+    // Keep these publishers on the session owner. Recreating them in body
+    // during frequent HUD updates can reconnect/reset the one-second timer
+    // before it fires, starving watchdog, recovery and checkpoint QA polling.
+    fileprivate let controllerPoll=Timer.publish(every:1.0/30,on:.main,in:.common).autoconnect()
+    fileprivate let healthPoll=Timer.publish(every:1,on:.main,in:.common).autoconnect()
     #if targetEnvironment(simulator)
     let architectureProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-render-admission-hold")
     #else
@@ -170,7 +175,8 @@ final class NYCV8PreviewModel: ObservableObject {
         let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
         let freeze=snapshot.pendingFreezeEpoch.map{String($0)} ?? "none"
         let proofEpoch=snapshot.renderProofEpoch.map{String($0)} ?? "none"
-        qaEvidence="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
+        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
+        if qaEvidence != value{qaEvidence=value}
     }
     func exportData() throws -> Data {
         struct Export:Encodable {
@@ -596,8 +602,8 @@ private struct NYCV8SessionScreen: View {
         }
         }
         .background(Color.black)
-        .onAppear{map.load()}
-        .onReceive(Timer.publish(every:1.0/30,on:.main,in:.common).autoconnect()){_ in
+        .onAppear{map.load();model.sampleQAEvidence()}
+        .onReceive(model.controllerPoll){_ in
             let now=ProcessInfo.processInfo.systemUptime
             let dt=lastControllerTime.map{now-$0} ?? 0
             lastControllerTime=now
@@ -620,11 +626,11 @@ private struct NYCV8SessionScreen: View {
         }
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
-        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in
+        .onReceive(model.healthPoll){_ in
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
-            if !paused{model.sampleQAEvidence()}
+            model.sampleQAEvidence()
             let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
             recovery.sample(now:ProcessInfo.processInfo.systemUptime,active:!paused,healthy:healthy)
             if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,model.journal.eligibleForRecovery(),
