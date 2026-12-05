@@ -1,0 +1,10 @@
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {buildBoroughPack} from './borough-chunks.mjs';
+const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
+const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
+const {binary,index}=buildBoroughPack(await read('boroughs.json'),await read('boroughs-provenance.json'));
+await mkdir(out,{recursive:true});
+await writeFile(resolve(out,'world-boroughs.bin'),binary);
+await writeFile(resolve(out,'world-boroughs.index.json'),JSON.stringify(index)+'\n');
+console.log(JSON.stringify({unique:index.sourceCount,stats:index.stats,chunks:index.chunks.length,fragments:index.fragments,bytes:index.bytes,sha256:index.binarySHA256}));
