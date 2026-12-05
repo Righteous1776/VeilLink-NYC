@@ -1,0 +1,62 @@
+name: V7 staged-frame desktop and native policies
+on:
+  push:
+    branches: ['agent-drop/ios26-rc1-recovery/NYC-V7-STAGED-DESKTOP']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-policies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift lifecycle and authority
+        run: |
+          set -euo pipefail
+          R=Apps/NYC-iOS/Runtime
+          swiftc "$R/NYCRuntimeSupervisor.swift" Tests/RuntimeReducerHarness/main.swift -o /tmp/reducer
+          /tmp/reducer
+          swiftc -parse-as-library Apps/NYC-iOS/NYCCheckpointStore.swift "$R/NYCCheckpointV2Store.swift" "$R/NYCRuntimeSupervisor.swift" "$R/NYCSessionAuthority.swift" Tests/SessionAuthorityHarness/main.swift -o /tmp/host
+          /tmp/host
+          swiftc "$R/NYCRuntimeSupervisor.swift" "$R/NYCActiveClock.swift" Tests/LifecyclePolicyHarness/main.swift -o /tmp/life
+          /tmp/life
+          swiftc -parse-as-library "$R/NYCRuntimeSupervisor.swift" "$R/NYCJournalV2.swift" Tests/JournalV2Harness/main.swift -o /tmp/journal
+          /tmp/journal
+          python3 Tests/v7-runtime-proof-fixtures.py
+  desktop-city:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NYC_REQUIRE_ENVIRONMENT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-RC-HDR
+          path: Build/Environment
+          run-id: 47455610648
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          node Scripts/verify-source-integrity.mjs
+          npm run build:offline
+          npm run pin:offline
+          npm run verify:pinned
+          npm test
+      - run: |
+          pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python Scripts/v7-desktop-city.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V7-Staged-Desktop-Evidence
+          path: Build/V7Desktop/
+          if-no-files-found: warn
