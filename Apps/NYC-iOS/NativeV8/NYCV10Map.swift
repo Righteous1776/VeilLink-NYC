@@ -195,14 +195,14 @@ struct V10FullMap:View{
                         panStart=nil
                     })
                 HStack{
-                    VStack(alignment:.leading,spacing:3){Text("NEW YORK / ATLAS").font(.headline);Text("Offline · tap waypoint · drag map").font(.caption2)}
+                    VStack(alignment:.leading,spacing:3){Text("NEW YORK / ATLAS").font(.headline).accessibilityIdentifier("nyc.map.title");Text("Offline · tap waypoint · drag map").font(.caption2)}
                     Spacer()
-                    Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}
-                    Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}
-                    Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}
-                    Button{map.clear()}label:{Image(systemName:"flag.slash")}
-                    Button(action:close){Image(systemName:"xmark.circle.fill")}
-                }.padding(12).background(.black.opacity(0.8)).buttonStyle(.bordered).padding()
+                    Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}.accessibilityLabel("Zoom out").accessibilityIdentifier("nyc.map.zoomOut")
+                    Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}.accessibilityLabel("Zoom in").accessibilityIdentifier("nyc.map.zoomIn")
+                    Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel("Center on player").accessibilityIdentifier("nyc.map.center")
+                    Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel("Clear route").accessibilityIdentifier("nyc.map.clear")
+                    Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel("Close map").accessibilityIdentifier("nyc.map.close")
+                }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 VStack{Spacer();HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();if map.waypoint != nil{Text(map.navigationText);if let meters=map.remainingMeters{Text("\(meters) m")}}}.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)

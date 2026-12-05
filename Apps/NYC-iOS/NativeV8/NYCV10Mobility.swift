@@ -80,6 +80,9 @@ struct V10MobilityState {
     var firstPerson = false
 
     mutating func release() { input = .zero; accelerator = false; brake = false }
+    mutating func cancelPending(){
+        generation &+= 1;pending=nil;release()
+    }
     mutating func request(_ mode: V10MobilityMode) {
         generation &+= 1
         release()

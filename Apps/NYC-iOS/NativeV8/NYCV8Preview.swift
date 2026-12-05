@@ -132,6 +132,10 @@ final class NYCV8PreviewModel: ObservableObject {
         mobility.pedal(accelerator, held:held, mode:mode)
     }
     func releaseControls() { lock.lock(); mobility.release(); lock.unlock() }
+    func cancelPendingControls(){
+        lock.lock();mobility.cancelPending();let snapshot=mobility;lock.unlock()
+        activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus=""
+    }
     func resetLook() { lock.lock(); mobility.look=0; lock.unlock() }
     func lookDelta(_ delta: Float, mode: V10MobilityMode) {
         lock.lock(); defer { lock.unlock() }
@@ -187,6 +191,7 @@ private struct NYCV8SessionScreen: View {
         self.restart=restart
     }
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @StateObject private var map=V10OfflineMap()
     private var mode: V10MobilityMode { model.activeMode }
     private var driving: Bool { mode == .sedan }
@@ -197,51 +202,58 @@ private struct NYCV8SessionScreen: View {
     @State private var mapOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
+    @State private var controlEpoch=0
+    private var paused:Bool {phase != .active || mapOpen || exporting}
     var body:some View {
+        GeometryReader{geometry in
+        let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
         ZStack {
-            NYCV8MetalView(model:model,paused:phase != .active || mapOpen).ignoresSafeArea()
+            NYCV8MetalView(model:model,paused:paused).ignoresSafeArea()
             Color.clear.contentShape(Rectangle()).ignoresSafeArea()
                 .gesture(DragGesture(minimumDistance:4).onChanged{value in
                     let translation=Float(value.translation.width)
                     model.lookDelta(-(translation-lastLookTranslation)*0.006,mode:mode)
                     lastLookTranslation=translation
                 }.onEnded{_ in lastLookTranslation=0})
-            VStack(spacing:8){
+            VStack(spacing:layout.spacing){
                 HStack(alignment:.top,spacing:10){
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65))}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase")}
                         }
                     }
                     Spacer()
                     V10Glass{
-                        HStack(spacing:12){
-                            Menu{ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}}label:{Label(model.timeLabel,systemImage:"sun.max").font(.caption2)}
-                            Button{resetInput();mapOpen=true}label:{Image(systemName:"map")}
-                            Button{model.resetLook()}label:{Image(systemName:"viewfinder")}
-                            Button{model.togglePerspective()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit).accessibilityLabel("Toggle camera perspective")
+                        HStack(spacing:2){
+                            Menu{ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}}label:{
+                                if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
+                                else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
+                            }.accessibilityIdentifier("nyc.time")
+                            Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel("Open map").accessibilityIdentifier("nyc.map.open")
+                            Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel("Center camera")
+                            Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel("Toggle camera perspective").accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
                             Menu {
                                 Button(diagnostics ? "Hide diagnostics":"Show diagnostics"){diagnostics.toggle()}
                                 Menu("World cache (restart to apply)") {
                                     ForEach(V10CacheProfile.allCases,id:\.rawValue){p in Button(p.label){profile=p;UserDefaults.standard.set(p.rawValue,forKey:V10CacheProfile.key)}}
                                 }
                                 Button("Trim cache"){model.requestTrim()}
-                                Button("Export black box"){do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
+                                Button("Export black box"){do{resetInput(cancel:true);document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}}
                                 Button("Resume saved observer"){resetInput();restart(true)}.disabled(NYCV8PreviewModel.savedCheckpoint()==nil)
                                 Button("Restart from origin"){resetInput();restart(false)}
-                            }label:{Image(systemName:"ellipsis.circle")}
-                        }.font(.system(size:17,weight:.medium))
+                            }label:{Image(systemName:"ellipsis.circle").frame(minWidth:44,minHeight:44)}.accessibilityIdentifier("nyc.settings")
+                        }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
                     }
                 }
                 HStack(alignment:.top){
-                    Button{resetInput();mapOpen=true}label:{
+                    Button{openMap()}label:{
                         VStack(alignment:.leading,spacing:4){
                             Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
                             V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
-                                .frame(width:146,height:88).clipShape(RoundedRectangle(cornerRadius:10))
+                                .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                         }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
-                    }.buttonStyle(.plain).accessibilityLabel("Open offline city map")
+                    }.buttonStyle(.plain).accessibilityLabel("Open offline city map").accessibilityIdentifier("nyc.map.minimap")
                     Spacer()
                     if map.waypoint != nil {V10Glass{VStack(alignment:.leading,spacing:3){Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){Text("PEDESTRIAN").font(.caption2);Text("Push stick fully to run").font(.caption2).foregroundColor(.white.opacity(0.7))}}}
@@ -250,47 +262,75 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
-                if !model.mobilityStatus.isEmpty {Text(model.mobilityStatus).font(.caption2.bold()).padding(7).background(.black.opacity(0.7),in:Capsule()).allowsHitTesting(false)}
+                if !model.mobilityStatus.isEmpty {
+                    HStack(spacing:6){
+                        if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
+                        Text(model.mobilityStatus).font(.caption2.bold())
+                    }.padding(7).background(.black.opacity(0.8),in:Capsule()).allowsHitTesting(false)
+                     .accessibilityIdentifier("nyc.mobility.status").transition(.opacity)
+                }
                 if diagnostics || model.status.hasPrefix("FAIL:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
-                HStack(alignment:.bottom,spacing:12){
-                    V10TouchStick(driving:mode.groundVehicle){ [mode] x,z in model.move(x,z,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
-                    Spacer()
+                HStack(alignment:.bottom,spacing:layout.spacing){
+                    V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    Spacer(minLength:0)
                     V10Glass{
-                        HStack(spacing:8){
+                        LazyVGrid(columns:Array(repeating:GridItem(.fixed(layout.modeSize),spacing:4),count:layout.modeColumns),spacing:4){
                             ForEach(V10MobilityMode.allCases,id:\.rawValue){candidate in
-                                modeButton(candidate.icon,title:candidate.label,selected:mode==candidate){resetInput();model.requestMode(candidate)}
+                                modeButton(candidate,selected:mode==candidate,pending:model.requestedMode==candidate){resetInput();model.requestMode(candidate)}
                             }
-                        }
+                        }.frame(width:layout.modeWidth)
                     }
-                    Spacer()
+                    Spacer(minLength:0)
                     if poweredControls {
-                        V10TouchPedal(title:rideMode==3 ? "DOWN":rideMode==0 ? "BRAKE / REV":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill"){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
-                        V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up"){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id(mode).disabled(model.requestedMode != nil)
-                    }else{Color.clear.frame(width:140,height:1).allowsHitTesting(false)}
+                        V10TouchPedal(title:rideMode==3 ? "DOWN":rideMode==0 ? "BRAKE / REV":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                        V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id("gas-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
-            }.padding(.horizontal,16).padding(.vertical,8).foregroundColor(.white)
+            }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
+             .allowsHitTesting(!paused).accessibilityHidden(mapOpen)
+        }
         }
         .background(Color.black)
         .onAppear{map.load()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
-        .onChange(of:phase){value in resetInput();model.lifecycle(active:value == .active)}
+        .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active && !mapOpen)}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{resetInput();model.lifecycle(active:false)}
+        .onDisappear{resetInput(cancel:true);model.lifecycle(active:false)}
         .overlay {
-            if mapOpen {V10FullMap(map:map,pose:model.mapPose){mapOpen=false}.background(Color.black).ignoresSafeArea()}
+            if mapOpen {V10FullMap(map:map,pose:model.mapPose){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
         }
-        .onChange(of:mapOpen){_ in resetInput()}
-        .onChange(of:mode){_ in lastLookTranslation=0}
+        .onChange(of:mapOpen){_ in resetInput(cancel:true)}
+        .onChange(of:exporting){_ in resetInput(cancel:true)}
+        .onChange(of:mode){_ in lastLookTranslation=0;V10HUDMotion.feedback(.medium)}
+        .onChange(of:model.mobilityStatus){message in
+            if !message.isEmpty && model.requestedMode==nil{UINotificationFeedbackGenerator().notificationOccurred(.warning)}
+        }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
     }
-    private func modeButton(_ icon:String,title:String,selected:Bool,action:@escaping()->Void)->some View {
-        Button(action:action){Image(systemName:icon).font(.system(size:17,weight:.semibold)).frame(width:36,height:36).foregroundColor(selected ? .black:.white).background(selected ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:11))}.buttonStyle(.plain).accessibilityLabel(title).disabled(rideMode==3 && model.altitude>1 && !selected)
+    private func modeButton(_ candidate:V10MobilityMode,selected:Bool,pending:Bool,action:@escaping()->Void)->some View {
+        Button(action:action){
+            ZStack{
+                RoundedRectangle(cornerRadius:11).fill(selected ? Color.yellow:Color.clear)
+                if pending{RoundedRectangle(cornerRadius:11).strokeBorder(Color.yellow,lineWidth:1.5)}
+                if pending{ProgressView().tint(.yellow).scaleEffect(0.8)}
+                else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold)).foregroundColor(selected ? .black:.white)}
+            }.frame(width:44,height:44)
+        }.buttonStyle(V10HUDButtonStyle()).accessibilityLabel(candidate.label)
+         .accessibilityIdentifier("nyc.mode."+candidate.rawValue)
+         .accessibilityValue(selected ? "Selected":pending ? "Pending":"Available")
+         .animation(V10HUDMotion.selection(reduced),value:selected)
+         .disabled(rideMode==3 && model.altitude>1 && !selected)
     }
-    private func resetInput(){model.releaseControls();lastLookTranslation=0}
+    private func openMap(){resetInput(cancel:true);V10HUDMotion.feedback();withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}}
+    private func closeMap(){resetInput(cancel:true);withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}}
+    private func resetInput(cancel:Bool=false){
+        if cancel{model.cancelPendingControls()}else{model.releaseControls()}
+        lastLookTranslation=0;controlEpoch &+= 1
+    }
 }
 
 // Record actual UIKit orientation and layout independently of simctl pixels.

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum V10CacheProfile:String,CaseIterable {
     case automatic,standard,expanded
@@ -8,40 +9,88 @@ enum V10CacheProfile:String,CaseIterable {
         switch self {case .automatic:return "Auto · 136–208 MiB";case .standard:return "Standard · 136 MiB";case .expanded:return "Expanded allowed · 208 MiB"}
     }
 }
+// HUD-only animations; no implicit animation on physics, camera or map pose.
+enum V10HUDMotion {
+    static func selection(_ reduced:Bool)->Animation?{reduced ? nil:.spring(response:0.25,dampingFraction:0.82)}
+    static func overlay(_ reduced:Bool)->Animation?{reduced ? nil:.easeInOut(duration:0.18)}
+    static func feedback(_ style:UIImpactFeedbackGenerator.FeedbackStyle = .light){
+        UIImpactFeedbackGenerator(style:style).impactOccurred()
+    }
+}
 struct V10Glass<Content:View>:View{
     let content:Content
     init(@ViewBuilder content:()->Content){self.content=content()}
-    var body:some View{content.padding(9).background(.black.opacity(0.62),in:RoundedRectangle(cornerRadius:16)).overlay(RoundedRectangle(cornerRadius:16).strokeBorder(.white.opacity(0.15),lineWidth:1))}
+    var body:some View{
+        content.padding(9)
+            .background(.black.opacity(0.68),in:RoundedRectangle(cornerRadius:16))
+            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(.white.opacity(0.18),lineWidth:1).allowsHitTesting(false))
+    }
+}
+struct V10HUDButtonStyle:ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration:Configuration)->some View{
+        configuration.label
+            .frame(minWidth:44,minHeight:44)
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed && !reduced ? 0.94:1)
+            .opacity(configuration.isPressed ? 0.74:1)
+            .animation(V10HUDMotion.selection(reduced),value:configuration.isPressed)
+    }
 }
 struct V10TouchStick:View{
     let driving:Bool
+    var size:Double=112
     let action:(Double,Double)->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState private var tracking=false
     @State private var knob=CGSize.zero
+    private var radius:Double{size*36/112}
+    private func release(){
+        action(0,0)
+        withAnimation(V10HUDMotion.selection(reduced)){knob = .zero}
+    }
     var body:some View {
         ZStack{
-            Circle().fill(.black.opacity(0.48)).frame(width:112,height:112)
-            Circle().strokeBorder(.white.opacity(0.24),lineWidth:1).frame(width:112,height:112)
-            if driving{Image(systemName:"steeringwheel").font(.system(size:40)).rotationEffect(.degrees(Double(knob.width)*1.5))}
-            else{Circle().fill(.white.opacity(0.65)).frame(width:40,height:40).offset(knob)}
-        }.contentShape(Circle()).gesture(DragGesture(minimumDistance:0).onChanged{v in
-            let factor=max(1,hypot(v.translation.width,v.translation.height)/36)
-            knob=CGSize(width:v.translation.width/factor,height:v.translation.height/factor)
-            action(Double(knob.width/36),driving ? 0:Double(knob.height/36))
-        }.onEnded{_ in knob = .zero;action(0,0)})
-        .onDisappear{knob = .zero;action(0,0)}
+            Circle().fill(.black.opacity(0.48)).frame(width:size,height:size)
+            Circle().strokeBorder(.white.opacity(tracking ? 0.65:0.24),lineWidth:1).frame(width:size,height:size)
+            if driving{Image(systemName:"steeringwheel").font(.system(size:size*0.36)).rotationEffect(.degrees(Double(knob.width)*1.5))}
+            else{Circle().fill(.white.opacity(0.72)).frame(width:size*0.36,height:size*0.36).offset(knob)}
+        }.contentShape(Circle()).gesture(DragGesture(minimumDistance:0)
+            .updating($tracking){_,state,_ in state=true}
+            .onChanged{v in
+                let factor=max(1,hypot(v.translation.width,v.translation.height)/radius)
+                knob=CGSize(width:v.translation.width/factor,height:v.translation.height/factor)
+                action(Double(knob.width/radius),driving ? 0:Double(knob.height/radius))
+            }.onEnded{_ in release()})
+        .onChange(of:tracking){if !$0{release()}}
+        .onDisappear{release()}
         .accessibilityLabel(driving ? "Steering":"Move observer")
+        .accessibilityIdentifier("nyc.control.stick")
     }
 }
 struct V10TouchPedal:View {
-    let title:String;let icon:String;let action:(Bool)->Void
+    let title:String;let icon:String
+    var width:Double=64
+    var height:Double=94
+    let action:(Bool)->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState private var tracking=false
     @State private var held=false
+    private func release(){if held{held=false;action(false)}}
     var body:some View {
-        VStack(spacing:6){Image(systemName:icon).font(.title2);Text(title).font(.system(size:10,weight:.bold))}
-        .frame(width:64,height:94)
+        VStack(spacing:4){Image(systemName:icon).font(.title2);Text(title).font(.system(size:9,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)}
+        .frame(width:width,height:height)
         .background(held ? Color.yellow.opacity(0.65):Color.black.opacity(0.62),in:RoundedRectangle(cornerRadius:18))
-        .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.white.opacity(0.24),lineWidth:1))
-        .contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged{_ in if !held{held=true;action(true)}}.onEnded{_ in held=false;action(false)})
-        .onDisappear{held=false;action(false)}
+        .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.white.opacity(held ? 0.65:0.24),lineWidth:1).allowsHitTesting(false))
+        .scaleEffect(held && !reduced ? 0.96:1)
+        .animation(V10HUDMotion.selection(reduced),value:held)
+        .contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0)
+            .updating($tracking){_,state,_ in state=true}
+            .onChanged{_ in if !held{held=true;action(true);V10HUDMotion.feedback()}}
+            .onEnded{_ in release()})
+        .onChange(of:tracking){if !$0{release()}}
+        .onDisappear{release()}
         .accessibilityLabel(title)
+        .accessibilityIdentifier("nyc.control."+title)
     }
 }

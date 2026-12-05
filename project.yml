@@ -52,3 +52,33 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.nativeRC
           MARKETING_VERSION: "0.8.0"
           INFOPLIST_KEY_CFBundleDisplayName: "NYC Native RC"
+  NYCV10UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/Native/UITests
+    dependencies:
+      - target: VeilLinkNYC
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.uiTests
+        TEST_TARGET_NAME: VeilLinkNYC
+schemes:
+  VeilLinkNYC:
+    build:
+      targets:
+        VeilLinkNYC: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  NYCV10UI:
+    build:
+      targets:
+        VeilLinkNYC: all
+        NYCV10UITests: [test]
+    test:
+      config: NativeRC
+      targets:
+        - NYCV10UITests
