@@ -51,3 +51,16 @@ fragment float4 nycV9HDRFixture(float4 pos [[position]]){
     float value=pos.x<1?0.18:pos.x<2?1.0:4.0;
     return float4(value,value,value,1);
 }
+
+fragment float4 nycV9ScreenFixture(float4 pixel [[position]],depth2d<float> depth [[texture(0)]]){
+    // Real depth target cleared to a plane at camera-space z=10.
+    // Central ray hits; lateral ray leaves the viewport and must miss.
+    float3 ray=pixel.x<1?float3(0,0,1):float3(1,0,0);
+    float3 hit=v9TraceReflection(depth,float3(0,0,2),ray,1.0f,24u);
+    constexpr sampler ns(filter::nearest,address::clamp_to_edge);
+    float z=v9ViewDepth(depth.sample(ns,float2(.5)));
+    float3 point=v9ViewPoint(float2(.25,.75),depth.sample(ns,float2(.5)),1.0f);
+    bool projection=abs(z-10)<.01f&&length(v9Project(point,1)-float2(.25,.75))<.0001f;
+    bool valid=pixel.x<1?hit.z>.9f&&length(hit.xy-float2(.5))<.01f:hit.z==0;
+    return float4(valid?1:0,projection?1:0,0,1);
+}

@@ -36,7 +36,7 @@ assert initial["pass"] and initial["actual_landscape"] and initial["runtime_gate
 assert initial["same_command_first_frame"] and initial["gpu_culling_selftest"] and initial["metric_samples"]>=5
 assert initial["gpu_completed_street_triangles"]>100 and initial["gpu_completed_tree_instances"]>0
 assert initial["vehicle_counts_valid"]
-assert initial["gpu_counts_valid"] and initial["gpu_shadow_selftest"] and initial["gpu_hdr_selftest"] and not initial["runtime_failure"]
+assert initial["gpu_counts_valid"] and initial["gpu_shadow_selftest"] and initial["gpu_hdr_selftest"] and initial["gpu_screen_selftest"] and not initial["runtime_failure"]
 assert resume["pass"] and resume["checkpoint_restored"] and resume["new_first_frame"] and not resume["failure"]
 assert initial["runtime_session"] and resume["session"] and initial["runtime_session"]!=resume["session"]
 with (visual/initial["screenshot"]).open("rb") as f:assert digest_stream(f)==initial["screenshotSHA256"]

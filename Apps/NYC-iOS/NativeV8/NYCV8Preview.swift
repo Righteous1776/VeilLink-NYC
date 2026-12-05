@@ -392,6 +392,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
+                hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
+                    guard let self else{return}
+                    self.logger.notice("V9_SCREEN_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")
+                    self.model.journal.record("screenSelfTest",pass ? "pass":"fail")
+                    if !pass {self.fatal("Screen-space depth and reflection self-test failed")}
+                }
                 hdr?.verify(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
                     self.logger.notice("V9_HDR_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")

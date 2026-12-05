@@ -9,6 +9,7 @@ final class V9HDRRenderer {
     private struct Screen {var camera:SIMD4<Float>;var mode:SIMD4<Float>;var flags:SIMD4<UInt32>}
     private let pipeline:MTLRenderPipelineState
     private let fixture:MTLRenderPipelineState
+    private let screenFixture:MTLRenderPipelineState
     private let lock=NSLock()
     private var targets:[MTLTexture?]=[nil,nil]
     private var depths:[MTLTexture?]=[nil,nil]
@@ -22,6 +23,9 @@ final class V9HDRRenderer {
         d.fragmentFunction=library.makeFunction(name:"nycV9HDRFixture")
         d.colorAttachments[0].pixelFormat = .rgba16Float
         fixture=try device.makeRenderPipelineState(descriptor:d)
+        guard let testFS=library.makeFunction(name:"nycV9ScreenFixture") else{throw V8PackError.invalid("Missing screen-space fixture")}
+        d.fragmentFunction=testFS;d.colorAttachments[0].pixelFormat = .rgba8Unorm
+        screenFixture=try device.makeRenderPipelineState(descriptor:d)
     }
     // Use production HDR composite and actual half-float render target.
     // Read three output pixels at 0.18, 1 and 4 scene radiance.
@@ -34,7 +38,7 @@ final class V9HDRRenderer {
               let command=queue.makeCommandBuffer(),let read=device.makeBuffer(length:256,options:.storageModeShared) else{completion(false);return}
         let dd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:3,height:1,mipmapped:false)
         dd.storageMode = .private;dd.usage=[.shaderRead,.renderTarget]
-        guard let dummyDepth=device.makeTexture(descriptor:dd) else{completion(false);return}
+        guard let dummyDepth=device.makeTexture(descriptor:dd),clearDepth(command:command,texture:dummyDepth,value:1) else{completion(false);return}
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=scene;pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
@@ -49,6 +53,40 @@ final class V9HDRRenderer {
         command.addCompletedHandler{cb in
             let p=read.contents().assumingMemoryBound(to:UInt8.self)
             completion(cb.status == .completed && p[0]>60 && p[0]<p[4] && p[4]<p[8] && p[8]<=255)
+        }
+        command.commit()
+    }
+    private func clearDepth(command:MTLCommandBuffer,texture:MTLTexture,value:Double)->Bool {
+        let p=MTLRenderPassDescriptor()
+        p.depthAttachment.texture=texture;p.depthAttachment.loadAction = .clear
+        p.depthAttachment.storeAction = .store;p.depthAttachment.clearDepth=value
+        guard let e=command.makeRenderCommandEncoder(descriptor:p) else{return false}
+        e.endEncoding();return true
+    }
+    func verifyScreen(device:MTLDevice,queue:MTLCommandQueue,completion:@escaping(Bool)->Void){
+        let dd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:64,height:64,mipmapped:false)
+        dd.storageMode = .private;dd.usage=[.renderTarget,.shaderRead]
+        let cd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:2,height:1,mipmapped:false)
+        cd.storageMode = .private;cd.usage=[.renderTarget]
+        // Matches projection of z=10 with near=.5 and far=1600.
+        let plane=(1600.0-1600.0*0.5/10.0)/(1600.0-0.5)
+        guard let depth=device.makeTexture(descriptor:dd),let output=device.makeTexture(descriptor:cd),
+              let command=queue.makeCommandBuffer(),let read=device.makeBuffer(length:256,options:.storageModeShared),
+              clearDepth(command:command,texture:depth,value:plane) else{completion(false);return}
+        let p=MTLRenderPassDescriptor()
+        p.colorAttachments[0].texture=output;p.colorAttachments[0].loadAction = .dontCare
+        p.colorAttachments[0].storeAction = .store
+        guard let e=command.makeRenderCommandEncoder(descriptor:p) else{completion(false);return}
+        e.setRenderPipelineState(screenFixture);e.setFragmentTexture(depth,index:0)
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
+        guard let b=command.makeBlitCommandEncoder() else{completion(false);return}
+        b.copy(from:output,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
+               sourceSize:MTLSize(width:2,height:1,depth:1),to:read,destinationOffset:0,
+               destinationBytesPerRow:256,destinationBytesPerImage:256)
+        b.endEncoding()
+        command.addCompletedHandler{cb in
+            let bytes=read.contents().assumingMemoryBound(to:UInt8.self)
+            completion(cb.status == .completed && bytes[0]>250 && bytes[1]>250 && bytes[4]>250 && bytes[5]>250)
         }
         command.commit()
     }
