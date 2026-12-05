@@ -2,6 +2,7 @@
 import {build} from 'esbuild';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
@@ -15,6 +16,7 @@ await build({
     import * as THREE from 'three/webgpu';
     import {buildCityGrid} from './city-grid.js';
     import {buildBoroughs} from './boroughs.js';
+    const capturedLandmarkRGB = ${capturedLandmarkRGB.toString()};
     globalThis.nycCaptureScenery=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), bridges=buildBoroughs(scene,{sidewalks:[]});
       if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
@@ -28,7 +30,7 @@ await build({
         if(n%3)throw Error('nontriangle mesh');
         // Material base colors are approximate when a TSL color node overrides
         // them; positions and transformations are extracted from the actual mesh.
-        const rgb=override??(obj.material?.color?.getHex()??0xb0b6bb);
+        const rgb=override??capturedLandmarkRGB(obj.material);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
         for(let inst=0;inst<count;inst++){
@@ -68,7 +70,7 @@ await build({
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
       if(resolve(args.path)!==borough)return;
-      const source=await readFile(args.path,'utf8');
+      const source=injectLandmarkSwatches(await readFile(args.path,'utf8'));
       const begin='  // Buildings (generic grid blocks + skyline signatures + island & landmark buildings) in chunked instanced meshes';
       const boundary='  // East River bridges, and the Roosevelt Island Tramway beside the Queensboro Bridge (before the island\'s trees,';
       const finish='  bridgeParts.build(group, { castShadow: true });';
