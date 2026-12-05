@@ -37,6 +37,7 @@ final class V12SimulationHost {
     private let audio:V12CityAudio
     private var audioMixer=V12AudioMixer()
     private var audioElapsed=0.0
+    private var lastProbeTime:Double = -1
     private let world=nyc_world_create()
     var ready:Bool {world != nil}
     private let physics=V8PhysicsBridge()
@@ -146,6 +147,9 @@ final class V12SimulationHost {
         if let frame,model.journal.accepts(epoch){
             exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)
             updateAudio(frame,epoch:epoch,pressure:p)
+            if model.architectureProbeEnabled && now-lastProbeTime>=0.25 {
+                lastProbeTime=now;model.publishArchitectureProbe(tick:worldAuthority.clock.tick,epoch:epoch,now:now)
+            }
         }
     }
     private func updateAudio(_ f:V12SimulationFrame,epoch:UInt64,pressure:UInt32){

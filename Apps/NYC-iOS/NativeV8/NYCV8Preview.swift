@@ -11,6 +11,27 @@ import UniformTypeIdentifiers
 final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     @Published var phaseLabel = "boot"
+    @Published private(set) var architectureProbe="waiting"
+    let architectureProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-render-admission-hold")
+    private var admissionHoldStart:Double?
+    // Explicit simulator acceptance probe only: withhold new draw admissions,
+    // not GPU completion and not fake hardware failure. No normal-mode effect.
+    func shouldHoldRender(now:Double)->Bool{
+        guard architectureProbeEnabled,journal.hasCurrentRenderProof() else{return false}
+        lock.lock();defer{lock.unlock()}
+        if admissionHoldStart==nil{admissionHoldStart=now}
+        return now-(admissionHoldStart ?? now)<10
+    }
+    func publishArchitectureProbe(tick:UInt64,epoch:UInt64,now:Double){
+        guard architectureProbeEnabled else{return}
+        lock.lock();let start=admissionHoldStart;lock.unlock()
+        let stage=start.map{now-$0<10 ? "hold":"resumed"} ?? "waiting"
+        let frames=journal.snapshot().frames
+        DispatchQueue.main.async{[weak self] in
+            guard let self,self.journal.accepts(epoch) else{return}
+            self.architectureProbe="\(stage) tick=\(tick) frames=\(frames)"
+        }
+    }
     let journal=V8RuntimeJournal()
     let performance=V8PerformanceWindow()
     let frameGovernor=V10FrameGovernor()
@@ -263,7 +284,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase")}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")}}
                         }
                     }
                     Spacer()
@@ -680,6 +701,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard !simulationPaused && phase != .failed && phase != .suspended else{return}
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
+        if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
         defer { if !submitted { frames.signal() } }

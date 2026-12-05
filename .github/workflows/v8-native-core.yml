@@ -50,6 +50,11 @@ jobs:
           /tmp/v12-weather-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
           /tmp/v12-audio-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
+          /tmp/v12-runtime-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
+          /tmp/v12-checkpoint-early-test
+          python3 Tests/Native/architecture-acceptance.py --self-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
           /tmp/v10-hud-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
@@ -219,6 +224,7 @@ jobs:
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" test
           mkdir -p Build/V10UIEvidence
           xcrun xcresulttool get test-results summary --path Build/V10UI.xcresult > Build/V10UIEvidence/summary.json
+          xcrun xcresulttool get test-results tests --path Build/V10UI.xcresult > Build/V10UIEvidence/tests.json
           python3 Tests/Native/write-ui-evidence.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -250,10 +256,13 @@ jobs:
           name: NYC-V11-UI-Evidence
           path: Build/V10UIEvidence
       - run: python3 Tests/Native/verify-rc-evidence.py
+      - run: python3 Tests/Native/architecture-acceptance.py --report Build/V8RC/architecture-acceptance.json
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V11-RC1-Automated-Acceptance
-          path: Build/V8RC/automated-acceptance.json
+          path: |
+            Build/V8RC/automated-acceptance.json
+            Build/V8RC/architecture-acceptance.json
           if-no-files-found: error
   world-compiler:
     runs-on: ubuntu-24.04

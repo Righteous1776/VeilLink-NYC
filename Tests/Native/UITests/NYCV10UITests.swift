@@ -3,9 +3,15 @@ import XCTest
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
     func testHUDMapRoundTripAndModeRequest(){
+        exerciseHUD(candidate:false)
+    }
+    func testCandidateHUDMapRoundTripAndModeRequest(){
+        exerciseHUD(candidate:true)
+    }
+    private func exerciseHUD(candidate:Bool){
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v8-native-preview"]
+        app.launchArguments=["--nyc-v8-native-preview"]+(candidate ? ["--nyc-v12-simulation-candidate"]:[])
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
         let phase=app.staticTexts["nyc.runtime.phase"]
@@ -61,6 +67,37 @@ final class NYCV10UITests:XCTestCase {
         }
         let outcomes=XCTAttachment(string:"Accepted: "+accepted.joined(separator:", ")+"; Rejected: "+rejected.joined(separator:", "))
         outcomes.name="Actual spawn outcomes; rejected does not prove travel";outcomes.lifetime = .keepAlways;add(outcomes)
-        let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name="V10 HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
+        let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name=(candidate ? "V12 candidate":"V10 legacy")+" HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
+    }
+    // Real candidate simulation, actual offline world, no new render admission.
+    // This does not hold physical GPU commands or simulate a hardware hang.
+    func testCandidateSimulationDuringRenderAdmissionHold(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate","--nyc-v12-test-render-admission-hold"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let probe=app.staticTexts["nyc.architecture.probe"]
+        XCTAssertTrue(probe.waitForExistence(timeout:100))
+        expectation(for:NSPredicate(format:"label BEGINSWITH %@","hold tick="),evaluatedWith:probe)
+        waitForExpectations(timeout:100)
+        func sample()->(UInt64,UInt64)?{
+            let parts=probe.label.split(separator:" ")
+            guard parts.count==3,parts[0]=="hold",parts[1].hasPrefix("tick="),parts[2].hasPrefix("frames="),
+                  let tick=UInt64(parts[1].dropFirst(5)),let frames=UInt64(parts[2].dropFirst(7)) else{return nil}
+            return (tick,frames)
+        }
+        // Allow commands admitted before the hold to finish normally.
+        Thread.sleep(forTimeInterval:1)
+        guard let before=sample() else{XCTFail("Missing first hold sample");return}
+        Thread.sleep(forTimeInterval:1.5)
+        guard let after=sample() else{XCTFail("Missing second hold sample");return}
+        XCTAssertGreaterThan(after.0,before.0,"Candidate world tick must advance with no new render admissions")
+        XCTAssertEqual(after.1,before.1,"No additional qualifying render completions during measured window")
+        let attachment=XCTAttachment(string:"same session hold tick \(before.0)->\(after.0), GPU completed frame count \(before.1)->\(after.1)")
+        attachment.name="Actual independent simulation evidence";attachment.lifetime = .keepAlways;add(attachment)
+        expectation(for:NSPredicate(format:"label BEGINSWITH %@","resumed tick="),evaluatedWith:probe)
+        waitForExpectations(timeout:20)
+        let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name="Candidate after admission hold";evidence.lifetime = .keepAlways;add(evidence)
     }
 }
