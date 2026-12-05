@@ -1,6 +1,6 @@
 # V12-RC1 / 0.12.0 — candidate delivery notes
 Status: source integration complete, automated test delivery conditional, physical and official release blocked.
-Pinned production SHA: 9a9b96a818376af5a7bcdd7efe732761c3af8b56. Native Core run: https://github.com/Righteous1776/VeilLink-NYC/actions/runs/47515046212. Do not substitute older V11 metadata or RC1 from a different SHA.
+Pinned production SHA: 92604a8cf803b10ca86fad963577cebcf284305a. Native Core run: https://github.com/Righteous1776/VeilLink-NYC/actions/runs/47516314196. Do not substitute older V11 metadata or RC1 from a different SHA.
 ## Changes since V11
 - Native living world: traffic route/signals, pedestrian population, dynamic interaction and parked sedan, shared day/weather, offline spatial audio.
 - Explicit V12 candidate runtime: independent simulation, immutable snapshots, lifecycle ACK and proof, scoped GPU/IO leases, V3 dual-slot continuation, bounded recovery and diagnostic archive. Legacy remains default and rollback available on cold launch.

@@ -9,15 +9,15 @@ on:
       source_run:
         description: "Completed pinned Native Core run ID"
         required: true
-        default: "47515046212"
+        default: "47516314196"
 permissions:
   contents: read
   actions: read
 env:
-  SOURCE_SHA: 9a9b96a818376af5a7bcdd7efe732761c3af8b56
+  SOURCE_SHA: 92604a8cf803b10ca86fad963577cebcf284305a
 jobs:
   verified-test-delivery:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '9a9b96a818376af5a7bcdd7efe732761c3af8b56') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '92604a8cf803b10ca86fad963577cebcf284305a') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
