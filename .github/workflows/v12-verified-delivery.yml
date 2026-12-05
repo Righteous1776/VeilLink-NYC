@@ -1,0 +1,75 @@
+name: V12 RC1 Verified Test Delivery
+on:
+  workflow_run:
+    workflows: ["V8 Native Core"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: "Completed pinned Native Core run ID"
+        required: true
+        default: "47515046212"
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_SHA: 9a9b96a818376af5a7bcdd7efe732761c3af8b56
+jobs:
+  verified-test-delivery:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '9a9b96a818376af5a7bcdd7efe732761c3af8b56') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate pinned run before any artifact download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          mkdir -p Build
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > Build/delivery-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" > Build/delivery-jobs.json
+          python3 Tools/Release/verify-v12-delivery.py --self-test
+          python3 Tools/Release/verify-v12-delivery.py --check-run --sha "$SOURCE_SHA" --run-id "$SOURCE_RUN"
+          echo "SOURCE_RUN=$SOURCE_RUN" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V12-RC1-UNSIGNED-arm64
+          path: Build/V8RC
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V12-RC1-Automated-Acceptance
+          path: Build/V8RC
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-Simulator-Visual-Evidence
+          path: Build/V8Visual
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V12-UI-Evidence
+          path: Build/V10UIEvidence
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - name: Reverify and consolidate unsigned test delivery
+        run: |
+          set -euo pipefail
+          # Use the exact verifier scripts from the tested production tree.
+          git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          git show "$SOURCE_SHA:Tests/Native/verify-rc-evidence.py" > Tests/Native/verify-rc-evidence.py
+          git show "$SOURCE_SHA:Tests/Native/architecture-acceptance.py" > Tests/Native/architecture-acceptance.py
+          GITHUB_SHA="$SOURCE_SHA" python3 Tools/Release/verify-v12-delivery.py --sha "$SOURCE_SHA" --run-id "$SOURCE_RUN"
+          (cd Build/V12Delivery && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V12-RC1-VERIFIED-UNSIGNED-TEST-DELIVERY
+          path: Build/V12Delivery/
+          if-no-files-found: error
