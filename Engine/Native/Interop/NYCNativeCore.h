@@ -88,6 +88,9 @@ void nyc_traffic_set_target(NYCTraffic *traffic,uint32_t target);
 void nyc_traffic_enable_fleet(NYCTraffic *traffic,uint32_t enabled);
 uint32_t nyc_traffic_vehicle_kind(uint32_t id,uint32_t enabled);
 float nyc_traffic_vehicle_radius(const NYCTraffic *traffic,uint32_t id);
+// Directed lane OD query; returns lane count including origin and destination.
+// Zero = unreachable, expansion bound or output capacity exceeded; no partial path.
+uint32_t nyc_traffic_route(const NYCTraffic *traffic,uint32_t from,uint32_t to,uint32_t *out,uint32_t capacity);
 uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
 // Copied synthetic approach states, nearest first, no internal pointers escape.
 enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };

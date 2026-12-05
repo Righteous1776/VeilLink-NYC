@@ -151,6 +151,16 @@ int main(){
     for(int i=0;i<10;++i)nyc_traffic_step(fleet,0,0,.1);
     assert(nyc_traffic_copy(fleet,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].speed<1.2&&poses[0].speed>1);
     nyc_traffic_destroy(fleet);
+    // Real directed OD path through multiple connectors, not local greedy choice.
+    const NYCLane odLanes[]={{0,0,1,0,20},{30,0,1,0,20},{60,0,1,0,20},{90,0,1,0,20},{0,40,1,0,20}};
+    const NYCLaneLink odLinks[]={{0,1,20,0,23,0,27,0,30,0},{1,2,50,0,53,0,57,0,60,0},{2,3,80,0,83,0,87,0,90,0}};
+    auto*od=nyc_traffic_create(odLanes,5);assert(od&&nyc_traffic_set_links(od,odLinks,3));
+    uint32_t route[8]{};
+    assert(nyc_traffic_route(od,0,3,route,8)==4&&route[0]==0&&route[1]==1&&route[2]==2&&route[3]==3);
+    assert(nyc_traffic_route(od,3,0,route,8)==0);
+    assert(nyc_traffic_route(od,0,4,route,8)==0);
+    assert(nyc_traffic_route(od,0,3,route,2)==0);
+    nyc_traffic_destroy(od);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }
