@@ -1175,6 +1175,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w),parked:frame.parked)
         let completedStatic = staticTriangles
+        // Expected geometry derives from the same validated resident chunks
+        // selected for this frame, not a global Midtown instance threshold.
+        let expectedMassing=snapshot.chunks.reduce(0){$0+$1.vertices.count/3}+skyline.chunks.reduce(0){$0+$1.vertices.count/3}
+        let expectedStatic=staticSnapshot.chunks.reduce(0){$0+$1.vertices.count/3}
+        let expectedTerrain=terrainRenderer?.expectedTriangles ?? 0
+        let terrainReady=terrainRenderer?.activeReady == true
+        let proofWidth=drawable.texture.width,proofHeight=drawable.texture.height
+        let proofBuild=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""
         let hasLines = count3D > 0
         let semaphore = frames
         guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{return}
@@ -1185,7 +1193,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
-            let accepted=journal.finishGPUFrame(receipt)
+            // Read indirect GPU counts before releasing this frame slot.
+            let candidateResult:(accepted:Bool,first:Bool,qualified:Bool)?
+            if separateSimulation && cb.status == .completed {
+                let evidence=V8RuntimeJournal.SceneEvidence(build:proofBuild,session:journal.session,epoch:frameEpoch,tick:frame.tick,
+                    width:proofWidth,height:proofHeight,x:stats.x,z:stats.z,altitude:flying ? flight.altitude:0,
+                    flying:flying,resourcesReady:resourcesReady,terrainReady:terrainReady,
+                    expectedMassing:expectedMassing,encodedMassing:count3D,expectedStatic:expectedStatic,encodedStatic:completedStatic,
+                    expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0)
+                candidateResult=journal.completeScene(receipt,evidence:evidence,issue:issue)
+            }else{candidateResult=nil}
+            let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt)
             guard accepted,let self else{return}
             if cb.status != .completed {
                 let detail="GPU \(cb.error?.localizedDescription ?? "command error")"
@@ -1199,7 +1217,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             else {
                 guard journal.accepts(frameEpoch) else{return}
-                let first=journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
+                let first=candidateResult?.first ?? journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -1236,7 +1254,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && count3D>100 && completedStatic>100 && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
                         model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)

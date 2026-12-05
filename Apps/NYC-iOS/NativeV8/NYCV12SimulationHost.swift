@@ -24,6 +24,7 @@ struct V12SimulationFrame {
     let physicsError,actorError:String?
     let parked:V12ParkedSedan?
     let seconds:Double
+    let tick:UInt64
     let camera:V12CameraSnapshot?
     let continuation:V12CheckpointState?
 }
@@ -405,7 +406,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

@@ -39,6 +39,32 @@ final class V8RuntimeJournal {
         let simulationFreezeEpoch,renderProofEpoch:UInt64?
         let pendingFreezeEpoch:UInt64?
         let retirement:RetirementStatus
+        let lastSceneEvidence:SceneEvidence?
+        let lastSceneReceipt:UInt64?
+    }
+    /// Encoded geometry from this command, never a CPU-only readiness claim.
+    /// Counts certify geometry submission/completion, not pixel visibility.
+    struct SceneEvidence:Codable {
+        let build,session:String
+        let epoch,tick:UInt64
+        let width,height:Int
+        let x,z,altitude:Double
+        let flying,resourcesReady,terrainReady:Bool
+        let expectedMassing,encodedMassing,expectedStatic,encodedStatic:Int
+        let expectedTerrain,encodedTerrain,boroughVisible:Int
+        var classification:String? {
+            guard build.utf8.count==40,build.allSatisfy({"0123456789abcdef".contains($0)}),
+                  width>0,height>0,width<=16384,height<=16384,x.isFinite,z.isFinite,altitude.isFinite,
+                  abs(x)<=1_000_000,abs(z)<=1_000_000,resourcesReady else{return nil}
+            let counts=[expectedMassing,encodedMassing,expectedStatic,encodedStatic,expectedTerrain,encodedTerrain,boroughVisible]
+            guard counts.allSatisfy({$0>=0 && $0<=100_000_000}),encodedMassing==expectedMassing,encodedStatic==expectedStatic,
+                  encodedTerrain==expectedTerrain else{return nil}
+            if encodedMassing>100 && encodedStatic>100{return "urban"}
+            // Require real non-water world geometry, not the analytic harbor
+            // plane, sky, actors, HUD or a successful empty command.
+            guard terrainReady,encodedStatic>0 || encodedTerrain>0 else{return nil}
+            return flying && altitude>=20 ? "airborne-land":"sparse-land"
+        }
     }
     struct GPUReceipt:Equatable {
         let epoch,id:UInt64
@@ -68,6 +94,8 @@ final class V8RuntimeJournal {
         let gpuOutstanding,leases,ioTickets:Int
         var drained:Bool {epoch != nil && acknowledged.count==RetirementOwner.allCases.count && gpuOutstanding==0 && leases==0 && ioTickets==0}
     }
+    private var lastSceneEvidence:SceneEvidence?
+    private var lastSceneReceipt:UInt64?
     private var retirementEpoch:UInt64?
     private var retirementACK=Set<RetirementOwner>()
     func beginRetirement()->UInt64{
@@ -167,7 +195,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked())
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -200,6 +228,36 @@ final class V8RuntimeJournal {
         let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
         return current
+    }
+    /// Candidate successful GPU completion: consume the exact receipt and
+    /// qualify its evidence atomically. A stale or duplicate callback cannot
+    /// advance frame counters, certify a scene, or revive a retired session.
+    func completeScene(_ receipt:GPUReceipt,evidence:SceneEvidence,issue:String?,now:Double=ProcessInfo.processInfo.systemUptime)->(accepted:Bool,first:Bool,qualified:Bool){
+        lock.lock();defer{lock.unlock()}
+        guard outstanding[receipt.id]==receipt else{return (false,false,false)}
+        outstanding.removeValue(forKey:receipt.id)
+        lastGPUProgress=outstanding.isEmpty ? nil:now
+        guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed else{
+            staleCallbacks &+= 1;return (false,false,false)
+        }
+        frames+=1
+        guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{return (true,false,false)}
+        // Out-of-order completions may retire their own leases but never
+        // replace a newer proof record.
+        if lastSceneReceipt.map({receipt.id>$0}) ?? true {
+            lastSceneEvidence=evidence;lastSceneReceipt=receipt.id
+        }
+        if renderProofEpoch != epoch {
+            renderProofEpoch=epoch
+            append("scope","qualifying scene \(scene) epoch \(epoch) receipt \(receipt.id) tick \(evidence.tick)")
+        }
+        if firstFrameMS==nil {
+            firstFrameMS=elapsed();phase = .firstFrame
+            append("firstFrame","scene=\(scene) massing=\(evidence.encodedMassing) static=\(evidence.encodedStatic) terrain=\(evidence.encodedTerrain)")
+            return (true,true,true)
+        }
+        if phase == .firstFrame {phase = .running;append("phase","running")}
+        return (true,false,true)
     }
     // Called from a separate monotonic timer; do not free Metal leases or
     // attempt recovery when a GPU command has not actually completed.

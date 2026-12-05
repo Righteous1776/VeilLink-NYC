@@ -16,6 +16,8 @@ final class V8TerrainRenderer {
     private(set) var gpuBytes=0
     private(set) var pending=0
     private(set) var libertyTriangles=0
+    private(set) var activeReady=false
+    private(set) var expectedTriangles=0
     init(directory:URL){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain)}
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
@@ -27,7 +29,8 @@ final class V8TerrainRenderer {
         }}
         let snap=store.reconcile(demands,trim:pressure>=2)
         error=snap.error;cpuBytes=snap.bytes;pending=snap.pending
-        opened=snap.opened;openFailure=snap.openFailure
+        opened=snap.opened;openFailure=snap.openFailure;activeReady=snap.activeReady
+        expectedTriangles=snap.chunks.reduce(0){$0+$1.vertices.count/3}
         let current=Set(snap.chunks.map(\.id))
         buffers=buffers.filter{current.contains($0.key)}
         attributeBuffers=attributeBuffers.filter{current.contains($0.key)}

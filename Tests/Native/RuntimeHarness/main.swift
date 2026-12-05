@@ -191,3 +191,35 @@ retiring.resources.releaseIO(retiringIO)
 precondition(retiring.retirementStatus().drained)
 precondition(!retiring.completed(massing:500,triangles:500,issue:nil,scope:retirementEpoch))
 print("V12 retirement: real owner ACKs, admission closed, GPU/IO leases drained, stale proof rejected PASS")
+
+let sceneJournal=V8RuntimeJournal()
+sceneJournal.transition(.streaming)
+func scene(_ e:UInt64,mass:Int=0,ground:Int=0,terrain:Int=0,encodedTerrain:Int?=nil,ready:Bool=true,flying:Bool=false,build:String=String(repeating:"a",count:40),session:String?=nil)->V8RuntimeJournal.SceneEvidence{
+    .init(build:build,session:session ?? sceneJournal.session,epoch:e,tick:42,width:844,height:390,x:12,z:34,altitude:flying ? 80:0,flying:flying,resourcesReady:ready,terrainReady:ready,
+          expectedMassing:mass,encodedMassing:mass,expectedStatic:ground,encodedStatic:ground,expectedTerrain:terrain,encodedTerrain:encodedTerrain ?? terrain,boroughVisible:0)
+}
+let sceneEpoch=sceneJournal.scope()
+func completeSceneFixture(_ value:V8RuntimeJournal.SceneEvidence)->(accepted:Bool,first:Bool,qualified:Bool){
+    let receipt=sceneJournal.beginGPUFrame(epoch:sceneJournal.scope())!
+    return sceneJournal.completeScene(receipt,evidence:value,issue:nil)
+}
+precondition(!completeSceneFixture(scene(sceneEpoch)).qualified)
+precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,encodedTerrain:0)).qualified)
+precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,ready:false)).qualified)
+precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,build:"")).qualified)
+precondition(!completeSceneFixture(scene(sceneEpoch,terrain:10,session:"other")).qualified)
+precondition(completeSceneFixture(scene(sceneEpoch,terrain:10)).first)
+precondition(sceneJournal.diagnosticSnapshot().lastSceneEvidence?.classification=="sparse-land")
+precondition(completeSceneFixture(scene(sceneEpoch,terrain:10,flying:true)).qualified)
+precondition(sceneJournal.diagnosticSnapshot().lastSceneEvidence?.classification=="airborne-land")
+precondition(completeSceneFixture(scene(sceneEpoch,mass:200,ground:200)).qualified)
+precondition(sceneJournal.diagnosticSnapshot().lastSceneEvidence?.classification=="urban")
+let sceneOld=sceneJournal.beginGPUFrame(epoch:sceneEpoch)!
+sceneJournal.setSurfacePaused(true);sceneJournal.setSurfacePaused(false)
+precondition(!sceneJournal.completeScene(sceneOld,evidence:scene(sceneEpoch,terrain:10),issue:nil).accepted)
+precondition(!sceneJournal.completeScene(sceneOld,evidence:scene(sceneEpoch,terrain:10),issue:nil).accepted)
+precondition(!sceneJournal.hasCurrentRenderProof())
+let currentScene=sceneJournal.scope()
+precondition(completeSceneFixture(scene(currentScene,terrain:10)).qualified)
+precondition(sceneJournal.hasCurrentRenderProof())
+print("V12 scene evidence: dense/sparse/airborne land, missing geometry and stale/duplicate receipts PASS")
