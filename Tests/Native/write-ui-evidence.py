@@ -9,7 +9,7 @@ assert summary["passedTests"]>=1 and summary["failedTests"]==0,summary
 app=Path("Build/V10UITestDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app")
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC"
-assert info["CFBundleShortVersionString"]=="0.10.0" and info["NYCReleaseCandidate"]=="V10-RC1"
+assert info["CFBundleShortVersionString"]=="0.11.0" and info["NYCReleaseCandidate"]=="V11-RC1"
 assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"]
 result={"schema":1,"commit":info["NYCBuildCommit"],"candidate":info["NYCReleaseCandidate"],"configuration":"NativeRC",
         "passedTests":summary["passedTests"],"failedTests":summary["failedTests"],"summarySHA256":hashlib.sha256(data).hexdigest(),

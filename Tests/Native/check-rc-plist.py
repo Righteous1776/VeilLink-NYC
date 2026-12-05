@@ -4,11 +4,14 @@ import os,plistlib,sys
 from pathlib import Path
 p=Path(sys.argv[1])/"Info.plist"
 info=plistlib.loads(p.read_bytes())
-expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleShortVersionString":"0.10.0","NYCReleaseCandidate":"V10-RC1","NYCBuildCommit":os.environ["GITHUB_SHA"]}
+expected={"CFBundleIdentifier":"com.zeostudio.VeilLinkNYC.nativeRC","CFBundleShortVersionString":"0.11.0","NYCReleaseCandidate":"V11-RC1","NYCBuildCommit":os.environ["GITHUB_SHA"]}
 for k,v in expected.items():
     if info.get(k)!=v:
         raise SystemExit(f"RC Info.plist mismatch: {k}: expected {v!r}, actual {info.get(k)!r}")
 assert info.get("CFBundleExecutable")=="VeilLinkNYC",info.get("CFBundleExecutable")
 assert "UIInterfaceOrientationLandscapeLeft" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"
 assert "UIInterfaceOrientationLandscapeRight" in info.get("UISupportedInterfaceOrientations",[]),"landscape declaration missing"
-print("RC metadata verified:",expected)
+assert (p.parent/"Assets.car").is_file(),"compiled icon asset catalog absent"
+icons=info.get("CFBundleIcons",{}).get("CFBundlePrimaryIcon",{})
+assert icons.get("CFBundleIconName")=="AppIcon" or icons.get("CFBundleIconFiles"),"primary icon not declared"
+print("RC metadata and primary app icon verified:",expected)

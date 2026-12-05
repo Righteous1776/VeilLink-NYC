@@ -10,10 +10,10 @@ sha=os.environ["GITHUB_SHA"]
 assert manifest["commit"]==sha and initial["commit"]==sha and resume["commit"]==sha
 assert initial["bundleID"]==resume["bundleID"]==manifest["bundleID"] and initial["configuration"]=="NativeRC"
 assert manifest["architecture"]=="arm64" and manifest["platform"]=="iPhoneOS"
-assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.10.0" and manifest["candidate"]=="V10-RC1"
+assert manifest["bundleID"]=="com.zeostudio.VeilLinkNYC.nativeRC" and manifest["version"]=="0.11.0" and manifest["candidate"]=="V11-RC1"
 assert initial["version"]==resume["version"]==manifest["version"]
 assert initial["candidate"]==resume["candidate"]==manifest["candidate"]
-ipa=rc/"NYC-V10-RC1-UNSIGNED.ipa"
+ipa=rc/"NYC-V11-RC1-UNSIGNED.ipa"
 def digest_stream(f):
     h=hashlib.sha256()
     for b in iter(lambda:f.read(1024*1024),b""):h.update(b)

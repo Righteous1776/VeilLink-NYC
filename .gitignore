@@ -5,3 +5,6 @@ DerivedData/
 .DS_Store
 .env
 *.ipa
+
+# Derived from the exact checked-in owner artwork by prepare-app-icon.py.
+Apps/NYC-iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png

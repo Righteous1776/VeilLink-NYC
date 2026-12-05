@@ -7,8 +7,8 @@ out=Path(sys.argv[2]).resolve()
 source=Path("Build/NativeWorld").resolve()
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC", "wrong RC bundle"
-assert info["CFBundleShortVersionString"]=="0.10.0", "wrong RC version"
-assert info["NYCReleaseCandidate"]=="V10-RC1","wrong candidate identity"
+assert info["CFBundleShortVersionString"]=="0.11.0", "wrong RC version"
+assert info["NYCReleaseCandidate"]=="V11-RC1","wrong candidate identity"
 assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"],"missing build provenance"
 assert "iPhoneOS" in info["CFBundleSupportedPlatforms"], "not an iOS device app"
 exe=app/info["CFBundleExecutable"]
@@ -31,12 +31,15 @@ for name,p in sorted(expected.items()):
     assert p.stat().st_size==q.stat().st_size and digest(p)==digest(q),name
     assets.append({"name":name,"bytes":q.stat().st_size,"sha256":digest(q)})
 assert list(app.rglob("*.metallib")),"Metal shader library missing"
+assert (app/"Assets.car").is_file(),"compiled app icon absent"
+icon=info.get("CFBundleIcons",{}).get("CFBundlePrimaryIcon",{})
+assert icon.get("CFBundleIconName")=="AppIcon" or icon.get("CFBundleIconFiles"),"primary app icon missing"
 out.mkdir(parents=True,exist_ok=True)
 stage=out/"stage"
 if stage.exists():shutil.rmtree(stage)
 payload=stage/"Payload";payload.mkdir(parents=True)
 subprocess.run(["ditto",str(app),str(payload/app.name)],check=True)
-ipa=out/"NYC-V10-RC1-UNSIGNED.ipa"
+ipa=out/"NYC-V11-RC1-UNSIGNED.ipa"
 if ipa.exists():ipa.unlink()
 subprocess.run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)],check=True)
 shutil.rmtree(stage)

@@ -28,7 +28,7 @@ commit=plist.get("NYCBuildCommit")
 assert bundle=="com.zeostudio.VeilLinkNYC.nativeRC" and commit==os.environ["GITHUB_SHA"],"simulator is not same-commit NativeRC"
 version=plist["CFBundleShortVersionString"]
 candidate=plist["NYCReleaseCandidate"]
-assert version=="0.10.0" and candidate=="V10-RC1","wrong candidate"
+assert version=="0.11.0" and candidate=="V11-RC1","wrong candidate"
 print("Declared orientations:",plist.get("UISupportedInterfaceOrientations"),flush=True)
 print("Simulator:",dev["name"],udid,flush=True)
 try:
