@@ -265,7 +265,7 @@ private struct NYCV8SessionScreen: View {
                 if !model.mobilityStatus.isEmpty {
                     HStack(spacing:6){
                         if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
-                        Text(model.mobilityStatus).font(.caption2.bold())
+                        Text(model.mobilityStatus).font(.caption2.bold()).accessibilityIdentifier("nyc.mobility.message")
                     }.padding(7).background(.black.opacity(0.8),in:Capsule()).allowsHitTesting(false)
                      .accessibilityIdentifier("nyc.mobility.status").transition(.opacity)
                 }
@@ -296,7 +296,7 @@ private struct NYCV8SessionScreen: View {
         .onAppear{map.load()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
-        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:phase == .active && !mapOpen)}
+        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in model.checkStartup(active:!paused)}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
         .onDisappear{resetInput(cancel:true);model.lifecycle(active:false)}
         .overlay {

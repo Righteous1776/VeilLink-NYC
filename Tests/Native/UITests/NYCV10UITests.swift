@@ -28,29 +28,38 @@ final class NYCV10UITests:XCTestCase {
         close.tap()
         XCTAssertTrue(map.waitForExistence(timeout:8))
         XCTAssertTrue(map.isHittable)
-        let orbit=app.buttons["nyc.mode.orbit"],walk=app.buttons["nyc.mode.walk"]
+        let orbit=app.buttons["nyc.mode.orbit"]
         XCTAssertEqual(orbit.value as? String,"Selected")
-        walk.tap()
-        // Real spawn checks may reject at the current position; require a
-        // resolved outcome, never falsely assert that the mode entered.
-        let resolved=NSPredicate(format:"value != %@", "Pending")
-        expectation(for:resolved,evaluatedWith:walk)
-        waitForExpectations(timeout:20)
-        if walk.value as? String == "Selected" {
-            let camera=app.buttons["nyc.camera"]
-            XCTAssertTrue(camera.isHittable)
-            camera.tap()
-            XCTAssertEqual(camera.value as? String,"1P")
-            camera.tap()
-            XCTAssertEqual(camera.value as? String,"3P")
-        } else {
-            XCTAssertTrue(app.staticTexts["nyc.mobility.status"].exists || app.descendants(matching:.any)["nyc.mobility.status"].exists)
-            XCTAssertEqual(orbit.value as? String,"Selected")
+        let status=app.staticTexts["nyc.mobility.message"]
+        var accepted=[String](),rejected=[String]()
+        for mode in modes.dropFirst(){
+            let button=app.buttons["nyc.mode."+mode]
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            let resolved=NSPredicate{_,_ in
+                let selected=button.value as? String == "Selected"
+                let rejection=status.exists && !status.label.isEmpty && status.label != "Checking spawn…"
+                return selected || rejection
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:resolved,object:nil)],timeout:25),.completed,"Unresolved request: "+mode)
+            if button.value as? String == "Selected" {
+                accepted.append(mode)
+                let camera=app.buttons["nyc.camera"]
+                XCTAssertTrue(camera.isHittable)
+                camera.tap()
+                XCTAssertEqual(camera.value as? String,"1P")
+                camera.tap()
+                XCTAssertEqual(camera.value as? String,"3P")
+            } else {
+                rejected.append(mode+": "+status.label)
+                XCTAssertEqual(orbit.value as? String,"Selected")
+            }
+            orbit.tap()
+            let returned=NSPredicate{_,_ in orbit.value as? String == "Selected" && !status.exists}
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:10),.completed,"Return to orbit")
         }
-        orbit.tap()
-        let returned=NSPredicate(format:"value == %@","Selected")
-        expectation(for:returned,evaluatedWith:orbit)
-        waitForExpectations(timeout:10)
+        let outcomes=XCTAttachment(string:"Accepted: "+accepted.joined(separator:", ")+"; Rejected: "+rejected.joined(separator:", "))
+        outcomes.name="Actual spawn outcomes; rejected does not prove travel";outcomes.lifetime = .keepAlways;add(outcomes)
         let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name="V10 HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
     }
 }
