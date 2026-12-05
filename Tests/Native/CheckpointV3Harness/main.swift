@@ -46,3 +46,16 @@ let parkedBytes=try JSONEncoder().encode(parked)
 precondition(parked.valid && V8ObserverCheckpoint.decode(parkedBytes)==parked)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[bike,bike]).valid)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:.init(x:20,z:30,y:0,heading:0),parkedVehicles:[bike]).valid)
+
+var waterState=state
+var regionalWater=V13SurfaceWater()
+regionalWater.seed(global:0.6,time:2)
+waterState.surfaceWater=regionalWater
+precondition(waterState.valid)
+let waterStateBytes=try JSONEncoder().encode(waterState)
+precondition(try! JSONDecoder().decode(V12CheckpointState.self,from:waterStateBytes)==waterState)
+precondition(state.surfaceWater==nil)
+let invalidWater=try JSONDecoder().decode(V13SurfaceWater.self,from:Data(#"{"values":[0.1],"fraction":0}"#.utf8))
+waterState.surfaceWater=invalidWater
+precondition(!waterState.valid)
+print("V13 checkpoint regional water extension and malformed grid rejection PASS")

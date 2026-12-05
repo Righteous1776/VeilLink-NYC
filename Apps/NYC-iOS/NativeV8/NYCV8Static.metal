@@ -117,7 +117,7 @@ fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],constant V9Enviro
 }
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -130,7 +130,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
     if(family==10u)return float4(v11Water(in,e,urban.x),1);
-    float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
+    float vis=v9ShadowVisibility(shadow,in.localPosition,n,e)*v13CloudVisibility(p,e,urban,atmosphere);
     float3 light=v9Lighting(n,p.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
     if(family==0u)return float4(v9Fog(v9Decode(in.color)*light,in.viewVector,e),1);
     float3 base=v9EnvRGB(uint(m[0].y)),emission=v9EnvRGB(uint(m[1].x))*m[1].y;

@@ -1284,7 +1284,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         var atmosphere=V13Atmosphere.uniform(hour:frame.worldHour,pressure:pressureLevel,enabled:!facadeComparison)
+        // w carries the observer coverage used by the CPU light snapshot.
+        atmosphere.w=Float(V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x)))
         encoder.setFragmentBytes(&atmosphere,length:16,index:10)
+        frame.surfaceWater.values.withUnsafeBufferPointer{p in
+            if let a=p.baseAddress{encoder.setFragmentBytes(a,length:p.count*MemoryLayout<Float>.stride,index:11)}
+        }
         let lamps=streetLights?.sample(params:params,mode:cameraMode,environment:environment,pressure:pressureLevel) ?? Array(repeating:SIMD4<Float>.zero,count:36)
         lamps.withUnsafeBufferPointer{ptr in
             if let p=ptr.baseAddress {encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}

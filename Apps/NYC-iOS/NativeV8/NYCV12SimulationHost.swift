@@ -19,6 +19,7 @@ struct V12SimulationFrame {
     let weatherUniform:SIMD4<Float>
     let worldHour:Double
     let roofCovered:Bool
+    let surfaceWater:V13SurfaceWater
     let weatherPhase:String
     let timestep:Double
     let actors:V12ActorPresentation
@@ -69,6 +70,7 @@ final class V12SimulationHost {
     private var authorityObserver:SIMD2<Double>?
     private var cycleElapsed:Double=0
     private var weather=V12Weather()
+    private var surfaceWater=V13SurfaceWater()
     private var previousTimeMode:V9TimeMode = .golden
     private var cameraRig=V10CameraRig()
     private var cadence=V12SimulationCadence()
@@ -101,6 +103,7 @@ final class V12SimulationHost {
               worldAuthority.restoreClock(tick:state.tick),weather.restore(elapsed:state.weatherElapsed,cloud:state.cloud,rain:state.rain,fog:state.fog,water:state.water,phase:phase) else{return false}
         cycleElapsed=state.cycleElapsed;previousTimeMode=t;parkedSedan=state.observer.parked
         parkedVehicles=state.observer.parkedVehicles ?? []
+        if let saved=state.surfaceWater{surfaceWater=saved}else{surfaceWater.seed(global:state.water,time:state.weatherElapsed)}
         pendingPlayerRestore=state;restoreToken=model.inputSnapshot().generation
         return true
     }
@@ -406,8 +409,8 @@ final class V12SimulationHost {
             if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
             let command=acceptsControls ? intent.driveCommand:V13DriveCommand()
             let position=nyc_world_stats(world)
-            let coverage=V13Atmosphere.coverage(x:position.x,z:position.z,time:weather.elapsed)
-            nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,weather.water*(0.45+0.55*coverage),motionStep)
+            let water=surfaceWater.sample(x:position.x,z:position.z,fallback:weather.water)
+            nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,water,motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
@@ -433,7 +436,10 @@ final class V12SimulationHost {
         let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
         if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
         if timeMode == .cycle {cycleElapsed+=timestep}
-        if !facadeComparison {weather.advance(dt:timestep,mode:selection.1)}
+        if !facadeComparison {
+            weather.advance(dt:timestep,mode:selection.1)
+            surfaceWater.advance(dt:timestep,rain:weather.rain,time:weather.elapsed)
+        }
         let baseline=timeMode.sample(elapsed:cycleElapsed)
         let localCloud=V13Atmosphere.coverage(x:stats.x,z:stats.z,time:weather.elapsed)
         let environment=facadeComparison ? baseline:weather.apply(to:baseline,localCoverage:localCloud)
@@ -486,10 +492,10 @@ final class V12SimulationHost {
             let d=nyc_world_capture_drive_continuation(world)
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
         }
-        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
+        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

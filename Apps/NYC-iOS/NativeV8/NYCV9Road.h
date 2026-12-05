@@ -23,7 +23,7 @@ inline float3 roadMasks(float field,float w){
 }
 inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight,constant V9Environment &e,float time,float rain){
     float coverage=v13SpatialCoverage(p,time);
-    if(rain>.002f){wetness*=.45f+.55f*coverage;rain*=coverage;}
+    if(rain>.002f){rain*=coverage;}
     float3 wet=roadMasks(roadField(p),wetness);
     float damp=wet.x,puddle=wet.y,film=wet.z;
     float pixelSize=length(fwidth(p)),dist=length(viewVector);

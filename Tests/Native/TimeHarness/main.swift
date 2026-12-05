@@ -67,3 +67,24 @@ let shaded=clouds.apply(to:base,localCoverage:1),open=clouds.apply(to:base,local
 precondition(open.sun.w>shaded.sun.w && open.sun.w<=base.sun.w)
 precondition(clouds.apply(to:base)==shaded)
 print("V13 local cloud attenuation PASS")
+
+var regional=V13SurfaceWater()
+for i in 1...1200{regional.advance(dt:0.1,rain:0.85,time:Double(i)/10)}
+precondition(regional.valid)
+let lo=regional.values.min()!,hi=regional.values.max()!
+precondition(hi-lo>0.25)
+let beforeDry=regional
+for i in 1...200{regional.advance(dt:0.1,rain:0,time:120+Double(i)/10)}
+precondition(regional.values.max()! < hi && regional.values.max()!>hi*0.7)
+precondition(abs(beforeDry.sample(x:-13000,z:-23000)-Double(beforeDry.values[0]))<1e-6)
+precondition(abs(beforeDry.sample(x:-12000,z:-23000)-Double(beforeDry.values[0]+beforeDry.values[1])*0.5)<1e-6)
+precondition(beforeDry.sample(x:18000,z:0,fallback:0.42)==0.42)
+let encodedRegional=try JSONEncoder().encode(regional)
+var resumedRegional=try JSONDecoder().decode(V13SurfaceWater.self,from:encodedRegional)
+precondition(resumedRegional==regional)
+for i in 1...100{
+    regional.advance(dt:0.1,rain:0.6,time:140+Double(i)/10)
+    resumedRegional.advance(dt:0.1,rain:0.6,time:140+Double(i)/10)
+}
+precondition(regional==resumedRegional)
+print("V13 persistent regional water, bilinear samples, dry retention and continuation PASS")

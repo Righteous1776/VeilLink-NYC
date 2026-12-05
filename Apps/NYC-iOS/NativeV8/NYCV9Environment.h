@@ -40,6 +40,24 @@ inline float v13SpatialCoverage(float2 p,float time){
     float n=.5f+.28f*sin(p.x*.0007f+p.y*.00031f+t)+.18f*cos(p.y*.00091f-p.x*.00023f-t*2);
     return .18f+.82f*smoothstep(.18f,.82f,n);
 }
+// Direct-light correction relative to the CPU observer-local sun intensity.
+// The sun ray is projected to the cloud slab midpoint. This is a coarse
+// procedural transmittance field, not a ray-traced or texture shadow map.
+inline float v13CloudVisibility(float3 world,constant V9Environment&e,constant float4&urban,constant float4&atmosphere){
+    if(atmosphere.z<.5f||urban.z<.001f)return 1;
+    float h=max(0.0f,1065.0f-world.y);
+    float2 projected=world.xz+e.sun.xz*(h/max(.15f,e.sun.y));
+    float local=v13SpatialCoverage(projected,urban.x);
+    float reference=1-.76f*urban.z*(.4f+.6f*atmosphere.w);
+    return (1-.76f*urban.z*(.4f+.6f*local))/max(.24f,reference);
+}
+inline float v13WaterSample(float2 p,constant float*water,float fallback){
+    if(any(p<float2(-14000,-24000))||any(p>=float2(18000,28000)))return fallback;
+    float2 q=clamp((p-float2(-14000,-24000))/2000.0f-.5f,float2(0),float2(15,25));
+    uint2 a=uint2(floor(q)),b=min(a+1u,uint2(15,25));float2 t=fract(q);
+    return mix(mix(water[a.y*16+a.x],water[a.y*16+b.x],t.x),
+               mix(water[b.y*16+a.x],water[b.y*16+b.x],t.x),t.y);
+}
 inline float2 v13RippleSlope(float2 world,float time,float rain,float footprint){
     float detail=1-smoothstep(.018f,.13f,footprint);
     if(rain<=.002f||detail<=.001f)return float2(0);

@@ -3,7 +3,7 @@ import simd
 
 /// Source: Engine/Scene/js/lighting.js TIME_PRESETS. Colors are linear RGB.
 /// Seven SIMD4 fields match Metal V9Environment (112 bytes).
-struct V9Environment {
+struct V9Environment:Equatable {
     var sun:SIMD4<Float>       // direction, source intensity
     var sunColor:SIMD4<Float>
     var top:SIMD4<Float>
@@ -154,5 +154,49 @@ enum V13Atmosphere {
     }
     static func uniform(hour:Double,pressure:UInt32,enabled:Bool)->SIMD4<Float>{
         SIMD4(Float(hour),pressure==0 ? 8:pressure==1 ? 5:3,enabled ? 1:0,0)
+    }
+}
+
+
+// Fixed 2 km weather cells covering the source land-use rectangle. Samples
+// are at cell centres; both CPU and Metal use the same bilinear convention.
+struct V13SurfaceWater:Codable,Equatable {
+    static let width=16,height=26,count=416
+    private(set) var values=[Float](repeating:0,count:count)
+    private(set) var fraction:Double=0
+    var valid:Bool{
+        values.count==Self.count && values.allSatisfy{$0.isFinite && (0...1).contains($0)} &&
+        fraction.isFinite && fraction>=0 && fraction<1
+    }
+    mutating func seed(global:Double,time:Double){
+        fraction=0
+        let w=global.isFinite ? max(0,min(1,global)):0
+        for i in values.indices{
+            let x = -14000.0+(Double(i%Self.width)+0.5)*2000
+            let z = -24000.0+(Double(i/Self.width)+0.5)*2000
+            values[i]=Float(w*V13Atmosphere.coverage(x:x,z:z,time:time))
+        }
+    }
+    mutating func advance(dt:Double,rain:Double,time:Double){
+        guard dt.isFinite,dt>=0,rain.isFinite,time.isFinite else{return}
+        fraction+=min(dt,0.1)
+        if fraction>=1-1e-10{
+            fraction=max(0,fraction-1)
+            for i in values.indices{
+                let x = -14000.0+(Double(i%Self.width)+0.5)*2000
+                let z = -24000.0+(Double(i/Self.width)+0.5)*2000
+                let target=Float(max(0,min(1,rain*1.25*V13Atmosphere.coverage(x:x,z:z,time:time))))
+                let tau:Float=target>values[i] ? 18:80
+                values[i]=max(0,min(1,target+(values[i]-target)*exp(-1/tau)))
+            }
+        }
+    }
+    func sample(x:Double,z:Double,fallback:Double=0)->Double{
+        guard x.isFinite,z.isFinite,x >= -14000,x<18000,z >= -24000,z<28000 else{return fallback}
+        let a=max(0,min(15,(x+14000)/2000-0.5)),b=max(0,min(25,(z+24000)/2000-0.5))
+        let i=Int(a),j=Int(b),ii=min(15,i+1),jj=min(25,j+1)
+        let u=a-Double(i),v=b-Double(j)
+        return (Double(values[j*16+i])*(1-u)+Double(values[j*16+ii])*u)*(1-v) +
+            (Double(values[jj*16+i])*(1-u)+Double(values[jj*16+ii])*u)*v
     }
 }
