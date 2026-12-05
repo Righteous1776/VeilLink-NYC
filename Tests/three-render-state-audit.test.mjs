@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {patchThreeRenderState} from '../Scripts/patch-three-render-state.mjs';
+import {patchThreeCooperativeScene} from '../Scripts/patch-three-cooperative-scene.mjs';
 const html=fs.readFileSync(process.env.NYC_BUNDLE || 'Build/City/index.html','utf8');
 const delivered=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('var SunShadowNode = class extends ShadowNode'));
 assert.ok(delivered,'r187 bundle missing');
 const bundle=fs.readFileSync('Build/CityAudit/r187-before-render-state.js','utf8');
 const patched=patchThreeRenderState(bundle);
-const expected='\n'+(patched+'\n').replaceAll('</script','<\\/script')+'\n';
+const cooperative=patchThreeCooperativeScene(patched);
+const expected='\n'+(cooperative+'\n').replaceAll('</script','<\\/script')+'\n';
 const sha256=s=>createHash('sha256').update(s).digest('hex');
 assert.equal(delivered.length,expected.length,'exact wrapped script length');
 assert.equal(sha256(delivered),sha256(expected),'delivered script must exactly equal expected HTML-escaped tested patch');
@@ -82,4 +84,21 @@ test('SSR and Bloom preserve the original error even when cleanup throws',()=>{
   const cleanupOnly=postPassFixture(kind,patched,false,true);
   assert.throws(cleanupOnly.run,/injected cleanup fault/);
  }
+});
+
+test('cooperative actual bundle keeps exact original render methods and compiles',()=>{
+ new vm.Script(cooperative);
+ for(const marker of ['    _renderScene(scene, camera, useFrameBufferTarget = true) {','    _renderObjects(renderList, camera, scene, lightsNode, passId = null) {','    _renderTransparents(renderList, doublePassList, camera, scene, lightsNode) {']){
+  const start=patched.indexOf(marker),end=patched.indexOf('\n    }\n',start)+6;
+  assert.ok(start>=0&&end>start);assert.ok(cooperative.includes(patched.slice(start,end)));
+ }
+ assert.throws(()=>patchThreeCooperativeScene('wrong revision'),/anchor/);
+});
+test('exact generated cooperative object method preserves list order with bounded fences',async()=>{
+ const calls=[],renderList=Array.from({length:130},(_,i)=>({object:{name:'object-'+i},material:{}}));
+ const host={_currentRenderObjectFunction(o){calls.push(o.name)}};
+ const method=extract(cooperative,'    async _nycRenderObjectsCooperative(',{performance:{now:()=>0}},'_nycRenderObjectsCooperative');
+ await method.call(host,renderList,{},{},{},async(phase,count,name)=>calls.push('fence-'+count+'-'+name));
+ assert.deepEqual(calls.filter(x=>x.startsWith('object-')),renderList.map(x=>x.object.name));
+ assert.deepEqual(calls.filter(x=>x.startsWith('fence-')),['fence-1-object-0','fence-64-object-63','fence-128-object-127']);
 });
