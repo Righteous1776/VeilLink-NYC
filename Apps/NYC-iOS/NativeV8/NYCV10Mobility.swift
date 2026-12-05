@@ -57,7 +57,8 @@ enum V10TransitionDecision: Equatable {
         if from == .helicopter && (altitude > 0.5 || abs(verticalSpeed) > 0.5) {
             return .reject("Land before switching")
         }
-        if from.groundVehicle && abs(speed) > 0.8 { return .reject("Stop before switching") }
+        if from.powered && abs(speed) > 0.8 { return .reject("Stop before switching") }
+        if from.powered && to.powered {return .reject("Exit vehicle before switching")}
         if to == .orbit { return .accept }
         switch clearance {
         case 0: return .accept

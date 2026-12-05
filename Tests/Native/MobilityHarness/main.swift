@@ -90,3 +90,7 @@ check(tactile.sample(now:3,speed:7,blocked:0,slip:0,heave:0.05) == .suspension,"
 tactile.reset()
 check(tactile.sample(now:3.25,speed:0,blocked:2,slip:0,heave:0)==nil,"pause reset")
 print("V13 vehicle tactile gate PASS")
+
+check(V10TransitionDecision.evaluate(from:.bicycle,to:.motorcycle,altitude:0,verticalSpeed:0,speed:0,clearance:0) == .reject("Exit vehicle before switching"),"park before another powered mode")
+check(V10TransitionDecision.evaluate(from:.helicopter,to:.walk,altitude:0.25,verticalSpeed:0,speed:0,clearance:0) == .accept,"landed exit")
+check(V10TransitionDecision.evaluate(from:.helicopter,to:.walk,altitude:0.25,verticalSpeed:0,speed:2,clearance:0) == .reject("Stop before switching"),"moving helicopter exit denied")

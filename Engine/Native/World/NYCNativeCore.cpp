@@ -498,8 +498,16 @@ extern "C" int nyc_world_set_dynamic(NYCWorld*w,const NYCDynamicCircle*p,uint32_
     w->dynamicCount=count;return 1;
 }
 extern "C" uint32_t nyc_world_local_transfer(NYCWorld*w,double x,double z,double radius,uint32_t apply){
+    return nyc_world_park_transfer(w,x,z,radius,0,apply);
+}
+extern "C" uint32_t nyc_world_park_transfer(NYCWorld*w,double x,double z,double radius,uint32_t aircraft,uint32_t apply){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(radius)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
-       radius<.3||radius>1.15||std::hypot(x-w->stats.x,z-w->stats.z)>4.0)return NYC_DRIVE_COLLISION;
+       aircraft>2||apply>1||radius<.3||radius>(aircraft==1?6.5:1.15)||
+       std::hypot(x-w->stats.x,z-w->stats.z)>(aircraft?8.0:4.0))return NYC_DRIVE_COLLISION;
+    if(aircraft==1){
+        auto status=flightClear(w,x,z,.25);
+        if(status!=NYC_DRIVE_CLEAR)return status;
+    }
     const double ox=w->stats.x,oz=w->stats.z;
     const int steps=std::max(1,int(std::ceil(std::hypot(x-ox,z-oz)/.15)));
     double last=0;

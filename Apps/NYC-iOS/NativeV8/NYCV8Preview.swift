@@ -1336,6 +1336,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetTriangles+=pedestrianTriangles
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
+        streetTriangles+=personRenderer?.drawParked(encoder:encoder,params:params,mode:cameraMode,vehicles:facadeComparison ? []:frame.parkedVehicles,ready:readyActorCells) ?? 0
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         encoder.endEncoding()
@@ -1399,7 +1400,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let libertyPending=terrainRenderer?.pending ?? -1
         let libertyReady=libertyCapture && terrainRenderer?.opened == true && libertyTriangles>1806 && libertyPending==0 && pressureLevel==0
         let captureYaw=params.w
-        let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w),parked:frame.parked)
+        let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w),parked:frame.parked,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
         let completedStatic = staticTriangles
         // Expected geometry derives from the same validated resident chunks
         // selected for this frame, not a global Midtown instance threshold.

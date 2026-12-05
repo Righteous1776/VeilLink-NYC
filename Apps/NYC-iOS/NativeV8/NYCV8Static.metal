@@ -340,7 +340,7 @@ vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
 vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],
- constant uint &motor [[buffer(4)]],constant float4 &state [[buffer(5)]]){
+ constant uint &motor [[buffer(4)]],constant float4 &state [[buffer(5)]],constant float4 &offset [[buffer(6)]]){
  float4 a=mesh[vid*3],b=mesh[vid*3+1];
  float3 p=a.xyz,n=b.xyz;uint part=uint(b.w);
  if(part==1||part==2){
@@ -354,7 +354,7 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  p=float3(p.x*cl-p.y*sl,p.x*sl+p.y*cl,p.z);
  n=float3(n.x*cl-n.y*sl,n.x*sl+n.y*cl,n.z);
  float c=cos(state.x),s=sin(state.x);
- p=float3(p.x*c+p.z*s,p.y+mode.y,-p.x*s+p.z*c);
+ p=float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c)+offset.xyz;
  n=normalize(float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c));
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
@@ -372,7 +372,7 @@ inline float heliWindow(float2 p,float2 halfSize,float radius){
     return 1-smoothstep(-.012f,.012f,length(max(q,float2(0)))+min(max(q.x,q.y),0.0f)-radius);
 }
 vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
- constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant float4 &state [[buffer(5)]]){
+ constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],constant float4 &state [[buffer(5)]],constant float4 &offset [[buffer(6)]]){
  float4 a=mesh[vid*3],b=mesh[vid*3+1];
  float3 p=a.xyz,n=b.xyz;uint part=uint(a.w),group=uint(b.w);
  // Original surface part IDs, approximate original white/navy/gold livery.
@@ -388,7 +388,7 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  else if(part==5)color=float3(.38,.40,.42);
  if(group==1){float3 pivot=float3(0,2.66f,-.35f);p=v10RotateY(p-pivot,state.w)+pivot;n=v10RotateY(n,state.w);}
  if(group==2){float3 pivot=float3(.18f,2.02f,-5.62f);p=v10RotateX(p-pivot,state.w*4)+pivot;n=v10RotateX(n,state.w*4);}
- p=v10RotateY(v10RotateZ(v10RotateX(p,state.z),state.y),state.x)+float3(0,mode.y,0);
+ p=v10RotateY(v10RotateZ(v10RotateX(p,state.z),state.y),state.x)+offset.xyz;
  n=normalize(v10RotateY(v10RotateZ(v10RotateX(n,state.z),state.y),state.x));
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);

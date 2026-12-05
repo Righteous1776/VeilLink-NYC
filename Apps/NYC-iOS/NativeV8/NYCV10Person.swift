@@ -138,6 +138,8 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(ridePipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(motor ? a.motorcycle:a.bike,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        var offset=SIMD4<Float>(0,mode.y,0,0)
+        encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&type,length:4,index:4)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
         let cycle=(ride.crank/(2*Double.pi)+1).truncatingRemainder(dividingBy:1)*48
@@ -155,8 +157,37 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(flightPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.helicopter,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        var offset=SIMD4<Float>(0,mode.y,0,0)
+        encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&state,length:16,index:5)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.helicopterVertices)
         return a.helicopterVertices/3
     }
+    func drawParked(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,vehicles:[V13ParkedVehicle],ready:Set<V8CellID>)->Int{
+        guard let a=assets else{return 0}
+        var count=0,u=params,m=mode
+        for p in vehicles where p.valid{
+            let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
+            guard ready.contains(cell),hypot(p.x-Double(params.x),p.z-Double(params.y))<=250 else{continue}
+            var offset=SIMD4<Float>(Float(p.x)-params.x,Float(p.y),Float(p.z)-params.y,0)
+            var h=SIMD4<Float>(Float.pi-Float(p.heading),0,Float(p.wheel),Float(p.crank))
+            let vertices:Int
+            if p.mode=="helicopter"{
+                h=SIMD4(Float.pi-Float(p.heading),0,0,Float(p.rotor))
+                encoder.setRenderPipelineState(flightPipeline);encoder.setVertexBuffer(a.helicopter,offset:0,index:0)
+                vertices=a.helicopterVertices
+            }else{
+                var motor:UInt32=p.mode=="motorcycle" ? 1:0
+                encoder.setRenderPipelineState(ridePipeline);encoder.setVertexBuffer(motor==1 ? a.motorcycle:a.bike,offset:0,index:0)
+                encoder.setVertexBytes(&motor,length:4,index:4)
+                vertices=motor==1 ? a.rideIndex.motorcycle.vertices:a.rideIndex.bike.vertices
+            }
+            encoder.setCullMode(.none)
+            encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+            encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&offset,length:16,index:6)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertices);count+=vertices/3
+        }
+        return count
+    }
+
 }

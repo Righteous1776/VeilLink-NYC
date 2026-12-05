@@ -5,14 +5,38 @@ struct V12ParkedSedan: Codable, Equatable {
     var valid:Bool {x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
         abs(x)<=1_000_000 && abs(z)<=1_000_000 && y >= -0.1 && y<=0.5 && abs(heading)<=Double.pi+0.001}
 }
+struct V13ParkedVehicle:Codable,Equatable {
+    let mode:String
+    let x,z,y,heading,wheel,crank,rotor:Double
+    var id:UInt32 {mode=="bicycle" ? 2:mode=="motorcycle" ? 3:4}
+    var radius:Double {mode=="helicopter" ? 6.5:mode=="motorcycle" ? 1.2:0.8}
+    var valid:Bool{
+        ["bicycle","motorcycle","helicopter"].contains(mode) &&
+        [x,z,y,heading,wheel,crank,rotor].allSatisfy{$0.isFinite} &&
+        abs(x)<=1_000_000 && abs(z)<=1_000_000 && (-0.1...0.5).contains(y) &&
+        [heading,wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} &&
+        (mode != "helicopter" || y>=0.25)
+    }
+}
 struct V8ObserverCheckpoint: Codable, Equatable {
     let schema:Int
     let x,z,yaw:Double
     let parked:V12ParkedSedan?
-    init(x:Double,z:Double,yaw:Double,parked:V12ParkedSedan?=nil) { schema=1;self.x=x;self.z=z;self.yaw=yaw;self.parked=parked }
-    var valid:Bool { schema==1 && x.isFinite && z.isFinite && yaw.isFinite && abs(x)<=1_000_000 && abs(z)<=1_000_000 && abs(yaw)<=Double.pi+0.001 && (parked?.valid ?? true) }
+    let parkedVehicles:[V13ParkedVehicle]?
+    init(x:Double,z:Double,yaw:Double,parked:V12ParkedSedan?=nil,parkedVehicles:[V13ParkedVehicle]?=nil) { schema=1;self.x=x;self.z=z;self.yaw=yaw;self.parked=parked;self.parkedVehicles=parkedVehicles }
+    var valid:Bool {
+        let slots=parkedVehicles ?? []
+        guard schema==1,x.isFinite,z.isFinite,yaw.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,abs(yaw)<=Double.pi+0.001,
+              (parked?.valid ?? true),slots.count<=3,Set(slots.map{$0.mode}).count==slots.count,slots.allSatisfy({$0.valid}) else{return false}
+        var circles=slots.map{($0.x,$0.z,$0.radius)}
+        if let parked{circles.append((parked.x,parked.z,2.35))}
+        for i in circles.indices {for j in circles.indices where j>i {
+            if hypot(circles[i].0-circles[j].0,circles[i].1-circles[j].1)<circles[i].2+circles[j].2{return false}
+        }}
+        return true
+    }
     static func decode(_ data:Data?) -> Self? {
-        guard let data,data.count<=1024,let value=try? JSONDecoder().decode(Self.self,from:data),value.valid else{return nil}
+        guard let data,data.count<=4096,let value=try? JSONDecoder().decode(Self.self,from:data),value.valid else{return nil}
         return value
     }
 }

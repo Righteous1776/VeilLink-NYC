@@ -208,6 +208,8 @@ int main(){
     assert(nyc_world_set_dynamic(spawn,nullptr,0));
     auto pos=nyc_world_stats(spawn);
     assert(nyc_world_local_transfer(spawn,pos.x+5,pos.z,.3,0)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_park_transfer(spawn,pos.x+9,pos.z,.3,2,0)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_park_transfer(spawn,pos.x,pos.z,.3,3,0)==NYC_DRIVE_COLLISION);
     assert(nyc_world_local_transfer(spawn,pos.x+2.8,pos.z,.3,0)==NYC_DRIVE_CLEAR);
     assert(nyc_world_stats(spawn).x==pos.x);
     assert(nyc_world_local_transfer(spawn,pos.x+2.8,pos.z,.3,1)==NYC_DRIVE_CLEAR);
@@ -223,6 +225,9 @@ int main(){
         assert(nyc_world_set_air_cell(resume,x,z,nullptr,0));
     }
     assert(nyc_world_restore_motion(resume,&m,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_park_transfer(resume,7,0,.35,2,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_park_transfer(resume,7,0,6.5,1,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_stats(resume).x==0);
     assert(nyc_world_drive_stats(resume).speed==0);
     assert(nyc_world_restore_motion(resume,&m,1)==NYC_DRIVE_CLEAR);
     assert(nyc_world_drive_stats(resume).speed==8&&nyc_world_drive_stats(resume).heading==.4);

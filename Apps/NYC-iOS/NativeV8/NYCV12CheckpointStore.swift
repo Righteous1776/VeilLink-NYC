@@ -42,7 +42,7 @@ struct V12CheckpointState:Codable,Equatable {
               ["clear","overcast","rain","fog"].contains(weatherPhase) else{return false}
         guard [cycleElapsed,weatherElapsed].allSatisfy({$0.isFinite && (0.0...31_622_400.0).contains($0)}) else{return false}
         guard [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0.0...1.0).contains($0)}) else{return false}
-        return (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan")
+        return (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan") && (mode != "sedan" || observer.parked==nil) && !(observer.parkedVehicles ?? []).contains{$0.mode==mode}
     }
 }
 struct V12CheckpointRecord:Codable,Equatable {

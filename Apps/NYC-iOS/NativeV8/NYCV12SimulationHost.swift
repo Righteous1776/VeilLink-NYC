@@ -24,6 +24,7 @@ struct V12SimulationFrame {
     let installed:Set<V8CellID>
     let physicsError,actorError:String?
     let parked:V12ParkedSedan?
+    let parkedVehicles:[V13ParkedVehicle]
     let seconds:Double
     let tick:UInt64
     let camera:V12CameraSnapshot?
@@ -48,6 +49,13 @@ final class V12SimulationHost {
     private var previousMode:V10MobilityMode = .orbit
     private var worldAuthority=V12WorldAuthority()
     private var parkedSedan:V12ParkedSedan?
+    private var parkedVehicles:[V13ParkedVehicle]=[]
+    private var authorityVehicles:[V13ParkedVehicle]=[]
+    private func parkedCircles(excluding:String?=nil)->[NYCDynamicCircle]{
+        var result=parkedVehicles.filter{$0.mode != excluding}.map{NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:Float($0.radius))}
+        if excluding != "sedan",let p=parkedSedan{result.append(.init(x:Float(p.x),z:Float(p.z),radius:2.35))}
+        return result
+    }
     private var lastWorldLog:Double=0
     private var actorRevision:UInt64?
     private var reportedActorRestore=false
@@ -75,6 +83,7 @@ final class V12SimulationHost {
     private var pendingMeshes:V12ActorMeshes?
     init(model:NYCV8PreviewModel,audio:V12CityAudio){
         self.model=model;self.audio=audio;parkedSedan=model.checkpoint?.parked
+        parkedVehicles=model.checkpoint?.parkedVehicles ?? []
         candidate=V12RuntimeComposition.candidateEnabled
     }
     deinit{timer?.cancel();nyc_world_destroy(world)}
@@ -89,6 +98,7 @@ final class V12SimulationHost {
         guard candidate,state.valid,let t=V9TimeMode(rawValue:state.timeMode),let phase=V12WeatherMode(rawValue:state.weatherPhase),
               worldAuthority.restoreClock(tick:state.tick),weather.restore(elapsed:state.weatherElapsed,cloud:state.cloud,rain:state.rain,fog:state.fog,water:state.water,phase:phase) else{return false}
         cycleElapsed=state.cycleElapsed;previousTimeMode=t;parkedSedan=state.observer.parked
+        parkedVehicles=state.observer.parkedVehicles ?? []
         pendingPlayerRestore=state;restoreToken=model.inputSnapshot().generation
         return true
     }
@@ -246,7 +256,7 @@ final class V12SimulationHost {
         case .orbit: priorHeading = -Double(yaw)
         }
         // Copied previous simulation snapshots: no GPU/worker pointers.
-        let dynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
+        let dynamic=(actorSimulation?.dynamicCircles ?? []) + parkedCircles()
         let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
         if dynamicOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
         var transitionHeading=priorHeading
@@ -290,51 +300,96 @@ final class V12SimulationHost {
                 // do not move the observer while the restore transaction waits.
             }
         }
+        var enteredParkedVehicle=false
         if canMove,!resumedMotion,pendingPlayerRestore==nil,let target=intent.pending {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
-            let speed=active == .sedan ? nyc_world_drive_stats(world).speed : nyc_world_ride_stats(world).speed
-            let clearance=nyc_world_probe_spawn(world,target == .helicopter ? 1:0,target == .walk ? 0.35:target == .bicycle || target == .motorcycle ? 0.65:1.05)
+            let d=nyc_world_drive_stats(world),r=nyc_world_ride_stats(world)
+            let speed=active == .sedan ? d.speed:active == .helicopter ? f.speed:r.speed
+            let stored=parkedVehicles.first{$0.mode==target.rawValue}
+            let returning=stored != nil || (target == .sedan && parkedSedan != nil)
+            let spawnRadius:Double=target == .walk ? 0.35:target == .bicycle ? 0.65:target == .motorcycle ? 1.15:target == .helicopter ? 6.5:1.05
+            let clearance=returning ? UInt32(NYC_DRIVE_CLEAR):nyc_world_probe_spawn(world,target == .helicopter ? 1:0,spawnRadius)
             var decision=V10TransitionDecision.evaluate(from:active,to:target,altitude:f.altitude,verticalSpeed:f.verticalSpeed,speed:speed,clearance:clearance)
-            var transfer:(x:Double,z:Double,radius:Double)?
+            var transfer:(x:Double,z:Double,radius:Double,aircraft:UInt32)?
             var nextParked=parkedSedan
-            func result(_ value:UInt32)->V10TransitionDecision {
+            var nextVehicles=parkedVehicles
+            func result(_ value:UInt32)->V10TransitionDecision{
                 value==0 ? .accept:value==1 ? .wait:.reject("No clear transfer path")
             }
-            func vacant(_ x:Double,_ z:Double,_ radius:Double)->Bool {
-                !(actorSimulation?.dynamicCircles ?? []).contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
+            func vacant(_ x:Double,_ z:Double,_ radius:Double,excluding:String?=nil)->Bool{
+                let circles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(excluding:excluding)
+                return !circles.contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
             }
-            if decision == .accept && active == .sedan && target == .walk {
-                let d=nyc_world_drive_stats(world)
-                if d.ready==0 {decision = .wait}
-                else {
-                    // Side exit, not a spawn at an unrelated location.
-                    let choices=[1.0,-1.0].map{side in (x:pos.x+cos(priorHeading)*side*2.8,z:pos.z+sin(priorHeading)*side*2.8,radius:0.3)}
-                    var pending=false
-                    for p in choices {
-                        let status=nyc_world_local_transfer(world,p.x,p.z,p.radius,0)
-                        if status==1{pending=true}
-                        if status==0 && vacant(p.x,p.z,p.radius){transfer=p;break}
+            func pathVacant(_ x:Double,_ z:Double,_ radius:Double,excluding:String?=nil)->Bool{
+                guard vacant(x,z,radius,excluding:excluding) else{return false}
+                let dx=x-pos.x,dz=z-pos.z,len=dx*dx+dz*dz
+                let circles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(excluding:excluding)
+                return !circles.contains{circle in
+                    let cx=Double(circle.x)-pos.x,cz=Double(circle.z)-pos.z
+                    let t=len>0 ? max(0,min(1,(cx*dx+cz*dz)/len)):0
+                    let dist=hypot(cx-dx*t,cz-dz*t)
+                    return dist<Double(circle.radius)+0.3 && hypot(cx,cz)>dist+0.000001
+                }
+            }
+            if decision == .accept && active.powered {
+                let ready=active == .sedan ? d.ready:active == .helicopter ? f.ready:r.ready
+                if ready==0{decision = .wait}
+                else{
+                    let parkedRadius:Double=active == .sedan ? 2.35:active == .helicopter ? 6.5:active == .motorcycle ? 1.2:0.8
+                    let offset=parkedRadius+0.5
+                    let aircraft:UInt32=active == .helicopter ? 2:0
+                    var waiting=false
+                    if !vacant(pos.x,pos.z,parkedRadius){decision = .reject("Parking area occupied")}
+                    else{
+                        for side in [1.0,-1.0]{
+                            let x=pos.x+cos(priorHeading)*side*offset,z=pos.z+sin(priorHeading)*side*offset
+                            let status=nyc_world_park_transfer(world,x,z,0.35,aircraft,0)
+                            if status==1{waiting=true}
+                            if status==0 && pathVacant(x,z,0.35){transfer=(x,z,0.35,aircraft);break}
+                        }
+                        if transfer != nil{
+                            if active == .sedan{nextParked = .init(x:pos.x,z:pos.z,y:d.groundY,heading:priorHeading)}
+                            else{
+                                let p=V13ParkedVehicle(mode:active.rawValue,x:pos.x,z:pos.z,
+                                    y:active == .helicopter ? f.altitude:r.groundY,heading:priorHeading,
+                                    wheel:active == .helicopter ? 0:r.wheel,crank:active == .helicopter ? 0:r.crank,rotor:active == .helicopter ? f.rotor:0)
+                                if !p.valid{decision = .reject("Invalid parking state")}
+                                else{nextVehicles.removeAll{$0.mode==p.mode};nextVehicles.append(p);nextVehicles.sort{$0.id<$1.id}}
+                            }
+                        }else{decision=waiting ? .wait:.reject("No clear exit beside vehicle")}
                     }
-                    if transfer != nil {nextParked = .init(x:pos.x,z:pos.z,y:d.groundY,heading:priorHeading)}
-                    else {decision=pending ? .wait:.reject("No clear exit beside car")}
                 }
-            } else if target == .sedan, let parked=parkedSedan, decision == .accept {
-                if hypot(parked.x-pos.x,parked.z-pos.z)>4 {decision = .reject("Return to parked car (within 4 m)")}
-                else {
-                    decision=result(nyc_world_local_transfer(world,parked.x,parked.z,1.05,0))
-                    if decision == .accept && !vacant(parked.x,parked.z,1.05){decision = .reject("Car entry obstructed")}
-                    if decision == .accept {transfer=(parked.x,parked.z,1.05);transitionHeading=parked.heading;nextParked=nil}
+            }else if decision == .accept && returning {
+                let x=stored?.x ?? parkedSedan?.x ?? pos.x,z=stored?.z ?? parkedSedan?.z ?? pos.z
+                let range=target == .helicopter ? 8.0:4.0
+                let aircraft:UInt32=target == .helicopter ? 1:0
+                if hypot(x-pos.x,z-pos.z)>range {decision = .reject("Return to parked vehicle (within \(Int(range)) m)")}
+                else{
+                    decision=result(nyc_world_park_transfer(world,x,z,spawnRadius,aircraft,0))
+                    if decision == .accept && !pathVacant(x,z,spawnRadius,excluding:target.rawValue){decision = .reject("Vehicle entry obstructed")}
+                    if decision == .accept{
+                        transfer=(x,z,spawnRadius,aircraft)
+                        transitionHeading=stored?.heading ?? parkedSedan?.heading ?? priorHeading
+                        if target == .sedan{nextParked=nil}else{nextVehicles.removeAll{$0.mode==target.rawValue}}
+                    }
                 }
+            }else if decision == .accept && target.powered && !vacant(pos.x,pos.z,spawnRadius){
+                decision = .reject("Vehicle spawn occupied")
             }
             if model.resolveMode(target,generation:intent.generation,decision:decision,heading:transitionHeading) {
-                if let p=transfer {
-                    // Serialized world access: no mutation between probe and commit.
-                    guard nyc_world_local_transfer(world,p.x,p.z,p.radius,1)==0 else{failure?("Transfer commit mismatch");return nil}
+                if let p=transfer{
+                    guard nyc_world_park_transfer(world,p.x,p.z,p.radius,p.aircraft,1)==0 else{failure?("Transfer commit mismatch");return nil}
                 }
-                parkedSedan=nextParked
-                let updatedDynamic=(actorSimulation?.dynamicCircles ?? []) + (parkedSedan.map{[NYCDynamicCircle(x:Float($0.x),z:Float($0.z),radius:2.35)]} ?? [])
-                _ = updatedDynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
+                parkedSedan=nextParked;parkedVehicles=nextVehicles
+                let updatedDynamic=(actorSimulation?.dynamicCircles ?? [])+parkedCircles()
+                guard updatedDynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0 else{failure?("Parking snapshot rejected");return nil}
+                if let p=stored{
+                    var m=NYCPlayerMotion(mode:target == .helicopter ? 5:target == .motorcycle ? 4:3,heading:p.heading,speed:0,
+                        altitude:target == .helicopter ? p.y:0,verticalSpeed:0,walkDistance:0,lean:0,wheel:p.wheel,crank:p.crank,pitch:0,roll:0,rotor:p.rotor)
+                    guard nyc_world_restore_motion(world,&m,1)==0 else{failure?("Parked vehicle restore mismatch");return nil}
+                    enteredParkedVehicle=true
+                }
                 active=target; yaw = -Float(transitionHeading); lookOffset=0
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
@@ -352,10 +407,10 @@ final class V12SimulationHost {
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
             nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
         case .helicopter:
-            if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
+            if previousMode != active && !enteredParkedVehicle { nyc_world_reset_flight(world,transitionHeading) }
             nyc_world_flight_step(world,input.x,-input.y,acceptsControls ? intent.effectiveLift:0,motionStep)
         case .bicycle,.motorcycle:
-            if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
+            if previousMode != active && !enteredParkedVehicle { nyc_world_reset_ride(world,transitionHeading) }
             nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,motionStep)
         case .orbit:
             nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
@@ -388,17 +443,17 @@ final class V12SimulationHost {
         case .midnight:populationHour=23
         case .cycle:populationHour=17.75+cycleElapsed/30
         }
-        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:96,playerRadius:active == .orbit || active == .helicopter ? 0:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,populationHour:populationHour,parked:parkedSedan) ?? []
+        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:96,playerRadius:active == .orbit || (active == .helicopter && flight.altitude>=4) ? 0:active == .helicopter ? 6.5:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,populationHour:populationHour,parked:parkedSedan,parkedVehicles:parkedVehicles) ?? []
         if actorSimulation?.restoreRejected==true && !reportedActorRestore {
             reportedActorRestore=true;model.journal.record("restoreV3","NPC checkpoint rejected by native graph; fresh population; V3 writes inhibited")
         }
-        let parkedObservations=parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? []
+        let parkedObservations=(parkedSedan.map{[V12EntityObservation(key:.init(kind:.parkedVehicle,id:1),x:$0.x,z:$0.z)]} ?? [])+parkedVehicles.map{V12EntityObservation(key:.init(kind:.parkedVehicle,id:$0.id),x:$0.x,z:$0.z)}
         let revision=actorSimulation?.revision ?? 0
         let observer=SIMD2(stats.x,stats.z)
         let displaced=authorityObserver.map{hypot($0.x-stats.x,$0.y-stats.z)>=8} ?? true
-        if actorRevision != revision || authorityParked != parkedSedan || displaced {
+        if actorRevision != revision || authorityParked != parkedSedan || authorityVehicles != parkedVehicles || displaced {
             worldAuthority.reconcile(observations+parkedObservations,observerX:stats.x,observerZ:stats.z)
-            actorRevision=revision;authorityParked=parkedSedan;authorityObserver=observer
+            actorRevision=revision;authorityParked=parkedSedan;authorityVehicles=parkedVehicles;authorityObserver=observer
         }
         if now-lastWorldLog>=1 {
             lastWorldLog=now
@@ -428,10 +483,10 @@ final class V12SimulationHost {
             let d=nyc_world_capture_drive_continuation(world)
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
         }
-        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
+        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

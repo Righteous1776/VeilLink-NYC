@@ -33,6 +33,8 @@ int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32
 // Check a short ground transfer without resetting resident cells; apply only
 // after mobility generation acknowledgement. Static geometry only.
 uint32_t nyc_world_local_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t apply);
+// Parking transfer: aircraft 0 ground, 1 aircraft entry, 2 aircraft exit.
+uint32_t nyc_world_park_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t aircraft,uint32_t apply);
 void nyc_world_reset_drive(NYCWorld *world,double heading);
 void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
 // Separate analog gas/brake and explicit gear; legacy API retained.
@@ -109,7 +111,7 @@ enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };
 typedef struct { float x,z,dx,dz; uint32_t lane,state; } NYCTrafficSignalPose;
 uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NYCTrafficSignalPose *out,uint32_t capacity);
 // Player and parked vehicle only. Replaced atomically by simulation owner.
-enum { NYC_TRAFFIC_OBSTACLE_CAPACITY=2 };
+enum { NYC_TRAFFIC_OBSTACLE_CAPACITY=5 };
 int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circles,uint32_t count);
 // Single-owner crossing leases. Rebuild from active pedestrians each actor tick.
 // A lease cannot be acquired while a car or an existing connector occupies it.

@@ -296,7 +296,7 @@ final class V12ActorSimulation {
         elapsed=saved.elapsed;actorAccumulator=0
         return true
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,parked:V12ParkedSedan?=nil) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,parked:V12ParkedSedan?=nil,parkedVehicles:[V13ParkedVehicle]=[]) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         var restored=false
         if let received {
@@ -326,6 +326,7 @@ final class V12ActorSimulation {
             var obstacles=[NYCDynamicCircle]()
             if playerRadius>0 {obstacles.append(.init(x:Float(stats.x),z:Float(stats.z),radius:Float(playerRadius)))}
             if let parked,parked.valid {obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:2.35))}
+            for p in parkedVehicles where p.valid{obstacles.append(.init(x:Float(p.x),z:Float(p.z),radius:Float(p.radius)))}
             let accepted=obstacles.withUnsafeBufferPointer{nyc_traffic_set_obstacles(assets.traffic,$0.baseAddress,UInt32($0.count))}
             // Single simulation owner: restore active crossing leases, advance
             // pedestrians (which may acquire more), then advance the vehicles.
