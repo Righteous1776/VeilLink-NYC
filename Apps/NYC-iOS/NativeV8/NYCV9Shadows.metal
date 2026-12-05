@@ -16,3 +16,15 @@ vertex float4 nycV9StaticShadow(uint vid [[vertex_id]],const device float4 *vert
     constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]]){
     return v9ShadowClip(vertices[vid].xyz+float3(origin.x-u.x,0,origin.y-u.y));
 }
+
+vertex float4 nycV9ShadowProbeVertex(uint i [[vertex_id]]){
+    const float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
+    return float4(p[i],0,1);
+}
+fragment float4 nycV9ShadowProbeFragment(float4 frag [[position]],depth2d<float> shadow [[texture(0)]]){
+    float3 sun=v9Sun(),right=normalize(cross(float3(0,1,0),sun));
+    float3 p=float3(0,60,0)-sun*20;
+    if(frag.x>=1)p+=right*60;
+    float visibility=v9ShadowVisibility(shadow,p,sun);
+    return float4(visibility,visibility,visibility,1);
+}

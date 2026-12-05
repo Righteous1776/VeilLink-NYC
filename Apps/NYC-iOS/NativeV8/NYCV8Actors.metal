@@ -1,6 +1,6 @@
 #include "NYCV9Environment.h"
 using namespace metal;
-struct ActorOut { float4 position [[position]]; float3 color; };
+struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];};
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
     constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant uint &player [[buffer(4)]]) {
@@ -21,7 +21,12 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     const float3 parts[9]={float3(.7,.7,.7),float3(.11,.20,.25),float3(.035,.035,.035),float3(.62,.65,.68),float3(.09,.09,.09),float3(.45,.48,.5),float3(.8,.72,.3),float3(.93,.93,.8),float3(.8,.05,.03)};
     uint part=min(uint(v.w),8u);
     float3 color=part==0?(iid==player?float3(.17,.37,.69):paints[iid%5]):parts[part];
-    out.color=mode.w>.5 ? color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : saturate(v9Fog(color*v9Lighting(n,p.y),camera-p));
+    out.color=mode.w>.5 ? color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : color;
+    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;
     return out;
 }
-fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]]) {return float4(in.color,1);}
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]]) {
+    if(in.legacy>.5)return float4(in.color,1);
+    float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal);
+    return float4(saturate(v9Fog(in.color*v9Lighting(in.normal,in.localPosition.y,vis),in.viewVector)),1);
+}

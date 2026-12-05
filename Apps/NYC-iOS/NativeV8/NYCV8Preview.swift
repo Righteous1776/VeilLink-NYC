@@ -379,6 +379,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
+                shadows?.verify(device:device,queue:q){[weak self] pass in
+                    guard let self else{return}
+                    self.logger.notice("V9_SHADOW_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")
+                    self.model.journal.record("shadowSelfTest",pass ? "pass":"fail")
+                    if !pass {self.fatal("Directional shadow self-test failed")}
+                }
                 boroughRenderer?.verifyCompute(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
                     self.logger.notice("V8_RUNTIME_CULL_SELFTEST session=\(self.model.journal.session,privacy:.public) pass=\(pass ? 1:0,privacy:.public)")

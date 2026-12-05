@@ -5,6 +5,7 @@ import simd
 final class V9ShadowRenderer {
     private let mass,mesh:MTLRenderPipelineState
     private let depth:MTLDepthStencilState
+    private let probe:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary)throws {
         func pipeline(_ name:String)throws -> MTLRenderPipelineState {
             guard let f=library.makeFunction(name:name) else{throw V8PackError.invalid("Missing shadow shader "+name)}
@@ -12,9 +13,45 @@ final class V9ShadowRenderer {
             return try device.makeRenderPipelineState(descriptor:d)
         }
         mass=try pipeline("nycV9MassShadow");mesh=try pipeline("nycV9StaticShadow")
+        let pd=MTLRenderPipelineDescriptor()
+        pd.vertexFunction=library.makeFunction(name:"nycV9ShadowProbeVertex")
+        pd.fragmentFunction=library.makeFunction(name:"nycV9ShadowProbeFragment")
+        pd.colorAttachments[0].pixelFormat = .rgba8Unorm
+        probe=try device.makeRenderPipelineState(descriptor:pd)
         let d=MTLDepthStencilDescriptor();d.depthCompareFunction = .less;d.isDepthWriteEnabled=true
         guard let state=device.makeDepthStencilState(descriptor:d) else{throw V8PackError.invalid("Shadow depth state")}
         depth=state
+    }
+    // Actual production caster and comparison sampling, rendered to a 2-pixel
+    // fixture. A receiver behind the box must be dark, an offset receiver lit.
+    func verify(device:MTLDevice,queue:MTLCommandQueue,completion:@escaping(Bool)->Void){
+        let records:[SIMD4<Float>]=[SIMD4(0,60,0,0),SIMD4(10,10,10,0),.zero]
+        let source=records.withUnsafeBufferPointer{p -> MTLBuffer? in
+            guard let b=p.baseAddress else{return nil}
+            return device.makeBuffer(bytes:b,length:p.count*16,options:.storageModeShared)
+        }
+        guard let source,let command=queue.makeCommandBuffer(),
+              let shadow=encode(device:device,command:command,params:.zero,buildings:source,count:1,
+                                staticChunks:[],staticBuffers:[:],sceneryChunks:[],sceneryBuffers:[:],legacy:false) else{completion(false);return}
+        let td=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:2,height:1,mipmapped:false)
+        td.storageMode = .private;td.usage = [.renderTarget]
+        guard let output=device.makeTexture(descriptor:td),let read=device.makeBuffer(length:256,options:.storageModeShared) else{completion(false);return}
+        let pass=MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture=output;pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store;pass.colorAttachments[0].clearColor=MTLClearColorMake(.5,.5,.5,1)
+        guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{completion(false);return}
+        e.setRenderPipelineState(probe);e.setFragmentTexture(shadow,index:0)
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding()
+        guard let blit=command.makeBlitCommandEncoder() else{completion(false);return}
+        blit.copy(from:output,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
+                  sourceSize:MTLSize(width:2,height:1,depth:1),to:read,destinationOffset:0,
+                  destinationBytesPerRow:256,destinationBytesPerImage:256)
+        blit.endEncoding()
+        command.addCompletedHandler{cb in
+            let bytes=read.contents().assumingMemoryBound(to:UInt8.self)
+            completion(cb.status == .completed && bytes[0]<32 && bytes[4]>224)
+        }
+        command.commit()
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
