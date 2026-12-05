@@ -41,6 +41,7 @@ NYCTraffic *nyc_traffic_create(const NYCLane *lanes,uint32_t count);
 typedef struct { uint32_t from,to; float x0,z0,x1,z1,x2,z2,x3,z3; } NYCLaneLink;
 int nyc_traffic_set_links(NYCTraffic *traffic,const NYCLaneLink *links,uint32_t count);
 uint64_t nyc_traffic_completed_turns(const NYCTraffic *traffic);
+uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic *traffic);
 void nyc_traffic_destroy(NYCTraffic *traffic);
 void nyc_traffic_step(NYCTraffic *traffic,double x,double z,double seconds);
 uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t capacity);

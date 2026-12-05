@@ -15,7 +15,7 @@ struct Car {bool used=false;uint32_t lane=0,id=0;double s=0,v=0;int link=-1;doub
 struct Curve {
     NYCLaneLink link{};
     std::array<double,17> xs{},zs{},distance{};
-    double length=0;
+    double length=0,minX=0,maxX=0,minZ=0,maxZ=0;
 };
 Curve makeCurve(const NYCLaneLink& l){
     Curve c;c.link=l;
@@ -26,8 +26,11 @@ Curve makeCurve(const NYCLaneLink& l){
         if(i)c.length+=std::hypot(c.xs[i]-c.xs[i-1],c.zs[i]-c.zs[i-1]);
         c.distance[i]=c.length;
     }
+    c.minX=std::min({l.x0,l.x1,l.x2,l.x3})-4.0;c.maxX=std::max({l.x0,l.x1,l.x2,l.x3})+4.0;
+    c.minZ=std::min({l.z0,l.z1,l.z2,l.z3})-4.0;c.maxZ=std::max({l.z0,l.z1,l.z2,l.z3})+4.0;
     return c;
 }
+bool overlaps(const Curve&a,const Curve&b){return a.minX<=b.maxX&&a.maxX>=b.minX&&a.minZ<=b.maxZ&&a.maxZ>=b.minZ;}
 }
 struct NYCTraffic {
     std::vector<NYCLane> lanes;
@@ -37,6 +40,7 @@ struct NYCTraffic {
     std::vector<Curve> curves;
     std::vector<std::vector<uint32_t>> outgoing;
     uint64_t turns=0;
+    uint32_t peakConcurrent=0;
     size_t junctionCursor=0;
     uint32_t nextID=1;
     size_t cursor=0;
@@ -69,24 +73,28 @@ struct NYCTraffic {
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
         }
         for(size_t i=0;i<cars.size();++i)if(cars[i].used&&cars[i].link<0){cars[i].s+=advances[i];cars[i].v=advances[i]*10;}
-        // Conservative global reservation for this prototype. No simultaneous
-        // connector traversal; no claim of signal/right-of-way parity.
-        bool busy=false;
+        // Each reserved connector owns its expanded control-point hull AABB.
+        // Disjoint junctions can proceed concurrently. This remains conservative.
         for(auto&c:cars)if(c.used&&c.link>=0){
             const auto&curve=curves[size_t(c.link)];
             c.progress=std::min(curve.length,c.progress+.4);c.v=4;
             if(c.progress>=curve.length-1e-6){
                 c.lane=curve.link.to;c.s=0;c.link=-1;c.progress=0;++turns;
-            }else busy=true;
+            }
         }
-        if(!busy){
+        {
+            const size_t start=junctionCursor;
             for(size_t j=0;j<cars.size();++j){
-                size_t i=(junctionCursor+j)%cars.size();auto&c=cars[i];
+                size_t i=(start+j)%cars.size();auto&c=cars[i];
                 if(!c.used||c.link>=0||lanes[c.lane].length-c.s>1e-4)continue;
                 bool admitted=false;
                 for(uint32_t k:outgoing[c.lane]){
                     const auto&curve=curves[k];bool clear=true;
                     for(const auto&o:cars)if(o.used&&o.id!=c.id){
+                        if(o.link>=0){
+                            const auto&other=curves[size_t(o.link)];
+                            if(other.link.to==curve.link.to||overlaps(other,curve)){clear=false;break;}
+                        }
                         if(o.lane==curve.link.to&&o.s<spacing){clear=false;break;}
                         auto p=pose(o);
                         for(int a=1;a<=16;++a){
@@ -96,10 +104,12 @@ struct NYCTraffic {
                     }
                     if(clear){c.link=int(k);c.progress=0;c.v=4;admitted=true;break;}
                 }
-                if(admitted){junctionCursor=(i+1)%cars.size();break;}
+                if(admitted)junctionCursor=(i+1)%cars.size();
             }
         }
 
+        uint32_t concurrent=0;for(const auto&c:cars)if(c.used&&c.link>=0)++concurrent;
+        peakConcurrent=std::max(peakConcurrent,concurrent);
         const auto [cx,cz]=key(x,z);
         std::vector<uint32_t> candidates;
         for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
@@ -119,7 +129,12 @@ struct NYCTraffic {
             const double px=l.x+l.dx*s,pz=l.z+l.dz*s,dist=std::hypot(px-x,pz-z);
             if(dist<spawnNear||dist>spawnFar)continue;
             bool clear=true;
-            for(const auto&o:cars)if(o.used){auto p=pose(o);if(std::hypot(p.x-px,p.z-pz)<spacing){clear=false;break;}}
+            for(const auto&o:cars)if(o.used){
+                auto p=pose(o);if(std::hypot(p.x-px,p.z-pz)<spacing){clear=false;break;}
+                if(o.link>=0){const auto&reserved=curves[size_t(o.link)];
+                    if((reserved.link.to==id&&s<spacing)||(px>=reserved.minX&&px<=reserved.maxX&&pz>=reserved.minZ&&pz<=reserved.maxZ)){clear=false;break;}
+                }
+            }
             if(!clear)continue;
             *free={true,id,nextID++,s,0};++added;
         }
@@ -183,3 +198,5 @@ extern "C" int nyc_traffic_set_links(NYCTraffic*t,const NYCLaneLink*links,uint32
     }catch(...){return 0;}
 }
 extern "C" uint64_t nyc_traffic_completed_turns(const NYCTraffic*t){return t?t->turns:0;}
+
+extern "C" uint32_t nyc_traffic_peak_concurrent_turns(const NYCTraffic*t){return t?t->peakConcurrent:0;}
