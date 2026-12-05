@@ -65,6 +65,8 @@ jobs:
           cmp Build/NativeWorld/world-scenery.index.json "$APP/NativeWorld/world-scenery.index.json"
           cmp Build/NativeWorld/sedan.bin "$APP/NativeWorld/sedan.bin"
           cmp Build/NativeWorld/actors.index.json "$APP/NativeWorld/actors.index.json"
+          cmp Build/NativeWorld/world-boroughs.bin "$APP/NativeWorld/world-boroughs.bin"
+          cmp Build/NativeWorld/world-boroughs.index.json "$APP/NativeWorld/world-boroughs.index.json"
       - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
       - uses: actions/upload-artifact@v4
         with:
@@ -109,7 +111,7 @@ jobs:
       - run: |
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
-      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs
+      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs
       - run: node Tools/WorldCompiler/compile-lines.mjs
       - run: node Tools/WorldCompiler/capture-massing.mjs
       - run: python Tools/WorldCompiler/capture-massing.py
@@ -123,6 +125,9 @@ jobs:
       - run: node Tools/WorldCompiler/capture-actors.mjs
       - run: python Tools/WorldCompiler/capture-actors.py
       - run: node Tools/WorldCompiler/compile-actors.mjs
+      - run: node Tools/WorldCompiler/capture-boroughs.mjs
+      - run: python Tools/WorldCompiler/capture-boroughs.py
+      - run: node Tools/WorldCompiler/compile-boroughs.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-native-geographic-lines

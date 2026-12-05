@@ -1,0 +1,34 @@
+#include <metal_stdlib>
+using namespace metal;
+struct BoroughOut {float4 position [[position]];float3 color;float2 uv;uint style [[flat]];uint face [[flat]];float seed [[flat]];};
+vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+    const device float4 *records [[buffer(0)]],constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]]){
+    const float3 corners[8]={float3(-1,0,-1),float3(1,0,-1),float3(1,0,1),float3(-1,0,1),float3(-1,1,-1),float3(1,1,-1),float3(1,1,1),float3(-1,1,1)};
+    const uint indices[30]={4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
+    const float3 normals[5]={float3(0,1,0),float3(0,0,-1),float3(1,0,0),float3(0,0,1),float3(-1,0,0)};
+    float4 a=records[iid*4],b=records[iid*4+1],c=records[iid*4+2],d=records[iid*4+3];
+    float3 local=corners[indices[vid]]*float3(b.x*.5,b.y,b.z*.5);
+    float cs=cos(b.w),sn=sin(b.w);
+    float3 p=float3(local.x*cs+local.z*sn,local.y,-local.x*sn+local.z*cs)+a.xyz-float3(u.x,0,u.y);
+    uint face=vid/6;float3 n=normals[face];n=float3(n.x*cs+n.z*sn,n.y,-n.x*sn+n.z*cs);
+    bool driving=mode.x>.5;float dist=driving?max(2.5f,mode.z):110.0f;
+    float3 camera=driving?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+    float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
+    BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    o.color=float3(c.z,c.w,d.x)*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55)))));
+    o.uv=float2(face==1||face==3?local.x+b.x*.5:local.z+b.z*.5,local.y);
+    o.style=uint(a.w);o.face=face;o.seed=c.y;return o;
+}
+fragment float4 nycV8BoroughFragment(BoroughOut in [[stage_in]]){
+    if(in.face==0)return float4(in.color,1);
+    float2 grid=in.uv/float2(in.style==1?2.8:2.4,in.style==2?4.8:3.5);
+    float2 width=max(fwidth(grid),float2(.001));float2 limits=in.style==1?float2(.42,.4):float2(.28,.33);
+    float fade=1-smoothstep(.15,.65,max(width.x,width.y));
+    // Large screen footprints use explicit windows. Distant windows average
+    // analytically instead of introducing aliasing or discarding buildings.
+    float coverage=4*limits.x*limits.y;
+    if(fade>.001){float2 mask=1-smoothstep(limits-width,limits+width,abs(fract(grid)-.5));coverage=mix(coverage,mask.x*mask.y,fade);}
+    return float4(mix(in.color,float3(.13,.22,.28),coverage*.65),1);
+}

@@ -1,0 +1,96 @@
+import Foundation
+import Metal
+import simd
+
+/// Coarse cells retain original exterior buildings without loading the whole city.
+/// CPU frustum rejection is conservative; original instance records never change.
+struct V8ViewFrustum {
+    let eye,forward,right,up:SIMD3<Float>
+    let aspect:Float
+    init(params:SIMD4<Float>,mode:SIMD4<Float>) {
+        let driving=mode.x>0.5,dist=driving ? max(2.5,mode.z):110
+        let s=sin(params.w),c=cos(params.w)
+        let e=SIMD3<Float>(s*dist,driving ? mode.y+max(2.8,dist*0.5):75,c*dist)
+        let target=driving ? SIMD3<Float>(-s*4,mode.y+1.2,-c*4):SIMD3<Float>(0,10,0)
+        let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
+        eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z)
+    }
+    func intersects(center:SIMD3<Float>,radius:Float)->Bool {
+        let rel=center-eye,z=simd_dot(rel,forward),x=simd_dot(rel,right),y=simd_dot(rel,up)
+        let h=aspect/1.7320508,v:Float=1/1.7320508
+        return z+radius>=0.5 && z-radius<=1000 &&
+          abs(x)-z*h<=radius*sqrt(1+h*h) && abs(y)-z*v<=radius*sqrt(1+v*v)
+    }
+}
+final class V8BoroughRenderer {
+    private let store:V8LineStore
+    private let pipeline:MTLRenderPipelineState
+    private var buffer:MTLBuffer?
+    private var previous=Set<V8CellID>()
+    private var count=0
+    private var bounds=[V8CellID:(SIMD3<Float>,Float)]()
+    private(set) var error:String?
+    private(set) var cpuBytes=0
+    private(set) var gpuBytes=0
+    private(set) var pending=0
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat)throws {
+        guard let vs=library.makeFunction(name:"nycV8BoroughVertex"),let fs=library.makeFunction(name:"nycV8BoroughFragment") else {throw V8PackError.invalid("Borough shaders missing")}
+        let desc=MTLRenderPipelineDescriptor()
+        desc.vertexFunction=vs;desc.fragmentFunction=fs;desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
+        pipeline=try device.makeRenderPipelineState(descriptor:desc)
+        store=V8LineStore(directory:directory,budget:32*1024*1024,kind:.boroughs)
+    }
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,trim:Bool)->Int {
+        let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
+        var demands=[V8LineStore.Demand]()
+        let radius=trim ? 1:4
+        for x in -radius...radius {for z in -radius...radius {
+            let d=max(abs(x),abs(z))
+            demands.append(.init(id:V8CellID(x:cx+Int32(x),z:cz+Int32(z)),priority:d<=1 ? 1:d<=3 ? 2:3))
+        }}
+        let snapshot=store.reconcile(demands,trim:trim)
+        cpuBytes=snapshot.bytes;pending=snapshot.pending;error=snapshot.error
+        let current=Set(snapshot.chunks.map(\.id))
+        bounds=bounds.filter{current.contains($0.key)}
+        let frustum=V8ViewFrustum(params:params,mode:mode)
+        var visible=[V8LineChunk]()
+        for chunk in snapshot.chunks where !chunk.vertices.isEmpty {
+            if bounds[chunk.id]==nil {
+                var lo=SIMD3<Float>(repeating:.greatestFiniteMagnitude),hi = -lo
+                for i in stride(from:0,to:chunk.vertices.count,by:4) {
+                    let a=chunk.vertices[i],b=chunk.vertices[i+1]
+                    let center=SIMD3(a.x,a.y+b.y*0.5,a.z)
+                    let extent=SIMD3<Float>(repeating:simd_length(SIMD3(b.x,b.y,b.z))*0.5)
+                    lo=simd_min(lo,center-extent);hi=simd_max(hi,center+extent)
+                }
+                bounds[chunk.id]=((lo+hi)*0.5,simd_length(hi-lo)*0.5)
+            }
+            if let b=bounds[chunk.id],frustum.intersects(center:b.0,radius:b.1){visible.append(chunk)}
+        }
+        let ids=Set(visible.map(\.id))
+        if ids != previous {
+            var seen=Set<UInt32>(),vertices=[SIMD4<Float>]()
+            for chunk in visible {for i in stride(from:0,to:chunk.vertices.count,by:4) {
+                if seen.insert(UInt32(chunk.vertices[i+2].x)).inserted {vertices.append(contentsOf:chunk.vertices[i..<i+4])}
+            }}
+            if vertices.isEmpty {buffer=nil;count=0;previous=ids}
+            else {
+                let next=vertices.withUnsafeBufferPointer{p -> MTLBuffer? in
+                    guard let base=p.baseAddress else{return nil}
+                    return device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)
+                }
+                if let next {buffer=next;count=vertices.count/4;previous=ids}
+                else {buffer=nil;count=0;previous.removeAll();error="Borough GPU allocation failed"}
+            }
+        }
+        gpuBytes=buffer?.length ?? 0
+        guard let buffer,count>0 else{return 0}
+        var u=params,m=mode
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer,offset:0,index:0)
+        encoder.setVertexBytes(&u,length:16,index:1)
+        encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:30,instanceCount:count)
+        return count
+    }
+}

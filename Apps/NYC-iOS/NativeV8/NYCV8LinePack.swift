@@ -13,14 +13,16 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing, staticMesh, scenery
+    case lines, massing, staticMesh, scenery, boroughs
     var stem: String {
-        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery" }
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs" }
     }
     var schema: String {
-        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery:return "nyc-native-static.v1" }
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
     }
-    var vectorsPerRecord: Int { self == .lines ? 2 : 3 }
+    var vectorsPerRecord: Int { self == .lines ? 2 : self == .boroughs ? 4 : 3 }
+    var cellMeters:Int { self == .boroughs ? 256 : 64 }
+    var recordBytes:Int { self == .boroughs ? 64 : 48 }
 }
 struct V8LineChunk {
     let id: V8CellID
@@ -52,18 +54,18 @@ final class V8LinePack {
         guard indexSize > 0, indexSize <= 32*1024*1024 else { throw V8PackError.invalid("Invalid world index size") }
         let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL))
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
-        guard index.schema == kind.schema, index.cellMeters == 64, index.recordBytes == 48,
+        guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
               index.sourceCount > 0, index.sourceCount <= 1_000_000,
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
-              index.chunks.count <= 500_000, index.fragments == index.bytes/48
+              index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
         else { throw V8PackError.invalid("Unsupported or truncated world pack") }
         var table = [V8CellID:Entry]()
         var cursor = 0
         for e in index.chunks {
             let id = V8CellID(x:e.x,z:e.z)
             guard abs(Int64(e.x)) <= 15626, abs(Int64(e.z)) <= 15626,
-                  e.count > 0, e.count <= Self.maxChunkBytes/48,
-                  e.bytes == e.count*48, e.offset == cursor,
+                  e.count > 0, e.count <= Self.maxChunkBytes/kind.recordBytes,
+                  e.bytes == e.count*kind.recordBytes, e.offset == cursor,
                   cursor <= index.bytes-e.bytes, table[id] == nil,
                   e.sha256.utf8.count == 64,
                   e.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -93,7 +95,19 @@ final class V8LinePack {
             func f64(_ i:Int) -> Double {
                 Double(bitPattern:(0..<8).reduce(UInt64(0)) { $0 | UInt64(raw[i+$1]) << ($1*8) })
             }
-            for i in stride(from:0,to:e.bytes,by:48) {
+            for i in stride(from:0,to:e.bytes,by:kind.recordBytes) {
+                if kind == .boroughs {
+                    let v=(0..<16).map{Float(bitPattern:u32(i+$0*4))}
+                    guard v.allSatisfy({$0.isFinite}),abs(v[0])<=1_000_000,abs(v[1])<=10_000,abs(v[2])<=1_000_000,
+                          v[3]>=0,v[3]<=4,v[3].rounded()==v[3],
+                          (4...6).allSatisfy({v[$0]>0 && v[$0]<=10_000}),abs(v[7])<=7,
+                          v[8]>=0,v[8]<Float(sourceCount),v[8].rounded()==v[8],v[9]>=0,v[9]<1000,
+                          (10...12).allSatisfy({v[$0]>=0 && v[$0]<=1}),v[13]==0,v[14]==0,v[15]==0 else {
+                        throw V8PackError.invalid("Invalid borough instance")
+                    }
+                    for j in stride(from:0,to:16,by:4){vertices.append(SIMD4(v[j],v[j+1],v[j+2],v[j+3]))}
+                    continue
+                }
                 if kind == .staticMesh || kind == .scenery {
                     for j in 0..<3 {
                         let o = i+j*16
