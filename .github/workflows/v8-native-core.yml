@@ -61,6 +61,8 @@ jobs:
           cmp Build/NativeWorld/world-massing.index.json "$APP/NativeWorld/world-massing.index.json"
           cmp Build/NativeWorld/world-static.bin "$APP/NativeWorld/world-static.bin"
           cmp Build/NativeWorld/world-static.index.json "$APP/NativeWorld/world-static.index.json"
+          cmp Build/NativeWorld/sedan.bin "$APP/NativeWorld/sedan.bin"
+          cmp Build/NativeWorld/actors.index.json "$APP/NativeWorld/actors.index.json"
       - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/Debug-iphonesimulator VeilLinkNYC.app
       - uses: actions/upload-artifact@v4
         with:

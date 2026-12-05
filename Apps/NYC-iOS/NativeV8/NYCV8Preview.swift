@@ -13,6 +13,9 @@ final class NYCV8PreviewModel: ObservableObject {
     private var trimRequested = false
     private var cameraYaw: Float = 0
     private var driving = false
+    @Published var speedKPH=0
+    func setSteer(_ value:Double) { lock.lock(); input.x=value; lock.unlock() }
+    func setThrottle(_ value:Double) { lock.lock(); input.y = -value; lock.unlock() }
     func setDriving(_ enabled:Bool) { lock.lock(); driving=enabled; input = .zero; lock.unlock() }
     func move(_ x: Double, _ z: Double) {
         lock.lock(); defer { lock.unlock() }
@@ -33,6 +36,7 @@ struct NYCV8PreviewScreen: View {
     @State private var knob = CGSize.zero
     @State private var yaw: Float = 0
     @State private var driving = false
+    @State private var steering:CGFloat=0
     var body: some View {
         ZStack {
             NYCV8MetalView(model: model, paused: phase != .active).ignoresSafeArea()
@@ -40,7 +44,7 @@ struct NYCV8PreviewScreen: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("NYC V8 / METAL LAB").font(.headline.monospaced())
-                        Text(driving ? "Drive test · up/down throttle/reverse · left/right steer" : "Original massing + landmark & ground mesh preview").font(.caption)
+                        Text(driving ? "Drive test · native vehicle / traffic" : "Original massing + landmark & ground mesh preview").font(.caption)
                         Text(model.status).font(.caption.monospaced())
                     }
                     Spacer()
@@ -53,6 +57,9 @@ struct NYCV8PreviewScreen: View {
                 }
                 Spacer()
                 HStack {
+                    if driving {
+                        V8DriveHUD(speed:model.speedKPH,steer:{model.setSteer($0)},throttle:{model.setThrottle($0)})
+                    } else {
                     ZStack {
                         Circle().fill(.black.opacity(0.65)).frame(width: 112,height: 112)
                         Circle().fill(.white.opacity(0.75)).frame(width: 42,height: 42).offset(knob)
@@ -64,8 +71,9 @@ struct NYCV8PreviewScreen: View {
                             knob = CGSize(width:x/scale,height:y/scale)
                             model.move(Double(knob.width/35),Double(knob.height/35))
                         }.onEnded { _ in resetInput() })
-                    .accessibilityLabel(driving ? "Steering and throttle" : "Move streaming observer")
+                    .accessibilityLabel("Move streaming observer")
                     Spacer()
+                    }
                 }
             }.padding(18).foregroundColor(.white)
         }
@@ -148,6 +156,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var trimmed = false
     private let physics = V8PhysicsBridge()
     private var wasDriving=false
+    private var actorRenderer:V8ActorRenderer?
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
     private var lastTime: CFTimeInterval?
@@ -205,6 +214,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh)
+            actorRenderer=try V8ActorRenderer(device:device,library:library,directory:directory,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
             queue = q; view.delegate = self
             report("Metal pipeline initialized; reading original massing pack")
         } catch { report("FAIL: pipeline \(error.localizedDescription)") }
@@ -285,7 +295,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setDepthStencilState(depth)
         encoder.setRenderPipelineState(geoPipeline)
         var params = SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,driving ? -Float(drive.heading) : yaw)
-        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),0,0)
+        var cameraDistance:Float=9
+        if driving && drive.ready != 0 {
+            for distance in stride(from:3.0,through:9.0,by:0.5) {
+                let p=nyc_world_probe_drive(world,stats.x-sin(drive.heading)*distance,stats.z+cos(drive.heading)*distance)
+                if p.blocked==UInt32(NYC_DRIVE_COLLISION) {cameraDistance=Float(max(2.5,distance-0.5));break}
+            }
+        }
+        var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,0)
         encoder.setVertexBytes(&cameraMode,length:MemoryLayout<SIMD4<Float>>.stride,index:3)
         let count3D = massCount
         if let buffer = massBuffer, count3D > 0 {
@@ -293,18 +310,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count3D)
         }
-        // A clearly labeled diagnostic vehicle proxy, not an original vehicle asset.
-        if driving && drive.ready != 0 {
-            let marker=[SIMD4<Float>(Float(stats.x),Float(drive.groundY)+0.65,Float(stats.z),7),
-                        SIMD4<Float>(1.8,1.2,3.8,-Float(drive.heading)),SIMD4<Float>(0,0.5,0,0)]
-            marker.withUnsafeBufferPointer { ptr in
-                if let p=ptr.baseAddress {
-                    encoder.setVertexBytes(p,length:ptr.count*MemoryLayout<SIMD4<Float>>.stride,index:0)
-                    encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
-                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:1)
-                }
-            }
-        }
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving,
+            dt:timestep,ready:Set(snapshot.chunks.map(\.id)).intersection(staticVisible),params:params,mode:cameraMode) ?? 0
+        // Restore shared camera buffers after actor bindings.
+        encoder.setVertexBytes(&cameraMode,length:16,index:3)
         encoder.setRenderPipelineState(staticPipeline)
         var staticTriangles = 0
         for chunk in staticSnapshot.chunks {
@@ -318,11 +327,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         encoder.endEncoding()
         let shouldReport = now-lastReport >= 0.25
-        if shouldReport { lastReport = now }
-        let issue = snapshot.error ?? staticSnapshot.error ?? physicsError ?? (allocationError ? "Metal buffer allocation failed" : nil)
+        if shouldReport {
+            lastReport = now
+            let speed=Int(abs(drive.speed)*3.6)
+            DispatchQueue.main.async { [weak model] in model?.speedKPH=speed }
+        }
+        let issue = snapshot.error ?? staticSnapshot.error ?? physicsError ?? actorRenderer?.error ?? (allocationError ? "Metal buffer allocation failed" : nil)
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
-        let detail = "instances \(count3D) / triangles \(staticTriangles) / I/O \(snapshot.pending+staticSnapshot.pending)" + motion
+        let detail = "instances \(count3D) / triangles \(staticTriangles) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let completedStatic = staticTriangles
         let hasLines = count3D > 0

@@ -1,0 +1,27 @@
+#include <metal_stdlib>
+using namespace metal;
+struct ActorOut { float4 position [[position]]; float3 color; };
+vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+    const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
+    constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant uint &player [[buffer(4)]]) {
+    float4 v=mesh[vid*3],normal=mesh[vid*3+1],pose=poses[iid];
+    float c=cos(pose.w),s=sin(pose.w);
+    float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+pose.xyz-float3(u.x,0,u.y);
+    float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
+    bool driving=mode.x>.5;
+    float dist=driving?max(2.5f,mode.z):110.0f;
+    float3 camera=driving?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
+    float3 target=driving?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
+    float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+    float3 rel=p-camera;
+    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
+    ActorOut out;
+    out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    const float3 paints[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
+    const float3 parts[9]={float3(.7,.7,.7),float3(.11,.20,.25),float3(.035,.035,.035),float3(.62,.65,.68),float3(.09,.09,.09),float3(.45,.48,.5),float3(.8,.72,.3),float3(.93,.93,.8),float3(.8,.05,.03)};
+    uint part=min(uint(v.w),8u);
+    float3 color=part==0?(iid==player?float3(.17,.37,.69):paints[iid%5]):parts[part];
+    out.color=color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55)))));
+    return out;
+}
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]]) {return float4(in.color,1);}

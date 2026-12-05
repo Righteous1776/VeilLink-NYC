@@ -1,0 +1,115 @@
+import Foundation
+import CryptoKit
+import Metal
+import simd
+
+private struct V8ActorIndex: Decodable {
+    struct Lane: Decodable { let id:Int; let x,z,dx,dz,length:Float; let links:[Int] }
+    let schema:String
+    let vertices,bytes:Int
+    let sha256:String
+    let lanes:[Lane]
+}
+private final class V8ActorAssets {
+    let mesh:Data
+    let vertexCount:Int
+    let traffic:OpaquePointer
+    init(directory:URL) throws {
+        let url=directory.appendingPathComponent("actors.index.json")
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else { throw V8PackError.invalid("Actor index size") }
+        let index=try JSONDecoder().decode(V8ActorIndex.self,from:Data(contentsOf:url))
+        guard index.schema=="nyc-native-actors.v1",index.vertices>0,index.vertices<=200_000,index.vertices%3==0,
+              index.bytes==index.vertices*48,!index.lanes.isEmpty,index.lanes.count<=100_000 else { throw V8PackError.invalid("Actor pack schema") }
+        let binary=directory.appendingPathComponent("sedan.bin")
+        guard try binary.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.bytes else { throw V8PackError.invalid("Actor pack length") }
+        let data=try Data(contentsOf:binary)
+        guard data.count==index.bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==index.sha256 else { throw V8PackError.invalid("Actor checksum") }
+        try data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            for i in stride(from:0,to:data.count,by:48) {
+                for j in 0..<12 {
+                    let offset=i+j*4
+                    let bits=(0..<4).reduce(UInt32(0)){$0|UInt32(raw[offset+$1])<<($1*8)}
+                    let f=Float(bitPattern:bits)
+                    guard f.isFinite,(j>=3 || abs(f)<=10),(j != 3 || (f>=0 && f<=8 && f.rounded()==f)) else { throw V8PackError.invalid("Invalid sedan vertex") }
+                }
+            }
+        }
+        var lanes=[NYCLane]();lanes.reserveCapacity(index.lanes.count)
+        for (i,l) in index.lanes.enumerated() {
+            guard l.id==i,l.links.allSatisfy({$0>=0 && $0<index.lanes.count}) else { throw V8PackError.invalid("Invalid road graph links") }
+            lanes.append(NYCLane(x:l.x,z:l.z,dx:l.dx,dz:l.dz,length:l.length))
+        }
+        guard let core=lanes.withUnsafeBufferPointer({nyc_traffic_create($0.baseAddress,UInt32($0.count))}) else { throw V8PackError.invalid("Native traffic rejected graph") }
+        traffic=core; mesh=data; vertexCount=index.vertices
+    }
+    deinit { nyc_traffic_destroy(traffic) }
+}
+/// Build-time asset files only. Worker opens and validates once; render owner
+/// consumes the completed object and exclusively advances its C++ simulation.
+final class V8ActorRenderer {
+    private let lock=NSLock()
+    private var reply:Result<V8ActorAssets,Error>?
+    private var assets:V8ActorAssets?
+    private var buffer:MTLBuffer?
+    private(set) var error:String?
+    private let pipeline:MTLRenderPipelineState
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
+        guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
+        let desc=MTLRenderPipelineDescriptor()
+        desc.vertexFunction=vs;desc.fragmentFunction=fs
+        desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
+        pipeline=try device.makeRenderPipelineState(descriptor:desc)
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result=Result{try V8ActorAssets(directory:directory)}
+            guard let self else { return }
+            self.lock.lock();self.reply=result;self.lock.unlock()
+        }
+    }
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,
+              driving:Bool,dt:Double,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>) -> Int {
+        lock.lock();let received=reply;reply=nil;lock.unlock()
+        if let received {
+            switch received {
+            case .success(let value): assets=value
+            case .failure(let e): error=e.localizedDescription
+            }
+        }
+        guard let assets else { return 0 }
+        if buffer==nil {
+            buffer=assets.mesh.withUnsafeBytes { raw in
+                guard let base=raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+            }
+            if buffer==nil {error="Sedan GPU allocation failed";return 0}
+        }
+        guard let buffer else { return 0 }
+        nyc_traffic_step(assets.traffic,stats.x,stats.z,dt)
+        var poses=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
+        let count=poses.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy(assets.traffic,$0.baseAddress,UInt32($0.count)))}
+        var transforms=[SIMD4<Float>]()
+        for p in poses.prefix(count) {
+            let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
+            guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else { continue }
+            transforms.append(SIMD4(p.x,0.03,p.z,Float.pi-p.heading))
+        }
+        let npcCount=transforms.count
+        if driving && drive.ready != 0 {
+            transforms.append(SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)))
+        }
+        guard !transforms.isEmpty else { return 0 }
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer,offset:0,index:0)
+        var u=params,c=mode
+        var playerIndex:UInt32=driving && drive.ready != 0 ? UInt32(npcCount) : UInt32.max
+        encoder.setVertexBytes(&u,length:16,index:1)
+        encoder.setVertexBytes(&c,length:16,index:3)
+        encoder.setVertexBytes(&playerIndex,length:4,index:4)
+        transforms.withUnsafeBufferPointer { ptr in
+            if let p=ptr.baseAddress {
+                encoder.setVertexBytes(p,length:ptr.count*16,index:2)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:assets.vertexCount,instanceCount:ptr.count)
+            }
+        }
+        return transforms.count
+    }
+}

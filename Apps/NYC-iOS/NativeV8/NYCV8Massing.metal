@@ -27,7 +27,8 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     float3 p=float3(local.x*cs+local.z*sn,local.y,-local.x*sn+local.z*cs)+center.xyz-float3(u.x,0,u.y);
     float3 n=normals[face]; n=float3(n.x*cs+n.z*sn,n.y,-n.x*sn+n.z*cs);
     const bool driving=mode.x>.5;
-    float3 camera=driving ? float3(sin(u.w)*9,mode.y+4.5,cos(u.w)*9) : float3(sin(u.w)*110,75,cos(u.w)*110);
+    float dist=driving?max(2.5f,mode.z):110.0f;
+    float3 camera=driving ? float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist) : float3(sin(u.w)*110,75,cos(u.w)*110);
     float3 target=driving ? float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4) : float3(0,10,0);
     float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
