@@ -1,6 +1,6 @@
 import Foundation
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
-for kind in [V8PackKind.scenery,.boroughs,.terrain] {
+for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline] {
     let pack=try V8LinePack(directory:root,kind:kind)
     let json=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent(kind.stem+".index.json"))) as! [String:Any]
     let cells=json["chunks"] as! [[String:Any]]
@@ -14,3 +14,26 @@ for kind in [V8PackKind.scenery,.boroughs,.terrain] {
     }
     print("\(kind.stem): decoded \(count) records from sampled cells PASS")
 }
+
+let fine=try V8LinePack(directory:root,kind:.massing)
+let coarse=try V8LinePack(directory:root,kind:.skyline)
+var near=[UInt32:[SIMD4<Float>]]()
+for x in -4...3 {for z in -4...3 {
+    let ch=try fine.read(V8CellID(x:Int32(x),z:Int32(z)))
+    for i in stride(from:0,to:ch.vertices.count,by:3) where ch.vertices[i].w<6 {
+        near[UInt32(ch.vertices[i+2].x)]=Array(ch.vertices[i..<i+3])
+    }
+}}
+var matched=Set<UInt32>()
+for x in -1...0 {for z in -1...0 {
+    let ch=try coarse.read(V8CellID(x:Int32(x),z:Int32(z)))
+    for i in stride(from:0,to:ch.vertices.count,by:3) {
+        let id=UInt32(ch.vertices[i+2].x)
+        precondition(ch.vertices[i].w<6)
+        if let original=near[id] {precondition(original==Array(ch.vertices[i..<i+3]));matched.insert(id)}
+    }
+}}
+precondition(!near.isEmpty && matched.count==near.count)
+precondition(V9VisualCoverage.skyline(x:0,z:0,pressure:0).count==121)
+precondition(V9VisualCoverage.skyline(x:0,z:0,pressure:2).isEmpty)
+print("V9 skyline exact near/far record equivalence: \(matched.count) original IDs PASS")

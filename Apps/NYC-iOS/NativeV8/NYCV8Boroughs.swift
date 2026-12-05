@@ -18,7 +18,7 @@ struct V8ViewFrustum {
     func intersects(center:SIMD3<Float>,radius:Float)->Bool {
         let rel=center-eye,z=simd_dot(rel,forward),x=simd_dot(rel,right),y=simd_dot(rel,up)
         let h=aspect/1.7320508,v:Float=1/1.7320508
-        return z+radius>=0.5 && z-radius<=1000 &&
+        return z+radius>=0.5 && z-radius<=1600 &&
           abs(x)-z*h<=radius*sqrt(1+h*h) && abs(y)-z*v<=radius*sqrt(1+v*v)
     }
 }

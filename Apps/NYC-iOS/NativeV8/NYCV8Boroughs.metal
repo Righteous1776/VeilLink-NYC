@@ -16,7 +16,7 @@ vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_
     float3 camera=driving?float3(sin(u.w)*dist,mode.y+max(2.8f,dist*.5f),cos(u.w)*dist):float3(sin(u.w)*110,75,cos(u.w)*110);
     float3 target=driving?float3(-sin(u.w)*4,mode.y+1.2,-cos(u.w)*4):float3(0,10,0);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
-    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
+    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
     BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     float3 base=float3(c.z,c.w,d.x);
     o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : v9Fog(v9Decode(base)*v9Lighting(n,p.y),camera-p);
@@ -51,7 +51,7 @@ kernel void nycV8CullBoroughs(const device float4 *records [[buffer(0)]],
     float3 rel=a.xyz+float3(0,b.y*.5,0)-float3(u.x,0,u.y)-camera;
     float radius=length(b.xyz)*.5+0.01;
     float z=dot(rel,f),x=dot(rel,r),y=dot(rel,up),h=max(u.z,.1f)/1.7320508,v=1/1.7320508;
-    if(z+radius<.5||z-radius>1000||abs(x)-z*h>radius*sqrt(1+h*h)||abs(y)-z*v>radius*sqrt(1+v*v))return;
+    if(z+radius<.5||z-radius>1600||abs(x)-z*h>radius*sqrt(1+h*h)||abs(y)-z*v>radius*sqrt(1+v*v))return;
     uint slot=atomic_fetch_add_explicit(&args.instanceCount,1,memory_order_relaxed);
     if(slot<count)visible[slot]=tid;
 }

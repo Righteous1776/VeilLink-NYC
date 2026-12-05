@@ -73,7 +73,7 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
-    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
+    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
     MassOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,
         z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);

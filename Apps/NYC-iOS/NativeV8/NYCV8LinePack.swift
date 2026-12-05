@@ -13,15 +13,15 @@ enum V8PackError: LocalizedError {
     }
 }
 enum V8PackKind {
-    case lines, massing, staticMesh, scenery, boroughs, terrain
+    case lines, massing, staticMesh, scenery, boroughs, terrain, skyline
     var stem: String {
-        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs"; case .terrain:return "world-terrain" }
+        switch self { case .lines:return "world-lines"; case .massing:return "world-massing"; case .skyline:return "world-skyline"; case .staticMesh:return "world-static"; case .scenery:return "world-scenery"; case .boroughs:return "world-boroughs"; case .terrain:return "world-terrain" }
     }
     var schema: String {
-        switch self { case .lines:return "nyc-native-lines.v1"; case .massing:return "nyc-native-massing.v2"; case .staticMesh,.scenery,.terrain:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
+        switch self { case .lines:return "nyc-native-lines.v1"; case .massing,.skyline:return "nyc-native-massing.v2"; case .staticMesh,.scenery,.terrain:return "nyc-native-static.v1"; case .boroughs:return "nyc-native-boroughs.v1" }
     }
     var vectorsPerRecord: Int { self == .lines ? 2 : self == .boroughs ? 4 : 3 }
-    var cellMeters:Int { self == .boroughs || self == .terrain ? 256 : 64 }
+    var cellMeters:Int { self == .boroughs || self == .terrain || self == .skyline ? 256 : 64 }
     var recordBytes:Int { self == .boroughs ? 64 : 48 }
 }
 struct V8LineChunk {
@@ -126,7 +126,7 @@ final class V8LinePack {
                     }
                     continue
                 }
-                if kind == .massing {
+                if kind == .massing || kind == .skyline {
                     let ident = u32(i), mat = u32(i+4)
                     let v = (0..<8).map { Float(bitPattern:u32(i+8+$0*4)) }
                     let faceBits = u32(i+40), seed = Float(bitPattern:u32(i+44))
@@ -297,5 +297,17 @@ enum V9VisualCoverage {
             if $0.id.x != $1.id.x {return $0.id.x<$1.id.x}
             return $0.id.z<$1.id.z
         }
+    }
+}
+
+extension V9VisualCoverage {
+    static func skyline(x:Double,z:Double,pressure:UInt32)->[V8LineStore.Demand] {
+        guard pressure<2,x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{return []}
+        let cx=Int32(floor(x/256)),cz=Int32(floor(z/256)),r=pressure==1 ? 3:5
+        var result=[V8LineStore.Demand]()
+        for dx in -r...r {for dz in -r...r {
+            result.append(.init(id:V8CellID(x:cx+Int32(dx),z:cz+Int32(dz)),priority:2,rank:dx*dx+dz*dz))
+        }}
+        return result
     }
 }
