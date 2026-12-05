@@ -57,10 +57,25 @@ int main(){
         assert(!(nyc_traffic_signal(signal,0)==NYC_SIGNAL_GREEN&&nyc_traffic_signal(signal,2)==NYC_SIGNAL_GREEN));
     }
     assert(nyc_traffic_stats(signal).spawned==before.spawned);
-    assert(nyc_traffic_stats(signal).redWaitTicks>0);
     nyc_traffic_set_target(signal,9999);
     assert(nyc_traffic_stats(signal).target==NYC_TRAFFIC_CAPACITY);
     nyc_traffic_destroy(signal);
+    // Isolate a single eastbound approach during its red phase.
+    // Start with no actors so admission order and arrival are deterministic.
+    auto* waiting=nyc_traffic_create(crossing,4);assert(waiting);
+    assert(nyc_traffic_set_links(waiting,crossingLinks,2));
+    nyc_traffic_set_target(waiting,0);
+    for(int i=0;i<240;++i)nyc_traffic_step(waiting,-40,-40,.1);
+    assert(nyc_traffic_signal(waiting,0)==NYC_SIGNAL_RED);
+    nyc_traffic_set_target(waiting,1);
+    for(int i=0;i<160;++i)nyc_traffic_step(waiting,-40,-40,.1);
+    auto count=nyc_traffic_copy(waiting,poses,NYC_TRAFFIC_CAPACITY);
+    assert(count==1&&poses[0].lane==0);
+    assert(nyc_traffic_stats(waiting).redWaitTicks>0);
+    assert(nyc_traffic_completed_turns(waiting)==0);
+    for(int i=0;i<200;++i)nyc_traffic_step(waiting,-40,-40,.1);
+    assert(nyc_traffic_completed_turns(waiting)>0);
+    nyc_traffic_destroy(waiting);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }
