@@ -261,3 +261,91 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      float3 color=v9Decode(in.color)*(in.glow>0?3.5f:0.65f);
      return float4(v9Fog(color,in.viewVector,e),1);
  }
+
+// First-person sedan cabin: generated bounded solid geometry in the same
+// scene/depth pass. Local forward is +Z, dimensions match source sedan.
+struct V13CockpitOut {
+    float4 position [[position]];
+    float3 color;
+    float3 normal;
+    float glow [[flat]];
+};
+vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
+    constant float4& u [[buffer(1)]],constant float4& car [[buffer(2)]],
+    constant float4& mode [[buffer(3)]],constant float4& spring [[buffer(4)]]) {
+    const float3 corners[8]={float3(-1,-1,-1),float3(1,-1,-1),float3(1,1,-1),float3(-1,1,-1),float3(-1,-1,1),float3(1,-1,1),float3(1,1,1),float3(-1,1,1)};
+    const uint indices[36]={0,3,2,0,2,1,4,5,6,4,6,7,0,4,7,0,7,3,1,2,6,1,6,5,0,1,5,0,5,4,3,7,6,3,6,2};
+    const float3 normals[6]={float3(0,0,-1),float3(0,0,1),float3(-1,0,0),float3(1,0,0),float3(0,-1,0),float3(0,1,0)};
+    const float3 centers[16]={
+        float3(0,.77,1.10),float3(0,.90,1.31),float3(0,.91,1.85), // dash and hood
+        float3(-.81,1.19,1.05),float3(.81,1.19,1.05), // A pillars
+        float3(-.80,.77,.50),float3(.80,.77,.50), // door shoulders
+        float3(0,1.01,1.20),float3(0,1.03,1.09), // instrument housing and face
+        float3(0,1.03,1.075), // speed needle
+        float3(.42,.86,.98),float3(.42,.89,.925), // infotainment
+        float3(0,.96,.79),float3(0,.96,.79), // rotating steering spokes
+        float3(0,.96,.785),float3(0,.60,.43) // wheel hub and centre console
+    };
+    const float3 sizes[16]={
+        float3(.83,.13,.25),float3(.83,.045,.13),float3(.86,.035,.65),
+        float3(.042,.24,.055),float3(.042,.24,.055),
+        float3(.065,.09,.70),float3(.065,.09,.70),
+        float3(.21,.14,.13),float3(.185,.105,.018),
+        float3(.008,.075,.006),float3(.19,.10,.065),float3(.165,.074,.009),
+        float3(.155,.019,.026),float3(.019,.155,.026),
+        float3(.064,.056,.04),float3(.13,.13,.35)
+    };
+    const float3 colors[16]={
+        float3(.16,.17,.18),float3(.11,.12,.13),float3(.17,.37,.69),
+        float3(.20,.21,.23),float3(.20,.21,.23),
+        float3(.14,.15,.16),float3(.14,.15,.16),
+        float3(.10,.11,.12),float3(.035,.055,.075),float3(.90,.61,.22),
+        float3(.20,.21,.23),float3(.08,.18,.22),
+        float3(.22,.23,.25),float3(.22,.23,.25),float3(.12,.13,.15),float3(.15,.16,.18)
+    };
+    float3 p,n,color;float glow=0;
+    const float wheelAngle=clamp(car.w/.32f,-1.0f,1.0f)*1.4f;
+    if(vid<16u*36u){
+        uint part=vid/36u,k=vid%36u;
+        p=corners[indices[k]]*sizes[part];n=normals[k/6u];color=colors[part];
+        if(part==9u){
+            float a=mix(-2.2f,2.2f,saturate(car.z/32.0f));
+            p.y+=.065f;
+            p.xy=float2(p.x*cos(a)-p.y*sin(a),p.x*sin(a)+p.y*cos(a));
+            n.xy=float2(n.x*cos(a)-n.y*sin(a),n.x*sin(a)+n.y*cos(a));
+            glow=1;
+        }else if(part==12u||part==13u){
+            float a=wheelAngle;
+            p.xy=float2(p.x*cos(a)-p.y*sin(a),p.x*sin(a)+p.y*cos(a));
+            n.xy=float2(n.x*cos(a)-n.y*sin(a),n.x*sin(a)+n.y*cos(a));
+        }else if(part==11u)glow=.35f;
+        p+=centers[part];
+    }else{
+        uint k=vid-16u*36u,quad=k/6u,corner=k%6u;
+        const uint qx[6]={0,1,1,0,1,0},qy[6]={0,0,1,0,1,1};
+        float a=float(quad/8u+qx[corner])*6.2831853f/32.0f+wheelAngle;
+        float b=float(quad%8u+qy[corner])*6.2831853f/8.0f;
+        float r=.17f+.025f*cos(b);
+        p=float3(r*cos(a),r*sin(a),.025f*sin(b))+float3(0,.96,.79);
+        n=float3(cos(a)*cos(b),sin(a)*cos(b),sin(b));color=float3(.085,.09,.10);
+    }
+    float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
+    float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;
+    y=p.y;p.y=.5f+y*cr+p.x*sr+spring.z;p.x=p.x*cr-y*sr;
+    float ny=n.y;n.y=ny*cp+n.z*sp;n.z=n.z*cp-ny*sp;
+    ny=n.y;n.y=ny*cr+n.x*sr;n.x=n.x*cr-ny*sr;
+    float c=cos(car.x),s=sin(car.x);
+    p=float3(p.x*c+p.z*s,p.y+car.y,-p.x*s+p.z*c);
+    n=float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c);
+    float3 eye=v10CameraEye(u.w,mode),forward=normalize(v10CameraTarget(u.w,mode)-eye);
+    float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+    float3 rel=p-eye;float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    V13CockpitOut out;
+    out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    out.color=color;out.normal=n;out.glow=glow;return out;
+}
+fragment float4 nycV13CockpitFragment(V13CockpitOut in [[stage_in]],constant V9Environment& e [[buffer(6)]]){
+    float3 base=v9Decode(in.color);
+    float3 light=v9Lighting(normalize(in.normal),1.0f,1.0f,e);
+    return float4(base*(.30f+light*.60f)+base*in.glow*1.6f,1);
+}

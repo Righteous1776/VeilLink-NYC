@@ -31,6 +31,7 @@ final class V8ActorRenderer {
     private let glassDepth:MTLDepthStencilState
     private var nearBusGlass:[SIMD4<Float>]=[]
     private let signalPipeline:MTLRenderPipelineState
+    private let cockpitPipeline:MTLRenderPipelineState
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat) throws {
         guard let vs=library.makeFunction(name:"nycV8ActorVertex"),let fs=library.makeFunction(name:"nycV8ActorFragment") else { throw V8PackError.invalid("Actor shader unavailable") }
         let desc=MTLRenderPipelineDescriptor()
@@ -55,9 +56,14 @@ final class V8ActorRenderer {
         sd.vertexFunction=sv;sd.fragmentFunction=sf
         sd.colorAttachments[0].pixelFormat=color;sd.depthAttachmentPixelFormat=depth
         signalPipeline=try device.makeRenderPipelineState(descriptor:sd)
+        guard let cv=library.makeFunction(name:"nycV13CockpitVertex"),let cf=library.makeFunction(name:"nycV13CockpitFragment") else{throw V8PackError.invalid("Sedan cockpit shader")}
+        let cd=MTLRenderPipelineDescriptor()
+        cd.vertexFunction=cv;cd.fragmentFunction=cf
+        cd.colorAttachments[0].pixelFormat=color;cd.depthAttachmentPixelFormat=depth
+        cockpitPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
         if buffer==nil {
@@ -184,6 +190,14 @@ final class V8ActorRenderer {
                     }
                 }
             }
+        }
+        if firstPersonSedan && drive.ready != 0 && mode.z<0 && showSignals {
+            // World-space geometry with shared camera and scene depth. No HUD overlay.
+            var cockpit=SIMD4<Float>(Float.pi-Float(drive.heading),Float(drive.groundY),Float(abs(drive.speed)),Float(dynamics.steering))
+            encoder.setRenderPipelineState(cockpitPipeline)
+            encoder.setVertexBytes(&cockpit,length:16,index:2)
+            encoder.setVertexBytes(&suspension,length:16,index:4)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6)
         }
         return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
     }
