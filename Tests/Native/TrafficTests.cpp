@@ -186,6 +186,21 @@ int main(){
     assert(poses[0].x>15.5f&&opened&&closed);
     nyc_traffic_destroy(resumedBus);
     nyc_traffic_destroy(fleet);
+    // Explicit stop table overrides legacy percentage-based stop positions.
+    auto*curb=nyc_traffic_create(lanes,3);assert(curb);
+    nyc_traffic_enable_fleet(curb,1);
+    const NYCTransitStop validStop{0,130},invalidStop{0,299};
+    assert(nyc_traffic_set_transit_stops(curb,&validStop,1));
+    assert(!nyc_traffic_set_transit_stops(curb,&invalidStop,1));
+    assert(nyc_traffic_restore(curb,&fm,&fc,1));
+    assert(!nyc_traffic_set_transit_stops(curb,nullptr,0));
+    for(int i=0;i<400;++i){
+        nyc_traffic_step(curb,0,0,.1);
+        if(nyc_traffic_bus_dwell(curb,12))break;
+    }
+    assert(nyc_traffic_bus_dwell(curb,12)>0);
+    assert(nyc_traffic_copy(curb,poses,NYC_TRAFFIC_CAPACITY)==1&&std::abs(poses[0].x+20)<.03f);
+    nyc_traffic_destroy(curb);
     // Real directed OD path through multiple connectors, not local greedy choice.
     const NYCLane odLanes[]={{0,0,1,0,20},{30,0,1,0,20},{60,0,1,0,20},{90,0,1,0,20},{0,40,1,0,20}};
     const NYCLaneLink odLinks[]={{0,1,20,0,23,0,27,0,30,0},{1,2,50,0,53,0,57,0,60,0},{2,3,80,0,83,0,87,0,90,0}};

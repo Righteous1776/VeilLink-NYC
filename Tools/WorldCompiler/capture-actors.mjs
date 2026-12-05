@@ -85,6 +85,31 @@ globalThis.nycCaptureActors=()=>{
   for(const n of graph.nodes)n.road=new Array(n.sideCount).fill(null);
   for(const e of graph.edges){e.to.road[e.inSide]=e;e.from.road[e.outSide]=e;}
   const routes=createPedestrianRoutes(graph,blockAt);
+  // Derive fictional service locations from the original curb paths.
+  // One curb-side lane per sampled road edge, no crossing or off-road stops.
+  const transitStops=[];
+  for(let ei=0;ei<graph.edges.length;ei++){
+    const e=graph.edges[ei];
+    if(e.len<70||ei%3!==0)continue;
+    let best=null;
+    for(const lane of ids.get(e)){
+      const l=lanes[lane];
+      for(const fraction of [.55,.35,.75]){
+        const s=l.length*fraction;
+        if(s<12||s>l.length-12)continue;
+        // Native actor rotation aligns local +Z forward and -X curbward.
+        const x=l.x+l.dx*(s+4.86)-1.45*l.dz,z=l.z+l.dz*(s+4.86)+1.45*l.dx;
+        for(const t of routes.along(e)){
+          const q=Math.max(0,Math.min(t.len,(x-t.ax)*t.ux+(z-t.az)*t.uz));
+          const d=Math.hypot(x-t.ax-q*t.ux,z-t.az-q*t.uz);
+          if(d<=2.5&&(!best||d<best.d))best={lane,s,d};
+        }
+      }
+    }
+    if(best)transitStops.push({lane:best.lane,s:best.s});
+  }
+  transitStops.sort((a,b)=>a.lane-b.lane);
+  if(!transitStops.length)throw Error('no curb-matched transit stops');
   const tracks=[],idsByTrack=new Map(),segments=[];
   for(const e of graph.edges)for(const t of routes.along(e)){
     if(idsByTrack.has(t))continue;
@@ -213,7 +238,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,busSign,lanes,curves,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,busSign,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){

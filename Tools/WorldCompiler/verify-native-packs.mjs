@@ -66,6 +66,12 @@ const taxi=await readFile(resolve(dir,'taxi.bin'));
 if(index.taxi?.bytes!==taxi.length||index.taxi?.vertices*48!==taxi.length||createHash('sha256').update(taxi).digest('hex')!==index.taxi.sha256)throw Error('taxi pack mismatch');
 let hasSign=false;for(let i=12;i<taxi.length;i+=48)if(taxi.readFloatLE(i)===6)hasSign=true;
 if(!hasSign)throw Error('taxi sign absent');
+if(!Array.isArray(index.transitStops)||!index.transitStops.length||index.transitStops.length>index.lanes.length)throw Error('transit stop count');
+let previousStop=-1;
+for(const s of index.transitStops){
+ if(!Number.isInteger(s.lane)||s.lane<=previousStop||s.lane>=index.lanes.length||!Number.isFinite(s.s)||s.s<12||s.s>index.lanes[s.lane].length-12)throw Error('transit stop invalid');
+ previousStop=s.lane;
+}
 const busSign=await readFile(resolve(dir,'bus-sign.rgba')),bs=index.busSign;
 if(bs?.width!==256||bs?.height!==64||bs.bytes!==65536||busSign.length!==bs.bytes||createHash('sha256').update(busSign).digest('hex')!==bs.sha256)throw Error('bus sign pack mismatch');
 for(const name of ['suv','bus']){

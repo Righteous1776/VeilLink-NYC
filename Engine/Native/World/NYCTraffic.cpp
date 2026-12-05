@@ -109,8 +109,11 @@ struct NYCTraffic {
         }
         return trip;
     }
-    // Synthetic service stops on sufficiently long lanes. Not NYC MTA stop inventory.
+    std::map<uint32_t,double> transitStops;
+    bool explicitStops=false;
+    // Old fixture/pack fallback; production uses compiled curb-matched stops.
     double busStop(uint32_t lane)const {
+        if(explicitStops){auto i=transitStops.find(lane);return i==transitStops.end()?-1:i->second;}
         const auto&l=lanes[lane];
         return l.length>=70 && lane%4==0 ? double(l.length)*.55:-1;
     }
@@ -417,6 +420,19 @@ extern "C" void nyc_traffic_step(NYCTraffic*t,double x,double z,double dt){
     if(!t||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(dt)||std::abs(x)>1e6||std::abs(z)>1e6||dt<=0)return;
     t->accumulator+=std::min(dt,.25);
     for(int i=0;i<3&&t->accumulator>=.1-1e-10;++i){t->accumulator=std::max(0.0,t->accumulator-.1);t->tick(x,z);}
+}
+extern "C" int nyc_traffic_set_transit_stops(NYCTraffic*t,const NYCTransitStop*stops,uint32_t count){
+    if(!t||(!stops&&count)||count>t->lanes.size()||
+        std::any_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))return 0;
+    try{
+        std::map<uint32_t,double> next;
+        for(uint32_t i=0;i<count;++i){
+            const auto&v=stops[i];
+            if(v.lane>=t->lanes.size()||!std::isfinite(v.s)||v.s<12||
+               v.s>t->lanes[v.lane].length-12||!next.emplace(v.lane,v.s).second)return 0;
+        }
+        t->transitStops=std::move(next);t->explicitStops=true;return 1;
+    }catch(...){return 0;}
 }
 extern "C" uint32_t nyc_traffic_bus_dwell(const NYCTraffic*t,uint32_t actor){
     if(!t||t->kind(actor)!=3)return 0;

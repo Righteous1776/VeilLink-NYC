@@ -12,6 +12,8 @@ private struct V8ActorIndex: Decodable {
     struct BusSign:Decodable {let width,height,bytes:Int;let sha256:String}
     let busSign:BusSign?
     struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
+    struct TransitStop:Decodable {let lane:UInt32;let s:Double}
+    let transitStops:[TransitStop]?
     let lanes:[Lane]
     let curves:[Curve]
     struct Pedestrians:Decodable {let schema:String;let count,bytes:Int;let sha256:String}
@@ -105,6 +107,13 @@ private struct V12LoadedActors {
             nyc_traffic_destroy(core);throw V8PackError.invalid("Native traffic rejected connector table")
         }
         nyc_traffic_enable_fleet(core,suv != nil && bus != nil ? 1:0)
+        if let stops=index.transitStops{
+            guard !stops.isEmpty,stops.count<=lanes.count else{nyc_traffic_destroy(core);throw V8PackError.invalid("Transit stop count")}
+            let values=stops.map{NYCTransitStop(lane:$0.lane,s:$0.s)}
+            guard values.withUnsafeBufferPointer({nyc_traffic_set_transit_stops(core,$0.baseAddress,UInt32($0.count))}) != 0 else{
+                nyc_traffic_destroy(core);throw V8PackError.invalid("Transit stop table")
+            }
+        }
         do {
             if let p=index.pedestrians {
                 let url=directory.appendingPathComponent("pedestrian-routes.json")

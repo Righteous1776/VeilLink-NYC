@@ -117,6 +117,9 @@ uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t
 float nyc_traffic_bus_door(const NYCTraffic *traffic,uint32_t actor);
 // Remaining service dwell ticks (zero while driving). Read only.
 uint32_t nyc_traffic_bus_dwell(const NYCTraffic *traffic,uint32_t actor);
+// Compiled offline curb-matched stops. Install before any actors are admitted.
+typedef struct {uint32_t lane; double s;} NYCTransitStop;
+int nyc_traffic_set_transit_stops(NYCTraffic *traffic,const NYCTransitStop *stops,uint32_t count);
 // Field-wise checkpoint ABI, not a raw memory dump. Restore only on matching
 // validated lane/link pack; all validation precedes mutation.
 typedef struct {uint64_t tick,turns,cursor;uint32_t nextID,junctionCursor,target;} NYCTrafficCheckpointMeta;

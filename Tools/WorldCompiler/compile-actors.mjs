@@ -25,6 +25,15 @@ const signBytes=Buffer.from(sign);
 if(!sign.some((v,i)=>i%4===0&&v>240))throw Error('empty original bus sign');
 index.busSign={width:256,height:64,bytes:signBytes.length,sha256:createHash('sha256').update(signBytes).digest('hex')};
 await writeFile(resolve(out,'bus-sign.rgba'),signBytes);
+const stops=capture.transitStops;
+if(!Array.isArray(stops)||!stops.length||stops.length>index.lanes.length)throw Error('transit stop count');
+let previous=-1;
+for(const stop of stops){
+ if(!Number.isInteger(stop.lane)||stop.lane<=previous||stop.lane>=index.lanes.length||!Number.isFinite(stop.s)||stop.s<12||stop.s>index.lanes[stop.lane].length-12)throw Error('invalid transit stop');
+ previous=stop.lane;
+}
+index.transitStops=stops;
+console.log('Curb-matched synthetic transit stops: '+stops.length);
 const person=capture.person;
 function binaryFloats(values){
  if(!Array.isArray(values)||!values.length||!values.every(Number.isFinite))throw Error('invalid pedestrian floats');
