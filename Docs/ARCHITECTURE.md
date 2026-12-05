@@ -1,4 +1,30 @@
-# Architecture — 0.1.0 bootstrap
+# Architecture — native Metal migration direction (2026-12-05)
+
+## Owner direction and implementation status
+
+The target architecture is a native iOS/iPadOS game, with Swift/MetalKit/Metal rendering and native simulation. WKWebView and Three.js remain the legacy compatibility implementation and the reference for visual/gameplay parity, not the long-term renderer. DIRECT_MAIN applies (see AGENTS.md). This decision does not claim that any native city renderer has been implemented or verified yet. The current shipping entrypoint is still NYCGameScreen -> NYCWebView. Do not switch the default until native acceptance gates pass.
+
+## Target component boundaries
+
+- Native host: SwiftUI/UIKit for application lifecycle, launch, input, HUD, diagnostics and persistence.
+- Native world: deterministic city asset compiler (build-time), versioned offline mesh/material/instance/collision/world metadata, spatial chunks and a bounded streaming scheduler; retain source provenance, coordinates, city semantics and licensing.
+- Native simulation: fixed-step world state, player/vehicle physics, traffic, camera and game rules; publish immutable render snapshots. No JavaScript in native gameplay's critical path.
+- Native rendering: MTKView, MTLDevice/command queue, render graph, explicit resource lifetime and in-flight synchronization, GPU culling/instancing; gate optional features by GPU capabilities. Restore original PBR, lighting/shadows, environment, post-FX and UI semantics in measurable increments. No unapproved fidelity reductions.
+- Native runtime: reuse existing lifecycle/session authority, checkpoint, black-box and evidence contracts where compatible; adapt first-frame proof to completed native GPU work plus actual rendered output. Never equate drawable clear, compile success or a timer with a visible city.
+- Transport: keep future VeilLink adapter, identity, authenticated transport and encryption independent from renderer. No network requirement for gameplay assets.
+
+## Parallel engineering lanes and acceptance
+
+A. Host/Metal device and frame loop: visible native smoke fixture, lifecycle and failure recovery.
+B. Asset compiler: inspect original procedural JavaScript geometry and real assets; export deterministic native meshes, instances, materials and spatial indices, with manifest checks.
+C. World renderer: draw real original city geometry in native Metal, camera and culling; stream within measured memory budget.
+D. Simulation/input: port player, camera, vehicle and traffic rules using shared asset coordinates and a fixed-step snapshot boundary.
+E. Fidelity/HUD: original visual reference, lighting, HDR, shadows and post-processing; native touch HUD with equivalent interactions.
+F. Verification: tests, offline launch, measured first frame, physical A15 performance, sustained gameplay, memory/thermal behavior and reference screenshots. Target stable 30 FPS as an initial engineering goal, not a verified result or a permission to reduce fidelity.
+
+Lanes may develop concurrently using explicit component contracts and scoped direct-main changes. A representative real-city scene must be rendered before claiming a native port; a triangle fixture only proves the Metal path. Preserve the legacy implementation until real-device native acceptance, then make native default and keep legacy only as a reference. No automatic fallback that hides a native failure.
+
+## Legacy architecture (historical baseline)
 
 - **Engine/Scene**: immutable user-supplied original city files (source-manifest.tsv), licensed MIT; geographic data may additionally be subject to ODbL/NYC attribution.
 - **Scripts/build-offline.mjs**: builds complete scene dependency graph (Three.js r187, WebGPU/TSL) into `Build/City/index.html`; no runtime CDN imports. Never changes geometry or textures.
