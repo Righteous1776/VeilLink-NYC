@@ -410,6 +410,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var terrainRenderer:V8TerrainRenderer?
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
+    private var attributePipeline:MTLRenderPipelineState?
+    private var staticAttributeBuffers=[V8CellID:MTLBuffer]()
+    private var sceneryAttributeBuffers=[V8CellID:MTLBuffer]()
     private var skyPipeline:MTLRenderPipelineState?
     private var skyDepth:MTLDepthStencilState?
     private var shadows:V9ShadowRenderer?
@@ -491,6 +494,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let geoFS = library.makeFunction(name:"nycV8MassFragment"),
               let staticVS = library.makeFunction(name:"nycV8StaticVertex"),
               let staticFS = library.makeFunction(name:"nycV8StaticFragment"),
+              let attributeVS=library.makeFunction(name:"nycV11AttributeVertex"),
               let skyVS=library.makeFunction(name:"nycV9SkyVertex"),
               let skyFS=library.makeFunction(name:"nycV9SkyFragment") else {
             fatal("native core / Metal device / shader library unavailable"); return
@@ -507,6 +511,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             geoPipeline = try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction = staticVS; desc.fragmentFunction = staticFS
             staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
+            desc.vertexFunction=attributeVS
+            attributePipeline=try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
             skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
             shadows=try V9ShadowRenderer(device:device,library:library)
@@ -572,7 +578,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
         guard phase != .failed && phase != .suspended else{return}
-        guard let world, let queue, let geoPipeline, let staticPipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
+        guard let world, let queue, let geoPipeline, let staticPipeline, let attributePipeline, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
@@ -682,9 +688,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let physicalGround=staticSnapshot.chunks.filter{physicalIDs.contains($0.id)}
         let sceneryIDs=Set(scenery.chunks.map(\.id))
         sceneryBuffers=sceneryBuffers.filter{sceneryIDs.contains($0.key)}
+        sceneryAttributeBuffers=sceneryAttributeBuffers.filter{sceneryIDs.contains($0.key)}
         let physicsError=physics.reconcile(world:world,massing:physicalMass,ground:physicalGround)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
+        staticAttributeBuffers=staticAttributeBuffers.filter{staticVisible.contains($0.key)}
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
         for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
@@ -707,6 +715,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
             }
             if let buffer {sceneryBuffers[chunk.id]=buffer}else{allocationError=true}
+        }
+        // Attribute sidecars are immutable and evicted with their geometry.
+        for chunk in staticSnapshot.chunks where !chunk.attributes.isEmpty && staticAttributeBuffers[chunk.id]==nil {
+            staticAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
+                guard let base=raw.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+            }
+            if staticAttributeBuffers[chunk.id]==nil{allocationError=true}
+        }
+        for chunk in scenery.chunks where !chunk.attributes.isEmpty && sceneryAttributeBuffers[chunk.id]==nil {
+            sceneryAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
+                guard let base=raw.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+            }
+            if sceneryAttributeBuffers[chunk.id]==nil{allocationError=true}
         }
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
@@ -826,6 +849,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var staticTriangles = 0
         for chunk in staticSnapshot.chunks {
             guard let buffer=staticBuffers[chunk.id] else { continue }
+            if !chunk.attributes.isEmpty {
+                guard let attributes=staticAttributeBuffers[chunk.id] else{continue}
+                encoder.setRenderPipelineState(attributePipeline);encoder.setVertexBuffer(attributes,offset:0,index:4)
+            }else{encoder.setRenderPipelineState(staticPipeline)}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
             encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
@@ -836,6 +863,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var sceneryTriangles=0
         for chunk in scenery.chunks {
             guard let buffer=sceneryBuffers[chunk.id] else {continue}
+            if !chunk.attributes.isEmpty {
+                guard let attributes=sceneryAttributeBuffers[chunk.id] else{continue}
+                encoder.setRenderPipelineState(attributePipeline);encoder.setVertexBuffer(attributes,offset:0,index:4)
+            }else{encoder.setRenderPipelineState(staticPipeline)}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
             encoder.setVertexBytes(&params,length:16,index:1)
@@ -843,6 +874,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             sceneryTriangles += chunk.vertices.count/3
         }
+        encoder.setRenderPipelineState(staticPipeline)
         var streetTriangles=0
         for chunk in street.chunks {
             guard let buffer=streetBuffers[chunk.id] else{continue}
@@ -853,7 +885,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             streetTriangles += chunk.vertices.count/3
         }
-        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
+        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline) ?? 0
+        encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // This is a flat-color native approximation, not original water TSL.
         let loX=max(-30000.0,stats.x-1200),hiX=min(30000.0,stats.x+1200)
@@ -907,8 +940,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)
         let cpuBytes=nearCPU+coarseCPU
-        let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}
-        let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}
+        let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}+staticAttributeBuffers.values.reduce(0){$0+$1.length}
+        let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
         let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU

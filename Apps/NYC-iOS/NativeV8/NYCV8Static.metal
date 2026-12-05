@@ -2,9 +2,9 @@
 #include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
 using namespace metal;
-struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];};
-vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
-    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
+struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];float2 uv;float uvValid;};
+inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
+    constant float4 &u,constant float2 &origin,constant float4 &mode) {
     const float4 v=vertices[vid];
     const uint first=(vid/3)*3;
     float3 a=vertices[first].xyz,b=vertices[first+1].xyz,c=vertices[first+2].xyz;
@@ -24,8 +24,25 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     float3 color=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.0;
     float diffuse=.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
     out.rgb=rgb;out.color=mode.w>.5 ? color*diffuse : color;
-    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;
+    out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.uv=float2(0);out.uvValid=0;
     return out;
+}
+vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
+    return staticVertexBase(vid,vertices,u,origin,mode);
+}
+inline float v11SNorm10(uint x){int v=int(x&1023u);return float(v>=512?v-1024:v)/511.0f;}
+vertex StaticOut nycV11AttributeVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+    const device uint *attributes [[buffer(4)]]) {
+    StaticOut o=staticVertexBase(vid,vertices,u,origin,mode);
+    uint n=attributes[vid*3];
+    if((n&0x40000000u)!=0u&&mode.w<.5f){
+        float3 source=float3(v11SNorm10(n),v11SNorm10(n>>10),v11SNorm10(n>>20));
+        if(length(source)>1e-5f)o.normal=source;
+    }
+    if((n&0x80000000u)!=0u){o.uv=float2(as_type<float>(attributes[vid*3+1]),as_type<float>(attributes[vid*3+2]));o.uvValid=1;}
+    return o;
 }
 fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
@@ -36,8 +53,9 @@ fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> sha
         float3 glow=v9EnvRGB(in.rgb==0xfefdf1?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1?2.1f:1.95f);
         return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
     }
-    float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
-    return float4(v9Fog(v9Decode(in.color)*(v9Lighting(in.normal,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,in.normal,lamps)),in.viewVector,e),1);
+    float3 n=in.normal/max(length(in.normal),1e-8f);
+    float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
+    return float4(v9Fog(v9Decode(in.color)*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps)),in.viewVector,e),1);
 }
 
 vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -57,7 +75,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;return o;
 }
 
 inline float3 personRotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
@@ -89,7 +107,7 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
  o.rgb=colors[min(uint(a.w),7u)];o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;return o;
 }
 
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
@@ -117,7 +135,7 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;return o;
 }
 
 inline float3 v10RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);}
@@ -150,5 +168,5 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;return o;
+ o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;return o;
 }

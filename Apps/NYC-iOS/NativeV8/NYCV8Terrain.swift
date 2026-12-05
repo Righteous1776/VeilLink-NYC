@@ -7,6 +7,7 @@ import simd
 final class V8TerrainRenderer {
     private let store:V8LineStore
     private var buffers=[V8CellID:MTLBuffer]()
+    private var attributeBuffers=[V8CellID:MTLBuffer]()
     private(set) var error:String?
     private(set) var opened=false
     private(set) var openFailure:String?
@@ -14,7 +15,7 @@ final class V8TerrainRenderer {
     private(set) var gpuBytes=0
     private(set) var pending=0
     init(directory:URL){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain)}
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Int {
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         let radius=pressure>=2 ? 1:pressure==1 ? 3:4
         var demands=[V8LineStore.Demand]()
@@ -27,6 +28,7 @@ final class V8TerrainRenderer {
         opened=snap.opened;openFailure=snap.openFailure
         let current=Set(snap.chunks.map(\.id))
         buffers=buffers.filter{current.contains($0.key)}
+        attributeBuffers=attributeBuffers.filter{current.contains($0.key)}
         var total=0
         for chunk in snap.chunks where !chunk.vertices.isEmpty {
             if buffers[chunk.id]==nil {
@@ -37,6 +39,16 @@ final class V8TerrainRenderer {
                 if buffers[chunk.id]==nil {error="Outer terrain GPU allocation failed"}
             }
             guard let buffer=buffers[chunk.id] else{continue}
+            if !chunk.attributes.isEmpty {
+                if attributeBuffers[chunk.id]==nil{
+                    attributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
+                        guard let base=raw.baseAddress else{return nil}
+                        return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+                    }
+                }
+                guard let a=attributeBuffers[chunk.id] else{error="Terrain attribute GPU allocation failed";continue}
+                encoder.setRenderPipelineState(attributePipeline);encoder.setVertexBuffer(a,offset:0,index:4)
+            }else{encoder.setRenderPipelineState(staticPipeline)}
             var u=params,m=mode,origin=SIMD2<Float>(Float(chunk.id.x)*256,Float(chunk.id.z)*256)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
             encoder.setVertexBytes(&u,length:16,index:1)
@@ -45,7 +57,7 @@ final class V8TerrainRenderer {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             total += chunk.vertices.count/3
         }
-        gpuBytes=buffers.values.reduce(0){$0+$1.length}
+        gpuBytes=buffers.values.reduce(0){$0+$1.length}+attributeBuffers.values.reduce(0){$0+$1.length}
         return total
     }
 }
