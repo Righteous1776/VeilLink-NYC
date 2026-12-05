@@ -2,6 +2,36 @@ import XCTest
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
+    func testCandidatePavilionEntryAndReturn(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let phase=app.staticTexts["nyc.runtime.phase"]
+        let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
+        expectation(for:running,evaluatedWith:phase);waitForExpectations(timeout:100)
+        let walk=app.buttons["nyc.mode.walk"]
+        XCTAssertTrue(walk.isHittable)
+        walk.tap()
+        let walking=NSPredicate{_,_ in walk.value as? String == "Selected"}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:walking,object:nil)],timeout:25),.completed,"Walking clearance required: "+(walk.value as? String ?? "unknown"))
+        let room=app.staticTexts["nyc.interior.room"]
+        let interact=app.buttons["nyc.interior.interact"]
+        XCTAssertTrue(interact.waitForExistence(timeout:8))
+        // Allow native walking readiness to appear after the mode commit.
+        let outdoor=NSPredicate{_,_ in interact.isHittable && room.label=="PEDESTRIAN"}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:outdoor,object:nil)],timeout:8),.completed)
+        interact.tap()
+        let indoor=NSPredicate{_,_ in room.exists && room.label=="CITY PAVILION" && interact.label=="Return outdoors"}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
+        XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
+        XCTAssertTrue(app.staticTexts["nyc.interior.progress"].exists)
+        interact.tap()
+        let returned=NSPredicate{_,_ in room.exists && room.label=="PEDESTRIAN" && interact.label=="Enter city pavilion"}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:12),.completed,"Return clearance or exterior receipt failed")
+        XCTAssertTrue(app.buttons["nyc.mode.sedan"].isEnabled)
+    }
     func testHUDMapRoundTripAndModeRequest(){
         exerciseHUD(candidate:false)
     }

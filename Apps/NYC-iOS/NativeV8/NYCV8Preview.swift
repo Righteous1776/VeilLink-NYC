@@ -1498,7 +1498,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let slip=driving ? frame.driveDynamics.slip:0
             let heave=driving ? frame.driveDynamics.heave:0
             DispatchQueue.main.async { [weak model] in
-                model?.publishInterior(nil,notice:frame.interiorNotice)
                 model?.speedKPH=speed;model?.mapPose=pose;model?.altitude=flying ? Int(flight.altitude.rounded(.up)):0
                 model?.flightVertical=flying ? flight.verticalSpeed:0
                 model?.flightStatus=flight.blocked==0 ? "Clear":flight.blocked==1 ? "Streaming…":flight.blocked==2 ? "Clearance blocked":"No landing surface"
@@ -1638,6 +1637,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     }
                 }
                 if shouldReport {
+                    if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
+                        DispatchQueue.main.async{[weak model=self.model] in
+                            guard let model,model.journal.accepts(frameEpoch) else{return}
+                            model.publishInterior(nil,notice:frame.interiorNotice)
+                        }
+                    }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
                         String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576),scope:frameEpoch)
                 }

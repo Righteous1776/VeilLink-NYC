@@ -317,7 +317,7 @@ for room in V13InteriorRoom.allCases.reversed().dropLast(){
 precondition(pavilion.room == .lobby && pavilion.interaction == .door(.gallery))
 pavilion.z=4.8
 precondition(pavilion.interact() == .exit)
-pavilion.x=0;pavilion.z=-1
+pavilion.x=0;pavilion.z = -1
 for _ in 0..<100{pavilion.move(x:-1,z:0,dt:0.1)}
 precondition(pavilion.valid && pavilion.x > -1.5)
 var indoorEvidence=scene(currentScene)
