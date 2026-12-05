@@ -397,7 +397,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let dt = lastTime.map { now-$0 } ?? 1.0/30
         lastTime = now
         let (requestedInput, trim, yaw, requestedDriving) = model.takeInput()
-        let canMove=phase == .firstFrame || phase == .running
+        let facadeComparison=ProcessInfo.processInfo.arguments.contains("--nyc-v9-facade-comparison")
+        let canMove = !facadeComparison && (phase == .firstFrame || phase == .running)
         let input=canMove ? requestedInput:SIMD2<Double>.zero
         let driving=canMove && requestedDriving
         let thermal=ProcessInfo.processInfo.thermalState.rawValue
@@ -495,7 +496,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,driving:driving,
-            dt:timestep,ready:Set(snapshot.chunks.map(\.id)).intersection(staticVisible),params:params,mode:cameraMode) ?? 0
+            dt:facadeComparison ? 0:timestep,ready:Set(snapshot.chunks.map(\.id)).intersection(staticVisible),params:params,mode:cameraMode) ?? 0
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
         encoder.setRenderPipelineState(staticPipeline)
@@ -568,6 +569,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let gpuBytes=nearGPU+coarseGPU
         let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
+        let captureIO=snapshot.pending+staticSnapshot.pending+scenery.pending+(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
+        let captureLegacy=Int(cameraMode.w)
+        let captureYaw=params.w
         let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w))
         let completedStatic = staticTriangles
         let hasLines = count3D > 0
@@ -587,6 +591,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
+                if facadeComparison && logMetrics && resourcesReady && issue==nil {
+                    self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
+                }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if first || logMetrics {
                     if let issue {journal.record("resource",issue)}

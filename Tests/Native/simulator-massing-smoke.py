@@ -2,9 +2,10 @@
 """Actual simulator screenshot plus native GPU completion log. Not A15 proof."""
 import json, re, subprocess, time, sys, plistlib, os, hashlib
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 require_static="--require-static" in sys.argv[1:]
 require_runtime="--require-runtime" in sys.argv[1:]
+facade_ab="--facade-ab" in sys.argv[1:]
 out=Path("Build/V8Visual")
 out.mkdir(parents=True,exist_ok=True)
 def cmd(*args,check=True,timeout=180):
@@ -116,6 +117,51 @@ try:
         sim("io",udid,"screenshot",str(out/"resume-frame.png"))
         restored["screenshotSHA256"]=hashlib.sha256((out/"resume-frame.png").read_bytes()).hexdigest()
         (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
+    if facade_ab:
+        # Same executable, same fresh origin and camera, no actor advancement.
+        # Capture only after matching geometry counts and quiescent I/O.
+        captures={}
+        for legacy in (1,0):
+            previous=set(sessions(runtime_logs(udid)))
+            sim("terminate",udid,bundle,check=False,timeout=30)
+            args=["--nyc-v8-native-preview","--nyc-v9-facade-comparison"]
+            if legacy: args.append("--nyc-v8-legacy-facade")
+            sim("launch","--terminate-running-process",udid,bundle,*args)
+            key="v8" if legacy else "v9"
+            for attempt in range(16):
+                time.sleep(5)
+                logs=runtime_logs(udid)
+                (out/f"facade-{key}-log.txt").write_text(logs)
+                session=next((x for x in reversed(sessions(logs)) if x not in previous),None)
+                scoped="\n".join(l for l in logs.splitlines() if session and "session="+session in l)
+                if "V8_RUNTIME_FAILURE" in scoped:raise RuntimeError(f"{key} facade capture failed")
+                records=re.findall(r"V9_FACADE_CAPTURE session=[A-Fa-f0-9-]+ legacy=(\d+) x=([-\d.]+) z=([-\d.]+) yaw=([-\d.]+) mass=(\d+) static=(\d+) borough=(\d+) scenery=(\d+) terrain=(\d+) actors=(\d+) io=(\d+) pressure=(\d+)",scoped)
+                layouts=re.findall(r"V8_LAYOUT session=[A-Fa-f0-9-]+ width=(\d+) height=(\d+) orientation=(\d+)",scoped)
+                if len(records)<3 or not layouts or len(set(records[-3:]))!=1:continue
+                row=records[-1]
+                if int(row[0])!=legacy or any(abs(float(x))>1e-5 for x in row[1:4]) or int(row[4])<=100 or int(row[5])<=100 or any(int(x)!=0 for x in row[9:]):continue
+                lw,lh,orientation=map(int,layouts[-1])
+                if lw<=lh or orientation not in (3,4):continue
+                raw=out/f"facade-{key}-raw.png"
+                sim("io",udid,"screenshot",str(raw))
+                image=Image.open(raw).convert("RGB")
+                if image.width<image.height:image=image.transpose(Image.Transpose.ROTATE_90 if orientation==3 else Image.Transpose.ROTATE_270)
+                path=out/f"facade-{key}.png";image.save(path)
+                captures[key]={"session":session,"geometry":list(row[1:10]),"image":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+                break
+            if key not in captures:raise RuntimeError(f"{key} stable facade capture missing")
+        assert captures["v8"]["geometry"]==captures["v9"]["geometry"],"geometry changed during facade comparison"
+        old,new=[Image.open(out/captures[k]["image"]).convert("RGB") for k in ("v8","v9")]
+        assert old.size==new.size
+        box=(int(old.width*.26),int(old.height*.32),int(old.width*.74),int(old.height*.75))
+        diff=ImageChops.difference(old.crop(box),new.crop(box))
+        mean=sum(ImageStat.Stat(diff).mean)/3
+        result={"commit":commit,"captures":captures,"centralMeanAbsoluteRGBDifference":mean,"pass":mean>0.25,
+                "scope":"native V8/V9 shader A/B only; not original web renderer parity or perceptual score"}
+        (out/"facade-ab.json").write_text(json.dumps(result,indent=2))
+        print("Facade A/B:",result,flush=True)
+        assert result["pass"],"facade modes produced indistinguishable central crop"
+
 finally:
     sim("terminate",udid,bundle,check=False,timeout=30)
     sim("shutdown",udid,check=False,timeout=60)
