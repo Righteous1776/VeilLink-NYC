@@ -16,6 +16,17 @@ typedef struct {
 NYCWorld *nyc_world_create(void);
 void nyc_world_destroy(NYCWorld *world);
 void nyc_world_step(NYCWorld *world, double inputX, double inputZ, double seconds);
+// Native driving fixture; collision data copied into world-owned spatial cells.
+typedef struct { float x,z,halfX,halfZ,yaw; } NYCObstacle;
+typedef struct { float ax,ay,az,bx,by,bz,cx,cy,cz; } NYCGroundTriangle;
+typedef struct { double heading,speed,groundY; uint32_t blocked,ready; } NYCDriveStats;
+enum { NYC_DRIVE_CLEAR=0, NYC_DRIVE_WAITING=1, NYC_DRIVE_COLLISION=2, NYC_DRIVE_NO_GROUND=3 };
+int nyc_world_set_physics_cell(NYCWorld *world,int32_t x,int32_t z,
+    const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
+void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
+void nyc_world_reset_drive(NYCWorld *world,double heading);
+void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
+NYCDriveStats nyc_world_drive_stats(const NYCWorld *world);
 void nyc_world_trim(NYCWorld *world);
 NYCWorldStats nyc_world_stats(const NYCWorld *world);
 uint32_t nyc_world_copy_tiles(const NYCWorld *world, NYCTile *out, uint32_t capacity);

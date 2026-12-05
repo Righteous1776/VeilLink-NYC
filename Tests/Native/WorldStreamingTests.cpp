@@ -1,5 +1,6 @@
 #include "../../Engine/Native/Interop/NYCNativeCore.h"
 #include <cassert>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -29,5 +30,33 @@ int main(){
     NYCTile one{};assert(nyc_world_copy_tiles(w,&one,1)==1);
     assert(nyc_world_copy_tiles(w,nullptr,1)==0);
     nyc_world_destroy(w);nyc_world_destroy(nullptr);
+    auto*car=nyc_world_create();assert(car);
+    nyc_world_drive_step(car,0,1,1.0/60);
+    assert(nyc_world_drive_stats(car).blocked==NYC_DRIVE_WAITING);
+    auto tileGround=[](int x,int z){
+        float a=float(x*64),b=float(z*64);
+        return std::array<NYCGroundTriangle,2>{{{a,0,b,a+64,0,b,a+64,0,b+64},{a,0,b,a+64,0,b+64,a,0,b+64}}};
+    };
+    NYCObstacle wall{0,-12,3,0.1f,0};
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);
+        assert(nyc_world_set_physics_cell(car,x,z,&wall,1,g.data(),2));
+    }
+    for(int i=0;i<600;++i)nyc_world_drive_step(car,0,1,1.0/60);
+    auto cs=nyc_world_stats(car);auto ds=nyc_world_drive_stats(car);
+    assert(cs.z < -5 && cs.z > -11 && ds.blocked==NYC_DRIVE_COLLISION && ds.speed==0);
+    for(int i=0;i<100;++i)nyc_world_drive_step(car,0,-1,1.0/60);
+    assert(nyc_world_stats(car).z>cs.z);
+    nyc_world_remove_physics_cell(car,0,-1);
+    auto before=nyc_world_stats(car);
+    nyc_world_drive_step(car,0,1,1.0/60);
+    assert(nyc_world_drive_stats(car).blocked==NYC_DRIVE_WAITING && nyc_world_stats(car).z==before.z);
+    assert(!nyc_world_set_physics_cell(car,0,0,nullptr,1,nullptr,0));
+    auto*empty=nyc_world_create();assert(empty);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z)assert(nyc_world_set_physics_cell(empty,x,z,nullptr,0,nullptr,0));
+    nyc_world_drive_step(empty,0,1,1.0/60);
+    assert(nyc_world_drive_stats(empty).blocked==NYC_DRIVE_NO_GROUND);
+    nyc_world_destroy(empty);nyc_world_destroy(car);
+    std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";
 }

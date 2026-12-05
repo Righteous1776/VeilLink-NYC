@@ -4,11 +4,17 @@
 #include <cmath>
 #include <new>
 #include <cstdlib>
+#include <map>
+#include <vector>
+#include <utility>
+#include <limits>
 
 namespace {
 constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
+constexpr double carRadius=1.05, maxDriveSpeed=32.0;
+struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -20,6 +26,38 @@ struct NYCWorld {
     NYCWorldStats stats{};
     double accumulator=0;
     bool trim=false;
+    std::map<std::pair<int,int>,PhysicsCell> physics;
+    NYCDriveStats drive{};
+    double driveAccumulator=0;
+    uint32_t check(double x,double z,double &height) const {
+        // All intersecting cells must be decoded before moving the footprint.
+        for(int cx=tileIndex(x-carRadius);cx<=tileIndex(x+carRadius);++cx)
+          for(int cz=tileIndex(z-carRadius);cz<=tileIndex(z+carRadius);++cz){
+            const auto it=physics.find({cx,cz});
+            if(it==physics.end())return NYC_DRIVE_WAITING;
+            for(const auto &b:it->second.boxes){
+                const double dx=x-b.x,dz=z-b.z,cs=std::cos(b.yaw),sn=std::sin(b.yaw);
+                const double lx=dx*cs-dz*sn,lz=dx*sn+dz*cs;
+                const double ox=std::max(0.0,std::abs(lx)-b.halfX),oz=std::max(0.0,std::abs(lz)-b.halfZ);
+                if(ox*ox+oz*oz<carRadius*carRadius)return NYC_DRIVE_COLLISION;
+            }
+          }
+        const auto it=physics.find({tileIndex(x),tileIndex(z)});
+        if(it==physics.end())return NYC_DRIVE_WAITING;
+        double best=-std::numeric_limits<double>::infinity();
+        for(const auto &g:it->second.ground){
+            const double ux=g.bx-g.ax,uz=g.bz-g.az,vx=g.cx-g.ax,vz=g.cz-g.az;
+            const double det=ux*vz-uz*vx;
+            if(std::abs(det)<1e-9)continue;
+            const double dx=x-g.ax,dz=z-g.az;
+            const double b=(dx*vz-dz*vx)/det,cc=(ux*dz-uz*dx)/det;
+            if(b < -1e-6 || cc < -1e-6 || b+cc > 1.000001)continue;
+            const double y=g.ay+b*(g.by-g.ay)+cc*(g.cy-g.ay);
+            if(y>=-.1&&y<=.5)best=std::max(best,y);
+        }
+        if(!std::isfinite(best))return NYC_DRIVE_NO_GROUND;
+        height=best;return NYC_DRIVE_CLEAR;
+    }
     void plan() {
         const int cx=tileIndex(stats.x), cz=tileIndex(stats.z);
         // Three seconds of velocity-based lookahead; bounded square around player.
@@ -88,4 +126,58 @@ extern "C" uint32_t nyc_world_copy_tiles(const NYCWorld*w,NYCTile*out,uint32_t c
     uint32_t n=0;
     for(const auto&s:w->slots)if(s.used&&n<cap)out[n++]=s.tile;
     return n;
+}
+
+extern "C" int nyc_world_set_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m){
+    if(!w||std::abs(int64_t(x))>15626||std::abs(int64_t(z))>15626||n>22000||m>22000||(!o&&n)||(!g&&m))return 0;
+    const auto key=std::make_pair(int(x),int(z));
+    if(w->physics.size()>=capacity&&!w->physics.contains(key))return 0;
+    for(uint32_t i=0;i<n;++i){
+        const auto&b=o[i];if(!std::isfinite(b.x)||!std::isfinite(b.z)||!std::isfinite(b.halfX)||!std::isfinite(b.halfZ)||!std::isfinite(b.yaw)||b.halfX<=0||b.halfZ<=0||b.halfX>5000||b.halfZ>5000)return 0;
+    }
+    for(uint32_t i=0;i<m;++i){
+        const auto&t=g[i];const float values[]={t.ax,t.ay,t.az,t.bx,t.by,t.bz,t.cx,t.cy,t.cz};
+        for(float v:values)if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+    }
+    try {
+        PhysicsCell cell;
+        if(n)cell.boxes.assign(o,o+n);
+        if(m)cell.ground.assign(g,g+m);
+        w->physics.insert_or_assign(key,std::move(cell));return 1;
+    } catch(...) {return 0;}
+}
+extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
+extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
+    if(!w)return;
+    w->drive={};w->drive.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
+    w->driveAccumulator=0;w->stats.vx=w->stats.vz=0;
+}
+extern "C" NYCDriveStats nyc_world_drive_stats(const NYCWorld*w){return w?w->drive:NYCDriveStats{};}
+extern "C" void nyc_world_drive_step(NYCWorld*w,double steer,double throttle,double dt){
+    if(!w||!std::isfinite(dt)||dt<=0)return;
+    steer=safe(steer);throttle=safe(throttle);
+    w->driveAccumulator+=std::min(dt,.1);
+    for(int i=0;i<6&&w->driveAccumulator>=step-1e-12;++i){
+        w->driveAccumulator=std::max(0.0,w->driveAccumulator-step);
+        auto&s=w->stats;auto&d=w->drive;
+        double ground=d.groundY;
+        d.blocked=w->check(s.x,s.z,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
+        if(d.ready){
+            d.groundY=ground;
+            const double target=throttle>=0?throttle*maxDriveSpeed:throttle*7.0;
+            const double accel=(std::abs(target)<std::abs(d.speed)||target*d.speed<0)?12:5;
+            d.speed+=std::clamp(target-d.speed,-accel*step,accel*step);
+            d.heading=std::remainder(d.heading+steer*d.speed*.055*step,6.283185307179586);
+            const double dx=std::sin(d.heading)*d.speed*step,dz=-std::cos(d.heading)*d.speed*step;
+            const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/.25)));
+            for(int k=0;k<slices;++k){
+                const double nx=std::clamp(s.x+dx/slices,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
+                d.blocked=w->check(nx,nz,ground);
+                if(d.blocked!=NYC_DRIVE_CLEAR){d.speed=0;break;}
+                s.x=nx;s.z=nz;d.groundY=ground;
+            }
+        }else d.speed=0;
+        s.vx=std::sin(d.heading)*d.speed;s.vz=-std::cos(d.heading)*d.speed;
+        ++s.tick;w->plan();
+    }
 }
