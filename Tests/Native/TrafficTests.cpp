@@ -18,6 +18,13 @@ int main(){
     n=nyc_traffic_copy(t,poses,NYC_TRAFFIC_CAPACITY);assert(n>0);
     for(unsigned i=0;i<n;i++)assert(poses[i].lane==2);
     nyc_traffic_destroy(t);
+    const NYCLane connected[]={{-100,0,1,0,100},{10,10,0,1,100}};
+    NYCLaneLink link{0,1,0,0,8,0,10,2,10,10};
+    auto* u=nyc_traffic_create(connected,2);assert(u);
+    assert(nyc_traffic_set_links(u,&link,1));
+    for(int i=0;i<1000;++i)nyc_traffic_step(u,-45,0,.1);
+    assert(nyc_traffic_completed_turns(u)>0);
+    nyc_traffic_destroy(u);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

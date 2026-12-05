@@ -11,16 +11,43 @@ constexpr double cell=64,keep=224,spawnNear=35,spawnFar=175,spacing=9;
 constexpr int cap=NYC_TRAFFIC_CAPACITY;
 using Key=std::pair<int,int>;
 Key key(double x,double z){return {int(std::floor(x/cell)),int(std::floor(z/cell))};}
-struct Car {bool used=false;uint32_t lane=0,id=0;double s=0,v=0;};
+struct Car {bool used=false;uint32_t lane=0,id=0;double s=0,v=0;int link=-1;double progress=0;};
+struct Curve {
+    NYCLaneLink link{};
+    std::array<double,17> xs{},zs{},distance{};
+    double length=0;
+};
+Curve makeCurve(const NYCLaneLink& l){
+    Curve c;c.link=l;
+    for(int i=0;i<=16;++i){
+        const double t=i/16.0,u=1-t;
+        c.xs[i]=u*u*u*l.x0+3*u*u*t*l.x1+3*u*t*t*l.x2+t*t*t*l.x3;
+        c.zs[i]=u*u*u*l.z0+3*u*u*t*l.z1+3*u*t*t*l.z2+t*t*t*l.z3;
+        if(i)c.length+=std::hypot(c.xs[i]-c.xs[i-1],c.zs[i]-c.zs[i-1]);
+        c.distance[i]=c.length;
+    }
+    return c;
+}
 }
 struct NYCTraffic {
     std::vector<NYCLane> lanes;
     std::map<Key,std::vector<uint32_t>> index;
     std::array<Car,cap> cars{};
     double accumulator=0;
+    std::vector<Curve> curves;
+    std::vector<std::vector<uint32_t>> outgoing;
+    uint64_t turns=0;
+    size_t junctionCursor=0;
     uint32_t nextID=1;
     size_t cursor=0;
     NYCTrafficPose pose(const Car&c) const {
+        if(c.link>=0){
+            const auto&v=curves[size_t(c.link)];
+            int i=1;while(i<16&&v.distance[i]<c.progress)++i;
+            double f=std::clamp((c.progress-v.distance[i-1])/std::max(1e-9,v.distance[i]-v.distance[i-1]),0.0,1.0);
+            double dx=v.xs[i]-v.xs[i-1],dz=v.zs[i]-v.zs[i-1];
+            return {float(v.xs[i-1]+dx*f),float(v.zs[i-1]+dz*f),float(std::atan2(dx,-dz)),float(c.v),c.id,c.lane};
+        }
         const auto&l=lanes[c.lane];
         return {float(l.x+l.dx*c.s),float(l.z+l.dz*c.s),float(std::atan2(l.dx,-l.dz)),float(c.v),c.id,c.lane};
     }
@@ -32,16 +59,47 @@ struct NYCTraffic {
         // Synchronous following: compute all advances before mutating positions.
         std::array<double,cap> advances{},velocities{};
         for(size_t i=0;i<cars.size();++i){
-            const auto&c=cars[i];if(!c.used)continue;
+            const auto&c=cars[i];if(!c.used||c.link>=0)continue;
             const auto&l=lanes[c.lane];
-            double gap=std::max(0.0,double(l.length)-2.5-c.s);
-            for(const auto&o:cars)if(o.used&&o.lane==c.lane&&o.s>c.s)
+            double gap=std::max(0.0,double(l.length)-(outgoing[c.lane].empty()?2.5:0.0)-c.s);
+            for(const auto&o:cars)if(o.used&&o.link<0&&o.lane==c.lane&&o.s>c.s)
                 gap=std::min(gap,std::max(0.0,o.s-c.s-spacing));
             const double desired=std::min(11.0,std::sqrt(2.0*3.0*gap));
             velocities[i]=std::clamp(desired,c.v-.45,c.v+.2);
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
         }
-        for(size_t i=0;i<cars.size();++i)if(cars[i].used){cars[i].s+=advances[i];cars[i].v=advances[i]*10;}
+        for(size_t i=0;i<cars.size();++i)if(cars[i].used&&cars[i].link<0){cars[i].s+=advances[i];cars[i].v=advances[i]*10;}
+        // Conservative global reservation for this prototype. No simultaneous
+        // connector traversal; no claim of signal/right-of-way parity.
+        bool busy=false;
+        for(auto&c:cars)if(c.used&&c.link>=0){
+            const auto&curve=curves[size_t(c.link)];
+            c.progress=std::min(curve.length,c.progress+.4);c.v=4;
+            if(c.progress>=curve.length-1e-6){
+                c.lane=curve.link.to;c.s=0;c.link=-1;c.progress=0;++turns;
+            }else busy=true;
+        }
+        if(!busy){
+            for(size_t j=0;j<cars.size();++j){
+                size_t i=(junctionCursor+j)%cars.size();auto&c=cars[i];
+                if(!c.used||c.link>=0||lanes[c.lane].length-c.s>1e-4)continue;
+                bool admitted=false;
+                for(uint32_t k:outgoing[c.lane]){
+                    const auto&curve=curves[k];bool clear=true;
+                    for(const auto&o:cars)if(o.used&&o.id!=c.id){
+                        if(o.lane==curve.link.to&&o.s<spacing){clear=false;break;}
+                        auto p=pose(o);
+                        for(int a=1;a<=16;++a){
+                            if(std::hypot(p.x-curve.xs[a],p.z-curve.zs[a])<4.0){clear=false;break;}
+                        }
+                        if(!clear)break;
+                    }
+                    if(clear){c.link=int(k);c.progress=0;c.v=4;admitted=true;break;}
+                }
+                if(admitted){junctionCursor=(i+1)%cars.size();break;}
+            }
+        }
+
         const auto [cx,cz]=key(x,z);
         std::vector<uint32_t> candidates;
         for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
@@ -73,6 +131,7 @@ extern "C" NYCTraffic *nyc_traffic_create(const NYCLane *lanes,uint32_t count){
     try{
         auto t=std::make_unique<NYCTraffic>();
         t->lanes.assign(lanes,lanes+count);
+        t->outgoing.resize(count);
         size_t memberships=0;
         for(uint32_t i=0;i<count;++i){
             const auto&l=lanes[i];
@@ -103,3 +162,24 @@ extern "C" uint32_t nyc_traffic_copy(const NYCTraffic*t,NYCTrafficPose*out,uint3
     if(!t||!out)return 0;
     uint32_t n=0;for(const auto&c:t->cars)if(c.used&&n<capacity)out[n++]=t->pose(c);return n;
 }
+
+extern "C" int nyc_traffic_set_links(NYCTraffic*t,const NYCLaneLink*links,uint32_t count){
+    if(!t||(!links&&count)||count>200000||std::any_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))return 0;
+    try{
+        std::vector<Curve> curves;std::vector<std::vector<uint32_t>> outgoing(t->lanes.size());
+        curves.reserve(count);
+        for(uint32_t i=0;i<count;++i){
+            auto l=links[i];
+            if(l.from>=t->lanes.size()||l.to>=t->lanes.size()||l.from==l.to)return 0;
+            for(float v:{l.x0,l.z0,l.x1,l.z1,l.x2,l.z2,l.x3,l.z3})if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+            auto a=t->lanes[l.from],b=t->lanes[l.to];
+            if(std::hypot(l.x0-a.x-a.dx*a.length,l.z0-a.z-a.dz*a.length)>.15||
+               std::hypot(l.x3-b.x,l.z3-b.z)>.15)return 0;
+            auto curve=makeCurve(l);
+            if(curve.length<.01||curve.length>250)return 0;
+            outgoing[l.from].push_back(i);curves.push_back(curve);
+        }
+        t->curves=std::move(curves);t->outgoing=std::move(outgoing);return 1;
+    }catch(...){return 0;}
+}
+extern "C" uint64_t nyc_traffic_completed_turns(const NYCTraffic*t){return t?t->turns:0;}

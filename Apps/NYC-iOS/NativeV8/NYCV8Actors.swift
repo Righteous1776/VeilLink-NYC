@@ -8,7 +8,9 @@ private struct V8ActorIndex: Decodable {
     let schema:String
     let vertices,bytes:Int
     let sha256:String
+    struct Curve:Decodable { let from,to:UInt32;let x0,z0,x1,z1,x2,z2,x3,z3:Float }
     let lanes:[Lane]
+    let curves:[Curve]
 }
 private final class V8ActorAssets {
     let mesh:Data
@@ -18,7 +20,7 @@ private final class V8ActorAssets {
         let url=directory.appendingPathComponent("actors.index.json")
         guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else { throw V8PackError.invalid("Actor index size") }
         let index=try JSONDecoder().decode(V8ActorIndex.self,from:Data(contentsOf:url))
-        guard index.schema=="nyc-native-actors.v1",index.vertices>0,index.vertices<=200_000,index.vertices%3==0,
+        guard index.schema=="nyc-native-actors.v2",index.vertices>0,index.vertices<=200_000,index.vertices%3==0,
               index.bytes==index.vertices*48,!index.lanes.isEmpty,index.lanes.count<=100_000 else { throw V8PackError.invalid("Actor pack schema") }
         let binary=directory.appendingPathComponent("sedan.bin")
         guard try binary.resourceValues(forKeys:[.fileSizeKey]).fileSize==index.bytes else { throw V8PackError.invalid("Actor pack length") }
@@ -40,6 +42,11 @@ private final class V8ActorAssets {
             lanes.append(NYCLane(x:l.x,z:l.z,dx:l.dx,dz:l.dz,length:l.length))
         }
         guard let core=lanes.withUnsafeBufferPointer({nyc_traffic_create($0.baseAddress,UInt32($0.count))}) else { throw V8PackError.invalid("Native traffic rejected graph") }
+        guard index.curves.count<=200_000 else {nyc_traffic_destroy(core);throw V8PackError.invalid("Curve table size")}
+        let curves=index.curves.map{NYCLaneLink(from:$0.from,to:$0.to,x0:$0.x0,z0:$0.z0,x1:$0.x1,z1:$0.z1,x2:$0.x2,z2:$0.z2,x3:$0.x3,z3:$0.z3)}
+        guard curves.withUnsafeBufferPointer({nyc_traffic_set_links(core,$0.baseAddress,UInt32($0.count))}) != 0 else {
+            nyc_traffic_destroy(core);throw V8PackError.invalid("Native traffic rejected connector table")
+        }
         traffic=core; mesh=data; vertexCount=index.vertices
     }
     deinit { nyc_traffic_destroy(traffic) }

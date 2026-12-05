@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export function buildActorPack(capture,provenance){
-  const {mesh,lanes}=capture;
+  const {mesh,lanes,curves}=capture;
   if(!Array.isArray(mesh)||mesh.length%27||mesh.length<27||mesh.length/9>200000)throw Error('invalid sedan geometry');
   const binary=Buffer.alloc(mesh.length/9*48);
   for(let i=0;i<mesh.length;i+=9){
@@ -17,5 +17,13 @@ export function buildActorPack(capture,provenance){
       Math.abs(Math.hypot(l.dx,l.dz)-1)>1e-5||l.length<=0||l.length>10000||
       !Array.isArray(l.links)||l.links.some(k=>!Number.isInteger(k)||k<0||k>=lanes.length))throw Error('invalid lane '+i);
   }
-  return {binary,index:{schema:'nyc-native-actors.v1',vertices:mesh.length/9,bytes:binary.length,sha256:sha(binary),lanes,sourceProvenance:provenance}};
+  if(!Array.isArray(curves)||curves.length>200000)throw Error('invalid curve table');
+  const expected=new Set(lanes.flatMap(l=>l.links.map(k=>l.id+','+k)));
+  for(const c of curves){
+    if(!expected.delete(c.from+','+c.to)||![c.x0,c.z0,c.x1,c.z1,c.x2,c.z2,c.x3,c.z3].every(Number.isFinite))throw Error('invalid curve');
+    const a=lanes[c.from],b=lanes[c.to];
+    if(Math.hypot(c.x0-a.x-a.dx*a.length,c.z0-a.z-a.dz*a.length)>.01||Math.hypot(c.x3-b.x,c.z3-b.z)>.01)throw Error('curve endpoint mismatch');
+  }
+  if(expected.size)throw Error('missing original connector');
+  return {binary,index:{schema:'nyc-native-actors.v2',vertices:mesh.length/9,bytes:binary.length,sha256:sha(binary),lanes,curves,sourceProvenance:provenance}};
 }

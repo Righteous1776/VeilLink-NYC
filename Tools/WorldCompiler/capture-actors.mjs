@@ -25,13 +25,18 @@ globalThis.nycCaptureActors=()=>{
   const graph=buildRoadNetwork(grid.sidewalks,[...grid.footprints,...landmarks.colliders]);
   const ids=new Map();let next=0;
   for(const e of graph.edges)ids.set(e,e.lanes.map(()=>next++));
-  const lanes=[];
+  const lanes=[],curves=[];
   for(const e of graph.edges)e.lanes.forEach((offset,i)=>{
     const x=e.sx+e.rx*offset,z=e.sz+e.rz*offset;
     const links=e.moves.flatMap(m=>m.out[i]>=0&&ids.has(m.to)?[ids.get(m.to)[m.out[i]]]:[]);
-    lanes.push({id:ids.get(e)[i],x,z,dx:e.dx,dz:e.dz,length:e.len,links});
+    const from=ids.get(e)[i];
+    lanes.push({id:from,x,z,dx:e.dx,dz:e.dz,length:e.len,links});
+    for(const m of e.moves)if(m.out[i]>=0&&ids.has(m.to)){
+      const to=ids.get(m.to)[m.out[i]],c=graph.connector(e,i,m.to,m.out[i]);
+      curves.push({from,to,x0:c.x0,z0:c.z0,x1:c.x1,z1:c.z1,x2:c.x2,z2:c.z2,x3:c.x3,z3:c.z3});
+    }
   });
-  return {mesh,lanes};
+  return {mesh,lanes,curves};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'actors.js')});
 const provenance={};
