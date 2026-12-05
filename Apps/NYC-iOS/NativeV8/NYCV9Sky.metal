@@ -38,7 +38,8 @@ fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
                 float shape=smoothstep(0.0f,.20f,height)*(1-smoothstep(.65f,1.0f,height));
                 float2 uv=p.xz*.0019f+wind+float2(height*2.8f,-height*1.7f);
                 float n=v12CloudNoise(uv)*.72f+v12CloudNoise(uv*2.03f+height*7.0f)*.28f;
-                float density=smoothstep(.78f-urban.z*.48f,.96f-urban.z*.35f,n)*shape*urban.z;
+                float localCloud=urban.z*(.4f+.6f*v13SpatialCoverage(p.xz,urban.x));
+                float density=smoothstep(.78f-localCloud*.48f,.96f-localCloud*.35f,n)*shape*localCloud;
                 float opacity=1-exp(-density*stride*.0024f);
                 float3 lit=mix(e.horizon.xyz*.56f,e.hemi.xyz*.92f,height)*(.82f+.18f*n);
                 lit+=e.sunColor.xyz*pow(sun,6.0f)*.055f*(1-e.state.w);

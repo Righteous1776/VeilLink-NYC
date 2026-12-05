@@ -18,6 +18,7 @@ struct V12SimulationFrame {
     let environment:V9Environment
     let weatherUniform:SIMD4<Float>
     let worldHour:Double
+    let roofCovered:Bool
     let weatherPhase:String
     let timestep:Double
     let actors:V12ActorPresentation
@@ -203,7 +204,7 @@ final class V12SimulationHost {
         let speed=flying ? abs(f.flight.speed):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
-        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*(active == .sedan && distance<0 ? 0.25:1),pressure:pressure),epoch:epoch)
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)
@@ -434,7 +435,12 @@ final class V12SimulationHost {
         if timeMode == .cycle {cycleElapsed+=timestep}
         if !facadeComparison {weather.advance(dt:timestep,mode:selection.1)}
         let baseline=timeMode.sample(elapsed:cycleElapsed)
-        let environment=facadeComparison ? baseline:weather.apply(to:baseline)
+        let localCloud=V13Atmosphere.coverage(x:stats.x,z:stats.z,time:weather.elapsed)
+        let environment=facadeComparison ? baseline:weather.apply(to:baseline,localCoverage:localCloud)
+        // Use the player eye, not the orbit camera. Only apply roof shelter
+        // to the first-person walking view; missing cells remain exposed.
+        let roofCovered=active == .walk && intent.firstPerson && walk.ready != 0 &&
+            nyc_world_roof_cover(world,stats.x,stats.z,walk.groundY+Double(active.eyeHeight))==1
         let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
@@ -483,7 +489,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

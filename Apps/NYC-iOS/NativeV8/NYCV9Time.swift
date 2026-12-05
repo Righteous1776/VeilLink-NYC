@@ -116,9 +116,10 @@ struct V12Weather {
         let waterTarget=min(1,rain*1.25)
         water=approach(water,waterTarget,waterTarget>water ? 18:80)
     }
-    func apply(to original:V9Environment)->V9Environment {
+    func apply(to original:V9Environment,localCoverage:Double=1)->V9Environment {
         var e=original
-        let c=Float(cloud),f=Float(fog),r=Float(rain),w=Float(water)
+        let coverage=localCoverage.isFinite ? max(0,min(1,localCoverage)):1
+        let c=Float(cloud*(0.4+0.6*coverage)),f=Float(fog),r=Float(rain),w=Float(water)
         e.sun.w*=1-0.76*c
         // Linear RGB, dark overcast in daytime and muted sky at night.
         let gray=mix3(V9Environment.rgb(0x89949e),V9Environment.rgb(0x17202c),e.state.w)

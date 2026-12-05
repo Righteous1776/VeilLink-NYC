@@ -117,14 +117,14 @@ final class V9HDRRenderer {
         guard busy.indices.contains(lease.slot),busy[lease.slot],generations[lease.slot]==lease.generation else{return}
         busy[lease.slot]=false
     }
-    func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float> = .zero)->Bool{
+    func composite(command:MTLCommandBuffer,scene:MTLTexture,depth:MTLTexture,drawable:MTLTexture,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float> = .zero,roofCovered:Bool=false)->Bool{
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=drawable;p.colorAttachments[0].loadAction = .dontCare
         p.colorAttachments[0].storeAction = .store
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else{return false}
         var flag:UInt32=legacy ? 1:0
         e.setRenderPipelineState(pipeline);e.setFragmentTexture(scene,index:0);e.setFragmentBytes(&flag,length:4,index:0)
-        var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,V13SedanCamera.isSeat(mode) ? 1:0,0))
+        var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,(V13SedanCamera.isSeat(mode) || roofCovered) ? 1:0,0))
         e.setFragmentTexture(depth,index:1);e.setFragmentBytes(&screen,length:MemoryLayout<Screen>.stride,index:1)
         var weatherParams=weather
         e.setFragmentBytes(&weatherParams,length:16,index:2)

@@ -67,6 +67,8 @@ NYCRideStats nyc_world_ride_stats(const NYCWorld *world);
 typedef struct {float x,z,halfX,halfZ,yaw,minY,maxY;} NYCAirObstacle;
 typedef struct {double heading,speed,altitude,verticalSpeed,pitch,roll,rotor;uint32_t blocked,ready;} NYCFlightStats;
 int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObstacle *obstacles,uint32_t count);
+// Read-only shelter: 0 exposed, 1 overhead solid mass, 2 unknown residency/invalid.
+uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);
 void nyc_world_flight_step(NYCWorld *world,double turn,double forward,double lift,double seconds);
 NYCFlightStats nyc_world_flight_stats(const NYCWorld *world);

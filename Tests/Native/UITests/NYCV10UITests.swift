@@ -45,9 +45,8 @@ final class NYCV10UITests:XCTestCase {
             XCTAssertTrue(button.isHittable)
             button.tap()
             let resolved=NSPredicate{_,_ in
-                let selected=button.value as? String == "Selected"
-                let rejection=status.exists && !status.label.isEmpty && status.label != "Checking spawn…"
-                return selected || rejection
+                let value=button.value as? String ?? ""
+                return value=="Selected" || value.hasPrefix("Rejected: ")
             }
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:resolved,object:nil)],timeout:25),.completed,"Unresolved request: "+mode)
             if button.value as? String == "Selected" {
@@ -59,7 +58,9 @@ final class NYCV10UITests:XCTestCase {
                 camera.tap()
                 XCTAssertEqual(camera.value as? String,"3P")
             } else {
-                rejected.append(mode+": "+status.label)
+                let value=button.value as? String ?? ""
+                XCTAssertTrue(value.hasPrefix("Rejected: "))
+                rejected.append(mode+": "+value)
                 XCTAssertEqual(orbit.value as? String,"Selected")
             }
             orbit.tap()

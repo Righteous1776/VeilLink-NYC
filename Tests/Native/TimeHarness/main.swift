@@ -60,3 +60,10 @@ for x in stride(from:-14000.0,through:18000.0,by:500){
 }
 precondition(maximum-minimum>0.5)
 print("V13 periodic spatial weather, hour and bounded sky quality PASS")
+
+var clouds=V12Weather()
+for _ in 0..<1000{clouds.advance(dt:0.1,mode:.overcast)}
+let shaded=clouds.apply(to:base,localCoverage:1),open=clouds.apply(to:base,localCoverage:0.18)
+precondition(open.sun.w>shaded.sun.w && open.sun.w<=base.sun.w)
+precondition(clouds.apply(to:base)==shaded)
+print("V13 local cloud attenuation PASS")

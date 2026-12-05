@@ -302,7 +302,9 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var flightVertical=0.0
     @Published var flightStatus="Ready"
     @Published var mapPose=V10MapPose()
+    @Published private(set) var rejectedMode:V10MobilityMode?
     func requestMode(_ mode: V10MobilityMode) {
+        rejectedMode=nil
         lock.lock(); mobility.request(mode); let snapshot=mobility
         if snapshot.pending != nil{mobilityDeadline.begin(generation:snapshot.generation,now:ProcessInfo.processInfo.systemUptime)}
         else{mobilityDeadline.clear()}
@@ -324,7 +326,7 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.unlock()
         guard resolved else{return}
         activeMode=snapshot.active;requestedMode=snapshot.pending;firstPerson=snapshot.firstPerson;reverseSelected=snapshot.reverseSelected
-        mobilityStatus=reason
+        mobilityStatus=reason;rejectedMode=mode
         journal.record("mobility","request timeout: "+mode.rawValue)
     }
     func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->V10MobilityState?{
@@ -358,8 +360,8 @@ final class NYCV8PreviewModel: ObservableObject {
             self.requestedMode = snapshot.pending
             self.firstPerson = snapshot.firstPerson
             self.reverseSelected = snapshot.reverseSelected
-            if case .reject(let reason) = decision { self.mobilityStatus = reason }
-            else { self.mobilityStatus = "" }
+            if case .reject(let reason) = decision { self.mobilityStatus = reason;self.rejectedMode=mode }
+            else { self.mobilityStatus = "";self.rejectedMode=nil }
         }
         return decision == .accept
     }
@@ -381,7 +383,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     func cancelPendingControls(){
         lock.lock();mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
-        activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus=""
+        activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus="";rejectedMode=nil
     }
     func resetLook() { lock.lock(); mobility.look=0; lock.unlock() }
     func lookDelta(_ delta: Float, mode: V10MobilityMode) {
@@ -675,12 +677,22 @@ private struct NYCV8SessionScreen: View {
             }.frame(width:44,height:44)
         }.buttonStyle(V10HUDButtonStyle()).accessibilityLabel(candidate.label)
          .accessibilityIdentifier("nyc.mode."+candidate.rawValue)
-         .accessibilityValue(selected ? "Selected":pending ? "Pending":"Available")
+         .accessibilityValue(selected ? "Selected":pending ? "Pending":model.rejectedMode==candidate ? "Rejected: "+model.mobilityStatus:"Available")
          .animation(V10HUDMotion.selection(reduced),value:selected)
          .disabled(rideMode==3 && model.altitude>1 && !selected)
     }
-    private func openMap(){resetInput(cancel:true);V10HUDMotion.feedback();withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}}
-    private func closeMap(){resetInput(cancel:true);withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}}
+    private func openMap(){
+        resetInput(cancel:true);V10HUDMotion.feedback()
+        model.journal.setSurfacePaused(true)
+        withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}
+    }
+    private func closeMap(){
+        resetInput(cancel:true)
+        withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
+        // Explicit modal boundary even if SwiftUI coalesces representable
+        // updates. Journal's idempotent method preserves freeze ownership.
+        model.journal.setSurfacePaused(paused)
+    }
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
@@ -1246,7 +1258,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
-                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*(driving && firstPerson ? 0.25:1),pressure:pressureLevel),epoch:frameEpoch)
+                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*((driving && firstPerson) || frame.roofCovered ? 0.25:1),pressure:pressureLevel),epoch:frameEpoch)
             }
         }else{audioMixer.reset();audioElapsed=0}
         }
@@ -1407,7 +1419,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         if driving && firstPerson && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
         encoder.endEncoding()
-        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform) else {fatal("HDR composite encoding failed");return}
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {
             lastReport = now

@@ -451,6 +451,20 @@ extern "C" int nyc_world_set_air_cell(NYCWorld*w,int32_t x,int32_t z,const NYCAi
     }
     try{it->second.air.clear();if(n)it->second.air.assign(o,o+n);it->second.airReady=true;return 1;}catch(...){return 0;}
 }
+extern "C" uint32_t nyc_world_roof_cover(const NYCWorld*w,double x,double z,double eyeY){
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(eyeY)||
+       std::abs(x)>worldLimit||std::abs(z)>worldLimit||std::abs(eyeY)>worldLimit)return 2;
+    const auto it=w->physics.find({tileIndex(x),tileIndex(z)});
+    if(it==w->physics.end()||!it->second.airReady)return 2;
+    for(const auto&b:it->second.air){
+        // Only geometry above the eye, never falsely certify being inside
+        // a solid massing box as an accessible building interior.
+        if(b.minY<eyeY+.15||b.maxY-b.minY<.02)continue;
+        const double dx=x-b.x,dz=z-b.z,c=std::cos(b.yaw),s=std::sin(b.yaw);
+        if(std::abs(dx*c-dz*s)<=b.halfX&&std::abs(dx*s+dz*c)<=b.halfZ)return 1;
+    }
+    return 0;
+}
 static uint32_t flightClear(const NYCWorld*w,double x,double z,double y){
     // Conservative game-only collision envelope, not aircraft simulation.
     constexpr double radius=6.5;
