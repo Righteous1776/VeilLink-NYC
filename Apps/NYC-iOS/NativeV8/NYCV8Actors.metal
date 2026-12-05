@@ -1,4 +1,4 @@
-#include <metal_stdlib>
+#include "NYCV9Environment.h"
 using namespace metal;
 struct ActorOut { float4 position [[position]]; float3 color; };
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -21,7 +21,7 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     const float3 parts[9]={float3(.7,.7,.7),float3(.11,.20,.25),float3(.035,.035,.035),float3(.62,.65,.68),float3(.09,.09,.09),float3(.45,.48,.5),float3(.8,.72,.3),float3(.93,.93,.8),float3(.8,.05,.03)};
     uint part=min(uint(v.w),8u);
     float3 color=part==0?(iid==player?float3(.17,.37,.69):paints[iid%5]):parts[part];
-    out.color=color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55)))));
+    out.color=mode.w>.5 ? color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : saturate(v9Fog(color*v9Lighting(n,p.y),camera-p));
     return out;
 }
 fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]]) {return float4(in.color,1);}

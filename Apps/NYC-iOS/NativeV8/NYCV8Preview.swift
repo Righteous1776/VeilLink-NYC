@@ -272,6 +272,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var terrainRenderer:V8TerrainRenderer?
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
+    private var skyPipeline:MTLRenderPipelineState?
+    private var skyDepth:MTLDepthStencilState?
     private var staticBuffers = [V8CellID:MTLBuffer]()
     private var massBuffer: MTLBuffer?
     private var massCount = 0
@@ -337,7 +339,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let geoVS = library.makeFunction(name:"nycV8MassVertex"),
               let geoFS = library.makeFunction(name:"nycV8MassFragment"),
               let staticVS = library.makeFunction(name:"nycV8StaticVertex"),
-              let staticFS = library.makeFunction(name:"nycV8StaticFragment") else {
+              let staticFS = library.makeFunction(name:"nycV8StaticFragment"),
+              let skyVS=library.makeFunction(name:"nycV9SkyVertex"),
+              let skyFS=library.makeFunction(name:"nycV9SkyFragment") else {
             fatal("native core / Metal device / shader library unavailable"); return
         }
         let desc = MTLRenderPipelineDescriptor()
@@ -352,8 +356,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             geoPipeline = try device.makeRenderPipelineState(descriptor:desc)
             desc.vertexFunction = staticVS; desc.fragmentFunction = staticFS
             staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
+            desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
+            skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
+            let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
+            skyDepth=device.makeDepthStencilState(descriptor:sd)
             depth = device.makeDepthStencilState(descriptor: dd)
-            guard depth != nil else { fatal("depth state"); return }
+            guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain"]
             let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin"]
@@ -484,6 +492,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var cameraMode=SIMD4<Float>(driving ? 1:0,Float(drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel)
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        if cameraMode.w < 0.5,let skyPipeline,let skyDepth {
+            encoder.setDepthStencilState(skyDepth)
+            encoder.setRenderPipelineState(skyPipeline)
+            encoder.setFragmentBytes(&params,length:16,index:1)
+            encoder.setFragmentBytes(&cameraMode,length:16,index:3)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         encoder.setDepthStencilState(depth)
         encoder.setRenderPipelineState(geoPipeline)
         encoder.setVertexBytes(&cameraMode,length:MemoryLayout<SIMD4<Float>>.stride,index:3)

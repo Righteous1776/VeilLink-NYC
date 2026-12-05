@@ -1,4 +1,4 @@
-#include <metal_stdlib>
+#include "NYCV9Environment.h"
 using namespace metal;
 struct StaticOut { float4 position [[position]]; float3 color; };
 vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
@@ -23,7 +23,7 @@ vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *v
     uint rgb=uint(v.w);
     float3 color=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.0;
     float diffuse=.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))));
-    out.color=color*diffuse;
+    out.color=mode.w>.5 ? color*diffuse : saturate(v9Fog(color*v9Lighting(n,v.y),camera-p));
     return out;
 }
 fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]]) {return float4(in.color,1);}

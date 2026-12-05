@@ -1,4 +1,4 @@
-#include <metal_stdlib>
+#include "NYCV9Environment.h"
 using namespace metal;
 // V9 facade subset, source: Engine/Scene/js/buildings.js and tsl-materials.js.
 // Color swatches and facade dimensions are copied from the six original styles.
@@ -118,11 +118,10 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     float3 normal=normalize(in.normal),view=normalize(in.viewVector);
     // Provisional golden-hour illumination in display space. Full scene
     // linear HDR, shadows, AO and common lighting are a separate migration.
-    float sun=max(0.0f,dot(normal,normalize(float3(-.65,.42,.62))));
-    float3 light=float3(.57,.64,.73)+sun*float3(.56,.40,.20);
+    float3 light=v9Lighting(normal,in.worldY);
     if(in.face<2){
         float grain=v9Hash(floor(in.wallUV*2));
-        return float4(saturate(mix(trim*.42,trim*.62,grain)*light),1);
+        return float4(saturate(v9Fog(mix(trim*.42,trim*.62,grain)*light,in.viewVector)),1);
     }
     float width=max(in.wallWidth,.001f),pier=masonry?min(1.2f,width*.2f):0.0f;
     float inner=max(width-2*pier,.001f);
@@ -183,7 +182,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     float3 reflectDir=reflect(-view,normal);
     float elev=saturate(reflectDir.y*.65+.38);
     float fresnel=pow(saturate(1-abs(dot(view,normal))),2.1);
-    float3 sky=mix(v9RGB(0x9cb7c9),v9RGB(0x416b95),saturate(elev*1.4));
+    float3 sky=v9Sky(elev);
     float az=u*.045+(reflectDir.x+reflectDir.z)*3.8;
     float tower=.16+.46*v9Hash(float2(floor(az*2.4),s.seed));
     float reflected=1-smoothstep(tower-.025,tower+.025,elev);
@@ -193,7 +192,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
     float3 city=mix(v9RGB(0x17232e),v9RGB(0x9b7956),reflectedWindows*.42);
     float3 environment=mix(sky,city,reflected*.62);
     float3 pane=mix(glazed,environment,saturate(fresnel*s.reflectivity+(masonry?.08:.18)));
-    pane+=pow(max(dot(reflectDir,normalize(float3(-.65,.42,.62))),0.0f),48.0f)*float3(.5,.33,.16);
+    pane+=pow(max(dot(reflectDir,v9Sun()),0.0f),48.0f)*float3(.5,.33,.16);
     float opening=0,frame=0;
     if(!solid&&!door){
         if(masonry){
@@ -221,5 +220,5 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]]) {
         result=mix(result,trim*light*.85,surround);
         result=mix(result,mix(paint*light,pane,transom),entry);
     }
-    return float4(saturate(result),1);
+    return float4(saturate(v9Fog(result,in.viewVector)),1);
 }

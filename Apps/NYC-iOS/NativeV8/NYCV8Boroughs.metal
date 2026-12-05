@@ -1,4 +1,4 @@
-#include <metal_stdlib>
+#include "NYCV9Environment.h"
 using namespace metal;
 struct BoroughOut {float4 position [[position]];float3 color;float2 uv;uint style [[flat]];uint face [[flat]];float seed [[flat]];};
 vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -18,7 +18,8 @@ vertex BoroughOut nycV8BoroughVertex(uint vid [[vertex_id]],uint iid [[instance_
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1000;
     BoroughOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    o.color=float3(c.z,c.w,d.x)*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55)))));
+    float3 base=float3(c.z,c.w,d.x);
+    o.color=mode.w>.5 ? base*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : saturate(v9Fog(base*v9Lighting(n,p.y),camera-p));
     o.uv=float2(face==1||face==3?local.x+b.x*.5:local.z+b.z*.5,local.y);
     o.style=uint(a.w);o.face=face;o.seed=c.y;return o;
 }
