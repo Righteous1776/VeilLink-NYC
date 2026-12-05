@@ -136,6 +136,20 @@ final class NYCV8PreviewModel: ObservableObject {
         activeMode=snapshot.active; requestedMode=snapshot.pending; firstPerson=snapshot.firstPerson
         mobilityStatus = requestedMode == nil ? "" : "Checking spawn…"
     }
+    func restoreSavedMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool)->V10MobilityState?{
+        lock.lock()
+        let ok=mobility.restoreMode(mode,token:token,yaw:yaw,look:look,firstPerson:firstPerson)
+        let snapshot=mobility
+        lock.unlock()
+        guard ok else{return nil}
+        DispatchQueue.main.async{[weak self] in
+            guard let self else{return}
+            let current=self.inputSnapshot()
+            guard current.generation==snapshot.generation else{return}
+            self.activeMode=current.active;self.requestedMode=current.pending;self.firstPerson=current.firstPerson;self.mobilityStatus=""
+        }
+        return snapshot
+    }
     func resolveMode(_ mode: V10MobilityMode, generation: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
         lock.lock()
         let accepted = mobility.resolve(mode, generation:generation, decision:decision, heading:heading)
@@ -559,7 +573,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             if let c=model.continuation{
                 guard simulation.restoreContinuation(c) else{fatal("V3 continuation rejected");return}
-                model.journal.record("restoreV3","tick=\(c.tick) mode=\(c.mode); safe observer resume; transient motion and NPCs rebuilt")
+                model.journal.record("restoreV3","tick=\(c.tick) mode=\(c.mode); awaiting collision-qualified mobility and actor restore")
             }
             model.journal.record("restore","x=\(checkpoint.x) z=\(checkpoint.z)")
             logger.notice("V8_RUNTIME_RESTORE session=\(self.model.journal.session,privacy:.public) x=\(checkpoint.x,privacy:.public) z=\(checkpoint.z,privacy:.public)")

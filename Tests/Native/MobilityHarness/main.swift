@@ -37,3 +37,15 @@ check(abs(rendered)>3 && contracted==2,"wrapped yaw and immediate collision shor
 let recovered=camera.sampleDistance(limit:4.5,dt:0.016)
 check(recovered>2 && recovered<4.5,"damped camera recovery")
 print("V10 mobility harness PASS")
+
+var restoreMode=V10MobilityState()
+let restoreGeneration=restoreMode.generation
+precondition(restoreMode.restoreMode(.motorcycle,token:restoreGeneration,yaw:0.5,look:0.3,firstPerson:true))
+precondition(restoreMode.active == .motorcycle && restoreMode.firstPerson && restoreMode.input == .zero)
+precondition(!restoreMode.restoreMode(.sedan,token:restoreGeneration,yaw:0,look:0,firstPerson:false))
+var superseded=V10MobilityState()
+let stale=superseded.generation
+superseded.request(.walk)
+precondition(!superseded.restoreMode(.sedan,token:stale,yaw:0,look:0,firstPerson:false))
+precondition(superseded.pending == .walk)
+print("V12 restore generation and control reset PASS")

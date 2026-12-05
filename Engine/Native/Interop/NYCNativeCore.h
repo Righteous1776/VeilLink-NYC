@@ -54,6 +54,14 @@ int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObsta
 void nyc_world_reset_flight(NYCWorld *world,double heading);
 void nyc_world_flight_step(NYCWorld *world,double turn,double forward,double lift,double seconds);
 NYCFlightStats nyc_world_flight_stats(const NYCWorld *world);
+// Versioned field-wise motion restore at the current observer coordinates.
+// mode: 0 orbit, 1 sedan, 2 walk, 3 bicycle, 4 motorcycle, 5 helicopter.
+// Probe (apply=0) is non-mutating; apply=1 rechecks resident collision.
+typedef struct {
+    uint32_t mode;
+    double heading,speed,altitude,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor;
+} NYCPlayerMotion;
+uint32_t nyc_world_restore_motion(NYCWorld *world,const NYCPlayerMotion *motion,uint32_t apply);
 void nyc_world_trim(NYCWorld *world);
 // Reversible pressure mode. 0 normal, 1 suppress prediction/cache, 2 active only.
 void nyc_world_set_pressure(NYCWorld *world,uint32_t level);

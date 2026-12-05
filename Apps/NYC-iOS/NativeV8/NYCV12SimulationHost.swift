@@ -45,6 +45,10 @@ final class V12SimulationHost {
     private var lastWorldLog:Double=0
     private var actorRevision:UInt64?
     private var reportedActorRestore=false
+    private var pendingPlayerRestore:V12CheckpointState?
+    private var restoreToken:UInt64?
+    private var restoreWait=0.0
+    private var playerRestoreRejected=false
     private var authorityParked:V12ParkedSedan?
     private var authorityObserver:SIMD2<Double>?
     private var cycleElapsed:Double=0
@@ -83,6 +87,7 @@ final class V12SimulationHost {
         guard candidate,state.valid,let t=V9TimeMode(rawValue:state.timeMode),let phase=V12WeatherMode(rawValue:state.weatherPhase),
               worldAuthority.restoreClock(tick:state.tick),weather.restore(elapsed:state.weatherElapsed,cloud:state.cloud,rain:state.rain,fog:state.fog,water:state.water,phase:phase) else{return false}
         cycleElapsed=state.cycleElapsed;previousTimeMode=t;parkedSedan=state.observer.parked
+        pendingPlayerRestore=state;restoreToken=model.inputSnapshot().generation
         return true
     }
     func configure(directory:URL,failure:@escaping(String)->Void){
@@ -171,6 +176,7 @@ final class V12SimulationHost {
     }
     private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
         canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame? {
+        var intent=intent
         var active=canMove ? intent.active:.orbit
         nyc_world_set_pressure(world,pressureLevel)
         let timestep = worldAuthority.advance(dt)
@@ -189,7 +195,41 @@ final class V12SimulationHost {
         let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
         if dynamicOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
         var transitionHeading=priorHeading
-        if canMove,let target=intent.pending {
+        var resumedMotion=false
+        if let saved=pendingPlayerRestore,canMove {
+            let currentToken=intent.generation
+            let actorReady=actorSimulation?.checkpoint != nil
+            restoreWait+=timestep
+            func reject(_ reason:String){
+                pendingPlayerRestore=nil;playerRestoreRejected=true
+                model.journal.record("restoreV3","player restore rejected: "+reason+"; V3 writes inhibited")
+            }
+            if currentToken != restoreToken || intent.pending != nil {reject("superseded by user/lifecycle input")}
+            else if actorSimulation?.restoreRejected==true {reject("actor state rejected")}
+            else if restoreWait>15 {reject("collision/actor readiness deadline")}
+            else if actorReady,let mode=V10MobilityMode(rawValue:saved.mode),let token=restoreToken {
+                let extra=saved.motion
+                let codes:[V10MobilityMode:UInt32]=[.orbit:0,.sedan:1,.walk:2,.bicycle:3,.motorcycle:4,.helicopter:5]
+                var motion=NYCPlayerMotion(mode:codes[mode] ?? 0,heading:saved.heading,
+                    speed:extra == nil ? 0:saved.speed,altitude:mode == .helicopter ? max(0.25,saved.altitude):0,
+                    verticalSpeed:mode == .helicopter ? extra?.verticalSpeed ?? 0:0,
+                    walkDistance:extra?.walkDistance ?? 0,lean:extra?.lean ?? 0,wheel:extra?.wheel ?? 0,crank:extra?.crank ?? 0,
+                    pitch:extra?.pitch ?? 0,roll:extra?.roll ?? 0,rotor:extra?.rotor ?? 0)
+                let status=nyc_world_restore_motion(world,&motion,0)
+                if status==UInt32(NYC_DRIVE_CLEAR) {
+                    let restoredYaw=Float(extra?.viewYaw ?? saved.observer.yaw)
+                    if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson){
+                        guard nyc_world_restore_motion(world,&motion,1)==0 else{failure?("Player restore commit mismatch");return nil}
+                        intent=committed;active=mode;previousMode=mode;yaw=committed.yaw;lookOffset=committed.look
+                        transitionHeading=saved.heading;pendingPlayerRestore=nil;resumedMotion=true
+                        model.journal.record("restoreV3","player mode=\(mode.rawValue) restored after native clearance")
+                    }else{reject("generation changed at commit")}
+                }else if status != UInt32(NYC_DRIVE_WAITING) && status != UInt32(NYC_DRIVE_COLLISION){reject("no valid ground")}
+                // Dynamic overlap or unavailable cells may clear on later ticks;
+                // do not move the observer while the restore transaction waits.
+            }
+        }
+        if canMove,!resumedMotion,pendingPlayerRestore==nil,let target=intent.pending {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
             let speed=active == .sedan ? nyc_world_drive_stats(world).speed : nyc_world_ride_stats(world).speed
@@ -238,23 +278,24 @@ final class V12SimulationHost {
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
         }
-        let input=canMove && intent.pending == nil ? intent.input : SIMD2<Double>.zero
+        let input=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.input : SIMD2<Double>.zero
+        let motionStep=resumedMotion ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
             if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
-            nyc_world_drive_step(world,input.x,-input.y,timestep)
+            nyc_world_drive_step(world,input.x,-input.y,motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
-            nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
+            nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
         case .helicopter:
             if previousMode != active { nyc_world_reset_flight(world,priorHeading) }
-            nyc_world_flight_step(world,input.x,-input.y,intent.pending == nil ? intent.lift:0,timestep)
+            nyc_world_flight_step(world,input.x,-input.y,intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion ? intent.lift:0,motionStep)
         case .bicycle,.motorcycle:
             if previousMode != active { nyc_world_reset_ride(world,priorHeading) }
-            nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,timestep)
+            nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,motionStep)
         case .orbit:
-            nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,timestep)
+            nyc_world_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)
         }
         previousMode=active
         let flight=nyc_world_flight_stats(world)
@@ -308,7 +349,8 @@ final class V12SimulationHost {
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,dt:timestep):nil
         let heading=active == .helicopter ? flight.heading:active == .sedan ? drive.heading:active == .walk ? walk.heading:active.groundVehicle ? ride.heading:-Double(yaw)
         let speed=active == .helicopter ? flight.speed:active == .sedan ? drive.speed:active == .walk ? walk.speed:active.groundVehicle ? ride.speed:hypot(stats.vx,stats.vz)
-        let continuation:V12CheckpointState? = candidate && !facadeComparison && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint):nil
+        let motion=V12PlayerMotionState(viewYaw:Double(yaw),look:Double(lookOffset),verticalSpeed:active == .helicopter ? flight.verticalSpeed:0,walkDistance:walk.distance,lean:ride.lean,wheel:ride.wheel,crank:ride.crank,pitch:flight.pitch,roll:flight.roll,rotor:flight.rotor)
+        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
             environment:environment,weatherUniform:weatherUniform,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,seconds:worldAuthority.clock.seconds,camera:camera,continuation:continuation)

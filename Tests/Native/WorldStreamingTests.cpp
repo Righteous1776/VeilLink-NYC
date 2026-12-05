@@ -163,6 +163,42 @@ int main(){
     assert(std::abs(nyc_world_stats(spawn).x-pos.x-2.8)<1e-8);
     assert(nyc_world_probe_drive(spawn,pos.x,pos.z).ready);
     nyc_world_destroy(spawn);
+    auto*resume=nyc_world_create();assert(resume);
+    NYCPlayerMotion m{};m.mode=1;m.heading=.4;m.speed=8;
+    assert(nyc_world_restore_motion(resume,&m,0)==NYC_DRIVE_WAITING);
+    assert(nyc_world_drive_stats(resume).speed==0);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto floor=tileGround(x,z);assert(nyc_world_set_physics_cell(resume,x,z,nullptr,0,floor.data(),2));
+        assert(nyc_world_set_air_cell(resume,x,z,nullptr,0));
+    }
+    assert(nyc_world_restore_motion(resume,&m,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_drive_stats(resume).speed==0);
+    assert(nyc_world_restore_motion(resume,&m,1)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_drive_stats(resume).speed==8&&nyc_world_drive_stats(resume).heading==.4);
+    NYCDynamicCircle obstacle{0,0,1};
+    assert(nyc_world_set_dynamic(resume,&obstacle,1));
+    assert(nyc_world_restore_motion(resume,&m,1)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_drive_stats(resume).speed==8);
+    assert(nyc_world_set_dynamic(resume,nullptr,0));
+    m.mode=2;m.speed=1;m.walkDistance=100;
+    assert(nyc_world_restore_motion(resume,&m,1)==0);
+    assert(nyc_world_walk_stats(resume).distance==100);
+    for(uint32_t mode:{3u,4u}){
+        m.mode=mode;m.speed=5;m.wheel=1;m.crank=.5;
+        assert(nyc_world_restore_motion(resume,&m,1)==0);
+        assert(nyc_world_ride_stats(resume).speed==5&&nyc_world_ride_stats(resume).wheel==1);
+    }
+    m.mode=5;m.altitude=60;m.speed=10;m.verticalSpeed=2;m.rotor=1;
+    assert(nyc_world_restore_motion(resume,&m,1)==0);
+    assert(nyc_world_flight_stats(resume).altitude==60&&nyc_world_flight_stats(resume).verticalSpeed==2);
+    m.altitude=999;
+    assert(nyc_world_restore_motion(resume,&m,1)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_flight_stats(resume).altitude==60);
+    m.mode=0;m.altitude=0;m.verticalSpeed=0;m.speed=0;
+    assert(nyc_world_restore_motion(resume,&m,1)==0);
+    assert(nyc_world_stats(resume).x==0&&nyc_world_stats(resume).z==0);
+    nyc_world_destroy(resume);
+    std::cout<<"V12 six-mode checkpoint motion validation and atomic restore PASS\\n";
     std::cout<<"V12 dynamic footprints and local transfer PASS\\n";
     std::cout<<"V10 spawn: missing cells, ground, air envelope readiness and obstruction PASS\n";
     std::cout<<"V8 world streaming: bounded admission, eviction, reversal, invalid input, trim PASS\n";

@@ -403,3 +403,44 @@ extern "C" uint32_t nyc_world_local_transfer(NYCWorld*w,double x,double z,double
     if(apply){w->stats.x=x;w->stats.z=z;w->stats.vx=w->stats.vz=0;w->plan();}
     return NYC_DRIVE_CLEAR;
 }
+
+extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,uint32_t apply){
+    if(!w||!m||m->mode>5||apply>1)return NYC_DRIVE_COLLISION;
+    const double pi=3.141592653589793;
+    for(double v:{m->heading,m->speed,m->altitude,m->verticalSpeed,m->walkDistance,m->lean,m->wheel,m->crank,m->pitch,m->roll,m->rotor})
+        if(!std::isfinite(v))return NYC_DRIVE_COLLISION;
+    if(std::abs(m->heading)>pi+.001||m->walkDistance<0||m->walkDistance>1e8||
+       std::abs(m->lean)>.481||std::abs(m->wheel)>pi+.001||std::abs(m->crank)>pi+.001||
+       std::abs(m->pitch)>.25||std::abs(m->roll)>.281||std::abs(m->rotor)>pi+.001)
+        return NYC_DRIVE_COLLISION;
+    const double minSpeed[]={0,-7,0,0,0,-19.2},maxSpeed[]={44.445,32,4.201,12.8,30,32};
+    if(m->speed<minSpeed[m->mode]-.0001||m->speed>maxSpeed[m->mode]+.0001)return NYC_DRIVE_COLLISION;
+    if(m->mode==5){
+        if(m->altitude<.25||m->altitude>380||std::abs(m->verticalSpeed)>16.0001)return NYC_DRIVE_COLLISION;
+    }else if(m->altitude!=0||m->verticalSpeed!=0)return NYC_DRIVE_COLLISION;
+    const double radii[]={0,1.05,.30,.65,1.15,6.5};
+    const double radius=radii[m->mode],x=w->stats.x,z=w->stats.z;
+    double ground=0;
+    const auto status=m->mode==0?uint32_t(NYC_DRIVE_CLEAR):m->mode==5?flightClear(w,x,z,m->altitude):w->check(x,z,ground,radius);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    // Ground/low-altitude resume cannot start inside another actor.
+    if(m->mode!=0 && (m->mode!=5||m->altitude<4)){
+        for(uint32_t i=0;i<w->dynamicCount;++i){
+            const auto&p=w->dynamic[i];
+            if(std::hypot(x-p.x,z-p.z)<radius+p.radius)return NYC_DRIVE_COLLISION;
+        }
+    }
+    if(!apply)return NYC_DRIVE_CLEAR;
+    w->accumulator=w->driveAccumulator=w->walkAccumulator=w->rideAccumulator=w->flightAccumulator=0;
+    w->stats.vx=w->stats.vz=0;
+    switch(m->mode){
+        case 1:w->drive={m->heading,m->speed,ground,NYC_DRIVE_CLEAR,1};break;
+        case 2:w->walk={m->heading,m->speed,ground,m->walkDistance,NYC_DRIVE_CLEAR,1};break;
+        case 3:case 4:w->ride={m->heading,m->speed,ground,m->lean,m->wheel,m->crank,NYC_DRIVE_CLEAR,1};break;
+        case 5:w->flight={m->heading,m->speed,m->altitude,m->verticalSpeed,m->pitch,m->roll,m->rotor,NYC_DRIVE_CLEAR,1};break;
+        default:break;
+    }
+    // No input replay or position displacement at commit. Future motion uses
+    // the existing collision-swept integrators with fresh controls.
+    w->plan();return NYC_DRIVE_CLEAR;
+}
