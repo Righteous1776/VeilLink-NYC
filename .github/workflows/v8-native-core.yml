@@ -22,6 +22,8 @@ jobs:
       - run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/WorldStreamingTests.cpp -o /tmp/nyc-v8-tests
           /tmp/nyc-v8-tests
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCTraffic.cpp Tests/Native/TrafficTests.cpp -o /tmp/nyc-v8-traffic
+          /tmp/nyc-v8-traffic
   ios-build:
     needs: world-compiler
     runs-on: macos-15
@@ -103,7 +105,7 @@ jobs:
       - run: |
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
-      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs
+      - run: node --test Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs
       - run: node Tools/WorldCompiler/compile-lines.mjs
       - run: node Tools/WorldCompiler/capture-massing.mjs
       - run: python Tools/WorldCompiler/capture-massing.py
@@ -111,6 +113,9 @@ jobs:
       - run: node Tools/WorldCompiler/capture-static.mjs
       - run: python Tools/WorldCompiler/capture-static.py
       - run: node Tools/WorldCompiler/compile-static.mjs
+      - run: node Tools/WorldCompiler/capture-actors.mjs
+      - run: python Tools/WorldCompiler/capture-actors.py
+      - run: node Tools/WorldCompiler/compile-actors.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-native-geographic-lines

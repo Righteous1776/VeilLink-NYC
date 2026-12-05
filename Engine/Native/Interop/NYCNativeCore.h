@@ -32,6 +32,15 @@ NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 void nyc_world_trim(NYCWorld *world);
 NYCWorldStats nyc_world_stats(const NYCWorld *world);
 uint32_t nyc_world_copy_tiles(const NYCWorld *world, NYCTile *out, uint32_t capacity);
+// Local traffic prototype. Original directed lane metadata; fixed population.
+typedef struct NYCTraffic NYCTraffic;
+typedef struct { float x,z,dx,dz,length; } NYCLane;
+typedef struct { float x,z,heading,speed; uint32_t id,lane; } NYCTrafficPose;
+enum { NYC_TRAFFIC_CAPACITY=48 };
+NYCTraffic *nyc_traffic_create(const NYCLane *lanes,uint32_t count);
+void nyc_traffic_destroy(NYCTraffic *traffic);
+void nyc_traffic_step(NYCTraffic *traffic,double x,double z,double seconds);
+uint32_t nyc_traffic_copy(const NYCTraffic *traffic,NYCTrafficPose *out,uint32_t capacity);
 #ifdef __cplusplus
 }
 #endif
