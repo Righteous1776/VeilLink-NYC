@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {validateMaterials,attachMaterialIndex} from './material-protocol.mjs';
+import {validateCaptureAttributes,extendTriangle,writeVertexAttributes,attachAttributeIndex,FRAGMENT_BYTES,VERTEX_BYTES} from './geometry-attributes.mjs';
 export const CELL=64, STRIDE=48;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function clip(poly,axis,bound,sign){
@@ -20,7 +21,7 @@ function area(a,b,c){
 }
 export function splitTriangle(tri,cell=CELL){
   if(cell!==64&&cell!==256)throw Error('unsupported cell size');
-  if(tri.length!==3||tri.some(v=>v.length!==3||v.some(n=>!Number.isFinite(n)||Math.abs(n)>1e6)))throw Error('invalid triangle');
+  if(tri.length!==3||tri.some(v=>(v.length!==3&&v.length!==10)||v.some(n=>!Number.isFinite(n)||Math.abs(n)>1e6)||v.length!==tri[0].length))throw Error('invalid triangle');
   const originalArea=area(...tri);
   if(originalArea<1e-10)return [];
   const out=[];
@@ -47,6 +48,8 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     validateMaterials(materials);
     if(!Array.isArray(ids)||ids.length!==flat.length/11||ids.some(id=>!Number.isInteger(id)||id<0||id>=materials.length))throw Error('invalid source material IDs');
   }
+  const attrs=capture.vertexAttributes,hasAttributes=attrs!==undefined;
+  if(hasAttributes)validateCaptureAttributes(attrs,flat.length/11);
   const cells=new Map();let fragments=0,degenerate=0;
   const counts={landmark:0,ground:0};
   for(let i=0;i<flat.length;i+=11){
@@ -55,23 +58,28 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     if(!Number.isInteger(rgb)||rgb<0||rgb>0xffffff||![1,2].includes(category))throw Error('invalid static material');
     const materialID=hasMaterials?ids[i/11]:0;
     if(hasMaterials&&materials[materialID].legacyRGB!==rgb)throw Error('source material RGB mismatch');
-    const parts=splitTriangle(tri,cell);
+    const parts=splitTriangle(hasAttributes?extendTriangle(tri,attrs,i/11):tri,cell);
     if(!parts.length){degenerate++;continue;}
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
       const key=part.x+','+part.z;
-      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[]});
+      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[],attributes:[]});
       const b=Buffer.alloc(STRIDE);
       part.tri.forEach((v,j)=>{
         const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
         local.forEach((n,k)=>b.writeFloatLE(n,j*16+k*4));
         b.writeFloatLE(rgb,j*16+12);
       });
-      const target=cells.get(key);target.records.push(b);if(hasMaterials)target.materialIDs.push(materialID);fragments++;
+      const target=cells.get(key);target.records.push(b);if(hasMaterials)target.materialIDs.push(materialID);
+      if(hasAttributes){
+        const a=Buffer.alloc(FRAGMENT_BYTES);
+        part.tri.forEach((v,j)=>writeVertexAttributes(a,j*VERTEX_BYTES,v));target.attributes.push(a);
+      }
+      fragments++;
     }
   }
   if((!allowGroundOnly&&!counts.landmark)||!counts.ground)throw Error('missing static geometry category');
-  const chunks=[],buffers=[],materialBuffers=[];let offset=0;
+  const chunks=[],buffers=[],materialBuffers=[],attributeBuffers=[];let offset=0;
   for(const cell of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
     const buf=Buffer.concat(cell.records);
     if(buf.length>1_048_576)throw Error('static cell too large '+cell.x+','+cell.z);
@@ -79,6 +87,9 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     if(hasMaterials){
       const m=Buffer.alloc(cell.materialIDs.length*2);
       cell.materialIDs.forEach((id,j)=>m.writeUInt16LE(id,j*2));entry.materialSHA256=sha(m);materialBuffers.push(m);
+    }
+    if(hasAttributes){
+      const a=Buffer.concat(cell.attributes);entry.attributeSHA256=sha(a);attributeBuffers.push(a);
     }
     chunks.push(entry);
     buffers.push(buf);offset+=buf.length;
@@ -88,5 +99,7 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     sourceCount:flat.length/11,counts,degenerate,fragments,bytes:binary.length,binarySHA256:sha(binary),sourceProvenance:provenance,chunks};
   const materialBinary=hasMaterials?Buffer.concat(materialBuffers):null;
   if(hasMaterials)attachMaterialIndex(index,materials,materialBinary);
-  return {binary,index,materialBinary};
+  const attributeBinary=hasAttributes?Buffer.concat(attributeBuffers):null;
+  if(hasAttributes)attachAttributeIndex(index,attributeBinary);
+  return {binary,index,materialBinary,attributeBinary};
 }
