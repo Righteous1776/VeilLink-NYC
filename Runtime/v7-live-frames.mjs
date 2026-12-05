@@ -1,4 +1,5 @@
-import {RenderEvidenceLedger,sampleWebGLFrame} from './render-evidence.mjs';
+import {RenderEvidenceLedger} from './render-evidence.mjs';
+import {enqueueFrameReadback} from './v7-pbo-readback.mjs';
 import {LifecycleGPUQueue} from './lifecycle-gpu.mjs';
 import {buildProofPacket} from './v7-proof-packet.mjs';
 
@@ -29,22 +30,26 @@ export class V7LiveFrames {
   }
   finish(work,drain,snapshot,tick){
     const request=this.request;
-    const sample=request?sampleWebGLFrame(this.gl,this.ledger.viewport.width,this.ledger.viewport.height):{outcome:'unverified'};
-    const ticket=this.ledger.submit(sample);
+    let capture,ticket;
+    try{
+      capture=request?enqueueFrameReadback(this.gl,this.ledger.viewport.width,this.ledger.viewport.height):null;
+      ticket=this.ledger.submit({outcome:'unverified'},{deferred:!!capture});
+    }catch(error){capture?.close();this.stop();throw error;}
     const lease=this.resourceTicket;
     return this.queue.execute(work,async(_,check)=>{
-      if(sample.outcome==='failed')throw Error('V7 frame readback failed');
       await drain();check();if(this.gl.isContextLost())throw Error('V7 context lost after fence');
-    },()=>{
+      return capture?capture.collect():null;
+    },readback=>{
       if(this.registry&&!this.registry.endGPU(lease,true))throw Error('resource completion mismatch');
       this.resourceTicket=null;
-      const f=this.ledger.finish(ticket,{gpuCompleted:true});
+      const f=this.ledger.finish(ticket,{gpuCompleted:true,readback});
       if(!f)throw Error('V7 frame completion rejected');
       if(request&&this.request===request){
         const packet=buildProofPacket(this.ledger,request.request,{...snapshot,sessionID:this.scope.sessionID,capturedFrameID:f.completedFrames,snapshotTick:tick},tick);
         this.request=null;request.resolve(packet);
       }
-    }).catch(error=>{if(this.registry&&this.resourceTicket)this.registry.endGPU(this.resourceTicket,false);this.stop();throw error;});
+    }).catch(error=>{if(this.registry&&this.resourceTicket)this.registry.endGPU(this.resourceTicket,false);this.stop();throw error;})
+      .finally(()=>capture?.close());
   }
   cancelProbe(){const r=this.request;this.request=null;r?.resolve(null);}
   stop(){
