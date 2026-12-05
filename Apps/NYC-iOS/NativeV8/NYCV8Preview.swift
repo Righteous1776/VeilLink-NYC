@@ -80,9 +80,12 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
+    private func recoveryRecord(epoch:UInt64?=nil,verifyDisk:Bool=false)->V12CheckpointRecord?{
+        guard Self.candidateEnabled,let r=verifyDisk ? Self.v3.load():Self.v3.cachedReadback(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return nil}
+        return r
+    }
     func hasRecoveryCheckpoint(epoch:UInt64?=nil,verifyDisk:Bool=false)->Bool{
-        guard Self.candidateEnabled,let r=verifyDisk ? Self.v3.load():Self.v3.cachedReadback(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return false}
-        return true
+        recoveryRecord(epoch:epoch,verifyDisk:verifyDisk) != nil
     }
     static func hasSavedObserver()->Bool {
         if candidateEnabled, v3.cachedReadback() != nil{return true}
@@ -171,11 +174,14 @@ final class NYCV8PreviewModel: ObservableObject {
         let snapshot=journal.diagnosticSnapshot()
         let proof=journal.hasCurrentRenderProof() && snapshot.renderProofEpoch==snapshot.epoch
         let restored=(snapshot.normal+snapshot.critical).contains{$0.kind=="restoreV3" && $0.detail.contains("restored after native clearance")}
-        let saved=proof && hasRecoveryCheckpoint(epoch:snapshot.epoch)
+        // Domain and frame must refer to the same readback-validated record.
+        let saved=proof ? recoveryRecord(epoch:snapshot.epoch):nil
+        let checkpointRoom=saved.map{$0.state.interior.map{String($0.room.rawValue)} ?? "outdoor"} ?? "none"
+        let checkpointFrame=saved.map{String($0.frameID)} ?? "none"
         let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
         let freeze=snapshot.pendingFreezeEpoch.map{String($0)} ?? "none"
         let proofEpoch=snapshot.renderProofEpoch.map{String($0)} ?? "none"
-        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved ? 1:0) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
+        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
         if qaEvidence != value{qaEvidence=value}
     }
     func exportData() throws -> Data {
