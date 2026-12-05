@@ -12,7 +12,11 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
     @Published var phaseLabel = "boot"
     @Published private(set) var architectureProbe="waiting"
+    #if targetEnvironment(simulator)
     let architectureProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v12-test-render-admission-hold")
+    #else
+    let architectureProbeEnabled=false
+    #endif
     private var admissionHoldStart:Double?
     // Explicit simulator acceptance probe only: withhold new draw admissions,
     // not GPU completion and not fake hardware failure. No normal-mode effect.
