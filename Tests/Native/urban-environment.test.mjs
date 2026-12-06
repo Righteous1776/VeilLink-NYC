@@ -78,3 +78,35 @@ test('native glass half-planes match original car layout and polygon margins',as
   for(let k=0;k<26;k++)for(let c=0;c<3;c++)assert.ok(Math.abs(rows[k][c]-original[index][k][c])<1e-7);
  }
 });
+
+test('original poster and rear plate factories expose all source canvas themes',async()=>{
+ const tsl=await readFile('Engine/Scene/js/tsl-materials.js','utf8');
+ const actors=await readFile('Engine/Scene/js/actor-models.js','utf8');
+ const bake=await readFile('Tools/WorldCompiler/bake-source-artwork.py','utf8');
+ const source=(s,a,b)=>{
+   assert.equal(s.split(a).length,2);assert.equal(s.split(b).length,2);
+   return s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
+ };
+ let labels=[];
+ const gradient={addColorStop(){}};
+ const ctx=new Proxy({createLinearGradient:()=>gradient,createRadialGradient:()=>gradient,fillText(t){labels.push(t)}},
+   {get(t,k){return k in t?t[k]:(()=>{})}});
+ const document={createElement:()=>({width:0,height:0,getContext:()=>ctx})};
+ const THREE={CanvasTexture:class{constructor(image){this.image=image}},SRGBColorSpace:'srgb'};
+ const posterBody=source(tsl,'function createBillboardCanvasTexture(themeKey) {','function createBillboardMaterial(themeIndex = 0) {');
+ const plateBody=source(actors,'function carPlateTexture() {','/**\n * Creates the TSL material for lofted vehicles.');
+ const poster=new Function('THREE','document',posterBody+';return createBillboardCanvasTexture;')(THREE,document);
+ const plate=new Function('THREE','document','let _carPlateTexture;'+plateBody+';return carPlateTexture;')(THREE,document);
+ const signatures=new Set();
+ for(let theme=0;theme<6;theme++){
+   labels=[];const c=poster(theme).image;
+   assert.equal(c.width,512);assert.equal(c.height,256);assert.ok(labels.length>=3);
+   signatures.add(labels.join('|'));
+ }
+ assert.equal(signatures.size,6);
+ labels=[];const p=plate().image;assert.equal(p.width,128);assert.equal(p.height,256);
+ assert.deepEqual(labels,['4KM 728','7TR 319','2BJ 506','6XL 842']);
+ assert.ok(bake.includes('levels(p,0,i*64,128,64)'));
+ assert.ok(bake.includes('page.route("https://**/*"'));
+ // Pixel-level checks belong to the Chromium bake and offline pack verifier.
+});
