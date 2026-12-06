@@ -524,8 +524,11 @@ final class V13BootstrapLoader<Asset> {
                         self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
                         self.lock.unlock();return
                     }
-                    defer{finish()}
-                    self.complete(self.load())
+                    // Publish the result only after the creation reservation
+                    // has been released; the reply is already resident now.
+                    let result=self.load()
+                    finish()
+                    self.complete(result)
                 }
             }else{self.complete(self.load())}
         }

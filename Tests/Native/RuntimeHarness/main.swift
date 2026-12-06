@@ -494,3 +494,23 @@ let memoryEncoded=try JSONEncoder().encode(memoryEvidence)
 let memoryDecoded=try JSONDecoder().decode(V12DeviceTrace.MemoryLedger.self,from:memoryEncoded)
 precondition(memoryDecoded.valid && memoryDecoded.peakTrackedGPURetiredBytes==400)
 print("V13 PERF10 memory ledger sample: reservation and retired resource Codable evidence PASS")
+
+// Completion is publish-after-release, not merely an eventual deallocation.
+let bootstrapLedger=V12ResourceAuthority()
+let bootstrapLoader=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:{bytes in
+    bootstrapLedger.reserveAllocation(bytes:bytes,headroom:0)
+},load:{
+    precondition(bootstrapLedger.snapshot().allocationReservedBytes==4096)
+    return .success(42)
+})
+var bootstrapReply:Result<Int,Error>?
+let bootstrapDeadline=ProcessInfo.processInfo.systemUptime+5
+while bootstrapReply==nil && ProcessInfo.processInfo.systemUptime<bootstrapDeadline{
+    bootstrapReply=bootstrapLoader.poll()
+    if bootstrapReply==nil{Thread.sleep(forTimeInterval:0.005)}
+}
+precondition(bootstrapReply != nil,"bootstrap worker did not complete")
+let bootstrapValue=try bootstrapReply!.get()
+precondition(bootstrapValue==42 && bootstrapLedger.snapshot().allocationTickets==0)
+precondition(bootstrapLoader.poll()==nil,"terminal reply must be consumed exactly once")
+print("V13 PERF10 bootstrap publish-after-release regression PASS")

@@ -23,6 +23,18 @@ on:
 permissions:
   contents: read
 jobs:
+  perf10-swift-check:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc --version
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/perf10-governor
+          /tmp/perf10-governor
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
+          /tmp/perf10-runtime
   perf10-evidence-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -88,7 +100,7 @@ jobs:
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
           python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
   ios-build:
-    needs: [world-compiler, ios-source-check, perf10-evidence-check]
+    needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -210,7 +222,7 @@ jobs:
           path: Build/V8Visual/
           if-no-files-found: warn
   ios-device-rc:
-    needs: [world-compiler, cpp, ios-source-check, perf10-evidence-check]
+    needs: [world-compiler, cpp, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -240,7 +252,7 @@ jobs:
           path: Build/V8RC/
           if-no-files-found: error
   ios-ui-smoke:
-    needs: [world-compiler, ios-source-check, perf10-evidence-check]
+    needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-15
     timeout-minutes: 30
     steps:

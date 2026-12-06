@@ -151,7 +151,11 @@ final class NYCV8PreviewModel: ObservableObject {
     private var previousBatteryMonitoring:Bool?
     func startDeviceRecording(){
         guard !journal.deviceTrace.isRecording else{return}
-        previousBatteryMonitoring=UIDevice.current.isBatteryMonitoringEnabled
+        // A capacity-stopped recording may be restarted before the next
+        // health poll restores monitoring. Preserve the original baseline.
+        if previousBatteryMonitoring==nil{
+            previousBatteryMonitoring=UIDevice.current.isBatteryMonitoringEnabled
+        }
         UIDevice.current.isBatteryMonitoringEnabled=true
         journal.deviceTrace.start(now:ProcessInfo.processInfo.systemUptime);deviceRecording=true
     }
