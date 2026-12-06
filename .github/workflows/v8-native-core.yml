@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Engine/Native/**'
+      - 'Packages/VeilLinkCoreAdapter/**'
       - 'Tests/Native/**'
       - 'Tools/WorldCompiler/**'
       - 'Engine/Scene/js/nyc-geodata.js'
@@ -50,6 +51,7 @@ jobs:
           /tmp/v12-weather-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
           /tmp/v12-audio-test
+          swift test --package-path Packages/VeilLinkCoreAdapter
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
           /tmp/v12-runtime-early-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
