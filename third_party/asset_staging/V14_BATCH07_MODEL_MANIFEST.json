@@ -1,0 +1,1522 @@
+{
+  "batch": "07",
+  "status": "staged_pending_in_game_validation",
+  "style": "stylized low-poly",
+  "counts": {
+    "vehicles": 9,
+    "houses": 21,
+    "characters": 13,
+    "pets": 4,
+    "fictional-weapons": 6,
+    "plants": 12,
+    "commercial-buildings": 11
+  },
+  "notes": [
+    "Vehicle exterior traffic models; cockpit, collision and performance require separate validation.",
+    "Fictional foam-blaster geometry for visual props only.",
+    "Existing staged Kenney vehicles and commercial building names were excluded.",
+    "Stage and review offline; no world rebuild or runtime integration."
+  ],
+  "files": [
+    {
+      "category": "vehicles",
+      "path": "vehicles/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "License.txt",
+      "bytes": 696,
+      "sha256": "c33b7f6453d134deae7b1b8493717d9ccfa754c25ab97f6de89b88f8fda19b00"
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 12371,
+      "sha256": "f3622a03a20c6696065cae9cbe391351be873508af190c2ebd1d420c055787a5"
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/ambulance.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/ambulance.glb",
+      "bytes": 233612,
+      "sha256": "9e429e2b6202c0d78d0c38b2adbaae6b77716bb2a0f6fbb2811556e1fb31edba",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/firetruck.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/firetruck.glb",
+      "bytes": 232448,
+      "sha256": "c0c0a22809316536468da7e9c7f57b8ec1a8e387ec3a1cde032976c6d8a6c7a4",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/police.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/police.glb",
+      "bytes": 195336,
+      "sha256": "a617b880594f56239b7ac4cf6fd4d74ebdae3ba6c5d842e77c76a5906eff352a",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/hatchback-sports.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/hatchback-sports.glb",
+      "bytes": 197804,
+      "sha256": "bd5c9d4c3b4bdd254a66b8426563a68b1487ae7a5076df3a2488e6ffed7be64f",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/sedan-sports.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/sedan-sports.glb",
+      "bytes": 177676,
+      "sha256": "2889c428ca1dd9c975c3ff760eb8757883490410555ab60b818f712f583826d6",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/suv-luxury.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/suv-luxury.glb",
+      "bytes": 175908,
+      "sha256": "9e2a79dc050189d4555a88d2e9da0f30ff946ba74f1d43b5b3bda3c193d1f7d7",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/truck.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/truck.glb",
+      "bytes": 176360,
+      "sha256": "5e1bc66c343501dd7d5734b57e672dd949bf95d7abdce680c6508cef99d374f8",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/truck-flat.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/truck-flat.glb",
+      "bytes": 207424,
+      "sha256": "4279862f2442e96c6603c514edf50bfb932707545695d8c4747611cd3796cf3b",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "vehicles",
+      "path": "vehicles/delivery-flat.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/car-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "source_member": "Models/GLB format/delivery-flat.glb",
+      "bytes": 214456,
+      "sha256": "2973152df7699767692ce890b3a0845a11333a52a23aa74b86a12ed443254c1b",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "vehicles/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "License.txt",
+      "bytes": 706,
+      "sha256": "d778fa769a89a7d9f167bc337fdf8fc2144e47d9abb0c35eb6ad897c0ee24d0a"
+    },
+    {
+      "category": "houses",
+      "path": "houses/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 11784,
+      "sha256": "9b5de86078c25ef02351a80d35ff3c978693a1044565b73eedd9ae9b5b80665d"
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-a.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-a.glb",
+      "bytes": 98604,
+      "sha256": "49f32e20b9dcd24b1c8f6d6488807b8c8cb684cbb595bfb0bb36ad903e470faa",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-b.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-b.glb",
+      "bytes": 146720,
+      "sha256": "a964a10c51bb334be677657fd8fa483531974dd15b4243575990192818e2300e",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-c.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-c.glb",
+      "bytes": 99592,
+      "sha256": "86a69f30f1a09461283e158514945ae5cc9d56357b0ddc83a9a3f0eecd113591",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-d.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-d.glb",
+      "bytes": 147368,
+      "sha256": "a41cd28265b2b224e700373c3a8356562619699998b7fa4d70ed41de629a6731",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-e.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-e.glb",
+      "bytes": 145512,
+      "sha256": "9ec43994c8c332b1ae5b058d8b9646255831fd91047c1a35b1fc1ecae4c082fc",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-f.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-f.glb",
+      "bytes": 138536,
+      "sha256": "6f778f50d7f03c86f9a018e428cf8ffdd9e918df09954c0651d1c9559584a22b",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-g.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-g.glb",
+      "bytes": 93596,
+      "sha256": "f497a7bc3a8e6b6273ba99f090042d1cfb3141da57d3c51998c57a479a0ece11",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-h.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-h.glb",
+      "bytes": 65364,
+      "sha256": "b8b8eb7a50f85fa20b4862723e133157f553d69a0daad39b850ddbd2099ebb84",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-i.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-i.glb",
+      "bytes": 69772,
+      "sha256": "798bb0f1eb644b64a19584e6765da23750f04a86c3703704ce56bc63e5512b39",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-j.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-j.glb",
+      "bytes": 99512,
+      "sha256": "fbdce9cb6bb6cf60a861bab36a896403aff604afbf2cb2b86676ae6f49fa2de3",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-k.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-k.glb",
+      "bytes": 89152,
+      "sha256": "c1b819a526bbcf9663bc40c98e22337cded7fff7c50c14679132d5d98d75f583",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-l.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-l.glb",
+      "bytes": 109232,
+      "sha256": "5f03bf2e65a3a795afc18f7e56a5da891908d59d937e660be8478b66905d2cee",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-m.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-m.glb",
+      "bytes": 96996,
+      "sha256": "36d31f4e45498f6229805b6a7a1577ef00230daeea4c6a4469481e9d5a0fdb7c",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-n.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-n.glb",
+      "bytes": 139464,
+      "sha256": "f2a29ececcca4a27bbef187caba0e7bb0e35de7a0de9742a8b8440ce6874c48c",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-o.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-o.glb",
+      "bytes": 114424,
+      "sha256": "aa256fa55613bb4c5fbdf379123454e4f98cde4d07a68bc826bb143d287ae0c1",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-p.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-p.glb",
+      "bytes": 109260,
+      "sha256": "561b2eff15bd2bfe2799a8a049cafc70a1c7bfb6e35f3b2a4d95c8f4f376458c",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-q.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-q.glb",
+      "bytes": 98632,
+      "sha256": "9b56037cab0de804e308766cc5e69b95b3576ffb444084c9016a0748cbcaca04",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-r.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-r.glb",
+      "bytes": 88544,
+      "sha256": "9b76ee3b9061b680ca14fd8cc838d1d5ca91b959e02833254f15d9236b8b20b7",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-s.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-s.glb",
+      "bytes": 103172,
+      "sha256": "56dfd278f10bea2546cb0946f48659dde5876bc9ce100ea1fbe37c0cc94bf9e6",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-t.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-t.glb",
+      "bytes": 167512,
+      "sha256": "3b729b473fc995a632ebc4d96cc8f18ef9d43bdc1a6c26010a02ec0b298c34e7",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "houses",
+      "path": "houses/building-type-u.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "source_member": "Models/GLB format/building-type-u.glb",
+      "bytes": 117912,
+      "sha256": "fb259246fc73bdce626eed8b7167d5e97bd63651890551661ec4507311eba279",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "houses/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "License.txt",
+      "bytes": 704,
+      "sha256": "92aba6c40f4d09ea7c637c50b36147946632e5ade3c0296ca78be1effcd81661"
+    },
+    {
+      "category": "characters",
+      "path": "characters/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 10852,
+      "sha256": "3aba07b39c13e9fa9a02cba6246fdd9d711bb15702e00e10ad84595b25452f95"
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-a.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-a.glb",
+      "bytes": 269200,
+      "sha256": "10e4f70e4279913b4f78134c9eeb699a11091cd4b452ecccf9d2b27b32206320",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-b.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-b.glb",
+      "bytes": 249988,
+      "sha256": "3a0e6c3e431ae9d2016c2c9a91ec3abe8bb45243016a5cae80cbde0b61f8f2a9",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-c.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-c.glb",
+      "bytes": 249904,
+      "sha256": "163ed5cb5b130177a64724efd9cf4f681fd73d7072f4f9b83ed584307dad870a",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-d.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-d.glb",
+      "bytes": 255988,
+      "sha256": "788767a12ed89cea1c6b2617be1a9b7ddd999e9ed283baaac7cddfbe69720ccf",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-e.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-e.glb",
+      "bytes": 245116,
+      "sha256": "265a52129eb18106c16aa25863ef691c97eb959a19b43f63857df933f6439b58",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-female-f.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-female-f.glb",
+      "bytes": 256600,
+      "sha256": "67ec9b7d30a59f292dbd9a864cc4ef118f98b156203f2285addb1ab6997f9106",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-a.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-a.glb",
+      "bytes": 245232,
+      "sha256": "c1cba637e1d946822df07385fabf9d1bc55255ce19e0e8f7124d767e03987126",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-b.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-b.glb",
+      "bytes": 238300,
+      "sha256": "81464391ab3291bc78d23c33d5a5313cfab43469285a8e1f02b974aecbd4f943",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-c.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-c.glb",
+      "bytes": 259876,
+      "sha256": "6bb3b1ac8b196fd005dd5cb73621cd88d8a44d1f0f92fcf0c03f3b47ac9b9a74",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-d.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-d.glb",
+      "bytes": 243700,
+      "sha256": "bded80fb516310186bf151b040696295395043b520a77d09533e20445dd4c02a",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-e.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-e.glb",
+      "bytes": 235644,
+      "sha256": "7b67dbd3b1873a8182e78b1764db008496e4c3b871db59f45ed224852c238fd4",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-f.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-f.glb",
+      "bytes": 247520,
+      "sha256": "83fa60802557199778ab606e5ee3b2da2140ef35839ac4fb557ef95dbac9c5d4",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "characters",
+      "path": "characters/character-male-g.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/mini-characters",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7",
+      "source_member": "Models/GLB format/character-male-g.glb",
+      "bytes": 263036,
+      "sha256": "14e4b60c26a330b8dcd52f1e5a36ba124869600f9fa94075fbc6a4665f6f6525",
+      "clips": 32,
+      "skins": 2,
+      "external_files": [
+        "characters/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "pets",
+      "path": "pets/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "License.txt",
+      "bytes": 698,
+      "sha256": "73ac1d7002d33d6ec517fd1070ed99c0b58b58b7a41e92e42225cccab6a7c216"
+    },
+    {
+      "category": "pets",
+      "path": "pets/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 10915,
+      "sha256": "2f6d0032e51c2d49b13b8e689d59eb39aa3ee6c32f2a1851213e11fc7593177d"
+    },
+    {
+      "category": "pets",
+      "path": "pets/animal-cat.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "Models/GLB format/animal-cat.glb",
+      "bytes": 165164,
+      "sha256": "1e73aaf7d497dd7d2946badf92d189d2333f163e66dced91feb446bc9bdee850",
+      "clips": 8,
+      "skins": 0,
+      "external_files": [
+        "pets/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "pets",
+      "path": "pets/animal-dog.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "Models/GLB format/animal-dog.glb",
+      "bytes": 119544,
+      "sha256": "c127d71ac8794f9710313bbb44800ae33a79f1182cf5c523c4233cc10a93851f",
+      "clips": 8,
+      "skins": 0,
+      "external_files": [
+        "pets/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "pets",
+      "path": "pets/animal-bunny.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "Models/GLB format/animal-bunny.glb",
+      "bytes": 131568,
+      "sha256": "94b654915d9de70071bcf0bfa13de379a3ba4fdfeb231f0fec49335232cbc821",
+      "clips": 8,
+      "skins": 0,
+      "external_files": [
+        "pets/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "pets",
+      "path": "pets/animal-parrot.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/cube-pets",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "b3bdc99a2ec92c687b875718c5d01e9231d2711ed0e2845f295b474bb42a1283",
+      "source_member": "Models/GLB format/animal-parrot.glb",
+      "bytes": 154124,
+      "sha256": "a028fcccd8559652ea100fabaceb82ef53633e3474025eca593a753b008f52ab",
+      "clips": 8,
+      "skins": 0,
+      "external_files": [
+        "pets/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "License.txt",
+      "bytes": 700,
+      "sha256": "bece5f4d99cca9dcf86931221a69909862ff6cc95e1735462ee678516a1063e2"
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 10223,
+      "sha256": "4d0867c3c3c8c539106f91fbc0987d0e1b7d2811362d1daed593169c7d3b0fdc"
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-a.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-a.glb",
+      "bytes": 44992,
+      "sha256": "d6d6fe0ec5baf21d7717449220799d45b95d2d663ace7b22612b255dc1a8b308",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-d.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-d.glb",
+      "bytes": 45072,
+      "sha256": "c05bf6af6cded1bc76e32e455507f5d1a21cd58503ce66de33ca39e597b28280",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-h.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-h.glb",
+      "bytes": 28380,
+      "sha256": "f124a4ffd990a248e801aa451ab7ec4abde71a18c121b571f9bb52206609b36b",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-k.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-k.glb",
+      "bytes": 35676,
+      "sha256": "f8df17fe6377c6cff52c8ce59d10a5a182f5ba7de4ff291843f3238698471036",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-n.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-n.glb",
+      "bytes": 38376,
+      "sha256": "e3faa048f8a90fe57fe838a7f86609bd91815358a1ac3a8dd26432f8010590f6",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "fictional-weapons",
+      "path": "fictional-weapons/blaster-r.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "source_member": "Models/GLB format/blaster-r.glb",
+      "bytes": 48920,
+      "sha256": "ab0b5f51ecff405238727626d558414750a9946d5e255cd1dc8bf81eebe1f1e2",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "fictional-weapons/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "License.txt",
+      "bytes": 611,
+      "sha256": "cb96b75e3560ac78d7a53ce6f083f4cdb5c53faea6141b62d63458dcfe1e4b9d"
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_oak.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_oak.glb",
+      "bytes": 14644,
+      "sha256": "d7fd8773674928c50c11b66d12c636d49bdcc15a8b1c7fbb98e6f63a3439a3f3",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_oak_fall.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_oak_fall.glb",
+      "bytes": 14640,
+      "sha256": "43a258d17b5428d8ef525a19e30e667caeeb330b6f3cb367a07da12093ff97a1",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_pineDefaultA.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_pineDefaultA.glb",
+      "bytes": 17220,
+      "sha256": "60d8f352fa3659ed275e06cbddfecf8f92c8effe2977c2f2d7b29b6c9b582e46",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_detailed.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_detailed.glb",
+      "bytes": 31412,
+      "sha256": "c041daf2f0fb1d49e4325227cbcd58667adbe51e9b55e8c1f0a94b74cc521b3b",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_small.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_small.glb",
+      "bytes": 6500,
+      "sha256": "d26c0eeed65cc681667f50042ef23ec72ce47ae3b39837bfeec170b05ba6ab6a",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/tree_pineTallA_detailed.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/tree_pineTallA_detailed.glb",
+      "bytes": 10708,
+      "sha256": "9ba6337460e718b8baf165b23c02f39455e3d5757b1911505410c46bc88a86b5",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/plant_bushDetailed.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/plant_bushDetailed.glb",
+      "bytes": 10172,
+      "sha256": "2e0487020d68ccf664435db9d829c78ae00e6d2785ee3ec10b9f89cc70a10406",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/plant_bushSmall.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/plant_bushSmall.glb",
+      "bytes": 3212,
+      "sha256": "a9620a7d1fb165ae68d323676f80dbb2a9e3aafb21110d18d18d90b07026b91d",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/plant_flatTall.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/plant_flatTall.glb",
+      "bytes": 3480,
+      "sha256": "b192523736f32754788de4dc7a5dcf30a58322b260ec8969120c91432a10b633",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/grass_leafs.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/grass_leafs.glb",
+      "bytes": 4608,
+      "sha256": "8bc4c0b17c2e64c34e1acbf7c4a2fd8c04cfcd7155328e61767887b2ced112c7",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/flower_purpleA.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/flower_purpleA.glb",
+      "bytes": 7112,
+      "sha256": "f6fc34c96a03420a74fe36d4c2d0ec88f15204fcad99cd1416c3c4ecb22e48c4",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "plants",
+      "path": "plants/flower_yellowA.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "source_member": "Models/GLTF format/flower_yellowA.glb",
+      "bytes": 7120,
+      "sha256": "8a3b08cd2ca411c21f9c581d5bda651d78b13c50cba45ad8fa0389398ead6d1d",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/LICENSE.txt",
+      "kind": "license",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "License.txt",
+      "bytes": 708,
+      "sha256": "c38cee408d022e57e44e49f1cd655c2fe0dc881a07b881276b795215cdc0de69"
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/Textures/colormap.png",
+      "kind": "dependency",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/Textures/colormap.png",
+      "bytes": 11002,
+      "sha256": "191bec3889aaaca5018380038fecc129ebb5c2182879a099b7b538b3fa050b5d"
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-a.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-a.glb",
+      "bytes": 108936,
+      "sha256": "5cf220f90ee3f21e7abe38055ca409a48aa8ef1d5ffab6e2deb99e5a5e1ed5e0",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-b.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-b.glb",
+      "bytes": 106408,
+      "sha256": "3b5d3ac0799c024781d92bb15971d42f4f8e380554dc5cf6a40c2f07d948947a",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-c.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-c.glb",
+      "bytes": 102788,
+      "sha256": "f6887608a95a165503561730252c30506938803731c6546efca12bd47b1666bd",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-d.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-d.glb",
+      "bytes": 95160,
+      "sha256": "40605608e9aca0c98e294acff4af0f74afa417a51d589be490ca98f33ce4c2f5",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-e.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-e.glb",
+      "bytes": 128208,
+      "sha256": "edbe5b49858a3c83e72d3cf496129c06082ef3a3d6005769f8883138e275b456",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-f.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-f.glb",
+      "bytes": 148952,
+      "sha256": "633a25f7fb3ccf98e304a885a36ed900aecee5bde7ecd554729dec753cceea78",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-g.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-g.glb",
+      "bytes": 166356,
+      "sha256": "9a28fa2fdfac07492ee95589882213cfd6eb32d6752cb3b2f5404604c676d27a",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-h.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-h.glb",
+      "bytes": 127384,
+      "sha256": "6881613ce218bb33a0f56137d4d33b00d307c47e518fbb21ccba1083efbea896",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-i.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-i.glb",
+      "bytes": 209728,
+      "sha256": "3e572277d3eead30e24668a653ec6a11a488228a219d4902f08638cbca7c3dfe",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-k.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-k.glb",
+      "bytes": 246976,
+      "sha256": "afd36f573b9d6a6a890675aa0fbe762b29efb6258f322990752d79d9f0da42c6",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    },
+    {
+      "category": "commercial-buildings",
+      "path": "commercial-buildings/building-l.glb",
+      "kind": "model",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive_sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "source_member": "Models/GLB format/building-l.glb",
+      "bytes": 290516,
+      "sha256": "0c3d1b346c142198b7f504d12b40cb1630bb14c3ff38a013922b700d09f9dcff",
+      "clips": 0,
+      "skins": 0,
+      "external_files": [
+        "commercial-buildings/Textures/colormap.png"
+      ],
+      "extensions_required": []
+    }
+  ]
+}
