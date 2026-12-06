@@ -1,0 +1,1529 @@
+{
+  "schema": 2,
+  "status": "curated_conversion_queue_not_runtime_admitted",
+  "sourceCommit": "caddb8faedb223617fbe9d9796031e7389fb89ab",
+  "tiers": {
+    "A": "first conversion queue; not final visual admission",
+    "B": "conditional conversion after stated gates",
+    "C": "excluded from initial runtime selection; retained in staging"
+  },
+  "totals": {
+    "A": {
+      "groups": 22,
+      "bytes": 55219493
+    },
+    "B": {
+      "groups": 14,
+      "bytes": 33819732
+    }
+  },
+  "entries": [
+    {
+      "id": "family-sedan",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "Replace player exterior and cabin; headliner, interior, four wheels and front steering nodes confirmed.",
+      "gate": "LOD0/1 cabin; preserve native OBB and fit seat, sightline, glass. LOD2 exterior only.",
+      "sourceBytes": 3634412,
+      "files": [
+        {
+          "path": "family-sedan/lod0.glb",
+          "bytes": 2505080,
+          "sha256": "0f5f333d67d76db1d4d39d3e19a21313206a32b81573691d378fb5698cfb7671",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "family-sedan/lod1.glb",
+          "bytes": 1006584,
+          "sha256": "888340c9d14c2076639f40a339c4fe10913bd6afa5897538cdb6f6d58c314681",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "family-sedan/lod2.glb",
+          "bytes": 122748,
+          "sha256": "5bc150a22f9363ab1551c773282bd5da286cad2534304e2b24f12fbbca1e9d38",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "city-bicycle",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "Player bike, retains crank, pedals, handlebars and wheel nodes across all LODs.",
+      "gate": "Retarget rider IK and verify lean/steer signs.",
+      "sourceBytes": 4440008,
+      "files": [
+        {
+          "path": "city-bicycle/lod0.glb",
+          "bytes": 2952348,
+          "sha256": "12c5a9caca320da7032fc7a76c3fec44cb116a1be3cccd116ee7bb8b4367530f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "city-bicycle/lod1.glb",
+          "bytes": 1270480,
+          "sha256": "c3c1a9afbfb5f65d801a18ed9e6948bae265b76ca88d3d22f565431156a000e7",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "city-bicycle/lod2.glb",
+          "bytes": 217180,
+          "sha256": "5ffad5f80ff1bb0739a9090d5ec4a59bc779cc89574c28406c2163e473e143b1",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "sport-motorcycle",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "Player motorcycle, fork and wheel hierarchy confirmed.",
+      "gate": "Retarget rider and fork; retain native physics.",
+      "sourceBytes": 4247932,
+      "files": [
+        {
+          "path": "sport-motorcycle/lod0.glb",
+          "bytes": 2755884,
+          "sha256": "4dad743176abd8a32cec49b4753944d0e2dd0edb09a64ea33b89605017422957",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sport-motorcycle/lod1.glb",
+          "bytes": 1232956,
+          "sha256": "7274c101c9e7c105d15d2c718c8493a4d125a0093a0a640f7083fc93167d347b",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sport-motorcycle/lod2.glb",
+          "bytes": 259092,
+          "sha256": "ed1736e6d4db273d8cdc7f53ebb9405a63c3bdf4ffafc500c094067259bf02d5",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "light-helicopter",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "Civilian player aircraft, independent rotors and interior in LOD0/1.",
+      "gate": "LOD2 exterior only (no interior); cabin camera, rotor pivot and flight fit.",
+      "sourceBytes": 5227084,
+      "files": [
+        {
+          "path": "light-helicopter/lod0.glb",
+          "bytes": 3503220,
+          "sha256": "6b8e4615895e827112c53a34f028d83e4b702ad857587b18454eac97b65912a0",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "light-helicopter/lod1.glb",
+          "bytes": 1285268,
+          "sha256": "95020b551141f45da070d03e0932bc8d0602494a657c048a920f42e526dae2d8",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "light-helicopter/lod2.glb",
+          "bytes": 438596,
+          "sha256": "54fbab28e99c91bb080a0fcb56d16cc1392231ea8296ae863b7984c2f5b4c2f2",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "yellow-taxi",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "NPC yellow taxi; roof sign and wheel nodes retained, no need for LOD0 in first rollout.",
+      "gate": "Existing NYC taxi color/traffic state retained, generic vehicle not official fleet.",
+      "sourceBytes": 308084,
+      "files": [
+        {
+          "path": "yellow-taxi/lod1.glb",
+          "bytes": 231024,
+          "sha256": "23518a861cc6f2ca6e69aa1cff0141061f2eca29b64f09aa9383b2b7f73b07ad",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "yellow-taxi/lod2.glb",
+          "bytes": 77060,
+          "sha256": "8bed0ac4b1d3abd1da21c00209e054b09a383a70c6af15bc44b82fd9263d6dfb",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "city-bus",
+      "tier": "A",
+      "category": "vehicle",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "NPC bus, interior and four wheel nodes retained.",
+      "gate": "Door frames do not prove articulated doors; preserve route and collision, no MTA identity.",
+      "sourceBytes": 346648,
+      "files": [
+        {
+          "path": "city-bus/lod1.glb",
+          "bytes": 251012,
+          "sha256": "b77c1ef7774139f916c35126565b2e91e8d99553b0090bdf01079bf9ed844bae",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "city-bus/lod2.glb",
+          "bytes": 95636,
+          "sha256": "39a41f717064f7f98f7d06572ccde86bd83e349373057e88b8c80968690a827a",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "glass-bus-shelter",
+      "tier": "B",
+      "category": "street",
+      "manifest": "tevy-v1/INTAKE_MANIFEST.json",
+      "reason": "Generic shelter, not official MTA stop.",
+      "gate": "Only verified sidewalk sites; clear glass and original advert art replaced by own neutral content.",
+      "sourceBytes": 1394476,
+      "files": [
+        {
+          "path": "glass-bus-shelter/lod1.glb",
+          "bytes": 1089776,
+          "sha256": "bbfcabc02df73ca5ed528fde1e3da22fc472c1a23dc8e52219e6c6de85c1f67b",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "glass-bus-shelter/lod2.glb",
+          "bytes": 304700,
+          "sha256": "312af0fa500aefcad1df5f5e713762f7b18f97a3ace237ab3f6b64fab8589597",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "traffic-signal-mast",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "US style mast; replace appearance only.",
+      "gate": "Map existing signal phase, lane direction, pole clearance.",
+      "sourceBytes": 712416,
+      "files": [
+        {
+          "path": "traffic-signal-mast/lod1.glb",
+          "bytes": 485228,
+          "sha256": "e16f3fa96a5b1340fe929ca5c30d9c6a25d85b145fd60998b1e736c325d92427",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "traffic-signal-mast/lod2.glb",
+          "bytes": 227188,
+          "sha256": "18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "bollard",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "Small protected pedestrian-edge prop.",
+      "gate": "Do not place in lanes; instance.",
+      "sourceBytes": 183212,
+      "files": [
+        {
+          "path": "bollard/bollard.glb",
+          "bytes": 183212,
+          "sha256": "69e9f116ed4880e9f1c2373c21c62b52941b70c6a98c9403e6bab36ada1f4b82",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "street_lamp_01",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "Heritage lamp in parks or compatible historic blocks.",
+      "gate": "Not universal NYC lamp; bind existing light position.",
+      "sourceBytes": 2166163,
+      "files": [
+        {
+          "path": "street_lamp_01/street_lamp_01_1k.gltf",
+          "bytes": 6419,
+          "sha256": "5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_01/street_lamp_01.bin",
+          "bytes": 748908,
+          "sha256": "c283db9b6d95835d9e8fc1692829acadcb21a0623b2daaa7231cec1440488401",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_arm_1k.jpg",
+          "bytes": 664324,
+          "sha256": "4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_diff_1k.jpg",
+          "bytes": 307889,
+          "sha256": "3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_nor_gl_1k.jpg",
+          "bytes": 438623,
+          "sha256": "172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "street_lamp_02",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "Wall lantern for historic facades.",
+      "gate": "No universal replacement; mount verification.",
+      "sourceBytes": 1870246,
+      "files": [
+        {
+          "path": "street_lamp_02/street_lamp_02_1k.gltf",
+          "bytes": 6429,
+          "sha256": "3a8a42486c5dc4538a8b44aeeef502c64a1c9d0d42fa5610e37886c355337ff8",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_02/street_lamp_02.bin",
+          "bytes": 530092,
+          "sha256": "e544c04855dcf728ff2724f691f6784690b8ba3ac323a9a332e56b271ffe1d7c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_arm_1k.jpg",
+          "bytes": 657710,
+          "sha256": "a1e2d654e7d5d48a1fdfbf720840192d171df54e5ea5f055145d0472d617eede",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_diff_1k.jpg",
+          "bytes": 303714,
+          "sha256": "19882567313dd43fef60f9fa41a4c55f81a957f9fee539e931fc36a32e386b6c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_nor_gl_1k.jpg",
+          "bytes": 372301,
+          "sha256": "fdd9fb26ca853020ed156fdd84e90ce3f9a68bf94edf71c0ffe72add67e316c6",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "manhole-cover",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "Utility surface detail.",
+      "gate": "Bake low profile mesh/material; no road collision.",
+      "sourceBytes": 2175408,
+      "files": [
+        {
+          "path": "manhole-cover/manhole-cover.glb",
+          "bytes": 2175408,
+          "sha256": "e1efe3cf2ffc9d367d80b3f5c0386e2d2b1b138cdc3fddfe8f62033a4ee7078c",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "concrete_road_barrier_02",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "reason": "Roadworks prop only.",
+      "gate": "No arbitrary lane blockage.",
+      "sourceBytes": 2928100,
+      "files": [
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02_1k.gltf",
+          "bytes": 2910,
+          "sha256": "52d13b5105ce861db5dd1413a1a924ad5594dee5a8eb37dbe1a9df441fcd7caf",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02.bin",
+          "bytes": 542900,
+          "sha256": "254ee05467733e224e127dc76e019e5b5211c0da4248fa3fc75117ec005d7c90",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_arm_1k.jpg",
+          "bytes": 717138,
+          "sha256": "6fb282f242ce86a3e44663678c2e0366c37de8244b08acc003d99771cb780e53",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_diff_1k.jpg",
+          "bytes": 741673,
+          "sha256": "9329260ebfc8632a5d47d9b344ab6f916e26604e73ebd2c495fee544df4bdefa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_nor_gl_1k.jpg",
+          "bytes": 923479,
+          "sha256": "42ec702843df209f0aef1d247c76dfb91385f0bf3b226b752d22a4c0e3780a31",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "subway-entrance",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH12_NYC_SUBWAY_ALLEY_MANIFEST.json",
+      "reason": "NYC-style entrance; strong visual candidate.",
+      "gate": "Verified station position and pavement opening; block inaccessible stairs; no fictitious entry.",
+      "sourceBytes": 828908,
+      "files": [
+        {
+          "path": "subway-entrance/lod1.glb",
+          "bytes": 631472,
+          "sha256": "d1cab34c080c666ceec1ea3d677bf1c468b49e2cd4a31c2810cc9a8b5fd54d98",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "subway-entrance/lod2.glb",
+          "bytes": 197436,
+          "sha256": "d9fd7071d4305e6e7a1467aefb0c9d2e7352fcb53a1629bfb22efcdf975ab6d3",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "modular_fire_escape",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH12_NYC_SUBWAY_ALLEY_MANIFEST.json",
+      "reason": "Brick walk-up facade accessory.",
+      "gate": "Instanced facade fit; no navigable stairs yet.",
+      "sourceBytes": 4806126,
+      "files": [
+        {
+          "path": "modular_fire_escape/modular_fire_escape_1k.gltf",
+          "bytes": 13672,
+          "sha256": "3a28e24cf2b6fc32c86f4fd378a372f9c3babfb9c2206036c6276d5bb47df2fd",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/modular_fire_escape.bin",
+          "bytes": 515356,
+          "sha256": "5173033f47b33cbfe47fb38fb18ad99e6d78070ab7e1faf6fcc5a002afe98728",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_arm_1k.jpg",
+          "bytes": 711858,
+          "sha256": "ca4ada942209b9b880b180f0646e1bf7c86f46b7599b12ff56b4ef6ad533c44d",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_nor_gl_1k.jpg",
+          "bytes": 939689,
+          "sha256": "d9024407844f8baf514d005354ea4a729aff3659753e36cbab92fb09d0df3565",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_arm_1k.jpg",
+          "bytes": 732941,
+          "sha256": "b4b65ebcd05e6c4502240a46eebd6535e9f83c0c65e0baaebaf25dae207c7c95",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_diff_1k.jpg",
+          "bytes": 615280,
+          "sha256": "9e969f5912b61aee6a6aa6dac3d98a4be3a4c92bf3b8f71e80fedc068493aa18",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_diff_1k.jpg",
+          "bytes": 591379,
+          "sha256": "50b15363269bee95c4c4aeb54a4a4df31a3e52680877fe286259c92885c17b74",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_nor_gl_1k.jpg",
+          "bytes": 685951,
+          "sha256": "2db2bfc1d9d487cec32f68a846883ded440a1d10a328d81d8dcc522be45e7734",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "utility_box_02",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH12_NYC_SUBWAY_ALLEY_MANIFEST.json",
+      "reason": "Sidewalk or alley utility prop.",
+      "gate": "Keep pedestrian/road clearance.",
+      "sourceBytes": 2029240,
+      "files": [
+        {
+          "path": "utility_box_02/utility_box_02_1k.gltf",
+          "bytes": 2764,
+          "sha256": "d3f87ce0852709498602f6a096be99a9e13f0ac2619f99edcebad9e89f9faf00",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "utility_box_02/utility_box_02.bin",
+          "bytes": 199784,
+          "sha256": "0f0a3f8ecc0358e36e97120aa752c2456a78bf922671e6f77e402b0aa58ecfce",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_diff_1k.jpg",
+          "bytes": 553096,
+          "sha256": "78a0c93b1d8d394beee5989c0d3470a9c8c4e902f708acf3c11cd4edafbe08b1",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_arm_1k.jpg",
+          "bytes": 720694,
+          "sha256": "f85575f891c97354d2fff11d5d0e2bc5f7d3aeab853ff3d75100c30c177a9cc5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_nor_gl_1k.jpg",
+          "bytes": 552902,
+          "sha256": "e7c85b37fa5420591b6fa5dcef7875c927c8dc51f38c39c5844d53284ef37c74",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "storm-drain",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH12_NYC_SUBWAY_ALLEY_MANIFEST.json",
+      "reason": "Road curb detail.",
+      "gate": "Flush placement, bake or instance.",
+      "sourceBytes": 1437580,
+      "files": [
+        {
+          "path": "storm-drain/storm-drain.glb",
+          "bytes": 1437580,
+          "sha256": "e4eb1fc535af667b60754f1f505866c20fe4237ca2a4bdd2c0f41350ad40c70a",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can",
+      "tier": "B",
+      "category": "street",
+      "manifest": "V14_BATCH12_NYC_SUBWAY_ALLEY_MANIFEST.json",
+      "reason": "Alley prop; texture variants costly.",
+      "gate": "Use one material variant first, deduplicate; keep dependencies during conversion.",
+      "sourceBytes": 4994983,
+      "files": [
+        {
+          "path": "metal_trash_can/metal_trash_can_1k.gltf",
+          "bytes": 15481,
+          "sha256": "ccdc55ecfe43db2174c9257891e92551882a874564bb9a7908cafc5268b46c0c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/metal_trash_can.bin",
+          "bytes": 378288,
+          "sha256": "a9b9f526b655bef865933335f2cfc8c8f0bd1a35fda05b290a93e3061f2b6c8a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_diff_1k.jpg",
+          "bytes": 551939,
+          "sha256": "920c895a31b1cd2c000123c0592c70c33d46562752987da98070e7e0eebb662f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_diff_1k.jpg",
+          "bytes": 768161,
+          "sha256": "51c44248305b111d978f7e0cbfe4a71ab7f49549968ce37c54b635d74c2cfba1",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_arm_1k.jpg",
+          "bytes": 731776,
+          "sha256": "b23dcdb2ed40c1c6cfbd2d2779c6f075025b7269bfbbed2a70c6bdb7167e47fb",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_nor_gl_1k.jpg",
+          "bytes": 1085844,
+          "sha256": "a5497588e00e5e56db72e701457fc8a46d3a1fa7d9dd7bf9d79e02cada09e84b",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_nor_gl_1k.jpg",
+          "bytes": 842945,
+          "sha256": "b977f17aa9d4718ffc91a62868b7171b4479578b8cffd1d32001d92552af81a4",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_arm_1k.jpg",
+          "bytes": 620549,
+          "sha256": "31a6269e98a3a8b2a2d6db8f58724e0151d5312b5137e6d59b5a2ba873989159",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "road-patched",
+      "tier": "A",
+      "category": "material",
+      "manifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "reason": "Worn lane variant.",
+      "gate": "Preserve road semantic classification and wetness BRDF.",
+      "sourceBytes": 4422219,
+      "files": [
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+          "bytes": 687416,
+          "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 789780,
+          "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "glass-facade",
+      "tier": "A",
+      "category": "material",
+      "manifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "reason": "Modern tower facade overlay.",
+      "gate": "Apply only compatible building families.",
+      "sourceBytes": 1156367,
+      "files": [
+        {
+          "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Color.jpg",
+          "bytes": 511178,
+          "sha256": "4e0aca5797c390bba9efd80a589b9569a3efb5cd22cfbb2780fc6ef811181736",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/glass-curtain-wall/Facade001_1K-JPG_NormalGL.jpg",
+          "bytes": 266605,
+          "sha256": "1ac56b097fef1a042610914f3a319bdc28f93bd523b01239bccb746faf172000",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Roughness.jpg",
+          "bytes": 271991,
+          "sha256": "1bc7ae78aec982f296b470a697d340494e6a9575832a42915a3043c0cc2de9dd",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Metalness.jpg",
+          "bytes": 106593,
+          "sha256": "ca2fc33029ca9f0000969bde3e2160bd1506256e5ad29e907b99dba75f9b7796",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "sidewalk",
+      "tier": "A",
+      "category": "material",
+      "manifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "reason": "Concrete pavement.",
+      "gate": "Do not paint lanes as sidewalk.",
+      "sourceBytes": 2807099,
+      "files": [
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+          "bytes": 541803,
+          "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "fire-hydrant",
+      "tier": "A",
+      "category": "street",
+      "manifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "reason": "Realistic generic hydrant.",
+      "gate": "Fit to curb outside traffic; select one texture variant.",
+      "sourceBytes": 5521480,
+      "files": [
+        {
+          "path": "props/fire-hydrant/fire_hydrant_1k.gltf",
+          "bytes": 20926,
+          "sha256": "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/fire_hydrant.bin",
+          "bytes": 1928772,
+          "sha256": "a3c7ed023bc4aff190902764326e7f83ae1a108f6bac2a1b637c38a8e03eb516",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_nor_gl_1k.jpg",
+          "bytes": 490552,
+          "sha256": "f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_diff_1k.jpg",
+          "bytes": 629331,
+          "sha256": "3198cabcaf5107e59109bd07dfe8e4c87b3f0533173d10fafdaf86f8024a291e",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_arm_1k.jpg",
+          "bytes": 665642,
+          "sha256": "9c46b014735a4e8df5a80e4c030ddb321c9aeaa715ad4ea3eb60e6f0909c9d0a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_nor_gl_1k.jpg",
+          "bytes": 543768,
+          "sha256": "6fadc78fd5d696bf594ff021aaf93a0c6aced761830f9aa6971c51b17c869c35",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_diff_1k.jpg",
+          "bytes": 570746,
+          "sha256": "a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_arm_1k.jpg",
+          "bytes": 671743,
+          "sha256": "d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "Asphalt021",
+      "tier": "A",
+      "category": "material",
+      "manifest": "ambientcg/PBR_1K_MANIFEST.json",
+      "reason": "Base PBR surface; reuse existing world shader semantics.",
+      "gate": "sRGB color vs linear data maps; texture compression and wetness tests.",
+      "sourceBytes": 5039089,
+      "files": [
+        {
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "Concrete012",
+      "tier": "A",
+      "category": "material",
+      "manifest": "ambientcg/PBR_1K_MANIFEST.json",
+      "reason": "Base PBR surface; reuse existing world shader semantics.",
+      "gate": "sRGB color vs linear data maps; texture compression and wetness tests.",
+      "sourceBytes": 4159497,
+      "files": [
+        {
+          "path": "Concrete012_1K-JPG_Color.jpg",
+          "bytes": 1283030,
+          "sha256": "413c279ef8720a71ae759ec13d7ed43f77d354b444a86e5f4099b495298943fd",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Concrete012_1K-JPG_NormalGL.jpg",
+          "bytes": 2128204,
+          "sha256": "eea8b4c666ba532f8227190f5795cf1f4ae04294dc5405266e88831494faf52d",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Concrete012_1K-JPG_Roughness.jpg",
+          "bytes": 748263,
+          "sha256": "27564c67014ba2f0c9306495e1e90b1d281578ae3c5a514acd20c3b6975adb29",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "nyc-street-signs",
+      "tier": "A",
+      "category": "signage",
+      "manifest": "V14_BATCH11_NYC_SIGNAGE_MANIFEST.json",
+      "reason": "NYC-style street sign vectors, verified manifest provenance.",
+      "gate": "Rasterize atlas and apply only at matching streets; preserve PD notices.",
+      "sourceBytes": 69983,
+      "files": [
+        {
+          "path": "sign-faces/broadway.svg",
+          "bytes": 12841,
+          "sha256": "8236c3bce75b182ca73b8c2ca7ea97c5207e9c9fc540aa3ffc9202218c3fc380",
+          "license": "Public domain dedication (PD-self)"
+        },
+        {
+          "path": "sign-faces/west-47-st.svg",
+          "bytes": 56268,
+          "sha256": "b392768a70052f5a434ee797818c9d112cc8b8de1e0d67671d6f8062c7f8557b",
+          "license": "Public domain dedication (PD-self)"
+        },
+        {
+          "path": "sign-faces/east-broadway.svg",
+          "bytes": 874,
+          "sha256": "55c2c73cdd0f7b71c146e4e2f338ac90cdf6aa0e0781ae8f09e0349e7f336c78",
+          "license": "Public domain dedication (PD-self)"
+        }
+      ]
+    },
+    {
+      "id": "generic-billboard",
+      "tier": "B",
+      "category": "signage",
+      "manifest": "V14_BATCH11_NYC_SIGNAGE_MANIFEST.json",
+      "reason": "Generic billboard mesh for compatible existing facade.",
+      "gate": "Own ad artwork; no reference photos or third-party marks.",
+      "sourceBytes": 1335236,
+      "files": [
+        {
+          "path": "models/billboard/billboard.glb",
+          "bytes": 1335236,
+          "sha256": "7c649646d6b494b24c88d6abcbfdee68ac6be1de82c675846a3f1cee92e5950a",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "red-brick",
+      "tier": "A",
+      "category": "material",
+      "manifest": "V14_BATCH06_MANIFEST.json",
+      "reason": "Brick facade texture, suits walk-ups.",
+      "gate": "Use atlas and preserve windows/geometry.",
+      "sourceBytes": 1996696,
+      "files": [
+        {
+          "path": "materials/red-brick/red_brick_diff_1k.jpg",
+          "bytes": 766044,
+          "sha256": "6dea3a2b5a3185ff48d299d182c405a9f787129d79677792db6de4afd81c47f6",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/red-brick/red_brick_nor_gl_1k.jpg",
+          "bytes": 1052038,
+          "sha256": "99bd2c60dfdb02b011cc3551bd9ab51d9b0be2807e3ba8f7a53c8a4c945b2f87",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/red-brick/red_brick_rough_1k.jpg",
+          "bytes": 178614,
+          "sha256": "9bc9ece8264eb53d6f290bd2950ece5e462f83ce9e65b945fb1caf9972973ab9",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "interface-sounds",
+      "tier": "A",
+      "category": "audio",
+      "manifest": "V14_BATCH06_MANIFEST.json",
+      "reason": "Small UI sounds.",
+      "gate": "Audition and map actions; avoid duplicate cues.",
+      "sourceBytes": 51365,
+      "files": [
+        {
+          "path": "sfx/LICENSE-CC0.txt",
+          "bytes": 574,
+          "sha256": "f7966c773bbed0eca6a9c75081c44a178b38eae112724dbb5fdfbd4192d118a9",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/back_001.ogg",
+          "bytes": 6997,
+          "sha256": "07db973f79f6ae0f2edc34561e7592e24d0577455919fb602cb8ecc0da991dcf",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/click_001.ogg",
+          "bytes": 4876,
+          "sha256": "ccfb7fa0cccdd9faec0eb16033c732b1e308d139d80f799161495d58f7adcdb9",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/confirmation_001.ogg",
+          "bytes": 8968,
+          "sha256": "063564703b6094d70718a3e787a55cc9141611e4ecd6b6637f8828f79b4a8c3a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/drop_001.ogg",
+          "bytes": 5859,
+          "sha256": "692ee3a6f1821402ca649ff735bee9591dc4846c8098fc7d6a90fd15fa57c1af",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/error_001.ogg",
+          "bytes": 7373,
+          "sha256": "46e67425d16339772e8d328fb36a49426c9467418686e11beeb71ff84b0f6433",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/select_001.ogg",
+          "bytes": 5468,
+          "sha256": "aec0c31ea934a35936ae0d2ab8fac8123c93aa5647f935853a58dbaf90278b7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/switch_001.ogg",
+          "bytes": 6753,
+          "sha256": "3b74efad87f1e69dbd1d05c5ad952ab90859b5a3d11da6ec5bd79b4f03b42afa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "sfx/tick_001.ogg",
+          "bytes": 4497,
+          "sha256": "9d057b918024c787bbe6c00beed13a7ef72a3fa0c259add3cef36582792f4230",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "jazz-bed",
+      "tier": "B",
+      "category": "audio",
+      "manifest": "V14_BATCH06_MANIFEST.json",
+      "reason": "Optional ambient track, not mandatory soundtrack.",
+      "gate": "Audition and normalize, retain music toggle; verify attribution and license file.",
+      "sourceBytes": 1369162,
+      "files": [
+        {
+          "path": "music/jazz.ogg",
+          "bytes": 1369162,
+          "sha256": "97f967ff80cc68befdd3b8b195e18219e740cf7036ce8d38d9196765f4e59592",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "surface-footsteps",
+      "tier": "B",
+      "category": "audio",
+      "manifest": "V14_BATCH09_AUDIO_ANIMATION_MANIFEST.json",
+      "reason": "Real surface samples address synthetic footsteps.",
+      "gate": "Verify per-file licenses and CC-BY credit before bundling; normalize, bind existing landed events.",
+      "sourceBytes": 211158,
+      "files": [
+        {
+          "path": "audio/concrete-boots/SOURCE-LICENSE.txt",
+          "bytes": 142,
+          "sha256": "c123ed9d342b62cfe886f95fac8ec6d4f5ba30fcdff2387d8a4890e8a4f08bb4",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/8.ogg",
+          "bytes": 4801,
+          "sha256": "cfe563ea35aa53bc5cb97c346248ee2a73298c1bd2e11ba02022ef74d786ba50",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/2.ogg",
+          "bytes": 4791,
+          "sha256": "1d91bd437de4da810a27ce4c605e3f8e51a63f4c8a430d54d1209c0ef4a7e142",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/3.ogg",
+          "bytes": 4764,
+          "sha256": "78b45022cc4b70400e23bf8ad68c8a68d3b788dc1346de545d3130ba6d46f8cd",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/1.ogg",
+          "bytes": 4815,
+          "sha256": "638eb70bd1a36d83a81d123f59efa63b3619241f073a82bb318442f7cbd5048c",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/0.ogg",
+          "bytes": 8764,
+          "sha256": "28a77e3fc5cc53f5a45d08a429dd335bb6dd9fc3b6c5de23dd5fc0c6efc59cad",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/4.ogg",
+          "bytes": 4810,
+          "sha256": "0f397ea2dafa9e63a2c63eb94c59f9819346c658203e2c2dec2aa213ca2e0ecf",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/5.ogg",
+          "bytes": 4738,
+          "sha256": "847351c4c3f8b4b408450a8b2f221fea6c8951e08bca7c01838addbc4ec469f4",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/7.ogg",
+          "bytes": 4745,
+          "sha256": "6ccd764d6a995977a1a7fd286fbbd3c82e35d798c9692104910488d7bdfc78d1",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/concrete-boots/6.ogg",
+          "bytes": 4796,
+          "sha256": "2d09729a7181c7199e039088a730ae878274dc7a7c17155fe1e2a6e0fbd5634c",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/SOURCE-LICENSE.txt",
+          "bytes": 145,
+          "sha256": "b2f0c186d108ebe8c6452ba6b21c580a81071bc91b66a07938c796372dd72f41",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/2.ogg",
+          "bytes": 5742,
+          "sha256": "8d9d7378a393ddbd4e5b44ea4ba49df775108ffdf9c943dda88aa5fe5de0572c",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/3.ogg",
+          "bytes": 4909,
+          "sha256": "3d619b68ec3e8e1d92429a9d21b370f6d36a8d4a6576d4d240057c335a181ffe",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/1.ogg",
+          "bytes": 5946,
+          "sha256": "d9a8005ce36786ce98d565961b6c506e83a9b99f5af8ef47d37692197ae55862",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/0.ogg",
+          "bytes": 5532,
+          "sha256": "c4e3dbf5d4000b98aca5a06c210cc8b38644cc16b3e291453aee1e2afac4cd3e",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/4.ogg",
+          "bytes": 4550,
+          "sha256": "8cf3a86a63de1b7c2a6412d7342a131e3882de039c8116dc8f966d106bcc0696",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/5.ogg",
+          "bytes": 5548,
+          "sha256": "81f31cbe3ede086c6f0588602a34826b5c6eacc1c3b956092cf55f2b76db81f6",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/7.ogg",
+          "bytes": 4761,
+          "sha256": "b330ac4f2b147808920b12153c5a81433bbf233f48c942fc5dddedd2586631aa",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/metal-ladder/6.ogg",
+          "bytes": 5233,
+          "sha256": "97b779681d7fcbcad936da098f53c19416475bd4ab27813bed5eac7dcc919382",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/SOURCE-LICENSE.txt",
+          "bytes": 239,
+          "sha256": "c76a91a912d00bf084e5835964ea5c8b44f47794112c5d9e6d296cca44da0a40",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/8.ogg",
+          "bytes": 4760,
+          "sha256": "e6c019a03edbf9461229d4f563d826327879048579d1331536041483887b6154",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/2.ogg",
+          "bytes": 4781,
+          "sha256": "920828f7aee17680a9633402f016c490545ce208d3b5883ab013b717dec26eaa",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/3.ogg",
+          "bytes": 4794,
+          "sha256": "d0d5c49ffb2a04006250fe035bca526c39884450e2ba05c425e1d0435d04682e",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/1.ogg",
+          "bytes": 4768,
+          "sha256": "ae430e116eb2aee50873a7b9a7f408ffad8dc62d251222d4379ea8c2daebf6e2",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/0.ogg",
+          "bytes": 4573,
+          "sha256": "f76b31475a44d21044dec9e5ee3001fad68c50b5f43bf6d5eb39641bab677257",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/4.ogg",
+          "bytes": 4790,
+          "sha256": "3dbea760a2e835193acbdda0b924173fc0d8d869baf4c4de2dd4ac4b8f780a60",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/5.ogg",
+          "bytes": 4783,
+          "sha256": "8e104f1ec3f7e788043ead41f477c6a078aff7587ecb4d00c9642d59fe750225",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/7.ogg",
+          "bytes": 4789,
+          "sha256": "c884e912d345d85d51c849ef14c2259524c45fe9f7b6de35120e4a8af718550a",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/indoor-tile/6.ogg",
+          "bytes": 4810,
+          "sha256": "bcd7c761553af9506f18a530eb4d0306054ff4893665de3bad774db9b86607d2",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/SOURCE-LICENSE.txt",
+          "bytes": 237,
+          "sha256": "4ce92212722a6b7c5b6003223b2771974707ae2cd1b45103491ae94c707915a8",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/2.ogg",
+          "bytes": 5739,
+          "sha256": "b5d523ad6246c89c82a633c5a89c859aec3a8c7ac0fd5f3bcf890583fcd2805c",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/3.ogg",
+          "bytes": 5532,
+          "sha256": "32986928b63c6915e010dda99519fbe903e330cc1da060caf2dbd71fae81a738",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/1.ogg",
+          "bytes": 5807,
+          "sha256": "ed60614c620953220da1b3109e2bf5a6ff863f5aeeaba802f88d05595a9ec919",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/0.ogg",
+          "bytes": 5368,
+          "sha256": "7a4a2934576d03d765a640df07ad89b70b5a5b17ed7cc4b80c9de4c51da44b10",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/wet-footsteps/4.ogg",
+          "bytes": 5555,
+          "sha256": "8c6af00b87cff844ae364735fbd185c7a1eb44939cefb8d02978f4f24ae854cc",
+          "license": "CC-BY-3.0"
+        },
+        {
+          "path": "audio/gravel/SOURCE-LICENSE.txt",
+          "bytes": 150,
+          "sha256": "05fef5d151cc0986dda641868296e794cbd0ebc60aa956500366cb6a9d5becf1",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/8.ogg",
+          "bytes": 4909,
+          "sha256": "8fe7d1d6cf9c77ef4d135c2315db0fad841656c352c5f5b71b4dbf0e1cae9828",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/9.ogg",
+          "bytes": 5196,
+          "sha256": "3828235f14cb0b9044160febe334b41d55305e016a7bfa809e2e768dc1eb4650",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/2.ogg",
+          "bytes": 5094,
+          "sha256": "cdf6230d7e83d5b4bea374bfde49ea0e596c26755dbc35a1e07f520ff856edee",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/3.ogg",
+          "bytes": 4646,
+          "sha256": "e535f14af2de8868809be1455f6d6fc10642f642e5f57d46ad4cecc726244bdf",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/1.ogg",
+          "bytes": 4387,
+          "sha256": "9a7a083c54c10e5bedafc7f1473967fc074418e798b97c0ad378dcf49b91b35c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/0.ogg",
+          "bytes": 5200,
+          "sha256": "90d33dd0aff925581c97d8577a23d435e14089a789e7361792fd0ca69b888b54",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/4.ogg",
+          "bytes": 5297,
+          "sha256": "0cd2f6771e69792c472c60d48146c8951566915a3da7ffd041325a4ea60c9352",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/5.ogg",
+          "bytes": 5139,
+          "sha256": "b6f2f32e114c92e8f2ee6fdcf22abb7452ee339c9c4fa37e158e1e601cde9e32",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/7.ogg",
+          "bytes": 5195,
+          "sha256": "6c4316d2fd702bbb337789fac46d68cbad60ce5cbdc4261d5e4cc29041c4c82e",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "audio/gravel/6.ogg",
+          "bytes": 5088,
+          "sha256": "0621550377dc4566facfbdb4a50a13f09c9d67e56848ec53a7899f948c0a4652",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "universal-animation",
+      "tier": "B",
+      "category": "animation",
+      "manifest": "V14_BATCH06_MANIFEST.json",
+      "reason": "Potential walking/running motion source.",
+      "gate": "Retarget only after inspecting clips; preserve planted IK and contact events.",
+      "sourceBytes": 7619470,
+      "files": [
+        {
+          "path": "animation/LICENSE-CC0.txt",
+          "bytes": 332,
+          "sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "animation/UAL1_Standard.glb",
+          "bytes": 7618436,
+          "sha256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "animation/UPSTREAM-README.txt",
+          "bytes": 702,
+          "sha256": "ccd02718886b5a57f10f0a8911a38cfe10c36880e1d6dfa3445923fba32d2a72",
+          "license": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "id": "vehicle-door-sfx",
+      "tier": "A",
+      "category": "audio",
+      "manifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "reason": "Short CC0 mono vehicle interaction candidate.",
+      "gate": "Audition, normalize, convert offline; trigger only after committed vehicle transition.",
+      "sourceBytes": 300632,
+      "files": [
+        {
+          "path": "sfx/car-door-opening.wav",
+          "bytes": 174544,
+          "sha256": "3f8f458e388ca1e3f8ebc2e3b144655e4d53b377951556e12c9796dd2b6f029d",
+          "license": "CC0-1.0",
+          "author": "looneybits",
+          "source": "https://opengameart.org/content/cardoorsfx",
+          "durationSeconds": 0.99,
+          "codec": "pcm_f32le"
+        },
+        {
+          "path": "sfx/car-door-closing.wav",
+          "bytes": 126088,
+          "sha256": "0f5a47631d8705c583999998f75f4384d555fef3089a4ad61e0484800089576c",
+          "license": "CC0-1.0",
+          "author": "looneybits",
+          "source": "https://opengameart.org/content/cardoorsfx",
+          "durationSeconds": 0.71,
+          "codec": "pcm_f32le"
+        }
+      ]
+    },
+    {
+      "id": "rain-ambience",
+      "tier": "A",
+      "category": "audio",
+      "manifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "reason": "CC0 rain layer candidate instead of synthetic noise.",
+      "gate": "Audition loop seam; offline resample; weather gain and cabin attenuation; do not double rain.",
+      "sourceBytes": 1593741,
+      "files": [
+        {
+          "path": "ambience/rain-loop.ogg",
+          "bytes": 1593741,
+          "sha256": "ae578791d46218d180a0e3aebefb5d621dbdd3f1627899c25210379f57d480b0",
+          "license": "CC0-1.0",
+          "author": "Kresiek The Furry",
+          "source": "https://opengameart.org/content/amb-rain-loop-1",
+          "durationSeconds": 88.61,
+          "codec": "vorbis"
+        }
+      ]
+    },
+    {
+      "id": "night-driving-music",
+      "tier": "B",
+      "category": "audio",
+      "manifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "reason": "Optional nighttime driving music.",
+      "gate": "Audition; stream bundled AAC; respect independent volume and off default.",
+      "sourceBytes": 3144215,
+      "files": [
+        {
+          "path": "bgm/synth-wave.m4a",
+          "bytes": 3144215,
+          "sha256": "04b9eec501498fa766ae206a10da568269a3b2f6a6740cfa36a2de3a1fcceb8e",
+          "license": "CC0-1.0",
+          "author": "Pro Sensory",
+          "source": "https://opengameart.org/node/100180",
+          "durationSeconds": 192.05,
+          "codec": "aac"
+        }
+      ]
+    },
+    {
+      "id": "quiet-interior-music",
+      "tier": "B",
+      "category": "audio",
+      "manifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "reason": "Optional quiet interior/menu track.",
+      "gate": "Audition, offline transcode, test transition.",
+      "sourceBytes": 1754942,
+      "files": [
+        {
+          "path": "bgm/relax-background1.ogg",
+          "bytes": 1754942,
+          "sha256": "b362bd0017400836b6dc4b4c581e7516c8e1e4bff1b97e1107e14ae00d02f751",
+          "license": "CC0-1.0",
+          "author": "joaquinton",
+          "source": "https://opengameart.org/content/relaxbackground1",
+          "durationSeconds": 62.68,
+          "codec": "vorbis"
+        }
+      ]
+    },
+    {
+      "id": "daytime-driving-music",
+      "tier": "B",
+      "category": "audio",
+      "manifest": "V14_BATCH14_NYC_FIELD_AUDIO_MANIFEST.json",
+      "reason": "Provisional day track; smaller of the two CC0 funk candidates, not an audition-based preference.",
+      "gate": "Audition both day tracks; retain Eat as alternate; stream AAC; no automatic playback.",
+      "sourceBytes": 2755848,
+      "files": [
+        {
+          "path": "bgm/make-funk.m4a",
+          "bytes": 2755848,
+          "sha256": "6950dc1da0567690b7ab3be96a92decc628aa6dad2e911a19cfb2731b6560dcb",
+          "license": "CC0-1.0",
+          "author": "Holizna",
+          "source": "https://opengameart.org/content/funk-collection",
+          "durationSeconds": 162.98,
+          "codec": "aac"
+        }
+      ]
+    }
+  ],
+  "exclusions": [
+    {
+      "id": "Kenney low-poly cars/buildings",
+      "reason": "Style conflict with realistic near-camera models; retain existing geometry and only reconsider proven distant LODs."
+    },
+    {
+      "id": "Quaternius redistributed city/nature models",
+      "reason": "Stylized derivative assets; provenance and scale not yet admitted."
+    },
+    {
+      "id": "Batch07 stylized characters, pets, houses, unrelated props",
+      "reason": "No near-view replacement; not required for V14."
+    },
+    {
+      "id": "Batch07 fictional weapon assets",
+      "reason": "Out of scope; excluded from selected runtime set."
+    },
+    {
+      "id": "CMU motion capture",
+      "reason": "Dataset-specific redistribution terms not cleared."
+    },
+    {
+      "id": "Times Square video and reference photos",
+      "reason": "Reference only; not cleared for runtime depiction/redistribution."
+    },
+    {
+      "id": "Separate dashboard",
+      "reason": "Redundant with full sedan interior; retain as fallback only."
+    },
+    {
+      "id": "HDRI",
+      "reason": "Do not replace existing dynamic sky with a baked environment; possible later lighting reference."
+    },
+    {
+      "id": "Unused high LOD of NPC taxis, buses and shelter",
+      "reason": "Retained in staging; initial runtime selection uses lower LODs."
+    },
+    {
+      "id": "wet-street-passbys",
+      "reason": "CC-BY-SA-4.0 attribution/share-alike review pending, recording location unverified."
+    },
+    {
+      "id": "generic-subway-sfx",
+      "reason": "No matching functioning subway travel state; generic synthetic assets, not MTA recordings."
+    },
+    {
+      "id": "city-park-and-NYC-rail-field-audio",
+      "reason": "CC-BY-SA-4.0 review pending; actual NYC rail recording retained but not runtime approved."
+    },
+    {
+      "id": "daytime-alternate-eat",
+      "reason": "Reserve for comparison audition; smaller Make Funk is initial conditional candidate."
+    }
+  ],
+  "policy": {
+    "runtimeDownloads": false,
+    "ipa": false,
+    "worldBuild": false,
+    "mainMerge": false,
+    "initialPackedDeltaTargetBytes": 25000000,
+    "initialPackedDeltaHardReviewBytes": 35000000,
+    "notes": "V1 preserved for reproducible conversion. V2 queue source-based, no visual/audio audition or device approval. 25 MB target and 35 MB review threshold require packed measurements."
+  },
+  "priority": {
+    "P0": [
+      "family-sedan",
+      "city-bicycle",
+      "sport-motorcycle",
+      "light-helicopter",
+      "yellow-taxi",
+      "city-bus",
+      "traffic-signal-mast",
+      "Asphalt021",
+      "road-patched",
+      "sidewalk",
+      "vehicle-door-sfx",
+      "rain-ambience"
+    ],
+    "P1": [
+      "fire-hydrant",
+      "bollard",
+      "street_lamp_01",
+      "modular_fire_escape",
+      "utility_box_02",
+      "glass-facade",
+      "red-brick",
+      "Concrete012",
+      "nyc-street-signs",
+      "interface-sounds"
+    ],
+    "P2": [
+      "glass-bus-shelter",
+      "street_lamp_02",
+      "manhole-cover",
+      "concrete_road_barrier_02",
+      "subway-entrance",
+      "storm-drain",
+      "metal_trash_can",
+      "generic-billboard",
+      "jazz-bed",
+      "surface-footsteps",
+      "universal-animation",
+      "night-driving-music",
+      "quiet-interior-music",
+      "daytime-driving-music"
+    ]
+  },
+  "priorityTotals": {
+    "P0": {
+      "groups": 12,
+      "sourceBytes": 33079364
+    },
+    "P1": {
+      "groups": 10,
+      "sourceBytes": 22140129
+    },
+    "P2": {
+      "groups": 14,
+      "sourceBytes": 33819732
+    }
+  },
+  "conversionEvidence": {
+    "manifest": "converted-v14-vehicles/CONVERSION_MANIFEST.json",
+    "status": "indexed_geometry_converted_texture_transcode_pending",
+    "verifiedLODs": 16,
+    "sourceBytes": 18204168,
+    "geometryBytes": 17387208,
+    "uniqueTextureBytes": 13509268,
+    "uniqueTextures": 37,
+    "triangles": 488187,
+    "geometryPlusTextures": 30896476,
+    "notes": "37 KTX2 blobs; no native transcode or integration. Raw size excludes JSON and future packaging overhead."
+  }
+}
