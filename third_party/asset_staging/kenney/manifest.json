@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "status": "quarantine_not_runtime",
+  "upstream": "Hidencod/tge-assets",
+  "upstream_commit": "e5bd31ec8b339b25d66dd5816a21dd517bd1ae87",
+  "author": "Kenney",
+  "license": "CC0-1.0",
+  "assets": [
+    {
+      "id": "city-kit-roads/traffic-light",
+      "path": "third_party/asset_staging/kenney/city-kit-roads/traffic-light.glb",
+      "sourcePath": "packs/city-kit-roads/traffic-light.glb",
+      "sha": "39d39733a048bf5c83b9dda85203c926ae5bc258",
+      "bytes": 31796
+    },
+    {
+      "id": "city-kit-roads/dumpster",
+      "path": "third_party/asset_staging/kenney/city-kit-roads/dumpster.glb",
+      "sourcePath": "packs/city-kit-roads/dumpster.glb",
+      "sha": "4346d91ead95d98d6ca3fbee9f4d37f4d841fb4f",
+      "bytes": 35840
+    },
+    {
+      "id": "city-kit-commercial/detail-awning-wide",
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/detail-awning-wide.glb",
+      "sourcePath": "packs/city-kit-commercial/detail-awning-wide.glb",
+      "sha": "9af27263aacc873c8cafe25b258d1f56beda9d9d",
+      "bytes": 16564
+    }
+  ],
+  "notes": "Upstream and target blob hashes matched. Visual, scale, performance and license file review pending."
+}
