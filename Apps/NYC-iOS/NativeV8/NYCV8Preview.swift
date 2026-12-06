@@ -240,8 +240,9 @@ final class NYCV8PreviewModel: ObservableObject {
         interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
     private var domainReceipts=V13DomainReceiptGate()
-    func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt){
-        guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return}
+    @Published private(set) var qualifiedVisit:V13VisitSample?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil)->Bool{
+        guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let title=state?.room.title,prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
@@ -250,6 +251,8 @@ final class NYCV8PreviewModel: ObservableObject {
         if indoorVisited != visited{indoorVisited=visited}
         if indoorUsed != used{indoorUsed=used}
         if indoorNotice != notice{indoorNotice=notice}
+        if Self.candidateEnabled,let visit{qualifiedVisit=visit}
+        return true
     }
     private var mobilityDeadline=V13MobilityDeadline()
     private var trimRequested = false
@@ -567,7 +570,7 @@ private struct NYCV8SessionScreen: View {
                         }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                     }.buttonStyle(.plain).accessibilityLabel("Open offline city map").accessibilityIdentifier("nyc.map.minimap")
                     Spacer()
-                    if map.waypoint != nil {V10Glass{VStack(alignment:.leading,spacing:3){Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.missionTitle{Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? "PEDESTRIAN").font(.caption2).accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
@@ -633,6 +636,9 @@ private struct NYCV8SessionScreen: View {
                 dt:dt,mode:mode)
         }
         .onChange(of:model.mapPose){pose in map.update(pose)}
+        .onChange(of:model.qualifiedVisit){sample in
+            if !paused,let sample{map.observe(sample)}
+        }
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(model.healthPoll){_ in
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
@@ -1654,7 +1660,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt)
+                            let speed=active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
+                            let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:active.rawValue,indoors:false)
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
@@ -1753,8 +1761,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if publish{
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt)
-                    model.speedKPH=0
+                    let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit){model.speedKPH=0}
                 }
                 self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
             }
