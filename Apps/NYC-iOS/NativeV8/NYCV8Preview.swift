@@ -928,6 +928,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var urbanEnvironment:V11UrbanEnvironment?
     private var sourceArtwork:V13SourceArtwork?
     private var waterWave:V13WaterWave?
+    private var steamRenderer:V13SteamRenderer?
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
     private var staticAttributeBuffers=[V8CellID:MTLBuffer]()
@@ -1020,7 +1021,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
-                    urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
+                    urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;steamRenderer=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
                 }
                 drawLock.unlock()
@@ -1118,6 +1119,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
             waterWave=try V13WaterWave(device:device,directory:directory)
+            steamRenderer=try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:view.depthStencilPixelFormat)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
             let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","suv.bin","bus.bin","bus-sign.rgba","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
@@ -1581,6 +1583,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         if driving && firstPerson && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
+        let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
+        streetTriangles+=steamPuffs*2
         encoder.endEncoding()
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
@@ -1619,7 +1623,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes
+        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
