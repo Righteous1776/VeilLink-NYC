@@ -1,0 +1,217 @@
+{
+  "batch": "12",
+  "status": "asset_staging",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "groups": [
+    {
+      "folder": "subway-entrance",
+      "source": "https://tevy.dev/models/subway-entrance",
+      "author": "tevy",
+      "license": "CC0-1.0",
+      "use": "NYC-style street entrance with green railings, paired globe lights, blank station sign and a stair flight. Generic model. Requires a matching pavement opening when integrated.",
+      "files": [
+        {
+          "path": "subway-entrance/lod0.glb",
+          "bytes": 1881416,
+          "sha256": "ff3efa2aea781270edac67465cb96cd711654379df84e7d46f8df7283aca2ff9",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        },
+        {
+          "path": "subway-entrance/lod1.glb",
+          "bytes": 631472,
+          "sha256": "d1cab34c080c666ceec1ea3d677bf1c468b49e2cd4a31c2810cc9a8b5fd54d98",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        },
+        {
+          "path": "subway-entrance/lod2.glb",
+          "bytes": 197436,
+          "sha256": "d9fd7071d4305e6e7a1467aefb0c9d2e7352fcb53a1629bfb22efcdf975ab6d3",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        }
+      ]
+    },
+    {
+      "folder": "storm-drain",
+      "source": "https://grab3d.com/models/city/storm-drain/",
+      "author": "Grab3D",
+      "license": "CC0-1.0",
+      "use": "Cast-iron curb or road grate with concrete shaft; static street furniture.",
+      "files": [
+        {
+          "path": "storm-drain/storm-drain.glb",
+          "bytes": 1437580,
+          "sha256": "e4eb1fc535af667b60754f1f505866c20fe4237ca2a4bdd2c0f41350ad40c70a",
+          "required_extensions": []
+        }
+      ]
+    },
+    {
+      "folder": "modular_fire_escape",
+      "source": "https://polyhaven.com/a/modular_fire_escape",
+      "author": "Juniix / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Facade-mounted modular stair flights, ladder and grated landings for brick walk-ups.",
+      "files": [
+        {
+          "path": "modular_fire_escape/modular_fire_escape_1k.gltf",
+          "bytes": 13672,
+          "sha256": "3a28e24cf2b6fc32c86f4fd378a372f9c3babfb9c2206036c6276d5bb47df2fd",
+          "upstream_md5": "498464ece6337d8a5fad13b2c52b9a8f"
+        },
+        {
+          "path": "modular_fire_escape/modular_fire_escape.bin",
+          "bytes": 515356,
+          "sha256": "5173033f47b33cbfe47fb38fb18ad99e6d78070ab7e1faf6fcc5a002afe98728",
+          "upstream_md5": "2aec399d6248cb657cd26eaee303e778"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_arm_1k.jpg",
+          "bytes": 711858,
+          "sha256": "ca4ada942209b9b880b180f0646e1bf7c86f46b7599b12ff56b4ef6ad533c44d",
+          "upstream_md5": "db6c25c26dbbd9d1d3aa35b12cd13fe2"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_nor_gl_1k.jpg",
+          "bytes": 939689,
+          "sha256": "d9024407844f8baf514d005354ea4a729aff3659753e36cbab92fb09d0df3565",
+          "upstream_md5": "573666c02d0db273726be7d48b94d32c"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_arm_1k.jpg",
+          "bytes": 732941,
+          "sha256": "b4b65ebcd05e6c4502240a46eebd6535e9f83c0c65e0baaebaf25dae207c7c95",
+          "upstream_md5": "049d55eebf33b1070d189f35e4efaabd"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_diff_1k.jpg",
+          "bytes": 615280,
+          "sha256": "9e969f5912b61aee6a6aa6dac3d98a4be3a4c92bf3b8f71e80fedc068493aa18",
+          "upstream_md5": "41d01ed76f372f9671d4bee951c740f7"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_diff_1k.jpg",
+          "bytes": 591379,
+          "sha256": "50b15363269bee95c4c4aeb54a4a4df31a3e52680877fe286259c92885c17b74",
+          "upstream_md5": "b84d59c223b8eae20a322f45304b4096"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_nor_gl_1k.jpg",
+          "bytes": 685951,
+          "sha256": "2db2bfc1d9d487cec32f68a846883ded440a1d10a328d81d8dcc522be45e7734",
+          "upstream_md5": "84dc137a2781b2b3e8b6287e20cd70a6"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/modular_fire_escape"
+    },
+    {
+      "folder": "utility_box_02",
+      "source": "https://polyhaven.com/a/utility_box_02",
+      "author": "James Ray Cock / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Weathered utility enclosure for sidewalks, service alleys and building edges.",
+      "files": [
+        {
+          "path": "utility_box_02/utility_box_02_1k.gltf",
+          "bytes": 2764,
+          "sha256": "d3f87ce0852709498602f6a096be99a9e13f0ac2619f99edcebad9e89f9faf00",
+          "upstream_md5": "e73af61886eedd147d66e7e295543142"
+        },
+        {
+          "path": "utility_box_02/utility_box_02.bin",
+          "bytes": 199784,
+          "sha256": "0f0a3f8ecc0358e36e97120aa752c2456a78bf922671e6f77e402b0aa58ecfce",
+          "upstream_md5": "bff3e7d9375d8c5ea5723ad007e45258"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_diff_1k.jpg",
+          "bytes": 553096,
+          "sha256": "78a0c93b1d8d394beee5989c0d3470a9c8c4e902f708acf3c11cd4edafbe08b1",
+          "upstream_md5": "119987b82e0faac169e2109ff5961743"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_arm_1k.jpg",
+          "bytes": 720694,
+          "sha256": "f85575f891c97354d2fff11d5d0e2bc5f7d3aeab853ff3d75100c30c177a9cc5",
+          "upstream_md5": "062e9ea1df88d177e332b1595bb27a12"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_nor_gl_1k.jpg",
+          "bytes": 552902,
+          "sha256": "e7c85b37fa5420591b6fa5dcef7875c927c8dc51f38c39c5844d53284ef37c74",
+          "upstream_md5": "6704e7af3075eaf58ff7b7fb791f6610"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/utility_box_02"
+    },
+    {
+      "folder": "metal_trash_can",
+      "source": "https://polyhaven.com/a/metal_trash_can",
+      "author": "GurJas Studios / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Metal trash can with standard and rusty texture variants for service alleys.",
+      "files": [
+        {
+          "path": "metal_trash_can/metal_trash_can_1k.gltf",
+          "bytes": 15481,
+          "sha256": "ccdc55ecfe43db2174c9257891e92551882a874564bb9a7908cafc5268b46c0c",
+          "upstream_md5": "c322802832a61ad7b17711dfbbc52e6b"
+        },
+        {
+          "path": "metal_trash_can/metal_trash_can.bin",
+          "bytes": 378288,
+          "sha256": "a9b9f526b655bef865933335f2cfc8c8f0bd1a35fda05b290a93e3061f2b6c8a",
+          "upstream_md5": "fbde1679a66ea644223b97ebc8336a77"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_diff_1k.jpg",
+          "bytes": 551939,
+          "sha256": "920c895a31b1cd2c000123c0592c70c33d46562752987da98070e7e0eebb662f",
+          "upstream_md5": "55d375d8d51b268b6ed8a4308155959c"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_diff_1k.jpg",
+          "bytes": 768161,
+          "sha256": "51c44248305b111d978f7e0cbfe4a71ab7f49549968ce37c54b635d74c2cfba1",
+          "upstream_md5": "8b90447d250cb790ca537748a2b16691"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_arm_1k.jpg",
+          "bytes": 731776,
+          "sha256": "b23dcdb2ed40c1c6cfbd2d2779c6f075025b7269bfbbed2a70c6bdb7167e47fb",
+          "upstream_md5": "af676572c13fae2bb584538f03175efc"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_nor_gl_1k.jpg",
+          "bytes": 1085844,
+          "sha256": "a5497588e00e5e56db72e701457fc8a46d3a1fa7d9dd7bf9d79e02cada09e84b",
+          "upstream_md5": "25187818d1236815d4a34fd743cadc29"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_nor_gl_1k.jpg",
+          "bytes": 842945,
+          "sha256": "b977f17aa9d4718ffc91a62868b7171b4479578b8cffd1d32001d92552af81a4",
+          "upstream_md5": "fa6db04e021f6335ae2d9ad501120cae"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_arm_1k.jpg",
+          "bytes": 620549,
+          "sha256": "31a6269e98a3a8b2a2d6db8f58724e0151d5312b5137e6d59b5a2ba873989159",
+          "upstream_md5": "ed9f635917cde411f235d4585c90b310"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/metal_trash_can"
+    }
+  ]
+}
