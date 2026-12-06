@@ -1585,6 +1585,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
         if driving && firstPerson && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
+        if !facadeComparison{streetTriangles+=actorRenderer?.drawLampFlares(encoder:encoder,params:params,mode:cameraMode,height:scene.texture.height,night:environment.state.x) ?? 0}
         let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
         streetTriangles+=steamPuffs*2
         encoder.endEncoding()
