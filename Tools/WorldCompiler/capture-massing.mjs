@@ -24,10 +24,11 @@ await build({
       buildCityGrid(scene);
       const result = buildCityBlocks(scene);
       if (!Array.isArray(result.nativeMassing)) throw Error('original capture hook missing');
-      return result.nativeMassing.map((items,mat)=>items.map((b,i)=>({
+      if(!Array.isArray(result.nativeBroadway)||!result.nativeBroadway.length)throw Error('original Broadway signs missing');
+      return {billboards:result.nativeBroadway,buckets:result.nativeMassing.map((items,mat)=>items.map((b,i)=>({
         x:b.x,y:b.y,z:b.z,w:b.w,h:b.h,d:b.d,ry:b.ry||0,tone:b.tone??0.5,mat,
         faces:b.faces??[0,0,0,0], seed:((i*29)%1000)+0.1+0.8*(b.tone??0.5)
-      })));
+      })))};
     };
   `,resolveDir:root,sourcefile:'native-massing-entry.js'},
   bundle:true,format:'iife',platform:'browser',target:'es2022',
@@ -40,7 +41,7 @@ await build({
       instrumented++;
       // Buckets have already been populated and rotated into world space here.
       // Do not run the subsequent GPU/texture/detail pool creation.
-      return {contents:source.replace(anchor,'  return { nativeMassing: buckets };\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
+      return {contents:source.replace(anchor,'  return { nativeMassing: buckets, nativeBroadway: broadwayBillboards };\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
     });
   }}]
 });
