@@ -124,7 +124,7 @@ final class V12CityAudio {
         player?.pitch.rate=frame.playerRate
         rotor?.node.volume=frame.playerKind==2 ? frame.playerGain:0
         rotor?.pitch.rate=0.95+frame.playerRate*0.08
-        if beds.count==3{beds[0].volume=frame.wind;beds[1].volume=frame.rain;beds[2].volume=frame.traffic}
+        if beds.count==4{beds[0].volume=frame.wind;beds[1].volume=frame.rain;beds[2].volume=frame.traffic;beds[3].volume=frame.roomGain}
         if packet.step>0,let foot,let footBuffer {
             foot.volume=packet.step
             foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
@@ -199,7 +199,7 @@ final class V12CityAudio {
                 motors.append(voice)
             }
             player=motor(.engine);rotor=motor(.rotor)
-            for kind:V12AudioWave in [.wind,.rain,.traffic]{
+            for kind:V12AudioWave in [.wind,.rain,.traffic,.room]{
                 let node=AVAudioPlayerNode();graph.attach(node);graph.connect(node,to:graph.mainMixerNode,format:format)
                 node.volume=0;node.scheduleBuffer(buffers[kind]!,at:nil,options:.loops,completionHandler:nil);beds.append(node)
             }
@@ -211,7 +211,7 @@ final class V12CityAudio {
             for v in motors {v.node.play()}
             player?.node.play();rotor?.node.play();for b in beds{b.play()}
             engine=graph;environment=env;publishDeviceAudio()
-            journal.record("audio","offline graph ready motors=6 beds=3 player=2 footsteps=1")
+            journal.record("audio","offline graph ready motors=6 beds=4 player=2 footsteps=1")
         }catch{
             teardown();failed=true;journal.record("audio","disabled: "+error.localizedDescription)
         }
