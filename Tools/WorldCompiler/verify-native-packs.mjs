@@ -107,7 +107,16 @@ const furniture=JSON.parse(await readFile(resolve(dir,'furniture.index.json'),'u
 const fm=await readFile(resolve(dir,'furniture-mesh.bin')),fp=await readFile(resolve(dir,'furniture-poses.bin'));
 if(furniture.schema!=='nyc-native-furniture.v1'||fm.length!==furniture.meshBytes||fp.length!==furniture.poseBytes||fp.length!==furniture.instanceCount*80||createHash('sha256').update(fm).digest('hex')!==furniture.meshSHA256||createHash('sha256').update(fp).digest('hex')!==furniture.poseSHA256)throw Error('furniture digest');
 let mc=0,pc=0,expanded=0;
-for(const t of furniture.types){if(t.offset!==mc||t.vertices<=0||t.vertices%3)throw Error('furniture mesh span');mc+=t.vertices*16;}
+for(const t of furniture.types){
+ if(t.offset!==mc||!Number.isSafeInteger(t.vertices)||t.vertices<=0||t.vertices%3||mc+t.vertices*16>fm.length)throw Error('furniture mesh span');
+ const architecture=t.name.startsWith('Architecture-');
+ for(let j=mc;j<mc+t.vertices*16;j+=16){
+  for(let k=0;k<3;k++){const x=fm.readFloatLE(j+k*4);if(!Number.isFinite(x)||Math.abs(x)>1e6)throw Error('furniture spatial coordinate');}
+  const w=fm.readFloatLE(j+12);
+  if(architecture?(!Number.isInteger(w)||w<0||w>0xffffff):(!Number.isFinite(w)||Math.abs(w)>1e6))throw Error('furniture packed vertex lane');
+ }
+ mc+=t.vertices*16;
+}
 for(const g of furniture.groups){if(g.offset!==pc||g.count<=0||!furniture.types[g.type])throw Error('furniture instance span');pc+=g.count*80;expanded+=g.count*furniture.types[g.type].vertices/3;}
 if(mc!==fm.length||pc!==fp.length||expanded!==furniture.expandedTriangles)throw Error('furniture incomplete');
 const architectureCounts=JSON.parse(await readFile(resolve(dir,'world-street.index.json'),'utf8')).captureStats.buildingDetails;
