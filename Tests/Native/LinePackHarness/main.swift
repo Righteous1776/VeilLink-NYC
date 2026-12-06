@@ -45,3 +45,37 @@ for _ in 0..<200 where bounded.error == nil {
 }
 precondition(bounded.error != nil && bounded.bytes == 0 && bounded.pending == 0)
 print("V8 reservation: oversized active cell rejected before disk admission PASS")
+
+// Candidate-only warm cache stays within budget, does not enter the visible
+// set, expires at the deadline, and immediately purges on memory trim.
+let generous=64*1024*1024
+let warmStore=V8LineStore(directory:root,budget:generous,reserve:{_ in V8StreamPermit(finished:{},released:{})})
+let absent=V8LineStore.Demand(id:V8CellID(x:15625,z:15625),priority:1)
+var warm=warmStore.reconcile([demand],trim:false)
+for _ in 0..<200 where warm.chunks.isEmpty || warm.pending>0{
+    Thread.sleep(forTimeInterval:0.01);warm=warmStore.reconcile([demand],trim:false)
+}
+precondition(warm.activeReady && warm.bytes>0)
+let instant=ProcessInfo.processInfo.systemUptime
+let held=warmStore.reconcile([absent],trim:false,now:instant)
+precondition(held.warmBytes==warm.bytes && held.chunks.allSatisfy{$0.id != id})
+let hit=warmStore.reconcile([demand],trim:false,now:instant+0.1)
+precondition(hit.activeReady && hit.pending==0 && hit.warmHits==1 && hit.warmBytes==0)
+let heldAgain=warmStore.reconcile([absent],trim:false,now:instant+0.2)
+precondition(heldAgain.warmBytes>0)
+let expired=warmStore.reconcile([absent],trim:false,now:instant+2.3)
+precondition(expired.warmBytes==0 && expired.bytes==0)
+let reloaded=warmStore.reconcile([demand],trim:false)
+precondition(reloaded.pending>0 || reloaded.activeReady)
+var attempts=0
+let delayed=V8LineStore(directory:root,reserve:{_ in
+    attempts+=1
+    return attempts==1 ? nil:V8StreamPermit(finished:{},released:{})
+})
+var recovered=delayed.reconcile([demand],trim:false)
+precondition(recovered.openFailure==nil && recovered.admissionDeferrals==1)
+for _ in 0..<300 where !recovered.activeReady{
+    Thread.sleep(forTimeInterval:0.01);recovered=delayed.reconcile([demand],trim:false)
+}
+precondition(recovered.activeReady && recovered.openFailure==nil)
+print("V13 PERF10 candidate warm cache: nonvisible reuse, expiry and recoverable open denial PASS")

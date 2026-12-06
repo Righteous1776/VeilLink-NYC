@@ -371,6 +371,8 @@ final class V8LineStore {
         let opened:Bool
         let activeReady:Bool
         let openFailure:String?
+        let warmBytes:Int
+        let warmHits,evictions,admissionDeferrals:UInt64
     }
     private enum Reply {
         case opened(Result<V8LinePack,Error>,V8StreamPermit?)
@@ -389,6 +391,14 @@ final class V8LineStore {
     private var lastDemands:[Demand]=[]
     private var lastTrim=false
     private var lastSnapshot:Snapshot?
+    // Warm data is never a render/physics demand and never displaces one.
+    private var warmUntil=[V8CellID:Double]()
+    private var warmHits:UInt64=0,evictions:UInt64=0,admissionDeferrals:UInt64=0
+    private var retryAt:Double=0
+    private let directory:URL
+    private let kind:V8PackKind
+    private var opening=false
+    private var openRetryAt:Double=0
     private let reserve:((Int)->V8StreamPermit?)?
     func setBudget(_ bytes:Int,admissions:Int=4){
         let next=max(0,bytes),slots=max(1,min(8,admissions))
@@ -396,8 +406,17 @@ final class V8LineStore {
     }
     init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines,reserve:((Int)->V8StreamPermit?)?=nil) {
         self.budget = max(0,budget);self.reserve=reserve
+        self.directory=directory;self.kind=kind
+        beginOpen(now:ProcessInfo.processInfo.systemUptime)
+    }
+    private func beginOpen(now:Double){
+        guard pack==nil,fatal==nil,!opening,now>=openRetryAt else{return}
         let permit=reserve?(0)
-        if reserve != nil && permit==nil {fatal="Streaming open admission rejected";return}
+        if reserve != nil && permit==nil {
+            admissionDeferrals &+= 1;openRetryAt=now+0.5;return
+        }
+        opening=true
+        let directory=self.directory,kind=self.kind
         worker.async { [weak self,permit] in
             let result = Result { try V8LinePack(directory:directory,kind:kind) }
             permit?.finish()
@@ -411,9 +430,13 @@ final class V8LineStore {
         lock.lock(); defer { lock.unlock() }
         let result = replies; replies.removeAll(keepingCapacity:true); return result
     }
-    func reconcile(_ demands:[Demand], trim:Bool) -> Snapshot {
+    func reconcile(_ demands:[Demand], trim:Bool,now:Double=ProcessInfo.processInfo.systemUptime) -> Snapshot {
         let incoming=drain()
-        if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,trim==lastTrim {return previous}
+        beginOpen(now:now)
+        let warmExpired=warmUntil.values.contains{$0<=now}
+        if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,trim==lastTrim,!warmExpired,
+           (pack != nil || fatal != nil || opening || now<openRetryAt),
+           (retryAt==0 || now<retryAt) {return previous}
         lastDemands=demands;lastTrim=trim;lastSnapshot=nil
         let ordered = demands.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
@@ -427,6 +450,7 @@ final class V8LineStore {
         let sorted=ordered.filter{unique.insert($0.id).inserted}
         for reply in incoming {
             if case .opened(let result,_) = reply {
+                opening=false
                 switch result {
                 case .success(let p): pack = p
                 case .failure(let e): fatal = e.localizedDescription
@@ -446,7 +470,35 @@ final class V8LineStore {
             }
         }
         let renderIDs = Set(sorted.filter{$0.priority <= 2 && wanted.contains($0.id)}.map(\.id))
-        cache = cache.filter{wanted.contains($0.key)}
+        // Candidate only: retain recently displaced nonempty chunks for
+        // up to two seconds, using no more than 1/8 budget (max 4 MiB/32 cells)
+        // and only the capacity left after *all* desired cells are reserved.
+        // Empty demand, trim or expired entries cannot retain warm data.
+        var retainedWarm=Set<V8CellID>(),warmBytes=0
+        if reserve != nil,!trim,!sorted.isEmpty{
+            for id in wanted where warmUntil[id] != nil{
+                if cache[id] != nil,warmUntil[id]!>now{warmHits &+= 1}
+                warmUntil.removeValue(forKey:id)
+            }
+            let warmBudget=min(4*1024*1024,min(budget/8,max(0,budget-reserved)))
+            for (id,chunk) in cache where !wanted.contains(id) && chunk.residentBytes>0 && warmUntil[id]==nil {
+                warmUntil[id]=now+2
+            }
+            let ranked=warmUntil.filter{$0.value>now && !wanted.contains($0.key)}.sorted{
+                if $0.value != $1.value{return $0.value>$1.value}
+                if $0.key.x != $1.key.x{return $0.key.x<$1.key.x}
+                return $0.key.z<$1.key.z
+            }
+            for (id,_) in ranked{
+                guard retainedWarm.count<32,let chunk=cache[id],chunk.residentBytes>0,
+                      chunk.residentBytes<=warmBudget-warmBytes else{continue}
+                retainedWarm.insert(id);warmBytes+=chunk.residentBytes
+            }
+        }
+        warmUntil=warmUntil.filter{retainedWarm.contains($0.key)}
+        let priorCount=cache.count
+        cache=cache.filter{wanted.contains($0.key)||retainedWarm.contains($0.key)}
+        evictions &+= UInt64(priorCount-cache.count)
         failed = failed.filter{wanted.contains($0.key)}
         for reply in incoming {
             if case .chunk(let id,let result,_) = reply {
@@ -460,7 +512,7 @@ final class V8LineStore {
         }
         let bytes = cache.values.reduce(0){$0+$1.residentBytes}
         var admissionDeferred=false
-        assert(bytes <= budget && reserved <= budget)
+        assert(bytes <= budget && reserved+warmBytes <= budget)
         if let pack {
             for demand in sorted where wanted.contains(demand.id) {
                 let id = demand.id
@@ -469,8 +521,11 @@ final class V8LineStore {
                 // not spend an I/O slot opening a file for an empty cell.
                 if !pack.contains(id) {cache[id]=V8LineChunk(id:id,vertices:[]);continue}
                 if pending.count >= maxPending {continue}
+                if now<retryAt{admissionDeferred=true;continue}
                 let permit=reserve?(pack.readReservationBytes(id))
-                if reserve != nil && permit==nil {admissionDeferred=true;continue}
+                if reserve != nil && permit==nil {
+                    admissionDeferrals &+= 1;retryAt=now+0.1;admissionDeferred=true;continue
+                }
                 pending.insert(id)
                 worker.async { [weak self,pack,permit] in
                     let result = Result { try pack.read(id) }
@@ -484,8 +539,12 @@ final class V8LineStore {
         let visible = sorted.compactMap { renderIDs.contains($0.id) ? cache[$0.id] : nil }
         let result=Snapshot(chunks:visible,resident:cache.count,pending:pending.count,bytes:bytes,
             error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
-            opened:pack != nil,activeReady:activeReady,openFailure:fatal)
-        lastSnapshot=admissionDeferred ? nil:result
+            opened:pack != nil,activeReady:activeReady,openFailure:fatal,warmBytes:warmBytes,
+            warmHits:warmHits,evictions:evictions,admissionDeferrals:admissionDeferrals)
+        if !admissionDeferred{retryAt=0}
+        // Denied admission invalidates at retryAt even for unchanged demands.
+        // Pending completion still forces reconcile through incoming replies.
+        lastSnapshot=result
         return result
     }
 }
