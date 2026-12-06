@@ -115,6 +115,16 @@ fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],constant V9Enviro
     if(in.legacy>.5f)return float4(in.color,1);
     return float4(v11Water(in,e,urban.x),1);
 }
+// Source bumpNormal derivative formulation in camera-relative world space.
+inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
+    float3 dx=dfdx(position),dy=dfdy(position);
+    float3 r1=cross(dy,normal),r2=cross(normal,dx);
+    float det=dot(dx,r1);
+    if(abs(det)<1e-9f)return normal;
+    float3 grad=sign(det)*(dfdx(height)*r1+dfdy(height)*r2);
+    float3 result=abs(det)*normal-grad;
+    return dot(result,result)>1e-18f?normalize(result):normal;
+}
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
     const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]]) {
@@ -135,6 +145,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     if(family==0u)return float4(v9Fog(v9Decode(in.color)*light,in.viewVector,e),1);
     float3 base=v9EnvRGB(uint(m[0].y)),emission=v9EnvRGB(uint(m[1].x))*m[1].y;
     float rough=m[0].z,metal=m[0].w,night=smoothstep(.05f,1.0f,e.state.x);
+    float relief=0;
     float4 a=m[2],b=m[3],c=m[4];
     float along=abs(n.x)>abs(n.z)?p.z:p.x;
     if(family==2u){
@@ -237,6 +248,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         base*=mix(1.0f,.79f+.42f*fine,nearDetail);
         base=mix(base,v9EnvRGB(0x6f6043),dry*.16f*nearDetail);
         rough=.92f;
+        relief=(v11FilteredNoise(p.xz,7.5f)-.5f)*.008f*(1-smoothstep(10.0f,85.0f,length(in.viewVector)));
     }else if(family==12u){
         float patch=v11FilteredNoise(p.xz,.18f),fine=v11FilteredNoise(p.xz,3.2f),grit=v11FilteredNoise(p.xz,16);
         float stain=smoothstep(.52f,.84f,v11FilteredNoise(p.xz,.42f));
@@ -260,9 +272,11 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
             rough=mix(mix(.90f-panel*.06f,.55f,max(film,damp*.7f)),.2f,pool);
             float fresnel=pow(1-saturate(normalize(in.viewVector).y),5.0f)*.98f+.02f;
             metal=clamp(fresnel*1.6f,0.0f,.85f)*max(pool,film*.3f);
+            relief=((v11FilteredNoise(p.xz,4.5f)-.5f)*.003f-joints*.012f*detail)*(1-smoothstep(14.0f,140.0f,length(in.viewVector)))*(1-pool);
         }else{
             base*=mix(1.0f,.78f,film);
             rough=mix(.72f,.5f,film);
+            relief=(v11FilteredNoise(p.xz,5.5f)-.5f)*.0022f*(1-smoothstep(12.0f,120.0f,length(in.viewVector)));
         }
         // Concrete aggregate and slab-edge weathering remain fixed to world space.
         float nearDetail=1-smoothstep(8.0f,32.0f,length(in.viewVector));
@@ -309,6 +323,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         }
         float grime=v11FilteredNoise(w,.35f),grit=(v11FilteredNoise(w,13.0f)-.5f)*.06f*detail;
         base=max(float3(0),base*(.91f+.18f*grime)+grit)*(1-.42f*joints);
+        relief=((v11FilteredNoise(w,5.0f)-.5f)*.0025f-joints*.006f)*(1-smoothstep(10.0f,110.0f,length(in.viewVector)));
     }else if(family==16u&&urban.y>.5f){
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
         float4 lu=landUse.sample(s,(p.xz-float2(-14000,-24000))/float2(32000,52000));
@@ -350,6 +365,13 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         float3 coping=mix(v9EnvRGB(0x8f8e88),v9EnvRGB(0x75746d),v11FilteredNoise(p.xz,.7f));
         base=mix(wall,coping,smoothstep(.6f,.9f,n.y));
         rough=mix(.9f,.72f,smoothstep(.6f,.9f,n.y));metal=0;
+        relief=(v11FilteredNoise(float2(u,p.y),3.0f)*.012f-mortar*.012f)*(1-smoothstep(8.0f,90.0f,length(in.viewVector)))*(1-smoothstep(.6f,.9f,n.y));
+    }
+    // Keep the geometric normal for shadow-map bias; use the perturbed
+    // normal for direct/ambient illumination and specular response only.
+    if(family==11u||family==13u||family==14u||family==15u||family==18u){
+        n=v13SurfaceNormal(in.localPosition,n,relief);
+        light=v9Lighting(n,p.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
     }
     float3 reflected=v9Sky(reflect(-normalize(in.viewVector),n).y,e)*mix(.025f,.32f,metal)*(1-rough);
     if(family==11u)reflected*=.3f;
