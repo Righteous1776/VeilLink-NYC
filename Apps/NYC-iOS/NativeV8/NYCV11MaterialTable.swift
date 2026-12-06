@@ -10,7 +10,7 @@ enum V11MaterialGPU {
         func f(_ key:String,_ fallback:Double=0)->Float{Float(p[key] ?? fallback)}
         func unit(_ key:String,_ fallback:Double=0)->Float{max(0,min(1,f(key,fallback)))}
         func rgb(_ key:String,_ fallback:UInt32)->Float{Float(max(0,min(Double(0xffffff),p[key] ?? Double(fallback))).rounded())}
-        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9,"urban-water":10,"park-lawn":11,"road-surface":12,"sidewalk":13,"curb":14,"park-paving":15,"borough-land":16,"bulkhead":17]
+        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9,"urban-water":10,"park-lawn":11,"road-surface":12,"sidewalk":13,"curb":14,"park-paving":15,"borough-land":16,"bulkhead":17,"park-wall":18]
         let family=(m.textureReferenced && m.family != "borough-land") || m.transparent || m.alphaTest>0 ? 0:families[m.family] ?? 0
         var a=SIMD4<Float>.zero,b=SIMD4<Float>.zero,c=SIMD4<Float>.zero
         var tint=SIMD4<Float>(Float(m.emissiveRGB),Float(m.emissiveIntensity),0,0)
