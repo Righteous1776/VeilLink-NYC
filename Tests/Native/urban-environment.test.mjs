@@ -187,7 +187,7 @@ test('native light effects retain source plane dimensions and bounded inline upl
  assert.ok(contact.includes('pose.y+.018f')&&contact.includes('chassis*.72f+core*.18f+wheel*.18f'));
  assert.ok(shaft.includes('float2(54,92)')&&shaft.includes('radial*rays*angle*sunActive*.065f'));
  assert.ok(actors.includes('contact(sedans,2.22,5.05)')&&actors.includes('contact(buses,2.92,12.1)'));
- assert.equal(actors.split('by:256').length-1,3);
+ assert.equal(actors.split('by:256').length-1,4);
  for(const count of [1,127,128,129,257,504]){
   let sum=0;
   for(let start=0;start<count*2;start+=256){
@@ -195,4 +195,33 @@ test('native light effects retain source plane dimensions and bounded inline upl
   }
   assert.equal(sum,count);
  }
+});
+
+import {sourceFlareParameters,nativeFlareWeight} from '../../Tools/WorldCompiler/source-light-effects.mjs';
+test('native vehicle flare preserves original sedan taxi SUV lamp centres and source falloff',async()=>{
+ const source=await readFile('Engine/Scene/js/actor-models.js','utf8');
+ const traffic=await readFile('Engine/Scene/js/traffic.js','utf8');
+ const shader=await readFile('Apps/NYC-iOS/NativeV8/NYCV13Contact.metal','utf8');
+ const actors=await readFile('Apps/NYC-iOS/NativeV8/NYCV8Actors.swift','utf8');
+ const rows=sourceFlareParameters(source);
+ assert.deepEqual(rows.map(r=>r[0]),['sedan','taxi','suv']);
+ const expected=[[.59,.69,2.55,.575,.795,-2.55],[.59,.69,2.55,.575,.795,-2.55],[.64,.86,2.60,.745,.985,-2.60]];
+ for(let i=0;i<3;i++)for(let j=0;j<6;j++)assert.ok(Math.abs(rows[i][j+1]-expected[i][j])<1e-12);
+ const lines=traffic.split('\n');
+ const facing=lines.find(l=>l.includes('const flareFacing ='));
+ const decay=lines.find(l=>l.includes('const k = (Math.min(1, (d - 40) / 80)'));
+ const weight=lines.find(l=>l.includes('const w = k * (0.3 + 0.7 * flareFacing'));
+ assert.ok(facing&&decay&&weight);
+ const original=new Function('d','facing','front',facing+';const ease=()=>1,dip=1;'+decay+';'+weight+';return w;');
+ for(let d=40;d<=400;d+=5)for(let a=-100;a<=100;a++){
+   const f=a/100;
+   assert.ok(Math.abs(nativeFlareWeight(d,f)-original(d,f,true))<1e-12);
+   assert.ok(Math.abs(nativeFlareWeight(d,-f)-original(d,f,false))<1e-12);
+ }
+ assert.equal(nativeFlareWeight(39,1),0);
+ assert.ok(shader.includes('float3(4.4f,4.1f,3.6f)')&&shader.includes('float3(3.4f,.16f,.1f)'));
+ assert.ok(shader.includes('float lx=side*(front?(suv?.64f:.59f):(suv?.745f:.575f))'));
+ assert.ok(actors.includes('vertexCount:24,instanceCount:count/2'));
+ assert.ok(actors.includes('attachment.sourceRGBBlendFactor = .one;attachment.destinationRGBBlendFactor = .one'));
+ assert.ok(!actors.includes('mode.z<0 && showSignals'));
 });
