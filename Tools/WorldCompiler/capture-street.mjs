@@ -2,12 +2,13 @@ import {build} from 'esbuild';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
-import {extractTowerGeometry,buildBuildingDetailTemplates} from './building-details.mjs';
+import {extractTowerGeometry,extractEscapeGeometry,buildBuildingDetailTemplates} from './building-details.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
 const hits={street:0,grid:0,paint:0};
 const buildingBlocks=JSON.parse(await readFile(resolve(out,'building-details.json'),'utf8'));
 const towerSource=extractTowerGeometry(await readFile(resolve(root,'buildings.js'),'utf8'));
+const escapeSource=extractEscapeGeometry(await readFile(resolve(root,'fire-escapes.js'),'utf8'));
 await build({stdin:{resolveDir:root,sourcefile:'native-street-entry.js',contents:`
 import * as THREE from 'three/webgpu';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -66,7 +67,7 @@ globalThis.nycCaptureStreet=()=>{
  }
  street.group.traverse(emit);
  grid.nativeFurniture.forEach(emit);
- const architecture=buildBuildingDetailTemplates(THREE,mergeGeometries,${JSON.stringify(buildingBlocks)},${JSON.stringify(towerSource)});
+ const architecture=buildBuildingDetailTemplates(THREE,mergeGeometries,${JSON.stringify(buildingBlocks)},${JSON.stringify(towerSource)},${JSON.stringify(escapeSource)});
  stats.buildingDetails=architecture.counts;
  for(const t of architecture.templates){
    templates.push(t);
@@ -97,7 +98,7 @@ globalThis.nycCaptureStreet=()=>{
    }
  }
  if(stats.paintStrips<1000||stats.furnitureInstances<100||stats.trees<100)throw Error('missing original street content');
- return {triangles,templates,stats,treeSites:street.nativeTrees,lamps:street.nativeLamps};
+ return {triangles,templates,stats,treeSites:street.nativeTrees,lamps:{...street.nativeLamps,stores:architecture.storeLights}};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'street.js'),
 plugins:[{name:'original-street-capture',setup(b){
@@ -156,6 +157,6 @@ plugins:[{name:'original-street-capture',setup(b){
 }}]});
 if(Object.values(hits).some(n=>n!==1))throw Error('street hook count '+JSON.stringify(hits));
 const provenance={};
-for(const name of ['street-details.js','city-grid.js','city-config.js','road-network.js','road-paint.js','trees.js','landmarks.js','tsl-materials.js','nyc-geodata.js','buildings.js'])
+for(const name of ['street-details.js','city-grid.js','city-config.js','road-network.js','road-paint.js','trees.js','landmarks.js','tsl-materials.js','nyc-geodata.js','buildings.js','fire-escapes.js'])
  provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 await writeFile(resolve(out,'street-provenance.json'),JSON.stringify(provenance));
