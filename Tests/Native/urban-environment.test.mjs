@@ -5,7 +5,7 @@ import {injectUrbanTSL,injectUrbanBorough,buildLandUse,verifyLandUse,landUseBoun
 test('original environment factory capture anchors',async()=>{
  const tsl=injectUrbanTSL(await readFile('Engine/Scene/js/tsl-materials.js','utf8'));
  const borough=injectUrbanBorough(await readFile('Engine/Scene/js/boroughs.js','utf8'));
- for(const family of ['urban-water','park-lawn','road-surface','sidewalk','curb','park-paving'])assert.ok(tsl.includes('family:"'+family+'"'));
+ for(const family of ['urban-water','park-lawn','road-surface','sidewalk','curb','park-paving','park-wall'])assert.ok(tsl.includes('family:"'+family+'"'));
  for(const family of ['borough-land','bulkhead'])assert.ok(borough.includes('family:"'+family+'"'));
 });
 test('preserves all four original land use channels and rejects corruption',()=>{
