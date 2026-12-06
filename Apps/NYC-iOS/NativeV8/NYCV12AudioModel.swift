@@ -1,12 +1,16 @@
 import Foundation
 
+enum V13SourceKind:UInt32,Hashable {case car,bus,pedestrian}
 struct V12AudioSource: Equatable {
     let id:UInt32
     let x,y,z,speed:Double
+    var kind:V13SourceKind = .car
 }
 struct V12AudioVoice: Equatable {
     let id:UInt32
     let x,y,z,gain,rate:Float
+    var kind:V13SourceKind = .car
+    var key:UInt64{UInt64(kind.rawValue)<<32 | UInt64(id)}
 }
 enum V13AcousticZone:Int,Equatable {case outdoor,cabin,lobby,gallery,cafe,concourse,platform
     var roomGain:Float{switch self{case .outdoor:return 0;case .cabin:return 0.025;case .lobby:return 0.035;case .gallery:return 0.025;case .cafe:return 0.065;case .concourse:return 0.075;case .platform:return 0.085}}
@@ -33,15 +37,16 @@ struct V12AudioMixer {
         let limit=pressure>=2 ? 2:pressure==1 ? 4:6
         let ordered=sources.compactMap{s -> (V12AudioSource,Double)? in
             let d=hypot(hypot(s.x-x,s.z-z),s.y-y)
-            guard d.isFinite,d<=160,s.speed.isFinite else{return nil}
+            guard d.isFinite,s.speed.isFinite,d <= (s.kind == .pedestrian ? 22:160),s.kind != .pedestrian || abs(s.speed)>0.15 else{return nil}
             return (s,d)
         }.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1<b.1}
-        var seen=Set<UInt32>()
-        let voices=ordered.filter{seen.insert($0.0.id).inserted}.prefix(limit).map{s,d in
-            let fade=Self.unit((160-d)/48)
+        var seen=Set<UInt64>()
+        let voices=ordered.filter{seen.insert(UInt64($0.0.kind.rawValue)<<32 | UInt64($0.0.id)).inserted}.prefix(limit).map{s,d in
+            let fade=s.kind == .pedestrian ? Self.unit((22-d)/18):Self.unit((160-d)/48)
+            let base=s.kind == .pedestrian ? 0.07:s.kind == .bus ? 0.20:0.12
             return V12AudioVoice(id:s.id,x:Float(s.x-x),y:Float(s.y-y),z:Float(s.z-z),
-                gain:Float((0.12+Self.unit(abs(s.speed)/12)*0.12)*fade*fade)*(zone == .cabin ? 0.4:1),
-                rate:Float(0.7+Self.unit(abs(s.speed)/24)*1.35))
+                gain:Float((base+Self.unit(abs(s.speed)/12)*0.12)*fade*fade)*(zone == .cabin ? 0.4:1),
+                rate:s.kind == .pedestrian ? Float(0.7+Self.unit(abs(s.speed)/2.5)*0.7):Float(0.7+Self.unit(abs(s.speed)/24)*1.35),kind:s.kind)
         }
         let speed=Self.unit(abs(playerSpeed)/32),wet=Self.unit(rain)
         var step:Float=0
@@ -57,7 +62,7 @@ struct V12AudioMixer {
             lastDistance=walkDistance
         }else{reset()}
         return .init(voices:Array(voices),wind:Float(0.035+0.14*speed+0.06*wet)*(zone == .cabin ? 0.35:1),
-            rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.count)/18))*(zone == .cabin ? 0.35:1),
+            rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.filter{$0.0.kind != .pedestrian}.count)/18))*(zone == .cabin ? 0.35:1),
             stepGain:step,playerGain:playerKind==0 ? 0:Float(0.14+0.13*speed),
             playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0,zone:zone,roomGain:zone.roomGain)
     }
@@ -78,7 +83,7 @@ struct V12AudioMixer {
 /// Deterministic procedural mono waveforms inspired by the original game's
 /// combustion pulses, filtered wind and transient footsteps; no external audio.
 enum V12AudioWave:CaseIterable {
-    case engine,rotor,wind,rain,traffic,footstep,room
+    case engine,rotor,wind,rain,traffic,footstep,room,bus,pedestrian
     static let rate=24000
     func samples()->[Float] {
         let n=self == .footstep ? 5520:Self.rate*2
@@ -94,6 +99,12 @@ enum V12AudioWave:CaseIterable {
             case .engine:
                 let cycle=(t*40).truncatingRemainder(dividingBy:1)
                 v=0.40*sin(2*Double.pi*40*t)+0.18*sin(2*Double.pi*80*t)+0.18*exp(-cycle*7)*sin(2*Double.pi*120*t)+mid*0.15
+            case .bus:
+                let pulse=(t*26).truncatingRemainder(dividingBy:1)
+                v=0.32*sin(2*Double.pi*26*t)+0.18*sin(2*Double.pi*52*t)+mid*0.23*exp(-pulse*3)
+            case .pedestrian:
+                let step=t.truncatingRemainder(dividingBy:0.5)
+                v=(mid-low)*(1-exp(-step*200))*exp(-step*38)*0.75
             case .rotor:
                 let pulse=(t*20).truncatingRemainder(dividingBy:1)
                 v=sin(2*Double.pi*20*t)*0.22+exp(-pulse*5)*(0.30*mid+0.15*sin(2*Double.pi*60*t))
