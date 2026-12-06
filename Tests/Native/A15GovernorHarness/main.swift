@@ -23,3 +23,12 @@ check(!m.update(now:7,headroom:300*mib,physical:6144*mib,pressure:0,allowExpansi
 check(!m.update(now:20,headroom:1000*mib,physical:4096*mib,pressure:0,allowExpansion:true),"smaller device")
 check(!m.update(now:21,headroom:0,physical:6144*mib,pressure:0,allowExpansion:true),"unknown headroom")
 print("V10 A15 governor harness PASS")
+
+var missing=V10FramePolicy()
+for _ in 0..<119 {missing.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+missing.observe(cpu:8,gpu:-1,thermal:0,pressure:0,canPromote:true)
+missing.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)
+check(missing.fps==30,"invalid GPU sample breaks continuous promotion streak")
+for _ in 0..<119 {missing.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+check(missing.fps==60,"fresh timing window qualifies")
+print("V13 A15 timing evidence regression PASS")
