@@ -1,0 +1,4 @@
+Models: CC0 1.0, as published by tevy. https://creativecommons.org/publicdomain/zero/1.0/
+Catalog: https://tevy.dev/models.json
+Publisher repository: https://github.com/iruizsalinas/tevy (website code MIT; models CC0).
+No affiliation with MTA or NYC authorities.

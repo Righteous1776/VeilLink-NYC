@@ -1,0 +1,454 @@
+{
+  "source": "https://tevy.dev/models.json",
+  "catalogSHA256": "0155e23379bd690e3556eb0c1b57eac0b3984300d85d15e1fa1376b5f256447c",
+  "catalogGenerated": "2026-11-10T00:00:00.000Z",
+  "models": [
+    {
+      "slug": "city-bicycle",
+      "name": "City Bicycle",
+      "category": "vehicles",
+      "tags": [
+        "bicycle",
+        "bike",
+        "city bike",
+        "step-through",
+        "basket",
+        "commuter",
+        "city",
+        "personal mobility",
+        "vehicle",
+        "cycling"
+      ],
+      "description": "Step-through city bicycle with a front basket, 1.9 m long. Bottle green frame, cream mudguards and chain guard, cream wall tyres, a swept-back bar, sprung brown saddle, rear rack, lamps and a bell.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-11-07",
+      "updated": "2026-11-07",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 0.625,
+        "y": 1.148,
+        "z": 1.871
+      },
+      "parts": [
+        "handlebar",
+        "wheel_F",
+        "wheel_R",
+        "cranks",
+        "pedal_L",
+        "pedal_R",
+        "kickstand"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/city-bicycle/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/city-bicycle/v1/lod0.glb",
+          "bytes": 2952348,
+          "sha256": "12c5a9caca320da7032fc7a76c3fec44cb116a1be3cccd116ee7bb8b4367530f",
+          "triangles": 45924
+        },
+        {
+          "lod": 1,
+          "path": "/models/city-bicycle/v1/lod1.glb",
+          "bytes": 1270480,
+          "sha256": "c3c1a9afbfb5f65d801a18ed9e6948bae265b76ca88d3d22f565431156a000e7",
+          "triangles": 12894
+        },
+        {
+          "lod": 2,
+          "path": "/models/city-bicycle/v1/lod2.glb",
+          "bytes": 217180,
+          "sha256": "5ffad5f80ff1bb0739a9090d5ec4a59bc779cc89574c28406c2163e473e143b1",
+          "triangles": 7148
+        }
+      ]
+    },
+    {
+      "slug": "city-bus",
+      "name": "Low-Floor City Bus",
+      "category": "vehicles",
+      "tags": [
+        "vehicle",
+        "bus",
+        "city bus",
+        "public transport",
+        "low floor",
+        "traffic"
+      ],
+      "description": "Generic two-axle low-floor city bus, 12.0 m long, 2.55 m wide and 3.10 m tall. Plain teal with a light grey roof, a long glass band, a flat windscreen under a blank destination display, two glazed double doors and rows of seats inside. Wheels and steering wheel turn.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-10-27",
+      "updated": "2026-10-27",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 2.893,
+        "y": 3.104,
+        "z": 12.4
+      },
+      "parts": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/city-bus/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/city-bus/v1/lod0.glb",
+          "bytes": 640676,
+          "sha256": "179db489f1b35c6413f08a676385f86d37478ae4089f204ece1c3fbfd009841c",
+          "triangles": 34909
+        },
+        {
+          "lod": 1,
+          "path": "/models/city-bus/v1/lod1.glb",
+          "bytes": 251012,
+          "sha256": "b77c1ef7774139f916c35126565b2e91e8d99553b0090bdf01079bf9ed844bae",
+          "triangles": 11435
+        },
+        {
+          "lod": 2,
+          "path": "/models/city-bus/v1/lod2.glb",
+          "bytes": 95636,
+          "sha256": "39a41f717064f7f98f7d06572ccde86bd83e349373057e88b8c80968690a827a",
+          "triangles": 4036
+        }
+      ]
+    },
+    {
+      "slug": "family-sedan",
+      "name": "Family Sedan",
+      "category": "vehicles",
+      "tags": [
+        "vehicle",
+        "car",
+        "sedan",
+        "saloon",
+        "family",
+        "traffic",
+        "city",
+        "modern"
+      ],
+      "description": "Generic mid-size four-door family sedan, 4.85 m long and 1.84 m wide, in dark blue-grey metallic paint. A smooth modern body with a sloping roofline, slim lights, 18 inch alloy wheels and a full cabin seen through tinted glass. The doors, bonnet and boot open.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-11-08",
+      "updated": "2026-11-08",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 2.1,
+        "y": 1.445,
+        "z": 4.906
+      },
+      "parts": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steer_FL",
+        "steer_FR",
+        "steering_wheel",
+        "door_FL",
+        "door_FR",
+        "door_RL",
+        "door_RR",
+        "bonnet",
+        "boot"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/family-sedan/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/family-sedan/v1/lod0.glb",
+          "bytes": 2505080,
+          "sha256": "0f5f333d67d76db1d4d39d3e19a21313206a32b81573691d378fb5698cfb7671",
+          "triangles": 149996
+        },
+        {
+          "lod": 1,
+          "path": "/models/family-sedan/v1/lod1.glb",
+          "bytes": 1006584,
+          "sha256": "888340c9d14c2076639f40a339c4fe10913bd6afa5897538cdb6f6d58c314681",
+          "triangles": 60300
+        },
+        {
+          "lod": 2,
+          "path": "/models/family-sedan/v1/lod2.glb",
+          "bytes": 122748,
+          "sha256": "5bc150a22f9363ab1551c773282bd5da286cad2534304e2b24f12fbbca1e9d38",
+          "triangles": 5632
+        }
+      ]
+    },
+    {
+      "slug": "glass-bus-shelter",
+      "name": "Glass Bus Shelter",
+      "category": "road",
+      "tags": [
+        "bus shelter",
+        "bus stop",
+        "shelter",
+        "public transport",
+        "street furniture",
+        "glass",
+        "steel",
+        "bench",
+        "light box",
+        "city",
+        "street",
+        "road"
+      ],
+      "description": "Modern city bus shelter, 4 m wide, 1.5 m deep and 2.5 m high, with a cantilevered glass roof and an anthracite steel frame. Toughened glass walls with a frosted dot band, a wooden bench, a glowing blank light box, a route map frame, a timetable display and a litter bin, lightly weathered.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-11-08",
+      "updated": "2026-11-08",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 4.637,
+        "y": 2.5,
+        "z": 1.662
+      },
+      "parts": [],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/glass-bus-shelter/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/glass-bus-shelter/v1/lod0.glb",
+          "bytes": 5481600,
+          "sha256": "f418ddd3ac79f943fa701999a0f1673904abcba1e84a9a5e77e462a1f9062906",
+          "triangles": 30452
+        },
+        {
+          "lod": 1,
+          "path": "/models/glass-bus-shelter/v1/lod1.glb",
+          "bytes": 1089776,
+          "sha256": "bbfcabc02df73ca5ed528fde1e3da22fc472c1a23dc8e52219e6c6de85c1f67b",
+          "triangles": 12688
+        },
+        {
+          "lod": 2,
+          "path": "/models/glass-bus-shelter/v1/lod2.glb",
+          "bytes": 304700,
+          "sha256": "312af0fa500aefcad1df5f5e713762f7b18f97a3ace237ab3f6b64fab8589597",
+          "triangles": 1786
+        }
+      ]
+    },
+    {
+      "slug": "light-helicopter",
+      "name": "Light Helicopter",
+      "category": "vehicles",
+      "tags": [
+        "vehicle",
+        "aircraft",
+        "helicopter",
+        "light helicopter",
+        "rotorcraft",
+        "flight",
+        "city",
+        "rescue"
+      ],
+      "description": "Five-seat single-engine light helicopter, 9.8 m long with a 10.4 m three-blade main rotor. White over navy with a large glazed cabin, skid gear and a furnished cockpit. Rotors spin and all four cabin doors open.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-10-27",
+      "updated": "2026-10-27",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 9.073,
+        "y": 3.165,
+        "z": 9.886
+      },
+      "parts": [
+        "main_rotor",
+        "main_rotor_hub",
+        "main_rotor_blades",
+        "tail_rotor",
+        "tail_rotor_hub",
+        "tail_rotor_blades",
+        "door_FL",
+        "door_FR",
+        "door_RL",
+        "door_RR"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/light-helicopter/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/light-helicopter/v1/lod0.glb",
+          "bytes": 3503220,
+          "sha256": "6b8e4615895e827112c53a34f028d83e4b702ad857587b18454eac97b65912a0",
+          "triangles": 71420
+        },
+        {
+          "lod": 1,
+          "path": "/models/light-helicopter/v1/lod1.glb",
+          "bytes": 1285268,
+          "sha256": "95020b551141f45da070d03e0932bc8d0602494a657c048a920f42e526dae2d8",
+          "triangles": 21926
+        },
+        {
+          "lod": 2,
+          "path": "/models/light-helicopter/v1/lod2.glb",
+          "bytes": 438596,
+          "sha256": "54fbab28e99c91bb080a0fcb56d16cc1392231ea8296ae863b7984c2f5b4c2f2",
+          "triangles": 3912
+        }
+      ]
+    },
+    {
+      "slug": "sport-motorcycle",
+      "name": "Sport Motorcycle",
+      "category": "vehicles",
+      "tags": [
+        "vehicle",
+        "motorcycle",
+        "sport bike",
+        "superbike",
+        "motorbike",
+        "two-wheeler",
+        "road",
+        "fairing"
+      ],
+      "description": "Generic full-fairing 1000 cc-class sport motorcycle, 2.05 m long. Pearl white with graphite and copper accents, a twin-lamp nose, clip-on bars, an alloy beam frame, braced swingarm, twin drilled front discs and an underseat exhaust, lightly road-dusted.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-10-28",
+      "updated": "2026-10-28",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 0.703,
+        "y": 1.091,
+        "z": 2.047
+      },
+      "parts": [
+        "fork",
+        "wheel_F",
+        "wheel_R",
+        "kickstand"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/sport-motorcycle/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/sport-motorcycle/v1/lod0.glb",
+          "bytes": 2755884,
+          "sha256": "4dad743176abd8a32cec49b4753944d0e2dd0edb09a64ea33b89605017422957",
+          "triangles": 53948
+        },
+        {
+          "lod": 1,
+          "path": "/models/sport-motorcycle/v1/lod1.glb",
+          "bytes": 1232956,
+          "sha256": "7274c101c9e7c105d15d2c718c8493a4d125a0093a0a640f7083fc93167d347b",
+          "triangles": 20412
+        },
+        {
+          "lod": 2,
+          "path": "/models/sport-motorcycle/v1/lod2.glb",
+          "bytes": 259092,
+          "sha256": "ed1736e6d4db273d8cdc7f53ebb9405a63c3bdf4ffafc500c094067259bf02d5",
+          "triangles": 5704
+        }
+      ]
+    },
+    {
+      "slug": "yellow-taxi",
+      "name": "Yellow Taxi Cab",
+      "category": "vehicles",
+      "tags": [
+        "vehicle",
+        "car",
+        "taxi",
+        "cab",
+        "sedan",
+        "traffic",
+        "city",
+        "downtown",
+        "urban"
+      ],
+      "description": "Generic full-size four-door sedan taxi, 5.05 m long and 1.87 m wide, in taxi yellow. A black checker band along the doors, a blank light box on the roof and a plain door panel for a fleet number. Wheels and the left-hand-drive steering wheel turn.",
+      "license": "CC0-1.0",
+      "version": 1,
+      "changes": "First release.",
+      "created": "2026-10-27",
+      "updated": "2026-10-27",
+      "units": "meters",
+      "up": "+Y",
+      "forward": "+Z",
+      "dimensions": {
+        "x": 2.13,
+        "y": 1.665,
+        "z": 5.05
+      },
+      "parts": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel"
+      ],
+      "animations": [],
+      "wind": false,
+      "preview": "/models/yellow-taxi/v1/preview.webp",
+      "files": [
+        {
+          "lod": 0,
+          "path": "/models/yellow-taxi/v1/lod0.glb",
+          "bytes": 695120,
+          "sha256": "6d114a2a0ea32bd8334336012c6f436a3b4f88665f4112779049166172c28377",
+          "triangles": 39690
+        },
+        {
+          "lod": 1,
+          "path": "/models/yellow-taxi/v1/lod1.glb",
+          "bytes": 231024,
+          "sha256": "23518a861cc6f2ca6e69aa1cff0141061f2eca29b64f09aa9383b2b7f73b07ad",
+          "triangles": 10092
+        },
+        {
+          "lod": 2,
+          "path": "/models/yellow-taxi/v1/lod2.glb",
+          "bytes": 77060,
+          "sha256": "8bed0ac4b1d3abd1da21c00209e054b09a383a70c6af15bc44b82fd9263d6dfb",
+          "triangles": 3408
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,618 @@
+{
+  "status": "meshopt_decode_verified_ktx2_headers_inspected",
+  "nativePackIntegrated": false,
+  "textureTranscodeVerified": false,
+  "totalDecodedBytes": 10860910,
+  "decodedViews": 1816,
+  "files": [
+    {
+      "path": "city-bicycle/lod0.glb",
+      "decodedMeshoptViews": 60,
+      "decodedGeometryBytes": 1077008,
+      "decodedSHA256": "97717364d28fad3f35b58cf1aa3ebf64002babe517a34b226d787fb7ac08f7fd",
+      "ktx2": [
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "city-bicycle/lod1.glb",
+      "decodedMeshoptViews": 57,
+      "decodedGeometryBytes": 296924,
+      "decodedSHA256": "46d41607d538b1d3d4dc13dbc8a0276bf87fa808770bba1446cbfb3fe90ce129",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "city-bicycle/lod2.glb",
+      "decodedMeshoptViews": 55,
+      "decodedGeometryBytes": 174888,
+      "decodedSHA256": "3a2973a43e061ddc0151cbc1021d6344b76f0f7df6a3a7c6c28473650897c509",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 256,
+          "height": 256,
+          "levels": 9,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "city-bus/lod0.glb",
+      "decodedMeshoptViews": 110,
+      "decodedGeometryBytes": 606742,
+      "decodedSHA256": "599b2d2ec6b4f0b020b4b910be24b0a41575998787d9b0e5ee94a5adedbf480c",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "city-bus/lod1.glb",
+      "decodedMeshoptViews": 97,
+      "decodedGeometryBytes": 220094,
+      "decodedSHA256": "367781d9dae8e63dcffd68d9cd914208ee430524ef8b053f3b4126dd67cfae8d",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "city-bus/lod2.glb",
+      "decodedMeshoptViews": 82,
+      "decodedGeometryBytes": 80944,
+      "decodedSHA256": "4ba55d5e7de23cfa90ebadb84b247674637d0db684d728b1756568c7a26664a9",
+      "ktx2": [
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "family-sedan/lod0.glb",
+      "decodedMeshoptViews": 272,
+      "decodedGeometryBytes": 2150016,
+      "decodedSHA256": "e1870d6fcc0c1901803a3687ea0faffa203bbd49231530e3663cac7500076948",
+      "ktx2": [
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "family-sedan/lod1.glb",
+      "decodedMeshoptViews": 250,
+      "decodedGeometryBytes": 880502,
+      "decodedSHA256": "a2945544536f6db70634f36d651d2d6b5646ede3d32b46dbff17849a01a6012d",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "family-sedan/lod2.glb",
+      "decodedMeshoptViews": 115,
+      "decodedGeometryBytes": 97828,
+      "decodedSHA256": "e4f0fbd1657768073caae5033de38d0c26499abf84fa6cac61d73c16814879cd",
+      "ktx2": [
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "glass-bus-shelter/lod0.glb",
+      "decodedMeshoptViews": 18,
+      "decodedGeometryBytes": 586604,
+      "decodedSHA256": "b456dc49acd0cd9bc672d100347cd6a5f2729150d834e6d8c94b25930e127dea",
+      "ktx2": [
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 1536,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 1536,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "glass-bus-shelter/lod1.glb",
+      "decodedMeshoptViews": 18,
+      "decodedGeometryBytes": 271936,
+      "decodedSHA256": "a017ebdf12ecb06f4f34a6583b74cd79307fc24bf60febc52adfc21d0093d679",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 768,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 768,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 1
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "glass-bus-shelter/lod2.glb",
+      "decodedMeshoptViews": 14,
+      "decodedGeometryBytes": 54156,
+      "decodedSHA256": "8fbaba893a8546fce84af76fcdf2e3c9e7c1ed0a2a0a61dde79eca1febaf830f",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 256,
+          "height": 256,
+          "levels": 9,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 512,
+          "height": 384,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 512,
+          "height": 384,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 1
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "light-helicopter/lod0.glb",
+      "decodedMeshoptViews": 105,
+      "decodedGeometryBytes": 1001892,
+      "decodedSHA256": "9de6f0f8b5bd2e8cfe351ceaa1c73ac7f4fc6b9e0b372fd8fcf4e95117a03c45",
+      "ktx2": [
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "light-helicopter/lod1.glb",
+      "decodedMeshoptViews": 106,
+      "decodedGeometryBytes": 332652,
+      "decodedSHA256": "81791ac2225d1464a4baa66b602c82a0c5482fce91b979caa374f120d32f4d4c",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "light-helicopter/lod2.glb",
+      "decodedMeshoptViews": 78,
+      "decodedGeometryBytes": 75000,
+      "decodedSHA256": "9756cdc416d7dc802b0cc5cc9540c5be73176b339628cbcf3f0b67521c20b958",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "sport-motorcycle/lod0.glb",
+      "decodedMeshoptViews": 44,
+      "decodedGeometryBytes": 1390056,
+      "decodedSHA256": "0793afc41c3e2bb8d5d68fcc7a97391aeea1d73455954e6c536e7c9767507141",
+      "ktx2": [
+        {
+          "width": 1536,
+          "height": 1536,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 2048,
+          "height": 2048,
+          "levels": 12,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "sport-motorcycle/lod1.glb",
+      "decodedMeshoptViews": 44,
+      "decodedGeometryBytes": 593692,
+      "decodedSHA256": "a295859a25e6b4e37f9080e384f1c5e47e225461a3285bd227aa5e5d42e3ed50",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "sport-motorcycle/lod2.glb",
+      "decodedMeshoptViews": 44,
+      "decodedGeometryBytes": 158904,
+      "decodedSHA256": "b09cf331c3bb798c1c31d6af2bf217c18538f0911fd8e35f335927fe54f00b9d",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 1
+        },
+        {
+          "width": 256,
+          "height": 256,
+          "levels": 9,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "yellow-taxi/lod0.glb",
+      "decodedMeshoptViews": 99,
+      "decodedGeometryBytes": 601248,
+      "decodedSHA256": "737eb4f4f199051080420fcb9e4f913d5d8bb9ba7db3ba378da3483d16f11e36",
+      "ktx2": [
+        {
+          "width": 1024,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "yellow-taxi/lod1.glb",
+      "decodedMeshoptViews": 81,
+      "decodedGeometryBytes": 157536,
+      "decodedSHA256": "b86e9bd656b826ccedea14187981516281f7bb4cf8130ac8b77c5cce51167669",
+      "ktx2": [
+        {
+          "width": 512,
+          "height": 512,
+          "levels": 10,
+          "vkFormat": 0,
+          "supercompression": 2
+        },
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    },
+    {
+      "path": "yellow-taxi/lod2.glb",
+      "decodedMeshoptViews": 67,
+      "decodedGeometryBytes": 52288,
+      "decodedSHA256": "e3a58f4280c83bba6723a9f4300bd8913427e38de37ff84518e987c694ca3607",
+      "ktx2": [
+        {
+          "width": 256,
+          "height": 1024,
+          "levels": 11,
+          "vkFormat": 0,
+          "supercompression": 2
+        }
+      ],
+      "unknownRequiredExtensions": [],
+      "triangleCountAgrees": true
+    }
+  ]
+}
