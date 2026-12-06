@@ -379,15 +379,33 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
 }
 
+// Decode numeric float lanes exactly; source morphs are applied before
+// the existing two-bone skinning. Zero-filled legacy lanes are neutral.
+inline float v13SignedField(uint v,uint bits){
+ uint sign=1u<<(bits-1u);
+ return float(int(v&((sign<<1u)-1u))-((v&sign)!=0u?int(sign<<1u):0));
+}
+inline float3 v13CrowdRest(float4 a,float4 b,float4 skin,uint identity){
+ uint h=identity*747796405u+2891336453u;
+ h=((h>>((h>>28u)+4u))^h)*277803737u;h=(h>>22u)^h;
+ float hair=float((h>>8u)&255u)/255.0f;
+ float girth=.91f+.20f*float((h>>16u)&255u)/255.0f;
+ uint hd=uint(b.w),gd=uint(skin.w);
+ float3 delta=float3(v13SignedField(hd,8u),v13SignedField(hd>>8u,8u),v13SignedField(hd>>16u,8u))*.006f;
+ float3 axis=float3(v13SignedField(gd,12u),0,v13SignedField(gd>>12u,12u))/4096.0f;
+ float amount=a.w>=7.0f?max(0.0f,hair*2.0f-1.0f):min(1.0f,hair*2.0f)-.4f;
+ return a.xyz+axis*(girth-1.0f)+delta*amount;
+}
 vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
  constant float4 *instances [[buffer(4)]],constant uint *identities [[buffer(5)]]){
  float4 origin=instances[iid*2],frame=instances[iid*2+1];
  float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
+ float3 rest=v13CrowdRest(a,b,skin,identities[iid]);
  uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
  float3 pp[3],nn[3];uint frames[3]={0u,f0,f1};
  for(uint k=0;k<3;k++){
-    pp[k]=mix(personBone(poses,frames[k],i,a.xyz,false),personBone(poses,frames[k],j,a.xyz,false),skin.z);
+    pp[k]=mix(personBone(poses,frames[k],i,rest,false),personBone(poses,frames[k],j,rest,false),skin.z);
     nn[k]=mix(personBone(poses,frames[k],i,b.xyz,true),personBone(poses,frames[k],j,b.xyz,true),skin.z);
  }
  float3 p=mix(pp[0],mix(pp[1],pp[2],frame.z),frame.w),n=mix(nn[0],mix(nn[1],nn[2],frame.z),frame.w);
@@ -523,7 +541,19 @@ fragment float4 nycV13DetailedActorFragment(StaticOut in [[stage_in]],depth2d<fl
        }
        if(part==2u)base=mix(base,v9EnvRGB(0x28292b),(1-smoothstep(.025f,.045f,p.y))*detail);
     }else if(part>=6u){rough=.72f;base*=mix(1.0f,.90f+.20f*v11FilteredNoise(float2(p.x+p.z,p.y),100.0f),detail);}
-    else rough=.55f;
+    else {
+       rough=.55f;
+       if(part==5u){
+          float front=smoothstep(.06f,.08f,p.z);
+          float eyeX=abs(abs(p.x)-.031f);
+          float eye=(1-smoothstep(.006f,.011f,eyeX))*(1-smoothstep(.002f,.0055f,abs(p.y-1.627f)))*front;
+          float brow=(1-smoothstep(.01f,.016f,eyeX))*(1-smoothstep(.0012f,.0035f,abs(p.y-1.646f)))*front;
+          float mouth=(1-smoothstep(.014f,.022f,abs(p.x)))*(1-smoothstep(.0015f,.0045f,abs(p.y-1.549f)))*front;
+          float faceDetail=1-smoothstep(3.0f,12.0f,length(in.viewVector));
+          base*=1-(.66f*eye+.40f*brow)*faceDetail;
+          base=mix(base,base*v9EnvRGB(0xb06a5c)*1.15f,mouth*.55f*faceDetail);
+       }
+    }
  }else if(kind>=200u&&kind<204u){
     bool tire=in.rgb==0x202126u||in.rgb==0x252525u;
     bool alloy=in.rgb==0xaab6bdu||in.rgb==0x91a6b1u||in.rgb==0x58666eu;
