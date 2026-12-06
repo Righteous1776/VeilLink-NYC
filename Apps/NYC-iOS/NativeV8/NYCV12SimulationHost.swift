@@ -199,10 +199,17 @@ final class V12SimulationHost {
     private func updateAudio(_ f:V12SimulationFrame,epoch:UInt64,pressure:UInt32){
         let enable=model.journal.accepts(epoch) && model.journal.hasCurrentRenderProof() && model.wantsSound()
         audio.setActive(enable,epoch:epoch)
-        guard enable,f.interior==nil,let camera=f.camera else{audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0;return}
+        guard enable else{audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0;return}
         audioElapsed+=f.timestep
         guard audioElapsed>=0.1-1e-10 else{return}
         audioElapsed=max(0,audioElapsed-0.1)
+        if let room=f.interior{
+            let zone=V13AcousticZone(rawValue:room.room.rawValue+2) ?? .lobby
+            audio.submit(audioMixer.sampleIndoor(zone:zone,x:room.x,z:room.z,yaw:Double(f.yaw),dt:0.1,pressure:pressure),epoch:epoch)
+            return
+        }
+        audioMixer.leaveIndoor()
+        guard let camera=f.camera else{return}
         let active=f.active,angle=Double(camera.yaw),distance=Double(camera.distance)
         let flying=active == .helicopter,walking=active == .walk,riding=active == .bicycle || active == .motorcycle
         let ground=flying ? f.flight.altitude:riding ? f.ride.groundY:walking ? f.walk.groundY:f.drive.groundY
@@ -211,7 +218,7 @@ final class V12SimulationHost {
         let speed=flying ? abs(f.flight.speed):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
-        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure),epoch:epoch)
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:active == .sedan && distance<0 ? .cabin:.outdoor),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)
