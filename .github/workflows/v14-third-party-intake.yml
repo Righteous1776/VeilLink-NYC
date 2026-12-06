@@ -1,0 +1,44 @@
+name: V14 Third-party Asset Intake
+on:
+  push:
+    branches: ['assets/third-party-v14']
+    paths:
+      - 'third_party/asset_staging/intake-tevy-v1.py'
+      - 'third_party/asset_staging/inspect-tevy-meshopt.mjs'
+      - '.github/workflows/v14-third-party-intake.yml'
+permissions:
+  contents: write
+concurrency:
+  group: v14-third-party-intake
+  cancel-in-progress: false
+jobs:
+  intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify pinned public catalog and download 21 GLBs
+        run: python3 third_party/asset_staging/intake-tevy-v1.py
+      - name: Install existing pinned offline decoder
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Decode meshopt and inspect embedded texture headers
+        run: node third_party/asset_staging/inspect-tevy-meshopt.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Tevy-Verified-Intake
+          path: third_party/asset_staging/tevy-v1/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Commit verified raw assets to staging branch only
+        run: |
+          git config user.name "NYC Asset Intake"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add third_party/asset_staging/tevy-v1/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Stage publisher-hash-verified V14 realistic GLBs and offline decode evidence"
+          git push origin HEAD:refs/heads/assets/third-party-v14
