@@ -52,3 +52,29 @@ test('source fence geometry preserves apertures, rails and original bounds',()=>
  assert.ok(Math.abs(area-(2.6*.10+(.52+.0884)*.885+.0884*.015))<1e-6);
  assert.throws(()=>bakeIronFence(THREE,new Geometry()),/source fence attributes/);
 });
+
+test('native glass half-planes match original car layout and polygon margins',async()=>{
+ const source=await readFile('Engine/Scene/js/actor-models.js','utf8');
+ const shader=await readFile('Apps/NYC-iOS/NativeV8/NYCV8Actors.metal','utf8');
+ const i=source.indexOf('const BODY_SPECS'),j=source.indexOf('// Section winding',i);
+ const a=source.indexOf('function polygonPlanes'),b=source.indexOf('const coverage',a);
+ assert.ok(i>=0&&j>i&&a>=0&&b>a);
+ // Execute only the repository's pure source layout math; no browser,
+ // Three.js, file IO, or network is needed by the extracted functions.
+ const original=new Function(source.slice(i,j)+source.slice(a,b)+`
+ return ['sedan','suv'].map(name=>{
+ const spec=BODY_SPECS[name],L=carLayout(spec),cab=spec.cabin,bc=L.belt.cowl,bd=L.belt.deck,rf=L.rail.front,rm=L.rail.mid,rr=L.rail.rear;
+ const side=[[cab.cowl,bc.y],[cab.roofFront,rf.y],[L.rail.roofMid,rm.y],[cab.roofRear,rr.y],[cab.deck,bd.y]];
+ const front=[[-1,cab.cowl],[-1,cab.roofFront],[rf.x,cab.roofFront],[bc.x,cab.cowl]];
+ const rear=[[-1,cab.roofRear],[-1,cab.deck],[bd.x,cab.deck],[rr.x,cab.roofRear]];
+ return [polygonPlanes(side,[.05,.03,.03,.065,.02]),polygonPlanes(side,[.034,.016,.016,.05,.004]),polygonPlanes(front,[0,.045,.06,.05]),polygonPlanes(front,[0,.03,.045,.035]),polygonPlanes(rear,[0,.045,.065,.05]),polygonPlanes(rear,[0,.03,.05,.035])].flat();
+ });`)();
+ for(const [index,name] of ['sedan','utility'].entries()){
+  const anchor='const float3 '+name+'[26]={';
+  const start=shader.indexOf(anchor);assert.ok(start>=0);
+  const end=shader.indexOf('};',start);assert.ok(end>start);
+  const rows=[...shader.slice(start,end).matchAll(/float3\(([^)]+)\)/g)].map(m=>m[1].split(',').map(parseFloat));
+  assert.equal(rows.length,26);
+  for(let k=0;k<26;k++)for(let c=0;c<3;c++)assert.ok(Math.abs(rows[k][c]-original[index][k][c])<1e-7);
+ }
+});
