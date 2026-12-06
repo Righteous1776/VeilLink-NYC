@@ -10,7 +10,14 @@ export function buildFurniture(templates){
   const architecture=t.name.startsWith('Architecture-');
   if(architecture&&v.some((x,i)=>i%4===3&&(!Number.isInteger(x)||x<0||x>0xffffff)))throw Error('architecture UV encoding');
   const mesh=Buffer.alloc(v.length*4);
-  for(let i=0;i<v.length;i++){if(!Number.isFinite(v[i])||Math.abs(v[i])>1e6)throw Error('furniture vertex');mesh.writeFloatLE(v[i],i*4);}
+  for(let i=0;i<v.length;i++){
+   // XYZ are coordinates. Architectural W is an exact unsigned 24-bit
+   // numeric payload, not a coordinate. Keep the original limit for XYZ
+   // and non-architectural records.
+   const payload=architecture&&i%4===3;
+   if(!Number.isFinite(v[i])||(payload?(!Number.isInteger(v[i])||v[i]<0||v[i]>0xffffff):Math.abs(v[i])>1e6))throw Error('furniture vertex');
+   mesh.writeFloatLE(v[i],i*4);
+  }
   const n=v.length/4;
   types.push({name:t.name,offset:meshOffset,vertices:n});
   meshes.push(mesh);meshOffset+=mesh.length;
