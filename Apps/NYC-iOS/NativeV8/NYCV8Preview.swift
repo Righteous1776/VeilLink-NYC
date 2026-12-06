@@ -239,7 +239,9 @@ final class NYCV8PreviewModel: ObservableObject {
         guard mobility.generation==generation,mobility.active == .walk,mobility.pending==nil else{return false}
         interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
-    func publishInterior(_ state:V13InteriorState?,notice:String?){
+    private var domainReceipts=V13DomainReceiptGate()
+    func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt){
+        guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return}
         let title=state?.room.title,prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
@@ -1652,7 +1654,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
-                            model.publishInterior(nil,notice:frame.interiorNotice)
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
@@ -1751,7 +1753,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if publish{
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.publishInterior(indoor,notice:frame.interiorNotice)
+                    model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt)
                     model.speedKPH=0
                 }
                 self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
