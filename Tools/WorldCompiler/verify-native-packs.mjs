@@ -8,6 +8,7 @@ import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
 import {verifyLandUse} from './urban-environment.mjs';
 import {verifyLibertyEnhancement} from './liberty-hd.mjs';
+import {verifyWaterWaveMips} from './water-wave.mjs';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
 const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
 if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates,stores'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,buildings.js,tsl-materials.js')throw Error('source artwork index');
@@ -28,6 +29,21 @@ for(const [name,w,h,slices,mips] of [['billboards',512,256,6,10],['plates',128,6
  }
  if(distinct.size!==slices)throw Error('duplicate artwork '+name);
 }
+
+const wave=JSON.parse(await readFile(resolve(dir,'water-wave.index.json'),'utf8'));
+const waveBytes=await readFile(resolve(dir,'water-wave.rgba16f'));
+const waveSource=await readFile(resolve('Engine/Scene/js','tsl-materials.js'));
+const digest=b=>createHash('sha256').update(b).digest('hex');
+if(wave.schema!=='nyc-source-water-wave.v1'||wave.format!=='rgba16float-le'||wave.width!==256||wave.height!==256||wave.mips!==9||wave.bytes!==699048||waveBytes.length!==wave.bytes||digest(waveBytes)!==wave.sha256||digest(waveSource)!==wave.sourceSHA256)throw Error('original FFT wave asset integrity');
+let waveOffset=0;
+const waveLevels=Array.from({length:9},(_,level)=>{
+ const width=256>>level,data=new Uint16Array(width*width*4);
+ for(let i=0;i<data.length;i++){data[i]=waveBytes.readUInt16LE(waveOffset);waveOffset+=2;}
+ return {width,height:width,data};
+});
+const waveStats=verifyWaterWaveMips(waveLevels);
+if(waveOffset!==waveBytes.length||JSON.stringify(wave.statistics)!==JSON.stringify(waveStats))throw Error('original FFT wave statistics');
+console.log('Original FFT wave moments verified: '+JSON.stringify(waveStats));
 
 const packs=[['lines','nyc-native-lines.v1',64,48],['massing','nyc-native-massing.v2',64,48],['skyline','nyc-native-massing.v2',256,48],['static','nyc-native-static.v1',64,48],['scenery','nyc-native-static.v1',64,48],['street','nyc-native-static.v1',64,48],['boroughs','nyc-native-boroughs.v1',256,64],['terrain','nyc-native-static.v1',256,48]];
 for(const [name,schema,cell,record] of packs){
