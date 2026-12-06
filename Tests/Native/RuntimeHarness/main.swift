@@ -344,3 +344,29 @@ precondition(domainGate.accept(epoch:1,frame:11))
 precondition(domainGate.accept(epoch:2,frame:12))
 precondition(!domainGate.accept(epoch:1,frame:13))
 print("V13 05J ordered domain receipts PASS")
+
+let perfTrace=V12DeviceTrace()
+perfTrace.start(now:10)
+let perfResource=V12ResourceAuthority.Sample(nearCPU:100,coarseCPU:50,nearGPU:80,coarseGPU:40,hdr:20,shadow:10,metalAllocated:200,headroom:1000,nearBudget:200,pendingIO:2,epoch:7,timestamp:10)
+func perfSample(_ now:Double,_ epoch:UInt64,_ level:Double?,_ resource:V12ResourceAuthority.Sample?,_ age:Double?){
+    let p=V12DeviceTrace.Perf10(targetFPS:60,lowPowerMode:true,batteryLevel:level,batteryState:1,resourceAgeSeconds:age,resource:resource,leasedBytes:20,ioBytes:40,unfinishedIO:2,allocationDenied:1,ioDenied:2)
+    perfTrace.sample(now:now,active:true,epoch:epoch,phase:"running",mode:"walk",completed:0,submitted:0,backpressure:0,headroom:nil,footprint:nil,metalAllocated:nil,cacheBytes:nil,thermal:0,perf10:p)
+}
+perfSample(10,7,0.75,perfResource,0)
+perfSample(11,7,nil,nil,nil)
+perfSample(12,7,1.5,nil,nil)
+perfSample(13,8,0.75,perfResource,2)
+let perfReport=perfTrace.report()
+precondition(perfReport.samples[0].perf10?.resource?.nearCPU==100 && perfReport.samples[0].perf10?.targetFPS==60)
+precondition(perfReport.samples[1].perf10?.batteryLevel==nil && perfReport.samples[1].perf10?.lowPowerMode==true)
+precondition(perfReport.samples[2].perf10==nil && perfReport.samples[3].perf10==nil)
+let perfEncoded=try JSONEncoder().encode(perfReport)
+let perfDecoded=try JSONDecoder().decode(V12DeviceTrace.Report.self,from:perfEncoded)
+precondition(perfDecoded.samples[0].perf10?.ioBytes==40)
+var oldReport=try JSONSerialization.jsonObject(with:perfEncoded) as! [String:Any]
+var oldIntervals=oldReport["samples"] as! [[String:Any]]
+for i in oldIntervals.indices{oldIntervals[i].removeValue(forKey:"perf10")}
+oldReport["samples"]=oldIntervals
+let oldDecoded=try JSONDecoder().decode(V12DeviceTrace.Report.self,from:JSONSerialization.data(withJSONObject:oldReport))
+precondition(oldDecoded.samples.allSatisfy{$0.perf10==nil})
+print("V13 PERF10 additive telemetry: valid resource, unknown battery, invalid range, stale epoch and legacy export decode PASS")

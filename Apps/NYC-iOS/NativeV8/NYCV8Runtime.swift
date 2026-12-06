@@ -600,7 +600,28 @@ final class V12DeviceTrace {
         let outputTypes:[String]
         let routeSpatial,headTrackingRequested,engineRunning,wanted,interrupted:Bool
     }
+    // Optional additive PERF10 fields: old schema-1 exports remain readable.
+    struct Perf10:Codable {
+        let targetFPS:Int
+        let lowPowerMode:Bool
+        let batteryLevel:Double?
+        let batteryState:Int?
+        let resourceAgeSeconds:Double?
+        let resource:V12ResourceAuthority.Sample?
+        let leasedBytes,ioBytes,unfinishedIO:Int
+        let allocationDenied,ioDenied:UInt64
+        var valid:Bool{
+            (1...240).contains(targetFPS) &&
+            (batteryLevel.map{$0.isFinite && (0...1).contains($0)} ?? true) &&
+            (batteryState.map{(1...3).contains($0)} ?? true) &&
+            (resourceAgeSeconds.map{$0.isFinite && (0...2.5).contains($0)} ?? true) &&
+            (resource == nil) == (resourceAgeSeconds == nil) &&
+            (resource?.valid ?? true) &&
+            [leasedBytes,ioBytes,unfinishedIO].allSatisfy{$0>=0 && $0<=Int.max/16}
+        }
+    }
     struct Interval:Codable {
+        let perf10:Perf10?
         let elapsed,duration:Double
         let active,continuous:Bool
         let epoch:UInt64
@@ -662,7 +683,7 @@ final class V12DeviceTrace {
         motion=(epoch,tick,mode,x,z)
     }
     func audio(_ state:Audio){lock.lock();defer{lock.unlock()};latestAudio=state}
-    func sample(now:Double,active:Bool,epoch:UInt64,phase:String,mode:String,completed:UInt64,submitted:UInt64,backpressure:UInt64,headroom:UInt64?,footprint:UInt64?,metalAllocated:Int?,cacheBytes:Int?,thermal:Int){
+    func sample(now:Double,active:Bool,epoch:UInt64,phase:String,mode:String,completed:UInt64,submitted:UInt64,backpressure:UInt64,headroom:UInt64?,footprint:UInt64?,metalAllocated:Int?,cacheBytes:Int?,thermal:Int,perf10:Perf10?=nil){
         lock.lock();defer{lock.unlock()}
         guard recording,let began,now.isFinite,now>=began else{return}
         if let last,now<=last{return}
@@ -670,7 +691,10 @@ final class V12DeviceTrace {
         let continuous=active && lastActive && lastEpoch==epoch && duration>0 && duration<=2.5
         var fps:Double?
         if continuous,let prior=intervals.last,completed>=prior.completed{fps=Double(completed-prior.completed)/duration}
-        intervals.append(.init(elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
+        let validatedPerf10=perf10.flatMap{p in
+            p.valid && (p.resource.map{$0.epoch==epoch && now >= $0.timestamp && abs((now-$0.timestamp)-(p.resourceAgeSeconds ?? -1))<0.001} ?? true) ? p : nil
+        }
+        intervals.append(.init(perf10:validatedPerf10,elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
             tick:motion?.epoch==epoch ? motion?.tick:nil,completed:completed,submitted:submitted,backpressure:backpressure,
             completedFPS:fps,cpuP50:cpu.percentile(0.5),cpuP95:cpu.percentile(0.95),cpuP99:cpu.percentile(0.99),
             gpuP50:gpu.percentile(0.5),gpuP95:gpu.percentile(0.95),gpuP99:gpu.percentile(0.99),cpuCount:cpu.count,gpuCount:gpu.count,

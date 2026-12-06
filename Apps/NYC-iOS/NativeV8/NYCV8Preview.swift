@@ -146,10 +146,21 @@ final class NYCV8PreviewModel: ObservableObject {
             persist()
         }
     }
+    // Only the explicit recording session enables battery monitoring.
+    private var previousBatteryMonitoring:Bool?
     func startDeviceRecording(){
+        guard !journal.deviceTrace.isRecording else{return}
+        previousBatteryMonitoring=UIDevice.current.isBatteryMonitoringEnabled
+        UIDevice.current.isBatteryMonitoringEnabled=true
         journal.deviceTrace.start(now:ProcessInfo.processInfo.systemUptime);deviceRecording=true
     }
-    func stopDeviceRecording(){journal.deviceTrace.stop();deviceRecording=false}
+    func stopDeviceRecording(){
+        journal.deviceTrace.stop();deviceRecording=false
+        if let previousBatteryMonitoring{
+            UIDevice.current.isBatteryMonitoringEnabled=previousBatteryMonitoring
+            self.previousBatteryMonitoring=nil
+        }
+    }
     private func processFootprint()->UInt64?{
         var info=task_vm_info_data_t()
         let capacity=MemoryLayout<task_vm_info_data_t>.size/MemoryLayout<integer_t>.size
@@ -160,14 +171,23 @@ final class NYCV8PreviewModel: ObservableObject {
         return result==KERN_SUCCESS && count>=mach_msg_type_number_t(capacity) ? UInt64(info.phys_footprint):nil
     }
     func sampleDeviceRecording(active:Bool){
-        guard journal.deviceTrace.isRecording else{if deviceRecording{deviceRecording=false};return}
+        guard journal.deviceTrace.isRecording else{if deviceRecording{stopDeviceRecording()};return}
         let epoch=journal.scope(),state=journal.snapshot(),pacing=frameGovernor.snapshot()
-        let sample=journal.resources.snapshot().sample
-        let resource=sample?.epoch==epoch ? sample:nil
+        let ledger=journal.resources.snapshot(),now=ProcessInfo.processInfo.systemUptime
+        let resource=ledger.sample.flatMap{r in
+            r.epoch==epoch && now>=r.timestamp && now-r.timestamp<=2.5 ? r : nil
+        }
         let available=UInt64(os_proc_available_memory())
-        journal.deviceTrace.sample(now:ProcessInfo.processInfo.systemUptime,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
+        let level=Double(UIDevice.current.batteryLevel),batteryState=UIDevice.current.batteryState
+        let perf=V12DeviceTrace.Perf10(targetFPS:pacing.targetFPS,lowPowerMode:ProcessInfo.processInfo.isLowPowerModeEnabled,
+            batteryLevel:level.isFinite && (0...1).contains(level) ? level:nil,
+            batteryState:batteryState == .unknown ? nil:batteryState.rawValue,
+            resourceAgeSeconds:resource.map{now-$0.timestamp},resource:resource,
+            leasedBytes:ledger.leasedBytes,ioBytes:ledger.ioBytes,unfinishedIO:ledger.unfinishedIO,
+            allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied)
+        journal.deviceTrace.sample(now:now,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
             completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
-            metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue)
+            metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf)
     }
     func sampleQAEvidence(){
         guard qaEvidenceEnabled else{return}
@@ -693,7 +713,7 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{resetInput(cancel:true);model.lifecycle(active:false)}
+        .onDisappear{resetInput(cancel:true);model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}

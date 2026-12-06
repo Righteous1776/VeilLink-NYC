@@ -320,3 +320,6 @@ Owner requested continuation of original asset parity. Audited buildings.js bloc
 
 ## Batch 10 authorization — PERF10
 Owner established a dedicated performance and resource governance batch covering memory/OOM, thermals/throttling, stutter/frame drops, flicker, battery and manual configuration. Canonical scope, gates and proposed targets: [V13_PERF10.md](V13_PERF10.md). Batch 09 remains open at 09D50; independent Batch 10 baseline work may proceed with explicit scopes. This is planning, not implementation or acceptance.
+
+## 09D50 observation — dense-cell blocker persists
+- Actual CI 47601206053 / job 145929588437: Node 45/45, Python 5/5, C++ PASS; all 1,362,491 scenery triangles transferred in 128.80s, max RSS 1,270,096 KiB. Slab compiler rejects cell (3,32) at unchanged 1 MiB bound, 5.93s, max RSS 1,601,804 KiB vs earlier failed 2,303,792 KiB. Earlier rejection confounds RSS/time comparison; not full-pack performance. Keep 09D50 open; lossless dense cell paging/partition requires coordinated compiler/index/runtime/render admission changes. PERF10 telemetry work may proceed independently.
