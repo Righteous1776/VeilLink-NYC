@@ -232,8 +232,30 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         float plateR=v13BusRect(float2(p.x,p.y-(suv?.82f:.68f)),float2(.145f,.052f),.009f)*rear;
         float bars=.35f+.40f*smoothstep(.25f,.60f,fract(p.y*85.0f));
         color=mix(color,v9EnvRGB(0x15191e)*bars,max(grille,lower)*nearDetail);
-        color=mix(color,v9EnvRGB(0xdce7ee)*(.55f+2.8f*smoothstep(.35f,1.15f,e.state.x)),head);
-        color=mix(color,v9EnvRGB(0x860e0b)*(.65f+in.state.y*5),tail);
+        // Source lamp subdivision: separate lens, DRL, amber outer section,
+        // red brake section and clear reverse section. Amber/clear are lens
+        // colors only; no fabricated turn or reverse signal state.
+        float2 hlUV=float2(ax-hl.x,p.y-hl.y),tlUV=float2(ax-tl.x,p.y-tl.y);
+        float frontZone=smoothstep(.02f,.25f,mn.z)*step((suv?2.30f:2.25f)-.55f,p.z);
+        float rearZone=smoothstep(.02f,.25f,-mn.z)*step(p.z,-(suv?2.30f:2.25f)+.55f);
+        head=v13BusRect(hlUV,hl.zw,.01f)*frontZone;
+        tail=v13BusRect(tlUV,tl.zw,.022f)*rearZone;
+        float amber=smoothstep(hl.x+hl.z*.65f,hl.x+hl.z*.72f,ax)*head;
+        float divider=1-smoothstep(.002f,max(fwidth(ax),.007f),abs(hlUV.x+hl.z*.1f));
+        float lens=v13BusRect(hlUV,hl.zw-.012f,.006f)*head*(1-max(divider,amber));
+        float drl=(1-smoothstep(0.0f,max(fwidth(hlUV.y),.006f),abs(hlUV.y+hl.w*.6f)))*head*(1-amber);
+        float axis=suv?tlUV.y/tl.w:tlUV.x/tl.z;
+        float split=1-smoothstep(.015f,.035f,min(abs(axis-.52f),abs(axis+.55f)));
+        float tailLens=v13BusRect(tlUV,tl.zw-.006f,.017f)*tail*(1-split);
+        float rearAmber=smoothstep(.50f,.54f,axis)*tailLens;
+        float clear=(1-smoothstep(-.57f,-.53f,axis))*tailLens;
+        float red=max(0.0f,tailLens-rearAmber-clear);
+        float night=smoothstep(.35f,1.15f,e.state.x);
+        color=mix(color,v9EnvRGB(0x1b2026)*(.65f+.35f*vis),max(head,tail));
+        color=mix(color,v9EnvRGB(0xdce7ee)*(.55f+2.8f*night),max(lens,drl));
+        color=mix(color,v9EnvRGB(0xc87a1b)*(.70f+.30f*vis),max(amber,rearAmber));
+        color=mix(color,v9EnvRGB(0xe3e7e9)*(.55f+.30f*vis),clear);
+        color=mix(color,v9EnvRGB(0x860e0b)*(.65f+night*.6f+in.state.y*5),red);
         color=mix(color,v9EnvRGB(0xe2c35c)*(.55f+.25f*vis),max(plateF,plateR)*nearDetail);
         float seamZ=min(abs(p.z-(suv?.78f:.84f)),min(abs(p.z+.30f),abs(p.z+(suv?1.18f:1.02f))));
         float seam=(1-smoothstep(.004f,.012f,seamZ))*smoothstep(.31f,.45f,p.y)*side;
@@ -253,11 +275,28 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         float pillars=max(1-smoothstep(.035f,.065f,abs(model.z+.30f)),suv?(1-smoothstep(.035f,.065f,abs(model.z+1.18f))):0.0f)*side;
         color=mix(color,v9EnvRGB(0x1d2228)*(.65f+.35f*vis),pillars*nearDetail);
     }
-    if(part==2){
-        float2 tire= float2(model.z-(model.z<0?-(suv?1.4f:1.38f):(suv?1.4f:1.38f)),model.y-(suv?.39f:.35f));
-        float r=length(tire),a=atan2(tire.y,tire.x);
-        float grooves=(1-smoothstep(.08f,.20f,abs(sin(a*36.0f))))*smoothstep(.27f,.34f,r);
-        color*=1-.20f*grooves*nearDetail*(1-smoothstep(.04f,.16f,fwidth(a*36.0f)));
+    if(part==2||part==3){
+        // Source five-ray alloy SDF, hub/rim/valve and tyre shoulder pattern.
+        // All coordinates stay on the unanimated wheel's model-rest surface.
+        float radius=suv?.39f:.35f;
+        float2 wheel=float2(abs(model.z)-(suv?1.4f:1.38f),model.y-radius);
+        float r=length(wheel),spokes=0;
+        for(uint k=0;k<5;k++){
+            float ang=float(k)*6.2831853f/5.0f;
+            float2 dir=float2(cos(ang),sin(ang));
+            float perpendicular=abs(wheel.x*dir.y-wheel.y*dir.x);
+            spokes=max(spokes,(1-smoothstep(.018f,.034f,perpendicular))*step(0.0f,dot(wheel,dir)));
+        }
+        float ring=smoothstep(radius*.56f,radius*.60f,r);
+        float hub=1-smoothstep(.042f,.068f,r),cap=1-smoothstep(.018f,.03f,r);
+        float valve=1-smoothstep(.014f,.028f,length(wheel-float2(0,-radius*.48f)));
+        float alloy=saturate(max(max(spokes,valve),max(ring,hub))-.85f*cap);
+        float3 wheelBase=part==3?mix(v9EnvRGB(0x0b0e12),v9EnvRGB(0xd8e0e8),alloy):
+            v9EnvRGB(0x16181b)*(.78f+.22f*smoothstep(radius*.85f,radius*.94f,r)+.24f*spokes*smoothstep(radius*.74f,radius*.83f,r));
+        float3 wn=normalize(in.normal);
+        float3 detailed=wheelBase*(v9Lighting(wn,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,wn,lamps));
+        detailed+=v9Specular(wn,in.viewVector,wheelBase,part==3?mix(.72f,.24f,alloy):.9f,part==3?alloy*.75f:0,vis,e);
+        color=mix(color,detailed,nearDetail);
     }
     if(part==7)color+=v9EnvRGB(0xffefd1)*smoothstep(.35f,1.3f,e.state.x)*3.2f;
     if(part==8)color+=v9EnvRGB(0xff170c)*(.10+e.state.w*.6+in.state.y*2.5);
