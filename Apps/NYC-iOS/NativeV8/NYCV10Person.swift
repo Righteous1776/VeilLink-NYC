@@ -137,20 +137,21 @@ final class V10PersonRenderer{
         guard let a=assets else{crowdRigs.removeAll();return 0}
         var instances:[SIMD4<Float>]=[],liveOrigins:[SIMD4<Float>]=[],liveBones:[SIMD4<Float>]=[]
         var identities:[UInt32]=[],liveIDs:[UInt32]=[]
+        var seen=Set<UInt32>()
         let eligible=poses.filter{p in
             guard [p.x,p.z,p.heading,p.speed,p.distance,p.elevation].allSatisfy({$0.isFinite}),
                   abs(p.x)<=100000,abs(p.z)<=100000,p.speed>=0,p.distance>=0 else{return false}
-            return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64))))
+            return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))) && seen.insert(p.id).inserted
         }
         // Elevated boarding/onboard actors retain the existing clip path;
         // their surface moves with the bus, not the world-space sidewalk.
-        let candidates=eligible.filter{abs($0.elevation)<0.001}.map{p in
+        let candidates=eligible.filter{!$0.inTransit && abs($0.elevation)<0.001}.map{p in
             (id:p.id,distance:hypot(p.x-Double(params.x),p.z-Double(params.y)))
         }
         let active=mode.w<0.5 ? Set(V13CrowdIKSelection.choose(candidates,previous:Set(crowdRigs.keys))):Set<UInt32>()
         crowdRigs=crowdRigs.filter{active.contains($0.key)}
         for p in eligible {
-            if active.contains(p.id) && abs(p.elevation)<0.001{
+            if active.contains(p.id) && !p.inTransit && abs(p.elevation)<0.001{
                 var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536)
                 let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.elevation,heading:Double.pi-p.heading,dt:dt)
                 if bones.count==30{
