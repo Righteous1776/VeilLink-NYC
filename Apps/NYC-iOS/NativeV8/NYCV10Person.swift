@@ -61,6 +61,7 @@ final class V10PersonRenderer{
     private var runBlend:Double=0
     private var lastDistance:Double=0
     private var phase:Double=0
+    private var plantedRig=V13PlantedRig()
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
@@ -87,7 +88,7 @@ final class V10PersonRenderer{
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
         lock.lock();let r=reply;reply=nil;lock.unlock()
         if let r{switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;return 0}
+        guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
         let t=max(0,min(1,(walk.speed-1.9)/1.1))
         let target=t*t*(3-2*t)
         runBlend+=(target-runBlend)*(1-exp(-max(0,min(0.1,dt))*8))
@@ -109,7 +110,23 @@ final class V10PersonRenderer{
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
         encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
-        encoder.setVertexBytes(&alternate,length:16,index:7)
+        // Native walking presentation uses the same 15-bone ABI as the
+        // original captured clips. Solve once per visible player, not per vertex.
+        if mode.w<0.5 {
+            let solved=plantedRig.update(x:Double(params.x),z:Double(params.y),ground:walk.groundY,heading:Double.pi-walk.heading,dt:dt)
+            if solved.count==30 {
+                var direct=SIMD4<Float>(0,0,0,1),noBlend=SIMD4<Float>.zero,worldHeading=SIMD4<Float>.zero
+                solved.withUnsafeBufferPointer{ptr in
+                    if let base=ptr.baseAddress{encoder.setVertexBytes(base,length:480,index:2)}
+                }
+                encoder.setVertexBytes(&direct,length:16,index:4)
+                encoder.setVertexBytes(&worldHeading,length:16,index:5)
+                encoder.setVertexBytes(&noBlend,length:16,index:7)
+            }else{encoder.setVertexBytes(&alternate,length:16,index:7)}
+        }else{
+            plantedRig.reset()
+            encoder.setVertexBytes(&alternate,length:16,index:7)
+        }
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
     }
