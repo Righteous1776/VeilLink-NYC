@@ -1,0 +1,122 @@
+import Foundation
+
+// Source-backed landmark centers are display/visit targets, not door entrances.
+struct V13Landmark:Identifiable,Equatable {
+    let id:String
+    let x,z:Double
+    var title:String{id.replacingOccurrences(of:"-",with:" ").replacingOccurrences(of:"_",with:" ").capitalized}
+    func distance(x px:Double,z pz:Double)->Double{hypot(px-x,pz-z)}
+}
+struct V13VisitSample:Equatable {
+    let epoch,frame:UInt64
+    let x,z,speed:Double
+    let mode:String
+    let indoors:Bool
+    var ground:Bool{!indoors && ["walk","sedan","bicycle","motorcycle"].contains(mode) && x.isFinite && z.isFinite && speed.isFinite && abs(x)<=1e6 && abs(z)<=1e6}
+}
+struct V13Destination:Codable,Equatable {
+    let x,z:Double
+    var valid:Bool{x.isFinite && z.isFinite && abs(x)<=1e6 && abs(z)<=1e6}
+}
+enum V13MissionKind:String,Codable,CaseIterable {case taxi,tour
+    var title:String{self == .taxi ? "Taxi service":"City tour"}
+    var reward:Int{self == .taxi ? 80:120}
+}
+struct V13Mission:Codable,Equatable {
+    let kind:V13MissionKind
+    let stops:[String]
+    var stage=0
+    var valid:Bool{
+        stops.count==(kind == .taxi ? 2:3) && Set(stops).count==stops.count &&
+        stops.allSatisfy(V13PlayerProfile.validID) && stops.indices.contains(stage)
+    }
+    var target:String{stops[stage]}
+}
+struct V13PlayerProfile:Codable,Equatable {
+    var schema=1
+    var visited:[String]=[]
+    var taxiCompleted=0,tourCompleted=0,photos=0,credits=0
+    var pavilionActivities:UInt32=0
+    var waypoint:V13Destination?
+    var mission:V13Mission?
+    static let maxCount=100_000
+    static func validID(_ id:String)->Bool{!id.isEmpty && id.utf8.count<=128 && !id.unicodeScalars.contains{CharacterSet.controlCharacters.contains($0)}}
+    var valid:Bool{
+        schema==1 && visited.count<=256 && Set(visited).count==visited.count && visited.allSatisfy(Self.validID) &&
+        [taxiCompleted,tourCompleted,photos,credits].allSatisfy{(0...Self.maxCount).contains($0)} &&
+        pavilionActivities<32 && (waypoint?.valid ?? true) && (mission?.valid ?? true)
+    }
+    var achievements:[String]{
+        var result=[String]()
+        if !visited.isEmpty{result.append("First discovery")}
+        if visited.count>=5{result.append("Urban explorer")}
+        if taxiCompleted>0{result.append("First fare")}
+        if tourCompleted>0{result.append("City guide")}
+        if photos>0{result.append("First photograph")}
+        if pavilionActivities==31{result.append("Pavilion curator")}
+        return result
+    }
+    mutating func begin(_ kind:V13MissionKind,stops:[String])->Bool{
+        guard mission==nil else{return false}
+        let next=V13Mission(kind:kind,stops:stops)
+        guard next.valid else{return false}
+        mission=next;return true
+    }
+    // Progress can only originate from a completed scene sample. Taxi
+    // requires a stopped sedan at both stops; tour requires ground travel.
+    // Landmarks are coarse access zones, not reconstructed passenger doors.
+    mutating func observe(_ sample:V13VisitSample,landmarks:[V13Landmark])->Bool{
+        guard sample.ground else{return false}
+        let before=self
+        if let near=landmarks.filter({$0.distance(x:sample.x,z:sample.z)<=65}).min(by:{
+            let a=$0.distance(x:sample.x,z:sample.z),b=$1.distance(x:sample.x,z:sample.z)
+            return a==b ? $0.id<$1.id:a<b
+        }),!visited.contains(near.id),visited.count<256,Self.validID(near.id){
+            visited.append(near.id);visited.sort()
+        }
+        if var active=mission,active.valid,let target=landmarks.first(where:{$0.id==active.target}),
+           target.distance(x:sample.x,z:sample.z)<=65,
+           (active.kind == .tour || (sample.mode=="sedan" && abs(sample.speed)<=1.0)){
+            if active.stage+1<active.stops.count{
+                active.stage+=1;mission=active
+            }else{
+                if active.kind == .taxi{taxiCompleted=min(Self.maxCount,taxiCompleted+1)}
+                else{tourCompleted=min(Self.maxCount,tourCompleted+1)}
+                credits=min(Self.maxCount,credits+active.kind.reward)
+                mission=nil
+            }
+        }
+        return self != before
+    }
+    mutating func recordPavilion(_ used:UInt32){if used<32{pavilionActivities |= used}}
+    mutating func recordPhoto(){photos=min(Self.maxCount,photos+1)}
+}
+// Personal progression is deliberately separate from exact-build V3 world
+// continuation. Atomic writes, bounded reads and fail-closed unknown schemas;
+// the old profile is never overwritten by a fresh fallback after corruption.
+final class V13ProfileStore {
+    enum Fault:Error{case invalid,oversized,protected}
+    private let url:URL
+    private(set) var protected=false
+    init(url:URL){self.url=url}
+    func load()throws->V13PlayerProfile{
+        guard FileManager.default.fileExists(atPath:url.path) else{return .init()}
+        do{
+            guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=128*1024 else{throw Fault.oversized}
+            let data=try Data(contentsOf:url)
+            guard data.count<=128*1024 else{throw Fault.oversized}
+            let p=try JSONDecoder().decode(V13PlayerProfile.self,from:data)
+            guard p.valid else{throw Fault.invalid}
+            return p
+        }catch{protected=true;throw error}
+    }
+    func save(_ profile:V13PlayerProfile)throws{
+        guard !protected else{throw Fault.protected}
+        guard profile.valid else{throw Fault.invalid}
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        let data=try encoder.encode(profile)
+        guard data.count<=128*1024 else{throw Fault.oversized}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try data.write(to:url,options:.atomic)
+    }
+}
