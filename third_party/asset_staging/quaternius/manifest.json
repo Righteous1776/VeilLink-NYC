@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "status": "quarantine_not_runtime",
+  "upstream": "anshaneja5/skyline-run",
+  "upstream_commit": "0c41526d8d4130c37c15e219c2c3737fa8cb4ad8",
+  "author": "Quaternius",
+  "license": "CC0-1.0",
+  "sources": [
+    "https://quaternius.itch.io/downtown-city-megakit",
+    "https://quaternius.itch.io/stylized-nature-megakit"
+  ],
+  "notes": "Redistributed web-optimized derivative GLBs, not original Standard archive. Upstream credit documents 512px/WebP optimization. Verify renderer extensions, visual quality, scale, collision, and performance before promotion.",
+  "assets": [
+    {
+      "id": "b_small",
+      "originalName": "Building_Small_1",
+      "sha": "8f8edb201fc44f8b9eb7a4d4778cd1272e28c0e4",
+      "bytes": 1202148,
+      "pack": "Downtown City MegaKit",
+      "sourcePath": "public/assets/models/b_small.glb",
+      "path": "third_party/asset_staging/quaternius/downtown/b_small.glb"
+    },
+    {
+      "id": "b_medium",
+      "originalName": "Building_Medium_2",
+      "sha": "f9878650f17534455956251b0fcddae275e32271",
+      "bytes": 1858336,
+      "pack": "Downtown City MegaKit",
+      "sourcePath": "public/assets/models/b_medium.glb",
+      "path": "third_party/asset_staging/quaternius/downtown/b_medium.glb"
+    },
+    {
+      "id": "b_large",
+      "originalName": "Building_Large_2",
+      "sha": "2ac8e8ab6d111ff51cb38bdd963622720164b0f3",
+      "bytes": 2434972,
+      "pack": "Downtown City MegaKit",
+      "sourcePath": "public/assets/models/b_large.glb",
+      "path": "third_party/asset_staging/quaternius/downtown/b_large.glb"
+    },
+    {
+      "id": "prop_ac",
+      "originalName": "Prop_ACUnit",
+      "sha": "7cd288eb3a4ef5454d88fdaf424a1cdfc4d64bb6",
+      "bytes": 33608,
+      "pack": "Downtown City MegaKit",
+      "sourcePath": "public/assets/models/prop_ac.glb",
+      "path": "third_party/asset_staging/quaternius/downtown/prop_ac.glb"
+    },
+    {
+      "id": "tree1",
+      "originalName": "CommonTree 1",
+      "sha": "80bd662cc51f983986f4e201463dc3a729a6cd4a",
+      "bytes": 516044,
+      "pack": "Stylized Nature MegaKit",
+      "sourcePath": "public/assets/models/tree1.glb",
+      "path": "third_party/asset_staging/quaternius/nature/tree1.glb"
+    },
+    {
+      "id": "tree2",
+      "originalName": "CommonTree 2",
+      "sha": "0197de65879eb650247c8d56ac52da34489938cb",
+      "bytes": 446732,
+      "pack": "Stylized Nature MegaKit",
+      "sourcePath": "public/assets/models/tree2.glb",
+      "path": "third_party/asset_staging/quaternius/nature/tree2.glb"
+    },
+    {
+      "id": "tree3",
+      "originalName": "CommonTree 4",
+      "sha": "828786b4bdb5224a8b3672f5e5d6cebe1c65bd93",
+      "bytes": 332440,
+      "pack": "Stylized Nature MegaKit",
+      "sourcePath": "public/assets/models/tree3.glb",
+      "path": "third_party/asset_staging/quaternius/nature/tree3.glb"
+    },
+    {
+      "id": "bush",
+      "originalName": "Bush_Common",
+      "sha": "84b4153c17e988a658e56d4093b0028d1b034c3f",
+      "bytes": 108520,
+      "pack": "Stylized Nature MegaKit",
+      "sourcePath": "public/assets/models/bush.glb",
+      "path": "third_party/asset_staging/quaternius/nature/bush.glb"
+    }
+  ]
+}
