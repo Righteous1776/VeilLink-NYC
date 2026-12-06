@@ -7,3 +7,6 @@ Automatic near-cache profile starts with 136 MiB decoded budget across five stor
 The two existing HDR frame leases own reusable shadow and borough indirect-culling scratch allocations. Only the render owner modifies slot allocations; completed handlers read indirect counts before releasing the HDR slot. Unsubmitted work releases the slot via defer. Diagnostic shadow fixture uses a standalone target. Actual Metal currentAllocatedSize, headroom, target cadence and backpressure counters enter the black box. Lamp spatial indexing preserves exact 115 m selection and tie order. CPU tree/borough frusta now match the first-person shader eye.
 
 CI policy harness tests thresholds and hysteresis. Real A15 benchmark, simulator full-city interaction, thermals over long sessions and IPA are separate gates. No default entrypoint or version change.
+
+## V13 successor program
+Owner-authorized [Batch 10 performance and resource governance](V13_PERF10.md) extends this baseline; the V10 thresholds above are historical/current starting policy, not new V13 device measurements.

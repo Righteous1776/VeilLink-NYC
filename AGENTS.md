@@ -18,3 +18,7 @@ This repository is separate from VeilLink. The project Owner authorizes designat
 ## Native rendering direction — 2026-12-05
 
 The target game renderer is native Metal, not WKWebView. Follow `Docs/ARCHITECTURE.md` for parallel migration lanes and acceptance gates. Existing web renderer is retained as a legacy implementation and parity reference until native real-device acceptance; do not claim migration completed or make an unvalidated default switch. Preserve full city assets and original gameplay/visual intent.
+
+## V13 Batch 10 — performance and resource governance
+
+Owner has authorized the independent Batch 10 optimization program. Read [Docs/V13_PERF10.md](Docs/V13_PERF10.md) before performance, resource or settings changes. Batch 09 remains open; instrumentation may proceed in parallel on disjoint scopes, but final V13 acceptance requires full original-quality city assets and same-SHA evidence. Manual quality controls are explicit opt-in only; no default reduction or safety bypass. Distinguish planned, implemented, CI-tested and physical-device verified.
