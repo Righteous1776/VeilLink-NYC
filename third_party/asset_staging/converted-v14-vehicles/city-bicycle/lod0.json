@@ -1,0 +1,2487 @@
+{
+  "schema": "nyc-indexed-vehicle.v1",
+  "source": "city-bicycle/lod0.glb",
+  "sourceSHA256": "12c5a9caca320da7032fc7a76c3fec44cb116a1be3cccd116ee7bb8b4367530f",
+  "geometry": {
+    "path": "lod0.meshbin",
+    "bytes": 2154016,
+    "sha256": "d7aafc4dcc37b9ff38a7614b996811aaae9602821635a0431574753de80a9743"
+  },
+  "triangles": 45924,
+  "streams": [
+    {
+      "sourceAccessor": 23,
+      "format": "float32",
+      "components": 3,
+      "count": 18434,
+      "offset": 0,
+      "bytes": 221208,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 24,
+      "format": "float32",
+      "components": 3,
+      "count": 18434,
+      "offset": 221208,
+      "bytes": 221208,
+      "min": [
+        -0.17920468764305553,
+        -0.6282540360728782,
+        -1
+      ],
+      "max": [
+        0.17920468764305553,
+        0.6282540360728782,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 25,
+      "format": "float32",
+      "components": 2,
+      "count": 18434,
+      "offset": 442416,
+      "bytes": 147472,
+      "min": [
+        0.002929732204165713,
+        0.02221713588158999
+      ],
+      "max": [
+        0.9780270084687571,
+        0.9970702677958343
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 0,
+      "format": "uint32",
+      "components": 1,
+      "count": 40320,
+      "offset": 589888,
+      "bytes": 161280,
+      "min": [
+        0
+      ],
+      "max": [
+        18433
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 26,
+      "format": "float32",
+      "components": 3,
+      "count": 64,
+      "offset": 751168,
+      "bytes": 768,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 27,
+      "format": "float32",
+      "components": 3,
+      "count": 64,
+      "offset": 751936,
+      "bytes": 768,
+      "min": [
+        -0.46598712118900115,
+        -0.06653035065767388,
+        -0.06653035065767388
+      ],
+      "max": [
+        0.46598712118900115,
+        0.06653035065767388,
+        0.06653035065767388
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 1,
+      "format": "uint32",
+      "components": 1,
+      "count": 180,
+      "offset": 752704,
+      "bytes": 720,
+      "min": [
+        0
+      ],
+      "max": [
+        63
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 28,
+      "format": "float32",
+      "components": 3,
+      "count": 3192,
+      "offset": 753424,
+      "bytes": 38304,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 29,
+      "format": "float32",
+      "components": 3,
+      "count": 3192,
+      "offset": 791728,
+      "bytes": 38304,
+      "min": [
+        -0.5381633960997345,
+        -0.45585497604297004,
+        -1
+      ],
+      "max": [
+        0.5381633960997345,
+        0.45585497604297004,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 2,
+      "format": "uint32",
+      "components": 1,
+      "count": 8136,
+      "offset": 830032,
+      "bytes": 32544,
+      "min": [
+        0
+      ],
+      "max": [
+        3191
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 30,
+      "format": "float32",
+      "components": 3,
+      "count": 48,
+      "offset": 862576,
+      "bytes": 576,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 31,
+      "format": "float32",
+      "components": 3,
+      "count": 48,
+      "offset": 863152,
+      "bytes": 576,
+      "min": [
+        -0.618610187078463,
+        -0.11340678121280556,
+        -1
+      ],
+      "max": [
+        0.618610187078463,
+        0.11340678121280556,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 3,
+      "format": "uint32",
+      "components": 1,
+      "count": 72,
+      "offset": 863728,
+      "bytes": 288,
+      "min": [
+        0
+      ],
+      "max": [
+        47
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 32,
+      "format": "float32",
+      "components": 3,
+      "count": 401,
+      "offset": 864016,
+      "bytes": 4812,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 33,
+      "format": "float32",
+      "components": 3,
+      "count": 401,
+      "offset": 868828,
+      "bytes": 4812,
+      "min": [
+        -1,
+        -0.24756614886928924,
+        -0.8571733756523331
+      ],
+      "max": [
+        1,
+        0.24756614886928924,
+        0.8571733756523331
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 34,
+      "format": "float32",
+      "components": 2,
+      "count": 401,
+      "offset": 873640,
+      "bytes": 3208,
+      "min": [
+        0.002929732204165713,
+        0.03002975509269856
+      ],
+      "max": [
+        0.9572747386892501,
+        0.9970702677958343
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 4,
+      "format": "uint32",
+      "components": 1,
+      "count": 816,
+      "offset": 876848,
+      "bytes": 3264,
+      "min": [
+        0
+      ],
+      "max": [
+        400
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 35,
+      "format": "float32",
+      "components": 3,
+      "count": 401,
+      "offset": 880112,
+      "bytes": 4812,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 36,
+      "format": "float32",
+      "components": 3,
+      "count": 401,
+      "offset": 884924,
+      "bytes": 4812,
+      "min": [
+        -1,
+        -0.24756614886928924,
+        -0.8571733756523331
+      ],
+      "max": [
+        1,
+        0.24756614886928924,
+        0.8571733756523331
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 37,
+      "format": "float32",
+      "components": 2,
+      "count": 401,
+      "offset": 889736,
+      "bytes": 3208,
+      "min": [
+        0.03637750820172427,
+        0.03002975509269856
+      ],
+      "max": [
+        0.9572747386892501,
+        0.9015945677882048
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 5,
+      "format": "uint32",
+      "components": 1,
+      "count": 816,
+      "offset": 892944,
+      "bytes": 3264,
+      "min": [
+        0
+      ],
+      "max": [
+        400
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 38,
+      "format": "float32",
+      "components": 3,
+      "count": 1082,
+      "offset": 896208,
+      "bytes": 12984,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 39,
+      "format": "float32",
+      "components": 3,
+      "count": 1082,
+      "offset": 909192,
+      "bytes": 12984,
+      "min": [
+        -0.20838038270210882,
+        -0.6380199591051973,
+        -0.5817438276314585
+      ],
+      "max": [
+        0.20838038270210882,
+        0.43534653767509995,
+        0.8643757438886684
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 6,
+      "format": "uint32",
+      "components": 1,
+      "count": 2544,
+      "offset": 922176,
+      "bytes": 10176,
+      "min": [
+        0
+      ],
+      "max": [
+        1081
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 40,
+      "format": "float32",
+      "components": 3,
+      "count": 1796,
+      "offset": 932352,
+      "bytes": 21552,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 41,
+      "format": "float32",
+      "components": 3,
+      "count": 1796,
+      "offset": 953904,
+      "bytes": 21552,
+      "min": [
+        -0.16333506271553697,
+        0.22107608264412365,
+        -0.532303842280343
+      ],
+      "max": [
+        0.16333506271553697,
+        1,
+        0.9075899533066805
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 7,
+      "format": "uint32",
+      "components": 1,
+      "count": 5004,
+      "offset": 975456,
+      "bytes": 20016,
+      "min": [
+        0
+      ],
+      "max": [
+        1795
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 42,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 995472,
+      "bytes": 1152,
+      "min": [
+        -0.968503937007874,
+        -0.968503937007874,
+        -0.968503937007874
+      ],
+      "max": [
+        0.968503937007874,
+        0.968503937007874,
+        0.968503937007874
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 43,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 996624,
+      "bytes": 1152,
+      "min": [
+        -0.06262398144474624,
+        -1,
+        -0.9075899533066805
+      ],
+      "max": [
+        0.06262398144474624,
+        -0.9322489089632863,
+        -0.8815881832331309
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 8,
+      "format": "uint32",
+      "components": 1,
+      "count": 324,
+      "offset": 997776,
+      "bytes": 1296,
+      "min": [
+        0
+      ],
+      "max": [
+        95
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 44,
+      "format": "float32",
+      "components": 3,
+      "count": 116,
+      "offset": 999072,
+      "bytes": 1392,
+      "min": [
+        -1,
+        -0.9212598425196851,
+        -0.968503937007874
+      ],
+      "max": [
+        1,
+        1,
+        0.968503937007874
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 45,
+      "format": "float32",
+      "components": 3,
+      "count": 116,
+      "offset": 1000464,
+      "bytes": 1392,
+      "min": [
+        -0.08862575151829585,
+        0.2685934018982513,
+        -0.5922421948912016
+      ],
+      "max": [
+        0.08862575151829585,
+        0.33634449293496504,
+        -0.5817438276314585
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 9,
+      "format": "uint32",
+      "components": 1,
+      "count": 324,
+      "offset": 1001856,
+      "bytes": 1296,
+      "min": [
+        0
+      ],
+      "max": [
+        115
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 46,
+      "format": "float32",
+      "components": 3,
+      "count": 5426,
+      "offset": 1003152,
+      "bytes": 65112,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 47,
+      "format": "float32",
+      "components": 3,
+      "count": 5426,
+      "offset": 1068264,
+      "bytes": 65112,
+      "min": [
+        -0.5462202826013978,
+        -0.06152531510361034,
+        -0.511185033722953
+      ],
+      "max": [
+        0.5462202826013978,
+        1,
+        0.511185033722953
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 10,
+      "format": "uint32",
+      "components": 1,
+      "count": 13416,
+      "offset": 1133376,
+      "bytes": 53664,
+      "min": [
+        0
+      ],
+      "max": [
+        5425
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 48,
+      "format": "float32",
+      "components": 3,
+      "count": 1084,
+      "offset": 1187040,
+      "bytes": 13008,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 49,
+      "format": "float32",
+      "components": 3,
+      "count": 1084,
+      "offset": 1200048,
+      "bytes": 13008,
+      "min": [
+        -0.33903012176885283,
+        -0.5426801355021821,
+        -0.41727958006530963
+      ],
+      "max": [
+        0.33903012176885283,
+        0.9620349742118595,
+        0.3010650959807123
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 11,
+      "format": "uint32",
+      "components": 1,
+      "count": 2772,
+      "offset": 1213056,
+      "bytes": 11088,
+      "min": [
+        0
+      ],
+      "max": [
+        1083
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 50,
+      "format": "float32",
+      "components": 3,
+      "count": 312,
+      "offset": 1224144,
+      "bytes": 3744,
+      "min": [
+        -0.984251968503937,
+        -0.9606299212598425,
+        -0.9921259842519685
+      ],
+      "max": [
+        0.984251968503937,
+        0.9606299212598425,
+        0.9921259842519685
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 51,
+      "format": "float32",
+      "components": 3,
+      "count": 312,
+      "offset": 1227888,
+      "bytes": 3744,
+      "min": [
+        -0.4601275673696097,
+        0.8919644764549699,
+        -0.39091158787804803
+      ],
+      "max": [
+        0.4601275673696097,
+        0.9250465407269509,
+        -0.3085116122928556
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 12,
+      "format": "uint32",
+      "components": 1,
+      "count": 936,
+      "offset": 1231632,
+      "bytes": 3744,
+      "min": [
+        0
+      ],
+      "max": [
+        311
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 52,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 1235376,
+      "bytes": 1152,
+      "min": [
+        -0.968503937007874,
+        -0.984251968503937,
+        -0.984251968503937
+      ],
+      "max": [
+        0.968503937007874,
+        0.984251968503937,
+        0.984251968503937
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 53,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 1236528,
+      "bytes": 1152,
+      "min": [
+        -0.02868739890743736,
+        -1,
+        0.25601977599414044
+      ],
+      "max": [
+        0.02868739890743736,
+        -0.9605700857570116,
+        0.28104495376445815
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 54,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 1237680,
+      "bytes": 1152,
+      "min": [
+        -1,
+        -0.937007874015748,
+        -0.937007874015748
+      ],
+      "max": [
+        1,
+        0.937007874015748,
+        0.937007874015748
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 55,
+      "format": "float32",
+      "components": 3,
+      "count": 96,
+      "offset": 1238832,
+      "bytes": 1152,
+      "min": [
+        -0.05383465071565905,
+        -0.05737479781487472,
+        0.2779931028168584
+      ],
+      "max": [
+        0.05383465071565905,
+        0.0456556901760918,
+        0.3232825708792383
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 13,
+      "format": "uint32",
+      "components": 1,
+      "count": 276,
+      "offset": 1239984,
+      "bytes": 1104,
+      "min": [
+        0
+      ],
+      "max": [
+        95
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 56,
+      "format": "float32",
+      "components": 3,
+      "count": 2711,
+      "offset": 1241088,
+      "bytes": 32532,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 57,
+      "format": "float32",
+      "components": 3,
+      "count": 2711,
+      "offset": 1273620,
+      "bytes": 32532,
+      "min": [
+        -0.5511032441175573,
+        -1,
+        -0.49076815088351083
+      ],
+      "max": [
+        0.5511032441175573,
+        1,
+        0.49076815088351083
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 58,
+      "format": "float32",
+      "components": 2,
+      "count": 2711,
+      "offset": 1306152,
+      "bytes": 21688,
+      "min": [
+        0.002929732204165713,
+        0.03100633249408713
+      ],
+      "max": [
+        0.9577630273899443,
+        0.9970702677958343
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 14,
+      "format": "uint32",
+      "components": 1,
+      "count": 8856,
+      "offset": 1327840,
+      "bytes": 35424,
+      "min": [
+        0
+      ],
+      "max": [
+        2710
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 59,
+      "format": "float32",
+      "components": 3,
+      "count": 920,
+      "offset": 1363264,
+      "bytes": 11040,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 60,
+      "format": "float32",
+      "components": 3,
+      "count": 920,
+      "offset": 1374304,
+      "bytes": 11040,
+      "min": [
+        -0.0727561265907773,
+        -1,
+        -1
+      ],
+      "max": [
+        0.17090365306558428,
+        1,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 15,
+      "format": "uint32",
+      "components": 1,
+      "count": 3180,
+      "offset": 1385344,
+      "bytes": 12720,
+      "min": [
+        0
+      ],
+      "max": [
+        919
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 61,
+      "format": "float32",
+      "components": 3,
+      "count": 672,
+      "offset": 1398064,
+      "bytes": 8064,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 62,
+      "format": "float32",
+      "components": 3,
+      "count": 672,
+      "offset": 1406128,
+      "bytes": 8064,
+      "min": [
+        -0.17090365306558428,
+        -0.09497360148930327,
+        -0.09497360148930327
+      ],
+      "max": [
+        0.10119937742240669,
+        0.09497360148930327,
+        0.09497360148930327
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 16,
+      "format": "uint32",
+      "components": 1,
+      "count": 1932,
+      "offset": 1414192,
+      "bytes": 7728,
+      "min": [
+        0
+      ],
+      "max": [
+        671
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 63,
+      "format": "float32",
+      "components": 3,
+      "count": 2592,
+      "offset": 1421920,
+      "bytes": 31104,
+      "min": [
+        -0.968503937007874,
+        -0.9921259842519685,
+        -0.9921259842519685
+      ],
+      "max": [
+        0.968503937007874,
+        0.9921259842519685,
+        0.9921259842519685
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 64,
+      "format": "float32",
+      "components": 3,
+      "count": 2592,
+      "offset": 1453024,
+      "bytes": 31104,
+      "min": [
+        -0.13599047822504348,
+        -0.9405499435407575,
+        -0.9405499435407575
+      ],
+      "max": [
+        0.06640827661976989,
+        0.9405499435407575,
+        0.9405499435407575
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 17,
+      "format": "uint32",
+      "components": 1,
+      "count": 4320,
+      "offset": 1484128,
+      "bytes": 17280,
+      "min": [
+        0
+      ],
+      "max": [
+        2591
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 65,
+      "format": "float32",
+      "components": 3,
+      "count": 6681,
+      "offset": 1501408,
+      "bytes": 80172,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 66,
+      "format": "float32",
+      "components": 3,
+      "count": 6681,
+      "offset": 1581580,
+      "bytes": 80172,
+      "min": [
+        -0.06164738914151433,
+        -1,
+        -1
+      ],
+      "max": [
+        0.06164738914151433,
+        1,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 67,
+      "format": "float32",
+      "components": 2,
+      "count": 6681,
+      "offset": 1661752,
+      "bytes": 53448,
+      "min": [
+        0.002929732204165713,
+        0.008300907911802853
+      ],
+      "max": [
+        0.9970702677958343,
+        0.9970702677958343
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 18,
+      "format": "uint32",
+      "components": 1,
+      "count": 15264,
+      "offset": 1715200,
+      "bytes": 61056,
+      "min": [
+        0
+      ],
+      "max": [
+        6680
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 68,
+      "format": "float32",
+      "components": 3,
+      "count": 248,
+      "offset": 1776256,
+      "bytes": 2976,
+      "min": [
+        -0.9763779527559056,
+        -0.9763779527559056,
+        -1
+      ],
+      "max": [
+        0.9763779527559056,
+        0.9763779527559056,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 69,
+      "format": "float32",
+      "components": 3,
+      "count": 248,
+      "offset": 1779232,
+      "bytes": 2976,
+      "min": [
+        -0.18884853663747062,
+        -1,
+        -0.3280434583574938
+      ],
+      "max": [
+        0.18884853663747062,
+        1,
+        0.3280434583574938
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 19,
+      "format": "uint32",
+      "components": 1,
+      "count": 492,
+      "offset": 1782208,
+      "bytes": 1968,
+      "min": [
+        0
+      ],
+      "max": [
+        247
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 70,
+      "format": "float32",
+      "components": 3,
+      "count": 60,
+      "offset": 1784176,
+      "bytes": 720,
+      "min": [
+        -1,
+        -0.952755905511811,
+        -1
+      ],
+      "max": [
+        1,
+        0.952755905511811,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 71,
+      "format": "float32",
+      "components": 3,
+      "count": 60,
+      "offset": 1784896,
+      "bytes": 720,
+      "min": [
+        -1,
+        -0.7000335703604236,
+        -0.6657307657094027
+      ],
+      "max": [
+        1,
+        0.7000335703604236,
+        0.6657307657094027
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 72,
+      "format": "float32",
+      "components": 2,
+      "count": 60,
+      "offset": 1785616,
+      "bytes": 480,
+      "min": [
+        0.08082703898680095,
+        0.18142977035172045
+      ],
+      "max": [
+        0.7968261234454871,
+        0.4456702525368124
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 20,
+      "format": "uint32",
+      "components": 1,
+      "count": 108,
+      "offset": 1786096,
+      "bytes": 432,
+      "min": [
+        0
+      ],
+      "max": [
+        59
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 73,
+      "format": "float32",
+      "components": 3,
+      "count": 1592,
+      "offset": 1786528,
+      "bytes": 19104,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 74,
+      "format": "float32",
+      "components": 3,
+      "count": 1592,
+      "offset": 1805632,
+      "bytes": 19104,
+      "min": [
+        -0.1770073549607837,
+        -1,
+        -1
+      ],
+      "max": [
+        0.19006927701651052,
+        1,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 21,
+      "format": "uint32",
+      "components": 1,
+      "count": 5112,
+      "offset": 1824736,
+      "bytes": 20448,
+      "min": [
+        0
+      ],
+      "max": [
+        1591
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 75,
+      "format": "float32",
+      "components": 3,
+      "count": 2592,
+      "offset": 1845184,
+      "bytes": 31104,
+      "min": [
+        -0.9606299212598425,
+        -0.9921259842519685,
+        -0.9921259842519685
+      ],
+      "max": [
+        0.9606299212598425,
+        0.9921259842519685,
+        0.9921259842519685
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 76,
+      "format": "float32",
+      "components": 3,
+      "count": 2592,
+      "offset": 1876288,
+      "bytes": 31104,
+      "min": [
+        -0.14221625415814693,
+        -0.9407940916165655,
+        -0.9407940916165655
+      ],
+      "max": [
+        0.08557390057069612,
+        0.9407940916165655,
+        0.9407940916165655
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 77,
+      "format": "float32",
+      "components": 3,
+      "count": 936,
+      "offset": 1907392,
+      "bytes": 11232,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 78,
+      "format": "float32",
+      "components": 3,
+      "count": 936,
+      "offset": 1918624,
+      "bytes": 11232,
+      "min": [
+        -0.19006927701651052,
+        -0.13232825708792384,
+        -0.13037507248146002
+      ],
+      "max": [
+        -0.18311105685598317,
+        0.13232825708792384,
+        0.13037507248146002
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 22,
+      "format": "uint32",
+      "components": 1,
+      "count": 2592,
+      "offset": 1929856,
+      "bytes": 10368,
+      "min": [
+        0
+      ],
+      "max": [
+        935
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": false
+    },
+    {
+      "sourceAccessor": 79,
+      "format": "float32",
+      "components": 3,
+      "count": 6681,
+      "offset": 1940224,
+      "bytes": 80172,
+      "min": [
+        -1,
+        -1,
+        -1
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "sourceComponent": 5120,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 80,
+      "format": "float32",
+      "components": 3,
+      "count": 6681,
+      "offset": 2020396,
+      "bytes": 80172,
+      "min": [
+        -0.06164738914151433,
+        -1,
+        -1
+      ],
+      "max": [
+        0.06164738914151433,
+        1,
+        1
+      ],
+      "sourceComponent": 5122,
+      "sourceNormalized": true
+    },
+    {
+      "sourceAccessor": 81,
+      "format": "float32",
+      "components": 2,
+      "count": 6681,
+      "offset": 2100568,
+      "bytes": 53448,
+      "min": [
+        0.002929732204165713,
+        0.008300907911802853
+      ],
+      "max": [
+        0.9970702677958343,
+        0.9970702677958343
+      ],
+      "sourceComponent": 5123,
+      "sourceNormalized": true
+    }
+  ],
+  "meshes": [
+    {
+      "name": "body",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 0,
+            "POSITION": 1,
+            "TEXCOORD_0": 2
+          },
+          "index": 3,
+          "vertexCount": 18434,
+          "indexCount": 40320,
+          "triangles": 13440,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "cranks_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 4,
+            "POSITION": 5
+          },
+          "index": 6,
+          "vertexCount": 64,
+          "indexCount": 180,
+          "triangles": 60,
+          "material": 1
+        },
+        {
+          "attributes": {
+            "NORMAL": 7,
+            "POSITION": 8
+          },
+          "index": 9,
+          "vertexCount": 3192,
+          "indexCount": 8136,
+          "triangles": 2712,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "pedal_L_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 10,
+            "POSITION": 11
+          },
+          "index": 12,
+          "vertexCount": 48,
+          "indexCount": 72,
+          "triangles": 24,
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "pedal_L_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 13,
+            "POSITION": 14,
+            "TEXCOORD_0": 15
+          },
+          "index": 16,
+          "vertexCount": 401,
+          "indexCount": 816,
+          "triangles": 272,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "pedal_R_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 10,
+            "POSITION": 11
+          },
+          "index": 12,
+          "vertexCount": 48,
+          "indexCount": 72,
+          "triangles": 24,
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "pedal_R_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 17,
+            "POSITION": 18,
+            "TEXCOORD_0": 19
+          },
+          "index": 20,
+          "vertexCount": 401,
+          "indexCount": 816,
+          "triangles": 272,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 21,
+            "POSITION": 22
+          },
+          "index": 23,
+          "vertexCount": 1082,
+          "indexCount": 2544,
+          "triangles": 848,
+          "material": 1
+        },
+        {
+          "attributes": {
+            "NORMAL": 24,
+            "POSITION": 25
+          },
+          "index": 26,
+          "vertexCount": 1796,
+          "indexCount": 5004,
+          "triangles": 1668,
+          "material": 4
+        },
+        {
+          "attributes": {
+            "NORMAL": 27,
+            "POSITION": 28
+          },
+          "index": 29,
+          "vertexCount": 96,
+          "indexCount": 324,
+          "triangles": 108,
+          "material": 5
+        },
+        {
+          "attributes": {
+            "NORMAL": 30,
+            "POSITION": 31
+          },
+          "index": 32,
+          "vertexCount": 116,
+          "indexCount": 324,
+          "triangles": 108,
+          "material": 6
+        }
+      ]
+    },
+    {
+      "name": "handlebar_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 33,
+            "POSITION": 34
+          },
+          "index": 35,
+          "vertexCount": 5426,
+          "indexCount": 13416,
+          "triangles": 4472,
+          "material": 4
+        },
+        {
+          "attributes": {
+            "NORMAL": 36,
+            "POSITION": 37
+          },
+          "index": 38,
+          "vertexCount": 1084,
+          "indexCount": 2772,
+          "triangles": 924,
+          "material": 1
+        },
+        {
+          "attributes": {
+            "NORMAL": 39,
+            "POSITION": 40
+          },
+          "index": 41,
+          "vertexCount": 312,
+          "indexCount": 936,
+          "triangles": 312,
+          "material": 2
+        },
+        {
+          "attributes": {
+            "NORMAL": 42,
+            "POSITION": 43
+          },
+          "index": 29,
+          "vertexCount": 96,
+          "indexCount": 324,
+          "triangles": 108,
+          "material": 7
+        },
+        {
+          "attributes": {
+            "NORMAL": 44,
+            "POSITION": 45
+          },
+          "index": 46,
+          "vertexCount": 96,
+          "indexCount": 276,
+          "triangles": 92,
+          "material": 8
+        }
+      ]
+    },
+    {
+      "name": "handlebar_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 47,
+            "POSITION": 48,
+            "TEXCOORD_0": 49
+          },
+          "index": 50,
+          "vertexCount": 2711,
+          "indexCount": 8856,
+          "triangles": 2952,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "wheel_F_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 51,
+            "POSITION": 52
+          },
+          "index": 53,
+          "vertexCount": 920,
+          "indexCount": 3180,
+          "triangles": 1060,
+          "material": 2
+        },
+        {
+          "attributes": {
+            "NORMAL": 54,
+            "POSITION": 55
+          },
+          "index": 56,
+          "vertexCount": 672,
+          "indexCount": 1932,
+          "triangles": 644,
+          "material": 1
+        },
+        {
+          "attributes": {
+            "NORMAL": 57,
+            "POSITION": 58
+          },
+          "index": 59,
+          "vertexCount": 2592,
+          "indexCount": 4320,
+          "triangles": 1440,
+          "material": 9
+        }
+      ]
+    },
+    {
+      "name": "wheel_F_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 60,
+            "POSITION": 61,
+            "TEXCOORD_0": 62
+          },
+          "index": 63,
+          "vertexCount": 6681,
+          "indexCount": 15264,
+          "triangles": 5088,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "kickstand_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 64,
+            "POSITION": 65
+          },
+          "index": 66,
+          "vertexCount": 248,
+          "indexCount": 492,
+          "triangles": 164,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "kickstand_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 67,
+            "POSITION": 68,
+            "TEXCOORD_0": 69
+          },
+          "index": 70,
+          "vertexCount": 60,
+          "indexCount": 108,
+          "triangles": 36,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "wheel_R_fittings",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 71,
+            "POSITION": 72
+          },
+          "index": 73,
+          "vertexCount": 1592,
+          "indexCount": 5112,
+          "triangles": 1704,
+          "material": 2
+        },
+        {
+          "attributes": {
+            "NORMAL": 74,
+            "POSITION": 75
+          },
+          "index": 59,
+          "vertexCount": 2592,
+          "indexCount": 4320,
+          "triangles": 1440,
+          "material": 9
+        },
+        {
+          "attributes": {
+            "NORMAL": 76,
+            "POSITION": 77
+          },
+          "index": 78,
+          "vertexCount": 936,
+          "indexCount": 2592,
+          "triangles": 864,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "wheel_R_mesh",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 79,
+            "POSITION": 80,
+            "TEXCOORD_0": 81
+          },
+          "index": 63,
+          "vertexCount": 6681,
+          "indexCount": 15264,
+          "triangles": 5088,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "body",
+      "mesh": 0,
+      "translation": [
+        0,
+        0.6133655607700348,
+        -0.17890682816505432
+      ],
+      "scale": [
+        0.6565836369991302,
+        0.6565836369991302,
+        0.6565836369991302
+      ]
+    },
+    {
+      "name": "cranks_fittings",
+      "mesh": 1,
+      "scale": [
+        0.18023674190044403,
+        0.18023674190044403,
+        0.18023674190044403
+      ]
+    },
+    {
+      "name": "pedal_L_fittings",
+      "mesh": 2,
+      "translation": [
+        0.05500000715255737,
+        0,
+        -7.450580596923828e-9
+      ],
+      "scale": [
+        0.04850000888109207,
+        0.04850000888109207,
+        0.04850000888109207
+      ]
+    },
+    {
+      "name": "pedal_L_mesh",
+      "mesh": 3,
+      "translation": [
+        0.05250000208616257,
+        0,
+        0
+      ],
+      "scale": [
+        0.05250000208616257,
+        0.05250000208616257,
+        0.05250000208616257
+      ]
+    },
+    {
+      "name": "pedal_L",
+      "children": [
+        2,
+        3
+      ],
+      "translation": [
+        0.09700000286102295,
+        0,
+        -0.17000000178813934
+      ]
+    },
+    {
+      "name": "pedal_R_fittings",
+      "mesh": 4,
+      "translation": [
+        -0.05500000715255737,
+        0,
+        7.450580596923828e-9
+      ],
+      "scale": [
+        0.04850000888109207,
+        0.04850000888109207,
+        0.04850000888109207
+      ]
+    },
+    {
+      "name": "pedal_R_mesh",
+      "mesh": 5,
+      "translation": [
+        -0.05250000208616257,
+        0,
+        0
+      ],
+      "scale": [
+        0.05250000208616257,
+        0.05250000208616257,
+        0.05250000208616257
+      ]
+    },
+    {
+      "name": "pedal_R",
+      "children": [
+        5,
+        6
+      ],
+      "translation": [
+        -0.09700000286102295,
+        0,
+        0.17000000178813934
+      ]
+    },
+    {
+      "name": "cranks",
+      "children": [
+        1,
+        4,
+        7
+      ],
+      "translation": [
+        0,
+        0.28200000524520874,
+        0
+      ]
+    },
+    {
+      "name": "fittings",
+      "mesh": 6,
+      "translation": [
+        -5.21540641784668e-8,
+        0.6059838831424713,
+        -0.4858461171388626
+      ],
+      "scale": [
+        0.3835770785808563,
+        0.3835770785808563,
+        0.3835770785808563
+      ]
+    },
+    {
+      "name": "handlebar_fittings",
+      "mesh": 7,
+      "translation": [
+        0,
+        -0.3306088447570801,
+        0.19995397329330444
+      ],
+      "scale": [
+        0.5576107501983643,
+        0.5576107501983643,
+        0.5576107501983643
+      ]
+    },
+    {
+      "name": "handlebar_mesh",
+      "mesh": 8,
+      "translation": [
+        0,
+        -0.33470770716667175,
+        0.14702844619750977
+      ],
+      "scale": [
+        0.5674022138118744,
+        0.5674022138118744,
+        0.5674022138118744
+      ]
+    },
+    {
+      "name": "wheel_F_fittings",
+      "mesh": 9,
+      "translation": [
+        0.010999998077750206,
+        0,
+        0
+      ],
+      "scale": [
+        0.31599998474121094,
+        0.31599998474121094,
+        0.31599998474121094
+      ]
+    },
+    {
+      "name": "wheel_F_mesh",
+      "mesh": 10,
+      "scale": [
+        0.35265272855758667,
+        0.35265272855758667,
+        0.35265272855758667
+      ]
+    },
+    {
+      "name": "wheel_F",
+      "children": [
+        12,
+        13
+      ],
+      "translation": [
+        0,
+        -0.6393862366676331,
+        0.05000004172325134
+      ],
+      "rotation": [
+        0.18223555386066437,
+        0,
+        0,
+        0.9832549095153809
+      ]
+    },
+    {
+      "name": "handlebar",
+      "children": [
+        10,
+        11,
+        14
+      ],
+      "translation": [
+        0,
+        0.9300000071525574,
+        0.3841854929924011
+      ],
+      "rotation": [
+        -0.18223553895950317,
+        0,
+        0,
+        0.9832549095153809
+      ]
+    },
+    {
+      "name": "kickstand_fittings",
+      "mesh": 11,
+      "translation": [
+        0.015611730515956879,
+        -0.16205430030822754,
+        -0.045814622193574905
+      ],
+      "scale": [
+        0.1636010706424713,
+        0.1636010706424713,
+        0.1636010706424713
+      ]
+    },
+    {
+      "name": "kickstand_mesh",
+      "mesh": 12,
+      "scale": [
+        0.01600000262260437,
+        0.01600000262260437,
+        0.01600000262260437
+      ]
+    },
+    {
+      "name": "kickstand",
+      "children": [
+        16,
+        17
+      ],
+      "translation": [
+        0.03999999910593033,
+        0.2919999957084656,
+        -0.07500000298023224
+      ],
+      "rotation": [
+        -0.006798995658755302,
+        -0.03173262998461723,
+        0.20939359068870544,
+        0.9772927761077881
+      ]
+    },
+    {
+      "name": "wheel_R_fittings",
+      "mesh": 13,
+      "translation": [
+        0.008949998766183853,
+        0,
+        -1.4901161193847656e-8
+      ],
+      "scale": [
+        0.31599999964237213,
+        0.31599999964237213,
+        0.31599999964237213
+      ]
+    },
+    {
+      "name": "wheel_R_mesh",
+      "mesh": 14,
+      "scale": [
+        0.35265274345874786,
+        0.35265274345874786,
+        0.35265274345874786
+      ]
+    },
+    {
+      "name": "wheel_R",
+      "children": [
+        19,
+        20
+      ],
+      "translation": [
+        0,
+        0.35100001096725464,
+        -0.46000000834465027
+      ]
+    },
+    {
+      "name": "city-bicycle",
+      "children": [
+        0,
+        8,
+        9,
+        15,
+        18,
+        21
+      ]
+    }
+  ],
+  "sceneRoots": [
+    22
+  ],
+  "materials": [
+    {
+      "name": "city-bicycle_body0",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 2
+        }
+      },
+      "normalTexture": {
+        "index": 1
+      }
+    },
+    {
+      "name": "anod",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.03500000014901161,
+          0.03500000014901161,
+          0.03999999910593033,
+          1
+        ],
+        "roughnessFactor": 0.3199999928474426
+      }
+    },
+    {
+      "name": "alloy.001",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.6200000047683716,
+          0.6200000047683716,
+          0.6299999952316284,
+          1
+        ],
+        "roughnessFactor": 0.30000001192092896
+      }
+    },
+    {
+      "name": "amber.001",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8500000238418579,
+          0.4000000059604645,
+          0.019999999552965164,
+          1
+        ],
+        "roughnessFactor": 0.11999999731779099,
+        "metallicFactor": 0
+      },
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1,
+          "clearcoatRoughnessFactor": 0
+        }
+      }
+    },
+    {
+      "name": "chrome.001",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8799999952316284,
+          0.8799999952316284,
+          0.8799999952316284,
+          1
+        ],
+        "roughnessFactor": 0.07999999821186066
+      }
+    },
+    {
+      "name": "redrefl",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.550000011920929,
+          0.019999999552965164,
+          0.019999999552965164,
+          1
+        ],
+        "roughnessFactor": 0.11999999731779099,
+        "metallicFactor": 0
+      },
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1,
+          "clearcoatRoughnessFactor": 0
+        }
+      }
+    },
+    {
+      "name": "red.001",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.4000000059604645,
+          0.009999999776482582,
+          0.009999999776482582,
+          1
+        ],
+        "roughnessFactor": 0.10000000149011612,
+        "metallicFactor": 0
+      },
+      "emissiveFactor": [
+        1,
+        0.029999999329447746,
+        0.019999999552965164
+      ]
+    },
+    {
+      "name": "reflect",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.949999988079071,
+          0.949999988079071,
+          0.949999988079071,
+          1
+        ],
+        "roughnessFactor": 0.15000000596046448,
+        "metallicFactor": 0
+      },
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1,
+          "clearcoatRoughnessFactor": 0
+        }
+      }
+    },
+    {
+      "name": "lamp.001",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8500000238418579,
+          0.8500000238418579,
+          0.8500000238418579,
+          1
+        ],
+        "roughnessFactor": 0.05999999865889549,
+        "metallicFactor": 0
+      },
+      "emissiveFactor": [
+        1,
+        0.9599999785423279,
+        0.8799999952316284
+      ],
+      "extensions": {
+        "KHR_materials_emissive_strength": {
+          "emissiveStrength": 3
+        }
+      }
+    },
+    {
+      "name": "spoke",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.7300000190734863,
+          1
+        ],
+        "roughnessFactor": 0.2199999988079071
+      }
+    }
+  ],
+  "textures": [
+    {
+      "sampler": 0,
+      "extensions": {
+        "KHR_texture_basisu": {
+          "source": 1
+        }
+      }
+    },
+    {
+      "sampler": 0,
+      "extensions": {
+        "KHR_texture_basisu": {
+          "source": 0
+        }
+      }
+    },
+    {
+      "sampler": 0,
+      "extensions": {
+        "KHR_texture_basisu": {
+          "source": 2
+        }
+      }
+    }
+  ],
+  "samplers": [
+    {
+      "magFilter": 9729,
+      "minFilter": 9987,
+      "wrapS": 10497,
+      "wrapT": 10497
+    }
+  ],
+  "images": [
+    {
+      "name": "body_normal",
+      "path": "textures/44638e788da1bd4bd85253f3747d337d9e7a85a1ac7a3fa3b6d10e084ea7afa6.ktx2",
+      "bytes": 1411420,
+      "sha256": "44638e788da1bd4bd85253f3747d337d9e7a85a1ac7a3fa3b6d10e084ea7afa6",
+      "mimeType": "image/ktx2",
+      "transcodeRequired": true
+    },
+    {
+      "name": "body_color",
+      "path": "textures/8c6ef5daf24ab844a7c4a7359b1cacaeeb837680d925c82e43bf1e01f350cd37.ktx2",
+      "bytes": 510602,
+      "sha256": "8c6ef5daf24ab844a7c4a7359b1cacaeeb837680d925c82e43bf1e01f350cd37",
+      "mimeType": "image/ktx2",
+      "transcodeRequired": true
+    },
+    {
+      "name": "rough0",
+      "path": "textures/b44c0b1b82677fd2fc840633a4c11f0dc45750b49df99de849eeb182d3a0e24b.ktx2",
+      "bytes": 506487,
+      "sha256": "b44c0b1b82677fd2fc840633a4c11f0dc45750b49df99de849eeb182d3a0e24b",
+      "mimeType": "image/ktx2",
+      "transcodeRequired": true
+    }
+  ],
+  "extensionsUsed": [
+    "EXT_meshopt_compression",
+    "KHR_materials_clearcoat",
+    "KHR_materials_emissive_strength",
+    "KHR_mesh_quantization",
+    "KHR_texture_basisu"
+  ],
+  "extensionsRequired": [
+    "EXT_meshopt_compression",
+    "KHR_mesh_quantization",
+    "KHR_texture_basisu"
+  ],
+  "sourceUnits": "meters",
+  "sourceUp": "+Y",
+  "sourceForward": "+Z",
+  "runtimeIntegrated": false
+}

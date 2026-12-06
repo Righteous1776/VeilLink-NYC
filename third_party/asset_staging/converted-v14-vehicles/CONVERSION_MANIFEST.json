@@ -1,0 +1,615 @@
+{
+  "schema": 1,
+  "status": "indexed_geometry_converted_texture_transcode_pending",
+  "runtimeIntegrated": false,
+  "records": [
+    {
+      "id": "family-sedan",
+      "lod": 0,
+      "source": "family-sedan/lod0.glb",
+      "sourceBytes": 2505080,
+      "sourceSHA256": "0f5f333d67d76db1d4d39d3e19a21313206a32b81573691d378fb5698cfb7671",
+      "geometry": "family-sedan/lod0.meshbin",
+      "index": "family-sedan/lod0.json",
+      "geometryBytes": 4262144,
+      "geometrySHA256": "71d188584f6a0c7246e08532de7eb9f590552a105e122f6d928247828d1a92df",
+      "indexSHA256": "28324a60cc4af8ef28a2aba55eeefea379e29844c0a0ec22857286a1e972fec2",
+      "triangles": 149996,
+      "requiredNodes": [
+        "body",
+        "interior",
+        "steer_FL",
+        "steer_FR",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel"
+      ],
+      "textureRefs": 3,
+      "streams": 377,
+      "materials": 37
+    },
+    {
+      "id": "family-sedan",
+      "lod": 1,
+      "source": "family-sedan/lod1.glb",
+      "sourceBytes": 1006584,
+      "sourceSHA256": "888340c9d14c2076639f40a339c4fe10913bd6afa5897538cdb6f6d58c314681",
+      "geometry": "family-sedan/lod1.meshbin",
+      "index": "family-sedan/lod1.json",
+      "geometryBytes": 1741548,
+      "geometrySHA256": "94e39e151a9dbaab35470201966a0983aca5dce8b2bf022a37687f10f493d557",
+      "indexSHA256": "f7d39ac134957e03adadb0b75c6b8bcf55a8699c5299b52d403e2aa55454deed",
+      "triangles": 60300,
+      "requiredNodes": [
+        "body",
+        "interior",
+        "steer_FL",
+        "steer_FR",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel"
+      ],
+      "textureRefs": 3,
+      "streams": 338,
+      "materials": 33
+    },
+    {
+      "id": "family-sedan",
+      "lod": 2,
+      "source": "family-sedan/lod2.glb",
+      "sourceBytes": 122748,
+      "sourceSHA256": "5bc150a22f9363ab1551c773282bd5da286cad2534304e2b24f12fbbca1e9d38",
+      "geometry": "family-sedan/lod2.meshbin",
+      "index": "family-sedan/lod2.json",
+      "geometryBytes": 193576,
+      "geometrySHA256": "1954aa54df0c191aebaaa245ae7535e6ed0ad81c89ff322271fedeb32a10a2bd",
+      "indexSHA256": "482177fc73e222f5eef6f3ef394fcc1a122994b785226d674c64e32a100a003b",
+      "triangles": 5632,
+      "requiredNodes": [
+        "body",
+        "interior",
+        "steer_FL",
+        "steer_FR",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel"
+      ],
+      "textureRefs": 1,
+      "streams": 160,
+      "materials": 16
+    },
+    {
+      "id": "city-bicycle",
+      "lod": 0,
+      "source": "city-bicycle/lod0.glb",
+      "sourceBytes": 2952348,
+      "sourceSHA256": "12c5a9caca320da7032fc7a76c3fec44cb116a1be3cccd116ee7bb8b4367530f",
+      "geometry": "city-bicycle/lod0.meshbin",
+      "index": "city-bicycle/lod0.json",
+      "geometryBytes": 2154016,
+      "geometrySHA256": "d7aafc4dcc37b9ff38a7614b996811aaae9602821635a0431574753de80a9743",
+      "indexSHA256": "88703022064be56602abe16f6bd8b5ebe1cba7526647e183c9db85d30eaecee1",
+      "triangles": 45924,
+      "requiredNodes": [
+        "body",
+        "handlebar",
+        "wheel_F",
+        "wheel_R",
+        "cranks",
+        "pedal_L",
+        "pedal_R"
+      ],
+      "textureRefs": 3,
+      "streams": 82,
+      "materials": 10
+    },
+    {
+      "id": "city-bicycle",
+      "lod": 1,
+      "source": "city-bicycle/lod1.glb",
+      "sourceBytes": 1270480,
+      "sourceSHA256": "c3c1a9afbfb5f65d801a18ed9e6948bae265b76ca88d3d22f565431156a000e7",
+      "geometry": "city-bicycle/lod1.meshbin",
+      "index": "city-bicycle/lod1.json",
+      "geometryBytes": 597016,
+      "geometrySHA256": "830b14070b18c99cc1379fdbdbe43cf93c8a1d95cd57ffec04c066f3d650e2c9",
+      "indexSHA256": "54c14b4a4c9165ffe0555ae71d86b5793ac9d8e5fef29e48bf2734f91a13f22d",
+      "triangles": 12894,
+      "requiredNodes": [
+        "body",
+        "handlebar",
+        "wheel_F",
+        "wheel_R",
+        "cranks",
+        "pedal_L",
+        "pedal_R"
+      ],
+      "textureRefs": 3,
+      "streams": 76,
+      "materials": 10
+    },
+    {
+      "id": "city-bicycle",
+      "lod": 2,
+      "source": "city-bicycle/lod2.glb",
+      "sourceBytes": 217180,
+      "sourceSHA256": "5ffad5f80ff1bb0739a9090d5ec4a59bc779cc89574c28406c2163e473e143b1",
+      "geometry": "city-bicycle/lod2.meshbin",
+      "index": "city-bicycle/lod2.json",
+      "geometryBytes": 347680,
+      "geometrySHA256": "d085a3936147a298569d1346d90975038779d6ce0e5712a075db26aa370bff39",
+      "indexSHA256": "a5f051ab8d0eedfe2efe19f3138124f4c666ea2dbf8585bb0e061c52b98e2691",
+      "triangles": 7148,
+      "requiredNodes": [
+        "body",
+        "handlebar",
+        "wheel_F",
+        "wheel_R",
+        "cranks",
+        "pedal_L",
+        "pedal_R"
+      ],
+      "textureRefs": 2,
+      "streams": 72,
+      "materials": 9
+    },
+    {
+      "id": "sport-motorcycle",
+      "lod": 0,
+      "source": "sport-motorcycle/lod0.glb",
+      "sourceBytes": 2755884,
+      "sourceSHA256": "4dad743176abd8a32cec49b4753944d0e2dd0edb09a64ea33b89605017422957",
+      "geometry": "sport-motorcycle/lod0.meshbin",
+      "index": "sport-motorcycle/lod0.json",
+      "geometryBytes": 2780112,
+      "geometrySHA256": "5fe500314ed6644dac71d6a8699692fbc997b3c0b0cbcc2899ea987816dfbd0d",
+      "indexSHA256": "c93a63075d0183cb8db645fd0b1be547a5dae2e5d05d4dcc76cc5f4d1a998df9",
+      "triangles": 53948,
+      "requiredNodes": [
+        "body",
+        "fork",
+        "wheel_F",
+        "wheel_R"
+      ],
+      "textureRefs": 3,
+      "streams": 62,
+      "materials": 11
+    },
+    {
+      "id": "sport-motorcycle",
+      "lod": 1,
+      "source": "sport-motorcycle/lod1.glb",
+      "sourceBytes": 1232956,
+      "sourceSHA256": "7274c101c9e7c105d15d2c718c8493a4d125a0093a0a640f7083fc93167d347b",
+      "geometry": "sport-motorcycle/lod1.meshbin",
+      "index": "sport-motorcycle/lod1.json",
+      "geometryBytes": 1187384,
+      "geometrySHA256": "8f8009f2abfda1935f2ce6d2d73dc7e3a7417448d06063892befa5fa18278370",
+      "indexSHA256": "44c90b54261c58427c54c2bae2ee80ec9cbd5f48d2917d9a291b0e9b26b02b35",
+      "triangles": 20412,
+      "requiredNodes": [
+        "body",
+        "fork",
+        "wheel_F",
+        "wheel_R"
+      ],
+      "textureRefs": 3,
+      "streams": 62,
+      "materials": 11
+    },
+    {
+      "id": "sport-motorcycle",
+      "lod": 2,
+      "source": "sport-motorcycle/lod2.glb",
+      "sourceBytes": 259092,
+      "sourceSHA256": "ed1736e6d4db273d8cdc7f53ebb9405a63c3bdf4ffafc500c094067259bf02d5",
+      "geometry": "sport-motorcycle/lod2.meshbin",
+      "index": "sport-motorcycle/lod2.json",
+      "geometryBytes": 317808,
+      "geometrySHA256": "75f2a6afc745b75b64e6c78098f53ca206caf13321b628d09626b7c73b23edd8",
+      "indexSHA256": "0e952f4b1a8f2faca0e6994462649e8c8b392fcd1066dc7fc488410a1861385f",
+      "triangles": 5704,
+      "requiredNodes": [
+        "body",
+        "fork",
+        "wheel_F",
+        "wheel_R"
+      ],
+      "textureRefs": 2,
+      "streams": 61,
+      "materials": 11
+    },
+    {
+      "id": "light-helicopter",
+      "lod": 0,
+      "source": "light-helicopter/lod0.glb",
+      "sourceBytes": 3503220,
+      "sourceSHA256": "6b8e4615895e827112c53a34f028d83e4b702ad857587b18454eac97b65912a0",
+      "geometry": "light-helicopter/lod0.meshbin",
+      "index": "light-helicopter/lod0.json",
+      "geometryBytes": 2003576,
+      "geometrySHA256": "155d8d7747a66a20451380b092c2a35efa14f41a9cce522e805e8bcbce56d8dc",
+      "indexSHA256": "9d8351daf116953cc17af982b3551065aff29bc95bb9c4a1689188383be533bb",
+      "triangles": 71420,
+      "requiredNodes": [
+        "fuselage",
+        "main_rotor",
+        "tail_rotor"
+      ],
+      "textureRefs": 3,
+      "streams": 152,
+      "materials": 21
+    },
+    {
+      "id": "light-helicopter",
+      "lod": 1,
+      "source": "light-helicopter/lod1.glb",
+      "sourceBytes": 1285268,
+      "sourceSHA256": "95020b551141f45da070d03e0932bc8d0602494a657c048a920f42e526dae2d8",
+      "geometry": "light-helicopter/lod1.meshbin",
+      "index": "light-helicopter/lod1.json",
+      "geometryBytes": 665304,
+      "geometrySHA256": "00165f16ec1349ac5da2fcf09838cfbb1c45bd3214795372b9651c3bc7756dd0",
+      "indexSHA256": "58a34c2c0f5db32be79e7357f0dd039aae05d9ffabf1e842434cb209e86bdce0",
+      "triangles": 21926,
+      "requiredNodes": [
+        "fuselage",
+        "main_rotor",
+        "tail_rotor"
+      ],
+      "textureRefs": 3,
+      "streams": 154,
+      "materials": 21
+    },
+    {
+      "id": "light-helicopter",
+      "lod": 2,
+      "source": "light-helicopter/lod2.glb",
+      "sourceBytes": 438596,
+      "sourceSHA256": "54fbab28e99c91bb080a0fcb56d16cc1392231ea8296ae863b7984c2f5b4c2f2",
+      "geometry": "light-helicopter/lod2.meshbin",
+      "index": "light-helicopter/lod2.json",
+      "geometryBytes": 145448,
+      "geometrySHA256": "0d6cb9266b078ba9aaa77f991676d893283c552f7f84e7c47bb95b7ec9442a57",
+      "indexSHA256": "6dc8dc179d2ceeb023995899d39e0af80e1caa4b1f4e5ae9e874976660f9b958",
+      "triangles": 3912,
+      "requiredNodes": [
+        "fuselage",
+        "main_rotor",
+        "tail_rotor"
+      ],
+      "textureRefs": 3,
+      "streams": 110,
+      "materials": 15
+    },
+    {
+      "id": "yellow-taxi",
+      "lod": 1,
+      "source": "yellow-taxi/lod1.glb",
+      "sourceBytes": 231024,
+      "sourceSHA256": "23518a861cc6f2ca6e69aa1cff0141061f2eca29b64f09aa9383b2b7f73b07ad",
+      "geometry": "yellow-taxi/lod1.meshbin",
+      "index": "yellow-taxi/lod1.json",
+      "geometryBytes": 310432,
+      "geometrySHA256": "b1a29a4149b0af0d4c67ae2be2e090a647c232bc4ddb8fb77daeac520b679694",
+      "indexSHA256": "8fd8af087de9199f293aade099db69f83aabf867d43c6b3f13d2ae3d73b8f77c",
+      "triangles": 10092,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 2,
+      "streams": 112,
+      "materials": 23
+    },
+    {
+      "id": "yellow-taxi",
+      "lod": 2,
+      "source": "yellow-taxi/lod2.glb",
+      "sourceBytes": 77060,
+      "sourceSHA256": "8bed0ac4b1d3abd1da21c00209e054b09a383a70c6af15bc44b82fd9263d6dfb",
+      "geometry": "yellow-taxi/lod2.meshbin",
+      "index": "yellow-taxi/lod2.json",
+      "geometryBytes": 102496,
+      "geometrySHA256": "7c0e9bf6c31438e73b5a5cb1bdd13c85b85f6a38904e1215859a0e47c1142449",
+      "indexSHA256": "60201135487ddd304ddb43dd864ea915e02a7af3093e44e751f708da57927b5a",
+      "triangles": 3408,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 1,
+      "streams": 92,
+      "materials": 19
+    },
+    {
+      "id": "city-bus",
+      "lod": 1,
+      "source": "city-bus/lod1.glb",
+      "sourceBytes": 251012,
+      "sourceSHA256": "b77c1ef7774139f916c35126565b2e91e8d99553b0090bdf01079bf9ed844bae",
+      "geometry": "city-bus/lod1.meshbin",
+      "index": "city-bus/lod1.json",
+      "geometryBytes": 424924,
+      "geometrySHA256": "bd1d184987dea2290efb2400766f98638847d78d0a96ddb2a69a9760d7712aac",
+      "indexSHA256": "ec654e569a4dfabd58bd9bdc23cf7e9846c6545a953e3286aef2fd8a8ba04edb",
+      "triangles": 11435,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 2,
+      "streams": 134,
+      "materials": 24
+    },
+    {
+      "id": "city-bus",
+      "lod": 2,
+      "source": "city-bus/lod2.glb",
+      "sourceBytes": 95636,
+      "sourceSHA256": "39a41f717064f7f98f7d06572ccde86bd83e349373057e88b8c80968690a827a",
+      "geometry": "city-bus/lod2.meshbin",
+      "index": "city-bus/lod2.json",
+      "geometryBytes": 153744,
+      "geometrySHA256": "4ec10b705ada5a9afc7570fa9fcff60e622ee060edd4e2cc59d20fcf9fe1b086",
+      "indexSHA256": "14fc28261f088e131f25f5df2e054497b8449043b1143e0b53ab5a36ca52ffc2",
+      "triangles": 4036,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 1,
+      "streams": 113,
+      "materials": 19
+    }
+  ],
+  "textures": [
+    {
+      "path": "textures/8c9a7910796088c2e5950855eb9af444394a93ad967c87cdda3b312ad32bff60.ktx2",
+      "bytes": 1077870,
+      "sha256": "8c9a7910796088c2e5950855eb9af444394a93ad967c87cdda3b312ad32bff60",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/dea7e6fee03dd10566bb7f5fa94ab4d945216513a5750f59da3ce92faa19b2c2.ktx2",
+      "bytes": 419052,
+      "sha256": "dea7e6fee03dd10566bb7f5fa94ab4d945216513a5750f59da3ce92faa19b2c2",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/65e0cfaa679fef381d9a191e6a3662ef1d26304790402b971a14a5ef8fc12c18.ktx2",
+      "bytes": 12259,
+      "sha256": "65e0cfaa679fef381d9a191e6a3662ef1d26304790402b971a14a5ef8fc12c18",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/0d2234860fec640bd923369583edaa226afbe475c471a8853733e33b1cb4854c.ktx2",
+      "bytes": 319718,
+      "sha256": "0d2234860fec640bd923369583edaa226afbe475c471a8853733e33b1cb4854c",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/bc3b272c8ba0cd621e26ae10610ea2cc990f41d0c96a9cef7446ef847a5b7937.ktx2",
+      "bytes": 159797,
+      "sha256": "bc3b272c8ba0cd621e26ae10610ea2cc990f41d0c96a9cef7446ef847a5b7937",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/2a2a333feb0f7c7bf97082011415952085b9f9b574ca8d2e73e7710dd6d27b50.ktx2",
+      "bytes": 12247,
+      "sha256": "2a2a333feb0f7c7bf97082011415952085b9f9b574ca8d2e73e7710dd6d27b50",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/44638e788da1bd4bd85253f3747d337d9e7a85a1ac7a3fa3b6d10e084ea7afa6.ktx2",
+      "bytes": 1411420,
+      "sha256": "44638e788da1bd4bd85253f3747d337d9e7a85a1ac7a3fa3b6d10e084ea7afa6",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/8c6ef5daf24ab844a7c4a7359b1cacaeeb837680d925c82e43bf1e01f350cd37.ktx2",
+      "bytes": 510602,
+      "sha256": "8c6ef5daf24ab844a7c4a7359b1cacaeeb837680d925c82e43bf1e01f350cd37",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/b44c0b1b82677fd2fc840633a4c11f0dc45750b49df99de849eeb182d3a0e24b.ktx2",
+      "bytes": 506487,
+      "sha256": "b44c0b1b82677fd2fc840633a4c11f0dc45750b49df99de849eeb182d3a0e24b",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/0499aa385d0109b7828e523f9f9c47284f4687cd0c6e3a82127a489ce4b4378c.ktx2",
+      "bytes": 779319,
+      "sha256": "0499aa385d0109b7828e523f9f9c47284f4687cd0c6e3a82127a489ce4b4378c",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/e663bfaa18baed567621f15f132445e04e4dd9e13e0c818cfda64e67d9ad7c57.ktx2",
+      "bytes": 163889,
+      "sha256": "e663bfaa18baed567621f15f132445e04e4dd9e13e0c818cfda64e67d9ad7c57",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/ea0c0c14c08916fb9753b3191fdd2ada3a26162a149661d0f530b3418c17e0f7.ktx2",
+      "bytes": 156399,
+      "sha256": "ea0c0c14c08916fb9753b3191fdd2ada3a26162a149661d0f530b3418c17e0f7",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/ca8655c21a2b753d33f6f12a65f816519b1ba405229e7cc132a40e5946f39eef.ktx2",
+      "bytes": 54073,
+      "sha256": "ca8655c21a2b753d33f6f12a65f816519b1ba405229e7cc132a40e5946f39eef",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/f661321a0569492e97f67b8b9f515b0022e90cfc935c8a05500c1280b1b93fe8.ktx2",
+      "bytes": 47739,
+      "sha256": "f661321a0569492e97f67b8b9f515b0022e90cfc935c8a05500c1280b1b93fe8",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/ae37e9e8582b7b3eeeeface713938430a9c0a4be1dfc21c0f7eb839e8f588025.ktx2",
+      "bytes": 955165,
+      "sha256": "ae37e9e8582b7b3eeeeface713938430a9c0a4be1dfc21c0f7eb839e8f588025",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/495b4a89abc7eab23a77bed7a079c51a9636371df34cc4d6825b78e55309c90b.ktx2",
+      "bytes": 541573,
+      "sha256": "495b4a89abc7eab23a77bed7a079c51a9636371df34cc4d6825b78e55309c90b",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/7e8463bab27e221dc5ef115987b287105abd5fa6facc21659beee35837cd022a.ktx2",
+      "bytes": 604873,
+      "sha256": "7e8463bab27e221dc5ef115987b287105abd5fa6facc21659beee35837cd022a",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/16a63579c6f81531f876b3ce4b079b33902fa3580ceef4a01db2219a69fdec9d.ktx2",
+      "bytes": 473970,
+      "sha256": "16a63579c6f81531f876b3ce4b079b33902fa3580ceef4a01db2219a69fdec9d",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/e5dc5ff26710250435226b8c6db320e34483ca9b7a6969c73b0fc79f00375b75.ktx2",
+      "bytes": 199145,
+      "sha256": "e5dc5ff26710250435226b8c6db320e34483ca9b7a6969c73b0fc79f00375b75",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/2989dc7c53e7abc438dbca1532e0c60989bcb4d63691b86df9d95bd35c892fa2.ktx2",
+      "bytes": 195525,
+      "sha256": "2989dc7c53e7abc438dbca1532e0c60989bcb4d63691b86df9d95bd35c892fa2",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/66de554e7fdd65ceae433c0cc25a02cd1c7ebad242584e7d3dc7fb3411f11db4.ktx2",
+      "bytes": 83530,
+      "sha256": "66de554e7fdd65ceae433c0cc25a02cd1c7ebad242584e7d3dc7fb3411f11db4",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/bb58ce0d5b60e6d1b500f194add9b26b38adec18983b3d4b501684a848bc70f5.ktx2",
+      "bytes": 56747,
+      "sha256": "bb58ce0d5b60e6d1b500f194add9b26b38adec18983b3d4b501684a848bc70f5",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/51aad8c56bab66f22cc7a9f544276fafa03f3289411c789ba6b2d8ecb53a5699.ktx2",
+      "bytes": 900650,
+      "sha256": "51aad8c56bab66f22cc7a9f544276fafa03f3289411c789ba6b2d8ecb53a5699",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/a84c3a35578c2fe5de67f3670c17ed995f002868a4f464a5aab70609fa420b02.ktx2",
+      "bytes": 1155228,
+      "sha256": "a84c3a35578c2fe5de67f3670c17ed995f002868a4f464a5aab70609fa420b02",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/1ac62b9b9fc062e89df841bc47acd9bb13f055c5dc8e50ec4095598ec321c38a.ktx2",
+      "bytes": 1032277,
+      "sha256": "1ac62b9b9fc062e89df841bc47acd9bb13f055c5dc8e50ec4095598ec321c38a",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/cf3253d706e3ba1536081d69be354785419057aa0532966f3fd2fae52158b705.ktx2",
+      "bytes": 353911,
+      "sha256": "cf3253d706e3ba1536081d69be354785419057aa0532966f3fd2fae52158b705",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/a32b14c372e8e8c8e19f66d66e756fb81fd5f6f34d3b2636423bda75fc53523b.ktx2",
+      "bytes": 384234,
+      "sha256": "a32b14c372e8e8c8e19f66d66e756fb81fd5f6f34d3b2636423bda75fc53523b",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/709d37284f68bb7238fbed9b40569f126f7741a90ca18e0db664128d5d2804aa.ktx2",
+      "bytes": 353167,
+      "sha256": "709d37284f68bb7238fbed9b40569f126f7741a90ca18e0db664128d5d2804aa",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/6e038a12fc8546c6cf19683d4c420cfd149031d0d81eed5be1e1823f6f15dfaa.ktx2",
+      "bytes": 121241,
+      "sha256": "6e038a12fc8546c6cf19683d4c420cfd149031d0d81eed5be1e1823f6f15dfaa",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/3b2121fc34ed636357cfd1a6cde9b5ed67d3c5f10b8aabd40bd6d5b9a508f1a9.ktx2",
+      "bytes": 123710,
+      "sha256": "3b2121fc34ed636357cfd1a6cde9b5ed67d3c5f10b8aabd40bd6d5b9a508f1a9",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/81bd36d1b75fc30b6db0312b100aea33fe3f3379411fd41b25932e0eb423aaf4.ktx2",
+      "bytes": 113055,
+      "sha256": "81bd36d1b75fc30b6db0312b100aea33fe3f3379411fd41b25932e0eb423aaf4",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/111f9e0b7d56a1a4f9868b56d29ee473fbf25252f23ad6cb6fd2a67a20295c0b.ktx2",
+      "bytes": 96332,
+      "sha256": "111f9e0b7d56a1a4f9868b56d29ee473fbf25252f23ad6cb6fd2a67a20295c0b",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/b80b0fbd8f2fd8a3bc60f459654f857a5fc4e181ee5b88afe9eae1e08fdab9bc.ktx2",
+      "bytes": 12256,
+      "sha256": "b80b0fbd8f2fd8a3bc60f459654f857a5fc4e181ee5b88afe9eae1e08fdab9bc",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/ed043c82dfa5d78e0e6bf4edfdf2af85ea4c2f49100294c5d70c6193f1d4476b.ktx2",
+      "bytes": 12244,
+      "sha256": "ed043c82dfa5d78e0e6bf4edfdf2af85ea4c2f49100294c5d70c6193f1d4476b",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/c3f5cd9be37c572082e2aa5aeac4aa663d933d282bb2b8b4e74183c41bee6db9.ktx2",
+      "bytes": 85176,
+      "sha256": "c3f5cd9be37c572082e2aa5aeac4aa663d933d282bb2b8b4e74183c41bee6db9",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/f24d1713c8a53347ebc2a8f06a4da0166e42760fb4d009dec30c908523fa88ab.ktx2",
+      "bytes": 12200,
+      "sha256": "f24d1713c8a53347ebc2a8f06a4da0166e42760fb4d009dec30c908523fa88ab",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/2b08a75e4a9820569a42cb82865b75b54d3f4d1832b162600cb265d83dc08a2b.ktx2",
+      "bytes": 12188,
+      "sha256": "2b08a75e4a9820569a42cb82865b75b54d3f4d1832b162600cb265d83dc08a2b",
+      "mimeType": "image/ktx2"
+    }
+  ],
+  "totals": {
+    "sourceBytes": 18204168,
+    "geometryBytes": 17387208,
+    "uniqueTextureBytes": 13509268,
+    "uniqueTextures": 37,
+    "triangles": 488187
+  }
+}
