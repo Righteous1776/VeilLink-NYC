@@ -11,7 +11,11 @@ let granite=V11MaterialGPU.encode(descriptor("landmark-weathered",["courses":0.8
 precondition(granite[2].y==0.8 && granite[2].z==0.3)
 let facade=V11MaterialGPU.encode(descriptor("prewar",["windowWidth":2.5,"floorHeight":3.7,"windowGlassColor":0x162432,"windowRatioX":0.5]))
 precondition(facade[0].x==7 && facade[2].x==2.5 && facade[3].y==Float(0x162432))
-precondition(V11MaterialGPU.encode(descriptor("billboard",[:],texture:true))[0].x==0)
+for theme in 0..<6{
+    let billboard=V11MaterialGPU.encode(descriptor("billboard",["themeIndex":Double(theme)],texture:true))
+    precondition(billboard.count==8 && billboard[0].x==19 && billboard[2].x==Float(theme))
+}
+precondition(V11MaterialGPU.encode(descriptor("texture",[:],texture:true))[0].x==0)
 precondition(V11MaterialGPU.encode(descriptor("unresolved-node",[:]))[0].x==0)
 print("V11 material shader ABI, authored parameters and explicit fallback PASS")
 
