@@ -54,7 +54,7 @@ export function injectManhattanDetail(source){
         lionForm(.19,.10,.12,-.76,-.45,side*.39,12);
       }
       lionForm(.36,.10,.10,-.90,-.38,-.42,16);`);
- after("    fitToSite([owtcGroup], site('One World Trade Center'), c0, { height: 541, horizontal: 1.27 });",`
+ after("    fitToSite([owtcGroup], site('One World Trade Center'), c0, { height: 541, horizontal: 1.27 }); // a 61 m square base",`
     for(const y of [13,23,33,43])for(const sign of [-1,1]){
       const ns=new THREE.Mesh(new THREE.BoxGeometry(48.8,.18,.16),podiumFinMat);
       ns.position.set(0,y,sign*24.12);owtcGroup.add(ns);
