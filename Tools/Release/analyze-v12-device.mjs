@@ -19,7 +19,8 @@ function analyze(data, expectedSha) {
   }
   let prior=null,seconds=0,frames=0,tickSeconds=0,ticks=0,unmeasured=0,paused=0,epochChanges=0;
   const fps=[],modeSeconds=Object.fromEntries(modes.map(m=>[m,0])),distances={},memory={},audio={samples:0,spatialEnabled:0,headTrackingRequested:0,engineRunning:0,interrupted:0,outputTypes:[]},thermal={},pressure={};
-  let cpuCount=0,gpuCount=0;
+  const modeFrames=Object.fromEntries(modes.map(m=>[m,0]));
+  let cpuCount=0,gpuCount=0,slowIntervals=0,continuousIntervals=0;
   for(const s of t.samples){
     assert(finite(s.elapsed)&&finite(s.duration)&&count(s.epoch)&&count(s.completed)&&count(s.submitted)&&count(s.backpressure)&&modes.includes(s.mode)&&typeof s.active==="boolean"&&typeof s.continuous==="boolean","invalid sample");
     assert(count(s.cpuCount)&&count(s.gpuCount)&&s.gpuCount<=s.cpuCount,"invalid interval frame count");
@@ -34,7 +35,8 @@ function analyze(data, expectedSha) {
         const delta=s.completed-prior.completed, rate=delta/dt;
         assert(finite(s.completedFPS)&&Math.abs(s.completedFPS-rate)<.0001,"FPS arithmetic mismatch");
         seconds+=dt;frames+=delta;fps.push(rate);
-        if(s.mode===prior.mode)modeSeconds[s.mode]+=dt;
+        continuousIntervals++;if(rate<29)slowIntervals++;
+        if(s.mode===prior.mode){modeSeconds[s.mode]+=dt;modeFrames[s.mode]+=delta}
         if(count(s.tick)&&count(prior.tick)&&s.tick>=prior.tick){tickSeconds+=dt;ticks+=s.tick-prior.tick}
       }else{unmeasured+=dt;if(!s.active||!prior.active)paused+=dt;assert(s.completedFPS==null,"invalid FPS across gap")}
     }else{assert(s.duration===0&&!s.continuous&&s.completedFPS==null,"invalid initial interval");unmeasured+=s.elapsed}
@@ -53,13 +55,15 @@ function analyze(data, expectedSha) {
     prior=s;
   }
   const cpu=hist(t.cpu),gpu=hist(t.gpu);assert(cpu.count>=cpuCount&&gpu.count>=gpuCount&&gpu.count<=cpu.count,"histogram count mismatch");
-  return {schema:1,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; mode duration uses matching endpoint modes, not exact transition timing.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release."]};
+  const modePerformance=Object.fromEntries(modes.map(m=>[m,{seconds:modeSeconds[m],frames:modeFrames[m],weightedFPS:modeSeconds[m]>0?modeFrames[m]/modeSeconds[m]:null}]));
+  const evidenceCoverage={activeSeconds:seconds,continuousIntervals,slowIntervalsBelow29FPS:slowIntervals,validGPUTimingFraction:cpu.count?gpu.count/cpu.count:null};
+  return {schema:1,modePerformance,evidenceCoverage,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release."]};
 }
 function selfTest(analyze){
   const sha="a".repeat(40),bins=Array(501).fill(0);bins[10]=30;
   const sample={elapsed:0,duration:0,epoch:1,active:true,continuous:false,phase:"running",mode:"walk",completed:0,submitted:0,backpressure:0,tick:0,cpuCount:0,gpuCount:0,thermal:0,travelMeters:{}};
   const fixture={schema:1,device:{commit:sha,version:"0.12.0",bundleID:"com.zeostudio.VeilLinkNYC.nativeRC",model:"fixture",systemVersion:"fixture"},candidateRuntime:true,deviceTrace:{schema:1,recording:false,capacityReached:false,cpu:{bins,count:30},gpu:{bins,count:30},samples:[sample,{...sample,elapsed:1,duration:1,continuous:true,completed:30,submitted:30,completedFPS:30,tick:60,cpuCount:30,gpuCount:30,footprint:123,travelMeters:{walk:3}},{...sample,elapsed:9,duration:8,epoch:2,active:false,completed:30,submitted:30,tick:60,travelMeters:{walk:3}}]}};
-  const a=analyze(fixture,sha);if(a.weightedFPS!==30||a.continuousSeconds!==1||a.unmeasuredSeconds!==8||a.cpu.p99.ms!==5||a.simulation.observedTicksPerSecond!==60||a.releaseAllowed!==false||a.memory.footprint.maxBytes!==123)throw Error("fixture mismatch");
+  const a=analyze(fixture,sha);if(a.weightedFPS!==30||a.continuousSeconds!==1||a.unmeasuredSeconds!==8||a.cpu.p99.ms!==5||a.simulation.observedTicksPerSecond!==60||a.releaseAllowed!==false||a.memory.footprint.maxBytes!==123||a.modePerformance.walk.weightedFPS!==30||a.modePerformance.sedan.weightedFPS!==null||a.evidenceCoverage.validGPUTimingFraction!==1||a.evidenceCoverage.continuousIntervals!==1)throw Error("fixture mismatch");
   for(const mutate of [x=>x.device.commit="b".repeat(40),x=>x.deviceTrace.samples[1].completedFPS=60,x=>x.deviceTrace.samples[2].continuous=true,x=>x.deviceTrace.cpu.count=31]){
     const bad=JSON.parse(JSON.stringify(fixture));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid trace accepted");
   }
