@@ -125,7 +125,7 @@ inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
     float3 result=abs(det)*normal-grad;
     return dot(result,result)>1e-18f?normalize(result):normal;
 }
-fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],
+fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
     const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
@@ -140,6 +140,22 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
     if(family==10u)return float4(v11Water(in,e,urban.x),1);
+    if(family==19u&&in.uvValid>.999f){
+        // Original CanvasTexture pixels, LED sweep and ticker in linear HDR.
+        constexpr sampler artwork(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float2 uv=clamp(in.uv,0.0f,1.0f);
+        uint theme=min(5u,uint(m[2].x));
+        float3 poster=posters.sample(artwork,float2(uv.x,1-uv.y),theme).rgb;
+        float2 phase=uv*float2(360.0f,200.0f);
+        float2 resolved=1-smoothstep(float2(.6f),float2(3.14159265f),fwidth(phase));
+        float scanX=.965f+sin(phase.x)*.035f*resolved.x;
+        float scanY=.955f+sin(phase.y)*.045f*resolved.y;
+        float border=smoothstep(0.0f,.018f,uv.x)*smoothstep(0.0f,.018f,uv.y)*(1-smoothstep(.982f,1.0f,uv.x))*(1-smoothstep(.982f,1.0f,uv.y));
+        float t=urban.x,sweepPos=sin(t*(1.15f+float(theme)*.18f))*.38f+.5f;
+        float sweep=pow(saturate(1-abs(uv.x-sweepPos)*2.4f),3.0f)*.28f;
+        float ticker=smoothstep(.2f,.8f,sin(uv.x*42.0f+t*5.2f))*(1-step(.20f,uv.y))*.22f;
+        return float4(v9Fog(poster*(1.18f+sweep+ticker)*scanX*scanY*border,in.viewVector,e),1);
+    }
     float vis=v9ShadowVisibility(shadow,in.localPosition,n,e)*v13CloudVisibility(p,e,urban,atmosphere);
     float3 light=v9Lighting(n,p.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
     if(family==0u)return float4(v9Fog(v9Decode(in.color)*light,in.viewVector,e),1);
