@@ -179,7 +179,7 @@ inline float v13BusLeafGlass(float3 p){
     float c=p.z>2.0f?4.86f:-1.01f,hw=p.z>2.0f?.50f:.51f;
     return v13BusRect(float2(abs(p.z-c)-hw*.5f,p.y-1.50f),float2(hw*.4f,.84f),.035f);
 }
-fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],texture2d<float> busSign [[texture(2)]]) {
+fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],texture2d<float> busSign [[texture(2)]],texture2d_array<float> plates [[texture(4)]]) {
     if(in.state.w>1.5f){
         float3 p=in.modelPosition,n=normalize(in.normal);
         uint part=in.part;
@@ -328,6 +328,15 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         color=mix(color,v9EnvRGB(0xe3e7e9)*(.55f+.30f*vis),clear);
         color=mix(color,v9EnvRGB(0x860e0b)*(.65f+night*.6f+in.state.y*5),red);
         color=mix(color,v9EnvRGB(0xe2c35c)*(.55f+.25f*vis),max(plateF,plateR)*nearDetail);
+        // Source rear plate atlas: four original labels, one isolated mip chain each.
+        const float3 paintPalette[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
+        float3 platePaint=v9Decode(in.state.w>.5f?float3(.17,.37,.69):in.state.z>.5f?float3(1,190.0f/255.0f,20.0f/255.0f):paintPalette[min(uint(in.state.x),4u)]);
+        uint variant=min(3u,uint(floor(fract(dot(platePaint,float3(7,13,17)))*4.0f)));
+        float2 plateUV=float2(.5f-p.x/.31f,.5f-(p.y-(suv?.82f:.68f))/.12f);
+        constexpr sampler plateSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float3 plateColor=plates.sample(plateSampler,plateUV,3u-variant).rgb;
+        float sourceRear=v13BusRect(float2(p.x,p.y-(suv?.82f:.68f)),float2(.155f,.06f),.008f)*rearZone;
+        color=mix(color,plateColor*(.55f+.45f*vis),sourceRear);
         float seamZ=min(abs(p.z-(suv?.78f:.84f)),min(abs(p.z+.30f),abs(p.z+(suv?1.18f:1.02f))));
         float seam=(1-smoothstep(.004f,.012f,seamZ))*smoothstep(.31f,.45f,p.y)*side;
         float handle=max(v13BusRect(float2(p.z+.13f,p.y-(suv?1.02f:.87f)),float2(.082f,.017f),.009f),
