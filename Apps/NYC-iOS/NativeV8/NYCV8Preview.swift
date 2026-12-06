@@ -183,18 +183,24 @@ final class NYCV8PreviewModel: ObservableObject {
             r.epoch==epoch && now>=r.timestamp && now-r.timestamp<=2.5 ? r : nil
         }
         let available=UInt64(os_proc_available_memory())
-        let level=Double(UIDevice.current.batteryLevel),batteryState=UIDevice.current.batteryState
-        let perf=V12DeviceTrace.Perf10(targetFPS:pacing.targetFPS,lowPowerMode:ProcessInfo.processInfo.isLowPowerModeEnabled,
-            batteryLevel:level.isFinite && (0...1).contains(level) ? level:nil,
-            batteryState:batteryState == .unknown ? nil:batteryState.rawValue,
-            resourceAgeSeconds:resource.map{now-$0.timestamp},resource:resource,
+        let level=Double(UIDevice.current.batteryLevel)
+        let batteryState=UIDevice.current.batteryState
+        let batteryLevel:Double? = level.isFinite && (0.0...1.0).contains(level) ? level : nil
+        let batteryStateValue:Int? = batteryState == .unknown ? nil : batteryState.rawValue
+        let resourceAge:Double? = resource.map{now-$0.timestamp}
+        let memoryLedger=V12DeviceTrace.MemoryLedger(snapshot:ledger)
+        let tuning=V12DeviceTrace.Tuning(
+            profile:pacing.profile ?? "auto",reason:pacing.limitReason ?? "startup",
+            requestedFPS:pacing.requestedFPS ?? 60,admissions:pacing.ioAdmissions ?? 4,
+            renderScale:pacing.renderScale ?? 100,shadowSize:pacing.shadowSize ?? 2048,
+            deferredFrames:pacing.deferredFrames ?? 0,retrySkippedTicks:pacing.retrySkippedTicks ?? 0)
+        var perf=V12DeviceTrace.Perf10(
+            targetFPS:pacing.targetFPS,lowPowerMode:ProcessInfo.processInfo.isLowPowerModeEnabled,
+            batteryLevel:batteryLevel,batteryState:batteryStateValue,resourceAgeSeconds:resourceAge,resource:resource,
             leasedBytes:ledger.leasedBytes,ioBytes:ledger.ioBytes,unfinishedIO:ledger.unfinishedIO,
-            allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied,
-            memoryLedger:V12DeviceTrace.MemoryLedger(snapshot:ledger),
-            tuning:.init(profile:pacing.profile ?? "auto",reason:pacing.limitReason ?? "startup",
-                requestedFPS:pacing.requestedFPS ?? 60,admissions:pacing.ioAdmissions ?? 4,
-                renderScale:pacing.renderScale ?? 100,shadowSize:pacing.shadowSize ?? 2048,
-                deferredFrames:pacing.deferredFrames ?? 0,retrySkippedTicks:pacing.retrySkippedTicks ?? 0))
+            allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied)
+        perf.memoryLedger=memoryLedger
+        perf.tuning=tuning
         journal.deviceTrace.sample(now:now,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
             completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
             metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf)
@@ -1905,6 +1911,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         // Metal presentation time is distinct from command-buffer completion.
+        // Simulator Metal does not expose this device presentation API.
+        // Leave presentation evidence unavailable there; never substitute GPU completion.
+        #if os(iOS) && !targetEnvironment(simulator)
         if let token=journal.deviceTrace.registerPresentation(){
             let target=cadence.fps
             drawable.addPresentedHandler{d in
@@ -1912,6 +1921,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
             }
         }
+        #endif
         command.present(drawable)
         submitted = true
         model.frameGovernor.submit()
@@ -2046,6 +2056,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
             }
         }
+        // Simulator Metal does not expose this device presentation API.
+        // Leave presentation evidence unavailable there; never substitute GPU completion.
+        #if os(iOS) && !targetEnvironment(simulator)
         if let token=journal.deviceTrace.registerPresentation(){
             let target=cadence.fps
             drawable.addPresentedHandler{d in
@@ -2053,6 +2066,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
             }
         }
+        #endif
         command.present(drawable);sent=true;model.frameGovernor.submit();command.commit()
         return true
     }

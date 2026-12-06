@@ -60,7 +60,7 @@ jobs:
   # The resource folder is optional in project.yml. Compile actual NativeRC
   # source independently; this job is not an installable app or runtime proof.
   ios-source-check:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +105,7 @@ jobs:
           python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
   ios-build:
     needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -203,7 +203,7 @@ jobs:
           if-no-files-found: error
   ios-visual-smoke:
     needs: ios-build
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -227,7 +227,7 @@ jobs:
           if-no-files-found: warn
   ios-device-rc:
     needs: [world-compiler, cpp, ios-source-check, perf10-evidence-check, perf10-swift-check]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -257,7 +257,7 @@ jobs:
           if-no-files-found: error
   ios-ui-smoke:
     needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
