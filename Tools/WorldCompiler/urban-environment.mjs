@@ -16,6 +16,7 @@ export function injectUrbanTSL(source){
  insert('createSidewalkMaterial','  const cConcreteA = color(0x8e8d85);','  mat.userData.nativeMaterial={family:"sidewalk",baseRGB:0x73726b,parameters:{lightRGB:0x8e8d85,panel:1.5}};');
  insert('createCurbMaterial','  mat.aoNode = canyonSkyAONode();','  mat.userData.nativeMaterial={family:"curb",baseRGB:0x4c4c45,parameters:{lightRGB:0x63635a,panel:1.5}};');
  insert('createParkPavingMaterial','  mat.aoNode = canyonSkyAONode();','  mat.userData.nativeMaterial={family:"park-paving",baseRGB:0x9d9c95,parameters:{}};');
+ insert('createParkWallMaterial','  mat.aoNode = canyonSkyAONode();','  mat.userData.nativeMaterial={family:"park-wall",baseRGB:0x55524d,parameters:{}};');
  return source;
 }
 export function injectUrbanBorough(source){
