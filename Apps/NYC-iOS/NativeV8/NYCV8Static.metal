@@ -412,7 +412,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=vertices[vid].xyz;o.materialID=0;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=27u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;return o;
 }
 
 
@@ -431,7 +431,33 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
     float3 base=v9Decode(in.color);
     float rough=.76f,metal=0;
     float nearDetail=1-smoothstep(8.0f,26.0f,length(in.viewVector));
-    if(in.rgb==0xb8241eu||in.rgb==0x183c7au||in.rgb==0x0d6b3fu){
+    if(in.materialID==21u){
+        // Source cedar barrel: 28 stave bands, five steel hoops.
+        float2 u=in.uv;
+        float seam=1-smoothstep(0.0f,.08f,abs(fract(u.x*28.0f)-.5f));
+        float hoop=1-smoothstep(.05f,.11f,abs(fract(u.y*5.0f)-.5f));
+        float fade=1-smoothstep(.25f,.8f,length(fwidth(u)*float2(28,5)));
+        base=mix(v9EnvRGB(0x8e6343),v9EnvRGB(0x5c3e26),seam*.55f*fade);
+        base=mix(base,v9EnvRGB(0x1f2328),mix(.12f,hoop,fade));
+        rough=.78f;metal=hoop*.55f*fade;
+    }else if(in.materialID==22u){
+        // Original rooftop HVAC fan wells, rings, panel seams and louvers.
+        float2 u=in.uv;
+        float d=min(length(u-float2(.3f,.5f)),length(u-float2(.7f,.5f)));
+        float well=1-smoothstep(.17f,.19f,d);
+        float ring=(1-smoothstep(.008f,.025f,abs(fract(d*16.0f)-.5f)))*well;
+        float3 top=mix(v9EnvRGB(0x889098),v9EnvRGB(0x1b2026),clamp(well*.82f-ring*.45f,0.0f,1.0f));
+        float mask=step(.12f,u.x)*step(u.x,.88f)*step(.18f,u.y)*step(u.y,.82f);
+        float slat=mix(.55f,step(.45f,fract(u.y*14.0f)),1-smoothstep(.25f,.8f,fwidth(u.y*14.0f)))*mask;
+        float seam=1-smoothstep(0.0f,.03f,abs(fract(u.x*3.0f)-.5f));
+        float3 side=mix(v9EnvRGB(0x7c848c),v9EnvRGB(0x282e36),max(slat*.72f,seam*.35f));
+        base=mix(side,top,step(.7f,n.y));rough=.52f;metal=.45f;
+    }else if(in.materialID==23u){rough=.65f;metal=0;}
+    else if(in.materialID==24u){rough=.78f;metal=.08f;}
+    else if(in.materialID==25u){rough=.65f;metal=.3f;}
+    else if(in.materialID==26u){rough=.45f;metal=.68f;}
+    else if(in.materialID==27u){rough=.6f;metal=.25f;}
+    else if(in.rgb==0xb8241eu||in.rgb==0x183c7au||in.rgb==0x0d6b3fu){
         // Painted hydrant/mailbox/sign body; bounded orange-peel approximation.
         float grain=v11FilteredNoise(float2(p.x+p.z,p.y),110.0f);
         base*=mix(1.0f,.94f+.12f*grain,nearDetail);
