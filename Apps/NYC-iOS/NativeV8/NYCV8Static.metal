@@ -704,6 +704,25 @@ vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
 }
 
+// Near-crowd live poses use the exact same rest morph and palette as
+// baked crowd instances. Pose transforms already contain world heading.
+vertex StaticOut nycV13CrowdIKVertex(uint vid [[vertex_id]],uint iid [[instance_id]],const device float4 *mesh [[buffer(0)]],
+ constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+ constant float4 *origins [[buffer(4)]],constant uint *identities [[buffer(5)]]){
+ float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
+ float3 rest=v13CrowdRest(a,b,skin,identities[iid]);
+ uint i=uint(skin.x),j=uint(skin.y);
+ float3 p=mix(personBone(poses,iid,i,rest,false),personBone(poses,iid,j,rest,false),skin.z);
+ float3 n=normalize(mix(personBone(poses,iid,i,b.xyz,true),personBone(poses,iid,j,b.xyz,true),skin.z));
+ p+=origins[iid].xyz-float3(u.x,0,u.y);
+ float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
+ float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
+ float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+ o.rgb=v13PersonPalette(min(uint(a.w),7u),identities[iid]);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
+}
+
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
 vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],
