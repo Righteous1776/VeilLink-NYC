@@ -12,6 +12,7 @@ struct V13VisitSample:Equatable {
     let x,z,speed:Double
     let mode:String
     let indoors:Bool
+    var pavilionUsed:UInt32=0
     var ground:Bool{!indoors && ["walk","sedan","bicycle","motorcycle"].contains(mode) && x.isFinite && z.isFinite && speed.isFinite && abs(x)<=1e6 && abs(z)<=1e6}
 }
 struct V13Destination:Codable,Equatable {
