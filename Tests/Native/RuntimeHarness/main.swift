@@ -328,3 +328,14 @@ precondition(indoorEvidence.classification==nil)
 indoorEvidence.interiorTriangles=0
 precondition(indoorEvidence.classification==nil)
 print("V13 pavilion all five rooms, amenities, collision, return and geometry evidence PASS")
+
+
+var domainGate=V13DomainReceiptGate()
+precondition(!domainGate.accept(epoch:1,frame:0))
+precondition(domainGate.accept(epoch:1,frame:10))
+precondition(!domainGate.accept(epoch:1,frame:10))
+precondition(!domainGate.accept(epoch:1,frame:9))
+precondition(domainGate.accept(epoch:1,frame:11))
+precondition(domainGate.accept(epoch:2,frame:12))
+precondition(!domainGate.accept(epoch:1,frame:13))
+print("V13 05J ordered domain receipts PASS")
