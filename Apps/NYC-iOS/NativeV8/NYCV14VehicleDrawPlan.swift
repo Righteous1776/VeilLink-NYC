@@ -1,0 +1,195 @@
+import Foundation
+#if canImport(Metal)
+import Metal
+#endif
+
+/// Resolve authored node/primitive/material relationships before GPU admission.
+/// Column-major matrices use glTF axes and preserve quantization scales.
+enum V14VehicleDrawPlan {
+    enum Fault: Error {case invalid(String)}
+    struct Matrix: Equatable {
+        let v:[Double]
+        static let identity=Matrix(v:[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1])
+        static func * (a:Self,b:Self)->Self{
+            var c=Array(repeating:0.0,count:16)
+            for col in 0..<4{for row in 0..<4{for k in 0..<4{c[col*4+row]+=a.v[k*4+row]*b.v[col*4+k]}}}
+            return .init(v:c)
+        }
+        var origin:[Double]{Array(v[12..<15])}
+        func transform(_ p:[Double])->[Double]{
+            (0..<3).map{r in v[r]*p[0]+v[4+r]*p[1]+v[8+r]*p[2]+v[12+r]}
+        }
+        static func local(_ n:V14IndexedVehicle.Index.Node)throws->Self{
+            if let m=n.matrix{
+                try require(n.translation==nil && n.rotation==nil && n.scale==nil && m.count==16,"matrix/TRS conflict")
+                return .init(v:m)
+            }
+            let t=n.translation ?? [0,0,0],s=n.scale ?? [1,1,1],q=n.rotation ?? [0,0,0,1]
+            try require(t.count==3 && s.count==3 && q.count==4 && s.allSatisfy{abs($0)>1e-9},"TRS extent")
+            let length=sqrt(q.reduce(0){$0+$1*$1})
+            try require(length.isFinite && length>0.99 && length<1.01,"quaternion")
+            let x=q[0]/length,y=q[1]/length,z=q[2]/length,w=q[3]/length
+            return .init(v:[
+                (1-2*y*y-2*z*z)*s[0],(2*x*y+2*z*w)*s[0],(2*x*z-2*y*w)*s[0],0,
+                (2*x*y-2*z*w)*s[1],(1-2*x*x-2*z*z)*s[1],(2*y*z+2*x*w)*s[1],0,
+                (2*x*z+2*y*w)*s[2],(2*y*z-2*x*w)*s[2],(1-2*x*x-2*y*y)*s[2],0,
+                t[0],t[1],t[2],1])
+        }
+    }
+    struct Binding:Hashable{
+        let hash:String
+        let sRGB:Bool
+        let texCoord:Int
+    }
+    struct Material {
+        let name:String
+        let baseColor:[Double],emissive:[Double]
+        let metallic,roughness,normalScale,occlusionStrength,clearcoat,clearcoatRoughness,transmission,ior,emissiveStrength,alphaCutoff:Double
+        let doubleSided:Bool
+        let alphaMode:String
+        let textures:[String:Binding]
+        var transparent:Bool{alphaMode=="BLEND" || transmission>0}
+    }
+    struct Node {
+        let name:String
+        let parent:Int?
+        let local,world:Matrix
+    }
+    struct Draw {
+        let node:Int
+        let primitive:V14IndexedVehicle.Index.Primitive
+        let material:Int
+        let transparent:Bool
+    }
+    struct Plan {
+        let nodes:[Int:Node],materials:[Material],opaque:[Draw],transparent:[Draw]
+        let bindings:Set<Binding>
+        let geometryBytes,textureBytes:Int
+        var residentBytes:Int{geometryBytes+textureBytes}
+        func worldMatrices(overrides:[Int:Matrix])throws->[Int:Matrix]{
+            // Overrides are local transforms; untouched parents and descendants
+            // keep their source hierarchy, including mesh dequantization scale.
+            var out=[Int:Matrix]()
+            func resolve(_ i:Int)throws->Matrix{
+                if let cached=out[i]{return cached}
+                guard let n=nodes[i] else{throw Fault.invalid("node")}
+                let local=overrides[i] ?? n.local
+                try require(local.v.count==16 && local.v.allSatisfy{$0.isFinite},"override matrix")
+                let parent:Matrix
+                if let p=n.parent{parent=try resolve(p)}else{parent = .identity}
+                let world=parent*local;out[i]=world;return world
+            }
+            try require(overrides.keys.allSatisfy{nodes[$0] != nil},"unknown override")
+            for i in nodes.keys{_=try resolve(i)}
+            return out
+        }
+    }
+    static func require(_ valid:Bool,_ message:String)throws{if !valid{throw Fault.invalid(message)}}
+    private static func number(_ value:Any?,_ fallback:Double,_ range:ClosedRange<Double>)throws->Double{
+        guard value != nil else{return fallback}
+        guard let n=value as? Double,n.isFinite,range.contains(n) else{throw Fault.invalid("material scalar")}
+        return n
+    }
+    private static func vector(_ value:Any?,_ fallback:[Double])throws->[Double]{
+        guard value != nil else{return fallback}
+        guard let a=value as? [Double],a.count==fallback.count,a.allSatisfy({$0.isFinite && (0...1).contains($0)}) else{throw Fault.invalid("material vector")}
+        return a
+    }
+    static func build(candidate:V14IndexedVehicle.Candidate,textures:V14GPUTexture.Manifest,budget:Int)throws->Plan{
+        try V14GPUTexture.validate(textures)
+        let j=candidate.index
+        guard let raw=try JSONSerialization.jsonObject(with:candidate.indexData) as? [String:Any],
+              let sourceMaterials=raw["materials"] as? [[String:Any]],
+              let tex=raw["textures"] as? [[String:Any]],
+              let images=raw["images"] as? [[String:Any]],
+              let samplers=raw["samplers"] as? [[String:Any]] else{throw Fault.invalid("material tables")}
+        let catalogue=Dictionary(uniqueKeysWithValues:textures.textures.map{($0.sourceSHA256,$0)})
+        let supported=Set(["KHR_materials_clearcoat","KHR_materials_transmission","KHR_materials_ior","KHR_materials_emissive_strength"])
+        func binding(_ value:Any?,_ color:Bool)throws->Binding?{
+            guard value != nil else{return nil}
+            guard let v=value as? [String:Any],let ti=v["index"] as? Int,tex.indices.contains(ti) else{throw Fault.invalid("texture index")}
+            let uv=v["texCoord"] as? Int ?? 0
+            try require(uv==0 && v["extensions"]==nil,"unsupported texture transform/UV")
+            let tx=tex[ti]
+            if let si=tx["sampler"] as? Int{
+                try require(samplers.indices.contains(si),"sampler index")
+                let s=samplers[si]
+                try require((s["magFilter"] as? Int ?? 9729)==9729 && (s["minFilter"] as? Int ?? 9987)==9987 && (s["wrapS"] as? Int ?? 10497)==10497 && (s["wrapT"] as? Int ?? 10497)==10497,"sampler policy")
+            }
+            let ext=(tx["extensions"] as? [String:Any])?["KHR_texture_basisu"] as? [String:Any]
+            guard let ii=(ext?["source"] ?? tx["source"]) as? Int,images.indices.contains(ii),
+                  let hash=images[ii]["sha256"] as? String,catalogue[hash] != nil else{throw Fault.invalid("texture source")}
+            return .init(hash:hash,sRGB:color,texCoord:uv)
+        }
+        var materials=[Material]()
+        for m in sourceMaterials{
+            let p=m["pbrMetallicRoughness"] as? [String:Any] ?? [:]
+            let ext=m["extensions"] as? [String:Any] ?? [:]
+            try require(Set(ext.keys).isSubset(of:supported),"unsupported material extension")
+            let coat=ext["KHR_materials_clearcoat"] as? [String:Any] ?? [:]
+            let transmission=ext["KHR_materials_transmission"] as? [String:Any] ?? [:]
+            let ior=ext["KHR_materials_ior"] as? [String:Any] ?? [:]
+            let emission=ext["KHR_materials_emissive_strength"] as? [String:Any] ?? [:]
+            let normal=m["normalTexture"] as? [String:Any] ?? [:],ao=m["occlusionTexture"] as? [String:Any] ?? [:]
+            try require(coat["clearcoatTexture"]==nil && coat["clearcoatRoughnessTexture"]==nil && coat["clearcoatNormalTexture"]==nil && transmission["transmissionTexture"]==nil,"unsupported extension texture")
+            var bindings=[String:Binding]()
+            for (key,value,color) in [("baseColor",p["baseColorTexture"],true),("metallicRoughness",p["metallicRoughnessTexture"],false),("normal",m["normalTexture"],false),("occlusion",m["occlusionTexture"],false),("emissive",m["emissiveTexture"],true)]{
+                bindings[key]=try binding(value,color)
+            }
+            let alpha=m["alphaMode"] as? String ?? "OPAQUE"
+            try require(["OPAQUE","MASK","BLEND"].contains(alpha),"alpha mode")
+            materials.append(try .init(name:m["name"] as? String ?? "",baseColor:vector(p["baseColorFactor"],[1,1,1,1]),emissive:vector(m["emissiveFactor"],[0,0,0]),metallic:number(p["metallicFactor"],1,0...1),roughness:number(p["roughnessFactor"],1,0...1),normalScale:number(normal["scale"],1,0...16),occlusionStrength:number(ao["strength"],1,0...1),clearcoat:number(coat["clearcoatFactor"],0,0...1),clearcoatRoughness:number(coat["clearcoatRoughnessFactor"],0,0...1),transmission:number(transmission["transmissionFactor"],0,0...1),ior:number(ior["ior"],1.5,1...4),emissiveStrength:number(emission["emissiveStrength"],1,0...10000),alphaCutoff:number(m["alphaCutoff"],0.5,0...1),doubleSided:m["doubleSided"] as? Bool ?? false,alphaMode:alpha,textures:bindings))
+        }
+        let defaultIndex=materials.count
+        materials.append(.init(name:"default",baseColor:[1,1,1,1],emissive:[0,0,0],metallic:1,roughness:1,normalScale:1,occlusionStrength:1,clearcoat:0,clearcoatRoughness:0,transmission:0,ior:1.5,emissiveStrength:1,alphaCutoff:0.5,doubleSided:false,alphaMode:"OPAQUE",textures:[:]))
+        var nodes=[Int:Node](),opaque=[Draw](),transparent=[Draw](),used=Set<Binding>()
+        func visit(_ i:Int,_ parent:Int?,_ world:Matrix)throws{
+            let n=j.nodes[i],local=try Matrix.local(n),w=world*local
+            try require(w.v.allSatisfy{$0.isFinite && abs($0)<1e8},"world transform")
+            nodes[i] = .init(name:n.name ?? "",parent:parent,local:local,world:w)
+            if let mi=n.mesh{
+                for primitive in j.meshes[mi].primitives{
+                    let material=primitive.material ?? defaultIndex,m=materials[material]
+                    if !m.textures.isEmpty{
+                        guard let uv=primitive.attributes["TEXCOORD_0"],j.streams[uv].components==2 else{throw Fault.invalid("textured primitive UV")}
+                    }
+                    guard let normal=primitive.attributes["NORMAL"],j.streams[normal].components==3 else{throw Fault.invalid("primitive normal")}
+                    used.formUnion(m.textures.values)
+                    let draw=Draw(node:i,primitive:primitive,material:material,transparent:m.transparent)
+                    if m.transparent{transparent.append(draw)}else{opaque.append(draw)}
+                }
+            }
+            for child in n.children ?? []{try visit(child,i,w)}
+        }
+        for i in j.sceneRoots{try visit(i,nil,.identity)}
+        let draws=opaque+transparent
+        try require(draws.reduce(0){$0+$1.primitive.triangles}==j.triangles,"draw triangle parity")
+        // Same image with different color-space views is charged independently.
+        let residency=Set(used.map{Binding(hash:$0.hash,sRGB:$0.sRGB,texCoord:0)})
+        let textureBytes=residency.reduce(0){$0+(catalogue[$1.hash]?.bytes ?? 0)}
+        try require(budget>0 && candidate.geometry.count+textureBytes<=budget,"resident byte budget")
+        return .init(nodes:nodes,materials:materials,opaque:opaque,transparent:transparent,bindings:residency,geometryBytes:candidate.geometry.count,textureBytes:textureBytes)
+    }
+    #if canImport(Metal)
+    /// Candidate buffer binding; renderer supplies pipeline, matrices and material
+    /// uniforms. No production caller until SDK/visual admission.
+    static func makeGeometry(_ candidate:V14IndexedVehicle.Candidate,device:MTLDevice,budget:Int)throws->MTLBuffer{
+        try require(candidate.geometry.count<=budget,"geometry admission")
+        guard let buffer=candidate.geometry.withUnsafeBytes({raw in
+            raw.baseAddress.flatMap{device.makeBuffer(bytes:$0,length:raw.count,options:.storageModeShared)}
+        }) else{throw Fault.invalid("GPU geometry unavailable")}
+        buffer.label="V14 "+candidate.index.source
+        return buffer
+    }
+    static func encodeGeometry(_ draw:Draw,index:V14IndexedVehicle.Index,buffer:MTLBuffer,encoder:MTLRenderCommandEncoder){
+        let p=draw.primitive
+        for (semantic,slot) in [("POSITION",0),("NORMAL",1),("TEXCOORD_0",2)]{
+            if let id=p.attributes[semantic]{encoder.setVertexBuffer(buffer,offset:index.streams[id].offset,index:slot)}
+            else{encoder.setVertexBuffer(nil,offset:0,index:slot)}
+        }
+        if let ix=p.index{
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:p.indexCount,indexType:.uint32,indexBuffer:buffer,indexBufferOffset:index.streams[ix].offset)
+        }else{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.vertexCount)}
+    }
+    #endif
+}

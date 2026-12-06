@@ -1,0 +1,3 @@
+# V14 vehicle candidate draw plan
+
+Resolves original node hierarchy and local/world transforms (including dequantization scale), per-primitive index/attribute offsets, PBR parameters, texture image hashes and color-space views, and transmission versus opaque draw queues. Geometry buffer and indexed submission adapters are source-only until Apple SDK and rendering gates. Residency accounts actual native texture block bytes per color-space view. Does not supply scene projection, PBR shader, texture binding or sorted glass blending yet; not activated in game. Real 16-LOD check runs separately against staged assets; no world or IPA build.
