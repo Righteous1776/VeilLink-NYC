@@ -8,6 +8,7 @@ import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
 import {verifyLandUse} from './urban-environment.mjs';
 import {verifyLibertyEnhancement} from './liberty-hd.mjs';
+import {bakeSteamCloud,validateSteamParticles} from './steam-source.mjs';
 import {verifyWaterWaveMips} from './water-wave.mjs';
 import {buildWaterReflection} from './water-reflection.mjs';
 import * as waveGeo from '../../Engine/Scene/js/city-config.js';
@@ -48,6 +49,11 @@ const waveStats=verifyWaterWaveMips(waveLevels);
 if(waveOffset!==waveBytes.length||JSON.stringify(wave.statistics)!==JSON.stringify(waveStats))throw Error('original FFT wave statistics');
 console.log('Original FFT wave moments verified: '+JSON.stringify(waveStats));
 
+const steam=JSON.parse(await readFile(resolve(dir,'steam.index.json'),'utf8'));
+const steamTexture=await readFile(resolve(dir,'steam.rgba')),steamParticles=await readFile(resolve(dir,'steam-particles.bin'));
+if(steam.schema!=='nyc-source-steam.v1'||steam.width!==256||steam.height!==256||steam.mips!==9||steam.particles!==504||steam.textureBytes!==349524||steam.particleBytes!==504*48||steamTexture.length!==steam.textureBytes||steamParticles.length!==steam.particleBytes||digest(steamTexture)!==steam.textureSHA256||digest(steamParticles)!==steam.particleSHA256||digest(waveSource)!==steam.sourceSHA256)throw Error('source steam asset integrity');
+validateSteamParticles(Array.from({length:504},(_,i)=>Array.from({length:12},(_,j)=>steamParticles.readFloatLE(i*48+j*4))));
+if(!steamTexture.equals(Buffer.concat(bakeSteamCloud(waveSource.toString('utf8')).map(l=>Buffer.from(l)))))throw Error('source steam texture bytes');
 const packs=[['lines','nyc-native-lines.v1',64,48],['massing','nyc-native-massing.v2',64,48],['skyline','nyc-native-massing.v2',256,48],['static','nyc-native-static.v1',64,48],['scenery','nyc-native-static.v1',64,48],['street','nyc-native-static.v1',64,48],['boroughs','nyc-native-boroughs.v1',256,64],['terrain','nyc-native-static.v1',256,48]];
 for(const [name,schema,cell,record] of packs){
  const stem='world-'+name;
