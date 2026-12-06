@@ -252,6 +252,7 @@ jobs:
           python3 Tests/Native/check-rc-plist.py "$APP"
           node Tools/WorldCompiler/verify-native-packs.mjs "$APP/NativeWorld"
           python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
+          python3 Tools/CI/audit-app-storage.py "$APP" Build/V8RC/storage-audit.json
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V13-RC1-UNSIGNED-arm64

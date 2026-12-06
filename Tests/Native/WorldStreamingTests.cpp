@@ -73,6 +73,29 @@ int main(){
     assert(nyc_world_drive_stats(empty).blocked==NYC_DRIVE_NO_GROUND);
     nyc_world_destroy(empty);nyc_world_destroy(car);
     std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
+    // Two moving NPC envelopes sandwich a stopped sedan. Holding a drive
+    // command must permit bounded separating contact correction, never
+    // disable collision checks or require resetting the world.
+    auto*trapped=nyc_world_create();assert(trapped);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);
+        assert(nyc_world_set_physics_cell(trapped,x,z,nullptr,0,g.data(),2));
+    }
+    NYCDynamicCircle pair[2]={{0,-2,1},{0,2,1}};
+    assert(nyc_world_set_dynamic(trapped,pair,2));
+    for(int i=0;i<30;++i)nyc_world_drive_controls(trapped,0,0,0,0,1.0/60);
+    assert(nyc_world_stats(trapped).x==0&&nyc_world_stats(trapped).z==0);
+    for(int i=0;i<120;++i)nyc_world_drive_controls(trapped,0,1,0,0,1.0/60);
+    auto escaped=nyc_world_stats(trapped);
+    assert(std::abs(escaped.x)>0.1&&std::abs(escaped.x)<=3.0);
+    assert(std::hypot(escaped.x,escaped.z+2)>=2&&std::hypot(escaped.x,escaped.z-2)>=2);
+    // Missing neighboring collision cells still prohibit any movement.
+    nyc_world_remove_physics_cell(trapped,-1,0);
+    nyc_world_remove_physics_cell(trapped,0,0);
+    auto frozen=nyc_world_stats(trapped);
+    nyc_world_drive_controls(trapped,0,1,0,0,1.0/60);
+    assert(nyc_world_stats(trapped).x==frozen.x&&nyc_world_stats(trapped).z==frozen.z);
+    nyc_world_destroy(trapped);
     auto*analog=nyc_world_create();assert(analog);
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
         auto g=tileGround(x,z);

@@ -367,6 +367,7 @@ final class V12SimulationHost {
             var transfer:(x:Double,z:Double,radius:Double,aircraft:UInt32)?
             var nextParked=parkedSedan
             var nextVehicles=parkedVehicles
+            var enteringOriginalParkedVehicle=false
             func result(_ value:UInt32)->V10TransitionDecision{
                 value==0 ? .accept:value==1 ? .wait:.reject("No clear transfer path")
             }
@@ -417,12 +418,24 @@ final class V12SimulationHost {
                 let x=stored?.x ?? parkedSedan?.x ?? pos.x,z=stored?.z ?? parkedSedan?.z ?? pos.z
                 let range=target == .helicopter ? 8.0:4.0
                 let aircraft:UInt32=target == .helicopter ? 1:0
-                if hypot(x-pos.x,z-pos.z)>range {decision = .reject("Return to parked vehicle (within \(Int(range)) m)")}
-                else{
+                if hypot(x-pos.x,z-pos.z)>range {
+                    // A remote mode selection recalls the single parked
+                    // vehicle to the current location, not the player to
+                    // the old location. Commit removal only after fresh
+                    // local spawn and dynamic clearance checks succeed.
+                    decision=result(nyc_world_probe_spawn(world,aircraft,spawnRadius))
+                    if decision == .accept && !vacant(pos.x,pos.z,spawnRadius,excluding:target.rawValue){
+                        decision = .reject("Vehicle recall area occupied")
+                    }
+                    if decision == .accept {
+                        if target == .sedan{nextParked=nil}else{nextVehicles.removeAll{$0.mode==target.rawValue}}
+                    }
+                }else{
                     decision=result(nyc_world_park_transfer(world,x,z,spawnRadius,aircraft,0))
                     if decision == .accept && !pathVacant(x,z,spawnRadius,excluding:target.rawValue){decision = .reject("Vehicle entry obstructed")}
                     if decision == .accept{
                         transfer=(x,z,spawnRadius,aircraft)
+                        enteringOriginalParkedVehicle=true
                         transitionHeading=stored?.heading ?? parkedSedan?.heading ?? priorHeading
                         if target == .sedan{nextParked=nil}else{nextVehicles.removeAll{$0.mode==target.rawValue}}
                     }
@@ -437,7 +450,7 @@ final class V12SimulationHost {
                 parkedSedan=nextParked;parkedVehicles=nextVehicles
                 let updatedDynamic=(actorSimulation?.dynamicCircles ?? [])+parkedCircles()
                 guard updatedDynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0 else{failure?("Parking snapshot rejected");return nil}
-                if let p=stored{
+                if enteringOriginalParkedVehicle,let p=stored{
                     var m=NYCPlayerMotion(mode:target == .helicopter ? 5:target == .motorcycle ? 4:3,heading:p.heading,speed:0,
                         altitude:target == .helicopter ? p.y:0,verticalSpeed:0,walkDistance:0,lean:0,wheel:p.wheel,crank:p.crank,pitch:0,roll:0,rotor:p.rotor)
                     guard nyc_world_restore_motion(world,&m,1)==0 else{failure?("Parked vehicle restore mismatch");return nil}

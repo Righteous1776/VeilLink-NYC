@@ -38,6 +38,38 @@ struct NYCWorld {
         }
         return true;
     }
+    // A dynamic actor may move into a stopped sedan. When a requested move
+    // is blocked, allow a tiny separating slide only if every existing
+    // overlap is non-increasing, at least one decreases, and static ground
+    // and obstacles remain clear. Never bypass streaming readiness.
+    bool escapeDynamic(double dx,double dz,double& height) {
+        const double length=std::hypot(dx,dz);
+        if(length<1e-10)return false;
+        bool overlapping=false;
+        for(uint32_t i=0;i<dynamicCount;++i){
+            const auto&p=dynamic[i];
+            if(std::hypot(stats.x-p.x,stats.z-p.z)<carRadius+p.radius){overlapping=true;break;}
+        }
+        if(!overlapping)return false;
+        const double stride=std::min(.025,length);
+        const double ux=dx/length,uz=dz/length;
+        for(double side:{1.0,-1.0}){
+            const double nx=stats.x-uz*stride*side,nz=stats.z+ux*stride*side;
+            if(std::abs(nx)>worldLimit||std::abs(nz)>worldLimit)continue;
+            if(!dynamicClear(stats.x,stats.z,nx,nz,carRadius))continue;
+            bool improves=false;
+            for(uint32_t i=0;i<dynamicCount;++i){
+                const auto&p=dynamic[i];
+                const double old=std::hypot(stats.x-p.x,stats.z-p.z);
+                if(old<carRadius+p.radius&&std::hypot(nx-p.x,nz-p.z)>old+1e-8){improves=true;break;}
+            }
+            double y=height;
+            if(improves&&check(nx,nz,y)==NYC_DRIVE_CLEAR){
+                stats.x=nx;stats.z=nz;height=y;return true;
+            }
+        }
+        return false;
+    }
     NYCDriveStats drive{};
     double driveAccumulator=0;
     NYCDriveDynamics dynamics{};
@@ -284,7 +316,12 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             for(int k=0;k<slices;++k){
                 const double nx=std::clamp(s.x+dx/slices,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
                 d.blocked=w->check(nx,nz,ground);
-                if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius))d.blocked=NYC_DRIVE_COLLISION;
+                if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius)){
+                    // Preserve the blocked status and zero drive speed, even
+                    // if a bounded contact correction was possible.
+                    if(w->escapeDynamic(nx-s.x,nz-s.z,ground))d.groundY=ground;
+                    d.blocked=NYC_DRIVE_COLLISION;
+                }
                 if(d.blocked!=NYC_DRIVE_CLEAR){d.speed=0;break;}
                 s.x=nx;s.z=nz;d.groundY=ground;
             }
