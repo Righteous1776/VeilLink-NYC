@@ -26,6 +26,62 @@
       "sourcePath": "packs/city-kit-commercial/detail-awning-wide.glb",
       "sha": "9af27263aacc873c8cafe25b258d1f56beda9d9d",
       "bytes": 16564
+    },
+    {
+      "id": "car-kit/taxi",
+      "sha": "86c40f0a72018bbf4d66f108928fb9a6a7093e0d",
+      "bytes": 187896,
+      "path": "third_party/asset_staging/kenney/car-kit/taxi.glb",
+      "sourcePath": "packs/car-kit/taxi.glb"
+    },
+    {
+      "id": "car-kit/sedan",
+      "sha": "bcae84827ec41907f7f8ac8a314fa670cd372da1",
+      "bytes": 184504,
+      "path": "third_party/asset_staging/kenney/car-kit/sedan.glb",
+      "sourcePath": "packs/car-kit/sedan.glb"
+    },
+    {
+      "id": "car-kit/van",
+      "sha": "6ab9114050b899242a6147c282b16f6e4e2ea902",
+      "bytes": 187952,
+      "path": "third_party/asset_staging/kenney/car-kit/van.glb",
+      "sourcePath": "packs/car-kit/van.glb"
+    },
+    {
+      "id": "car-kit/delivery",
+      "sha": "e3d7487f5cdcfceb59d1a9e1d8748879b059d177",
+      "bytes": 252504,
+      "path": "third_party/asset_staging/kenney/car-kit/delivery.glb",
+      "sourcePath": "packs/car-kit/delivery.glb"
+    },
+    {
+      "id": "car-kit/suv",
+      "sha": "24610bb1088be7ee01f69125a9c7bc6216157239",
+      "bytes": 219840,
+      "path": "third_party/asset_staging/kenney/car-kit/suv.glb",
+      "sourcePath": "packs/car-kit/suv.glb"
+    },
+    {
+      "id": "car-kit/garbage-truck",
+      "sha": "96f77f60c89cc7a262fff6687528eaeca2e74b9a",
+      "bytes": 280428,
+      "path": "third_party/asset_staging/kenney/car-kit/garbage-truck.glb",
+      "sourcePath": "packs/car-kit/garbage-truck.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-skyscraper-a",
+      "sha": "fc0b37efa6588889e74bd2199633a536526b9bd6",
+      "bytes": 122376,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-a.glb",
+      "sourcePath": "packs/city-kit-commercial/building-skyscraper-a.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-skyscraper-b",
+      "sha": "5659b6ae58a36808f6e2208f6dd1682bec5bfd5f",
+      "bytes": 149524,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-b.glb",
+      "sourcePath": "packs/city-kit-commercial/building-skyscraper-b.glb"
     }
   ],
   "notes": "Upstream and target blob hashes matched. Visual, scale, performance and license file review pending."
