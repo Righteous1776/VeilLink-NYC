@@ -178,7 +178,12 @@ struct V12ActorPresentation {
     let busDoors:[UInt32:Float]
     let busIndicators:[UInt32:UInt32]
     let elapsed:Double
-    var audioSources:[V12AudioSource] {traffic.map{.init(id:$0.id,x:Double($0.x),y:0.6,z:Double($0.z),speed:Double($0.speed))}}
+    var fleetEnabled=false
+    var audioSources:[V12AudioSource] {
+        let vehicles=traffic.map{p in V12AudioSource(id:p.id,x:Double(p.x),y:0.6,z:Double(p.z),speed:Double(p.speed),kind:nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)==3 ? .bus:.car)}
+        let people=pedestrians.filter{abs($0.elevation)<0.2}.map{p in V12AudioSource(id:p.id,x:p.x,y:0.15,z:p.z,speed:p.speed,kind:.pedestrian)}
+        return vehicles+people
+    }
     static let empty=Self(traffic:[],pedestrians:[],signals:[],busDoors:[:],busIndicators:[:],elapsed:0)
 }
 
@@ -216,12 +221,13 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
     private var onboardPassengers:[V12PedestrianCheckpoint.Passenger]=[]
     private var hasBusInterior=false
+    private var fleetEnabled=false
     private var observer=SIMD2<Double>.zero
     var populationMetrics:(target:Int,scheduled:Int,trips:UInt64,arrivals:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0,0)}
@@ -302,7 +308,7 @@ final class V12ActorSimulation {
         if let received {
             switch received {
             case .success(let value):
-                assets=value.core;pendingMeshes=value.meshes;hasBusInterior=value.meshes.hasBusInterior
+                assets=value.core;pendingMeshes=value.meshes;hasBusInterior=value.meshes.hasBusInterior;fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
                 if let saved=pendingRestore {
                     restored=restore(saved,core:value.core)
                     restoreRejected = !restored
