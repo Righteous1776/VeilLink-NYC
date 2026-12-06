@@ -3,6 +3,9 @@ import {validateMaterials,attachMaterialIndex} from './material-protocol.mjs';
 import {addScopeRun} from './landmark-restoration.mjs';
 import {validateCaptureAttributes,extendTriangle,writeVertexAttributes,attachAttributeIndex,FRAGMENT_BYTES,VERTEX_BYTES} from './geometry-attributes.mjs';
 export const CELL=64, STRIDE=48;
+// Match Python capture and V8PackKind.maxSourceCount; only scenery gains
+// headroom for measured full-detail fence geometry. Cell/byte caps unchanged.
+export const sourceTriangleLimit=kind=>kind==='scenery'?1_500_000:kind==='street'?2_000_000:1_000_000;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function clip(poly,axis,bound,sign){
   const out=[];

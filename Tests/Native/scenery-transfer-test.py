@@ -68,7 +68,7 @@ class TransferTest(unittest.TestCase):
             def evaluate(self, code, args=None):
                 if args is not None:
                     raise AssertionError("must reject before any array transfer")
-                n=m.MAX_TRIANGLES+1
+                n=m.SCENERY_MAX_TRIANGLES+1
                 return {"meta":{"stats":{"groundTriangles":n}},
                         "lengths":{"triangles":n*11,"triangleMaterialIDs":n,
                                    "vertexAttributes":n*18}}
@@ -76,10 +76,37 @@ class TransferTest(unittest.TestCase):
             target=Path(d)/"scenery.json"
             target.write_text("previous")
             logs=[]
-            with self.assertRaisesRegex(ValueError,"budget exceeded: 1000001 > 1000000"):
+            with self.assertRaisesRegex(ValueError,"budget exceeded: 1500001 > 1500000"):
                 m.transfer(OversizePage({}),target,progress=logs.append)
-            self.assertIn('"triangles":11000011',logs[0])
+            self.assertIn('"triangles":16500011',logs[0])
             self.assertEqual(target.read_text(),"previous")
+
+    def test_measured_scenery_count_enters_transfer_terrain_rejects(self):
+        class FirstChunk(Exception):
+            pass
+        class MeasuredPage(FakePage):
+            def evaluate(self, code, args=None):
+                if args is not None:
+                    self.calls+=1
+                    raise FirstChunk()
+                n=1362491
+                lengths={"triangles":n*11,"triangleMaterialIDs":n,
+                         "vertexAttributes":n*18}
+                if "nycCaptureTerrain" in code:
+                    lengths["triangleScopes"]=n
+                return {"meta":{"stats":{"groundTriangles":844875,
+                         "landmarkTriangles":517616}},"lengths":lengths}
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/"scenery.json"
+            target.write_text("previous")
+            page=MeasuredPage({})
+            with self.assertRaises(FirstChunk):
+                m.transfer(page,target,progress=lambda _:None)
+            self.assertEqual(page.calls,1)
+            with self.assertRaisesRegex(ValueError,"1362491 > 1000000"):
+                m.transfer(MeasuredPage({}),target,kind="terrain",progress=lambda _:None)
+            self.assertEqual(target.read_text(),"previous")
+            self.assertFalse(target.with_suffix(".json.tmp").exists())
 
     def test_invalid_preserves_previous(self):
         for case in ("length","nan","short","pageerror"):

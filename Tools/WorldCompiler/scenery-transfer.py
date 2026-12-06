@@ -4,6 +4,7 @@ import json
 FIELDS = ("triangles", "triangleMaterialIDs", "vertexAttributes")
 STEP = 110_000
 MAX_TRIANGLES = 1_000_000
+SCENERY_MAX_TRIANGLES = 1_500_000
 
 def transfer(page, target, *, progress=print, check_errors=lambda: None, kind="scenery"):
     if kind not in ("scenery", "terrain"):
@@ -42,9 +43,10 @@ def transfer(page, target, *, progress=print, check_errors=lambda: None, kind="s
         if kind == "terrain" and lengths["triangleScopes"] != count:
             raise ValueError("terrain scope mismatch: %d != %d" %
                              (lengths["triangleScopes"], count))
-        if count > MAX_TRIANGLES:
+        limit = SCENERY_MAX_TRIANGLES if kind == "scenery" else MAX_TRIANGLES
+        if count > limit:
             raise ValueError("%s source triangle budget exceeded: %d > %d" %
-                             (kind, count, MAX_TRIANGLES))
+                             (kind, count, limit))
         progress("%s geometry generated: %d triangles" % (kind.capitalize(), n // 11))
         header = meta["meta"]
         if not isinstance(header,dict) or not header or any(k in header for k in fields):

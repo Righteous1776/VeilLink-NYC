@@ -23,6 +23,8 @@ enum V8PackKind {
     var vectorsPerRecord: Int { self == .lines ? 2 : self == .boroughs ? 4 : 3 }
     var cellMeters:Int { self == .boroughs || self == .terrain || self == .skyline ? 256 : 64 }
     var recordBytes:Int { self == .boroughs ? 64 : 48 }
+    // Match the build-time source-count policy; resident cell budgets stay unchanged.
+    var maxSourceCount:Int { self == .scenery ? 1_500_000 : self == .street ? 2_000_000 : 1_000_000 }
 }
 // V11 material data is independent of the v1 geometry/GPU ABI.
 struct V11MaterialDescriptor:Decodable,Equatable {
@@ -110,7 +112,7 @@ final class V8LinePack {
         let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL,options:.mappedIfSafe))
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
         guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
-              index.sourceCount > 0, index.sourceCount <= (kind == .street ? 2_000_000 : 1_000_000),
+              index.sourceCount > 0, index.sourceCount <= kind.maxSourceCount,
               index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
               index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
         else { throw V8PackError.invalid("Unsupported or truncated \(kind.stem): schema=\(index.schema), cell=\(index.cellMeters), record=\(index.recordBytes), expectedBytes=\(index.bytes), actualBytes=\(fileSize)") }

@@ -1,4 +1,5 @@
 import {validatePedestrianRoutes} from './pedestrian-routes-pack.mjs';
+import {sourceTriangleLimit} from './static-chunks.mjs';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
@@ -62,6 +63,7 @@ for(const [name,schema,cell,record] of packs){
  const stem='world-'+name;
  const index=JSON.parse(await readFile(resolve(dir,stem+'.index.json'),'utf8'));
  const data=await readFile(resolve(dir,stem+'.bin'));
+ if(!Number.isSafeInteger(index.sourceCount)||index.sourceCount<=0||index.sourceCount>sourceTriangleLimit(name))throw Error(stem+' source count exceeds pack budget');
  if(index.schema!==schema||index.cellMeters!==cell||index.recordBytes!==record||index.bytes!==data.length||
     index.fragments*record!==data.length||createHash('sha256').update(data).digest('hex')!==index.binarySHA256)throw Error(stem+' index/binary mismatch');
  if(['static','terrain','scenery'].includes(name)){

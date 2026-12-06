@@ -1,9 +1,12 @@
 import Foundation
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+precondition(V8PackKind.scenery.maxSourceCount==1_500_000 && V8PackKind.terrain.maxSourceCount==1_000_000 && V8PackKind.staticMesh.maxSourceCount==1_000_000 && V8PackKind.street.maxSourceCount==2_000_000)
 for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
     print("Opening "+kind.stem)
     let pack=try V8LinePack(directory:root,kind:kind)
     let json=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent(kind.stem+".index.json"))) as! [String:Any]
+    let countSource=json["sourceCount"] as! Int
+    precondition(countSource>0 && countSource<=kind.maxSourceCount)
     let cells=json["chunks"] as! [[String:Any]]
     precondition(!cells.isEmpty)
     if kind == .terrain {
