@@ -117,7 +117,7 @@ fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],constant V9Enviro
 }
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -246,13 +246,31 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         float joints=1-v11Pulse(fract(grid.x),.028f,.972f)*v11Pulse(fract(grid.y),.028f,.972f);
         float detail=1-smoothstep(.15f,.6f,max(fwidth(grid.x),fwidth(grid.y)));
         base=mix(base,v9EnvRGB(uint(a.x)),v11FilteredNoise(p.xz,.48f))*(1-joints*.42f*detail);
+        // Source createSidewalkMaterial/createCurbMaterial: use the retained
+        // regional water field already bound by the road renderer.
+        float wet=atmosphere.z>.5f?max(e.state.w>.5f?.62f:.08f,v13WaterSample(p.xz,surfaceWater,e.state.y)):e.state.y;
+        float film=smoothstep(.2f,.8f,wet);
+        if(family==13u){
+            float field=v11Noise(p.xz*.14f+float2(7.4f,-13.1f))*.65f+v11Noise(p.xz*.38f)*.35f;
+            float level=mix(.86f,.56f,saturate((wet-.1f)/.55f))+.06f;
+            float damp=smoothstep(level-.09f,level-.015f,field);
+            float pool=smoothstep(level,level+.022f,field)*smoothstep(.1f,.22f,wet)*smoothstep(.5f,.9f,n.y);
+            float panel=v11Hash(floor(grid));
+            base*= (.92f+.16f*panel)*mix(1.0f,.72f,max(damp,pool))*mix(1.0f,.8f,film);
+            rough=mix(mix(.90f-panel*.06f,.55f,max(film,damp*.7f)),.2f,pool);
+            float fresnel=pow(1-saturate(normalize(in.viewVector).y),5.0f)*.98f+.02f;
+            metal=clamp(fresnel*1.6f,0.0f,.85f)*max(pool,film*.3f);
+        }else{
+            base*=mix(1.0f,.78f,film);
+            rough=mix(.72f,.5f,film);
+        }
         // Concrete aggregate and slab-edge weathering remain fixed to world space.
         float nearDetail=1-smoothstep(8.0f,32.0f,length(in.viewVector));
         float aggregate=v11FilteredNoise(p.xz,72.0f);
         float edgeWeather=v11FilteredNoise(p.xz,8.0f);
         base*=mix(1.0f,.87f+.26f*aggregate,nearDetail);
         base*=1-.15f*joints*detail*edgeWeather;
-        rough=mix(rough,.94f,nearDetail*.6f);
+        rough=mix(rough,.94f,nearDetail*.6f*(1-film));
         if(family==14u)base*=mix(.68f,1.0f,smoothstep(.5f,.85f,n.y));
     }else if(family==15u){
         // Direct native translation of source hexCell/pavingJoints.
