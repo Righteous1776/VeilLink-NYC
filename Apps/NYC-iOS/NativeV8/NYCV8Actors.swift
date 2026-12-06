@@ -29,6 +29,8 @@ final class V8ActorRenderer {
     private let pipeline:MTLRenderPipelineState
     private let glassPipeline:MTLRenderPipelineState
     private let glassDepth:MTLDepthStencilState
+    private let contactPipeline:MTLRenderPipelineState
+    private var contactInstances=[SIMD4<Float>]()
     private var nearBusGlass:[SIMD4<Float>]=[]
     private let signalPipeline:MTLRenderPipelineState
     private let cockpitPipeline:MTLRenderPipelineState
@@ -52,6 +54,9 @@ final class V8ActorRenderer {
         gd.depthCompareFunction = .lessEqual;gd.isDepthWriteEnabled=false
         guard let gds=device.makeDepthStencilState(descriptor:gd) else{throw V8PackError.invalid("Bus glazing depth")}
         glassDepth=gds
+        guard let contactVS=library.makeFunction(name:"nycV13ContactVertex"),let contactFS=library.makeFunction(name:"nycV13ContactFragment") else{throw V8PackError.invalid("Vehicle contact shader")}
+        desc.vertexFunction=contactVS;desc.fragmentFunction=contactFS
+        contactPipeline=try device.makeRenderPipelineState(descriptor:desc)
         guard let sv=library.makeFunction(name:"nycV13SignalVertex"),let sf=library.makeFunction(name:"nycV13SignalFragment") else {throw V8PackError.invalid("Traffic signal shader unavailable")}
         let sd=MTLRenderPipelineDescriptor()
         sd.vertexFunction=sv;sd.fragmentFunction=sf
@@ -73,6 +78,7 @@ final class V8ActorRenderer {
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
               driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
+        contactInstances.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -159,6 +165,21 @@ final class V8ActorRenderer {
             sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,Float(dynamics.steering),1.125)])
             if b>0{brakeCount+=1}
         }
+        // Reuse exactly the accepted opaque vehicle poses; no separate traffic simulation.
+        if mode.w<0.5{
+            func contact(_ values:[SIMD4<Float>],_ width:Float,_ length:Float){
+                for i in stride(from:0,to:values.count,by:2){
+                    contactInstances.append(values[i])
+                    contactInstances.append(SIMD4(width,length,0,0))
+                }
+            }
+            contact(sedans,2.22,5.05);contact(taxis,2.22,5.05);contact(suvs,2.22,5.05)
+            contact(buses,2.92,12.1);contact(nearBuses,2.92,12.1)
+            if firstPersonSedan && !driving && drive.ready != 0{
+                contactInstances.append(SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)))
+                contactInstances.append(SIMD4(2.22,5.05,0,0))
+            }
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(busSignTexture,index:2)
         var u=params,c=mode
@@ -168,10 +189,13 @@ final class V8ActorRenderer {
         func submit(_ values:[SIMD4<Float>],_ mesh:MTLBuffer,_ vertices:Int){
             guard !values.isEmpty else{return}
             encoder.setVertexBuffer(mesh,offset:0,index:0)
+            // Metal inline bytes must not exceed 4 KiB. Two float4s per actor.
             values.withUnsafeBufferPointer{ptr in
-                if let p=ptr.baseAddress {
-                    encoder.setVertexBytes(p,length:ptr.count*16,index:2)
-                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertices,instanceCount:ptr.count/2)
+                guard let p=ptr.baseAddress else{return}
+                for start in stride(from:0,to:ptr.count,by:256){
+                    let count=min(256,ptr.count-start)
+                    encoder.setVertexBytes(p.advanced(by:start),length:count*16,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertices,instanceCount:count/2)
                 }
             }
         }
@@ -192,9 +216,11 @@ final class V8ActorRenderer {
             if !lights.isEmpty {
                 encoder.setRenderPipelineState(signalPipeline)
                 lights.withUnsafeBufferPointer{ ptr in
-                    if let base=ptr.baseAddress {
-                        encoder.setVertexBytes(base,length:ptr.count*16,index:2)
-                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:180,instanceCount:ptr.count)
+                    guard let base=ptr.baseAddress else{return}
+                    for start in stride(from:0,to:ptr.count,by:256){
+                        let count=min(256,ptr.count-start)
+                        encoder.setVertexBytes(base.advanced(by:start),length:count*16,index:2)
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:180,instanceCount:count)
                     }
                 }
             }
@@ -208,6 +234,23 @@ final class V8ActorRenderer {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+32*36)
         }
         return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
+    }
+    /// Draw only after all opaque world geometry. The source shadow plane
+    /// is depth tested against roads, vehicles and foreground geometry.
+    func drawContactShadows(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>)->Int{
+        guard mode.w<0.5,!contactInstances.isEmpty else{return 0}
+        encoder.setRenderPipelineState(contactPipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
+        var u=params,m=mode
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        contactInstances.withUnsafeBufferPointer{ptr in
+            guard let p=ptr.baseAddress else{return}
+            for start in stride(from:0,to:ptr.count,by:256){
+                let count=min(256,ptr.count-start)
+                encoder.setVertexBytes(p.advanced(by:start),length:count*16,index:2)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6,instanceCount:count/2)
+            }
+        }
+        return contactInstances.count
     }
     // After other opaque geometry and bus glass: the near windshield
     // blends against the actual scene; it never writes depth.
