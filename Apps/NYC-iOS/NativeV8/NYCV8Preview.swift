@@ -927,6 +927,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var harborPipeline:MTLRenderPipelineState?
     private var urbanEnvironment:V11UrbanEnvironment?
     private var sourceArtwork:V13SourceArtwork?
+    private var waterWave:V13WaterWave?
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
     private var staticAttributeBuffers=[V8CellID:MTLBuffer]()
@@ -1019,7 +1020,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
-                    urbanEnvironment=nil;sourceArtwork=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
+                    urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
                 }
                 drawLock.unlock()
@@ -1116,6 +1117,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
+            waterWave=try V13WaterWave(device:device,directory:directory)
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
             let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","suv.bin","bus.bin","bus-sign.rgba","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
@@ -1180,7 +1182,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let phase=model.journal.currentPhase()
         let frameEpoch=model.journal.scope()
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
-        guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
+        guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
@@ -1433,6 +1435,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(sourceArtwork.billboards,index:3)
         encoder.setFragmentTexture(sourceArtwork.plates,index:4)
         encoder.setFragmentTexture(sourceArtwork.stores,index:5)
+        encoder.setFragmentTexture(waterWave.texture,index:6)
         var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         var atmosphere=V13Atmosphere.uniform(hour:frame.worldHour,pressure:pressureLevel,enabled:!facadeComparison)
@@ -1613,7 +1616,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
         let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
         let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes
+        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes
         let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
         let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
         let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
