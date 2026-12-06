@@ -230,6 +230,13 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         float macro=v11FilteredNoise(p.xz,.06f),mid=v11FilteredNoise(p.xz,.35f),micro=v11FilteredNoise(p.xz,3.8f);
         float mow=sin(p.x*.55f+p.z*.25f)*.5f+.5f;
         base=mix(mix(base,v9EnvRGB(uint(a.x)),macro*.45f+mid*.35f+mow*.20f),v9EnvRGB(uint(a.y)),micro*.38f);
+        // Near-field blade clusters and scattered dry soil, filtered in world units.
+        float fine=v11FilteredNoise(p.xz,48.0f);
+        float nearDetail=1-smoothstep(8.0f,35.0f,length(in.viewVector));
+        float dry=smoothstep(.66f,.86f,v11FilteredNoise(p.xz,2.4f));
+        base*=mix(1.0f,.79f+.42f*fine,nearDetail);
+        base=mix(base,v9EnvRGB(0x6f6043),dry*.16f*nearDetail);
+        rough=.92f;
     }else if(family==12u){
         float patch=v11FilteredNoise(p.xz,.18f),fine=v11FilteredNoise(p.xz,3.2f),grit=v11FilteredNoise(p.xz,16);
         float stain=smoothstep(.52f,.84f,v11FilteredNoise(p.xz,.42f));
@@ -239,6 +246,13 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         float joints=1-v11Pulse(fract(grid.x),.028f,.972f)*v11Pulse(fract(grid.y),.028f,.972f);
         float detail=1-smoothstep(.15f,.6f,max(fwidth(grid.x),fwidth(grid.y)));
         base=mix(base,v9EnvRGB(uint(a.x)),v11FilteredNoise(p.xz,.48f))*(1-joints*.42f*detail);
+        // Concrete aggregate and slab-edge weathering remain fixed to world space.
+        float nearDetail=1-smoothstep(8.0f,32.0f,length(in.viewVector));
+        float aggregate=v11FilteredNoise(p.xz,72.0f);
+        float edgeWeather=v11FilteredNoise(p.xz,8.0f);
+        base*=mix(1.0f,.87f+.26f*aggregate,nearDetail);
+        base*=1-.15f*joints*detail*edgeWeather;
+        rough=mix(rough,.94f,nearDetail*.6f);
         if(family==14u)base*=mix(.68f,1.0f,smoothstep(.5f,.85f,n.y));
     }else if(family==15u){
         float style=in.uvValid>.999f?in.uv.x:1;
