@@ -293,7 +293,44 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=vertices[vid].xyz;o.materialID=0;return o;
+}
+
+
+// Instanced street furniture: differentiated surfaces using captured RGB
+// swatches, retaining original lamp emission and shared instance transforms.
+fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
+    bool lens=in.rgb>=0xfefdf1u&&in.rgb<=0xfefdf3u;
+    if(in.legacy>.5f)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
+    if(lens){
+        float night=smoothstep(.4f,1.1f,e.state.x);
+        float3 day=v9EnvRGB(in.rgb==0xfefdf1u?0x8f918c:0xd4d2c8);
+        float3 glow=v9EnvRGB(in.rgb==0xfefdf1u?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1u?2.1f:1.95f);
+        return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
+    }
+    float3 n=normalize(in.normal),p=in.worldPosition,v=normalize(in.viewVector);
+    float3 base=v9Decode(in.color);
+    float rough=.76f,metal=0;
+    float nearDetail=1-smoothstep(8.0f,26.0f,length(in.viewVector));
+    if(in.rgb==0xb8241eu||in.rgb==0x183c7au||in.rgb==0x0d6b3fu){
+        // Painted hydrant/mailbox/sign body; bounded orange-peel approximation.
+        float grain=v11FilteredNoise(float2(p.x+p.z,p.y),110.0f);
+        base*=mix(1.0f,.94f+.12f*grain,nearDetail);
+        rough=.40f;metal=.32f;
+    }else if(in.rgb==0x484642u||in.rgb==0x241c14u){
+        float grit=v11FilteredNoise(float2(p.x+p.z,p.y),35.0f);
+        base*=mix(1.0f,.82f+.36f*grit,nearDetail);
+        rough=.94f;
+    }else if(max(in.color.r,max(in.color.g,in.color.b))-min(in.color.r,min(in.color.g,in.color.b))<.09f){
+        float brush=v11FilteredNoise(float2(p.x*12.0f+p.z*12.0f,p.y*.4f),22.0f);
+        base*=mix(1.0f,.94f+.12f*brush,nearDetail);
+        rough=.50f;metal=.28f;
+    }
+    float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
+    float3 color=base*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps));
+    color+=v9Specular(n,in.viewVector,base,rough,metal,vis,e);
+    color+=v9Sky(reflect(-v,n).y,e)*metal*(1-rough)*.08f;
+    return float4(v9Fog(color,in.viewVector,e),1);
 }
 
 inline float3 personRotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
