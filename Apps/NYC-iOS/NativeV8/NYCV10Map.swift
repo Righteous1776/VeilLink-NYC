@@ -91,11 +91,12 @@ final class V10OfflineMap:ObservableObject {
     private var lastQualified:V13VisitSample?
     var landmarks:[V13Landmark]{atlas?.landmarks ?? []}
     var ready:Bool{atlas != nil}
-    var missionTitle:String?{
+    var missionTitle:String?{localizedMissionTitle(.english)}
+    func localizedMissionTitle(_ language:V14Language)->String?{
         guard let m=profile.mission else{return nil}
         let title=landmarks.first{$0.id==m.target}?.title ?? m.target
-        let action=m.kind == .taxi ? (m.stage==0 ? "Pickup":"Drop-off"):"Stop \(m.stage+1)/\(m.stops.count)"
-        return m.kind.title+" · "+action+" · "+title
+        let action=m.kind == .taxi ? language.text(m.stage==0 ? "Pickup":"Drop-off"):(language == .english ? "Stop \(m.stage+1)/\(m.stops.count)":"第 \(m.stage+1)/\(m.stops.count) 站")
+        return language.text(m.kind.title)+" · "+action+" · "+title
     }
     @discardableResult private func commitProfile(_ next:V13PlayerProfile)->Bool{
         guard next != profile else{return true}
@@ -319,7 +320,7 @@ struct V10FullMap:View{
                     Menu{
                         Text(language == .simplifiedChinese ? "积分：\(map.profile.credits) · 已发现：\(map.profile.visited.count)":"Credits: \(map.profile.credits) · Discoveries: \(map.profile.visited.count)")
                         Text(language == .simplifiedChinese ? "出租车：\(map.profile.taxiCompleted) · 观光：\(map.profile.tourCompleted) · 摄影：\(map.profile.photos)":"Taxi: \(map.profile.taxiCompleted) · Tours: \(map.profile.tourCompleted) · Photos: \(map.profile.photos)")
-                        if let mission=map.missionTitle{
+                        if let mission=map.localizedMissionTitle(language){
                             Text(mission)
                             Button(tr("Navigate to current stop")){map.resumeMission(pose:pose)}
                             Button(tr("Cancel mission"),role:.destructive){map.cancelMission()}
@@ -338,7 +339,7 @@ struct V10FullMap:View{
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
-                    if let mission=map.missionTitle{Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
+                    if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
                     HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(tr(map.navigationText));if let meters=map.remainingMeters{Text("\(meters) m")}}}
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }

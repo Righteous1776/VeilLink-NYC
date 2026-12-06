@@ -266,13 +266,14 @@ final class V10PersonRenderer{
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.helicopterVertices)
         return a.helicopterVertices/3
     }
-    func drawParked(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,vehicles:[V13ParkedVehicle],ready:Set<V8CellID>,paint:Int=5)->Int{
+    func drawParked(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,vehicles:[V13ParkedVehicle],ready:Set<V8CellID>,paints:V14PaintSettings=V14PaintSettings())->Int{
         guard let a=assets else{return 0}
         var count=0,u=params,m=mode
         for p in vehicles where p.valid{
             let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
             guard ready.contains(cell),hypot(p.x-Double(params.x),p.z-Double(params.y))<=250 else{continue}
-            var offset=SIMD4<Float>(Float(p.x)-params.x,Float(p.y),Float(p.z)-params.y,Float(max(0,min(11,paint))))
+            guard let paintMode=V14PaintVehicle(rawValue:p.mode) else{continue}
+            var offset=SIMD4<Float>(Float(p.x)-params.x,Float(p.y),Float(p.z)-params.y,Float(paints[paintMode].rawValue))
             var h=SIMD4<Float>(Float.pi-Float(p.heading),0,Float(p.wheel),Float(p.crank))
             let vertices:Int
             if p.mode=="helicopter"{

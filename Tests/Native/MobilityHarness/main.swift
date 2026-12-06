@@ -160,3 +160,19 @@ print("V14 bilingual controls and deterministic 12-color paint PASS")
 precondition(V14Language.simplifiedChinese.text("NEW YORK / ATLAS")=="纽约 / 城市地图")
 precondition(V14Language.simplifiedChinese.text("B · Simulated bus stop (not MTA)").contains("非 MTA"))
 print("V14 localized offline atlas labels preserve simulated transit provenance PASS")
+
+var independentPaint=V14PaintSettings(raw:["sedan":2,"helicopter":99],legacy:7)
+precondition(independentPaint[.sedan] == .crimson && independentPaint[.helicopter] == .pearl)
+precondition(independentPaint[.bicycle] == .pearl)
+independentPaint[.motorcycle] = .forest
+precondition(independentPaint[.sedan] == .crimson && independentPaint[.bicycle] == .pearl)
+let paintSuite="NYC.V14.PaintHarness."+UUID().uuidString
+let paintDefaults=UserDefaults(suiteName:paintSuite)!
+defer{paintDefaults.removePersistentDomain(forName:paintSuite)}
+paintDefaults.set(3,forKey:V14VehiclePaint.key)
+precondition(V14PaintSettings.load(paintDefaults)[.helicopter] == .graphite)
+independentPaint.save(paintDefaults)
+precondition(V14PaintSettings.load(paintDefaults)==independentPaint)
+precondition(V14Language.simplifiedChinese.text("Bear right in 42 m")=="42 米后右转")
+precondition(V14Language.simplifiedChinese.text("Continue straight")=="继续直行")
+print("V14 independent paint migration, persisted round-trip and dynamic navigation PASS")

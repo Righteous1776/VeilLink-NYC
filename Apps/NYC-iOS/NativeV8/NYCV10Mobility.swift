@@ -296,7 +296,15 @@ enum V14Language:String,CaseIterable {
     static let key="NYC.V14.language"
     var label:String{self == .english ? "English":"简体中文"}
     static var selected:Self{Self(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .english}
-    func text(_ key:String)->String{self == .simplifiedChinese ? (Self.zh[key] ?? key):key}
+    func text(_ key:String)->String{
+        guard self == .simplifiedChinese else{return key}
+        if let translated=Self.zh[key]{return translated}
+        for (prefix,translation) in [("Bear right in ","右转"),("Bear left in ","左转")] where key.hasPrefix(prefix) && key.hasSuffix(" m"){
+            let number=String(key.dropFirst(prefix.count).dropLast(2))
+            if let meters=Int(number),(0...100000).contains(meters){return "\(meters) 米后\(translation)"}
+        }
+        return key
+    }
     private static let zh:[String:String]=[
         "NYC SETTINGS":"纽约 · 设置",
         "TIME & WEATHER":"时间与天气",
@@ -409,7 +417,35 @@ enum V14Language:String,CaseIterable {
         "Loading offline map…":"正在加载离线地图…",
         "Map unavailable":"地图不可用",
         "Destination reached (road access)":"已抵达目的地道路入口",
-        "New York":"纽约"
+        "New York":"纽约",
+        "Choose destination":"请选择目的地",
+        "Loading road network…":"正在加载道路网络…",
+        "Road network unavailable":"道路网络不可用",
+        "Calculating road route…":"正在规划道路路线…",
+        "Destination ahead":"目的地在前方",
+        "Continue straight":"继续直行",
+        "Taxi service":"出租车服务",
+        "City tour":"城市观光",
+        "Pickup":"接乘客",
+        "Drop-off":"送乘客",
+        "No clear transfer path":"没有安全的切换路径",
+        "Parking area occupied":"停车区域被占用",
+        "Invalid parking state":"无效的停车状态",
+        "No clear exit beside vehicle":"车辆旁无可用下车空间",
+        "Vehicle recall area occupied":"车辆召回区域被占用",
+        "Vehicle entry obstructed":"上车路径受阻",
+        "Vehicle spawn occupied":"载具生成区域被占用",
+        "Time and weather":"时间与天气",
+        "Open map":"打开地图",
+        "Center camera":"重置视角",
+        "Toggle camera perspective":"切换第一/第三人称",
+        "Settings":"设置",
+        "Open offline city map":"打开离线城市地图",
+        "Change drive gear":"切换挡位",
+        "Controller connected":"手柄已连接",
+        "Export latest photo":"导出最新照片",
+        "Take photograph":"拍照",
+        "Vehicle type":"载具类型"
     ]
 }
 enum V14VehiclePaint:Int,CaseIterable {
@@ -418,4 +454,31 @@ enum V14VehiclePaint:Int,CaseIterable {
     static var selected:Self{Self(rawValue:UserDefaults.standard.object(forKey:key) as? Int ?? 5) ?? .ocean}
     var label:String{["Glacier silver","Midnight blue","Crimson","Graphite","Sand","Ocean blue","Forest","Pearl white","Copper","Plum","Slate","Black"][rawValue]}
     static func traffic(_ id:UInt32)->Int{Int((id &* 2654435761 ^ (id >> 8)) % UInt32(allCases.count))}
+}
+
+
+// Independent cosmetic preferences, migrated from the old shared paint.
+enum V14PaintVehicle:String,CaseIterable,Codable{
+    case sedan,bicycle,motorcycle,helicopter
+    var label:String{switch self{case .sedan:return "Sedan";case .bicycle:return "Bicycle";case .motorcycle:return "Motorcycle";case .helicopter:return "Helicopter"}}
+}
+struct V14PaintSettings:Equatable {
+    static let key="NYC.V14.vehiclePaintByMode"
+    private var values:[String:Int]
+    init(raw:[String:Int]=[:],legacy:Int=5){
+        let fallback=V14VehiclePaint(rawValue:legacy) ?? .ocean
+        values=Dictionary(uniqueKeysWithValues:V14PaintVehicle.allCases.map{mode in
+            (mode.rawValue,(V14VehiclePaint(rawValue:raw[mode.rawValue] ?? legacy) ?? fallback).rawValue)
+        })
+    }
+    subscript(mode:V14PaintVehicle)->V14VehiclePaint{
+        get{V14VehiclePaint(rawValue:values[mode.rawValue] ?? 5) ?? .ocean}
+        set{values[mode.rawValue]=newValue.rawValue}
+    }
+    static func load(_ defaults:UserDefaults = .standard)->Self{
+        let raw=defaults.dictionary(forKey:key) ?? [:]
+        let valid=raw.compactMapValues{$0 as? Int}
+        return Self(raw:valid,legacy:defaults.object(forKey:V14VehiclePaint.key) as? Int ?? 5)
+    }
+    func save(_ defaults:UserDefaults = .standard){defaults.set(values,forKey:Self.key)}
 }
