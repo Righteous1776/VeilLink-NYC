@@ -82,3 +82,13 @@ test('architecture W lane preserves full 24-bit payload without relaxing XYZ lim
  }
  const ordinary=fixture();ordinary.name='ordinary';assert.throws(()=>buildFurniture([ordinary]),/furniture vertex/);
 });
+
+test('escape proxy height accepts integral floor counts despite decimal rounding',()=>{
+ const proxy=(storey,floors)=>{const h=(floors-1)*storey+1;return {name:'Architecture-EscapeProxy',vertices:[0,0,0,2097152,1,0,0,6291456,0,1,0,8388608],placements:[1,0,0,0,0,h-1+storey/3.5*3.2,0,0,0,0,1,0,0,0,0,1,0x25292c,35,storey,h],bounds:[0,0,0,1]};};
+ for(let j=280;j<=450;j++)for(let n=2;n<=7;n++){
+  const packed=buildFurniture([proxy(j/100,n)]);
+  assert.equal(packed.index.instanceCount,1);
+ }
+ for(const n of [1,2.1,7.01,8])assert.throws(()=>buildFurniture([proxy(3.2,n)]),/escape proxy dimensions/);
+ const invalid=proxy(3.2,7);invalid.placements[5]+=0.01;assert.throws(()=>buildFurniture([invalid]),/escape proxy dimensions/);
+});
