@@ -84,9 +84,27 @@ final class V9FurnitureRenderer {
             if g.minX>x+radius || g.maxX<x-radius || g.minZ>z+radius || g.maxZ<z-radius{continue}
             let t=a.index.types[g.type]
             encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
-            encoder.setVertexBuffer(a.poses,offset:g.offset,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:t.vertices,instanceCount:g.count)
-            instanceCount+=g.count;triangles+=g.count*t.vertices/3
+            func submit(_ start:Int,_ count:Int){
+                guard count>0 else{return}
+                encoder.setVertexBuffer(a.poses,offset:g.offset+start*80,index:2)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:t.vertices,instanceCount:count)
+                instanceCount+=count;triangles+=count*t.vertices/3
+            }
+            let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
+            if proxy || detail{
+                // Same packed Float32 origin and strict 30m predicate as
+                // the vertex shader. No discarded LOD vertices submitted.
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                var start:Int?=nil
+                for i in 0..<g.count{
+                    let pose=records[i*5+3],dx=pose.x-params.x,dz=pose.z-params.y
+                    let near=dx*dx+dz*dz<900
+                    if near==detail{
+                        if start==nil{start=i}
+                    }else if let first=start{submit(first,i-first);start=nil}
+                }
+                if let first=start{submit(first,g.count-first)}
+            }else{submit(0,g.count)}
         }
         return triangles
     }
