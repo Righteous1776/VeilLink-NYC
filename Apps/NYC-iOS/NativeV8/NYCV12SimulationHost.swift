@@ -275,7 +275,9 @@ final class V12SimulationHost {
         // Copied previous simulation snapshots: no GPU/worker pointers.
         let dynamic=(actorSimulation?.dynamicCircles ?? []) + parkedCircles()
         let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
-        if dynamicOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
+        let vehicleBoxes=actorSimulation?.dynamicVehicles ?? []
+        let boxesOK=vehicleBoxes.withUnsafeBufferPointer{nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}
+        if dynamicOK==0 || boxesOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
         var transitionHeading=priorHeading
         var resumedMotion=false
         if let saved=pendingPlayerRestore,canMove {
@@ -449,7 +451,8 @@ final class V12SimulationHost {
                 }
                 parkedSedan=nextParked;parkedVehicles=nextVehicles
                 let updatedDynamic=(actorSimulation?.dynamicCircles ?? [])+parkedCircles()
-                guard updatedDynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0 else{failure?("Parking snapshot rejected");return nil}
+                guard updatedDynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0,
+                      vehicleBoxes.withUnsafeBufferPointer({nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}) != 0 else{failure?("Parking snapshot rejected");return nil}
                 if enteringOriginalParkedVehicle,let p=stored{
                     var m=NYCPlayerMotion(mode:target == .helicopter ? 5:target == .motorcycle ? 4:3,heading:p.heading,speed:0,
                         altitude:target == .helicopter ? p.y:0,verticalSpeed:0,walkDistance:0,lean:0,wheel:p.wheel,crank:p.crank,pitch:0,roll:0,rotor:p.rotor)

@@ -253,6 +253,7 @@ final class V12ActorSimulation {
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
     func resetFraction(){actorAccumulator=0;previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
+    private(set) var dynamicVehicles:[NYCObstacle]=[]
     private(set) var trafficStats=NYCTrafficStats()
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
     private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
@@ -394,9 +395,15 @@ final class V12ActorSimulation {
         }
         observations.removeAll(keepingCapacity:true)
         dynamicCircles.removeAll(keepingCapacity:true)
+        dynamicVehicles.removeAll(keepingCapacity:true)
         for p in poses {
             observations.append(.init(key:.init(kind:.traffic,id:p.id),x:Double(p.x),z:Double(p.z)))
             dynamicCircles.append(.init(x:p.x,z:p.z,radius:nyc_traffic_vehicle_radius(assets.traffic,p.id)))
+            // Source BODY_SPECS and BUS_SPEC dimensions, modest mirror allowance.
+            let kind=nyc_traffic_vehicle_kind(p.id,1)
+            let halfX:Float=kind==3 ? 1.34:kind==2 ? 1.08:1.04
+            let halfZ:Float=kind==3 ? 5.78:kind==2 ? 2.30:2.25
+            dynamicVehicles.append(.init(x:p.x,z:p.z,halfX:halfX,halfZ:halfZ,yaw:Float.pi-p.heading))
         }
         for p in pedestrianPoses {
             observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))

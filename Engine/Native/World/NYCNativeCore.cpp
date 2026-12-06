@@ -29,12 +29,26 @@ struct NYCWorld {
     std::map<std::pair<int,int>,PhysicsCell> physics;
     std::array<NYCDynamicCircle,NYC_DYNAMIC_CAPACITY> dynamic{};
     uint32_t dynamicCount=0;
-    bool dynamicClear(double x,double z,double nx,double nz,double radius) const {
+    std::array<NYCObstacle,NYC_TRAFFIC_CAPACITY> dynamicVehicles{};
+    uint32_t dynamicVehicleCount=0;
+    // Signed distance to the actual oriented NPC body envelope. The
+    // broadphase circle remains unchanged for other mobility/parking users.
+    double dynamicDistance(uint32_t i,double x,double z,bool precise)const{
+        if(precise&&i<dynamicVehicleCount){
+            const auto&b=dynamicVehicles[i];
+            const double dx=x-b.x,dz=z-b.z,c=std::cos(b.yaw),s=std::sin(b.yaw);
+            const double a=std::abs(dx*c-dz*s)-b.halfX;
+            const double d=std::abs(dx*s+dz*c)-b.halfZ;
+            return std::hypot(std::max(0.0,a),std::max(0.0,d))+std::min(0.0,std::max(a,d));
+        }
+        const auto&p=dynamic[i];
+        return std::hypot(x-p.x,z-p.z)-p.radius;
+    }
+    bool dynamicClear(double x,double z,double nx,double nz,double radius,bool precise=false) const {
         for(uint32_t i=0;i<dynamicCount;++i){
-            const auto& p=dynamic[i];
-            const double current=std::hypot(x-p.x,z-p.z),next=std::hypot(nx-p.x,nz-p.z);
+            const double current=dynamicDistance(i,x,z,precise),next=dynamicDistance(i,nx,nz,precise);
             // Permit escape if a moving NPC entered the player's footprint.
-            if(next<radius+p.radius && next<current-1e-8)return false;
+            if(next<radius && next<current-1e-8)return false;
         }
         return true;
     }
@@ -47,8 +61,7 @@ struct NYCWorld {
         if(length<1e-10)return false;
         bool overlapping=false;
         for(uint32_t i=0;i<dynamicCount;++i){
-            const auto&p=dynamic[i];
-            if(std::hypot(stats.x-p.x,stats.z-p.z)<carRadius+p.radius){overlapping=true;break;}
+            if(dynamicDistance(i,stats.x,stats.z,true)<carRadius){overlapping=true;break;}
         }
         if(!overlapping)return false;
         const double stride=std::min(.025,length);
@@ -56,12 +69,11 @@ struct NYCWorld {
         for(double side:{1.0,-1.0}){
             const double nx=stats.x-uz*stride*side,nz=stats.z+ux*stride*side;
             if(std::abs(nx)>worldLimit||std::abs(nz)>worldLimit)continue;
-            if(!dynamicClear(stats.x,stats.z,nx,nz,carRadius))continue;
+            if(!dynamicClear(stats.x,stats.z,nx,nz,carRadius,true))continue;
             bool improves=false;
             for(uint32_t i=0;i<dynamicCount;++i){
-                const auto&p=dynamic[i];
-                const double old=std::hypot(stats.x-p.x,stats.z-p.z);
-                if(old<carRadius+p.radius&&std::hypot(nx-p.x,nz-p.z)>old+1e-8){improves=true;break;}
+                const double old=dynamicDistance(i,stats.x,stats.z,true);
+                if(old<carRadius&&dynamicDistance(i,nx,nz,true)>old+1e-8){improves=true;break;}
             }
             double y=height;
             if(improves&&check(nx,nz,y)==NYC_DRIVE_CLEAR){
@@ -165,7 +177,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
+    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->dynamicVehicleCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -316,7 +328,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             for(int k=0;k<slices;++k){
                 const double nx=std::clamp(s.x+dx/slices,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
                 d.blocked=w->check(nx,nz,ground);
-                if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius)){
+                if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius,true)){
                     // Preserve the blocked status and zero drive speed, even
                     // if a bounded contact correction was possible.
                     if(w->escapeDynamic(nx-s.x,nz-s.z,ground))d.groundY=ground;
@@ -594,7 +606,17 @@ extern "C" int nyc_world_set_dynamic(NYCWorld*w,const NYCDynamicCircle*p,uint32_
     for(uint32_t i=0;i<count;++i)if(!std::isfinite(p[i].x)||!std::isfinite(p[i].z)||!std::isfinite(p[i].radius)||
       std::abs(p[i].x)>worldLimit||std::abs(p[i].z)>worldLimit||p[i].radius<=0||p[i].radius>8)return 0;
     if(count)std::copy_n(p,count,w->dynamic.begin());
-    w->dynamicCount=count;return 1;
+    w->dynamicCount=count;w->dynamicVehicleCount=0;return 1;
+}
+extern "C" int nyc_world_set_dynamic_vehicles(NYCWorld*w,const NYCObstacle*p,uint32_t count){
+    if(!w||count>NYC_TRAFFIC_CAPACITY||count>w->dynamicCount||(!p&&count))return 0;
+    for(uint32_t i=0;i<count;++i){
+        const auto&b=p[i];
+        if(!std::isfinite(b.x)||!std::isfinite(b.z)||!std::isfinite(b.halfX)||!std::isfinite(b.halfZ)||!std::isfinite(b.yaw)||
+           b.x!=w->dynamic[i].x||b.z!=w->dynamic[i].z||b.halfX<=0||b.halfX>2||b.halfZ<=0||b.halfZ>6.5)return 0;
+    }
+    if(count)std::copy_n(p,count,w->dynamicVehicles.begin());
+    w->dynamicVehicleCount=count;return 1;
 }
 extern "C" uint32_t nyc_world_local_transfer(NYCWorld*w,double x,double z,double radius,uint32_t apply){
     return nyc_world_park_transfer(w,x,z,radius,0,apply);

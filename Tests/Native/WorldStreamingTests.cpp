@@ -96,6 +96,36 @@ int main(){
     nyc_world_drive_controls(trapped,0,1,0,0,1.0/60);
     assert(nyc_world_stats(trapped).x==frozen.x&&nyc_world_stats(trapped).z==frozen.z);
     nyc_world_destroy(trapped);
+    // The actual NPC body is narrow across its sides, long front to back.
+    // An adjacent sedan must not be stopped by the old enclosing circle.
+    auto*precise=nyc_world_create();assert(precise);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(precise,x,z,nullptr,0,g.data(),2));
+    }
+    NYCDynamicCircle broad{2.5f,-5,2.2f};
+    NYCObstacle body{2.5f,-5,1.04f,2.25f,0};
+    assert(nyc_world_set_dynamic(precise,&broad,1));
+    auto invalidBody=body;invalidBody.x+=1;
+    assert(!nyc_world_set_dynamic_vehicles(precise,&invalidBody,1));
+    assert(nyc_world_set_dynamic_vehicles(precise,&body,1));
+    for(int i=0;i<150;++i)nyc_world_drive_controls(precise,0,1,0,0,1.0/60);
+    assert(nyc_world_stats(precise).z<-8);
+    nyc_world_destroy(precise);
+    auto*front=nyc_world_create();assert(front);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(front,x,z,nullptr,0,g.data(),2));
+    }
+    NYCDynamicCircle frontBroad{0,-8,2.2f};
+    NYCObstacle frontBody{0,-8,1.04f,2.25f,0};
+    assert(nyc_world_set_dynamic(front,&frontBroad,1));
+    assert(nyc_world_set_dynamic_vehicles(front,&frontBody,1));
+    for(int i=0;i<180;++i)nyc_world_drive_controls(front,0,1,0,0,1.0/60);
+    auto stopped=nyc_world_stats(front);
+    assert(stopped.z>-4.71&&stopped.z<-4.0&&nyc_world_drive_stats(front).blocked==NYC_DRIVE_COLLISION);
+    for(int i=0;i<60;++i)nyc_world_drive_controls(front,0,1,0,1,1.0/60);
+    assert(nyc_world_stats(front).z>stopped.z+.5);
+    nyc_world_destroy(front);
+    std::cout<<"V14 oriented NPC side clearance and front collision reverse PASS\n";
     auto*analog=nyc_world_create();assert(analog);
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
         auto g=tileGround(x,z);

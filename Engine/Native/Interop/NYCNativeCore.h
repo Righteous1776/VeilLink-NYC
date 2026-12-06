@@ -30,6 +30,9 @@ void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
 typedef struct { float x,z,radius; } NYCDynamicCircle;
 enum { NYC_DYNAMIC_CAPACITY=192 };
 int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32_t count);
+// Optional exact oriented traffic footprints for the leading circle entries.
+// The circle snapshot remains the conservative fallback for non-sedan modes.
+int nyc_world_set_dynamic_vehicles(NYCWorld *world,const NYCObstacle *vehicles,uint32_t count);
 // Check a short ground transfer without resetting resident cells; apply only
 // after mobility generation acknowledgement. Static geometry only.
 uint32_t nyc_world_local_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t apply);
