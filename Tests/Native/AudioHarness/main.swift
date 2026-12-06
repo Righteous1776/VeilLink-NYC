@@ -52,3 +52,18 @@ let outside=outsideMixer.sample(sources:sources,x:0,y:0,z:0,yaw:0,playerSpeed:10
 let cabin=outsideMixer.sample(sources:sources,x:0,y:0,z:0,yaw:0,playerSpeed:10,playerKind:1,walking:false,walkDistance:0,rain:0.25,pressure:0,zone:.cabin)
 check(cabin.voices[0].gain<outside.voices[0].gain && cabin.wind<outside.wind && cabin.rain<outside.rain && cabin.playerGain==outside.playerGain,"cabin attenuation keeps local engine")
 print("V13 acoustic zones: room movement, door discontinuity, invalid pose and cabin attenuation PASS")
+
+var fleetMixer=V12AudioMixer()
+let mixedSources=[
+    V12AudioSource(id:7,x:3,y:0,z:0,speed:8,kind:.car),
+    V12AudioSource(id:7,x:4,y:0,z:0,speed:8,kind:.bus),
+    V12AudioSource(id:7,x:5,y:0,z:0,speed:1.5,kind:.pedestrian),
+    V12AudioSource(id:8,x:6,y:0,z:0,speed:0,kind:.pedestrian),
+    V12AudioSource(id:9,x:30,y:0,z:0,speed:1.5,kind:.pedestrian)
+]
+let mixed=fleetMixer.sample(sources:mixedSources,x:0,y:0,z:0,yaw:0,playerSpeed:0,playerKind:0,walking:false,walkDistance:0,rain:0,pressure:0)
+check(mixed.voices.map{$0.kind} == [.car,.bus,.pedestrian],"typed nearby voices exclude distant and stationary pedestrians")
+check(Set(mixed.voices.map{$0.key}).count==3,"actor namespaces cannot alias")
+let limited=fleetMixer.sample(sources:mixedSources,x:0,y:0,z:0,yaw:0,playerSpeed:0,playerKind:0,walking:false,walkDistance:0,rain:0,pressure:2)
+check(limited.voices.count==2,"shared spatial voice ceiling")
+print("V13 fleet and pedestrian audio source fixtures PASS")
