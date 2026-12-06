@@ -25,6 +25,12 @@ for row in manifest.files where row.packed{
     verified+=row.raw
 }
 for kind in [V8PackKind.lines,.massing,.skyline,.staticMesh,.scenery,.street,.boroughs,.terrain]{
+    let name=kind.stem+".index.json"
+    let rawIndex=source.appendingPathComponent(name),packedIndex=candidate.appendingPathComponent(name)
+    let original=try Data(contentsOf:rawIndex,options:.mappedIfSafe)
+    let decoded=try V14BlockFile.indexData(url:packedIndex,maximum:(kind == .terrain ? 64:32)*1024*1024)
+    precondition(original==decoded)
+    print("V14_INDEX_PARITY "+name+" logical=\(decoded.count)")
     let a=try V8LinePack(directory:source,kind:kind),b=try V8LinePack(directory:candidate,kind:kind)
     precondition(Set(a.indexedCells)==Set(b.indexedCells))
     for id in a.indexedCells.sorted(by:{$0.x==$1.x ? $0.z<$1.z:$0.x<$1.x}).prefix(24){

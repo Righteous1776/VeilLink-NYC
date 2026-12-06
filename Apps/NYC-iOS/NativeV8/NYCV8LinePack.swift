@@ -90,6 +90,14 @@ final class V14BlockFile {
         guard n>UInt64(actual),n<=UInt64(maximum) else{throw V8PackError.invalid("Packed asset extent")}
         return try V14BlockFile(url:url,expected:Int(n)).logicalBytes
     }
+    // Index JSON has its original schema and logical-size cap in both
+    // representations. Raw callers retain mapped reads.
+    static func indexData(url:URL,maximum:Int)throws->Data{
+        let n=try logicalSize(url:url,maximum:maximum)
+        let stored=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        if stored==n{return try Data(contentsOf:url,options:.mappedIfSafe)}
+        return try V14BlockFile(url:url,expected:n).read(offset:0,count:n)
+    }
     static func verifiedData(url:URL,expected:Int,maximum:Int,sha256:String)throws->Data{
         guard expected>0,expected<=maximum else{throw V8PackError.invalid("Asset logical size")}
         let file=try V14BlockFile(url:url,expected:expected)
@@ -210,12 +218,12 @@ final class V8LinePack {
         self.kind = kind
         let indexURL = directory.appendingPathComponent(kind.stem+".index.json")
         let binaryURL = directory.appendingPathComponent(kind.stem+".bin")
-        let indexSize = try indexURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
         // Bounded compatibility for already-generated large inline terrain
         // indices. New terrain compilers enforce the original 32 MiB limit.
         let maxIndexSize=(kind == .terrain ? 64:32)*1024*1024
-        guard indexSize > 0, indexSize <= maxIndexSize else { throw V8PackError.invalid("Invalid world index size: "+kind.stem+" "+String(indexSize)) }
-        let index = try JSONDecoder().decode(Index.self, from: Data(contentsOf:indexURL,options:.mappedIfSafe))
+        let indexData=try V14BlockFile.indexData(url:indexURL,maximum:maxIndexSize)
+        let indexSize=indexData.count
+        let index = try JSONDecoder().decode(Index.self, from:indexData)
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
         guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
               index.sourceCount > 0, index.sourceCount <= kind.maxSourceCount,
@@ -515,7 +523,22 @@ final class V8LineStore {
     }
     private func beginOpen(now:Double){
         guard pack==nil,fatal==nil,!opening,now>=openRetryAt else{return}
-        let permit=reserve?(0)
+        // The existing zero-byte admission remains for raw mapped indices.
+        // Packed JSON must additionally reserve its full decoded payload
+        // plus bounded decoder scratch before opening the pack.
+        var openBytes=0
+        if reserve != nil{
+            do{
+                let url=directory.appendingPathComponent(kind.stem+".index.json")
+                let stored=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+                let logical=try V14BlockFile.logicalSize(url:url,maximum:(kind == .terrain ? 64:32)*1024*1024)
+                if logical>stored{
+                    openBytes=logical+3*V14BlockFile.blockBytes+1
+                    guard openBytes<=64*1024*1024 else{throw V8PackError.invalid("Packed index exceeds open budget")}
+                }
+            }catch{fatal=error.localizedDescription;lastSnapshot=nil;return}
+        }
+        let permit=reserve?(openBytes)
         if reserve != nil && permit==nil {
             admissionDeferrals &+= 1;openRetryAt=now+0.5;return
         }

@@ -15,7 +15,7 @@ BOOTSTRAP_ASSETS={"furniture-mesh.bin","furniture-poses.bin",
                   "trees-mesh.bin","trees-atlas.bin","trees-placements.json"}
 def eligible(name):
     return name in BOOTSTRAP_ASSETS or any(name=="world-"+s+suffix for s in STEMS
-               for suffix in (".bin",".materials.bin",".attributes.bin"))
+               for suffix in (".bin",".materials.bin",".attributes.bin",".index.json"))
 def pack(src,dst):
     n=src.stat().st_size
     assert n>0 and n<=512*1024*1024

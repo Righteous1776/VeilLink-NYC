@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Automated RC artifact gate, not physical-device certification."""
-import hashlib,json,os,plistlib,zipfile
+import hashlib,json,os,plistlib,zipfile,struct,zlib
 from pathlib import Path
 rc=Path("Build/V8RC");visual=Path("Build/V8Visual")
 manifest=json.loads((rc/"build-manifest.json").read_text())
@@ -45,7 +45,34 @@ with zipfile.ZipFile(ipa) as z:
     for stem in ("static","terrain","scenery"):
         assert {f"world-{stem}.materials.bin",f"world-{stem}.attributes.bin"}<=assets
     assert {"world-land-use.rgba","world-land-use.index.json"}<=assets
-    terrain=json.loads(z.read(prefix+"NativeWorld/world-terrain.index.json"))
+    # Decode the exact installed index bytes rather than weakening Liberty
+    # geometry acceptance when the index uses the new container.
+    name="world-terrain.index.json"
+    payload=z.read(prefix+"NativeWorld/"+name)
+    if payload.startswith(b"NYCBLK01"):
+        report=json.loads((rc/"asset-compression.json").read_text())
+        row=next(r for r in report["files"] if r["name"]==name)
+        magic,n,block,count=struct.unpack_from("<8sQII",payload)
+        assert magic==b"NYCBLK01" and 0<n<=32*1024*1024 and block==256*1024
+        assert count==(n+block-1)//block and 24+16*count<=len(payload)
+        assert row["packed"] and row["raw"]==n and row["stored"]==len(payload)
+        cursor=24+16*count
+        raw=bytearray()
+        for i in range(count):
+            offset,stored,plain=struct.unpack_from("<QII",payload,24+16*i)
+            assert offset==cursor and plain==min(block,n-len(raw)) and 0<stored<=plain
+            assert cursor+stored<=len(payload)
+            b=payload[cursor:cursor+stored];cursor+=stored
+            if stored!=plain:
+                decoder=zlib.decompressobj(-15)
+                b=decoder.decompress(b,plain+1)
+                assert decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
+            assert len(b)==plain
+            raw.extend(b)
+        assert cursor==len(payload) and len(raw)==n
+        assert hashlib.sha256(raw).hexdigest()==row["sha256"]
+        payload=raw
+    terrain=json.loads(payload)
     hd=terrain["libertyEnhancement"]
     assert hd["enhanced"]["triangles"]>=hd["baseline"]["triangles"]*2
     assert hd["enhanced"]["triangles"]<=18000

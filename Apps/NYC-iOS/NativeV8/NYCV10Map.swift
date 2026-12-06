@@ -22,7 +22,7 @@ private final class V10MapAtlas {
     let landmarks:[V13Landmark]
     init(directory:URL)throws {
         let pack=try V8LinePack(directory:directory,kind:.lines)
-        let data=try Data(contentsOf:directory.appendingPathComponent("world-lines.index.json"))
+        let data=try V14BlockFile.indexData(url:directory.appendingPathComponent("world-lines.index.json"),maximum:32*1024*1024)
         let index=try JSONDecoder().decode(V10MapIndex.self,from:data)
         guard Set(index.sources.map(\.id)).count==index.sources.count else{throw V8PackError.invalid("Duplicate map source IDs")}
         let names=Dictionary(uniqueKeysWithValues:index.sources.map{($0.id,$0.name)})
