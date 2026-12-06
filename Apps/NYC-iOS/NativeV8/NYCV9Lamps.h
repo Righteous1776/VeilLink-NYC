@@ -12,9 +12,10 @@ inline float3 v9LocalLights(float3 p,float3 n,constant V9LampSet &lamps){
         if(d2>=a.w*a.w)continue;
         float distance=max(sqrt(d2),.25f),falloff=1-smoothstep(a.w*.65,a.w,distance);
         float3 l=delta/distance;
-        float cone=c.w>.5?smoothstep(cos(.96f),cos(.96f*(1-.82f)),dot(-l,c.xyz)):1;
+        float angle=c.w>1.5f?.84f:.96f,penumbra=c.w>1.5f?.80f:.82f;
+        float cone=c.w>.5?smoothstep(cos(angle),cos(angle*(1-penumbra)),dot(-l,c.xyz)):1;
         float diffuse=max(dot(normalize(n),l),0.0f);
-        light+=b.xyz*b.w*.17f*falloff*cone*diffuse/max(pow(distance,c.w>.5?1.25f:1.35f),1.0f);
+        light+=b.xyz*b.w*.17f*falloff*cone*diffuse/max(pow(distance,c.w>1.5f?1.30f:c.w>.5?1.25f:1.35f),1.0f);
     }
     return light;
 }
