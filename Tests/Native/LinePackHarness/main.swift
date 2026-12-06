@@ -79,3 +79,34 @@ for _ in 0..<300 where !recovered.activeReady{
 }
 precondition(recovered.activeReady && recovered.openFailure==nil)
 print("V13 PERF10 candidate warm cache: nonvisible reuse, expiry and recoverable open denial PASS")
+
+var trimLoaded=warmStore.reconcile([demand],trim:false)
+for _ in 0..<200 where !trimLoaded.activeReady{
+    Thread.sleep(forTimeInterval:0.01);trimLoaded=warmStore.reconcile([demand],trim:false)
+}
+precondition(trimLoaded.activeReady)
+let trimNow=ProcessInfo.processInfo.systemUptime
+precondition(warmStore.reconcile([absent],trim:false,now:trimNow).warmBytes>0)
+let trimmedWarm=warmStore.reconcile([absent],trim:true,now:trimNow+0.01)
+precondition(trimmedWarm.warmBytes==0 && trimmedWarm.bytes==0 && trimmedWarm.activeReady)
+
+var reads=0
+let retryStore=V8LineStore(directory:root,reserve:{bytes in
+    if bytes>0{reads+=1;if reads==1{return nil}}
+    return V8StreamPermit(finished:{},released:{})
+})
+var retry=retryStore.reconcile([demand],trim:false)
+for _ in 0..<200 where retry.admissionDeferrals==0{
+    Thread.sleep(forTimeInterval:0.001);retry=retryStore.reconcile([demand],trim:false)
+}
+precondition(retry.admissionDeferrals==1 && reads==1 && !retry.activeReady)
+let retryNow=ProcessInfo.processInfo.systemUptime
+for _ in 0..<20{_=retryStore.reconcile([demand],trim:false,now:retryNow)}
+precondition(reads==1)
+retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.2)
+precondition(reads==2)
+for _ in 0..<200 where !retry.activeReady{
+    Thread.sleep(forTimeInterval:0.01);retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.2)
+}
+precondition(retry.activeReady && reads==2 && retry.openFailure==nil)
+print("V13 PERF10 pressure trim and bounded read admission retry PASS")
