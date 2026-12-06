@@ -313,6 +313,25 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         float course=v11Pulse(fract(p.y/a.x),0,.92f),wet=1-smoothstep(a.y,a.z,p.y);
         base=mix(v9EnvRGB(0x6b6963),v9EnvRGB(0x8c8780),v11FilteredNoise(float2(p.x+p.z*.09f,p.y),.6f))*mix(.8f,1.0f,course);
         base=mix(base,v9EnvRGB(0x33382e),wet*.85f);rough=mix(.9f,.45f,wet);
+    }else if(family==18u){
+        // Original createParkWallMaterial: staggered schist/gneiss ashlar
+        // with row-specific block widths, mortar and bluestone top coping.
+        float u=p.x*abs(n.z)+p.z*abs(n.x);
+        float row=floor(p.y/.31f),off=v11Hash(float2(row,3.7f))*1.3f;
+        float blockL=v11Hash(float2(row,9.1f))*.35f+.62f;
+        float2 cell=float2((u+off)/blockL,p.y/.31f);
+        float id=v11Hash(float2(floor(cell.x),row));
+        float2 edge=min(fract(cell),1-fract(cell));
+        float2 fw=max(fwidth(cell),float2(.0001f));
+        float2 jointWidth=float2(.018f/blockL,.016f/.31f);
+        float mortar=max(1-smoothstep(jointWidth.x-fw.x,jointWidth.x+fw.x,edge.x),1-smoothstep(jointWidth.y-fw.y,jointWidth.y+fw.y,edge.y));
+        float detail=1-smoothstep(12.0f,160.0f,length(in.viewVector));
+        float stoneRough=v11FilteredNoise(float2(u,p.y),5.0f);
+        float3 stone=mix(v9EnvRGB(0x55524d),v9EnvRGB(0x8a8378),id)*(.86f+.24f*stoneRough);
+        float3 wall=mix(stone,v9EnvRGB(0x3a3833),mortar*detail*.75f);
+        float3 coping=mix(v9EnvRGB(0x8f8e88),v9EnvRGB(0x75746d),v11FilteredNoise(p.xz,.7f));
+        base=mix(wall,coping,smoothstep(.6f,.9f,n.y));
+        rough=mix(.9f,.72f,smoothstep(.6f,.9f,n.y));metal=0;
     }
     float3 reflected=v9Sky(reflect(-normalize(in.viewVector),n).y,e)*mix(.025f,.32f,metal)*(1-rough);
     if(family==11u)reflected*=.3f;
