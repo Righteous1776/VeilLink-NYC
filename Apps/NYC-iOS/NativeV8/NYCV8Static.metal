@@ -255,12 +255,42 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         rough=mix(rough,.94f,nearDetail*.6f);
         if(family==14u)base*=mix(.68f,1.0f,smoothstep(.5f,.85f,n.y));
     }else if(family==15u){
+        // Direct native translation of source hexCell/pavingJoints.
         float style=in.uvValid>.999f?in.uv.x:1;
-        float2 g=p.xz/(style<.5f?.21f:style<1.5f?.45f:.6f);
-        if(style>=.5f&&style<1.5f)g.x=(g.x+fmod(floor(g.y),2.0f))*.5f;
-        float h=v11Hash(floor(g)),d=1-smoothstep(.15f,.65f,max(fwidth(g.x),fwidth(g.y)));
-        float3 lo=v9EnvRGB(style<.5f?0x41413e:style<1.5f?0x9d9c95:0x62686d),hi=v9EnvRGB(style<.5f?0x5c5b57:style<1.5f?0xbab9b1:0x878b8c);
-        base=mix(lo,hi,mix(.5f,h,d))*(1-.42f*d*(1-v11Pulse(fract(g.x),.04f,.96f)*v11Pulse(fract(g.y),.04f,.96f)));
+        float detail=1-smoothstep(12.0f,170.0f,length(in.viewVector));
+        float2 w=p.xz;
+        float joints=0,h=.5f;
+        if(style<.5f){
+            float2 q=w/.21f,r=float2(1,1.7320508f),halfR=r*.5f;
+            float2 ca=q-r*floor(q/r)-halfR;
+            float2 cb=q-halfR-r*floor((q-halfR)/r)-halfR;
+            float2 g=dot(ca,ca)<=dot(cb,cb)?ca:cb;
+            float2 ab=abs(g);
+            float edge=.5f-max(dot(ab,float2(.5f,.8660254f)),ab.x);
+            float aa=max(fwidth(edge),.0001f);
+            joints=(1-smoothstep(.035f-aa,.035f+aa,edge))*detail;
+            float fade=1-smoothstep(.15f,.65f,length(fwidth(q)));
+            h=mix(.5f,v11Hash(q-g),fade);
+            base=mix(v9EnvRGB(0x41413e),v9EnvRGB(0x5c5b57),h);rough=.9f;
+        }else{
+            float row=floor(w.y/.45f);
+            float offset=(row-2*floor(row*.5f))*.45f;
+            float2 grid=style<1.5f?float2((w.x+offset)/.9f,w.y/.45f):w/.6f;
+            float fade=1-smoothstep(.15f,.65f,length(fwidth(grid)));
+            float2 edge=min(fract(grid),1-fract(grid));
+            float2 width=style<1.5f?float2(.01f/.9f,.01f/.45f):float2(.012f/.6f);
+            float2 aa=max(fwidth(grid),float2(.0001f));
+            joints=max(1-smoothstep(width.x-aa.x,width.x+aa.x,edge.x),1-smoothstep(width.y-aa.y,width.y+aa.y,edge.y))*detail;
+            float2 id=floor(grid);
+            h=mix(.5f,v11Hash(id),fade);
+            if(style<1.5f){
+                base=mix(v9EnvRGB(0x9d9c95),v9EnvRGB(0xbab9b1),h);
+                base=mix(base,v9EnvRGB(0x6a6964),step(.85f,v11Hash(id+float2(17.3f,5.1f)))*fade);
+                rough=.72f;
+            }else{base=mix(v9EnvRGB(0x62686d),v9EnvRGB(0x878b8c),h);rough=.78f;}
+        }
+        float grime=v11FilteredNoise(w,.35f),grit=(v11FilteredNoise(w,13.0f)-.5f)*.06f*detail;
+        base=max(float3(0),base*(.91f+.18f*grime)+grit)*(1-.42f*joints);
     }else if(family==16u&&urban.y>.5f){
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
         float4 lu=landUse.sample(s,(p.xz-float2(-14000,-24000))/float2(32000,52000));
@@ -503,7 +533,7 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=300u+min(part,5u);return o;
+ o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=b.xy;o.uvValid=b.z;o.worldPosition=a.xyz;o.materialID=300u+min(part,5u);return o;
 }
 
 
@@ -584,12 +614,37 @@ fragment float4 nycV13DetailedActorFragment(StaticOut in [[stage_in]],depth2d<fl
     rough=tire?.90f:alloy?.23f:.38f;metal=alloy?.70f:tire?0.0f:.35f;
     if(tire)base*=mix(1.0f,.82f+.30f*v11FilteredNoise(float2(p.y,p.z),85.0f),detail);
  }else if(kind>=300u&&kind<306u){
-    uint part=kind-300u;rough=part==0u?.24f:.48f;metal=part==0u?.35f:.52f;
+    // Port source createLoftedHelicopterMaterial in model-rest coordinates.
+    // Fragment masks avoid interpolation across the original coarse mesh.
+    uint part=kind-300u;
+    float3 mn=normalize(float3(in.uv,in.uvValid));
+    float3 white=v9EnvRGB(0xf4f7fb),navy=v9EnvRGB(0x132c58),gold=v9EnvRGB(0xffbe28);
+    rough=.20f;metal=.35f;
     if(part==0u){
-       float panel=1-v11Pulse(fract(p.z),.014f,.986f);
-       base*=1-.10f*panel*detail;
-       if(in.color.b>in.color.r*1.3f){rough=.15f;metal=.12f;}
-    }
+       float front=heliWindow(float2(p.z-1.74f,p.y-1.42f),float2(.76f,.42f),.14f)*step(.65f,p.z)*smoothstep(.022f,.036f,abs(p.x));
+       float side=heliWindow(float2(p.z-.12f,p.y-1.38f),float2(.88f,.34f),.10f)*step(.45f,abs(mn.x));
+       float chin=heliWindow(float2(abs(p.x)-.28f,p.y-.84f),float2(.19f,.11f),.04f)*smoothstep(1.95f,2.15f,p.z)*(1-smoothstep(2.52f,2.68f,p.z));
+       float sky=heliWindow(float2(abs(p.x)-.32f,p.z-1.25f),float2(.20f,.38f),.06f)*step(1.72f,p.y);
+       float glass=max(max(front,side),max(chin,sky))*smoothstep(.028f,.044f,abs(p.z-1.06f))*smoothstep(.026f,.042f,abs(p.z-.08f));
+       float seal=max(heliWindow(float2(p.z-1.74f,p.y-1.42f),float2(.80f,.46f),.15f)*step(.60f,p.z),heliWindow(float2(p.z-.12f,p.y-1.38f),float2(.92f,.38f),.12f)*step(.40f,abs(mn.x)));
+       float curve=1.0f-p.z*.085f,edge=max(fwidth(p.y),.008f);
+       base=mix(white,navy,1-smoothstep(curve-edge,curve+edge,p.y));
+       base=mix(base,gold,1-smoothstep(.038f,.055f,abs(p.y-curve-.065f)));
+       base=mix(base,v9EnvRGB(0xd8222b),1-smoothstep(.012f,.022f,abs(p.y-curve-.145f)));
+       float seam=min(abs(p.z-1.06f),min(abs(p.z-.08f),abs(p.z+.82f)));
+       float lines=max(1-smoothstep(.004f,.012f,seam),heliWindow(float2(p.z-.24f,p.y-.94f),float2(.065f,.014f),.006f))*step(.55f,abs(mn.x))*smoothstep(.55f,.62f,p.y)*(1-smoothstep(1.65f,1.75f,p.y));
+       base*=1-.45f*lines*detail;
+       base=mix(base,v9EnvRGB(0x14181e),seal);
+       base=mix(base,mix(v9EnvRGB(0x102234),v9EnvRGB(0x1e3c58),saturate(mn.y*.5f+.5f)),glass);
+       rough=mix(.20f,.05f,glass);metal=mix(.35f,.12f,glass);
+    }else if(part==1u){
+       float intake=heliWindow(float2(p.z+.45f,p.y-2.18f),float2(.52f,.13f),.04f)*step(.35f,abs(mn.x));
+       float slats=.35f+.4f*mix(.5f,step(.45f,fract(p.y*55.0f)),detail);
+       base=mix(mix(white,gold,1-smoothstep(1.97f,2.02f,p.y)),v9EnvRGB(0x181c22)*slats,intake);
+    }else if(part==2u){base=mix(navy,gold,smoothstep(2.42f,2.45f,p.y)*(1-smoothstep(2.59f,2.62f,p.y)));}
+    else if(part==3u){base=v9EnvRGB(0x22272e);rough=.55f;}
+    else if(part==4u){base=v9EnvRGB(0x1e232a);rough=.55f;metal=.12f;}
+    else{base=mix(v9EnvRGB(0x484f58),v9EnvRGB(0x101318),step(.65f,-mn.z));metal=.70f;}
  }
  float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
  float3 light=v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
