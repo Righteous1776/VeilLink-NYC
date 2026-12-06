@@ -595,6 +595,9 @@ private struct NYCV8SessionScreen: View {
     @State private var lastLookTranslation: Float = 0
     @State private var mapOpen=false
     @State private var settingsOpen=false
+    // An in-game panel, not a system Menu whose presentation may be
+    // invalidated by continuously published frame/HUD state.
+    @State private var environmentOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
     @State private var performanceSettings=V13PerformanceSettings.selected
@@ -626,17 +629,9 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     V10Glass{
                         HStack(spacing:2){
-                            Menu{
-                                Section("Time"){
-                                    ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button{model.setTime(mode)}label:{
-                                        Label(mode.label,systemImage:model.timeLabel==mode.label ? "checkmark":"clock")
-                                    }}
-                                }
-                                Section("Weather"){
-                                    ForEach(V12WeatherMode.allCases,id:\.rawValue){weather in Button{model.setWeather(weather)}label:{
-                                        Label(weather.label,systemImage:model.weatherLabel==weather.label ? "checkmark":"cloud")
-                                    }.accessibilityIdentifier("nyc.weather."+weather.rawValue)}
-                                }
+                            Button{
+                                resetInput(cancel:true)
+                                environmentOpen=true
                             }label:{
                                 if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
                                 else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
@@ -709,7 +704,7 @@ private struct NYCV8SessionScreen: View {
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode).accessibilityHidden(mapOpen || settingsOpen || photoMode)
+             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || photoMode || environmentOpen)
             if photoMode{photoControls}
         }
         }
@@ -719,7 +714,7 @@ private struct NYCV8SessionScreen: View {
             let now=ProcessInfo.processInfo.systemUptime
             let dt=lastControllerTime.map{now-$0} ?? 0
             lastControllerTime=now
-            guard !paused,!photoMode,!model.retiring,model.requestedMode==nil,
+            guard !paused,!photoMode,!environmentOpen,!model.retiring,model.requestedMode==nil,
                   let controller=GCController.controllers().first(where:{$0.extendedGamepad != nil}),
                   let pad=controller.extendedGamepad else{
                 if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
@@ -741,7 +736,10 @@ private struct NYCV8SessionScreen: View {
             if !paused,let sample{map.observe(sample)}
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
-        .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
+        .onChange(of:phase){value in
+            if value != .active{environmentOpen=false}
+            resetInput(cancel:true);model.lifecycle(active:value == .active)
+        }
         .onReceive(model.healthPoll){_ in
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
@@ -763,6 +761,7 @@ private struct NYCV8SessionScreen: View {
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}
+            if environmentOpen {environmentPanel.zIndex(3)}
         }
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
@@ -770,8 +769,12 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:performanceSettings){_ in applyPerformanceSettings()}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
-        .onChange(of:paused){value in model.setVehicleHapticPaused(value)}
-        .onChange(of:mode){_ in lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused);V10HUDMotion.feedback(.medium)}
+        .onChange(of:paused){value in model.setVehicleHapticPaused(value || environmentOpen)}
+        .onChange(of:environmentOpen){value in
+            resetInput(cancel:true)
+            model.setVehicleHapticPaused(value || paused)
+        }
+        .onChange(of:mode){_ in lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused || environmentOpen);V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
             if !message.isEmpty && model.requestedMode==nil{UINotificationFeedbackGenerator().notificationOccurred(.warning)}
         }
@@ -810,6 +813,48 @@ private struct NYCV8SessionScreen: View {
     }
     // Dedicated modal, not a nested SwiftUI Menu. Keep critical actions at
     // the top of a scrollable panel; the underlying world/input is suspended.
+    private var environmentPanel:some View {
+        ZStack{
+            Color.black.opacity(0.65).ignoresSafeArea().contentShape(Rectangle())
+                .onTapGesture{environmentOpen=false}.accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:8){
+                HStack{
+                    VStack(alignment:.leading,spacing:3){
+                        Text("TIME & WEATHER").font(.system(size:16,weight:.bold))
+                        Text("Applied: "+model.renderedWeatherPhase).font(.caption2).foregroundColor(.secondary)
+                            .accessibilityIdentifier("nyc.weather.applied")
+                    }
+                    Spacer()
+                    Button{environmentOpen=false}label:{
+                        Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Close environment").accessibilityIdentifier("nyc.environment.close")
+                }
+                ScrollView{
+                    HStack(alignment:.top,spacing:12){
+                        VStack(alignment:.leading,spacing:5){
+                            Text("Time").font(.caption.bold()).foregroundColor(.secondary)
+                            ForEach(V9TimeMode.allCases,id:\.rawValue){item in
+                                settingsAction(item.label,icon:model.timeLabel==item.label ? "checkmark.circle.fill":"clock"){
+                                    model.setTime(item);environmentOpen=false
+                                }.accessibilityIdentifier("nyc.environment.time."+item.rawValue)
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                        VStack(alignment:.leading,spacing:5){
+                            Text("Weather").font(.caption.bold()).foregroundColor(.secondary)
+                            ForEach(V12WeatherMode.allCases,id:\.rawValue){item in
+                                settingsAction(item.label,icon:model.weatherLabel==item.label ? "checkmark.circle.fill":"cloud"){
+                                    model.setWeather(item);environmentOpen=false
+                                }.accessibilityIdentifier("nyc.weather."+item.rawValue)
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }
+            }.padding(14).frame(maxWidth:540,maxHeight:320)
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:18))
+                .padding(12).foregroundColor(.white)
+                .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.environment.panel")
+        }
+    }
     private var settingsPanel:some View {
         ZStack {
             Color.black.opacity(0.72).ignoresSafeArea()

@@ -13,19 +13,28 @@ final class NYCV10UITests:XCTestCase {
         waitForExpectations(timeout:100)
         let menu=app.buttons["nyc.time"]
         XCTAssertTrue(menu.waitForExistence(timeout:10))
+        // Exercise an actual in-game panel, including explicit cancellation.
+        menu.tap()
+        let close=app.buttons["nyc.environment.close"]
+        XCTAssertTrue(close.waitForExistence(timeout:10),app.debugDescription)
+        close.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout:10))
         func select(_ raw:String,_ label:String){
             menu.tap()
-            let byID=app.buttons["nyc.weather."+raw]
-            let choice=byID.exists ? byID:app.buttons[label]
-            XCTAssertTrue(choice.waitForExistence(timeout:8))
+            let choice=app.buttons["nyc.weather."+raw]
+            XCTAssertTrue(choice.waitForExistence(timeout:10),app.debugDescription)
+            XCTAssertTrue(choice.isHittable)
             choice.tap()
+            XCTAssertTrue(menu.waitForExistence(timeout:10))
             let applied=NSPredicate{_,_ in
-                (menu.value as? String)?.contains("Applied: "+raw)==true
+                guard let value=menu.value as? String else{return false}
+                return value.contains(label+" · Applied: "+raw)
             }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:applied,object:nil)],timeout:20),.completed,"Weather not GPU-completed: "+String(describing:menu.value))
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:applied,object:nil)],timeout:30),.completed,"Weather not GPU-completed: "+String(describing:menu.value))
         }
         select("rain","Rain")
         select("fog","Fog")
+        select("overcast","Overcast")
         select("clear","Clear")
     }
 
