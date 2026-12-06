@@ -22,10 +22,12 @@ struct V10Route {
         let along,distance:Double
         let segment:Int
     }
-    func project(_ p:SIMD2<Double>,from:Int=0)->Projection?{
-        guard points.count>=2 else{return nil}
+    func project(_ p:SIMD2<Double>,from:Int=0,through:Int?=nil)->Projection?{
+        guard points.count>=2,p.x.isFinite,p.y.isFinite else{return nil}
+        let lower=max(0,min(from,points.count-2))
+        let upper=max(lower,min(through ?? (points.count-2),points.count-2))
         var best:Projection?
-        for i in max(0,min(from,points.count-2))..<points.count-1 {
+        for i in lower...upper {
             let a=points[i],b=points[i+1],v=b-a
             let fraction=max(0,min(1,simd_dot(p-a,v)/max(simd_dot(v,v),1e-12)))
             let distance=simd_distance(p,a+v*fraction)
@@ -157,10 +159,15 @@ final class V10RoadRouter {
                 if value<best{best=value;direct=s;goal=g}
             }
         }
+        // Bound worst-case search and reconstruction on mobile. A capped
+        // request reports no connected route rather than inventing a shortcut.
+        var expanded=0
         while let current=heap.pop(){
             let u=current.id
             if current.cost != costs[u]{continue}
             if current.cost>=best{break}
+            expanded+=1
+            if expanded>30_000{return nil}
             for (i,e) in edges[u].enumerated(){
                 let entry=current.cost+e.length
                 if let g=targets[e.to]{
@@ -177,7 +184,10 @@ final class V10RoadRouter {
         if let direct{return V10Route([lanes[direct.lane].point(direct.along),lanes[goal.lane].point(goal.along)])}
         guard let finish,let finishEdge else{return nil}
         var chain=[finish],cursor=finish
-        while previous[cursor]>=0{cursor=previous[cursor];chain.append(cursor)}
+        while previous[cursor]>=0{
+            guard chain.count<4096 else{return nil}
+            cursor=previous[cursor];chain.append(cursor)
+        }
         guard let seed=seeds[cursor] else{return nil}
         chain.reverse()
         var points=[lanes[cursor].point(seed.along),lanes[cursor].point(lanes[cursor].length)]
