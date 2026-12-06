@@ -28,8 +28,8 @@ export function buildFurniture(templates){
    if(architecture&&(!Number.isInteger(m[17])||m[17]<21||m[17]>35))throw Error('architecture material encoding');
    if(architecture){
     if(t.name==='Architecture-EscapeProxy'){
-     const floors=(m[19]-1)/m[18]+1;
-     if(m[17]!==35||m[18]<=0||m[18]>10||Math.abs(floors-Math.round(floors))>1e-6||floors<2||floors>7||Math.abs(m[5]-(m[19]-1+m[18]/3.5*3.2))>1e-6)throw Error('escape proxy dimensions');
+     const floors=(m[19]-1)/m[18]+1,n=Math.round(floors);
+     if(m[17]!==35||m[18]<=0||m[18]>10||!Number.isFinite(floors)||Math.abs(floors-n)>1e-6||n<2||n>7||Math.abs(m[5]-(m[19]-1+m[18]/3.5*3.2))>1e-6)throw Error('escape proxy dimensions');
     }else if(m[17]===35||m[18]!==0||m[19]!==0)throw Error('architecture reserved lanes');
    }
    const x=m[0]*b[0]+m[4]*b[1]+m[8]*b[2]+m[12],z=m[2]*b[0]+m[6]*b[1]+m[10]*b[2]+m[14];
