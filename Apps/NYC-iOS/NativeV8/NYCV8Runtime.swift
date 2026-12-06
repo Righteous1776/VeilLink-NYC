@@ -133,7 +133,8 @@ final class V8RuntimeJournal {
         let epoch:UInt64?
         let acknowledged:[RetirementOwner]
         let gpuOutstanding,leases,ioTickets:Int
-        var drained:Bool {epoch != nil && acknowledged.count==RetirementOwner.allCases.count && gpuOutstanding==0 && leases==0 && ioTickets==0}
+        let allocationTickets:Int?
+        var drained:Bool {epoch != nil && acknowledged.count==RetirementOwner.allCases.count && gpuOutstanding==0 && leases==0 && ioTickets==0 && (allocationTickets ?? 0)==0}
     }
     private var lastSceneEvidence:SceneEvidence?
     private var lastSceneReceipt:UInt64?
@@ -155,7 +156,7 @@ final class V8RuntimeJournal {
     }
     private func retirementStatusLocked()->RetirementStatus{
         let sample=resources.snapshot()
-        return .init(epoch:retirementEpoch,acknowledged:RetirementOwner.allCases.filter{retirementACK.contains($0)},gpuOutstanding:outstanding.count,leases:sample.leases,ioTickets:sample.ioTickets)
+        return .init(epoch:retirementEpoch,acknowledged:RetirementOwner.allCases.filter{retirementACK.contains($0)},gpuOutstanding:outstanding.count,leases:sample.leases,ioTickets:sample.ioTickets,allocationTickets:sample.allocationTickets)
     }
     func retirementStatus()->RetirementStatus{lock.lock();defer{lock.unlock()};return retirementStatusLocked()}
     private var nextGPU:UInt64=0
@@ -479,6 +480,7 @@ final class V12ResourceAuthority {
         let trimRecommended:Bool
         let ioTickets,ioBytes,peakIOBytes,unfinishedIO:Int
         let ioDenied,allocationApproved,allocationDenied:UInt64
+        let allocationTickets,allocationReservedBytes,peakAllocationReservedBytes:Int?
     }
     private struct Lease {let epoch:UInt64;let bytes:Int}
     private let lock=NSLock()
@@ -490,6 +492,11 @@ final class V12ResourceAuthority {
     private var io:[UInt64:IOEntry]=[:]
     private var nextIO:UInt64=0,ioDenied:UInt64=0,allocationApproved:UInt64=0,allocationDenied:UInt64=0
     private var peakIOBytes=0
+    private var pendingAllocations:[UInt64:Int]=[:]
+    private var nextAllocation:UInt64=0
+    private var peakAllocationReservedBytes=0
+    private let allocationBudget=256*1024*1024
+    private func allocationReservedLocked()->Int{pendingAllocations.values.reduce(0,+)}
     // Bounds declared decoded payload + known read/merge scratch in transit.
     // Allocator overhead and index parsing are not included; not an RSS cap.
     private let ioBudget=64*1024*1024
@@ -500,7 +507,7 @@ final class V12ResourceAuthority {
     private func headroomAllowsLocked(bytes:Int,headroom:UInt64)->Bool{
         // Unknown headroom retains bounded admission; do not invent a reading.
         guard headroom>0 else{return true}
-        return headroom>=headroomFloor+UInt64(bytes)+UInt64(unfinishedIOBytesLocked())
+        return headroom>=headroomFloor+UInt64(bytes)+UInt64(unfinishedIOBytesLocked())+UInt64(allocationReservedLocked())
     }
     private var admissionClosed=false
     func closeAdmission(){lock.lock();defer{lock.unlock()};admissionClosed=true}
@@ -517,11 +524,31 @@ final class V12ResourceAuthority {
     func oldestUnfinishedIO()->Double?{
         lock.lock();defer{lock.unlock()};return io.values.filter{!$0.finished}.map(\.admitted).min()
     }
-    // Synchronous allocation preflight: never counts this as allocated RAM.
+    // Hold the reservation only while creating Metal resources; afterwards
+    // actual residency is tracked by Metal and existing frame-fence leases.
+    // The returned completion must run on every success/failure exit.
+    func reserveAllocation(bytes:Int,headroom:UInt64)->(() -> Void)?{
+        lock.lock();defer{lock.unlock()}
+        let used=allocationReservedLocked()
+        guard !admissionClosed,bytes>0,bytes<=allocationBudget-used,
+              pendingAllocations.count<32,nextAllocation<UInt64.max,
+              headroomAllowsLocked(bytes:bytes,headroom:headroom)
+        else{allocationDenied &+= 1;return nil}
+        nextAllocation+=1
+        let ticket=nextAllocation
+        pendingAllocations[ticket]=bytes;allocationApproved &+= 1
+        peakAllocationReservedBytes=max(peakAllocationReservedBytes,used+bytes)
+        return { [self] in finishAllocation(ticket) }
+    }
+    private func finishAllocation(_ ticket:UInt64){
+        lock.lock();defer{lock.unlock()}
+        pendingAllocations.removeValue(forKey:ticket)
+    }
+    // Legacy synchronous allocation preflight: never counts this as allocated RAM.
     // A zero OS headroom reading is unknown, not evidence of exhaustion.
     func authorizeAllocation(bytes:Int,headroom:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
-        let ok = !admissionClosed && bytes>0 && bytes<=256*1024*1024 && headroomAllowsLocked(bytes:bytes,headroom:headroom)
+        let ok = !admissionClosed && bytes>0 && bytes<=allocationBudget-allocationReservedLocked() && headroomAllowsLocked(bytes:bytes,headroom:headroom)
         if ok {allocationApproved &+= 1}else{allocationDenied &+= 1}
         return ok
     }
@@ -547,7 +574,8 @@ final class V12ResourceAuthority {
         lock.lock();defer{lock.unlock()}
         let trim=sample.map{$0.nearCPU>$0.nearBudget || ($0.headroom>0 && $0.headroom<128*1024*1024)} ?? false
         return .init(sample:sample,leases:leases.count,leasedBytes:leases.values.reduce(0){$0+$1.bytes},peakLeasedBytes:peakLeasedBytes,
-                     peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim,ioTickets:io.count,ioBytes:io.values.reduce(0){$0+$1.bytes},peakIOBytes:peakIOBytes,unfinishedIO:io.values.filter{!$0.finished}.count,ioDenied:ioDenied,allocationApproved:allocationApproved,allocationDenied:allocationDenied)
+                     peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim,ioTickets:io.count,ioBytes:io.values.reduce(0){$0+$1.bytes},peakIOBytes:peakIOBytes,unfinishedIO:io.values.filter{!$0.finished}.count,ioDenied:ioDenied,allocationApproved:allocationApproved,allocationDenied:allocationDenied,
+                     allocationTickets:pendingAllocations.count,allocationReservedBytes:allocationReservedLocked(),peakAllocationReservedBytes:peakAllocationReservedBytes)
     }
 }
 

@@ -170,6 +170,7 @@ retiring.transition(.streaming);retiring.expectSimulation(now:0)
 let retiringFrame=retiring.beginGPUFrame(epoch:retiring.scope(),now:1)!
 precondition(retiring.resources.admit(id:retiringFrame.id,epoch:retiringFrame.epoch,bytes:4096))
 let retiringIO=retiring.resources.reserveIO(bytes:4096,now:1)!
+let retiringAllocation=retiring.resources.reserveAllocation(bytes:4096,headroom:0)!
 let retirementEpoch=retiring.beginRetirement()
 precondition(retiring.beginRetirement()==retirementEpoch)
 precondition(!retiring.accepts(retirementEpoch))
@@ -188,6 +189,8 @@ precondition(retiring.resources.release(id:retiringFrame.id,epoch:retiringFrame.
 retiring.resources.finishIO(retiringIO)
 precondition(!retiring.retirementStatus().drained)
 retiring.resources.releaseIO(retiringIO)
+precondition(!retiring.retirementStatus().drained)
+retiringAllocation()
 precondition(retiring.retirementStatus().drained)
 precondition(!retiring.completed(massing:500,triangles:500,issue:nil,scope:retirementEpoch))
 print("V12 retirement: real owner ACKs, admission closed, GPU/IO leases drained, stale proof rejected PASS")
@@ -434,3 +437,20 @@ precondition(pressureLedger.snapshot().ioDenied==2 && pressureLedger.snapshot().
 pressureLedger.closeAdmission()
 precondition(pressureLedger.reserveIO(bytes:1,headroom:0)==nil)
 print("V13 PERF10 shared IO/headroom preflight: outstanding reservations, completion, cap and close PASS")
+
+let gpuLedger=V12ResourceAuthority()
+let gpuFinish=gpuLedger.reserveAllocation(bytes:24*mib,headroom:UInt64(100*mib))!
+precondition(gpuLedger.reserveAllocation(bytes:16*mib,headroom:UInt64(100*mib))==nil)
+precondition(gpuLedger.reserveIO(bytes:16*mib,headroom:UInt64(100*mib))==nil)
+let ioFinishTicket=gpuLedger.reserveIO(bytes:12*mib,headroom:UInt64(100*mib))!
+precondition(gpuLedger.snapshot().allocationReservedBytes==24*mib)
+gpuFinish();gpuFinish() // idempotent release of the same ticket
+precondition(gpuLedger.snapshot().allocationTickets==0)
+let gpuLarge=gpuLedger.reserveAllocation(bytes:256*mib,headroom:0)!
+precondition(gpuLedger.reserveAllocation(bytes:1,headroom:0)==nil)
+precondition(gpuLedger.snapshot().peakAllocationReservedBytes==256*mib)
+gpuLedger.closeAdmission()
+precondition(gpuLedger.reserveAllocation(bytes:1,headroom:0)==nil)
+gpuLarge();gpuLedger.releaseIO(ioFinishTicket)
+precondition(gpuLedger.snapshot().allocationReservedBytes==0 && gpuLedger.snapshot().ioBytes==0)
+print("V13 PERF10 GPU creation reservations: IO cross-admission, aggregate cap, idempotent finish, drain PASS")

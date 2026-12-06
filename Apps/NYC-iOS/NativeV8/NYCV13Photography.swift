@@ -14,11 +14,12 @@ struct V13PhotoCapture {
     var allocationBytes:Int{width*height*4+rowBytes*height}
     static func encode(token:UUID,device:MTLDevice,command:MTLCommandBuffer,hdr:V9HDRRenderer,
                        scene:V9HDRRenderer.Lease,legacy:Bool,params:SIMD4<Float>,mode:SIMD4<Float>,
-                       pressure:UInt32,weather:SIMD4<Float>,roofCovered:Bool,authorize:(Int)->Bool)->V13PhotoCapture?{
+                       pressure:UInt32,weather:SIMD4<Float>,roofCovered:Bool,reserve:(Int)->(() -> Void)?)->V13PhotoCapture?{
         let w=scene.texture.width,h=scene.texture.height
         guard w>0,h>0,w<=4096,h<=4096,w*h<=8_388_608 else{return nil}
         let stride=((w*4+255)/256)*256
-        guard authorize(w*h*4+stride*h) else{return nil}
+        guard let finish=reserve(w*h*4+stride*h) else{return nil}
+        defer{finish()}
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:w,height:h,mipmapped:false)
         desc.storageMode = .private;desc.usage = [.renderTarget]
         guard let output=device.makeTexture(descriptor:desc),

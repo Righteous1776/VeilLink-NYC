@@ -93,17 +93,24 @@ final class V9HDRRenderer {
         }
         command.commit()
     }
-    func acquire(device:MTLDevice,width:Int,height:Int,authorize:((Int)->Bool)?=nil)->Lease? {
+    func acquire(device:MTLDevice,width:Int,height:Int,authorize:((Int)->Bool)?=nil,reserve:((Int)->(() -> Void)?)?=nil)->Lease? {
         lock.lock();defer{lock.unlock()}
         guard width>0,height>0,let slot=busy.firstIndex(of:false) else{return nil}
-        if targets[slot]?.width != width || targets[slot]?.height != height {
-            guard width<=16384,height<=16384,authorize?(width*height*12) ?? true else{return nil}
+        if targets[slot]?.width != width || targets[slot]?.height != height || depths[slot]?.width != width || depths[slot]?.height != height {
+            guard width<=16384,height<=16384 else{return nil}
+            let bytes=width*height*12
+            let finish:(() -> Void)?
+            if let reserve{guard let admitted=reserve(bytes) else{return nil};finish=admitted}
+            else{guard authorize?(bytes) ?? true else{return nil};finish=nil}
+            defer{finish?()}
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:width,height:height,mipmapped:false)
             d.storageMode = .private;d.usage=[.renderTarget,.shaderRead]
-            targets[slot]=device.makeTexture(descriptor:d)
             let dd=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:width,height:height,mipmapped:false)
             dd.storageMode = .private;dd.usage=[.renderTarget,.shaderRead]
-            depths[slot]=device.makeTexture(descriptor:dd)
+            // Publish the pair only after both allocations succeed. An old
+            // free-slot pair remains intact on a failed resize.
+            guard let nextColor=device.makeTexture(descriptor:d),let nextDepth=device.makeTexture(descriptor:dd) else{return nil}
+            targets[slot]=nextColor;depths[slot]=nextDepth
         }
         guard let t=targets[slot],let z=depths[slot] else{targets[slot]=nil;depths[slot]=nil;return nil}
         busy[slot]=true;generations[slot] &+= 1;return Lease(slot:slot,generation:generations[slot],texture:t,depth:z)

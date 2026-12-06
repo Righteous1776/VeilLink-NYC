@@ -1306,14 +1306,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
         var allocationDeferred=false
-        func authorize(_ bytes:Int)->Bool{
-            guard simulation.candidate else{return true}
-            let allowed=model.journal.accepts(frameEpoch) && model.journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
-            if !allowed {allocationDeferred=true}
-            return allowed
+        func reserveAllocation(_ bytes:Int)->(() -> Void)?{
+            guard simulation.candidate else{return {}}
+            guard model.journal.accepts(frameEpoch),let finish=model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{
+                allocationDeferred=true;return nil
+            }
+            return finish
         }
         func admittedBuffer(_ pointer:UnsafeRawPointer,_ bytes:Int)->MTLBuffer?{
-            guard authorize(bytes) else{return nil}
+            guard let finish=reserveAllocation(bytes) else{return nil}
+            defer{finish()}
             return device.makeBuffer(bytes:pointer,length:bytes,options:.storageModeShared)
         }
         for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
@@ -1437,7 +1439,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }else{audio.setActive(false,epoch:frameEpoch);audioMixer.reset();audioElapsed=0}
         }
-        guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,authorize:authorize) else {
+        guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else {
             if allocationDeferred {model.requestTrim();return}
             fatal("HDR scene allocation failed");return
         }
@@ -1798,8 +1800,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                              params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float>,roofCovered:Bool)->V13PhotoCapture?{
         guard let token=model.takePhotoRequest() else{return nil}
         let capture=V13PhotoCapture.encode(token:token,device:device,command:command,hdr:hdr,scene:scene,legacy:legacy,params:params,mode:mode,
-            pressure:pressure,weather:weather,roofCovered:roofCovered,authorize:{[journal=model.journal] bytes in
-                journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            pressure:pressure,weather:weather,roofCovered:roofCovered,reserve:{[journal=model.journal] bytes in
+                journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
             })
         if capture==nil{DispatchQueue.main.async{[weak model=self.model] in model?.finishPhoto(token:token,url:nil,message:"Photo allocation unavailable")}}
         return capture
@@ -1826,13 +1828,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     // encoded while inside. The caller holds the same draw lock/frame slot.
     private func drawInterior(_ indoor:V13InteriorState,frame:V12SimulationFrame,pass:MTLRenderPassDescriptor,drawable:CAMetalDrawable,command:MTLCommandBuffer,device:MTLDevice,depth:MTLDepthStencilState,epoch:UInt64,now:Double,pressure:UInt32,thermal:Int)->Bool{
         guard indoor.valid,let interiorPipeline,let hdr else{fatal("Invalid interior resources");return false}
-        func authorize(_ bytes:Int)->Bool{
-            !simulation.candidate || (model.journal.accepts(epoch) && model.journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory())))
+        func reserveAllocation(_ bytes:Int)->(() -> Void)?{
+            guard simulation.candidate else{return {}}
+            guard model.journal.accepts(epoch) else{return nil}
+            return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
         if interiorRoom != indoor.room || interiorBuffer==nil{
             let vertices=V13InteriorState.mesh(indoor.room)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
-            guard vertices.count%3==0,vertices.count/3>100,vertices.count/3<=4096,authorize(bytes) else{model.requestTrim();return false}
+            guard vertices.count%3==0,vertices.count/3>100,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
+            defer{finish()}
             guard let buffer=vertices.withUnsafeBufferPointer({p->MTLBuffer? in
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
@@ -1840,7 +1845,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count
         }
         guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
-              let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,authorize:authorize) else{model.requestTrim();return false}
+              let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else{model.requestTrim();return false}
         var sent=false
         defer{if !sent{hdr.release(scene)}}
         pass.colorAttachments[0].texture=scene.texture
