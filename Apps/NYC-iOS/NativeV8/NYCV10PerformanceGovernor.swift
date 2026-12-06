@@ -22,22 +22,43 @@ struct V10FramePolicy {
 final class V10FrameGovernor {
     struct Snapshot:Codable {
         let targetFPS:Int
+        let adaptiveFPS:Int?
         let submitted,completed,backpressure:UInt64
     }
     private let lock=NSLock()
     private var policy=V10FramePolicy()
+    struct Cadence {let fps:Int;let generation:UInt64}
+    private var promotionAllowed=false
+    private var generation:UInt64=0
+    private var effectiveFPS=30
     private var submitted:UInt64=0,completed:UInt64=0,backpressure:UInt64=0
+    // Render owner applies constraints before setting the MTKView cadence.
+    // Older completion evidence cannot promote a new constraint generation.
+    func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool)->Cadence{
+        lock.lock();defer{lock.unlock()}
+        let allowed=canPromote && thermal<2 && pressure==0 && !lowPower
+        if allowed != promotionAllowed{
+            promotionAllowed=allowed;generation &+= 1;policy.reset()
+        }
+        if !allowed{policy.reset()}
+        effectiveFPS=allowed ? policy.fps:30
+        return .init(fps:effectiveFPS,generation:generation)
+    }
     func submit(){lock.lock();submitted &+= 1;lock.unlock()}
     func skip(){lock.lock();backpressure &+= 1;lock.unlock()}
-    func complete(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool){
+    func complete(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool,generation evidence:UInt64?=nil){
         lock.lock();defer{lock.unlock()}
         completed &+= 1
-        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote)
+        if let evidence,evidence != generation{return}
+        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (evidence==nil || promotionAllowed))
     }
-    func resetCadence(){lock.lock();policy.reset();lock.unlock()}
+    func resetCadence(){
+        lock.lock();defer{lock.unlock()}
+        policy.reset();promotionAllowed=false;effectiveFPS=30;generation &+= 1
+    }
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
-        return .init(targetFPS:policy.fps,submitted:submitted,completed:completed,backpressure:backpressure)
+        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,submitted:submitted,completed:completed,backpressure:backpressure)
     }
 }
 

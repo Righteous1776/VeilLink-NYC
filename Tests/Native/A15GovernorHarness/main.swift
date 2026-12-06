@@ -32,3 +32,23 @@ check(missing.fps==30,"invalid GPU sample breaks continuous promotion streak")
 for _ in 0..<119 {missing.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
 check(missing.fps==60,"fresh timing window qualifies")
 print("V13 A15 timing evidence regression PASS")
+
+let constrained=V10FrameGovernor()
+let normal=constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+for _ in 0..<120{constrained.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:normal.generation)}
+check(constrained.snapshot().targetFPS==30 && constrained.snapshot().adaptiveFPS==60,"effective request changes only on render application")
+check(constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==60,"normal promotion")
+let low=constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:true)
+check(low.fps==30 && low.generation != normal.generation,"immediate low power cap")
+for _ in 0..<130{constrained.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:normal.generation)}
+check(constrained.snapshot().adaptiveFPS==30,"stale completion cannot promote")
+let resumed=constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+for _ in 0..<119{constrained.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:resumed.generation)}
+check(constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,"fresh recovery hysteresis")
+constrained.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:resumed.generation)
+check(constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==60,"recovery promotion")
+check(constrained.applyConstraints(canPromote:true,thermal:2,pressure:0,lowPower:false).fps==30,"immediate serious thermal cap")
+check(constrained.applyConstraints(canPromote:true,thermal:0,pressure:1,lowPower:false).fps==30,"pressure cap")
+constrained.resetCadence()
+check(constrained.snapshot().targetFPS==30,"lifecycle reset")
+print("V13 PERF10 10C01 effective cadence, power/thermal caps and generation hysteresis PASS")

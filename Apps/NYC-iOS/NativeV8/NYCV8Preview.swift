@@ -1259,9 +1259,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             skylineStore.setBudget(mib(16,24),admissions:slots)
             model.journal.record("cacheBudget",candidate ? "expanded 208 MiB":"standard 136 MiB")
         }
-        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0
-        let requestedFPS=canPromote ? model.frameGovernor.snapshot().targetFPS:30
-        if view.preferredFramesPerSecond != requestedFPS {view.preferredFramesPerSecond=requestedFPS}
+        let lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
+        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0 && !lowPower
+        let cadence=model.frameGovernor.applyConstraints(canPromote:canPromote,thermal:thermal,pressure:pressureLevel,lowPower:lowPower)
+        if view.preferredFramesPerSecond != cadence.fps {view.preferredFramesPerSecond=cadence.fps}
         let trimmed=pressureLevel>=2
         let separateSimulation=simulation.candidate
         let frame:V12SimulationFrame?
@@ -1314,7 +1315,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             (physicsError,installed)=simulation.legacyReconcile(massing:physicalMass,ground:physicalGround)
         }
         if let indoor=frame.interior{
-            submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal)
+            let indoorCadence=model.frameGovernor.applyConstraints(canPromote:false,thermal:thermal,pressure:pressureLevel,lowPower:lowPower)
+            if view.preferredFramesPerSecond != indoorCadence.fps{view.preferredFramesPerSecond=indoorCadence.fps}
+            submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:indoorCadence)
             return
         }
         interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
@@ -1760,7 +1763,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
-                self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil)
+                self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil,generation:cadence.generation)
                 journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressureLevel)
                 if logMetrics {
                     let pacing=self.model.frameGovernor.snapshot()
@@ -1813,7 +1816,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         // Metal presentation time is distinct from command-buffer completion.
         if let token=journal.deviceTrace.registerPresentation(){
-            let target=model.frameGovernor.snapshot().targetFPS
+            let target=cadence.fps
             drawable.addPresentedHandler{d in
                 guard journal.accepts(receipt.epoch) else{return}
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
@@ -1855,7 +1858,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     // Interior render has its own genuine scene evidence. Outdoor demands
     // were reconciled above, but no exterior GPU pass or shadow pass is
     // encoded while inside. The caller holds the same draw lock/frame slot.
-    private func drawInterior(_ indoor:V13InteriorState,frame:V12SimulationFrame,pass:MTLRenderPassDescriptor,drawable:CAMetalDrawable,command:MTLCommandBuffer,device:MTLDevice,depth:MTLDepthStencilState,epoch:UInt64,now:Double,pressure:UInt32,thermal:Int)->Bool{
+    private func drawInterior(_ indoor:V13InteriorState,frame:V12SimulationFrame,pass:MTLRenderPassDescriptor,drawable:CAMetalDrawable,command:MTLCommandBuffer,device:MTLDevice,depth:MTLDepthStencilState,epoch:UInt64,now:Double,pressure:UInt32,thermal:Int,cadence:V10FrameGovernor.Cadence)->Bool{
         guard indoor.valid,let interiorPipeline,let hdr else{fatal("Invalid interior resources");return false}
         func reserveAllocation(_ bytes:Int)->(() -> Void)?{
             guard simulation.candidate else{return {}}
@@ -1934,7 +1937,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if let photo{self.completePhoto(photo,qualified:qualified,epoch:epoch)}
             guard qualified,journal.accepts(epoch) else{return}
             let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
-            self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false)
+            self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false,generation:cadence.generation)
             journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
             if sample || newEpoch{
                 journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) exteriorDraws=0")
@@ -1954,7 +1957,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         if let token=journal.deviceTrace.registerPresentation(){
-            let target=model.frameGovernor.snapshot().targetFPS
+            let target=cadence.fps
             drawable.addPresentedHandler{d in
                 guard journal.accepts(receipt.epoch) else{return}
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
