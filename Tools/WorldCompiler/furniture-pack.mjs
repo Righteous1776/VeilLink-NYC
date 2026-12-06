@@ -7,6 +7,8 @@ export function buildFurniture(templates){
  for(const [type,t] of templates.entries()){
   const {vertices:v,placements:p,bounds:b}=t;
   if(!v.length||v.length%12||!p.length||p.length%20||b.length!==4||b[3]<0||!b.every(Number.isFinite))throw Error('furniture template shape');
+  const architecture=t.name.startsWith('Architecture-');
+  if(architecture&&v.some((x,i)=>i%4===3&&(!Number.isInteger(x)||x<0||x>0xffffff)))throw Error('architecture UV encoding');
   const mesh=Buffer.alloc(v.length*4);
   for(let i=0;i<v.length;i++){if(!Number.isFinite(v[i])||Math.abs(v[i])>1e6)throw Error('furniture vertex');mesh.writeFloatLE(v[i],i*4);}
   const n=v.length/4;
@@ -16,6 +18,7 @@ export function buildFurniture(templates){
   for(let i=0;i<p.length;i+=20){
    const m=p.slice(i,i+20);
    if(!m.every(Number.isFinite)||m.some(x=>Math.abs(x)>16777215)||!Number.isInteger(m[16])||m[16]<0||m[16]>0xffffff||m[3]!==0||m[7]!==0||m[11]!==0||m[15]!==1)throw Error('furniture matrix');
+   if(architecture&&(!Number.isInteger(m[17])||m[17]<21||m[17]>27||m[18]!==0||m[19]!==0))throw Error('architecture material encoding');
    const x=m[0]*b[0]+m[4]*b[1]+m[8]*b[2]+m[12],z=m[2]*b[0]+m[6]*b[1]+m[10]*b[2]+m[14];
    const radius=b[3]*Math.hypot(...m.slice(0,3),...m.slice(4,7),...m.slice(8,11));
    const cx=Math.floor(x/128),cz=Math.floor(z/128),key=cx+','+cz;
