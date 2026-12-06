@@ -25,11 +25,26 @@ def transfer(page, target, *, progress=print, check_errors=lambda: None, kind="s
         check_errors()
         lengths = meta["lengths"]
         n = lengths["triangles"]
-        if (type(n) is not int or n <= 0 or n % 11 or n // 11 > MAX_TRIANGLES
-                or lengths["triangleMaterialIDs"] != n // 11
-                or lengths["vertexAttributes"] != n // 11 * 18
-                or (kind == "terrain" and lengths["triangleScopes"] != n // 11)):
-            raise ValueError(kind + " capture array lengths")
+        progress("%s capture metadata: %s" % (kind.capitalize(),
+                 json.dumps({"lengths": lengths, "stats": meta["meta"].get("stats")},
+                            separators=(",", ":"), allow_nan=False)))
+        if any(type(lengths.get(k)) is not int or lengths[k] < 0 for k in fields):
+            raise ValueError(kind + " invalid capture length types")
+        if n <= 0 or n % 11:
+            raise ValueError("%s invalid triangle coordinates: %d" % (kind, n))
+        count = n // 11
+        if lengths["triangleMaterialIDs"] != count:
+            raise ValueError("%s material ID mismatch: %d != %d" %
+                             (kind, lengths["triangleMaterialIDs"], count))
+        if lengths["vertexAttributes"] != count * 18:
+            raise ValueError("%s vertex attribute mismatch: %d != %d" %
+                             (kind, lengths["vertexAttributes"], count * 18))
+        if kind == "terrain" and lengths["triangleScopes"] != count:
+            raise ValueError("terrain scope mismatch: %d != %d" %
+                             (lengths["triangleScopes"], count))
+        if count > MAX_TRIANGLES:
+            raise ValueError("%s source triangle budget exceeded: %d > %d" %
+                             (kind, count, MAX_TRIANGLES))
         progress("%s geometry generated: %d triangles" % (kind.capitalize(), n // 11))
         header = meta["meta"]
         if not isinstance(header,dict) or not header or any(k in header for k in fields):

@@ -31,7 +31,7 @@ await build({
       if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
       const emittedScopes={},registry=createMaterialRegistry(),attributes=createAttributeCapture(THREE);
-      const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
+      const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0,fenceSourceTriangles:0,fenceBakedTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
         const isFence=obj.material?.userData?.nativeIronFence===true;
@@ -46,6 +46,10 @@ await build({
         const materialID=registry.register(material,rgb);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
+        if(isFence){
+          stats.fenceSourceTriangles+=(obj.geometry.index?obj.geometry.index.count:obj.geometry.attributes.position.count)/3*count;
+          stats.fenceBakedTriangles+=n/3*count;
+        }
         addGeometryAudit(emittedScopes,category,g,material,count);
         for(let inst=0;inst<count;inst++){
           if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrices);world.multiplyMatrices(obj.matrixWorld,matrices);}

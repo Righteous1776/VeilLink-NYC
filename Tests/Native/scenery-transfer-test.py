@@ -63,6 +63,24 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(target.read_bytes(),original)
             self.assertFalse(target.with_suffix(".json.tmp").exists())
 
+    def test_budget_diagnostic_without_allocating_geometry(self):
+        class OversizePage(FakePage):
+            def evaluate(self, code, args=None):
+                if args is not None:
+                    raise AssertionError("must reject before any array transfer")
+                n=m.MAX_TRIANGLES+1
+                return {"meta":{"stats":{"groundTriangles":n}},
+                        "lengths":{"triangles":n*11,"triangleMaterialIDs":n,
+                                   "vertexAttributes":n*18}}
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/"scenery.json"
+            target.write_text("previous")
+            logs=[]
+            with self.assertRaisesRegex(ValueError,"budget exceeded: 1000001 > 1000000"):
+                m.transfer(OversizePage({}),target,progress=logs.append)
+            self.assertIn('"triangles":11000011',logs[0])
+            self.assertEqual(target.read_text(),"previous")
+
     def test_invalid_preserves_previous(self):
         for case in ("length","nan","short","pageerror"):
             with self.subTest(case=case),tempfile.TemporaryDirectory() as d:
