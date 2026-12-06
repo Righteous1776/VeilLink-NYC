@@ -85,8 +85,8 @@ inline float v11FilteredNoise(float2 p,float scale){
     float fade=1-smoothstep(.15f,.8f,length(fwidth(p*scale)));
     return mix(.5f,v11Noise(p*scale),fade);
 }
-// Four authored wave scales and RMS slopes, analytic rather than the
-// original baked slope texture; filter subpixel layers before summing.
+// Four original wave scales share the deterministic offline FFT texture.
+// Filter the first and second slope moments before evaluating GGX roughness.
 inline float3 v11Water(StaticOut in,constant V9Environment &e,float time,texture2d<float> wave){
     float3 p=in.worldPosition,v=normalize(in.viewVector);
     float pond=smoothstep(-1.2f,-.2f,p.y);
