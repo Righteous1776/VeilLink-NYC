@@ -511,6 +511,14 @@ final class V13BootstrapLoader<Asset> {
         worker=V13AssetLoadQueue.shared
         self.estimate=estimate;self.admit=admit;self.load=load
     }
+    private func loadBounded()->AssetResult{
+        #if canImport(ObjectiveC)
+        return autoreleasepool{self.load()}
+        #else
+        // Linux Swift regression harness has no Objective-C runtime.
+        return self.load()
+        #endif
+    }
     func poll(now:Double=ProcessInfo.processInfo.systemUptime)->Result<Asset,Error>?{
         lock.lock()
         if let result=reply{reply=nil;lock.unlock();return result}
@@ -529,11 +537,11 @@ final class V13BootstrapLoader<Asset> {
                     }
                     // Publish the result only after the creation reservation
                     // has been released; the reply is already resident now.
-                    let result=autoreleasepool{self.load()}
+                    let result=self.loadBounded()
                     finish()
                     self.complete(result)
                 }
-            }else{self.complete(autoreleasepool{self.load()})}
+            }else{self.complete(self.loadBounded())}
         }
         return nil
     }

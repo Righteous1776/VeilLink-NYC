@@ -1772,7 +1772,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let logMetrics=now-lastMetricLog>=1
         if logMetrics && !resourcesReady{
-            logger.notice("V14_BOOTSTRAP_PENDING session=\(self.model.journal.session,privacy:.public) mass=\(snapshot.activeReady) static=\(staticSnapshot.activeReady) scenery=\(scenery.opened) skyline=\(skyline.opened) street=\(street.activeReady) borough=\(boroughRenderer?.opened == true) terrain=\(terrainRenderer?.opened == true) actors=\(actorRenderer?.ready == true) person=\(personRenderer?.ready == true) trees=\(treeRenderer?.ready == true) lights=\(streetLights?.ready == true) furniture=\(furnitureRenderer?.ready == true) issue=\(issue ?? "none",privacy:.public)")
+            logger.notice("V14_BOOTSTRAP_PENDING session=\(self.model.journal.session,privacy:.public) mass=\(snapshot.activeReady) static=\(staticSnapshot.activeReady) scenery=\(scenery.opened) skyline=\(skyline.opened) street=\(street.activeReady) borough=\(self.boroughRenderer?.opened == true) terrain=\(self.terrainRenderer?.opened == true) actors=\(self.actorRenderer?.ready == true) person=\(self.personRenderer?.ready == true) trees=\(self.treeRenderer?.ready == true) lights=\(self.streetLights?.ready == true) furniture=\(self.furnitureRenderer?.ready == true) issue=\(issue ?? "none",privacy:.public)")
         }
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes

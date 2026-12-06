@@ -14,8 +14,11 @@ STEMS=("lines","massing","skyline","static","scenery","street","boroughs","terra
 BOOTSTRAP_ASSETS={"furniture-mesh.bin","furniture-poses.bin",
                   "trees-mesh.bin","trees-atlas.bin","trees-placements.json"}
 def eligible(name):
+    # Gen3 compressed indices passed byte parity but failed launch/UI gates.
+    # Retain the raw mapped index representation until an isolated runtime
+    # qualification proves the change; no world compiler invalidation.
     return name in BOOTSTRAP_ASSETS or any(name=="world-"+s+suffix for s in STEMS
-               for suffix in (".bin",".materials.bin",".attributes.bin",".index.json"))
+               for suffix in (".bin",".materials.bin",".attributes.bin"))
 def pack(src,dst):
     n=src.stat().st_size
     assert n>0 and n<=512*1024*1024
