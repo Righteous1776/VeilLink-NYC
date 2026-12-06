@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "status": "catalog_only_no_binary",
+  "upstream": "petroulacl/fps-buildings-env-kit",
+  "upstream_commit": "1dd8e932402deb82422920df2e7fd079391e55d3",
+  "author": "ambientCG",
+  "license": "CC0-1.0 (upstream credits; verify original asset page and archive)",
+  "materials": [
+    {
+      "id": "Asphalt021",
+      "official": "https://ambientcg.com/view?id=Asphalt021",
+      "maps": [
+        {
+          "role": "Color",
+          "source_git_blob_sha": "dfefdd665a3e08db066b123dac1b21f399808f86",
+          "bytes": 5678980,
+          "sourcePath": "environment/ground-textures/ambientcg/Asphalt021_2K-JPG/Asphalt021_2K-JPG_Color.jpg",
+          "status": "not_imported"
+        },
+        {
+          "role": "NormalGL",
+          "source_git_blob_sha": "ab670fca494890b8570e54037ed8773dae3f01e6",
+          "bytes": 9213085,
+          "sourcePath": "environment/ground-textures/ambientcg/Asphalt021_2K-JPG/Asphalt021_2K-JPG_NormalGL.jpg",
+          "status": "not_imported"
+        },
+        {
+          "role": "Roughness",
+          "source_git_blob_sha": "4fa1a7b33560bfa3f5ba39fb2e32f29d48f1b07e",
+          "bytes": 2701250,
+          "sourcePath": "environment/ground-textures/ambientcg/Asphalt021_2K-JPG/Asphalt021_2K-JPG_Roughness.jpg",
+          "status": "not_imported"
+        },
+        {
+          "role": "AmbientOcclusion",
+          "source_git_blob_sha": "4b7b3e43b146865446e7709c3191e93b8f801106",
+          "bytes": 3382905,
+          "sourcePath": "environment/ground-textures/ambientcg/Asphalt021_2K-JPG/Asphalt021_2K-JPG_AmbientOcclusion.jpg",
+          "status": "not_imported"
+        }
+      ]
+    },
+    {
+      "id": "Concrete012",
+      "official": "https://ambientcg.com/view?id=Concrete012",
+      "maps": [
+        {
+          "role": "Color",
+          "source_git_blob_sha": "5d65cbd543853e0246b9929f265477c62ed5d9fa",
+          "bytes": 5200455,
+          "sourcePath": "environment/ground-textures/ambientcg/Concrete012_2K-JPG/Concrete012_2K-JPG_Color.jpg",
+          "status": "not_imported"
+        },
+        {
+          "role": "NormalGL",
+          "source_git_blob_sha": "151b60ca75259ca4d04e202fed50eece4ca38470",
+          "bytes": 8135857,
+          "sourcePath": "environment/ground-textures/ambientcg/Concrete012_2K-JPG/Concrete012_2K-JPG_NormalGL.jpg",
+          "status": "not_imported"
+        },
+        {
+          "role": "Roughness",
+          "source_git_blob_sha": "00db9caa71d10f21479c5b33d899093b50db7176",
+          "bytes": 3133198,
+          "sourcePath": "environment/ground-textures/ambientcg/Concrete012_2K-JPG/Concrete012_2K-JPG_Roughness.jpg",
+          "status": "not_imported"
+        }
+      ]
+    }
+  ],
+  "notes": "Large 2K JPG transfer timed out. Do not treat candidates as installed. Prefer 1K original download and GPU-native compression after checking renderer compatibility. Verify color maps as sRGB, normal and roughness as linear; use asphalt for roads and concrete for sidewalk surfaces."
+}
