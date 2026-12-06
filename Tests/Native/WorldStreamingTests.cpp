@@ -59,7 +59,8 @@ int main(){
     }
     for(int i=0;i<600;++i)nyc_world_drive_step(car,0,1,1.0/60);
     auto cs=nyc_world_stats(car);auto ds=nyc_world_drive_stats(car);
-    assert(cs.z < -5 && cs.z > -11 && ds.blocked==NYC_DRIVE_COLLISION && ds.speed==0);
+    // Full 2.25 m sedan nose plus the wall's .1 m half-depth.
+    assert(cs.z < -9.55 && cs.z >= -9.650001 && ds.blocked==NYC_DRIVE_COLLISION && ds.speed==0);
     for(int i=0;i<100;++i)nyc_world_drive_step(car,0,-1,1.0/60);
     assert(nyc_world_stats(car).z>cs.z);
     nyc_world_remove_physics_cell(car,0,-1);

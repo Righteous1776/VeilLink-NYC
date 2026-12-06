@@ -608,3 +608,27 @@ fragment float4 nycV13CockpitGlassFragment(V13CockpitOut in [[stage_in]],constan
     // Keep normal-incidence visibility high; bounded analytic sky reflection.
     return float4(tint,clamp(.025f+fresnel*.22f,.025f,.20f));
 }
+
+// V14 first-person helicopter interior. Original exterior is unchanged;
+// these bounded physical cabin pieces share the world camera and depth.
+vertex V13CockpitOut nycV14FlightCockpitVertex(uint vid [[vertex_id]],
+    constant float4& u [[buffer(1)]],constant float4& mode [[buffer(3)]],
+    constant float4& state [[buffer(5)]]){
+    const float3 corners[8]={float3(-1,-1,-1),float3(1,-1,-1),float3(1,1,-1),float3(-1,1,-1),float3(-1,-1,1),float3(1,-1,1),float3(1,1,1),float3(-1,1,1)};
+    const uint indices[36]={0,3,2,0,2,1,4,5,6,4,6,7,0,4,7,0,7,3,1,2,6,1,6,5,0,1,5,0,5,4,3,7,6,3,6,2};
+    const float3 normals[6]={float3(0,0,-1),float3(0,0,1),float3(-1,0,0),float3(1,0,0),float3(0,-1,0),float3(0,1,0)};
+    const float3 centers[12]={float3(0,.96,1.24),float3(0,1.07,1.21),float3(0,2.10,.72),float3(-.76,1.59,1.36),float3(.76,1.59,1.36),float3(0,1.62,1.64),float3(-.78,1.05,.63),float3(.78,1.05,.63),float3(0,.73,.62),float3(-.26,1.12,1.00),float3(.26,1.12,1.00),float3(0,1.24,.82)};
+    const float3 sizes[12]={float3(.73,.14,.31),float3(.68,.045,.27),float3(.78,.055,1.05),float3(.047,.50,.048),float3(.047,.50,.048),float3(.026,.48,.037),float3(.055,.11,.90),float3(.055,.11,.90),float3(.15,.12,.30),float3(.19,.047,.14),float3(.19,.047,.14),float3(.045,.14,.045)};
+    const uint part=vid/36u,k=vid%36u;
+    float3 q=centers[part]+corners[indices[k]]*sizes[part],n=normals[k/6u];
+    float c=cos(state.x),s=sin(state.x);
+    float3 p=float3(q.x*c+q.z*s,q.y+mode.y,-q.x*s+q.z*c);
+    n=float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c);
+    float3 eye=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
+    float3 forward=normalize(target-eye),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-eye;
+    float z=dot(rel,forward),nearZ=.5f,farZ=1600.f;
+    V13CockpitOut out;
+    out.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    out.color=(part==9u||part==10u)?float3(.08,.38,.46):part==2u?float3(.26,.28,.29):float3(.15,.17,.19);
+    out.normal=n;out.glow=(part==9u||part==10u)?.35f:0;out.viewVector=eye-p;return out;
+}

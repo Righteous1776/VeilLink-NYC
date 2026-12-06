@@ -43,7 +43,7 @@ enum V10MobilityMode: String, CaseIterable {
         case .walk: return 1.65
         case .bicycle: return 1.70
         case .motorcycle: return 1.55
-        case .helicopter: return 2.2
+        case .helicopter: return 1.65
         case .orbit: return 1.65
         }
     }

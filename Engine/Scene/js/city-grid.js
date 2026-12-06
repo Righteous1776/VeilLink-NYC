@@ -1544,7 +1544,24 @@ function buildCityGrid(scene) {
   const curbGeos = [];
   const hedgeGeos = [];
   const SW_TOP = 0.22;
-  for (const b of BLOCKS) {
+  // V14 audit located sidewalk/curb intrusion into four 7th Avenue
+  // traffic lanes. Clip the four source curb polygons to the actual
+  // 18.3 m curb-to-curb avenue, not the Broadway pedestrian plazas.
+  // Original building lots and all other blocks remain untouched.
+  const seven = GEO.avenues.find(a => a.id === '7');
+  const sevenRoad = seven.segs.find(s => s.z0 <= -341.12 && s.z1 >= -231.62);
+  const westCurb = seven.x - sevenRoad.w * .5, eastCurb = seven.x + sevenRoad.w * .5;
+  const repairedCurbs = new Map([[1252, -1], [1264, -1], [1265, 1], [1274, 1]]);
+  for (const sourceBlock of BLOCKS) {
+    let b = sourceBlock;
+    const side = repairedCurbs.get(b.id);
+    if (side !== undefined) {
+      const boundary = side < 0 ? westCurb : eastCurb;
+      const poly = clipPolygonHalfPlane(b.poly, side, 0, side * boundary);
+      if (poly.length < 3 || Math.abs(polygonCentroidArea(poly)) < .1) continue;
+      const xs = poly.map(q => q.x), zs = poly.map(q => q.z);
+      b = {...b, poly, rect: false, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), v14Curb: {side, boundary}};
+    }
     if (b.park > 0.6 && !b.median && b.parkName !== 'Bryant Park') continue; // parks build their own perimeter sidewalk (sections 7, 7B)
     if (b.rect) {
       const slab = { cx: (b.minX + b.maxX) * 0.5, cz: (b.minZ + b.maxZ) * 0.5, w: b.maxX - b.minX, d: b.maxZ - b.minZ, block: b };
@@ -1560,6 +1577,11 @@ function buildCityGrid(scene) {
       // rect cover for the consumers that work on rectangles: the lot rects grown back out to the curb
       for (const [x0, x1, z0, z1] of b.rects) {
         const r = { minX: x0 - 4.4, maxX: x1 + 4.4, minZ: z0 - 4.4, maxZ: z1 + 4.4 };
+        if (b.v14Curb) {
+          if (b.v14Curb.side < 0) r.maxX = Math.min(r.maxX, b.v14Curb.boundary);
+          else r.minX = Math.max(r.minX, b.v14Curb.boundary);
+          if (r.maxX <= r.minX) continue;
+        }
         blockSidewalks.push({ cx: (r.minX + r.maxX) * 0.5, cz: (r.minZ + r.maxZ) * 0.5, w: r.maxX - r.minX, d: r.maxZ - r.minZ, block: b, cover: true });
         if (!b.median) roadSidewalks.push(r);
       }

@@ -111,5 +111,15 @@ report={"schema":1,"storage":{"rawNativeWorldBytes":raw,"estimatedBlockBytes":es
                        "note":"Topmost sampled material among four ground families in static, scenery and terrain packs. Fixed offsets are diagnostic, not surveyed lane edges. Street furniture has no material protocol. No blanket plaza conversion."},
         "transit":{"simulatedStops":len(actor.get("transitStops",[])),"verifiedMTAStops":0}}
 output.parent.mkdir(parents=True,exist_ok=True)
+# Acceptance for the original four audited lane IDs, at their centers.
+# Outer probes can legitimately touch a curb and are still reported.
+targets={1535,1536,1539,1540}
+target_rows=[row for row in rows if row[2] in targets and row[4]==0.0]
+remaining=[row for row in target_rows if not row[3] or row[3][1]!="road-surface"]
+report["timesSquare"]["targetedRepair"]={"laneIDs":sorted(targets),"centerSamples":len(target_rows),"nonRoadCenterSamples":len(remaining),"pass":bool(target_rows) and not remaining}
 output.write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps({"storage":report["storage"]|{"files":storage[:8]},"timesSquare":{"laneSamples":len(rows),"surfaceCounts":dict(counts),"candidateCount":len(suspect),"surfaceCountsByLateralOffset":by_offset},"transit":report["transit"]},indent=2))
+
+print("V14_TARGETED_ROAD_REPAIR",json.dumps(report["timesSquare"]["targetedRepair"]))
+if "--require-targeted-repair" in sys.argv:
+    assert report["timesSquare"]["targetedRepair"]["pass"], "Targeted Times Square road center remains non-road"

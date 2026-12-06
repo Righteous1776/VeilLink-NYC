@@ -35,8 +35,7 @@ struct NYCWorld {
     // The player's local dimensions match the source sedan BODY_SPECS.
     // Positive gap = separated; negative = minimum-axis penetration.
     // Circle-only actors retain the prior collision behavior.
-    double vehicleGap(uint32_t i,double x,double z,double heading)const{
-        const auto&b=dynamicVehicles[i];
+    double bodyGap(const NYCObstacle&b,double x,double z,double heading)const{
         const double dx=x-b.x,dz=z-b.z;
         const double a=3.141592653589793-heading;
         const double ac=std::cos(a),as=std::sin(a),bc=std::cos(b.yaw),bs=std::sin(b.yaw);
@@ -48,6 +47,25 @@ struct NYCWorld {
         const double onBX=std::abs(dx*bc-dz*bs)-b.halfX-playerHalfX*alignment-playerHalfZ*cross;
         const double onBZ=std::abs(dx*bs+dz*bc)-b.halfZ-playerHalfX*cross-playerHalfZ*alignment;
         return std::max({onAX,onAZ,onBX,onBZ});
+    }
+    double vehicleGap(uint32_t i,double x,double z,double heading)const{
+        return bodyGap(dynamicVehicles[i],x,z,heading);
+    }
+    // Sedan's full body is checked for static contacts. Allow a separating
+    // move from an old checkpoint that already overlaps a box, but never
+    // deepen that overlap. Require every intersected physics cell.
+    uint32_t checkSedanMove(double x,double z,double h,double nx,double nz,double nh,double&height)const{
+        constexpr double extent=2.48; // hypot(1.04,2.25), rounded up
+        for(int cx=tileIndex(std::min(x,nx)-extent);cx<=tileIndex(std::max(x,nx)+extent);++cx)
+          for(int cz=tileIndex(std::min(z,nz)-extent);cz<=tileIndex(std::max(z,nz)+extent);++cz){
+            const auto it=physics.find({cx,cz});
+            if(it==physics.end())return NYC_DRIVE_WAITING;
+            for(const auto&b:it->second.boxes){
+                const double before=bodyGap(b,x,z,h),after=bodyGap(b,nx,nz,nh);
+                if(after<0&&after<before-1e-8)return NYC_DRIVE_COLLISION;
+            }
+          }
+        return groundAt(nx,nz,height);
     }
     double dynamicDistance(uint32_t i,double x,double z,bool precise)const{
         // Normalize the two-body signed gap to the existing radius threshold.
@@ -94,7 +112,7 @@ struct NYCWorld {
                 if(old<carRadius&&dynamicDistance(i,nx,nz,true)>old+1e-8){improves=true;break;}
             }
             double y=height;
-            if(improves&&check(nx,nz,y)==NYC_DRIVE_CLEAR){
+            if(improves&&checkSedanMove(stats.x,stats.z,drive.heading,nx,nz,drive.heading,y)==NYC_DRIVE_CLEAR){
                 stats.x=nx;stats.z=nz;height=y;return true;
             }
         }
@@ -284,7 +302,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
         const double oldSpeed=d.speed,oldX=s.x,oldZ=s.z,oldHeading=d.heading;
         double lateral=0;
         double ground=d.groundY;
-        d.blocked=w->check(s.x,s.z,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
+        d.blocked=w->checkSedanMove(s.x,s.z,d.heading,s.x,s.z,d.heading,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
         if(d.ready){
             d.groundY=ground;
             if(separate){
@@ -343,12 +361,13 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             }
             // Reject only the heading change if it deepens an NPC overlap.
             // Translation can still separate the vehicles (including reverse).
-            if(!w->vehicleTurnClear(s.x,s.z,oldHeading,d.heading))d.heading=oldHeading;
+            if(!w->vehicleTurnClear(s.x,s.z,oldHeading,d.heading)||
+               w->checkSedanMove(s.x,s.z,oldHeading,s.x,s.z,d.heading,ground)!=NYC_DRIVE_CLEAR)d.heading=oldHeading;
             const double dx=std::sin(d.heading)*d.speed*step,dz=-std::cos(d.heading)*d.speed*step;
             const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/.25)));
             for(int k=0;k<slices;++k){
                 const double nx=std::clamp(s.x+dx/slices,-worldLimit,worldLimit),nz=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
-                d.blocked=w->check(nx,nz,ground);
+                d.blocked=w->checkSedanMove(s.x,s.z,d.heading,nx,nz,d.heading,ground);
                 if(d.blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,carRadius,true)){
                     // Preserve the blocked status and zero drive speed, even
                     // if a bounded contact correction was possible.

@@ -115,8 +115,9 @@ jobs:
         with:
           name: NYC-V8-native-geographic-lines
           path: Build/NativeWorld
-      - run: python3 Tools/CI/audit-world-v14.py Build/NativeWorld Build/V14Audit.json
+      - run: python3 Tools/CI/audit-world-v14.py Build/NativeWorld Build/V14Audit.json --require-targeted-repair
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NYC-V14-World-Audit
           path: Build/V14Audit.json
@@ -344,7 +345,7 @@ jobs:
           path: Build/V10UIEvidence/
           if-no-files-found: warn
   rc-acceptance:
-    needs: [ios-device-rc, ios-visual-smoke, ios-ui-smoke]
+    needs: [ios-device-rc, ios-visual-smoke, ios-ui-smoke, v14-world-audit]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

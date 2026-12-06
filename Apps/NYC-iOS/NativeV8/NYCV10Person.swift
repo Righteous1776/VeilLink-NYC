@@ -54,7 +54,7 @@ final class V10PersonRenderer{
     private let ridePipeline:MTLRenderPipelineState
     private let crowdPipeline,crowdIKPipeline:MTLRenderPipelineState
     private var crowdRigs=[UInt32:V13PlantedRig]()
-    private let flightPipeline:MTLRenderPipelineState
+    private let flightPipeline,flightCockpitPipeline:MTLRenderPipelineState
     private let loader:V13BootstrapLoader<V10PersonAssets>
     private var assets:V10PersonAssets?
     private var gait:Double=0
@@ -78,6 +78,9 @@ final class V10PersonRenderer{
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
         d.vertexFunction=flightVS;flightPipeline=try device.makeRenderPipelineState(descriptor:d)
+        guard let cockpitVS=library.makeFunction(name:"nycV14FlightCockpitVertex"),let cockpitFS=library.makeFunction(name:"nycV13CockpitFragment") else{throw V8PackError.invalid("Flight cockpit shader")}
+        d.vertexFunction=cockpitVS;d.fragmentFunction=cockpitFS
+        flightCockpitPipeline=try device.makeRenderPipelineState(descriptor:d)
         let admission:((Int)->(() -> Void)?)?
         if let reserve,let reserveBootstrap{
             admission={bytes in
@@ -225,6 +228,9 @@ final class V10PersonRenderer{
         encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&type,length:4,index:4)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        // First-person rider sees the original bike/motorcycle mesh, never
+        // the rider's own head or torso clipping through the eye.
+        if mode.z<0{return count/3}
         let cycle=(ride.crank/(2*Double.pi)+1).truncatingRemainder(dividingBy:1)*48
         let i=min(47,max(0,Int(cycle)))
         var f=motor ? SIMD4<Float>(48,48,0,1):SIMD4<Float>(Float(i),Float((i+1)%48),Float(cycle-Double(i)),1)
@@ -239,6 +245,15 @@ final class V10PersonRenderer{
     func drawFlight(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,flight:NYCFlightStats,visible:Bool)->Int{
         guard let a=assets,visible else{return 0}
         var u=params,m=mode,state=SIMD4<Float>(Float.pi-Float(flight.heading),Float(flight.roll),Float(flight.pitch),Float(flight.rotor))
+        if mode.z<0{
+            // A dedicated open-window interior avoids drawing opaque
+            // exterior helicopter glass in front of the player eye.
+            encoder.setRenderPipelineState(flightCockpitPipeline);encoder.setCullMode(.none)
+            encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+            encoder.setVertexBytes(&state,length:16,index:5)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:12*36)
+            return 12*12
+        }
         encoder.setRenderPipelineState(flightPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.helicopter,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)

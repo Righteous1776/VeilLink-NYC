@@ -1743,8 +1743,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
             poses:facadeComparison ? []:frame.actors.pedestrians,ready:readyActorCells,dt:timestep) ?? 0
         streetTriangles+=pedestrianTriangles
-        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
-        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
+        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0) ?? 0
+        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying) ?? 0
         streetTriangles+=personRenderer?.drawParked(encoder:encoder,params:params,mode:cameraMode,vehicles:facadeComparison ? []:frame.parkedVehicles,ready:readyActorCells) ?? 0
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
