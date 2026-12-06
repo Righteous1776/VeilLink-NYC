@@ -120,10 +120,10 @@ int main(){
     assert(nyc_world_set_dynamic(front,&frontBroad,1));
     assert(nyc_world_set_dynamic_vehicles(front,&frontBody,1));
     for(int i=0;i<180;++i)nyc_world_drive_controls(front,0,1,0,0,1.0/60);
-    auto stopped=nyc_world_stats(front);
-    assert(stopped.z>-4.71&&stopped.z<-4.0&&nyc_world_drive_stats(front).blocked==NYC_DRIVE_COLLISION);
+    auto frontStopped=nyc_world_stats(front);
+    assert(frontStopped.z>-4.71&&frontStopped.z<-4.0&&nyc_world_drive_stats(front).blocked==NYC_DRIVE_COLLISION);
     for(int i=0;i<60;++i)nyc_world_drive_controls(front,0,1,0,1,1.0/60);
-    assert(nyc_world_stats(front).z>stopped.z+.5);
+    assert(nyc_world_stats(front).z>frontStopped.z+.5);
     nyc_world_destroy(front);
     std::cout<<"V14 oriented NPC side clearance and front collision reverse PASS\n";
     auto*analog=nyc_world_create();assert(analog);
