@@ -50,11 +50,12 @@ function binaryFloats(values){
 if(person.mesh.length%36||person.mesh.length>12*200000||person.idle.length!==120||person.walk.frames.length%120||person.run.frames.length%120)throw Error('person layout');
 for(let i=0;i<person.mesh.length;i+=12){
  const v=person.mesh.slice(i,i+12);
- if(v.slice(0,3).some(x=>Math.abs(x)>3)||!Number.isInteger(v[3])||v[3]<0||v[3]>7||![v[8],v[9]].every(x=>Number.isInteger(x)&&x>=0&&x<15)||v[10]<0||v[10]>1)throw Error('person skin');
+ if(v.slice(0,3).some(x=>Math.abs(x)>3)||!Number.isInteger(v[3])||v[3]<0||v[3]>7||![v[8],v[9]].every(x=>Number.isInteger(x)&&x>=0&&x<15)||v[10]<0||v[10]>1||![v[7],v[11]].every(x=>Number.isInteger(x)&&x>=0&&x<=0xffffff))throw Error('person skin/morph');
 }
 const pm=binaryFloats(person.mesh),poses=binaryFloats([...person.idle,...person.walk.frames,...person.run.frames]);
 const sha=b=>createHash('sha256').update(b).digest('hex');
-index.person={vertices:person.mesh.length/12,meshBytes:pm.length,meshSHA256:sha(pm),poseBytes:poses.length,poseSHA256:sha(poses),walkFrames:person.walk.frames.length/120,runFrames:person.run.frames.length/120};
+if(!person.mesh.some((v,i)=>i%12===7&&v!==0)||!person.mesh.some((v,i)=>i%12===11&&v!==0))throw Error('V13 source morph data missing');
+index.person={morphEncoding:'hair-s8x3-6mm/girth-s12x2-4096',vertices:person.mesh.length/12,meshBytes:pm.length,meshSHA256:sha(pm),poseBytes:poses.length,poseSHA256:sha(poses),walkFrames:person.walk.frames.length/120,runFrames:person.run.frames.length/120};
 await writeFile(resolve(out,'person-mesh.bin'),pm);await writeFile(resolve(out,'person-poses.bin'),poses);
 const ride=capture.ride;
 if(ride.bikePose.length!==48*120||ride.motorPose.length!==120)throw Error('ride pose count');
