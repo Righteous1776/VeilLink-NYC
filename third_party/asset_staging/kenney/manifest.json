@@ -82,6 +82,62 @@
       "bytes": 149524,
       "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-b.glb",
       "sourcePath": "packs/city-kit-commercial/building-skyscraper-b.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-j",
+      "sha": "7bb1e67b24f7bd5d45658c287f891f6108bba538",
+      "bytes": 451692,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-j.glb",
+      "sourcePath": "packs/city-kit-commercial/building-j.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-m",
+      "sha": "9c0effcb1eab8f357eae13227fba40952f930c93",
+      "bytes": 312044,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-m.glb",
+      "sourcePath": "packs/city-kit-commercial/building-m.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-n",
+      "sha": "b8b1307540a1abe0f13c9f6a85dea9eb9b0004c8",
+      "bytes": 352276,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-n.glb",
+      "sourcePath": "packs/city-kit-commercial/building-n.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-skyscraper-c",
+      "sha": "b24a2aed6c07a59a4fc07a82a3778e4e1ecd8293",
+      "bytes": 160564,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-c.glb",
+      "sourcePath": "packs/city-kit-commercial/building-skyscraper-c.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-skyscraper-d",
+      "sha": "74236a1035b619df081204aee80e9d2c5aeb6366",
+      "bytes": 178188,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-d.glb",
+      "sourcePath": "packs/city-kit-commercial/building-skyscraper-d.glb"
+    },
+    {
+      "id": "city-kit-commercial/building-skyscraper-e",
+      "sha": "48acc977235d2fab5979b1198bf89a08aa0bd28d",
+      "bytes": 112920,
+      "path": "third_party/asset_staging/kenney/city-kit-commercial/building-skyscraper-e.glb",
+      "sourcePath": "packs/city-kit-commercial/building-skyscraper-e.glb"
+    },
+    {
+      "id": "city-kit-roads/traffic-light-hanging",
+      "sha": "bdc6357ad24848a1c42f36961e69e0de64e62975",
+      "bytes": 33588,
+      "path": "third_party/asset_staging/kenney/city-kit-roads/traffic-light-hanging.glb",
+      "sourcePath": "packs/city-kit-roads/traffic-light-hanging.glb"
+    },
+    {
+      "id": "city-kit-roads/light-curved",
+      "sha": "fbe00e66616a20b0edc3b8b36039bec1dbc5953a",
+      "bytes": 20940,
+      "path": "third_party/asset_staging/kenney/city-kit-roads/light-curved.glb",
+      "sourcePath": "packs/city-kit-roads/light-curved.glb"
     }
   ],
   "notes": "Upstream and target blob hashes matched. Visual, scale, performance and license file review pending."
