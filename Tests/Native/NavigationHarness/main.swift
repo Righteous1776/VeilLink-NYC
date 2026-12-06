@@ -36,3 +36,15 @@ precondition(reverseProjection.project(SIMD2(15,0),from:40,through:60)?.distance
 precondition(reverseProjection.project(SIMD2(15,0))?.along==15)
 precondition(reverseProjection.project(SIMD2(Double.nan,0))==nil)
 print("V13 navigation bounded projection and global recovery PASS")
+
+
+let corridor=try V14LaneCorridor(lanes:lanes)
+precondition(corridor.contains(x:64,z:0.5))
+precondition(corridor.contains(x:0,z:-0.5))
+precondition(!corridor.contains(x:64,z:3))
+precondition(!corridor.contains(x:300,z:300))
+let actualCorridor=try V14LaneCorridor(directory:root)
+for l in real.lanes.prefix(100){let p=l.point(l.length/2);precondition(actualCorridor.contains(x:p.x,z:p.y))}
+let stops=try V14SimulatedBusStop.load(directory:root)
+precondition(!stops.isEmpty && Set(stops.map(\.lane)).count==stops.count)
+print("V14 lane-corridor boundary and packed simulated-stop projection PASS")

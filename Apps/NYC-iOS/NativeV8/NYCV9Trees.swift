@@ -24,6 +24,7 @@ private final class V9TreeAssets {
     let index:V9TreeIndex;let mesh:MTLBuffer;let atlas:MTLTexture
     let sites:[Site];let cells:[V8CellID:[Int]]
     let gpuBytes:Int
+    let excludedRoadSites:Int
     init(device:MTLDevice,directory:URL)throws {
         func require(_ pass:Bool,_ reason:String)throws {if !pass{throw V8PackError.invalid(reason)}}
         func read(_ name:String,_ max:Int)throws->Data {
@@ -69,6 +70,8 @@ private final class V9TreeAssets {
         try require(offset==rgba.count,"Tree atlas extent")
         let placements=try JSONDecoder().decode([V9TreePlacement].self,from:poses)
         try require(placements.count==idx.count,"Tree placement count")
+        let corridor=try V14LaneCorridor(directory:directory)
+        var excluded=0
         var list=[Site](),map=[V8CellID:[Int]]()
         func f4(_ a:[Float],_ i:Int)->SIMD4<Float>{SIMD4(a[i],a[i+1],a[i+2],a[i+3])}
         for p in placements {
@@ -76,13 +79,19 @@ private final class V9TreeAssets {
                 (0...2).contains(p.tier) && p.types.allSatisfy{(0..<15).contains($0)} &&
                 (p.matrix+p.tint+p.center).allSatisfy{$0.isFinite && abs($0)<=1_000_000},"Tree placement")
             let a=f4(p.matrix,0),b=f4(p.matrix,4),c=f4(p.matrix,8),d=f4(p.matrix,12)
+            // Test the trunk origin, never the crown center. Leave raised
+            // planters and other non-ground-level source vegetation intact.
+            if d.y >= -0.1 && d.y <= 0.4 && corridor.contains(x:Double(d.x),z:Double(d.z)){
+                excluded+=1;continue
+            }
             let radius=20*max(simd_length(a.xyz),max(simd_length(b.xyz),simd_length(c.xyz)))
             let center=SIMD3<Float>(p.center[0],p.center[1],p.center[2])
             let id=V8CellID(x:Int32(floor(center.x/200)),z:Int32(floor(center.z/200)))
             map[id,default:[]].append(list.count)
             list.append(Site(instance:.init(a:a,b:b,c:c,d:d,tint:f4(p.tint,0)),center:center,tier:p.tier,types:p.types,radius:radius))
         }
-        index=idx;mesh=buf;atlas=tex;sites=list;cells=map;gpuBytes=data.count+rgba.count
+        index=idx;mesh=buf;atlas=tex;sites=list;cells=map;gpuBytes=data.count+rgba.count;excludedRoadSites=excluded
+        print("V14_TREE_LANE_EXCLUSION original=\(placements.count) excluded=\(excluded) visible=\(list.count)")
     }
 }
 private extension SIMD4 where Scalar==Float {
@@ -122,7 +131,7 @@ final class V9TreeRenderer {
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
-            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("trees.index.json",4),("trees-mesh.bin",2),("trees-atlas.bin",2),("trees-placements.json",4),("world-tree-sites.json",1)])}
+            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("trees.index.json",4),("trees-mesh.bin",2),("trees-atlas.bin",2),("trees-placements.json",4),("world-tree-sites.json",1),("actors.index.json",4)])}
         },admit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
         _=loader.poll()
     }

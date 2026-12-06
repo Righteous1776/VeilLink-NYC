@@ -68,6 +68,8 @@ private final class V10MapAtlas {
 final class V10OfflineMap:ObservableObject {
     @Published private var atlas:V10MapAtlas?
     @Published private(set) var error:String?
+    @Published private(set) var simulatedStops:[V14SimulatedBusStop]=[]
+    @Published private(set) var transitError:String?
     @Published private(set) var waypoint:SIMD2<Double>?
     @Published private(set) var route:V10Route?
     @Published private(set) var navigationText="Choose destination"
@@ -143,9 +145,11 @@ final class V10OfflineMap:ObservableObject {
         DispatchQueue.global(qos:.utility).async{[weak self] in
             let result=Result{try V10MapAtlas(directory:directory)}
             let routing=Result{try V10RoadRouter(directory:directory)}
+            let transit=Result{try V14SimulatedBusStop.load(directory:directory)}
             DispatchQueue.main.async {
                 switch result{case .success(let atlas):self?.atlas=atlas;case .failure(let error):self?.error=error.localizedDescription}
                 switch routing{case .success(let router):self?.router=router;case .failure(let error):self?.routeLoadError=error.localizedDescription}
+                switch transit{case .success(let stops):self?.simulatedStops=stops;case .failure(let error):self?.transitError=error.localizedDescription}
                 if let self{
                     if let mission=self.profile.mission{self.routeToMission(mission,pose:self.lastPose)}
                     else if self.waypoint != nil{self.plan()}
@@ -234,6 +238,17 @@ struct V10MapCanvas:View {
                     if s>0.25{context.draw(Text(landmark.title).font(.system(size:9,weight:.semibold)).foregroundColor(discovered ? .green:.orange),at:CGPoint(x:p.x,y:p.y-10))}
                 }
             }
+            if detailed && s>=0.16 {
+                var drawn=0
+                for stop in map.simulatedStops {
+                    let p=point(stop.position)
+                    guard p.x>=7,p.y>=7,p.x<=size.width-7,p.y<=size.height-7 else{continue}
+                    guard drawn<160 else{break}
+                    drawn+=1
+                    context.fill(Path(roundedRect:CGRect(x:p.x-6,y:p.y-6,width:12,height:12),cornerRadius:3),with:.color(.cyan.opacity(0.85)))
+                    context.draw(Text("B").font(.system(size:8,weight:.bold)).foregroundColor(.black),at:p)
+                }
+            }
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
                 let p=point(target)
@@ -252,6 +267,13 @@ struct V10MapCanvas:View {
             context.fill(arrow,with:.color(.white));context.stroke(arrow,with:.color(.black),lineWidth:1)
         }.background(Color(red:0.09,green:0.12,blue:0.15))
         .overlay(alignment:.topLeading){Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
+        .overlay(alignment:.bottomLeading){
+            if detailed {
+                Text(map.transitError != nil ? "Bus stops unavailable" : "B · Simulated bus stop (not MTA)")
+                    .font(.system(size:9,weight:.medium)).padding(5).background(.black.opacity(0.7)).foregroundColor(.cyan)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay{if !map.ready{Text(map.error == nil ? "Loading offline map…":"Map unavailable").font(.caption2).padding(8).background(.black.opacity(0.7))}}
         .clipped()
     }

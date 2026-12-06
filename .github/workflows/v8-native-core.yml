@@ -105,6 +105,22 @@ jobs:
           set -o pipefail
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
           python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+  v14-world-audit:
+    needs: world-compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          path: Build/NativeWorld
+      - run: python3 Tools/CI/audit-world-v14.py Build/NativeWorld Build/V14Audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-World-Audit
+          path: Build/V14Audit.json
+          if-no-files-found: error
   ios-build:
     needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-26

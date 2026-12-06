@@ -201,3 +201,80 @@ final class V10RoadRouter {
         return V10Route(points)
     }
 }
+
+
+// V14: a narrow, conservative corridor around verified game traffic lanes.
+// Built once on the asset loader, discarded after filtering tree placements.
+struct V14LaneCorridor {
+    private struct Cell:Hashable {let x,z:Int}
+    private struct Segment {let a,b:SIMD2<Double>}
+    private var cells:[Cell:[Segment]]=[:]
+    private static let cell=64.0
+    static let clearance=1.35
+    private struct Input:Decodable {let schema:String;let lanes:[V10RoadRouter.Lane]}
+    init(directory:URL)throws {
+        let url=directory.appendingPathComponent("actors.index.json")
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else{throw V8PackError.invalid("Lane corridor index size")}
+        let input=try JSONDecoder().decode(Input.self,from:Data(contentsOf:url))
+        guard input.schema=="nyc-native-actors.v2" else{throw V8PackError.invalid("Lane corridor schema")}
+        try self.init(lanes:input.lanes)
+    }
+    init(lanes:[V10RoadRouter.Lane])throws {
+        guard !lanes.isEmpty,lanes.count<=100_000 else{throw V8PackError.invalid("Lane corridor count")}
+        var membership=0
+        for (i,l) in lanes.enumerated(){
+            guard l.id==i,[l.x,l.z,l.dx,l.dz,l.length].allSatisfy({$0.isFinite}),
+                  abs(l.x)<=1e6,abs(l.z)<=1e6,l.length>0,l.length<=10000,
+                  abs(simd_length(l.direction)-1)<0.0001 else{throw V8PackError.invalid("Lane corridor geometry")}
+            let n=max(1,Int(ceil(l.length/32)))
+            for j in 0..<n {
+                let a=l.point(l.length*Double(j)/Double(n)),b=l.point(l.length*Double(j+1)/Double(n))
+                let pad=Self.clearance,c=Self.cell
+                for x in Int(floor((min(a.x,b.x)-pad)/c))...Int(floor((max(a.x,b.x)+pad)/c)){
+                    for z in Int(floor((min(a.y,b.y)-pad)/c))...Int(floor((max(a.y,b.y)+pad)/c)){
+                        membership+=1
+                        guard membership<=1_000_000 else{throw V8PackError.invalid("Lane corridor membership budget")}
+                        cells[Cell(x:x,z:z),default:[]].append(.init(a:a,b:b))
+                    }
+                }
+            }
+        }
+    }
+    func contains(x:Double,z:Double)->Bool{
+        guard x.isFinite,z.isFinite,abs(x)<=1e6,abs(z)<=1e6 else{return false}
+        let p=SIMD2(x,z),c=Self.cell
+        let id=Cell(x:Int(floor(x/c)),z:Int(floor(z/c)))
+        for s in cells[id] ?? [] {
+            let v=s.b-s.a,t=max(0,min(1,simd_dot(p-s.a,v)/max(1e-9,simd_dot(v,v))))
+            if simd_distance(p,s.a+v*t)<Self.clearance{return true}
+        }
+        return false
+    }
+}
+
+// These are game-generated service locations, not MTA geographic records.
+struct V14SimulatedBusStop {
+    let lane:Int
+    let position:SIMD2<Double>
+    private struct Input:Decodable {
+        struct Stop:Decodable{let lane:Int;let s:Double}
+        let schema:String;let lanes:[V10RoadRouter.Lane];let transitStops:[Stop]?
+    }
+    static func load(directory:URL)throws->[Self] {
+        let url=directory.appendingPathComponent("actors.index.json")
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else{throw V8PackError.invalid("Bus stop index size")}
+        let input=try JSONDecoder().decode(Input.self,from:Data(contentsOf:url))
+        guard input.schema=="nyc-native-actors.v2",input.lanes.count<=100_000 else{throw V8PackError.invalid("Bus stop index schema")}
+        let rows=input.transitStops ?? []
+        guard rows.count<=input.lanes.count,Set(rows.map(\.lane)).count==rows.count else{throw V8PackError.invalid("Bus stop uniqueness")}
+        return try rows.map{row in
+            guard input.lanes.indices.contains(row.lane),row.s.isFinite else{throw V8PackError.invalid("Bus stop reference")}
+            let l=input.lanes[row.lane]
+            guard l.id==row.lane,l.length.isFinite,row.s>=12,row.s<=l.length-12,
+                  [l.x,l.z,l.dx,l.dz].allSatisfy({$0.isFinite}),abs(l.x)<=1e6,abs(l.z)<=1e6,
+                  abs(simd_length(l.direction)-1)<0.0001 else{throw V8PackError.invalid("Bus stop geometry")}
+            let curb=l.point(row.s+4.86)+SIMD2(-l.dz,l.dx)*1.45
+            return .init(lane:row.lane,position:curb)
+        }
+    }
+}
