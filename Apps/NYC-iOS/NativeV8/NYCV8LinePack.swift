@@ -75,6 +75,28 @@ final class V14BlockFile {
     private let blocks:[Block]
     let logicalBytes:Int
     var isPacked:Bool{!blocks.isEmpty}
+    // Used only by explicit packed-asset consumers. Charge the decoded
+    // extent, not the compressed filesystem length, to bootstrap budgets.
+    static func logicalSize(url:URL,maximum:Int)throws->Int{
+        let actual=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        guard maximum>0,maximum<=512*1024*1024,actual>0,actual<=maximum else{throw V8PackError.invalid("Asset size")}
+        let handle=try FileHandle(forReadingFrom:url)
+        defer{try? handle.close()}
+        let head=try handle.read(upToCount:16) ?? Data()
+        if head.prefix(8) != Data("NYCBLK01".utf8){return actual}
+        guard head.count==16 else{throw V8PackError.invalid("Truncated asset header")}
+        var n:UInt64=0
+        for i in 0..<8{n |= UInt64(head[8+i]) << (i*8)}
+        guard n>UInt64(actual),n<=UInt64(maximum) else{throw V8PackError.invalid("Packed asset extent")}
+        return try V14BlockFile(url:url,expected:Int(n)).logicalBytes
+    }
+    static func verifiedData(url:URL,expected:Int,maximum:Int,sha256:String)throws->Data{
+        guard expected>0,expected<=maximum else{throw V8PackError.invalid("Asset logical size")}
+        let file=try V14BlockFile(url:url,expected:expected)
+        let data=try file.read(offset:0,count:expected)
+        guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==sha256 else{throw V8PackError.invalid("Asset checksum")}
+        return data
+    }
     init(url:URL,expected:Int)throws{
         guard expected>0,expected<=512*1024*1024 else{throw V8PackError.invalid("Block logical length")}
         logicalBytes=expected

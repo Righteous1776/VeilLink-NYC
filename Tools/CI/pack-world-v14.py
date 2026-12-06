@@ -10,8 +10,11 @@ from pathlib import Path
 BLOCK=256*1024
 MAGIC=b"NYCBLK01"
 STEMS=("lines","massing","skyline","static","scenery","street","boroughs","terrain")
+# Only enable files with an audited decoder and decoded-size budget.
+BOOTSTRAP_ASSETS={"furniture-mesh.bin","furniture-poses.bin",
+                  "trees-mesh.bin","trees-atlas.bin","trees-placements.json"}
 def eligible(name):
-    return any(name=="world-"+s+suffix for s in STEMS
+    return name in BOOTSTRAP_ASSETS or any(name=="world-"+s+suffix for s in STEMS
                for suffix in (".bin",".materials.bin",".attributes.bin"))
 def pack(src,dst):
     n=src.stat().st_size

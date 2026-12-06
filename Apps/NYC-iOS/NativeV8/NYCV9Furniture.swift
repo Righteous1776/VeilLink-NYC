@@ -18,12 +18,21 @@ private final class V9FurnitureAssets {
             return try Data(contentsOf:url)
         }
         func buffer(_ name:String,_ bytes:Int,_ sha:String,_ cap:Int)throws->MTLBuffer{
-            let b=try read(name,cap)
-            guard b.count==bytes,SHA256.hash(data:b).map({String(format:"%02x",$0)}).joined()==sha,
-                  let result=b.withUnsafeBytes({p -> MTLBuffer? in
-                    guard let base=p.baseAddress else{return nil}
-                    return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
-                  }) else{throw V8PackError.invalid("Furniture buffer "+name)}
+            guard bytes>0,bytes<=cap else{throw V8PackError.invalid("Furniture logical size "+name)}
+            let file=try V14BlockFile(url:directory.appendingPathComponent(name),expected:bytes)
+            guard let result=device.makeBuffer(length:bytes,options:.storageModeShared) else{throw V8PackError.invalid("Furniture allocation "+name)}
+            var digest=SHA256(),offset=0
+            // Upload directly into shared Metal storage; do not materialize
+            // a second full-size copy of the furniture instance payload.
+            while offset<bytes{
+                let data=try file.read(offset:offset,count:min(V14BlockFile.blockBytes,bytes-offset))
+                digest.update(data:data)
+                data.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+                    result.contents().advanced(by:offset).copyMemory(from:raw.baseAddress!,byteCount:raw.count)
+                }
+                offset+=data.count
+            }
+            guard digest.finalize().map({String(format:"%02x",$0)}).joined()==sha else{throw V8PackError.invalid("Furniture checksum "+name)}
             return result
         }
         let idx=try JSONDecoder().decode(V9FurnitureIndex.self,from:read("furniture.index.json",32*1024*1024))
@@ -69,7 +78,12 @@ final class V9FurnitureRenderer {
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
-            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("furniture.index.json",4),("furniture-mesh.bin",2),("furniture-poses.bin",2)])}
+            Result{
+                let indexBytes=try V14BlockFile.logicalSize(url:directory.appendingPathComponent("furniture.index.json"),maximum:32*1024*1024)
+                let meshBytes=try V14BlockFile.logicalSize(url:directory.appendingPathComponent("furniture-mesh.bin"),maximum:64*1024*1024)
+                let poseBytes=try V14BlockFile.logicalSize(url:directory.appendingPathComponent("furniture-poses.bin"),maximum:128*1024*1024)
+                return try V13BootstrapBudget.estimate([(bytes:indexBytes,multiplier:4),(bytes:meshBytes,multiplier:2),(bytes:poseBytes,multiplier:2),(bytes:3*V14BlockFile.blockBytes+1,multiplier:1)])
+            }
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
     }

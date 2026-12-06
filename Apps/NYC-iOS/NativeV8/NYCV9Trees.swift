@@ -37,9 +37,8 @@ private final class V9TreeAssets {
         let idx=try JSONDecoder().decode(V9TreeIndex.self,from:read("trees.index.json",64*1024))
         try require(idx.schema=="nyc-native-trees.v1" && idx.types.count==15 && idx.mips.count==11 && idx.count>100 && idx.count<=100_000,"Tree index")
         func verified(_ name:String,_ max:Int)throws->Data {
-            let b=try read(name,max)
-            try require(idx.files[name]?.bytes==b.count && idx.files[name]?.sha256==digest(b),"Tree checksum "+name)
-            return b
+            guard let meta=idx.files[name] else{throw V8PackError.invalid("Tree metadata "+name)}
+            return try V14BlockFile.verifiedData(url:directory.appendingPathComponent(name),expected:meta.bytes,maximum:max,sha256:meta.sha256)
         }
         let data=try verified("trees-mesh.bin",64*1024*1024)
         let rgba=try verified("trees-atlas.bin",8*1024*1024)
@@ -131,7 +130,14 @@ final class V9TreeRenderer {
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
-            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("trees.index.json",4),("trees-mesh.bin",2),("trees-atlas.bin",2),("trees-placements.json",4),("world-tree-sites.json",1),("actors.index.json",4)])}
+            Result{
+                let assets:[(String,Int,Int)]=[("trees.index.json",64*1024,4),("trees-mesh.bin",64*1024*1024,2),("trees-atlas.bin",8*1024*1024,2),("trees-placements.json",64*1024*1024,4),("world-tree-sites.json",32*1024*1024,1),("actors.index.json",32*1024*1024,4)]
+                var files=try assets.map{row in
+                    (bytes:try V14BlockFile.logicalSize(url:directory.appendingPathComponent(row.0),maximum:row.1),multiplier:row.2)
+                }
+                files.append((bytes:3*V14BlockFile.blockBytes+1,multiplier:1))
+                return try V13BootstrapBudget.estimate(files)
+            }
         },admit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
         _=loader.poll()
     }

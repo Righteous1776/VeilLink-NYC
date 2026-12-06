@@ -33,6 +33,20 @@ for kind in [V8PackKind.lines,.massing,.skyline,.staticMesh,.scenery,.street,.bo
         precondition(b.readReservationBytes(id)>=a.readReservationBytes(id))
     }
 }
+// Check the same whole-payload decode entry point used by the tree loader,
+// and the logical extent used before admitting GPU/bootstrap allocations.
+for name in ["furniture-mesh.bin","furniture-poses.bin","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]{
+    guard let row=manifest.files.first(where:{$0.name==name}),let sha=row.sha256 else{fatalError("Missing bootstrap asset "+name)}
+    let raw=source.appendingPathComponent(name),packed=candidate.appendingPathComponent(name)
+    let logical=try V14BlockFile.logicalSize(url:packed,maximum:128*1024*1024)
+    precondition(logical==row.raw)
+    let expected=try Data(contentsOf:raw,options:.mappedIfSafe)
+    let decoded=try V14BlockFile.verifiedData(url:packed,expected:row.raw,maximum:128*1024*1024,sha256:sha)
+    precondition(decoded==expected)
+    do{_ = try V14BlockFile.verifiedData(url:packed,expected:row.raw,maximum:128*1024*1024,sha256:String(repeating:"0",count:64));fatalError("Wrong bootstrap hash accepted")}
+    catch is V8PackError{}
+    print("V14_BOOTSTRAP_PARITY "+name+" logical=\(logical) stored=\(row.stored)")
+}
 let row=manifest.files.first(where:{$0.packed})!
 let bad=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer{try? FileManager.default.removeItem(at:bad)}
