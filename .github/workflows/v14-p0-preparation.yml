@@ -18,7 +18,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-      - run: ffmpeg -version
+      - name: Install standard Ubuntu offline conversion tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
       - run: python3 third_party/asset_staging/prepare-v14-p0.py
       - uses: actions/upload-artifact@v4
         with:
