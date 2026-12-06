@@ -1,0 +1,285 @@
+{
+  "batch": "08",
+  "status": "staged",
+  "notes": [
+    "Road015C: patchy asphalt for worn lanes or shoulders. Use batch 05 Asphalt021 as a separate existing baseline. No painted road markings are included.",
+    "Concrete Pavement 02: sidewalk or plaza only. Facade001: generic tiled glass curtain-wall texture for modern commercial towers; not a specific NYC building.",
+    "Fire hydrant: generic weathered street prop with clean and worn material textures. Model, binary buffer and all relative image dependencies are preserved.",
+    "Dashboard is a separate evaluation component; no full vehicle, roof liner, pillars or cabin shell included.",
+    "Source intake only. No runtime integration, CI build or main merge."
+  ],
+  "files": [
+    {
+      "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+      "bytes": 988387,
+      "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+      "source": "https://ambientcg.com/view?id=Road015C",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Road015C_1K-JPG.zip",
+      "source_archive_sha256": "90f2128896a8f9a78932ee0cf3dd4721e51fe3de6c049ca2bf7ca9322f0132d9",
+      "color_space": "sRGB",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+      "bytes": 1956636,
+      "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+      "source": "https://ambientcg.com/view?id=Road015C",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Road015C_1K-JPG.zip",
+      "source_archive_sha256": "90f2128896a8f9a78932ee0cf3dd4721e51fe3de6c049ca2bf7ca9322f0132d9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+      "bytes": 687416,
+      "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+      "source": "https://ambientcg.com/view?id=Road015C",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Road015C_1K-JPG.zip",
+      "source_archive_sha256": "90f2128896a8f9a78932ee0cf3dd4721e51fe3de6c049ca2bf7ca9322f0132d9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+      "bytes": 789780,
+      "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+      "source": "https://ambientcg.com/view?id=Road015C",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Road015C_1K-JPG.zip",
+      "source_archive_sha256": "90f2128896a8f9a78932ee0cf3dd4721e51fe3de6c049ca2bf7ca9322f0132d9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Color.jpg",
+      "bytes": 511178,
+      "sha256": "4e0aca5797c390bba9efd80a589b9569a3efb5cd22cfbb2780fc6ef811181736",
+      "source": "https://ambientcg.com/view?id=Facade001",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Facade001_1K-JPG.zip",
+      "source_archive_sha256": "e804ad49d692ca60b260394db2ec05d8a274ad319759f536a042471b58d38ea9",
+      "color_space": "sRGB",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/glass-curtain-wall/Facade001_1K-JPG_NormalGL.jpg",
+      "bytes": 266605,
+      "sha256": "1ac56b097fef1a042610914f3a319bdc28f93bd523b01239bccb746faf172000",
+      "source": "https://ambientcg.com/view?id=Facade001",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Facade001_1K-JPG.zip",
+      "source_archive_sha256": "e804ad49d692ca60b260394db2ec05d8a274ad319759f536a042471b58d38ea9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Roughness.jpg",
+      "bytes": 271991,
+      "sha256": "1bc7ae78aec982f296b470a697d340494e6a9575832a42915a3043c0cc2de9dd",
+      "source": "https://ambientcg.com/view?id=Facade001",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Facade001_1K-JPG.zip",
+      "source_archive_sha256": "e804ad49d692ca60b260394db2ec05d8a274ad319759f536a042471b58d38ea9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/glass-curtain-wall/Facade001_1K-JPG_Metalness.jpg",
+      "bytes": 106593,
+      "sha256": "ca2fc33029ca9f0000969bde3e2160bd1506256e5ad29e907b99dba75f9b7796",
+      "source": "https://ambientcg.com/view?id=Facade001",
+      "author": "ambientCG",
+      "license": "CC0-1.0",
+      "source_archive": "Facade001_1K-JPG.zip",
+      "source_archive_sha256": "e804ad49d692ca60b260394db2ec05d8a274ad319759f536a042471b58d38ea9",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+      "bytes": 1052909,
+      "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+      "source": "https://polyhaven.com/a/concrete_pavement_02",
+      "author": "Charlotte Baglioni / Poly Haven",
+      "license": "CC0-1.0",
+      "color_space": "sRGB",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+      "bytes": 1212387,
+      "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+      "source": "https://polyhaven.com/a/concrete_pavement_02",
+      "author": "Charlotte Baglioni / Poly Haven",
+      "license": "CC0-1.0",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+      "bytes": 541803,
+      "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+      "source": "https://polyhaven.com/a/concrete_pavement_02",
+      "author": "Charlotte Baglioni / Poly Haven",
+      "license": "CC0-1.0",
+      "color_space": "linear",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/fire_hydrant_1k.gltf",
+      "bytes": 20926,
+      "sha256": "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "85c3205fe0cdb2b23390ee1205d035c3"
+    },
+    {
+      "path": "props/fire-hydrant/fire_hydrant.bin",
+      "bytes": 1928772,
+      "sha256": "a3c7ed023bc4aff190902764326e7f83ae1a108f6bac2a1b637c38a8e03eb516",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "636cd237cd1c9a793e3fc3edbf7f6a15"
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_nor_gl_1k.jpg",
+      "bytes": 490552,
+      "sha256": "f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "62f1bb906fddb58f26bf8b2513b972bc",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_aged_diff_1k.jpg",
+      "bytes": 629331,
+      "sha256": "3198cabcaf5107e59109bd07dfe8e4c87b3f0533173d10fafdaf86f8024a291e",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "7a01bfe1ec2235c3ae280544b258d16c",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_aged_arm_1k.jpg",
+      "bytes": 665642,
+      "sha256": "9c46b014735a4e8df5a80e4c030ddb321c9aeaa715ad4ea3eb60e6f0909c9d0a",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "4d593fa44c621a98079ed7c6261af8be",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_aged_nor_gl_1k.jpg",
+      "bytes": 543768,
+      "sha256": "6fadc78fd5d696bf594ff021aaf93a0c6aced761830f9aa6971c51b17c869c35",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "59aa175275e7e15709c586e144b4474c",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_diff_1k.jpg",
+      "bytes": 570746,
+      "sha256": "a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "ecd42c8726c77692c8ff2d5a236896b2",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "props/fire-hydrant/textures/fire_hydrant_arm_1k.jpg",
+      "bytes": 671743,
+      "sha256": "d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "author": "Gonçalo Felício / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "22a64a6b558956476a5e1140a510704f",
+      "dimensions": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "path": "vehicles/dashboard/car-dashboard.glb",
+      "bytes": 1719512,
+      "sha256": "17a5c6a762c5eeeaa7941ee385f2bba0bec453fb3a9b208c4eb39d0d643a8baf",
+      "source": "https://grab3d.com/models/vehicles/car-dashboard/",
+      "author": "Grab3D",
+      "license": "CC0-1.0",
+      "scope": "Modern dashboard and steering wheel only. Generic procedural visual; review styling against each vehicle."
+    },
+    {
+      "path": "vehicles/dashboard/LICENSE-NOTICE.txt",
+      "bytes": 201,
+      "sha256": "d22ddf641c1499f596f86e757d8f977e84f506c36ed0e5babfc5f300221306a6",
+      "source": "https://grab3d.com/models/vehicles/car-dashboard/",
+      "author": "Grab3D",
+      "license": "CC0-1.0"
+    }
+  ]
+}
