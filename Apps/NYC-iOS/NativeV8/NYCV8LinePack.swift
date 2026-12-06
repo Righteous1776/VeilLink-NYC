@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import simd
+import Compression
 
 struct V8CellID: Hashable {
     let x: Int32
@@ -62,6 +63,88 @@ struct V8LineChunk {
         return materialTable[Int(materialIDs[index])]
     }
 }
+// V14 lossless block container. Raw assets remain the default until the
+// candidate has passed byte parity, runtime and physical-device gates.
+// Header: 8-byte magic, logical size u64, block bytes u32, count u32.
+// Table: offset u64, stored length u32, decoded length u32 per block.
+// Stored length == decoded length denotes raw fallback; otherwise raw DEFLATE.
+final class V14BlockFile {
+    static let blockBytes=256*1024
+    private struct Block {let offset:UInt64;let stored,decoded:Int}
+    private let file:FileHandle
+    private let blocks:[Block]
+    let logicalBytes:Int
+    var isPacked:Bool{!blocks.isEmpty}
+    init(url:URL,expected:Int)throws{
+        guard expected>0,expected<=512*1024*1024 else{throw V8PackError.invalid("Block logical length")}
+        logicalBytes=expected
+        let actual=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
+        let handle=try FileHandle(forReadingFrom:url)
+        if actual==expected{file=handle;blocks=[];return}
+        func read(_ n:Int)throws->Data{
+            guard let d=try handle.read(upToCount:n),d.count==n else{throw V8PackError.invalid("Truncated block container")}
+            return d
+        }
+        func word(_ d:Data,_ i:Int,_ n:Int)->UInt64{
+            var v:UInt64=0
+            for j in 0..<n{v |= UInt64(d[i+j]) << (8*j)}
+            return v
+        }
+        guard actual>24,actual<expected else{throw V8PackError.invalid("Invalid block file size")}
+        let header=try read(24)
+        guard header.prefix(8)==Data("NYCBLK01".utf8),
+              word(header,8,8)==UInt64(expected),word(header,16,4)==UInt64(Self.blockBytes)
+        else{throw V8PackError.invalid("Invalid block header")}
+        let n=(expected+Self.blockBytes-1)/Self.blockBytes
+        guard word(header,20,4)==UInt64(n),24+n*16<=actual else{throw V8PackError.invalid("Invalid block count")}
+        let table=try read(n*16)
+        var cursor=UInt64(24+n*16),result=[Block]()
+        result.reserveCapacity(n)
+        for i in 0..<n{
+            let offset=word(table,i*16,8),stored=Int(word(table,i*16+8,4)),decoded=Int(word(table,i*16+12,4))
+            let wanted=min(Self.blockBytes,expected-i*Self.blockBytes)
+            guard offset==cursor,decoded==wanted,stored>0,stored<=decoded,
+                  cursor<=UInt64(actual),UInt64(stored)<=UInt64(actual)-cursor else{throw V8PackError.invalid("Invalid block extent")}
+            result.append(.init(offset:offset,stored:stored,decoded:decoded));cursor+=UInt64(stored)
+        }
+        guard cursor==UInt64(actual) else{throw V8PackError.invalid("Trailing block bytes")}
+        blocks=result;file=handle
+    }
+    deinit{try? file.close()}
+    func read(offset:Int,count:Int)throws->Data{
+        guard offset>=0,count>=0,offset<=logicalBytes,count<=logicalBytes-offset else{throw V8PackError.invalid("Block read bounds")}
+        if count==0{return Data()}
+        if !isPacked{
+            try file.seek(toOffset:UInt64(offset))
+            guard let data=try file.read(upToCount:count),data.count==count else{throw V8PackError.invalid("Short raw asset read")}
+            return data
+        }
+        var out=Data();out.reserveCapacity(count)
+        let end=offset+count
+        for i in (offset/Self.blockBytes)...((end-1)/Self.blockBytes){
+            let b=blocks[i]
+            try file.seek(toOffset:b.offset)
+            guard let raw=try file.read(upToCount:b.stored),raw.count==b.stored else{throw V8PackError.invalid("Short compressed block")}
+            let decoded:Data
+            if b.stored==b.decoded{decoded=raw}
+            else{
+                var bytes=Data(count:b.decoded+1)
+                let capacity=b.decoded+1
+                let written=bytes.withUnsafeMutableBytes{(dest:UnsafeMutableRawBufferPointer) in
+                    raw.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                        compression_decode_buffer(dest.bindMemory(to:UInt8.self).baseAddress!,capacity,src.bindMemory(to:UInt8.self).baseAddress!,raw.count,nil,COMPRESSION_ZLIB)
+                    }
+                }
+                guard written==b.decoded else{throw V8PackError.invalid("Block decompression length")}
+                bytes.removeLast();decoded=bytes
+            }
+            let start=i*Self.blockBytes,lo=max(0,offset-start),hi=min(b.decoded,end-start)
+            out.append(decoded[lo..<hi])
+        }
+        guard out.count==count else{throw V8PackError.invalid("Incomplete block read")}
+        return out
+    }
+}
 /// Open and read on one I/O queue only. No mapping or full-pack read.
 final class V8LinePack {
     private struct Entry: Decodable {
@@ -93,9 +176,9 @@ final class V8LinePack {
         let sidecarDigests:[String]?
     }
     private let entries: [V8CellID: [Entry]]
-    private let handle: FileHandle
-    private let materialHandle:FileHandle?
-    private let attributeHandle:FileHandle?
+    private let handle: V14BlockFile
+    private let materialHandle:V14BlockFile?
+    private let attributeHandle:V14BlockFile?
     private let sidecarDigests:[String]?
     let materialTable:[V11MaterialDescriptor]
     private let sourceCount: Int
@@ -114,7 +197,7 @@ final class V8LinePack {
         let fileSize = try binaryURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
         guard index.schema == kind.schema, index.cellMeters == kind.cellMeters, index.recordBytes == kind.recordBytes,
               index.sourceCount > 0, index.sourceCount <= kind.maxSourceCount,
-              index.bytes > 0, index.bytes <= 512*1024*1024, fileSize == index.bytes,
+              index.bytes > 0, index.bytes <= 512*1024*1024, fileSize > 0,
               index.chunks.count <= 500_000, index.fragments == index.bytes/kind.recordBytes
         else { throw V8PackError.invalid("Unsupported or truncated \(kind.stem): schema=\(index.schema), cell=\(index.cellMeters), record=\(index.recordBytes), expectedBytes=\(index.bytes), actualBytes=\(fileSize)") }
         let supportsMaterials = kind == .staticMesh || kind == .scenery || kind == .terrain
@@ -125,11 +208,11 @@ final class V8LinePack {
         if let m=index.materialProtocol {
             let actual=try materialURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
             guard supportsMaterials,m.schema=="nyc-native-materials.v1",m.recordBytes==2,
-                  m.bytes==index.fragments*2,m.bytes==actual,validDigest(m.sha256),
+                  m.bytes==index.fragments*2,actual>0,validDigest(m.sha256),
                   !m.materials.isEmpty,m.materials.count<=65535,m.materials.allSatisfy({$0.valid})
             else{throw V8PackError.invalid("Unsupported or corrupt material protocol "+kind.stem)}
             materialTable=m.materials
-            materialHandle=try FileHandle(forReadingFrom:materialURL)
+            materialHandle=try V14BlockFile(url:materialURL,expected:m.bytes)
         }else{
             guard !FileManager.default.fileExists(atPath:materialURL.path) else{throw V8PackError.invalid("Orphan material sidecar "+kind.stem)}
             materialTable=[];materialHandle=nil
@@ -138,9 +221,9 @@ final class V8LinePack {
         if let a=index.attributeProtocol {
             let actual=try attributeURL.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? -1
             guard supportsMaterials,a.schema=="nyc-native-static-attributes.v1",a.vertexBytes==12,a.recordBytes==36,
-                  a.bytes==index.fragments*36,a.bytes==actual,validDigest(a.sha256)
+                  a.bytes==index.fragments*36,actual>0,validDigest(a.sha256)
             else{throw V8PackError.invalid("Unsupported or corrupt attribute protocol "+kind.stem)}
-            attributeHandle=try FileHandle(forReadingFrom:attributeURL)
+            attributeHandle=try V14BlockFile(url:attributeURL,expected:a.bytes)
         }else{
             guard !FileManager.default.fileExists(atPath:attributeURL.path) else{throw V8PackError.invalid("Orphan attribute sidecar "+kind.stem)}
             attributeHandle=nil
@@ -189,9 +272,9 @@ final class V8LinePack {
         }
         guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
         entries = table; sourceCount = index.sourceCount
-        handle = try FileHandle(forReadingFrom:binaryURL)
+        handle = try V14BlockFile(url:binaryURL,expected:index.bytes)
     }
-    deinit { try? handle.close();try? materialHandle?.close();try? attributeHandle?.close() }
+    // File lifetime is owned by the block readers; raw layout remains compatible.
     var indexedCells:[V8CellID] {Array(entries.keys)}
     func contains(_ id:V8CellID)->Bool {entries[id] != nil}
     func decodedBytes(_ id: V8CellID) -> Int {
@@ -207,7 +290,11 @@ final class V8LinePack {
         let scratch=pages.map{e in
             e.bytes+(materialHandle == nil ? 0:e.count*2)+(pages.count>1 ? e.count*stride:0)
         }.max() ?? 0
-        return decodedBytes(id)+scratch
+        // Sequential block decode requires one encoded block and one decoded
+        // block plus the requested byte range already covered by the reservation.
+        let packed=handle.isPacked || materialHandle?.isPacked==true || attributeHandle?.isPacked==true
+        let extra=packed ? 3*V14BlockFile.blockBytes+1 : 0
+        return decodedBytes(id)+scratch+extra
     }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let pages=entries[id],let first=pages.first else{return V8LineChunk(id:id,vertices:[])}
@@ -226,10 +313,7 @@ final class V8LinePack {
         return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs)
     }
     private func readPage(_ e:Entry,id:V8CellID)throws->V8LineChunk{
-        try handle.seek(toOffset:UInt64(e.offset))
-        guard let data = try handle.read(upToCount:e.bytes), data.count == e.bytes else {
-            throw V8PackError.invalid("Short read for cell \(id)")
-        }
+        let data = try handle.read(offset:e.offset,count:e.bytes)
         let digest = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
         guard digest == e.sha256 else { throw V8PackError.invalid("Chunk checksum mismatch \(id)") }
         var vertices = [SIMD4<Float>]()
@@ -299,9 +383,8 @@ final class V8LinePack {
         }
         var ids=[UInt16]()
         if let file=materialHandle {
-            try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*2))
-            guard let materialData=try file.read(upToCount:e.count*2),materialData.count==e.count*2,
-                  let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[0]]}) ?? e.materialSHA256,
+            let materialData=try file.read(offset:e.offset/kind.recordBytes*2,count:e.count*2)
+            guard let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[0]]}) ?? e.materialSHA256,
                   SHA256.hash(data:materialData).map({String(format:"%02x",$0)}).joined()==expected
             else{throw V8PackError.invalid("Material chunk checksum mismatch")}
             ids.reserveCapacity(e.count)
@@ -317,9 +400,8 @@ final class V8LinePack {
         }
         var attributes=Data()
         if let file=attributeHandle {
-            try file.seek(toOffset:UInt64(e.offset/kind.recordBytes*36))
-            guard let a=try file.read(upToCount:e.count*36),a.count==e.count*36,
-                  let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[1]]}) ?? e.attributeSHA256,
+            let a=try file.read(offset:e.offset/kind.recordBytes*36,count:e.count*36)
+            guard let expected=e.sidecarRefs.flatMap({sidecarDigests?[$0[1]]}) ?? e.attributeSHA256,
                   SHA256.hash(data:a).map({String(format:"%02x",$0)}).joined()==expected
             else{throw V8PackError.invalid("Attribute chunk checksum mismatch")}
             try a.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in

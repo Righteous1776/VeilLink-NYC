@@ -147,6 +147,10 @@ jobs:
           /tmp/v8-static-test Build/NativeWorld
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/ExtendedPackHarness/main.swift -o /tmp/v8-extended-test
           /tmp/v8-extended-test Build/NativeWorld
+          # Candidate only: exact full-file parity on the Apple decoder.
+          python3 Tools/CI/pack-world-v14.py Build/NativeWorld Build/V14Packed Build/V14PackReport.json
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/BlockPackHarness/main.swift -o /tmp/v14-block-test
+          /tmp/v14-block-test Build/NativeWorld Build/V14Packed Build/V14PackReport.json
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/v8-pressure-test
           /tmp/v8-pressure-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
@@ -213,6 +217,12 @@ jobs:
           cmp Build/NativeWorld/world-boroughs.index.json "$APP/NativeWorld/world-boroughs.index.json"
           cmp Build/NativeWorld/world-terrain.bin "$APP/NativeWorld/world-terrain.bin"
           cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V14-Compression-Candidate-Report
+          path: Build/V14PackReport.json
+          if-no-files-found: warn
       - run: tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/NativeRC-iphonesimulator VeilLinkNYC.app
       - uses: actions/upload-artifact@v4
         with:

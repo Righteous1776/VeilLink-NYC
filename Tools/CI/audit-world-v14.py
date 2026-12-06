@@ -43,9 +43,12 @@ def height_at(p, tri):
 assert height_at((.2,.2),[(0,0,0),(1,0,0),(0,0,1)])==0
 assert height_at((2,2),[(0,0,0),(1,0,0),(0,0,1)]) is None
 families={"road-surface","sidewalk","curb","park-paving"}
-for stem in ["world-static","world-scenery","world-street"]:
+audited_packs=[]
+for stem in ["world-static","world-scenery"]:
     meta=json.loads((root/(stem+".index.json")).read_text())
     materials=meta["materialProtocol"]["materials"]
+    assert meta["recordBytes"]==48 and meta["cellMeters"]==64
+    audited_packs.append(stem)
     with (root/(stem+".bin")).open("rb") as geom,(root/(stem+".materials.bin")).open("rb") as mats:
         for chunk in meta["chunks"]:
             key=(chunk["x"],chunk["z"])
@@ -89,7 +92,8 @@ report={"schema":1,"storage":{"rawNativeWorldBytes":raw,"estimatedBlockBytes":es
                               "note":"Lossless byte-verified zlib trial only, not installed size or shipping codec."},
         "timesSquare":{"bounds":[left,top,right,bottom],"laneSamples":len(rows),"surfaceCounts":dict(counts),
                        "candidateCount":len(suspect),"candidates":suspect,
-                       "note":"Topmost sampled material among four ground families; a candidate needs visual and geometry review. No blanket plaza conversion."},
+                       "auditedPacks":audited_packs,
+                       "note":"Topmost sampled material among four ground families in static and scenery packs only; street furniture has no material protocol. A candidate needs visual and geometry review. No blanket plaza conversion."},
         "transit":{"simulatedStops":len(actor.get("transitStops",[])),"verifiedMTAStops":0}}
 output.parent.mkdir(parents=True,exist_ok=True)
 output.write_text(json.dumps(report,indent=2)+"\n")
