@@ -414,3 +414,23 @@ let windows=windowTrace.report().samples.compactMap{$0.presentation}
 precondition(windows.count==3 && windows[0].intervalCount==1 && windows[1].longFrames==1 && windows[2].intervalCount==0)
 precondition(windows.reduce(0){$0+$1.intervalCount}==windowTrace.report().presentation!.intervals.count)
 print("V13 PERF10 presentation windows: bounded interval aggregation, reset and conservation PASS")
+
+let pressureLedger=V12ResourceAuthority()
+let mib=1024*1024
+let firstPressureIO=pressureLedger.reserveIO(bytes:24*mib,now:1,headroom:UInt64(100*mib))!
+precondition(pressureLedger.reserveIO(bytes:16*mib,now:2,headroom:UInt64(100*mib))==nil)
+precondition(!pressureLedger.authorizeAllocation(bytes:16*mib,headroom:UInt64(100*mib)))
+precondition(pressureLedger.authorizeAllocation(bytes:12*mib,headroom:UInt64(100*mib)))
+pressureLedger.finishIO(firstPressureIO)
+precondition(pressureLedger.authorizeAllocation(bytes:16*mib,headroom:UInt64(100*mib)))
+// Finished reply retains its budget until consumption; it is no longer a
+// future allocation in headroom preflight.
+let secondPressureIO=pressureLedger.reserveIO(bytes:40*mib,now:3,headroom:UInt64(104*mib))!
+precondition(pressureLedger.reserveIO(bytes:1,now:4,headroom:0)==nil)
+precondition(pressureLedger.snapshot().ioBytes==64*mib)
+pressureLedger.releaseIO(firstPressureIO);pressureLedger.releaseIO(secondPressureIO)
+precondition(pressureLedger.snapshot().ioBytes==0 && pressureLedger.snapshot().unfinishedIO==0)
+precondition(pressureLedger.snapshot().ioDenied==2 && pressureLedger.snapshot().allocationDenied==1)
+pressureLedger.closeAdmission()
+precondition(pressureLedger.reserveIO(bytes:1,headroom:0)==nil)
+print("V13 PERF10 shared IO/headroom preflight: outstanding reservations, completion, cap and close PASS")

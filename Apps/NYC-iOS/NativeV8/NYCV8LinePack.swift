@@ -197,6 +197,18 @@ final class V8LinePack {
     func decodedBytes(_ id: V8CellID) -> Int {
         (entries[id]?.reduce(0){$0+$1.count} ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2) + (attributeHandle == nil ? 0:36))
     }
+    // The cache budget is final resident bytes; the I/O reservation must
+    // additionally cover the raw geometry read, material decode scratch,
+    // and (for a multi-page logical cell) one decoded page during merge.
+    // Conservative declared payload accounting, not exact allocator RSS.
+    func readReservationBytes(_ id:V8CellID)->Int{
+        guard let pages=entries[id],!pages.isEmpty else{return 0}
+        let stride=kind.vectorsPerRecord*MemoryLayout<SIMD4<Float>>.stride+(materialHandle == nil ? 0:2)+(attributeHandle == nil ? 0:36)
+        let scratch=pages.map{e in
+            e.bytes+(materialHandle == nil ? 0:e.count*2)+(pages.count>1 ? e.count*stride:0)
+        }.max() ?? 0
+        return decodedBytes(id)+scratch
+    }
     func read(_ id: V8CellID) throws -> V8LineChunk {
         guard let pages=entries[id],let first=pages.first else{return V8LineChunk(id:id,vertices:[])}
         if pages.count==1{return try readPage(first,id:id)}
@@ -457,7 +469,7 @@ final class V8LineStore {
                 // not spend an I/O slot opening a file for an empty cell.
                 if !pack.contains(id) {cache[id]=V8LineChunk(id:id,vertices:[]);continue}
                 if pending.count >= maxPending {continue}
-                let permit=reserve?(pack.decodedBytes(id))
+                let permit=reserve?(pack.readReservationBytes(id))
                 if reserve != nil && permit==nil {admissionDeferred=true;continue}
                 pending.insert(id)
                 worker.async { [weak self,pack,permit] in

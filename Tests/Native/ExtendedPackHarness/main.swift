@@ -29,6 +29,13 @@ for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
         let chunk=try pack.read(id)
         let expected=grouped[id]!.reduce(0){$0+($1["count"] as! Int)}
         precondition(chunk.residentBytes==pack.decodedBytes(id) && chunk.vertices.count==expected*kind.vectorsPerRecord)
+        let physicalPages=grouped[id]!
+        let stride=kind.vectorsPerRecord*16+(kind == .scenery || kind == .terrain ? 38:0)
+        let scratch=physicalPages.map{page -> Int in
+            let records=page["count"] as! Int
+            return (page["bytes"] as! Int)+(kind == .scenery || kind == .terrain ? records*2:0)+(physicalPages.count>1 ? records*stride:0)
+        }.max()!
+        precondition(pack.readReservationBytes(id)==chunk.residentBytes+scratch)
         if kind == .scenery || kind == .terrain {
             precondition(chunk.materialIDs.count==chunk.vertices.count/3)
             precondition(chunk.attributes.count==chunk.vertices.count*12)

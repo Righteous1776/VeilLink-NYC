@@ -490,14 +490,25 @@ final class V12ResourceAuthority {
     private var io:[UInt64:IOEntry]=[:]
     private var nextIO:UInt64=0,ioDenied:UInt64=0,allocationApproved:UInt64=0,allocationDenied:UInt64=0
     private var peakIOBytes=0
-    // Bounds decoded payload in transit, not temporary decoder allocation or RSS.
+    // Bounds declared decoded payload + known read/merge scratch in transit.
+    // Allocator overhead and index parsing are not included; not an RSS cap.
     private let ioBudget=64*1024*1024
+    private let headroomFloor:UInt64=64*1024*1024
+    private func unfinishedIOBytesLocked()->Int{
+        io.values.reduce(0){$0+($1.finished ? 0:$1.bytes)}
+    }
+    private func headroomAllowsLocked(bytes:Int,headroom:UInt64)->Bool{
+        // Unknown headroom retains bounded admission; do not invent a reading.
+        guard headroom>0 else{return true}
+        return headroom>=headroomFloor+UInt64(bytes)+UInt64(unfinishedIOBytesLocked())
+    }
     private var admissionClosed=false
     func closeAdmission(){lock.lock();defer{lock.unlock()};admissionClosed=true}
-    func reserveIO(bytes:Int,now:Double=ProcessInfo.processInfo.systemUptime)->UInt64?{
+    func reserveIO(bytes:Int,now:Double=ProcessInfo.processInfo.systemUptime,headroom:UInt64=0)->UInt64?{
         lock.lock();defer{lock.unlock()}
         let used=io.values.reduce(0){$0+$1.bytes}
-        guard !admissionClosed,now.isFinite,now>=0,bytes>=0,bytes<=ioBudget-used,io.count<40,nextIO<UInt64.max else{ioDenied &+= 1;return nil}
+        guard !admissionClosed,now.isFinite,now>=0,bytes>=0,bytes<=ioBudget-used,io.count<40,nextIO<UInt64.max,
+              (bytes==0 || headroomAllowsLocked(bytes:bytes,headroom:headroom)) else{ioDenied &+= 1;return nil}
         nextIO+=1;io[nextIO]=IOEntry(bytes:bytes,admitted:now,finished:false)
         peakIOBytes=max(peakIOBytes,used+bytes);return nextIO
     }
@@ -510,7 +521,7 @@ final class V12ResourceAuthority {
     // A zero OS headroom reading is unknown, not evidence of exhaustion.
     func authorizeAllocation(bytes:Int,headroom:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
-        let ok = !admissionClosed && bytes>0 && bytes<=256*1024*1024 && (headroom==0 || headroom>=UInt64(bytes)+64*1024*1024)
+        let ok = !admissionClosed && bytes>0 && bytes<=256*1024*1024 && headroomAllowsLocked(bytes:bytes,headroom:headroom)
         if ok {allocationApproved &+= 1}else{allocationDenied &+= 1}
         return ok
     }

@@ -1151,7 +1151,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             let ledger=model.journal.resources
             let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? { bytes in
-                guard let token=ledger.reserveIO(bytes:bytes) else{return nil}
+                guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
                 return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
             }:nil
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
