@@ -14,11 +14,14 @@ await mkdir(output,{recursive:true});
 const original=resolve(root,'city-grid.js');
 const anchor='  group.add(swInstanced, curbInstanced);';
 let patched=0,landmarkPatched=0;
+const broadway=JSON.parse(await readFile(resolve(output,'broadway-billboards.json'),'utf8'));
+if(!Array.isArray(broadway)||!broadway.length||broadway.length>10000||broadway.some(b=>![b.x,b.y,b.z,b.w,b.h,b.rotY].every(Number.isFinite)||b.w<=0||b.h<=0||!Number.isInteger(b.variant)||b.variant<0||b.variant>5))throw Error('invalid source billboard placements');
 await build({
   stdin:{resolveDir:root,sourcefile:'native-static-entry.js',contents:`
     import * as THREE from 'three/webgpu';
     import {buildCityGrid} from './city-grid.js';
     import {buildLandmarks} from './landmarks.js';
+    import {createBillboardMaterial} from './tsl-materials.js';
     const addGeometryAudit = ${addGeometryAudit.toString()};
     const createMaterialRegistry = ${createMaterialRegistry.toString()};
     const createAttributeCapture = ${createAttributeCapture.toString()};
@@ -60,9 +63,20 @@ await build({
           }
         }
       }
+      // Re-emit the original Broadway planes with the identical source
+      // transform; the native spatial pack clips and batches them per cell.
+      const signs=new THREE.Group();signs.userData.nativeLandmarkScope='times-square-broadway';
+      for(const bb of ${JSON.stringify(broadway)}){
+        const g=new THREE.PlaneGeometry(bb.w,bb.h);
+        const o=new THREE.Mesh(g,createBillboardMaterial(bb.variant));
+        o.position.set(bb.x,bb.y,bb.z);o.rotation.y=bb.rotY;signs.add(o);
+        addGeometryAudit(landmarks.group.userData.nativeSourceAudit,'times-square-broadway',g,o.material,1);
+      }
+      scene.add(signs);
       scene.updateMatrixWorld(true);
       for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
       landmarks.group.traverse(obj=>emit(obj,'landmark',null));
+      signs.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
       return {triangles:out,stats,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
     };
@@ -94,7 +108,7 @@ await build({
 });
 if(patched!==1||landmarkPatched!==1)throw Error('static capture hook count');
 const provenance={};
-for(const name of ['city-grid.js','landmarks.js','city-config.js','nyc-geodata.js','tsl-materials.js']){
+for(const name of ['city-grid.js','landmarks.js','city-config.js','nyc-geodata.js','tsl-materials.js','buildings.js']){
   provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 }
 await writeFile(resolve(output,'static-provenance.json'),JSON.stringify(provenance)+'\n');
