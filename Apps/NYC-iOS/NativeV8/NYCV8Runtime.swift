@@ -622,6 +622,7 @@ final class V12DeviceTrace {
     }
     struct Interval:Codable {
         let perf10:Perf10?
+        let presentation:PresentationWindow?
         let elapsed,duration:Double
         let active,continuous:Bool
         let epoch:UInt64
@@ -636,6 +637,17 @@ final class V12DeviceTrace {
         let pressure:UInt32?
         let audio:Audio?
         let travelMeters:[String:Double]
+    }
+    struct PresentationWindow:Codable {
+        var intervalCount=0,longFrames=0,estimatedMissedSlots=0
+        var maxIntervalMS:Double?
+        var totalIntervalMS:Double=0
+        mutating func add(ms:Double,missed:Int){
+            intervalCount+=1;totalIntervalMS+=ms
+            if ms>100{longFrames+=1}
+            estimatedMissedSlots+=missed
+            maxIntervalMS=max(maxIntervalMS ?? 0,ms)
+        }
     }
     struct Presentation:Codable {
         var registered=0,observed=0,rejected=0,longFrames=0,estimatedMissedSlots=0
@@ -660,6 +672,7 @@ final class V12DeviceTrace {
     private var distances=[String:Double]()
     private var lastPressure:UInt32?
     private var presentation=Presentation()
+    private var presentationWindow=PresentationWindow()
     private var presentationGeneration:UInt64=0
     private var presentationActive=false
     private var presentedPrior:(epoch:UInt64,frame:UInt64,time:Double,target:Int)?
@@ -670,7 +683,7 @@ final class V12DeviceTrace {
         recording=true;capacityReached=false;began=now;last=nil;lastActive=false;lastEpoch=nil
         intervals.removeAll(keepingCapacity:true);cpu=Histogram();gpu=Histogram();totalCPU=Histogram();totalGPU=Histogram()
         motion=nil;distances.removeAll();lastPressure=nil
-        presentation=Presentation();presentationGeneration &+= 1;presentedPrior=nil;presentationActive=true
+        presentation=Presentation();presentationWindow=PresentationWindow();presentationGeneration &+= 1;presentedPrior=nil;presentationActive=true
     }
     func stop(){lock.lock();defer{lock.unlock()};recording=false;presentationActive=false;presentationGeneration &+= 1;presentedPrior=nil}
     // A callback can arrive after suspend or recording restart; invalidate its
@@ -698,7 +711,9 @@ final class V12DeviceTrace {
                 if ms>100{presentation.longFrames+=1}
                 // Cadence-relative diagnostic estimate, not an OS dropped-frame count.
                 let slots=min(1_000_000.0,(ms*Double(targetFPS)/1000).rounded())
-                presentation.estimatedMissedSlots+=max(0,Int(slots)-1)
+                let missed=max(0,Int(slots)-1)
+                presentation.estimatedMissedSlots+=missed
+                presentationWindow.add(ms:ms,missed:missed)
             }
         }
         presentation.observed+=1;presentedPrior=(epoch,frame,time,targetFPS)
@@ -735,13 +750,13 @@ final class V12DeviceTrace {
         let validatedPerf10=perf10.flatMap{p in
             p.valid && (p.resource.map{$0.epoch==epoch && now >= $0.timestamp && abs((now-$0.timestamp)-(p.resourceAgeSeconds ?? -1))<0.001} ?? true) ? p : nil
         }
-        intervals.append(.init(perf10:validatedPerf10,elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
+        intervals.append(.init(perf10:validatedPerf10,presentation:presentationWindow,elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
             tick:motion?.epoch==epoch ? motion?.tick:nil,completed:completed,submitted:submitted,backpressure:backpressure,
             completedFPS:fps,cpuP50:cpu.percentile(0.5),cpuP95:cpu.percentile(0.95),cpuP99:cpu.percentile(0.99),
             gpuP50:gpu.percentile(0.5),gpuP95:gpu.percentile(0.95),gpuP99:gpu.percentile(0.99),cpuCount:cpu.count,gpuCount:gpu.count,
             headroom:headroom,footprint:footprint,metalAllocated:metalAllocated,cacheBytes:cacheBytes,thermal:thermal,pressure:lastPressure,
             audio:latestAudio?.epoch==epoch ? latestAudio:nil,travelMeters:distances))
-        last=now;lastActive=active;lastEpoch=epoch;cpu=Histogram();gpu=Histogram();lastPressure=nil
+        last=now;lastActive=active;lastEpoch=epoch;cpu=Histogram();gpu=Histogram();lastPressure=nil;presentationWindow=PresentationWindow()
         if intervals.count>=7200{recording=false;capacityReached=true}
     }
     func report()->Report{

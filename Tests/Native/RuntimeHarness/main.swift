@@ -397,3 +397,20 @@ precondition(shown.maxIntervalMS!>130 && shown.maxIntervalMS!<135)
 presentTrace.stop()
 precondition(presentTrace.registerPresentation()==nil)
 print("V13 PERF10 actual presentation telemetry: cadence, long intervals, stale frame, suspend token and epoch boundaries PASS")
+
+let windowTrace=V12DeviceTrace()
+windowTrace.start(now:1)
+func windowPresent(_ id:UInt64,_ time:Double){
+    let token=windowTrace.registerPresentation()!
+    windowTrace.presented(token:token,epoch:1,frame:id,time:time,targetFPS:60)
+}
+func windowSample(_ now:Double){
+    windowTrace.sample(now:now,active:true,epoch:1,phase:"running",mode:"walk",completed:0,submitted:0,backpressure:0,headroom:nil,footprint:nil,metalAllocated:nil,cacheBytes:nil,thermal:0)
+}
+windowPresent(1,1);windowPresent(2,1.02);windowSample(1.1)
+windowPresent(3,1.2);windowSample(1.3)
+windowSample(1.4)
+let windows=windowTrace.report().samples.compactMap{$0.presentation}
+precondition(windows.count==3 && windows[0].intervalCount==1 && windows[1].longFrames==1 && windows[2].intervalCount==0)
+precondition(windows.reduce(0){$0+$1.intervalCount}==windowTrace.report().presentation!.intervals.count)
+print("V13 PERF10 presentation windows: bounded interval aggregation, reset and conservation PASS")
