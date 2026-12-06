@@ -1,0 +1,89 @@
+{
+  "batch": "14",
+  "status": "asset_staging",
+  "notes": [
+    "Real NYC rail recordings were extracted from openly licensed footage. R211 door clip excluded because it has no audio track.",
+    "Loop seams and runtime audio mix not validated."
+  ],
+  "files": [
+    {
+      "path": "bgm/eat.m4a",
+      "bytes": 3107381,
+      "sha256": "b3e3f02fae299e987930924e63e4462382532fe8c32a7f0f37279a15136487dc",
+      "source_sha256": "b48179151e77efc01b858bf564d5ec76f5d2f33475502c47b5c94627ec2e121c",
+      "source": "https://opengameart.org/content/funk-collection",
+      "author": "Holizna",
+      "license": "CC0-1.0",
+      "use": "Daytime driving / radio candidate",
+      "changes": "Full track transcoded to AAC",
+      "duration_seconds": 179.51,
+      "codec_name": "aac",
+      "sample_rate": "44100",
+      "channels": 2,
+      "archive_member": "Funk ( Collection )/01 HoliznaCC0 - Eat.mp3.ogg",
+      "archive_sha256": "215f063fb3d8ab561d50e6c43dceab05d9547ed670e5279d6fc0388943311117"
+    },
+    {
+      "path": "bgm/make-funk.m4a",
+      "bytes": 2755848,
+      "sha256": "6950dc1da0567690b7ab3be96a92decc628aa6dad2e911a19cfb2731b6560dcb",
+      "source_sha256": "8a3dc1f3e959756b80c0c4f27e7a30359e39bf0431ceef6eac4e73c5d40e102e",
+      "source": "https://opengameart.org/content/funk-collection",
+      "author": "Holizna",
+      "license": "CC0-1.0",
+      "use": "Daytime driving / radio candidate",
+      "changes": "Full track transcoded to AAC",
+      "duration_seconds": 162.98,
+      "codec_name": "aac",
+      "sample_rate": "44100",
+      "channels": 2,
+      "archive_member": "Funk ( Collection )/06 HoliznaCC0 - Make Funk.ogg",
+      "archive_sha256": "215f063fb3d8ab561d50e6c43dceab05d9547ed670e5279d6fc0388943311117"
+    },
+    {
+      "path": "ambience/city-park-birds-and-traffic.m4a",
+      "bytes": 920370,
+      "sha256": "f63d0a0708c62fffc8832ec09f30840876a8c68f0f6b32556624968851de78cd",
+      "source_sha256": "b0a83d2e443ee756f1e2abc10b03c88a2b9d35388ec67ba3f117f3c367a33e83",
+      "source": "https://opengameart.org/content/free-general-ambience-sounds",
+      "author": "Gregor Quendel (www.gregorquendel.com)",
+      "license": "CC-BY-SA-4.0",
+      "use": "Generic urban park ambience. Recording location not verified.",
+      "changes": "Excerpt from 0:00 to 1:15 with a short end fade; transcoded to AAC",
+      "duration_seconds": 75.0,
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2
+    },
+    {
+      "path": "subway/r160-approach-and-stop.m4a",
+      "bytes": 367534,
+      "sha256": "83561a446d8881218dfa8beda6bf62c5990deadd248e5f0fc5ed93eea26256fe",
+      "source_sha256": "563e39a66cc58752c0ed5b8cc7a8fe787ea257675ef0e0cca8fc29441dd5904e",
+      "source": "https://commons.wikimedia.org/wiki/File:R160_NYC_Subway_Train_is_coming_to_stop.webm",
+      "author": "GK tramrunner RU",
+      "license": "CC-BY-SA-4.0",
+      "use": "NYC R160 train approach and stop field audio.",
+      "changes": "Audio extracted from original video and transcoded to AAC; full audio track.",
+      "duration_seconds": 22.59,
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2
+    },
+    {
+      "path": "subway/nyc-subway-field-recording.m4a",
+      "bytes": 29103,
+      "sha256": "251834068e75dc3a434002f7844c9bdb486b13fffd2f8bc89bcb1dc66b0eb7eb",
+      "source_sha256": "17fb6bf9dc0533eb7084465870ccaa5a7ba1443150ea3777711c9431c9585fd2",
+      "source": "https://commons.wikimedia.org/wiki/File:Subway.webm",
+      "author": "Nitchafame",
+      "license": "CC-BY-SA-4.0",
+      "use": "General NYC subway field audio; line and station not verified.",
+      "changes": "Audio extracted from original video and transcoded to AAC; full audio track.",
+      "duration_seconds": 59.94,
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2
+    }
+  ]
+}
