@@ -5,7 +5,7 @@ FIELDS = ("triangles", "triangleMaterialIDs", "vertexAttributes")
 STEP = 110_000
 MAX_TRIANGLES = 1_000_000
 
-def transfer(page, target, *, progress=print):
+def transfer(page, target, *, progress=print, check_errors=lambda: None):
     tmp = target.with_suffix(target.suffix + ".tmp")
     try:
         meta = page.evaluate("""() => {
@@ -13,6 +13,7 @@ def transfer(page, target, *, progress=print):
             const {triangles,triangleMaterialIDs,vertexAttributes,...meta}=globalThis.nativeSceneryCapture;
             return {meta,lengths:{triangles:triangles.length,triangleMaterialIDs:triangleMaterialIDs.length,vertexAttributes:vertexAttributes.length}};
         }""")
+        check_errors()
         lengths = meta["lengths"]
         n = lengths["triangles"]
         if (type(n) is not int or n <= 0 or n % 11 or n // 11 > MAX_TRIANGLES
@@ -21,7 +22,7 @@ def transfer(page, target, *, progress=print):
             raise ValueError("scenery capture array lengths")
         progress("Scenery geometry generated: %d triangles" % (n // 11))
         header = meta["meta"]
-        if any(k in header for k in FIELDS):
+        if not isinstance(header,dict) or not header or any(k in header for k in FIELDS):
             raise ValueError("scenery capture duplicate field")
         with tmp.open("w", encoding="utf-8") as f:
             f.write(json.dumps(header,separators=(",",":"),allow_nan=False)[:-1])
@@ -41,6 +42,7 @@ def transfer(page, target, *, progress=print):
                 f.write("]")
             f.write("}")
         page.evaluate("() => { delete globalThis.nativeSceneryCapture; }")
+        check_errors()
         tmp.replace(target)
         return header
     finally:
