@@ -8,20 +8,28 @@ struct V12AudioVoice: Equatable {
     let id:UInt32
     let x,y,z,gain,rate:Float
 }
+enum V13AcousticZone:Int,Equatable {case outdoor,cabin,lobby,gallery,cafe,concourse,platform
+    var roomGain:Float{switch self{case .outdoor:return 0;case .cabin:return 0.025;case .lobby:return 0.035;case .gallery:return 0.025;case .cafe:return 0.065;case .concourse:return 0.075;case .platform:return 0.085}}
+    var stepScale:Float{switch self{case .outdoor,.cabin:return 1;case .gallery:return 0.7;case .cafe:return 0.8;case .lobby:return 1;case .concourse,.platform:return 1.15}}
+}
 struct V12AudioFrame {
     let voices:[V12AudioVoice]
     let wind,rain,traffic,stepGain,playerGain,playerRate:Float
     let playerKind:Int // 0 none, 1 motor, 2 rotor
     let yaw:Float
+    var zone:V13AcousticZone = .outdoor
+    var roomGain:Float=0
 }
 struct V12AudioMixer {
     private var lastDistance:Double?
     private var strideRemainder=0.0
-    mutating func reset(){lastDistance=nil;strideRemainder=0}
+    private var indoorPrevious:(zone:V13AcousticZone,x:Double,z:Double)?
+    private var indoorDistance=0.0
+    mutating func reset(){lastDistance=nil;strideRemainder=0;indoorPrevious=nil;indoorDistance=0}
     static func unit(_ x:Double)->Double{x.isFinite ? max(0,min(1,x)):0}
     mutating func sample(sources:[V12AudioSource],x:Double,y:Double,z:Double,yaw:Double,
         playerSpeed:Double,playerKind:Int,walking:Bool,walkDistance:Double,
-        rain:Double,pressure:UInt32)->V12AudioFrame {
+        rain:Double,pressure:UInt32,zone:V13AcousticZone = .outdoor)->V12AudioFrame {
         let limit=pressure>=2 ? 2:pressure==1 ? 4:6
         let ordered=sources.compactMap{s -> (V12AudioSource,Double)? in
             let d=hypot(hypot(s.x-x,s.z-z),s.y-y)
@@ -32,7 +40,7 @@ struct V12AudioMixer {
         let voices=ordered.filter{seen.insert($0.0.id).inserted}.prefix(limit).map{s,d in
             let fade=Self.unit((160-d)/48)
             return V12AudioVoice(id:s.id,x:Float(s.x-x),y:Float(s.y-y),z:Float(s.z-z),
-                gain:Float((0.12+Self.unit(abs(s.speed)/12)*0.12)*fade*fade),
+                gain:Float((0.12+Self.unit(abs(s.speed)/12)*0.12)*fade*fade)*(zone == .cabin ? 0.4:1),
                 rate:Float(0.7+Self.unit(abs(s.speed)/24)*1.35))
         }
         let speed=Self.unit(abs(playerSpeed)/32),wet=Self.unit(rain)
@@ -48,17 +56,29 @@ struct V12AudioMixer {
             }else{strideRemainder=0}
             lastDistance=walkDistance
         }else{reset()}
-        return .init(voices:Array(voices),wind:Float(0.035+0.14*speed+0.06*wet),
-            rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.count)/18)),
+        return .init(voices:Array(voices),wind:Float(0.035+0.14*speed+0.06*wet)*(zone == .cabin ? 0.35:1),
+            rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.count)/18))*(zone == .cabin ? 0.35:1),
             stepGain:step,playerGain:playerKind==0 ? 0:Float(0.14+0.13*speed),
-            playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0)
+            playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0,zone:zone,roomGain:zone.roomGain)
     }
+    mutating func sampleIndoor(zone:V13AcousticZone,x:Double,z:Double,yaw:Double,dt:Double,pressure:UInt32)->V12AudioFrame{
+        guard zone != .outdoor,zone != .cabin,x.isFinite,z.isFinite,dt.isFinite,dt>0 else{reset();return .init(voices:[],wind:0,rain:0,traffic:0,stepGain:0,playerGain:0,playerRate:1,playerKind:0,yaw:0)}
+        var speed=0.0
+        if let p=indoorPrevious,p.zone==zone{
+            let delta=hypot(x-p.x,z-p.z)
+            if delta<=1{indoorDistance+=delta;speed=min(4.2,delta/max(0.01,dt))}else{lastDistance=nil;strideRemainder=0;indoorDistance=0}
+        }else{lastDistance=nil;strideRemainder=0;indoorDistance=0}
+        indoorPrevious=(zone,x,z)
+        let step=sample(sources:[],x:0,y:0,z:0,yaw:yaw,playerSpeed:speed,playerKind:0,walking:true,walkDistance:indoorDistance,rain:0,pressure:pressure,zone:zone).stepGain
+        return .init(voices:[],wind:0,rain:0,traffic:0,stepGain:min(0.3,step*zone.stepScale),playerGain:0,playerRate:1,playerKind:0,yaw:yaw.isFinite ? Float(yaw):0,zone:zone,roomGain:zone.roomGain)
+    }
+    mutating func leaveIndoor(){if indoorPrevious != nil{reset()}}
 }
 
 /// Deterministic procedural mono waveforms inspired by the original game's
 /// combustion pulses, filtered wind and transient footsteps; no external audio.
 enum V12AudioWave:CaseIterable {
-    case engine,rotor,wind,rain,traffic,footstep
+    case engine,rotor,wind,rain,traffic,footstep,room
     static let rate=24000
     func samples()->[Float] {
         let n=self == .footstep ? 5520:Self.rate*2
@@ -80,6 +100,7 @@ enum V12AudioWave:CaseIterable {
             case .wind:v=low*1.7+mid*0.12
             case .rain:v=(noise-mid)*0.34+mid*0.35
             case .traffic:v=low*1.4+sin(2*Double.pi*55*t)*0.08+mid*0.08
+            case .room:v=low*0.9+sin(2*Double.pi*60*t)*0.12+sin(2*Double.pi*120*t)*0.045
             case .footstep:
                 let sole=max(0,t-0.048)
                 v=(mid-low)*(1-exp(-t*1200))*exp(-t*65)+(noise-mid)*0.4*(1-exp(-sole*400))*exp(-sole*45)
