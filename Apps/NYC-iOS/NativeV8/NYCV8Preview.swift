@@ -215,6 +215,29 @@ final class NYCV8PreviewModel: ObservableObject {
         return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
     }
     private let lock = NSLock()
+    private var photoPending:UUID?
+    private var photoToken:UUID?
+    @Published private(set) var lastPhotoURL=V13PhotoCapture.latest()
+    @Published private(set) var photoStatus="Ready"
+    @Published private(set) var photoBusy=false
+    func requestPhoto(){
+        lock.lock()
+        guard photoToken==nil,Self.candidateEnabled else{lock.unlock();return}
+        let token=UUID();photoToken=token;photoPending=token
+        lock.unlock()
+        photoBusy=true;photoStatus="Waiting for qualified scene…"
+    }
+    func takePhotoRequest()->UUID?{
+        lock.lock();defer{lock.unlock()}
+        let token=photoPending;photoPending=nil;return token
+    }
+    func finishPhoto(token:UUID,url:URL?,message:String){
+        lock.lock()
+        guard photoToken==token else{lock.unlock();return}
+        photoToken=nil;photoPending=nil;lock.unlock()
+        photoBusy=false;photoStatus=message
+        if let url{lastPhotoURL=url}
+    }
     private var mobility = V10MobilityState()
     private var interiorOccupied=false
     private var interiorRequest:UInt64?
@@ -496,6 +519,10 @@ private struct NYCV8SessionScreen: View {
     let recovery:V12RecoveryBudget
     @State private var exporting=false
     @State private var document=V8JSONDocument()
+    @State private var photoMode=false
+    @State private var exportingPhoto=false
+    @State private var photoDocument=V13PNGDocument()
+    @State private var photoExportError:String?
     init(checkpoint:V8ObserverCheckpoint?,recovery:V12RecoveryBudget,restart:@escaping(Bool)->Void){
         _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint))
         self.restart=restart;self.recovery=recovery
@@ -518,7 +545,7 @@ private struct NYCV8SessionScreen: View {
     @State private var controllerIdentity:ObjectIdentifier?
     @State private var controllerConnected=false
     @State private var lastControllerTime:Double?
-    private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -609,7 +636,8 @@ private struct NYCV8SessionScreen: View {
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .allowsHitTesting(!paused).accessibilityHidden(mapOpen || settingsOpen)
+             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode).accessibilityHidden(mapOpen || settingsOpen || photoMode)
+            if photoMode{photoControls}
         }
         }
         .background(Color.black)
@@ -618,7 +646,7 @@ private struct NYCV8SessionScreen: View {
             let now=ProcessInfo.processInfo.systemUptime
             let dt=lastControllerTime.map{now-$0} ?? 0
             lastControllerTime=now
-            guard !paused,!model.retiring,model.requestedMode==nil,
+            guard !paused,!photoMode,!model.retiring,model.requestedMode==nil,
                   let controller=GCController.controllers().first(where:{$0.extendedGamepad != nil}),
                   let pad=controller.extendedGamepad else{
                 if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
@@ -639,6 +667,7 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:model.qualifiedVisit){sample in
             if !paused,let sample{map.observe(sample)}
         }
+        .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in resetInput(cancel:true);model.lifecycle(active:value == .active)}
         .onReceive(model.healthPoll){_ in
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
@@ -665,6 +694,7 @@ private struct NYCV8SessionScreen: View {
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
+        .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
         .onChange(of:paused){value in model.setVehicleHapticPaused(value)}
         .onChange(of:mode){_ in lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused);V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
@@ -672,6 +702,29 @@ private struct NYCV8SessionScreen: View {
         }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
+    }
+    private var photoControls:some View{
+        VStack{
+            HStack{
+                Button{resetInput(cancel:true);photoMode=false}label:{Label("Exit photo",systemImage:"xmark.circle")}.accessibilityIdentifier("nyc.photo.exit")
+                Spacer()
+                Text(model.photoStatus).font(.caption2).accessibilityIdentifier("nyc.photo.status")
+                if let url=model.lastPhotoURL{
+                    Button{
+                        do{photoDocument=V13PNGDocument(data:try Data(contentsOf:url));photoExportError=nil;exportingPhoto=true}
+                        catch{photoExportError=error.localizedDescription}
+                    }label:{Image(systemName:"square.and.arrow.up")}.accessibilityLabel("Export latest photo")
+                    .fileExporter(isPresented:$exportingPhoto,document:photoDocument,contentType:.png,defaultFilename:"NYC-Photo"){result in
+                        if case .failure(let error)=result{photoExportError=error.localizedDescription}
+                    }
+                }
+            }.padding(10).background(.black.opacity(0.68),in:Capsule())
+            Spacer()
+            if let error=photoExportError{Text(error).font(.caption2).foregroundColor(.orange)}
+            Button{model.requestPhoto()}label:{Image(systemName:"camera.circle.fill").font(.system(size:44))}
+                .disabled(model.photoBusy || !model.journal.hasCurrentRenderProof() || paused).accessibilityLabel("Take photograph").accessibilityIdentifier("nyc.photo.shutter")
+            Text("\(map.profile.photos) photos · swipe to compose").font(.caption2).accessibilityIdentifier("nyc.photo.count")
+        }.padding(14).foregroundColor(.white).buttonStyle(.plain)
     }
     // Dedicated modal, not a nested SwiftUI Menu. Keep critical actions at
     // the top of a scrollable panel; the underlying world/input is suspended.
@@ -712,7 +765,10 @@ private struct NYCV8SessionScreen: View {
                         settingsAction("Export black box",icon:"square.and.arrow.up"){
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
-                        settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
+                        if V12RuntimeComposition.candidateEnabled{
+                             settingsAction("Photo mode",icon:"camera"){settingsOpen=false;resetInput(cancel:true);photoMode=true}.accessibilityIdentifier("nyc.settings.photo")
+                         }
+                         settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
                         settingsAction(model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off",icon:"waveform"){model.toggleVehicleHaptics()}.accessibilityIdentifier("nyc.settings.vehicleHaptics")
                         settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
                         settingsAction("Trim cache",icon:"memorychip"){model.requestTrim();settingsOpen=false}
@@ -758,7 +814,7 @@ private struct NYCV8SessionScreen: View {
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
         // Explicit modal boundary even if SwiftUI coalesces representable
         // updates. Journal's idempotent method preserves freeze ownership.
-        model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting)
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting || exportingPhoto)
     }
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
@@ -1581,7 +1637,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let semaphore = frames
         guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{return}
         let journal=model.journal
-        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes) else{
+        let photo=separateSimulation && !libertyCapture && !facadeComparison && resourcesReady && issue==nil ?
+            encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:cameraMode.w>0.5,
+                params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered):nil
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0)) else{
+            if let photo{completePhoto(photo,qualified:false,epoch:receipt.epoch)}
             _ = journal.finishGPUFrame(receipt)
             fatal("GPU resource ledger admission mismatch");return
         }
@@ -1598,7 +1658,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 candidateResult=journal.completeScene(receipt,evidence:evidence,issue:issue)
             }else{candidateResult=nil}
             let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt)
-            guard accepted,let self else{return}
+            guard let self else{return}
+            if let photo{self.completePhoto(photo,qualified:accepted && cb.status == .completed && candidateResult?.qualified==true,epoch:frameEpoch)}
+            guard accepted else{return}
             if cb.status != .completed {
                 let detail="GPU \(cb.error?.localizedDescription ?? "command error")"
                 if journal.scopedFailure(detail,epoch:frameEpoch){
@@ -1676,6 +1738,33 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         command.commit()
     }
 
+    private func encodePhoto(device:MTLDevice,command:MTLCommandBuffer,hdr:V9HDRRenderer,scene:V9HDRRenderer.Lease,legacy:Bool,
+                             params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,weather:SIMD4<Float>,roofCovered:Bool)->V13PhotoCapture?{
+        guard let token=model.takePhotoRequest() else{return nil}
+        let capture=V13PhotoCapture.encode(token:token,device:device,command:command,hdr:hdr,scene:scene,legacy:legacy,params:params,mode:mode,
+            pressure:pressure,weather:weather,roofCovered:roofCovered,authorize:{[journal=model.journal] bytes in
+                journal.resources.authorizeAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            })
+        if capture==nil{DispatchQueue.main.async{[weak model=self.model] in model?.finishPhoto(token:token,url:nil,message:"Photo allocation unavailable")}}
+        return capture
+    }
+    private func completePhoto(_ capture:V13PhotoCapture,qualified:Bool,epoch:UInt64){
+        guard qualified,model.journal.accepts(epoch) else{
+            DispatchQueue.main.async{[weak model=self.model] in model?.finishPhoto(token:capture.token,url:nil,message:"Photo scene not qualified")};return
+        }
+        DispatchQueue.global(qos:.utility).async{[weak model=self.model] in
+            guard let model else{return}
+            let result=Result{try capture.save()}
+            DispatchQueue.main.async{
+                switch result{
+                case .success(let url):
+                    guard model.journal.accepts(epoch) else{try? FileManager.default.removeItem(at:url);model.finishPhoto(token:capture.token,url:nil,message:"Photo session expired");return}
+                    model.finishPhoto(token:capture.token,url:url,message:"PNG saved")
+                case .failure(let error):model.finishPhoto(token:capture.token,url:nil,message:"Photo: "+String(describing:error))
+                }
+            }
+        }
+    }
     // Interior render has its own genuine scene evidence. Outdoor demands
     // were reconciled above, but no exterior GPU pass or shadow pass is
     // encoded while inside. The caller holds the same draw lock/frame slot.
@@ -1717,10 +1806,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true) else{fatal("Indoor HDR composite failed");return false}
         let journal=model.journal,semaphore=frames
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
-        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes) else{
+        let candidate=simulation.candidate
+        let photo=candidate ? encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true):nil
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0)) else{
+            if let photo{completePhoto(photo,qualified:false,epoch:receipt.epoch)}
             _=journal.finishGPUFrame(receipt);fatal("Indoor GPU ledger admission failed");return false
         }
-        let candidate=simulation.candidate
         let build=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""
         let width=drawable.texture.width,height=drawable.texture.height
         let observer=V8ObserverCheckpoint(x:frame.stats.x,z:frame.stats.z,yaw:Double(frame.yaw),parked:frame.parked,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
@@ -1734,6 +1825,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             defer{hdr.release(scene);_=journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal()}
             guard let self else{_=journal.finishGPUFrame(receipt);return}
             guard cb.status == .completed else{
+                if let photo{self.completePhoto(photo,qualified:false,epoch:epoch)}
                 if journal.finishGPUFrame(receipt),journal.scopedFailure("Indoor GPU command failed",epoch:epoch){self.report("FAIL: Indoor GPU command failed",scope:epoch)}
                 return
             }
@@ -1746,6 +1838,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let result=journal.completeScene(receipt,evidence:evidence,issue:nil)
                 qualified=result.accepted && result.qualified;newEpoch=result.newEpoch
             }else{qualified=journal.finishGPUFrame(receipt);newEpoch=false}
+            if let photo{self.completePhoto(photo,qualified:qualified,epoch:epoch)}
             guard qualified,journal.accepts(epoch) else{return}
             let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
             self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false)
