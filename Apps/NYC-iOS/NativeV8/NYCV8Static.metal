@@ -87,33 +87,38 @@ inline float v11FilteredNoise(float2 p,float scale){
 }
 // Four authored wave scales and RMS slopes, analytic rather than the
 // original baked slope texture; filter subpixel layers before summing.
-inline float3 v11Water(StaticOut in,constant V9Environment &e,float time){
+inline float3 v11Water(StaticOut in,constant V9Environment &e,float time,texture2d<float> wave){
     float3 p=in.worldPosition,v=normalize(in.viewVector);
     float pond=smoothstep(-1.2f,-.2f,p.y);
     const float4 scales=float4(61,23.3,8.7,3.3),angles=float4(0,1.93,4.07,2.71),sigma=float4(.052,.06,.064,.064);
     float gust=smoothstep(.18f,.82f,v11Noise(p.xz*.0047f+float2(time*.011f,-time*.007f))*.62f+v11Noise(p.xz*.0135f+float2(-time*.009f,time*.013f)+31.7f)*.38f);
     float energy=mix(.45f,1.3f,gust)*mix(1.0f,.42f,pond);
-    float2 q=p.xz*mix(1.0f,2.6f,pond),slope=float2(0);float variance=energy*energy*.0022f;
+    float2 q=p.xz*mix(1.0f,2.6f,pond),slope=float2(0);float variance=energy*energy*.0022f,crest=0;
+    // Original LEAN moments: footprint-filtered mean and mean square.
+    constexpr sampler waveSampler(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(8));
     for(uint i=0;i<4;i++){
-        float2 dir=float2(cos(angles[i]),sin(angles[i]));
-        float phase=dot(q,dir)/scales[i]+time*(.8f*sqrt(scales[i]/9)/scales[i]);
-        float detail=1-smoothstep(.12f,.55f,fwidth(phase));
-        float amp=energy*sigma[i];slope+=dir*cos(phase*2*M_PI_F)*amp*detail;
-        variance+=amp*amp*(1-detail*detail)*.5f;
+        float c=cos(angles[i]),s=sin(angles[i]),L=scales[i];
+        float speed=.8f*sqrt(L/9.0f)/L;
+        float2 uv=float2(q.x*c-q.y*s,q.x*s+q.y*c)/L+float2(cos(.3f),sin(.3f))*speed*time;
+        float4 smp=wave.sample(waveSampler,uv,gradient2d(dfdx(uv),dfdy(uv)));
+        float amp=energy*sigma[i];
+        slope+=float2(smp.x*c+smp.y*s,smp.y*c-smp.x*s)*amp;
+        variance+=max(smp.z-dot(smp.xy,smp.xy),0.0f)*amp*amp;
+        crest+=smp.w*sigma[i];
     }
     float3 n=normalize(mix(normalize(in.normal),normalize(float3(-slope.x,1,-slope.y)),smoothstep(.5f,.9f,in.normal.y)));
     float fresnel=.02f+.98f*pow(1-saturate(dot(n,v)),5.0f);
     float silt=v11Noise(p.xz*.0031f+7.3f);
     float3 body=mix(v9EnvRGB(0x162d2c),v9EnvRGB(0x2e3f36),smoothstep(.25f,.85f,silt));
-    body=mix(body,mix(v9EnvRGB(0x24321f),v9EnvRGB(0x33402a),silt),pond);
+    body=mix(body,mix(v9EnvRGB(0x24321f),v9EnvRGB(0x33402a),silt),pond)*(1+.35f*smoothstep(.6f,2.4f,crest*4.0f));
     float rough=clamp(pow(variance,.25f)+pond*.05f,.08f,.65f);
     float3 reflection=v9Sky(reflect(-v,n).y,e);
     float3 color=mix(body*v9Lighting(n,p.y,1,e),reflection,fresnel)+v9Specular(n,v,body,rough,clamp(fresnel*1.6f,0.0f,.9f),1,e);
     return v9Fog(color,in.viewVector,e);
 }
-fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]]){
+fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],texture2d<float> wave [[texture(6)]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]]){
     if(in.legacy>.5f)return float4(in.color,1);
-    return float4(v11Water(in,e,urban.x),1);
+    return float4(v11Water(in,e,urban.x,wave),1);
 }
 // Source bumpNormal derivative formulation in camera-relative world space.
 inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
@@ -125,7 +130,7 @@ inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
     float3 result=abs(det)*normal-grad;
     return dot(result,result)>1e-18f?normalize(result):normal;
 }
-fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],
+fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],texture2d<float> wave [[texture(6)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
     const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
@@ -139,7 +144,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     const device float4 *m=materials+in.materialID*8;
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
-    if(family==10u)return float4(v11Water(in,e,urban.x),1);
+    if(family==10u)return float4(v11Water(in,e,urban.x,wave),1);
     if(family==19u&&in.uvValid>.999f){
         // Original CanvasTexture pixels, LED sweep and ticker in linear HDR.
         constexpr sampler artwork(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
