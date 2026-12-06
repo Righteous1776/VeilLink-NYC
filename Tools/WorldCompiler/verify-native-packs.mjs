@@ -94,7 +94,17 @@ for(const [name,schema,cell,record] of packs){
   if(createHash('sha256').update(lamps).digest('hex')!==index.lampSitesSHA256||JSON.parse(lamps).length!==index.lampSites||index.lampSites<100)throw Error('lamp sites mismatch');
  }
  let cursor=0;
+ const seenCells=new Map();
  for(const c of index.chunks){
+  const key=c.x+','+c.z,prior=seenCells.get(key);
+  if(c.page===undefined){
+    if(prior)throw Error(stem+' duplicate cell');
+  }else{
+    if(name!=='scenery'||!Number.isInteger(c.page)||c.page<0||c.page>1||
+      (prior ? c.page!==1||prior.page!==0||prior.count!==Math.floor(1048576/record)||prior.offset+prior.bytes!==c.offset : c.page!==0))
+      throw Error(stem+' invalid page sequence');
+  }
+  seenCells.set(key,c);
   if(c.offset!==cursor||c.bytes!==c.count*record||c.bytes<=0||c.bytes>1048576||c.offset+c.bytes>data.length||
     createHash('sha256').update(data.subarray(c.offset,c.offset+c.bytes)).digest('hex')!==c.sha256)throw Error(stem+' cell mismatch');
   cursor+=c.bytes;

@@ -66,6 +66,7 @@ struct V8LineChunk {
 final class V8LinePack {
     private struct Entry: Decodable {
         let x, z: Int32
+        let page:Int?
         let offset, bytes, count: Int
         let sha256: String
         let materialSHA256:String?
@@ -91,7 +92,7 @@ final class V8LinePack {
         let attributeProtocol:AttributeIndex?
         let sidecarDigests:[String]?
     }
-    private let entries: [V8CellID: Entry]
+    private let entries: [V8CellID: [Entry]]
     private let handle: FileHandle
     private let materialHandle:FileHandle?
     private let attributeHandle:FileHandle?
@@ -152,14 +153,14 @@ final class V8LinePack {
             else{throw V8PackError.invalid("Invalid sidecar digest catalog")}
         }
         sidecarDigests=catalog
-        var table = [V8CellID:Entry]()
+        var table = [V8CellID:[Entry]]()
         var cursor = 0
         for e in index.chunks {
             let id = V8CellID(x:e.x,z:e.z)
             guard abs(Int64(e.x)) <= 15626, abs(Int64(e.z)) <= 15626,
                   e.count > 0, e.count <= Self.maxChunkBytes/kind.recordBytes,
                   e.bytes == e.count*kind.recordBytes, e.offset == cursor,
-                  cursor <= index.bytes-e.bytes, table[id] == nil,
+                  cursor <= index.bytes-e.bytes,
                   e.sha256.utf8.count == 64,
                   e.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw V8PackError.invalid("Invalid or duplicate chunk index") }
@@ -176,7 +177,15 @@ final class V8LinePack {
                     guard let hash=e.attributeSHA256,validDigest(hash) else{throw V8PackError.invalid("Missing attribute cell checksum")}
                 }else if e.attributeSHA256 != nil {throw V8PackError.invalid("Orphan attribute cell checksum")}
             }
-            table[id] = e; cursor += e.bytes
+            let prior=table[id] ?? []
+            if let page=e.page{
+                guard kind == .scenery,page==prior.count,page<=1,
+                      prior.isEmpty || (prior[0].page==0 && prior[0].count==Self.maxChunkBytes/kind.recordBytes && prior[0].offset+prior[0].bytes==e.offset)
+                else{throw V8PackError.invalid("Invalid scenery page sequence")}
+            }else{
+                guard prior.isEmpty else{throw V8PackError.invalid("Duplicate unpaged chunk index")}
+            }
+            table[id,default:[]].append(e); cursor += e.bytes
         }
         guard cursor == index.bytes else { throw V8PackError.invalid("Incomplete chunk coverage") }
         entries = table; sourceCount = index.sourceCount
@@ -186,10 +195,25 @@ final class V8LinePack {
     var indexedCells:[V8CellID] {Array(entries.keys)}
     func contains(_ id:V8CellID)->Bool {entries[id] != nil}
     func decodedBytes(_ id: V8CellID) -> Int {
-        (entries[id]?.count ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2) + (attributeHandle == nil ? 0:36))
+        (entries[id]?.reduce(0){$0+$1.count} ?? 0) * (kind.vectorsPerRecord * MemoryLayout<SIMD4<Float>>.stride + (materialHandle == nil ? 0:2) + (attributeHandle == nil ? 0:36))
     }
     func read(_ id: V8CellID) throws -> V8LineChunk {
-        guard let e = entries[id] else { return V8LineChunk(id:id,vertices:[]) }
+        guard let pages=entries[id],let first=pages.first else{return V8LineChunk(id:id,vertices:[])}
+        if pages.count==1{return try readPage(first,id:id)}
+        // Reserve/evict by aggregate decoded size. No partial cell becomes
+        // visible: any page checksum/read failure rejects the entire cell.
+        let total=pages.reduce(0){$0+$1.count}
+        var vertices=[SIMD4<Float>](),ids=[UInt16](),attrs=Data()
+        vertices.reserveCapacity(total*kind.vectorsPerRecord)
+        if materialHandle != nil{ids.reserveCapacity(total)}
+        if attributeHandle != nil{attrs.reserveCapacity(total*36)}
+        for e in pages{
+            let p=try readPage(e,id:id)
+            vertices.append(contentsOf:p.vertices);ids.append(contentsOf:p.materialIDs);attrs.append(p.attributes)
+        }
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs)
+    }
+    private func readPage(_ e:Entry,id:V8CellID)throws->V8LineChunk{
         try handle.seek(toOffset:UInt64(e.offset))
         guard let data = try handle.read(upToCount:e.bytes), data.count == e.bytes else {
             throw V8PackError.invalid("Short read for cell \(id)")

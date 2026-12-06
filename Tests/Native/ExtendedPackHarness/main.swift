@@ -17,10 +17,18 @@ for kind in [V8PackKind.scenery,.boroughs,.terrain,.skyline,.street] {
         print("V11 compact terrain index: \(bytes) bytes; \(catalog.count) unique digests")
     }
     var count=0
-    for c in cells.prefix(32) {
-        let id=V8CellID(x:Int32(c["x"] as! Int),z:Int32(c["z"] as! Int))
+    let grouped=Dictionary(grouping:cells){V8CellID(x:Int32($0["x"] as! Int),z:Int32($0["z"] as! Int))}
+    var sampled=Set(cells.prefix(32).map{V8CellID(x:Int32($0["x"] as! Int),z:Int32($0["z"] as! Int))})
+    if kind == .scenery{
+        let paged=grouped.filter{$0.value.count>1}
+        precondition(paged.count==3 && paged.values.allSatisfy{$0.count==2})
+        sampled.formUnion(paged.keys)
+    }
+    precondition(pack.indexedCells.count==grouped.count)
+    for id in sampled {
         let chunk=try pack.read(id)
-        precondition(chunk.residentBytes==pack.decodedBytes(id) && chunk.vertices.count==(c["count"] as! Int)*kind.vectorsPerRecord)
+        let expected=grouped[id]!.reduce(0){$0+($1["count"] as! Int)}
+        precondition(chunk.residentBytes==pack.decodedBytes(id) && chunk.vertices.count==expected*kind.vectorsPerRecord)
         if kind == .scenery || kind == .terrain {
             precondition(chunk.materialIDs.count==chunk.vertices.count/3)
             precondition(chunk.attributes.count==chunk.vertices.count*12)

@@ -94,3 +94,25 @@ test('density audit counts exact fragments and minimum lossless pages without ch
   assert.equal(audit.fragments,pack.index.fragments);
   for(const cell of pack.index.chunks)assert.equal(audit.top.find(r=>r.x===cell.x&&r.z===cell.z).count,cell.count);
 });
+
+test('scenery two-page packing preserves exact record order and sidecar alignment',()=>{
+ const registry=createMaterialRegistry(),rgb=0x123456;
+ const id=registry.register({roughness:.4,metalness:0},rgb),triangles=[],triangleMaterialIDs=[],vertexAttributes=[];
+ const limit=Math.floor(1048576/48),n=limit+2202;
+ for(let i=0;i<n;i++){
+   const y=i/32;triangles.push(1,y,1,2,y,1,1,y,2,rgb,i%2?1:2);
+   triangleMaterialIDs.push(id);for(let j=0;j<3;j++)vertexAttributes.push(0,1,0,i/32,j/4,3);
+ }
+ const capture={triangles,triangleMaterialIDs,vertexAttributes,materials:registry.materials};
+ const p=buildStaticPack(capture,{},64,1500000,false,2);
+ assert.equal(p.index.fragments,n);assert.deepEqual(p.index.chunks.map(c=>[c.x,c.z,c.page,c.count,c.bytes]),[[0,0,0,limit,limit*48],[0,0,1,2202,2202*48]]);
+ verifyMaterialPack(p.index,p.binary,p.materialBinary);verifyAttributePack(p.index,p.attributeBinary);
+ for(let i=0;i<n;i++){
+   assert.equal(p.binary.readFloatLE(i*48+4),i/32);
+   assert.equal(p.materialBinary.readUInt16LE(i*2),id);
+   assert.equal(p.attributeBinary.readFloatLE(i*36+4),i/32);
+ }
+ assert.throws(()=>buildStaticPack(capture,{}),/static cell too large/);
+ const tooMany=[];for(let i=0;i<limit*2+1;i++)tooMany.push(1,0,1,2,0,1,1,0,2,rgb,i%2?1:2);
+ assert.throws(()=>buildStaticPack({triangles:tooMany},{},64,1500000,false,2),/static cell too large/);
+});

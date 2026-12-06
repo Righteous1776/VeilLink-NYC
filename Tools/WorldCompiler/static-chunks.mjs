@@ -94,7 +94,8 @@ export function auditStaticCellDensity(capture,cell=CELL,maxTriangles=1_000_000)
     fragments,degenerate,cells:cells.size,oversizedCells:oversized.length,
     minimumExtraPages:oversized.reduce((s,r)=>s+Math.ceil(r.count/MAX_CELL_RECORDS)-1,0),top};
 }
-export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000,allowGroundOnly=false){
+export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000,allowGroundOnly=false,maxPages=1){
+  if(maxPages!==1&&maxPages!==2)throw Error('invalid static page policy');
   const flat=capture.triangles;
   if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');
   const ids=capture.triangleMaterialIDs,materials=capture.materials,hasMaterials=ids!==undefined||materials!==undefined;
@@ -123,8 +124,13 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
       const key=part.x+','+part.z;
-      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,count:0,capacity:0,scopeRuns:[]});
-      const target=cells.get(key),record=reserveCellRecord(target,hasMaterials,hasAttributes),base=record*STRIDE;
+      if(!cells.has(key))cells.set(key,[]);
+      const pages=cells.get(key);
+      if(!pages.length||pages[pages.length-1].count===MAX_CELL_RECORDS){
+        if(pages.length>=maxPages)throw Error('static cell too large '+part.x+','+part.z);
+        pages.push({x:part.x,z:part.z,page:pages.length,count:0,capacity:0,scopeRuns:[]});
+      }
+      const target=pages[pages.length-1],record=reserveCellRecord(target,hasMaterials,hasAttributes),base=record*STRIDE;
       part.tri.forEach((v,j)=>{
         const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
         local.forEach((n,k)=>target.geometry.writeFloatLE(n,base+j*16+k*4));
@@ -140,10 +146,11 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
   }
   if((!allowGroundOnly&&!counts.landmark)||!counts.ground)throw Error('missing static geometry category');
   const chunks=[],buffers=[],materialBuffers=[],attributeBuffers=[];let offset=0;
-  for(const cell of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
+  for(const cell of [...cells.values()].flat().sort((a,b)=>a.x-b.x||a.z-b.z||a.page-b.page)){
     const buf=cell.geometry.subarray(0,cell.count*STRIDE);
     if(buf.length>1_048_576)throw Error('static cell too large '+cell.x+','+cell.z);
     const entry={x:cell.x,z:cell.z,offset,bytes:buf.length,count:cell.count,sha256:sha(buf)};
+    if(maxPages===2)entry.page=cell.page;
     if(hasMaterials){
       const m=cell.material.subarray(0,cell.count*2);
       entry.materialSHA256=sha(m);materialBuffers.push(m);

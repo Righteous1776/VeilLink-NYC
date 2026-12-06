@@ -7,7 +7,7 @@ const read=async name=>JSON.parse(await readFile(resolve(input,name),'utf8'));
 const capture=await read('scenery.json');
 let pack;
 try{
-  pack=buildStaticPack(capture,await read('scenery-provenance.json'),64,sourceTriangleLimit('scenery'));
+  pack=buildStaticPack(capture,await read('scenery-provenance.json'),64,sourceTriangleLimit('scenery'),false,2);
 }catch(error){
   // On overflow, report complete density evidence, never waive the cap.
   if(error instanceof Error && error.message.startsWith('static cell too large ')){
