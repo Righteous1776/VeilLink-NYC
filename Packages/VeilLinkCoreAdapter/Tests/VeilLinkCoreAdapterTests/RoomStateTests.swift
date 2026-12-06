@@ -18,6 +18,8 @@ final class RoomStateTests: XCTestCase {
         try state.admit(peer,authenticatedWorldDigest:digest)
         let first=try packet(room:room.id,seq:1,x:0)
         try state.receive(first,from:peer,now:10)
+        try state.enter(room)
+        XCTAssertThrowsError(try state.enter(.init(id:UUID(),worldDigest:digest)))
         try state.admit(peer,authenticatedWorldDigest:digest)
         XCTAssertThrowsError(try state.receive(first,from:peer,now:11))
         XCTAssertThrowsError(try state.admit(replacement,authenticatedWorldDigest:digest))
