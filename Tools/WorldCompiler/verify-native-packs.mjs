@@ -143,7 +143,26 @@ for(const [name,[expected,family]] of Object.entries(expectedArchitecture)){
  }
  if(count!==expected||family===null&&themes.size!==5)throw Error('architecture instance conservation '+name);
 }
-let escapeFloors=0;
+let escapeFloors=0,escapeProxies=0;
+const nearBySite=new Map(),farBySite=new Map();
+const siteKey=j=>[0,2,8,10,12,14].map(i=>fp.readFloatLE(j+i*4)).join(',');
+const proxyTypes=furniture.types.map((t,i)=>({t,i})).filter(x=>x.t.name==='Architecture-EscapeProxy');
+if(proxyTypes.length!==1||proxyTypes[0].t.vertices!==36)throw Error('source escape proxy template');
+const proxy=proxyTypes[0],proxyParts=new Map();
+for(let j=proxy.t.offset+12;j<proxy.t.offset+proxy.t.vertices*16;j+=16){
+ const uv=fm.readFloatLE(j),part=Math.floor(uv/2097152);
+ if(!Number.isInteger(uv)||uv<0||![1,3,4].includes(part))throw Error('source escape proxy part');
+ proxyParts.set(part,(proxyParts.get(part)||0)+1);
+}
+if(proxyParts.get(1)!==18||proxyParts.get(3)!==12||proxyParts.get(4)!==6)throw Error('source escape proxy planes');
+for(const g of furniture.groups.filter(g=>g.type===proxy.i)){
+ escapeProxies+=g.count;
+ for(let j=g.offset;j<g.offset+g.count*80;j+=80){
+  const storey=fp.readFloatLE(j+72),nominal=fp.readFloatLE(j+76),floors=(nominal-1)/storey+1;
+  if(fp.readFloatLE(j+68)!==35||!Number.isFinite(floors)||storey<=0||storey>10||Math.abs(floors-Math.round(floors))>1e-5||Math.round(floors)<2||Math.round(floors)>7||Math.abs(fp.readFloatLE(j+20)-(nominal-1+storey/3.5*3.2))>1e-4)throw Error('source escape proxy placement');
+  const key=siteKey(j);farBySite.set(key,(farBySite.get(key)||0)+Math.round(floors));
+ }
+}
 for(const [i,t] of furniture.types.entries()){
  if(!t.name.startsWith('Architecture-Escape-'))continue;
  if(!/^Architecture-Escape-[01]-[01]-[01]$/.test(t.name))throw Error('escape variant name');
@@ -157,10 +176,14 @@ for(const [i,t] of furniture.types.entries()){
  if(!parts.has(0)||!parts.has(1)||Boolean(flight)!==parts.has(2)||Boolean(flight)!==parts.has(3)||Boolean(ladder)!==parts.has(4))throw Error('escape source part coverage');
  for(const g of furniture.groups.filter(g=>g.type===i)){
   escapeFloors+=g.count;
-  for(let j=g.offset;j<g.offset+g.count*80;j+=80)if(fp.readFloatLE(j+68)!==34)throw Error('escape material lane');
+  for(let j=g.offset;j<g.offset+g.count*80;j+=80){
+   if(fp.readFloatLE(j+68)!==34||fp.readFloatLE(j+72)!==0||fp.readFloatLE(j+76)!==0)throw Error('escape material lane');
+   const key=siteKey(j);nearBySite.set(key,(nearBySite.get(key)||0)+1);
+  }
  }
 }
 if(!Number.isSafeInteger(architectureCounts.fireEscapes)||architectureCounts.fireEscapes<=0||escapeFloors!==architectureCounts.escapeFloors||escapeFloors<architectureCounts.fireEscapes*2||escapeFloors>architectureCounts.fireEscapes*7)throw Error('source escape floor conservation');
+if(escapeProxies!==architectureCounts.fireEscapes||nearBySite.size!==farBySite.size||[...nearBySite].some(([key,n])=>farBySite.get(key)!==n))throw Error('near/far escape site conservation');
 const storeLamps=JSON.parse(await readFile(resolve(dir,'world-lamps.json'),'utf8')).filter(l=>l.store===true);
 if(storeLamps.length!==architectureCounts.awnings||storeLamps.some(l=>l.spot!==true||l.range!==12||l.y!==4.35||Math.abs(Math.hypot(l.tx-l.x,l.tz-l.z)-1.4)>1e-6))throw Error('source storefront light coverage');
 console.log('Original architecture restored: '+JSON.stringify(architectureCounts));
