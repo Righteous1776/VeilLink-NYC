@@ -15,8 +15,8 @@ with sync_playwright() as p:
         print("Street capture: generating original geometry",flush=True)
         meta=page.evaluate("""() => {
             globalThis.nativeStreetCapture=globalThis.nycCaptureStreet();
-            const {triangles,templates,stats,treeSites,lamps}=globalThis.nativeStreetCapture;
-            return {count:triangles.length,templates:templates.map(t=>({name:t.name,bounds:t.bounds,vertices:t.vertices.length,placements:t.placements.length})),stats,treeSites,lamps};
+            const {triangles,templates,stats,treeSites,lamps,steam}=globalThis.nativeStreetCapture;
+            return {count:triangles.length,templates:templates.map(t=>({name:t.name,bounds:t.bounds,vertices:t.vertices.length,placements:t.placements.length})),stats,treeSites,lamps,steam};
         }""")
         count=meta.pop("count")
         templates=meta.pop("templates")
