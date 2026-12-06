@@ -87,7 +87,81 @@ inline float v11FilteredNoise(float2 p,float scale){
 }
 // Four original wave scales share the deterministic offline FFT texture.
 // Filter the first and second slope moments before evaluating GGX roughness.
-inline float3 v11Water(StaticOut in,constant V9Environment &e,float time,texture2d<float> wave){
+// Original analytic night skyline: the reflected ray enters the nearest
+// source Manhattan slab or opposite shoreline. Filter by LEAN variance.
+inline float v13WaterBox(float x,float a,float b,float s){
+    s=max(.001f,s);return saturate((min(x+s,b)-max(x-s,a))/(2*s));
+}
+inline float v13WaterPulse(float x,float a,float b,float s){
+    // Periodic interval integral: handles footprints crossing a cell seam.
+    s=max(.001f,s);
+    float lo=x-s,hi=x+s;
+    float A=floor(lo)*(b-a)+clamp(fract(lo)-a,0.0f,b-a);
+    float B=floor(hi)*(b-a)+clamp(fract(hi)-a,0.0f,b-a);
+    return saturate((B-A)/(2*s));
+}
+inline float2 v13WaterShore(constant float4 *g,float z){
+    uint count=uint(g[0].y);
+    float2 shore=g[20].yz;
+    for(uint i=1;i<count;i++){
+        float4 a=g[19+i],b=g[20+i];
+        shore=mix(shore,mix(a.yz,b.yz,saturate((z-a.x)/(b.x-a.x))),step(a.x,z));
+    }
+    return shore;
+}
+inline float3 v13WaterCity(float3 p,float3 v,float3 n,float variance,float pond,float fresnel,constant V9Environment &e,constant float4 *g){
+    float night=smoothstep(.55f,1.35f,e.state.x);
+    float region=smoothstep(g[0].z-400,g[0].z-100,p.z)*(1-smoothstep(g[0].w+200,g[0].w+600,p.z));
+    // Do not put derivative expressions in a nonuniform early-return branch.
+    float3 R=reflect(-v,n);float horiz=max(length(R.xz),.001f);
+    float2 dir=R.xz/horiz,P=p.xz;
+    float tanEl=R.y/horiz;
+    float2 inv=select(float2(-1),float2(1),dir>=0.0f)/max(abs(dir),float2(.0001f));
+    float tIsland=1e5f;
+    for(uint i=0;i<uint(g[0].x);i++){
+        float4 box=g[4+i];float2 a=(box.xy-P)*inv,b=(box.zw-P)*inv;
+        float2 near=min(a,b),far=max(a,b);
+        float tn=max(near.x,near.y),tf=min(far.x,far.y);
+        if(tn>=0&&tn<=tf)tIsland=min(tIsland,tn);
+    }
+    float2 shore=v13WaterShore(g,P.y);
+    float tRaw=(mix(shore.x,shore.y,step(0.0f,dir.x))-P.x)*inv.x;
+    float tShore=mix(8000.0f,clamp(tRaw,60.0f,8000.0f),step(0.0f,tRaw));
+    float onIsland=step(tIsland,tShore),lake=step(.5f,pond);
+    float2 ca=(g[1].xy-P)*inv,cb=(g[1].zw-P)*inv;
+    float2 far=max(ca,cb);
+    float tPark=clamp(min(far.x,far.y),60.0f,4200.0f);
+    float tHit=mix(min(tIsland,tShore),tPark,lake);
+    float2 hit=P+dir*tHit;
+    float h=tHit*tanEl,u=hit.x+hit.y;
+    float4 st=g[2],st2=g[3];
+    float mid=smoothstep(st.x,st.y,hit.y)*(1-smoothstep(st.z,st.w,hit.y));
+    float manhattan=mix(70.0f,215.0f,max(mid,smoothstep(4400.0f,4950.0f,hit.y)));
+    float jc=smoothstep(3300.0f,3900.0f,hit.y)*(1-smoothstep(6100.0f,6500.0f,hit.y))*step(hit.x,0.0f);
+    float lic=smoothstep(st2.x,st2.y,hit.y)*(1-smoothstep(st2.z,st2.w,hit.y))*step(0.0f,hit.x);
+    float skyline=mix(mix(mix(30.0f,120.0f,max(jc,lic)),manhattan,onIsland),120.0f,lake);
+    float brightness=mix(mix(.6f,1.0f,onIsland),.8f,lake);
+    float sigma2=2*sqrt(max(variance,0.0f));
+    float sV=tHit*sigma2+fwidth(h)+.5f,sU=tHit*sigma2*max(v.y,.05f)+fwidth(u)+.3f;
+    float lot=floor(u/24.0f),r1=v11Hash(float2(lot,5.1f)),r2=v11Hash(float2(lot,9.7f)),r3=v11Hash(float2(lot,13.3f));
+    float lotMix=smoothstep(5.0f,20.0f,sU);
+    float upper=mix(v13WaterBox(h,4.5f,skyline*(r1*r1+.3f),sV),v13WaterBox(h,4.5f,skyline*.63f,sV),lotMix);
+    float ground=v13WaterBox(h,0,4.5f,sV),dens=mix(.2f,.6f,r2);
+    float2 bay=float2(u/3.2f,h/3.6f);
+    float litWin=step(v11Hash(floor(bay)+lot*.731f),dens);
+    float pane=v13WaterPulse(fract(bay.x),.16f,.84f,sU/3.2f)*v13WaterPulse(fract(bay.y),.3f,.88f,sV/3.6f);
+    float winDetail=1-smoothstep(.7f,1.8f,max(sU/3.2f,sV/3.6f));
+    float windows=mix(mix(dens*.394f,litWin*pane,winDetail),.4f*.394f,lotMix);
+    float3 tint=mix(mix(v9EnvRGB(0xffc58a),v9EnvRGB(0xdde6ff),step(.62f,r3)),v9EnvRGB(0xf6d3aa),lotMix);
+    float shopLit=mix(mix(.1f,1.0f,step(.35f,r3)),.7f,lotMix);
+    float lampDist=abs(fract(u/30.0f)-.5f)*30.0f;
+    float lampU=mix(v13WaterBox(lampDist,-.45f,.45f,sU),.9f/30.0f,smoothstep(5.0f,14.0f,sU));
+    float lamps=lampU*v13WaterBox(h,8.2f,8.8f,sV)*70.0f;
+    float3 city=tint*(windows*upper*.95f)+v9EnvRGB(0xffcf9a)*(ground*shopLit*.4f)+v9EnvRGB(0xffd9b0)*lamps;
+    float treeline=mix(1.0f,smoothstep(.2f,.42f,tanEl),lake);
+    return city*brightness*treeline*fresnel*night*region;
+}
+inline float3 v11Water(StaticOut in,constant V9Environment &e,float time,texture2d<float> wave,constant float4 *reflectionGeo){
     float3 p=in.worldPosition,v=normalize(in.viewVector);
     float pond=smoothstep(-1.2f,-.2f,p.y);
     const float4 scales=float4(61,23.3,8.7,3.3),angles=float4(0,1.93,4.07,2.71),sigma=float4(.052,.06,.064,.064);
@@ -114,11 +188,12 @@ inline float3 v11Water(StaticOut in,constant V9Environment &e,float time,texture
     float rough=clamp(pow(variance,.25f)+pond*.05f,.08f,.65f);
     float3 reflection=v9Sky(reflect(-v,n).y,e);
     float3 color=mix(body*v9Lighting(n,p.y,1,e),reflection,fresnel)+v9Specular(n,v,body,rough,clamp(fresnel*1.6f,0.0f,.9f),1,e);
+    color+=v13WaterCity(p,v,n,variance,pond,fresnel,e,reflectionGeo);
     return v9Fog(color,in.viewVector,e);
 }
-fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],texture2d<float> wave [[texture(6)]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]]){
+fragment float4 nycV11HarborFragment(StaticOut in [[stage_in]],texture2d<float> wave [[texture(6)]],constant V9Environment &e [[buffer(6)]],constant float4 &urban [[buffer(9)]],constant float4 *reflectionGeo [[buffer(12)]]){
     if(in.legacy>.5f)return float4(in.color,1);
-    return float4(v11Water(in,e,urban.x,wave),1);
+    return float4(v11Water(in,e,urban.x,wave,reflectionGeo),1);
 }
 // Source bumpNormal derivative formulation in camera-relative world space.
 inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
@@ -132,7 +207,7 @@ inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
 }
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],texture2d<float> wave [[texture(6)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]],constant float4 *reflectionGeo [[buffer(12)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -144,7 +219,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     const device float4 *m=materials+in.materialID*8;
     uint family=uint(m[0].x);float3 n=normalize(in.normal);
     float3 p=in.worldPosition;
-    if(family==10u)return float4(v11Water(in,e,urban.x,wave),1);
+    if(family==10u)return float4(v11Water(in,e,urban.x,wave,reflectionGeo),1);
     if(family==19u&&in.uvValid>.999f){
         // Original CanvasTexture pixels, LED sweep and ticker in linear HDR.
         constexpr sampler artwork(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
