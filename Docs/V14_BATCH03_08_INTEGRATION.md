@@ -10,3 +10,5 @@ Scope selected from remaining V13 device feedback; no new world compilation or I
 - Remaining: real MTA import and same-version device QA, additional localization, audio fidelity listening and detailed vehicle geometry. Do not mark all eight batches 100% accepted solely on source commit.
 
 Follow-up: preallocate score data once per waveform instead of in the inner sample loop; localize remaining dynamic performance settings and environment applied label; add end-to-end settings-language and real audio/paint control presence test. This still does not certify Apple runtime or perceptual quality.
+
+Second integration: use shared 12-color preference for bicycle frame (exact source RGB 0x0078e8), motorcycle paint (0x355766), helicopter livery stripe and parked counterparts, retaining all nonpaint material IDs and geometry. Extend Chinese atlas, route notices, exploration controls and simulated transit provenance. This is source-level livery expansion, not third-party mesh acquisition or new geometry. Audio/IK exact contact proof, MTA import and final GPU/device evidence remain open.

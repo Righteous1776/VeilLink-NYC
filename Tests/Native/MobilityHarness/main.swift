@@ -156,3 +156,7 @@ precondition(V14VehiclePaint.allCases.count==12)
 precondition(Set((0..<200).map{V14VehiclePaint.traffic(UInt32($0))}).count==12)
 for paint in V14VehiclePaint.allCases{precondition(V14Language.simplifiedChinese.text(paint.label) != paint.label)}
 print("V14 bilingual controls and deterministic 12-color paint PASS")
+
+precondition(V14Language.simplifiedChinese.text("NEW YORK / ATLAS")=="纽约 / 城市地图")
+precondition(V14Language.simplifiedChinese.text("B · Simulated bus stop (not MTA)").contains("非 MTA"))
+print("V14 localized offline atlas labels preserve simulated transit provenance PASS")

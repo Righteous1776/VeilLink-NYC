@@ -388,7 +388,28 @@ enum V14Language:String,CaseIterable {
         "Black":"曜石黑",
         "No connected road route":"未找到连通道路",
         "Stop before switching":"停车后才能切换",
-        "Dismiss message":"关闭提示"
+        "Dismiss message":"关闭提示",
+        "Drive":"驾驶",
+        "NEW YORK / ATLAS":"纽约 / 城市地图",
+        "Offline · tap waypoint · drag map":"离线地图 · 点击设置路点 · 拖动浏览",
+        "No source landmarks available":"没有可用的地标",
+        "Landmarks":"地标",
+        "Explorer profile":"探索档案",
+        "Navigate to current stop":"导航至当前站点",
+        "Cancel mission":"取消任务",
+        "Start taxi service":"开始出租车服务",
+        "Start city tour":"开始城市观光",
+        "Zoom out":"缩小",
+        "Zoom in":"放大",
+        "Center on player":"定位玩家",
+        "Clear route":"清除路线",
+        "Close map":"关闭地图",
+        "Bus stops unavailable":"公交站不可用",
+        "B · Simulated bus stop (not MTA)":"B · 模拟公交站（非 MTA 官方站点）",
+        "Loading offline map…":"正在加载离线地图…",
+        "Map unavailable":"地图不可用",
+        "Destination reached (road access)":"已抵达目的地道路入口",
+        "New York":"纽约"
     ]
 }
 enum V14VehiclePaint:Int,CaseIterable {

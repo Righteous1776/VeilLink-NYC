@@ -216,7 +216,7 @@ final class V10PersonRenderer{
         }
         return a.index.vertices/3*(instances.count/2+liveIDs.count)
     }
-    func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool)->Int{
+    func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool,paint:Int=5)->Int{
         guard let a=assets,visible else{return 0}
         var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(ride.heading),-Float(ride.lean),Float(ride.wheel),Float(ride.crank))
         var type:UInt32=motor ? 1:0
@@ -224,7 +224,7 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(ridePipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(motor ? a.motorcycle:a.bike,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
-        var offset=SIMD4<Float>(0,mode.y,0,0)
+        var offset=SIMD4<Float>(0,mode.y,0,Float(max(0,min(11,paint))))
         encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&type,length:4,index:4)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
@@ -242,7 +242,7 @@ final class V10PersonRenderer{
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return (count+a.index.vertices)/3
     }
-    func drawFlight(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,flight:NYCFlightStats,visible:Bool)->Int{
+    func drawFlight(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,flight:NYCFlightStats,visible:Bool,paint:Int=5)->Int{
         guard let a=assets,visible else{return 0}
         var u=params,m=mode,state=SIMD4<Float>(Float.pi-Float(flight.heading),Float(flight.roll),Float(flight.pitch),Float(flight.rotor))
         if mode.z<0{
@@ -257,19 +257,19 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(flightPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.helicopter,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
-        var offset=SIMD4<Float>(0,mode.y,0,0)
+        var offset=SIMD4<Float>(0,mode.y,0,Float(max(0,min(11,paint))))
         encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&state,length:16,index:5)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.helicopterVertices)
         return a.helicopterVertices/3
     }
-    func drawParked(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,vehicles:[V13ParkedVehicle],ready:Set<V8CellID>)->Int{
+    func drawParked(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,vehicles:[V13ParkedVehicle],ready:Set<V8CellID>,paint:Int=5)->Int{
         guard let a=assets else{return 0}
         var count=0,u=params,m=mode
         for p in vehicles where p.valid{
             let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
             guard ready.contains(cell),hypot(p.x-Double(params.x),p.z-Double(params.y))<=250 else{continue}
-            var offset=SIMD4<Float>(Float(p.x)-params.x,Float(p.y),Float(p.z)-params.y,0)
+            var offset=SIMD4<Float>(Float(p.x)-params.x,Float(p.y),Float(p.z)-params.y,Float(max(0,min(11,paint))))
             var h=SIMD4<Float>(Float.pi-Float(p.heading),0,Float(p.wheel),Float(p.crank))
             let vertices:Int
             if p.mode=="helicopter"{

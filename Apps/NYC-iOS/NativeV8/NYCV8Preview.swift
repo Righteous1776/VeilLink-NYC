@@ -668,7 +668,7 @@ private struct NYCV8SessionScreen: View {
                         }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                     }.buttonStyle(.plain).accessibilityLabel("Open offline city map").accessibilityIdentifier("nyc.map.minimap")
                     Spacer()
-                    if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.missionTitle{Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.missionTitle{Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
@@ -982,7 +982,7 @@ private struct NYCV8SessionScreen: View {
                 if pending{ProgressView().tint(.yellow).scaleEffect(0.8)}
                 else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold)).foregroundColor(selected ? .black:.white)}
             }.frame(width:44,height:44)
-        }.buttonStyle(V10HUDButtonStyle()).accessibilityLabel(candidate.label)
+        }.buttonStyle(V10HUDButtonStyle()).accessibilityLabel(tr(candidate.label))
          .accessibilityIdentifier("nyc.mode."+candidate.rawValue)
          .accessibilityValue(selected ? "Selected":pending ? "Pending":model.rejectedMode==candidate ? "Rejected: "+model.mobilityStatus:"Available")
          .animation(V10HUDMotion.selection(reduced),value:selected)
@@ -1817,9 +1817,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
             poses:facadeComparison ? []:frame.actors.pedestrians,ready:readyActorCells,dt:timestep) ?? 0
         streetTriangles+=pedestrianTriangles
-        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0) ?? 0
-        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying) ?? 0
-        streetTriangles+=personRenderer?.drawParked(encoder:encoder,params:params,mode:cameraMode,vehicles:facadeComparison ? []:frame.parkedVehicles,ready:readyActorCells) ?? 0
+        let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0,paint:model.selectedPaint()) ?? 0
+        let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying,paint:model.selectedPaint()) ?? 0
+        streetTriangles+=personRenderer?.drawParked(encoder:encoder,params:params,mode:cameraMode,vehicles:facadeComparison ? []:frame.parkedVehicles,ready:readyActorCells,paint:model.selectedPaint()) ?? 0
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}

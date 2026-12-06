@@ -208,6 +208,8 @@ struct V10MapCanvas:View {
     let center:SIMD2<Double>
     let scale:Double
     var detailed=false
+    @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
+    private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
         Canvas {context,size in
             let w=Double(size.width),h=Double(size.height),s=max(0.015,scale)
@@ -269,12 +271,12 @@ struct V10MapCanvas:View {
         .overlay(alignment:.topLeading){Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
         .overlay(alignment:.bottomLeading){
             if detailed {
-                Text(map.transitError != nil ? "Bus stops unavailable" : "B · Simulated bus stop (not MTA)")
+                Text(tr(map.transitError != nil ? "Bus stops unavailable" : "B · Simulated bus stop (not MTA)"))
                     .font(.system(size:9,weight:.medium)).padding(5).background(.black.opacity(0.7)).foregroundColor(.cyan)
                     .allowsHitTesting(false)
             }
         }
-        .overlay{if !map.ready{Text(map.error == nil ? "Loading offline map…":"Map unavailable").font(.caption2).padding(8).background(.black.opacity(0.7))}}
+        .overlay{if !map.ready{Text(tr(map.error == nil ? "Loading offline map…":"Map unavailable")).font(.caption2).padding(8).background(.black.opacity(0.7))}}
         .clipped()
     }
 }
@@ -285,6 +287,9 @@ struct V10FullMap:View{
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var panStart:SIMD2<Double>?
+    @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
+    private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
+    private func tr(_ value:String)->String{language.text(value)}
     init(map:V10OfflineMap,pose:V10MapPose,close:@escaping()->Void){self.map=map;self.pose=pose;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
     var body:some View{
         GeometryReader{g in
@@ -303,38 +308,38 @@ struct V10FullMap:View{
                         panStart=nil
                     })
                 HStack{
-                    VStack(alignment:.leading,spacing:3){Text("NEW YORK / ATLAS").font(.headline).accessibilityIdentifier("nyc.map.title");Text("Offline · tap waypoint · drag map").font(.caption2)}
+                    VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
                     Menu{
-                        if map.landmarks.isEmpty{Text("No source landmarks available")}
+                        if map.landmarks.isEmpty{Text(tr("No source landmarks available"))}
                         ForEach(map.landmarks){landmark in
                             Button{map.selectLandmark(landmark,pose:pose);center=SIMD2(landmark.x,landmark.z)}label:{Label(landmark.title,systemImage:map.profile.visited.contains(landmark.id) ? "checkmark.circle.fill":"mappin.circle")}
                         }
-                    }label:{Image(systemName:"mappin.and.ellipse")}.accessibilityLabel("Landmarks").accessibilityIdentifier("nyc.map.landmarks")
+                    }label:{Image(systemName:"mappin.and.ellipse")}.accessibilityLabel(tr("Landmarks")).accessibilityIdentifier("nyc.map.landmarks")
                     Menu{
-                        Text("Credits: \(map.profile.credits) · Discoveries: \(map.profile.visited.count)")
-                        Text("Taxi: \(map.profile.taxiCompleted) · Tours: \(map.profile.tourCompleted) · Photos: \(map.profile.photos)")
+                        Text(language == .simplifiedChinese ? "积分：\(map.profile.credits) · 已发现：\(map.profile.visited.count)":"Credits: \(map.profile.credits) · Discoveries: \(map.profile.visited.count)")
+                        Text(language == .simplifiedChinese ? "出租车：\(map.profile.taxiCompleted) · 观光：\(map.profile.tourCompleted) · 摄影：\(map.profile.photos)":"Taxi: \(map.profile.taxiCompleted) · Tours: \(map.profile.tourCompleted) · Photos: \(map.profile.photos)")
                         if let mission=map.missionTitle{
                             Text(mission)
-                            Button("Navigate to current stop"){map.resumeMission(pose:pose)}
-                            Button("Cancel mission",role:.destructive){map.cancelMission()}
+                            Button(tr("Navigate to current stop")){map.resumeMission(pose:pose)}
+                            Button(tr("Cancel mission"),role:.destructive){map.cancelMission()}
                         }else{
-                            Button("Start taxi service"){map.beginMission(.taxi,pose:pose)}
-                            Button("Start city tour"){map.beginMission(.tour,pose:pose)}
+                            Button(tr("Start taxi service")){map.beginMission(.taxi,pose:pose)}
+                            Button(tr("Start city tour")){map.beginMission(.tour,pose:pose)}
                         }
                         Divider()
                         ForEach(map.profile.achievements,id:\.self){achievement in Label(achievement,systemImage:"trophy")}
-                    }label:{Image(systemName:"person.crop.circle")}.accessibilityLabel("Explorer profile").accessibilityIdentifier("nyc.map.profile")
-                    Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}.accessibilityLabel("Zoom out").accessibilityIdentifier("nyc.map.zoomOut")
-                    Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}.accessibilityLabel("Zoom in").accessibilityIdentifier("nyc.map.zoomIn")
-                    Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel("Center on player").accessibilityIdentifier("nyc.map.center")
-                    Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel("Clear route").accessibilityIdentifier("nyc.map.clear")
-                    Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel("Close map").accessibilityIdentifier("nyc.map.close")
+                    }label:{Image(systemName:"person.crop.circle")}.accessibilityLabel(tr("Explorer profile")).accessibilityIdentifier("nyc.map.profile")
+                    Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}.accessibilityLabel(tr("Zoom out")).accessibilityIdentifier("nyc.map.zoomOut")
+                    Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}.accessibilityLabel(tr("Zoom in")).accessibilityIdentifier("nyc.map.zoomIn")
+                    Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel(tr("Center on player")).accessibilityIdentifier("nyc.map.center")
+                    Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel(tr("Clear route")).accessibilityIdentifier("nyc.map.clear")
+                    Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel(tr("Close map")).accessibilityIdentifier("nyc.map.close")
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.missionTitle{Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
-                    HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(map.navigationText);if let meters=map.remainingMeters{Text("\(meters) m")}}}
+                    HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(tr(map.navigationText));if let meters=map.remainingMeters{Text("\(meters) m")}}}
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)

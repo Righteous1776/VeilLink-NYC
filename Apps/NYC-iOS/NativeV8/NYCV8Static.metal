@@ -774,6 +774,10 @@ vertex StaticOut nycV13CrowdIKVertex(uint vid [[vertex_id]],uint iid [[instance_
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
 }
 
+inline float3 v14RidePaint(float index){
+    const float3 palette[12]={float3(.80,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19),float3(.17,.37,.69),float3(.17,.34,.25),float3(.91,.90,.85),float3(.58,.31,.19),float3(.35,.20,.38),float3(.35,.45,.53),float3(.055,.065,.075)};
+    return palette[min(uint(clamp(index,0.0f,11.0f)),11u)];
+}
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
 vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],constant float4 &mode [[buffer(3)]],
@@ -799,6 +803,9 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ // Exact authored paint IDs from capture-actors.mjs/controllers.js.
+ // Preserve the original tyre, rim, seat, lamp and fittings RGB identifiers.
+ if((motor==0u && o.rgb==0x0078e8u)||(motor!=0u && o.rgb==0x355766u))o.color=v14RidePaint(offset.w);
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=200u+min(uint(b.w),3u);return o;
 }
 
@@ -832,7 +839,9 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=b.xy;o.uvValid=b.z;o.worldPosition=a.xyz;o.materialID=300u+min(part,5u);return o;
+ // This field is unused as a source RGB for the helicopter-specific fragment.
+ // Carry only the bounded livery selection; keep the original surface IDs.
+ o.rgb=min(uint(clamp(offset.w,0.0f,11.0f)),11u);o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=b.xy;o.uvValid=b.z;o.worldPosition=a.xyz;o.materialID=300u+min(part,5u);return o;
 }
 
 
@@ -910,14 +919,15 @@ fragment float4 nycV13DetailedActorFragment(StaticOut in [[stage_in]],depth2d<fl
  }else if(kind>=200u&&kind<204u){
     bool tire=in.rgb==0x202126u||in.rgb==0x252525u;
     bool alloy=in.rgb==0xaab6bdu||in.rgb==0x91a6b1u||in.rgb==0x58666eu;
-    rough=tire?.90f:alloy?.23f:.38f;metal=alloy?.70f:tire?0.0f:.35f;
+    bool painted=in.rgb==0x0078e8u||in.rgb==0x355766u;
+    rough=tire?.90f:alloy?.23f:painted?.19f:.38f;metal=alloy?.70f:tire?0.0f:painted?.52f:.35f;
     if(tire)base*=mix(1.0f,.82f+.30f*v11FilteredNoise(float2(p.y,p.z),85.0f),detail);
  }else if(kind>=300u&&kind<306u){
     // Port source createLoftedHelicopterMaterial in model-rest coordinates.
     // Fragment masks avoid interpolation across the original coarse mesh.
     uint part=kind-300u;
     float3 mn=normalize(float3(in.uv,in.uvValid));
-    float3 white=v9EnvRGB(0xf4f7fb),navy=v9EnvRGB(0x132c58),gold=v9EnvRGB(0xffbe28);
+    float3 white=v9EnvRGB(0xf4f7fb),navy=v9Decode(v14RidePaint(float(in.rgb))),gold=v9EnvRGB(0xffbe28);
     rough=.20f;metal=.35f;
     if(part==0u){
        float front=heliWindow(float2(p.z-1.74f,p.y-1.42f),float2(.76f,.42f),.14f)*step(.65f,p.z)*smoothstep(.022f,.036f,abs(p.x));
