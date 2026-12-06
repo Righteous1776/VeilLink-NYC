@@ -43,6 +43,13 @@ for(const [name,schema,cell,record] of packs){
   const attributes=verifyAttributePack(index,attributeData);
   if(name==='static'||name==='terrain'){
     const coverage=verifyLandmarkCoverage(index,data,materialData,attributeData,name);
+    if(name==='static'){
+      const signs=coverage['times-square-broadway'];
+      if(!signs||signs.fragments<=0||signs.families.billboard!==signs.fragments||signs.uvVertices!==signs.fragments*3)throw Error('original Broadway billboard geometry/material coverage');
+      const themes=new Set(p.materials.filter(m=>m.family==='billboard').map(m=>m.parameters.themeIndex));
+      if(themes.size!==6||![0,1,2,3,4,5].every(i=>themes.has(i)))throw Error('original billboard theme coverage');
+      console.log('Broadway source billboard fragments: '+signs.fragments);
+    }
     if(name==='terrain')console.log('Liberty HD geometry verified: '+JSON.stringify(verifyLibertyEnhancement(index.libertyEnhancement,index,coverage)));
     for(const key of ['empire-state','chrysler','statue-of-liberty'])if(coverage[key])console.log('Landmark restoration '+key+': '+JSON.stringify(coverage[key]));
   }
