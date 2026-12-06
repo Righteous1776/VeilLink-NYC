@@ -1,0 +1,73 @@
+{
+  "status": "staged_binary_render_pending",
+  "author": "ambientCG",
+  "license": "CC0-1.0",
+  "license_url": "https://docs.ambientcg.com/license/",
+  "width": 1024,
+  "height": 1024,
+  "materials": [
+    {
+      "id": "Asphalt021",
+      "source": "https://ambientcg.com/view?id=Asphalt021",
+      "archive_sha256": "fde354f78fc839a9642c68f2b1a47e4abd44a78e07889dbe8d32b007a2672ddb",
+      "maps": [
+        {
+          "role": "Color",
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "color_space": "sRGB"
+        },
+        {
+          "role": "NormalGL",
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "color_space": "linear"
+        },
+        {
+          "role": "Roughness",
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "color_space": "linear"
+        },
+        {
+          "role": "AmbientOcclusion",
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "color_space": "linear"
+        }
+      ]
+    },
+    {
+      "id": "Concrete012",
+      "source": "https://ambientcg.com/view?id=Concrete012",
+      "archive_sha256": "3424d5cbbab7191d5180f362de0792c99e6a1abd81b6eb3a431c4dfc52fefe7e",
+      "maps": [
+        {
+          "role": "Color",
+          "path": "Concrete012_1K-JPG_Color.jpg",
+          "bytes": 1283030,
+          "sha256": "413c279ef8720a71ae759ec13d7ed43f77d354b444a86e5f4099b495298943fd",
+          "color_space": "sRGB"
+        },
+        {
+          "role": "NormalGL",
+          "path": "Concrete012_1K-JPG_NormalGL.jpg",
+          "bytes": 2128204,
+          "sha256": "eea8b4c666ba532f8227190f5795cf1f4ae04294dc5405266e88831494faf52d",
+          "color_space": "linear"
+        },
+        {
+          "role": "Roughness",
+          "path": "Concrete012_1K-JPG_Roughness.jpg",
+          "bytes": 748263,
+          "sha256": "27564c67014ba2f0c9306495e1e90b1d281578ae3c5a514acd20c3b6975adb29",
+          "color_space": "linear"
+        }
+      ]
+    }
+  ]
+}
