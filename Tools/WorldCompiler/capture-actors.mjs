@@ -188,12 +188,23 @@ globalThis.nycCaptureActors=()=>{
     segments[id].push(...new Set(links.length?links:[id^1]));
   }
   if(originalCount===0||segments.length>500000)throw Error('pedestrian route count');
-  const g=buildPersonGeometry(1),pos=g.attributes.position,n=g.attributes.normal,skin=g.attributes.skin,hair=g.attributes.hairDelta;
+  const g=buildPersonGeometry(1),pos=g.attributes.position,n=g.attributes.normal,skin=g.attributes.skin,hair=g.attributes.hairDelta,extra=g.attributes.extra;
+  if(!hair||!extra||hair.count!==pos.count||extra.count!==pos.count)throw Error('V13 source morph attributes');
+  // Two formerly unused float lanes store exact unsigned 24-bit integers.
+  // Signed quantization: 8-bit hair deltas at 6 mm, 12-bit girth at 1/4096 m.
+  // No vertex stride, bone layout or asset filename change.
+  const quant=(v,scale,bits)=>{
+    const q=Math.round(v*scale),max=2**(bits-1);
+    if(!Number.isFinite(v)||q< -max||q>=max)throw Error('V13 person morph out of bounds');
+    return q<0?q+2*max:q;
+  };
   const person=[];
   for(let i=0;i<(g.index?g.index.count:pos.count);i++){
     const j=g.index?g.index.getX(i):i,amount=skin.getW(j)>=7?0:.4;
+    const hd=quant(hair.getX(j),1/.006,8)+256*quant(hair.getY(j),1/.006,8)+65536*quant(hair.getZ(j),1/.006,8);
+    const gd=quant(extra.getX(j),4096,12)+4096*quant(extra.getY(j),4096,12);
     person.push(pos.getX(j)+hair.getX(j)*amount,pos.getY(j)+hair.getY(j)*amount,pos.getZ(j)+hair.getZ(j)*amount,skin.getW(j),
-      n.getX(j),n.getY(j),n.getZ(j),0,skin.getX(j),skin.getY(j),skin.getZ(j),0);
+      n.getX(j),n.getY(j),n.getZ(j),hd,skin.getX(j),skin.getY(j),skin.getZ(j),gd);
   }
   const flat=()=>0,rig=new PersonRig({seed:0.42,scale:1,female:false,girth:1,hair:.2});
   rig.reset(0,0,0,flat);
