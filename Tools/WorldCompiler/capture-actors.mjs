@@ -236,7 +236,32 @@ globalThis.nycCaptureActors=()=>{
     });
     return out;
   }
-  const bikeMesh=flatten(bike.mesh,new Map([[bike.frontWheel,1],[bike.rearWheel,2],[bike.crankPivot,3]]));
+  const bikeGroups=new Map([[bike.frontWheel,1],[bike.rearWheel,2],[bike.crankPivot,3]]);
+  const bikeBaseVertices=flatten(bike.mesh,bikeGroups).length/12;
+  const bikeMetal=new THREE.MeshStandardMaterial({color:0xe0e8f0});
+  const bikeRubber=new THREE.MeshStandardMaterial({color:0x181a1e});
+  const bikeTrim=new THREE.MeshStandardMaterial({color:0x3e4852});
+  const bikeAdd=(root,g,m,x,y,z,rx=0,rz=0)=>{
+    const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.rotation.set(rx,0,rz);root.add(o);
+  };
+  // Spokes and hubs belong to the existing animated wheel groups.
+  for(const wheel of [bike.frontWheel,bike.rearWheel]){
+    bikeAdd(wheel,new THREE.CylinderGeometry(.035,.035,.115,16),bikeMetal,0,0,0,0,Math.PI/2);
+    for(let i=0;i<12;i++){
+      const a=i*Math.PI*2/12;
+      bikeAdd(wheel,new THREE.CylinderGeometry(.004,.004,.285,6),bikeMetal,0,Math.cos(a)*.145,Math.sin(a)*.145,a);
+    }
+  }
+  for(const side of [-1,1]){
+    bikeAdd(bike.leanPivot,new THREE.CylinderGeometry(.025,.025,.095,12),bikeRubber,side*.195,.98,.40,0,Math.PI/2);
+    bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.028,.025,.10),bikeTrim,side*.18,.975,.45);
+    bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.024,.025,.55),bikeTrim,side*.05,.39,-.31,-.15);
+  }
+  bikeAdd(bike.leanPivot,new THREE.CylinderGeometry(.045,.045,.18,12),bikeTrim,0,.37,-.145,0,Math.PI/2);
+  bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.075,.06,.065),bikeRubber,0,.96,.48);
+  const bikeMesh=flatten(bike.mesh,bikeGroups);
+  const bikeDetailVertices=bikeMesh.length/12-bikeBaseVertices;
+  if(bikeDetailVertices<=0||bikeDetailVertices%3)throw Error('V13 bicycle detail geometry');
   const motor=new THREE.Group(),mat=(color)=>new THREE.MeshStandardMaterial({color});
   const paint=mat(0x355766),metal=mat(0xaab6bd),rubber=mat(0x202126),seat=mat(0x353238);
   const front=new THREE.Group(),rear=new THREE.Group();
@@ -302,7 +327,30 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose,motorBaseVertices,motorDetailVertices}};
+  const heliBaseVertices=heli.length/12;
+  function heliFitting(g,part){
+    const p=g.attributes.position,n=g.attributes.normal;
+    for(let i=0;i<(g.index?g.index.count:p.count);i++){
+      const j=g.index?g.index.getX(i):i;
+      heli.push(p.getX(j),p.getY(j),p.getZ(j),part,n.getX(j),n.getY(j),n.getZ(j),0,0,0,0,0);
+    }
+  }
+  // Civilian sightseeing model only: boarding handles, cabin exterior trim,
+  // skids and roof fairing surface details, all attached to the static body.
+  for(const side of [-1,1]){
+    for(const z of [-.65,.55]){
+      heliFitting(new THREE.BoxGeometry(.055,.055,.24).translate(side*1.10,1.05,z),3);
+    }
+    for(const z of [-.7,.55]){
+      heliFitting(new THREE.BoxGeometry(.145,.045,.24).translate(side*1.02,.30,z),3);
+    }
+    for(const z of [-.95,-.73,-.51,-.29]){
+      heliFitting(new THREE.BoxGeometry(.055,.12,.06).translate(side*.55,2.18,z),5);
+    }
+  }
+  const heliDetailVertices=heli.length/12-heliBaseVertices;
+  if(heliDetailVertices!==16*36)throw Error('V13 helicopter detail span');
+  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,heliBaseVertices,heliDetailVertices,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose,bikeBaseVertices,bikeDetailVertices,motorBaseVertices,motorDetailVertices}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
