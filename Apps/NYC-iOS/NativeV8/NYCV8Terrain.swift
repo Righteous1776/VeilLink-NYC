@@ -19,7 +19,7 @@ final class V8TerrainRenderer {
     private(set) var activeReady=false
     private(set) var expectedTriangles=0
     init(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain,reserve:reserve)}
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState)->Int {
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int {
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         let radius=pressure>=2 ? 1:pressure==1 ? 3:4
         var demands=[V8LineStore.Demand]()
@@ -38,11 +38,17 @@ final class V8TerrainRenderer {
         var total=0
         libertyTriangles=0
         let diagnose=ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
+        func allocate(_ base:UnsafeRawPointer,_ bytes:Int)->MTLBuffer?{
+            let finish:(() -> Void)?
+            if let reserveGPU{guard let admitted=reserveGPU(bytes) else{return nil};finish=admitted}else{finish=nil}
+            defer{finish?()}
+            return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
+        }
         for chunk in snap.chunks where !chunk.vertices.isEmpty {
             if buffers[chunk.id]==nil {
                 buffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
                     guard let p=ptr.baseAddress else{return nil}
-                    return device.makeBuffer(bytes:p,length:chunk.bytes,options:.storageModeShared)
+                    return allocate(p,chunk.bytes)
                 }
                 if buffers[chunk.id]==nil {error="Outer terrain GPU allocation failed"}
             }
@@ -51,12 +57,12 @@ final class V8TerrainRenderer {
                 if attributeBuffers[chunk.id]==nil{
                     attributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
                         guard let base=raw.baseAddress else{return nil}
-                        return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+                        return allocate(base,raw.count)
                     }
                 }
                 guard let a=attributeBuffers[chunk.id] else{error="Terrain attribute GPU allocation failed";continue}
                 if !chunk.materialIDs.isEmpty {
-                    guard materials.bind(chunk,device:device,encoder:encoder) else{error="Terrain material GPU allocation failed";continue}
+                    guard materials.bind(chunk,device:device,encoder:encoder,reserve:reserveGPU) else{error="Terrain material GPU allocation failed";continue}
                     encoder.setRenderPipelineState(materialPipeline)
                 }else{encoder.setRenderPipelineState(attributePipeline)}
                 encoder.setVertexBuffer(a,offset:0,index:4)

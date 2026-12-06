@@ -1450,10 +1450,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation)
+        if allocationDeferred{model.requestTrim();return}
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot) else {fatal("Shadow depth target allocation or encoding failed");return}
+            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation) else {
+            if allocationDeferred{model.requestTrim();return}
+            fatal("Shadow depth target allocation or encoding failed");return
+        }
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
@@ -1525,7 +1529,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if !chunk.attributes.isEmpty {
                 guard let attributes=staticAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
-                    guard staticMaterials.bind(chunk,device:device,encoder:encoder) else{allocationError=true;continue}
+                    guard staticMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
                     encoder.setRenderPipelineState(materialPipeline)
                 }else{encoder.setRenderPipelineState(attributePipeline)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)
@@ -1543,7 +1547,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if !chunk.attributes.isEmpty {
                 guard let attributes=sceneryAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
-                    guard sceneryMaterials.bind(chunk,device:device,encoder:encoder) else{allocationError=true;continue}
+                    guard sceneryMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
                     encoder.setRenderPipelineState(materialPipeline)
                 }else{encoder.setRenderPipelineState(attributePipeline)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)
@@ -1566,7 +1570,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
             streetTriangles += chunk.vertices.count/3
         }
-        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline) ?? 0
+        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation) ?? 0
         encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // Source-scale analytic waves; no shoreline geometry or physics change.
@@ -1613,6 +1617,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
         streetTriangles+=steamPuffs*2
         encoder.endEncoding()
+        // An allocation denied mid-encode is not a valid partial world frame.
+        if allocationDeferred{model.requestTrim();return}
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= 0.25
         if shouldReport {

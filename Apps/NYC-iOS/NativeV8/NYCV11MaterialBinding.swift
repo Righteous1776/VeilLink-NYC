@@ -9,16 +9,25 @@ final class V11MaterialBinding {
     var bytes:Int{(table?.length ?? 0)+ids.values.reduce(0){$0+$1.length}}
     func clear(){table=nil;ids.removeAll()}
     func retain(_ cells:Set<V8CellID>){ids=ids.filter{cells.contains($0.key)}}
-    func bind(_ chunk:V8LineChunk,device:MTLDevice,encoder:MTLRenderCommandEncoder)->Bool{
+    func bind(_ chunk:V8LineChunk,device:MTLDevice,encoder:MTLRenderCommandEncoder,reserve:((Int)->(() -> Void)?)?=nil)->Bool{
         guard !chunk.materialIDs.isEmpty,chunk.materialIDs.count==chunk.vertices.count/3,!chunk.materialTable.isEmpty else{return false}
         if table==nil {
+            let bytes=chunk.materialTable.count*V11MaterialGPU.vectorsPerMaterial*16
+            let finish:(() -> Void)?
+            // Include the temporary CPU packing buffer as well as the GPU buffer.
+            if let reserve{guard let admitted=reserve(bytes*2) else{return false};finish=admitted}else{finish=nil}
+            defer{finish?()}
             let values=chunk.materialTable.flatMap(V11MaterialGPU.encode)
             table=values.withUnsafeBufferPointer{ptr in
                 guard let base=ptr.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:ptr.count*16,options:.storageModeShared)
             }
         }
+        guard table != nil else{return false}
         if ids[chunk.id]==nil {
+            let finish:(() -> Void)?
+            if let reserve{guard let admitted=reserve(chunk.materialIDs.count*2) else{return false};finish=admitted}else{finish=nil}
+            defer{finish?()}
             ids[chunk.id]=chunk.materialIDs.withUnsafeBufferPointer{ptr in
                 guard let base=ptr.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:ptr.count*2,options:.storageModeShared)

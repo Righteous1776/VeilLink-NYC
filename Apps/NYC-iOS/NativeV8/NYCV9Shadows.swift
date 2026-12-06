@@ -59,15 +59,24 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil)->MTLTexture? {
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil)->MTLTexture? {
         let size=legacy ? 1:2048
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
+        func allocate()->MTLTexture?{
+            let finish:(() -> Void)?
+            if let reserve{guard let admitted=reserve(size*size*4) else{return nil};finish=admitted}else{finish=nil}
+            defer{finish?()}
+            return device.makeTexture(descriptor:desc)
+        }
         let target:MTLTexture?
         if let slot=frameSlot,targets.indices.contains(slot) {
-            if targets[slot]?.width != size {targets[slot]=device.makeTexture(descriptor:desc)}
+            if targets[slot]?.width != size {
+                guard let next=allocate() else{return nil}
+                targets[slot]=next
+            }
             target=targets[slot]
-        } else {target=device.makeTexture(descriptor:desc)}
+        } else {target=allocate()}
         guard let target else{return nil}
         let pass=MTLRenderPassDescriptor()
         pass.depthAttachment.texture=target;pass.depthAttachment.loadAction = .clear

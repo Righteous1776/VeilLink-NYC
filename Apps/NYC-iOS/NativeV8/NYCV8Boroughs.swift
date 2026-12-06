@@ -95,7 +95,13 @@ final class V8BoroughRenderer {
         }
         command.commit()
     }
-    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int)->Draw? {
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil)->Draw? {
+        func allocate(_ bytes:Int,_ make:()->MTLBuffer?)->MTLBuffer?{
+            let finish:(() -> Void)?
+            if let reserveGPU{guard let admitted=reserveGPU(bytes) else{return nil};finish=admitted}else{finish=nil}
+            defer{finish?()}
+            return make()
+        }
         let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
         var demands=[V8LineStore.Demand]()
         let radius=pressure>=2 ? 1:pressure==1 ? 3:4
@@ -133,10 +139,10 @@ final class V8BoroughRenderer {
             else {
                 let next=vertices.withUnsafeBufferPointer{p -> MTLBuffer? in
                     guard let base=p.baseAddress else{return nil}
-                    return device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)
+                    return allocate(p.count*16){device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)}
                 }
                 if let next {buffer=next;count=vertices.count/4;previous=ids}
-                else {buffer=nil;count=0;previous.removeAll();error="Borough GPU allocation failed"}
+                else {error="Borough GPU allocation failed";return nil}
             }
         }
         gpuBytes=(buffer?.length ?? 0)+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}
@@ -145,9 +151,10 @@ final class V8BoroughRenderer {
         let required=count*4
         if (scratchIndices[frameSlot]?.length ?? 0)<required {
             let capacity=max(4096,((required+4095)/4096)*4096)
-            scratchIndices[frameSlot]=device.makeBuffer(length:capacity,options:.storageModePrivate)
+            guard let next=allocate(capacity,{device.makeBuffer(length:capacity,options:.storageModePrivate)}) else{error="Borough compute scratch allocation failed";return nil}
+            scratchIndices[frameSlot]=next
         }
-        if scratchArgs[frameSlot]==nil {scratchArgs[frameSlot]=device.makeBuffer(length:16,options:.storageModeShared)}
+        if scratchArgs[frameSlot]==nil {scratchArgs[frameSlot]=allocate(16){device.makeBuffer(length:16,options:.storageModeShared)}}
         guard let indices=scratchIndices[frameSlot],let args=scratchArgs[frameSlot],
               let compute=command.makeComputeCommandEncoder() else {
             error="Borough compute scratch allocation failed";return nil
