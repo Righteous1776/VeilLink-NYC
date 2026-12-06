@@ -422,7 +422,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
 // swatches, retaining original lamp emission and shared instance transforms.
 fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
     bool lens=in.rgb>=0xfefdf1u&&in.rgb<=0xfefdf3u;
-    if(in.legacy>.5f)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
+    if(in.legacy>.5f&&in.materialID!=34u)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
     if(lens){
         float night=smoothstep(.4f,1.1f,e.state.x);
         float3 day=v9EnvRGB(in.rgb==0xfefdf1u?0x8f918c:0xd4d2c8);
@@ -441,6 +441,7 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float ladder=max(step(min(u.x,1-u.x),max(.065f,fwidth(u.x)*.5f)),step(abs(fract(u.y*8.0f+.5f)-.5f),max(.07f,fwidth(u.y)*4.0f)));
         float coverage=part==0u?max(max(bars.x,bars.y),frame):part==2u?1.0f:part==4u?ladder:guard;
         if(coverage<.5f)discard_fragment();
+        if(in.legacy>.5f)return float4(in.color,1);
     }
     if(in.materialID>=28u&&in.materialID<=32u){
         constexpr sampler fascia(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
