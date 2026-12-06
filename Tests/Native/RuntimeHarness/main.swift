@@ -467,9 +467,9 @@ for invalid in [[(bytes:0,multiplier:2)],[(bytes:1,multiplier:5)],[(bytes:bootst
 print("V13 PERF10 bootstrap declared file reservation: exact boundary, multiplier and overflow rejection PASS")
 
 let residentLedger=V12ResourceAuthority()
-let sharedGPU=NSObject(),oldGPU=NSObject(),newGPU=NSObject()
+let sharedGPU=NSObject(),retiredGPUObject=NSObject(),newGPU=NSObject()
 let sharedRef=V12ResourceAuthority.TrackedGPUResource(object:sharedGPU,bytes:100)
-let oldRef=V12ResourceAuthority.TrackedGPUResource(object:oldGPU,bytes:200)
+let oldRef=V12ResourceAuthority.TrackedGPUResource(object:retiredGPUObject,bytes:200)
 let newRef=V12ResourceAuthority.TrackedGPUResource(object:newGPU,bytes:300)
 residentLedger.updateTrackedGPUResident([sharedRef,oldRef,sharedRef])
 precondition(residentLedger.snapshot().trackedGPUResidentBytes==300)

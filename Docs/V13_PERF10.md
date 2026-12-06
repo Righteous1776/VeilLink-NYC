@@ -104,3 +104,6 @@ Current milestone: 10A00 (inventory/measurement contract) PLANNED, 10B–10H OPE
 - Add Linux Swift 6.2 container gate for the actual governor and Foundation runtime harness, parallel to C++/Node/world jobs and independent of macOS queue. Downstream device and simulator jobs require it; macOS source check remains mandatory. Toolchain/container availability and full Linux portability must be validated by CI, not assumed.
 - Fix heavyweight bootstrap result publication order: release creation reservation before publishing completed resident assets. Add real asynchronous worker test for reservation during load, zero allocation tickets on receipt and single result consumption.
 - Preserve pre-recording battery monitor state when a capacity-stopped trace is restarted before the next health poll. Device-specific behavior remains to be validated. No changes to fidelity or release metadata; physical-device, full same-SHA simulator and signing gates remain open.
+
+## 10H02B — Linux regression compile blocker
+- Run 47612447358 / job 145964946181 used Swift 6.2.4, governor groups 5/5 passed; runtime harness compilation failed on duplicate top-level `oldGPU` test fixture name. Rename the tracked resource object without changing assertions or production behavior. Runtime execution and downstream iOS acceptance remain pending; no bypass of failed gate.
