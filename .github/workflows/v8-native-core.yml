@@ -303,6 +303,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          node Tools/Release/analyze-v12-device.mjs --self-test
           python Tests/Native/scenery-transfer-test.py
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium

@@ -21,6 +21,36 @@ function analyze(data, expectedSha) {
   const fps=[],modeSeconds=Object.fromEntries(modes.map(m=>[m,0])),distances={},memory={},audio={samples:0,spatialEnabled:0,headTrackingRequested:0,engineRunning:0,interrupted:0,outputTypes:[]},thermal={},pressure={};
   const modeFrames=Object.fromEntries(modes.map(m=>[m,0]));
   let cpuCount=0,gpuCount=0,slowIntervals=0,continuousIntervals=0;
+  const perf={samples:0,resourceSamples:0,lowPowerSeconds:0,thermalSeconds:{},targetSeconds:{},resource:{},battery:{knownSamples:0,unpluggedSeconds:0,netUnpluggedPercentagePoints:0,chargingOrUnknownIntervals:0},denials:{allocationMax:null,ioMax:null}};
+  const resourceKeys=["nearCPU","coarseCPU","nearGPU","coarseGPU","hdr","shadow","metalAllocated","headroom","nearBudget","pendingIO"];
+  function range(key,v){const m=perf.resource[key]??{min:v,max:v,samples:0};m.min=Math.min(m.min,v);m.max=Math.max(m.max,v);m.samples++;perf.resource[key]=m;}
+  function optionalPerf(s,p){
+    assert(p&&count(p.targetFPS)&&p.targetFPS>=1&&p.targetFPS<=240&&typeof p.lowPowerMode==="boolean","invalid PERF10 cadence");
+    assert(p.batteryLevel==null||(finite(p.batteryLevel)&&p.batteryLevel<=1),"invalid PERF10 battery");
+    assert(p.batteryState==null||[1,2,3].includes(p.batteryState),"invalid PERF10 battery state");
+    assert(["leasedBytes","ioBytes","unfinishedIO","allocationDenied","ioDenied"].every(k=>count(p[k])),"invalid PERF10 ledger");
+    assert((p.resource==null)===(p.resourceAgeSeconds==null),"invalid PERF10 resource age");
+    if(p.resource!=null){
+      const r=p.resource;
+      assert(finite(p.resourceAgeSeconds)&&p.resourceAgeSeconds<=2.5&&r.epoch===s.epoch&&finite(r.timestamp)&&resourceKeys.every(k=>count(r[k])),"invalid PERF10 resource");
+      if(s.metalAllocated!=null)assert(s.metalAllocated===r.metalAllocated,"PERF10 Metal mismatch");
+      if(s.cacheBytes!=null)assert(s.cacheBytes===r.nearCPU+r.coarseCPU,"PERF10 cache mismatch");
+      perf.resourceSamples++;for(const k of resourceKeys)range(k,r[k]);
+    }
+    perf.samples++;for(const k of ["leasedBytes","ioBytes","unfinishedIO"])range(k,p[k]);
+    perf.denials.allocationMax=Math.max(perf.denials.allocationMax??0,p.allocationDenied);
+    perf.denials.ioMax=Math.max(perf.denials.ioMax??0,p.ioDenied);
+    if(p.batteryLevel!=null)perf.battery.knownSamples++;
+    const q=prior?.perf10;
+    if(s.continuous&&q){
+      if(p.lowPowerMode&&q.lowPowerMode)perf.lowPowerSeconds+=s.duration;
+      if(p.targetFPS===q.targetFPS)perf.targetSeconds[p.targetFPS]=(perf.targetSeconds[p.targetFPS]??0)+s.duration;
+      if(p.batteryState===1&&q.batteryState===1&&p.batteryLevel!=null&&q.batteryLevel!=null){
+        perf.battery.unpluggedSeconds+=s.duration;
+        perf.battery.netUnpluggedPercentagePoints+=(q.batteryLevel-p.batteryLevel)*100;
+      }else perf.battery.chargingOrUnknownIntervals++;
+    }
+  }
   for(const s of t.samples){
     assert(finite(s.elapsed)&&finite(s.duration)&&count(s.epoch)&&count(s.completed)&&count(s.submitted)&&count(s.backpressure)&&modes.includes(s.mode)&&typeof s.active==="boolean"&&typeof s.continuous==="boolean","invalid sample");
     assert(count(s.cpuCount)&&count(s.gpuCount)&&s.gpuCount<=s.cpuCount,"invalid interval frame count");
@@ -52,12 +82,24 @@ function analyze(data, expectedSha) {
       assert(a.epoch===s.epoch&&Array.isArray(a.outputTypes)&&a.outputTypes.every(x=>typeof x==="string"&&x.length<=128)&&["routeSpatial","headTrackingRequested","engineRunning","wanted","interrupted"].every(k=>typeof a[k]==="boolean"),"invalid audio");
       audio.samples++;audio.spatialEnabled+=Number(a.routeSpatial);audio.headTrackingRequested+=Number(a.headTrackingRequested);audio.engineRunning+=Number(a.engineRunning);audio.interrupted+=Number(a.interrupted);audio.outputTypes=[...new Set([...audio.outputTypes,...a.outputTypes])].sort();
     }
+    if(s.continuous&&prior?.thermal===s.thermal)perf.thermalSeconds[s.thermal]=(perf.thermalSeconds[s.thermal]??0)+s.duration;
+    if(s.perf10!=null)optionalPerf(s,s.perf10);
     prior=s;
+  }
+  let presentation=null;
+  if(t.presentation!=null){
+    const p=t.presentation;
+    assert(["registered","observed","rejected","longFrames","estimatedMissedSlots"].every(k=>count(p[k]))&&p.observed+p.rejected<=p.registered,"invalid presentation counters");
+    const intervals=hist(p.intervals);
+    assert(intervals.count<=Math.max(0,p.observed-1)&&p.longFrames<=intervals.count,"invalid presentation interval count");
+    assert(intervals.count?finite(p.maxIntervalMS)&&p.maxIntervalMS>0:p.maxIntervalMS==null,"invalid presentation maximum");
+    assert(p.longFrames===p.intervals.bins.slice(201).reduce((a,b)=>a+b,0),"invalid long-frame count");
+    presentation={registered:p.registered,observed:p.observed,rejected:p.rejected,callbackCoverage:p.registered?p.observed/p.registered:null,unobserved:p.registered-p.observed-p.rejected,intervals,longFrames:p.longFrames,estimatedMissedSlots:p.estimatedMissedSlots,maxIntervalMS:p.maxIntervalMS??null};
   }
   const cpu=hist(t.cpu),gpu=hist(t.gpu);assert(cpu.count>=cpuCount&&gpu.count>=gpuCount&&gpu.count<=cpu.count,"histogram count mismatch");
   const modePerformance=Object.fromEntries(modes.map(m=>[m,{seconds:modeSeconds[m],frames:modeFrames[m],weightedFPS:modeSeconds[m]>0?modeFrames[m]/modeSeconds[m]:null}]));
   const evidenceCoverage={activeSeconds:seconds,continuousIntervals,slowIntervalsBelow29FPS:slowIntervals,validGPUTimingFraction:cpu.count?gpu.count/cpu.count:null};
-  return {schema:1,modePerformance,evidenceCoverage,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release."]};
+  return {schema:1,modePerformance,evidenceCoverage,perf10:perf.samples?perf:null,presentation,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release.","PERF10 battery delta is a signed percentage-point proxy across continuous unplugged endpoints, not joules or watts. Thermal/target duration counts matching endpoints only; transitions and missing data remain unclassified. Presentation slots are estimates, not OS-confirmed dropped frames."]};
 }
 function selfTest(analyze){
   const sha="a".repeat(40),bins=Array(501).fill(0);bins[10]=30;
@@ -67,7 +109,19 @@ function selfTest(analyze){
   for(const mutate of [x=>x.device.commit="b".repeat(40),x=>x.deviceTrace.samples[1].completedFPS=60,x=>x.deviceTrace.samples[2].continuous=true,x=>x.deviceTrace.cpu.count=31]){
     const bad=JSON.parse(JSON.stringify(fixture));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid trace accepted");
   }
-  return "Device QA analyzer self-test PASS: weighted FPS, gaps, tick rate, histogram, memory, stale SHA and invalid samples.";
+  const modern=JSON.parse(JSON.stringify(fixture));
+  const p={targetFPS:30,lowPowerMode:true,batteryLevel:.8,batteryState:1,leasedBytes:100,ioBytes:50,unfinishedIO:1,allocationDenied:2,ioDenied:3};
+  modern.deviceTrace.samples[0].perf10=p;
+  modern.deviceTrace.samples[1].perf10={...p,batteryLevel:.79,resourceAgeSeconds:.2,resource:{epoch:1,timestamp:10,nearCPU:10,coarseCPU:20,nearGPU:30,coarseGPU:40,hdr:50,shadow:60,metalAllocated:70,headroom:80,nearBudget:90,pendingIO:1}};
+  const presentBins=Array(501).fill(0);presentBins[34]=1;presentBins[240]=1;
+  modern.deviceTrace.presentation={registered:4,observed:3,rejected:0,longFrames:1,estimatedMissedSlots:6,intervals:{bins:presentBins,count:2},maxIntervalMS:120};
+  const m=analyze(modern,sha);
+  if(m.perf10.samples!==2||m.perf10.resourceSamples!==1||m.perf10.lowPowerSeconds!==1||m.perf10.targetSeconds[30]!==1||Math.abs(m.perf10.battery.netUnpluggedPercentagePoints-1)>1e-9||m.perf10.battery.unpluggedSeconds!==1||m.perf10.resource.nearCPU.max!==10||m.presentation.callbackCoverage!==.75||m.presentation.longFrames!==1||m.presentation.intervals.p99.ms!==120||m.presentation.unobserved!==1)throw Error("PERF10 fixture mismatch");
+  if(a.perf10!==null||a.presentation!==null)throw Error("legacy optional telemetry not preserved");
+  for(const mutate of [x=>x.deviceTrace.samples[0].perf10.batteryLevel=2,x=>x.deviceTrace.samples[1].perf10.resource.epoch=99,x=>x.deviceTrace.presentation.longFrames=0,x=>x.deviceTrace.presentation.observed=5,x=>x.deviceTrace.samples[1].perf10.resourceAgeSeconds=3]){
+    const bad=JSON.parse(JSON.stringify(modern));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid PERF10 accepted");
+  }
+  return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage and malformed evidence.";
 }
 if(process.argv[2]==='--self-test'){console.log(selfTest(analyze));}else{
  const [file,sha]=process.argv.slice(2);if(!file||!sha)throw Error('Usage: node analyze-v12-device.mjs blackbox.json exact-build-sha');if(statSync(file).size>64*1024*1024)throw Error('input exceeds 64 MiB');console.log(JSON.stringify(analyze(JSON.parse(readFileSync(file,'utf8')),sha),null,2));
