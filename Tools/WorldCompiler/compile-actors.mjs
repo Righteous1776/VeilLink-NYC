@@ -22,6 +22,8 @@ for(const name of ['suv','bus']){
 if(!capture.bus.some((v,i)=>i%9===2&&Math.abs(v)>5.5)||!capture.bus.some((v,i)=>i%9===8&&v===6))throw Error('original bus body/sign missing');
 if(!Number.isInteger(capture.busInteriorVertices)||capture.busInteriorVertices<360||capture.busInteriorVertices>=index.bus.vertices||capture.busInteriorVertices%3)throw Error('bus interior vertex span');
 index.busInteriorVertices=capture.busInteriorVertices;
+if(capture.busDetailVertices!==1512||capture.busDetailVertices>=capture.busInteriorVertices)throw Error('V13 bus detail suffix missing');
+index.busDetailVertices=capture.busDetailVertices;
 const sign=capture.busSign;
 if(!Array.isArray(sign)||sign.length!==256*64*4||!sign.every(v=>Number.isInteger(v)&&v>=0&&v<=255))throw Error('invalid original bus sign RGBA');
 const signBytes=Buffer.from(sign);
