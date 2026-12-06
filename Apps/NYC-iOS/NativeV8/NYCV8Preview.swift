@@ -217,19 +217,26 @@ final class NYCV8PreviewModel: ObservableObject {
     private let lock = NSLock()
     private var photoPending:UUID?
     private var photoToken:UUID?
+    private var photoDeadline:Double=0
     @Published private(set) var lastPhotoURL=V13PhotoCapture.latest()
     @Published private(set) var photoStatus="Ready"
     @Published private(set) var photoBusy=false
     func requestPhoto(){
         lock.lock()
         guard photoToken==nil,Self.candidateEnabled else{lock.unlock();return}
-        let token=UUID();photoToken=token;photoPending=token
+        let token=UUID();photoToken=token;photoPending=token;photoDeadline=ProcessInfo.processInfo.systemUptime+15
         lock.unlock()
         photoBusy=true;photoStatus="Waiting for qualified scene…"
     }
     func takePhotoRequest()->UUID?{
         lock.lock();defer{lock.unlock()}
         let token=photoPending;photoPending=nil;return token
+    }
+    func expirePendingPhoto(now:Double,cancel:Bool=false){
+        lock.lock()
+        guard let token=photoPending,cancel || now>=photoDeadline else{lock.unlock();return}
+        photoPending=nil;lock.unlock()
+        finishPhoto(token:token,url:nil,message:cancel ? "Photo canceled":"No qualified scene available")
     }
     func finishPhoto(token:UUID,url:URL?,message:String){
         lock.lock()
@@ -674,6 +681,7 @@ private struct NYCV8SessionScreen: View {
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
             model.sampleQAEvidence()
+            model.expirePendingPhoto(now:ProcessInfo.processInfo.systemUptime)
             let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
             recovery.sample(now:ProcessInfo.processInfo.systemUptime,active:!paused,healthy:healthy)
             if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,model.journal.eligibleForRecovery(),
@@ -706,14 +714,14 @@ private struct NYCV8SessionScreen: View {
     private var photoControls:some View{
         VStack{
             HStack{
-                Button{resetInput(cancel:true);photoMode=false}label:{Label("Exit photo",systemImage:"xmark.circle")}.accessibilityIdentifier("nyc.photo.exit")
+                Button{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}label:{Label("Exit photo",systemImage:"xmark.circle")}.accessibilityIdentifier("nyc.photo.exit")
                 Spacer()
                 Text(model.photoStatus).font(.caption2).accessibilityIdentifier("nyc.photo.status")
                 if let url=model.lastPhotoURL{
                     Button{
                         do{photoDocument=V13PNGDocument(data:try Data(contentsOf:url));photoExportError=nil;exportingPhoto=true}
                         catch{photoExportError=error.localizedDescription}
-                    }label:{Image(systemName:"square.and.arrow.up")}.accessibilityLabel("Export latest photo")
+                    }label:{Image(systemName:"square.and.arrow.up")}.accessibilityLabel("Export latest photo").accessibilityIdentifier("nyc.photo.export")
                     .fileExporter(isPresented:$exportingPhoto,document:photoDocument,contentType:.png,defaultFilename:"NYC-Photo"){result in
                         if case .failure(let error)=result{photoExportError=error.localizedDescription}
                     }
@@ -751,6 +759,9 @@ private struct NYCV8SessionScreen: View {
                                 settingsOpen=false
                             }.accessibilityIdentifier("nyc.runtime.nextLaunch")
                         }
+                        if V12RuntimeComposition.candidateEnabled{
+                             settingsAction("Photo mode",icon:"camera"){settingsOpen=false;resetInput(cancel:true);photoMode=true}.accessibilityIdentifier("nyc.settings.photo")
+                         }
                         settingsAction("Resume saved observer",icon:"arrow.clockwise"){
                             settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)
                         }.disabled(model.retiring || !NYCV8PreviewModel.hasSavedObserver())
@@ -765,9 +776,6 @@ private struct NYCV8SessionScreen: View {
                         settingsAction("Export black box",icon:"square.and.arrow.up"){
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
-                        if V12RuntimeComposition.candidateEnabled{
-                             settingsAction("Photo mode",icon:"camera"){settingsOpen=false;resetInput(cancel:true);photoMode=true}.accessibilityIdentifier("nyc.settings.photo")
-                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
                         settingsAction(model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off",icon:"waveform"){model.toggleVehicleHaptics()}.accessibilityIdentifier("nyc.settings.vehicleHaptics")
                         settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
