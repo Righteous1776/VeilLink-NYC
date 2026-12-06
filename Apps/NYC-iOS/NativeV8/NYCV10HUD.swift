@@ -78,7 +78,7 @@ struct V10TouchPedal:View {
     @State private var held=false
     private func release(){if held{held=false;action(false)}}
     var body:some View {
-        VStack(spacing:4){Image(systemName:icon).font(.title2);Text(title).font(.system(size:9,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)}
+        VStack(spacing:4){Image(systemName:icon).font(.title2);Text(V14Language.selected.text(title)).font(.system(size:9,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)}
         .frame(width:width,height:height)
         .background(held ? Color.yellow.opacity(0.65):Color.black.opacity(0.62),in:RoundedRectangle(cornerRadius:18))
         .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.white.opacity(held ? 0.65:0.24),lineWidth:1).allowsHitTesting(false))

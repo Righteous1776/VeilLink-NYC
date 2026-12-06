@@ -1,0 +1,10 @@
+# V14 integrated batches 03–08
+Scope selected from remaining V13 device feedback; no new world compilation or IPA dispatch per development policy.
+
+- 03: persistent English/Simplified Chinese selector; core settings, weather, vehicle labels and controls; stable accessibility identifiers and raw save values. Unmapped technical, map, mission, error and diagnostic strings still fall back to English.
+- 04: independent bounded effects/music levels; filtered rain and heel/sole transient, smooth walking/running footstep interval. Original procedural ambient music is opt-in; offline 16-second loop, no external recording. Cabin zone applied to helicopter and legacy sedan view.
+- 05: planted player gait accepts authoritative movement speed across skipped render snapshots; reduced exaggerated swing lift, tilt and elbow. No proof of exact audio/IK heel-strike synchronization yet.
+- 06: twelve deterministic paint variants, persistent player sedan preference, same paint for parked sedan, body/glass/trim shader paths agree; taxi yellow retained. No checkpoint or instance ABI change.
+- 07: near-detail bounded clear-coat highlight. Existing authored meshes retained. New third-party/high-poly geometry and bike/helicopter skin variants not implemented here.
+- 08: development Linux mobility/audio tests plus Apple planted-rig regression; existing full RC gates preserved. Full SDK, GPU, UI, physical A15 and perceptual listening validation must occur before certification. No full release triggered.
+- Remaining: real MTA import and same-version device QA, additional localization, audio fidelity listening and detailed vehicle geometry. Do not mark all eight batches 100% accepted solely on source commit.

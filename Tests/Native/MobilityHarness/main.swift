@@ -148,3 +148,11 @@ check(aircraftInput.effectiveFlightYaw>0 && aircraftInput.effectiveInput.x>0 && 
 aircraftInput.request(.walk)
 check(aircraftInput.effectiveFlightYaw==0,"pending mode clears yaw")
 print("V14 flight input ownership and release PASS")
+
+precondition(V14Language.english.text("Rain")=="Rain")
+precondition(V14Language.simplifiedChinese.text("Rain")=="雨天")
+precondition(V14Language.simplifiedChinese.text("unknown-key")=="unknown-key")
+precondition(V14VehiclePaint.allCases.count==12)
+precondition(Set((0..<200).map{V14VehiclePaint.traffic(UInt32($0))}).count==12)
+for paint in V14VehiclePaint.allCases{precondition(V14Language.simplifiedChinese.text(paint.label) != paint.label)}
+print("V14 bilingual controls and deterministic 12-color paint PASS")

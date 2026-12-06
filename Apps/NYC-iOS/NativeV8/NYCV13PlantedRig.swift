@@ -45,14 +45,20 @@ struct V13PlantedRig {
             f.ankle=ankle(f.plant,f.yaw,0,heel);f.swingYaw=f.yaw;feet[i]=f
         }
     }
-    mutating func update(x:Double,z:Double,ground:Double,heading:Double,dt:Double)->[SIMD4<Float>]{
+    mutating func update(x:Double,z:Double,ground:Double,heading:Double,dt:Double,authoritativeSpeed:Double?=nil)->[SIMD4<Float>]{
         guard [x,z,ground,heading,dt].allSatisfy({$0.isFinite}) else{reset();return []}
         let p=V(x,ground,z)
         if !placed || hypot(p.x-root.x,p.z-root.z)>3 || abs(p.y-root.y)>0.5{
             place(p,heading);return pose()
         }
         let d=Self.clamp(dt,0.0001,0.1);time+=d
-        let v=V((p.x-root.x)/d,0,(p.z-root.z)/d)
+        var v=V((p.x-root.x)/d,0,(p.z-root.z)/d)
+        // A renderer may skip simulation snapshots; displacement / render dt
+        // must not produce an artificial sprint or exaggerated arm motion.
+        if let speed=authoritativeSpeed,speed.isFinite,speed>=0{
+            let measured=simd_length(v)
+            if measured>1e-6{v*=min(1,speed/measured)}
+        }
         velocity+=(v-velocity)*(1-exp(-d/0.1));root=p
         let speed=simd_length(velocity),err=Self.wrap(heading-yaw)
         yaw=Self.wrap(yaw+Self.clamp(err,-3.4*d,3.4*d))
@@ -91,7 +97,7 @@ struct V13PlantedRig {
                 let end=ankle(f.target,f.targetYaw,strike,heel)
                 let ease=Self.mix(w*w*(3-2*w),Self.smooth(0.12,1,w),run)
                 let step=hypot(end.x-f.lift.x,end.z-f.lift.z)
-                let clearance=(0.03+0.055*min(1,step/0.9))*(1-run)+run*0.3+max(0,f.target.y-f.liftGround)*1.15
+                let clearance=(0.03+0.055*min(1,step/0.9))*(1-run)+run*0.18+max(0,f.target.y-f.liftGround)*1.15
                 let bump=Self.mix(sin(Double.pi*w)*(1.12-0.3*w),sin(Double.pi*pow(w,0.6)),run)
                 f.ankle=f.lift+(end-f.lift)*ease+V(0,clearance*bump,0)
                 f.pitch=f.liftPitch*(1-Self.smooth(0,0.5,w))+strike*Self.smooth(0.35,1,w)-0.12*gait*sin(Double.pi*w)*(1-run)
@@ -113,7 +119,7 @@ struct V13PlantedRig {
         let lateralL=(l.ankle.x-p.x)*cs-(l.ankle.z-p.z)*sn,lateralR=(r.ankle.x-p.x)*cs-(r.ankle.z-p.z)*sn
         let targetSway=sum>0.01 ? (l.contact*lateralL+r.contact*lateralR)/sum*0.42*gait*(1-run*0.6):0
         sway+=(targetSway-sway)*(1-exp(-d/0.12))
-        pelvisYaw=Self.clamp(-0.13*spread*gait,-0.13,0.13);pelvisRoll=0.045*gait*(l.contact-r.contact)*(1-run*0.5);pelvisTilt=0.035+0.035*gait+0.12*run
+        pelvisYaw=Self.clamp(-0.13*spread*gait,-0.13,0.13);pelvisRoll=0.045*gait*(l.contact-r.contact)*(1-run*0.5);pelvisTilt=0.035+0.035*gait+0.085*run
         let q=pelvisQ(),groundAvg=sum>0.01 ? (l.contact*l.plant.y+r.contact*r.plant.y)/sum:(l.plant.y+r.plant.y)*0.5
         let bend=Self.mix(Self.mix(0.997,0.989,gait),0.965,run)
         var target=groundAvg+ankleH+(thigh+shin)*bend+0.04-run*(0.075*max(l.stance,r.stance)-0.015),hard=Double.infinity
@@ -167,7 +173,7 @@ struct V13PlantedRig {
             let upper=chestQ*Self.q(V(0,0,1),side*(0.1+run*0.08-0.14))*Self.q(V(1,0,0),-flex)
             let shoulder=chestQ.act(shoulderBind-j1)+chest
             write(arm,upper,shoulder,shoulderBind)
-            let elbow=0.2+0.55*max(0,flex)+0.1*gait+run*1.05
+            let elbow=0.2+0.55*max(0,flex)+0.1*gait+run*0.72
             write(arm+1,upper*Self.q(V(1,0,0),-elbow),upper.act(foreBind-shoulderBind)+shoulder,foreBind)
             let hipBind=V(side*0.09,0.92,0),kneeBind=V(side*0.09,0.5,0),footBind=V(side*0.09,0.08,0),toeBind=V(side*0.09,0.02,0.135)
             let hip=body+hipOffset(side,q),fy=f.swing ? f.swingYaw:f.yaw

@@ -339,6 +339,13 @@ final class NYCV8PreviewModel: ObservableObject {
     private var weatherMode:V12WeatherMode = .automatic
     @Published private(set) var weatherLabel="Automatic weather"
     @Published private(set) var renderedWeatherPhase="pending"
+    @Published private(set) var vehiclePaint=V14VehiclePaint.selected
+    private var paintIndex=V14VehiclePaint.selected.rawValue
+    func setVehiclePaint(_ paint:V14VehiclePaint){
+        lock.lock();paintIndex=paint.rawValue;lock.unlock()
+        vehiclePaint=paint;UserDefaults.standard.set(paint.rawValue,forKey:V14VehiclePaint.key)
+    }
+    func selectedPaint()->Int{lock.lock();defer{lock.unlock()};return paintIndex}
     func setWeather(_ mode:V12WeatherMode){lock.lock();weatherMode=mode;lock.unlock();weatherLabel=mode.label}
     func publishRenderedWeather(_ phase:String,epoch:UInt64){
         guard journal.accepts(epoch),renderedWeatherPhase != phase else{return}
@@ -598,6 +605,12 @@ private struct NYCV8SessionScreen: View {
     // An in-game panel, not a system Menu whose presentation may be
     // invalidated by continuously published frame/HUD state.
     @State private var environmentOpen=false
+    @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
+    @AppStorage(V14AudioPreferences.effectsKey) private var effectsVolume=0.70
+    @AppStorage(V14AudioPreferences.musicKey) private var musicVolume=0.20
+    @AppStorage(V14AudioPreferences.musicEnabledKey) private var musicEnabled=false
+    private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
+    private func tr(_ text:String)->String{language.text(text)}
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
     @State private var performanceSettings=V13PerformanceSettings.selected
@@ -623,7 +636,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
+                            VStack(alignment:.leading,spacing:2){Text(tr("NEW YORK")).font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
                         }
                     }
                     Spacer()
@@ -634,7 +647,7 @@ private struct NYCV8SessionScreen: View {
                                 environmentOpen=true
                             }label:{
                                 if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
-                                else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
+                                else {Label(tr(model.timeLabel),systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
                             }.accessibilityIdentifier("nyc.time").accessibilityLabel("Time and weather").accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
                             Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel("Open map").accessibilityIdentifier("nyc.map.open")
                             Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel("Center camera")
@@ -657,12 +670,12 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.missionTitle{Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
-                        Text(model.indoorTitle ?? "PEDESTRIAN").font(.caption2).accessibilityIdentifier("nyc.interior.room")
+                        Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
-                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(model.reverseSelected ? "R · Reverse":"D · Drive").font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel("Change drive gear").accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel("Controller connected")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
+                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel("Change drive gear").accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel("Controller connected")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
                                 HStack(spacing:4){
                                     V10TouchPedal(title:"YAW L",icon:"arrow.counterclockwise",width:44,height:44){model.flightYaw(right:false,held:$0)}
@@ -675,7 +688,7 @@ private struct NYCV8SessionScreen: View {
                 if !model.mobilityStatus.isEmpty {
                     HStack(spacing:6){
                         if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
-                        Text(model.mobilityStatus).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mobility.message")
+                        Text(tr(model.mobilityStatus)).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mobility.message")
                         if model.requestedMode==nil{
                             Button{model.dismissMobilityMessage(model.mobilityStatus)}label:{
                                 Image(systemName:"xmark.circle.fill").font(.system(size:14)).frame(minWidth:44,minHeight:44)
@@ -820,7 +833,7 @@ private struct NYCV8SessionScreen: View {
             VStack(alignment:.leading,spacing:8){
                 HStack{
                     VStack(alignment:.leading,spacing:3){
-                        Text("TIME & WEATHER").font(.system(size:16,weight:.bold))
+                        Text(tr("TIME & WEATHER")).font(.system(size:16,weight:.bold))
                         Text("Applied: "+model.renderedWeatherPhase).font(.caption2).foregroundColor(.secondary)
                             .accessibilityIdentifier("nyc.weather.applied")
                     }
@@ -832,7 +845,7 @@ private struct NYCV8SessionScreen: View {
                 ScrollView{
                     HStack(alignment:.top,spacing:12){
                         VStack(alignment:.leading,spacing:5){
-                            Text("Time").font(.caption.bold()).foregroundColor(.secondary)
+                            Text(tr("Time")).font(.caption.bold()).foregroundColor(.secondary)
                             ForEach(V9TimeMode.allCases,id:\.rawValue){item in
                                 settingsAction(item.label,icon:model.timeLabel==item.label ? "checkmark.circle.fill":"clock"){
                                     model.setTime(item);environmentOpen=false
@@ -840,7 +853,7 @@ private struct NYCV8SessionScreen: View {
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading)
                         VStack(alignment:.leading,spacing:5){
-                            Text("Weather").font(.caption.bold()).foregroundColor(.secondary)
+                            Text(tr("Weather")).font(.caption.bold()).foregroundColor(.secondary)
                             ForEach(V12WeatherMode.allCases,id:\.rawValue){item in
                                 settingsAction(item.label,icon:model.weatherLabel==item.label ? "checkmark.circle.fill":"cloud"){
                                     model.setWeather(item);environmentOpen=false
@@ -861,7 +874,7 @@ private struct NYCV8SessionScreen: View {
             VStack(alignment:.leading,spacing:8) {
                 HStack {
                     VStack(alignment:.leading,spacing:2){
-                        Text("NYC SETTINGS").font(.system(size:16,weight:.bold))
+                        Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold))
                         Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer()
@@ -896,40 +909,51 @@ private struct NYCV8SessionScreen: View {
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
+                        Picker(tr("Language"),selection:$languageRaw){
+                            ForEach(V14Language.allCases,id:\.rawValue){item in Text(item.label).tag(item.rawValue)}
+                        }.pickerStyle(.segmented).accessibilityIdentifier("nyc.settings.language")
+                        Picker(tr("Vehicle paint"),selection:Binding(get:{model.vehiclePaint},set:{model.setVehiclePaint($0)})){
+                            ForEach(V14VehiclePaint.allCases,id:\.rawValue){item in Text(tr(item.label)).tag(item)}
+                        }.accessibilityIdentifier("nyc.settings.paint")
+                        Toggle(tr("Music"),isOn:$musicEnabled).accessibilityIdentifier("nyc.settings.music")
+                        Text(tr("Effects volume")).font(.caption)
+                        Slider(value:$effectsVolume,in:0...1).accessibilityLabel(tr("Effects volume")).accessibilityIdentifier("nyc.settings.effectsVolume")
+                        Text(tr("Music volume")).font(.caption)
+                        Slider(value:$musicVolume,in:0...1).accessibilityLabel(tr("Music volume")).accessibilityIdentifier("nyc.settings.musicVolume")
                         settingsAction(model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off",icon:"waveform"){model.toggleVehicleHaptics()}.accessibilityIdentifier("nyc.settings.vehicleHaptics")
                         settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
                         settingsAction("Trim cache",icon:"memorychip"){model.requestTrim();settingsOpen=false}
-                        Text("Performance · applies on resume").font(.caption).foregroundColor(.secondary)
+                        Text(tr("Performance · applies on resume")).font(.caption).foregroundColor(.secondary)
                         ForEach(V13PerformanceProfile.allCases,id:\.rawValue){option in
                             settingsAction(option.label,icon:performanceSettings.profile==option ? "checkmark.circle.fill":"circle"){
                                 performanceSettings.profile=option;applyPerformanceSettings()
                             }.accessibilityIdentifier("nyc.perf.profile."+option.rawValue)
                         }
                         if performanceSettings.profile == .custom{
-                            Picker("FPS limit",selection:$performanceSettings.customFPS){
-                                Text("30 FPS").tag(30);Text("60 FPS adaptive").tag(60)
+                            Picker(tr("FPS limit"),selection:$performanceSettings.customFPS){
+                                Text("30 FPS").tag(30);Text(tr("60 FPS adaptive")).tag(60)
                             }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.fps")
                             Stepper("Stream admissions: \(performanceSettings.customAdmissions)",value:$performanceSettings.customAdmissions,in:2...6)
                                 .accessibilityIdentifier("nyc.perf.admissions")
-                            Toggle("Allow expanded cache",isOn:$performanceSettings.customExpansion)
+                            Toggle(tr("Allow expanded cache"),isOn:$performanceSettings.customExpansion)
                                 .accessibilityIdentifier("nyc.perf.expansion")
-                            Text("Optional render scale").font(.caption2)
-                            Picker("Render scale",selection:Binding(get:{performanceSettings.customRenderScale ?? 100},set:{performanceSettings.customRenderScale=$0})){
+                            Text(tr("Optional render scale")).font(.caption2)
+                            Picker(tr("Render scale"),selection:Binding(get:{performanceSettings.customRenderScale ?? 100},set:{performanceSettings.customRenderScale=$0})){
                                 Text("100%").tag(100);Text("85%").tag(85);Text("70%").tag(70)
                             }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.scale")
-                            Text("Optional shadow resolution").font(.caption2)
-                            Picker("Shadow resolution",selection:Binding(get:{performanceSettings.customShadowSize ?? 2048},set:{performanceSettings.customShadowSize=$0})){
+                            Text(tr("Optional shadow resolution")).font(.caption2)
+                            Picker(tr("Shadow resolution"),selection:Binding(get:{performanceSettings.customShadowSize ?? 2048},set:{performanceSettings.customShadowSize=$0})){
                                 Text("2048").tag(2048);Text("1024").tag(1024)
                             }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.shadows")
                         }
                         Text("Requested cap: \(performanceSettings.requestedFPS) FPS · last applied: \(model.frameGovernor.snapshot().targetFPS) FPS")
                             .font(.caption2).foregroundColor(.secondary)
-                        Text("Safety limits always apply. Only explicit Custom selections reduce resolution or shadows.")
+                        Text(tr("Safety limits always apply. Only explicit Custom selections reduce resolution or shadows."))
                             .font(.caption2).foregroundColor(.secondary)
                         settingsAction("Reset performance defaults",icon:"arrow.counterclockwise"){
                             performanceSettings=V13PerformanceSettings();applyPerformanceSettings()
                         }.accessibilityIdentifier("nyc.perf.reset")
-                        Text("World cache preference · restart to apply").font(.caption).foregroundColor(.secondary)
+                        Text(tr("World cache preference · restart to apply")).font(.caption).foregroundColor(.secondary)
                         ForEach(V10CacheProfile.allCases,id:\.rawValue){option in
                             settingsAction(option.label,icon:profile==option ? "checkmark.circle.fill":"circle"){
                                 profile=option;UserDefaults.standard.set(option.rawValue,forKey:V10CacheProfile.key)
@@ -946,7 +970,7 @@ private struct NYCV8SessionScreen: View {
     }
     private func settingsAction(_ title:String,icon:String,action:@escaping()->Void)->some View {
         Button(action:action){
-            HStack{Image(systemName:icon).frame(width:24);Text(title).font(.system(size:13,weight:.medium));Spacer()}
+            HStack{Image(systemName:icon).frame(width:24);Text(tr(title)).font(.system(size:13,weight:.medium));Spacer()}
                 .padding(.horizontal,10).frame(minHeight:44).background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title)
     }
@@ -1623,7 +1647,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
-                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*((driving && firstPerson) || frame.roofCovered ? 0.25:1),pressure:pressureLevel),epoch:frameEpoch)
+                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*((driving && firstPerson) || frame.roofCovered ? 0.25:1),pressure:pressureLevel,zone:(driving && firstPerson) || (flying && firstPerson) ? .cabin:.outdoor),epoch:frameEpoch)
             }
         }else{audio.setActive(false,epoch:frameEpoch);audioMixer.reset();audioElapsed=0}
         }
@@ -1696,7 +1720,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && !firstPerson,firstPersonSedan:driving && firstPerson,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
-            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,reserveGPU:reserveAllocation) ?? 0
+            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:model.selectedPaint(),reserveGPU:reserveAllocation) ?? 0
         // Restore static-scene bindings, retaining the original long-period
         // harbor clock rather than imposing the shorter precipitation clock.
         encoder.setFragmentTexture(shadow,index:0)

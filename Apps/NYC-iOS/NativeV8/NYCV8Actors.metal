@@ -2,6 +2,10 @@
 #include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
 using namespace metal;
+inline float3 v14Paint(float4 state){
+    const float3 paints[12]={float3(.80,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19),float3(.17,.37,.69),float3(.17,.34,.25),float3(.91,.90,.85),float3(.58,.31,.19),float3(.35,.20,.38),float3(.35,.45,.53),float3(.055,.065,.075)};
+    return state.w<.5f && state.z>.5f ? float3(1.0,190.0/255.0,20.0/255.0):paints[min(uint(max(0.0f,state.x)),11u)];
+}
 struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint part [[flat]];float4 state [[flat]];float3 modelPosition;float2 uv;float3 modelNormal;};
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
@@ -62,10 +66,9 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
     ActorOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    const float3 paints[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
     const float3 parts[9]={float3(.7,.7,.7),float3(.11,.20,.25),float3(.035,.035,.035),float3(.62,.65,.68),float3(.09,.09,.09),float3(.45,.48,.5),float3(.8,.72,.3),float3(.93,.93,.8),float3(.8,.05,.03)};
     uint part=min(uint(v.w),8u);
-    float3 color=part==0?(state.w>.5?float3(.17,.37,.69):state.z>.5?float3(1.0,190.0/255.0,20.0/255.0):paints[min(uint(state.x),4u)]):parts[part];
+    float3 color=part==0?v14Paint(state):parts[part];
     out.color=mode.w>.5 ? color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))) : color;
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.part=part;out.state=state;out.modelPosition=v.xyz;out.uv=mesh[vid*3+2].xy;out.modelNormal=normal.xyz;
     return out;
@@ -283,6 +286,10 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     uint part=min(in.part,8u);
     float3 color=base*(v9Lighting(in.normal,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,in.normal,lamps));
     color+=v9Specular(in.normal,in.viewVector,base,rough[part],metal[part],vis,e);
+    if(part==0u && in.state.w<1.5f){
+        // Clear-coat highlight over the paint substrate, bounded and near-detail only.
+        color+=v9Specular(in.normal,in.viewVector,float3(.04),.19f,0.0f,vis,e)*.24f*nearDetail;
+    }
     if(part==0){
         float3 n=normalize(in.normal),view=normalize(in.viewVector),reflected=reflect(-view,n);
         float fresnel=pow(saturate(1-abs(dot(n,view))),2.2);
@@ -330,8 +337,7 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         color=mix(color,v9EnvRGB(0x860e0b)*(.65f+night*.6f+in.state.y*5),red);
         color=mix(color,v9EnvRGB(0xe2c35c)*(.55f+.25f*vis),max(plateF,plateR)*nearDetail);
         // Source rear plate atlas: four original labels, one isolated mip chain each.
-        const float3 paintPalette[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
-        float3 platePaint=v9Decode(in.state.w>.5f?float3(.17,.37,.69):in.state.z>.5f?float3(1,190.0f/255.0f,20.0f/255.0f):paintPalette[min(uint(in.state.x),4u)]);
+        float3 platePaint=v9Decode(v14Paint(in.state));
         uint variant=min(3u,uint(floor(fract(dot(platePaint,float3(7,13,17)))*4.0f)));
         float2 plateUV=float2(.5f-p.x/.31f,.5f-(p.y-(suv?.82f:.68f))/.12f);
         constexpr sampler plateSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
@@ -362,8 +368,7 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         float chrome=suv?0.0f:smoothstep(.003f,.006f,model.y-belt)*(1-smoothstep(.012f,.016f,model.y-belt))*smoothstep(.5f,.7f,abs(mn.x))*step(-1.63f,model.z)*step(model.z,.78f);
         float brakeStrip=v13BusRect(float2(model.x,model.z-(suv?-2.035f:-1.075f)),float2(.14f,.012f),.005f)*rearGlass*step(mn.z,-.1f);
         float wiper=suv?v13BusRect(float2(model.x+.15f,model.z+2.125f),float2(.22f,.006f),.003f)*rearGlass:0.0f;
-        const float3 paints[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
-        float3 paint=v9Decode(in.state.w>.5f?float3(.17,.37,.69):in.state.z>.5f?float3(1,190.0f/255.0f,20.0f/255.0f):paints[min(uint(in.state.x),4u)]);
+        float3 paint=v9Decode(v14Paint(in.state));
         float3 window=mix(mix(paint,v9EnvRGB(0x111315),seal),mix(v9EnvRGB(0x0a1016),v9EnvRGB(0x1a2632),smoothstep(.2f,.9f,mn.y)),glass);
         window=mix(mix(mix(window,v9EnvRGB(0xc9ced3),chrome),v9EnvRGB(0x6a0a0e),brakeStrip),v9EnvRGB(0x15181b),wiper);
         float glossy=max(glass,chrome)*(1-wiper),matte=max(seal*(1-glossy),wiper);

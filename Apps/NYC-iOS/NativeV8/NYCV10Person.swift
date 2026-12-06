@@ -122,7 +122,7 @@ final class V10PersonRenderer{
         // Native walking presentation uses the same 15-bone ABI as the
         // original captured clips. Solve once per visible player, not per vertex.
         if mode.w<0.5 {
-            let solved=plantedRig.update(x:Double(params.x),z:Double(params.y),ground:walk.groundY,heading:Double.pi-walk.heading,dt:dt)
+            let solved=plantedRig.update(x:Double(params.x),z:Double(params.y),ground:walk.groundY,heading:Double.pi-walk.heading,dt:dt,authoritativeSpeed:abs(walk.speed))
             if solved.count==30 {
                 var direct=SIMD4<Float>(0,0,0,1),noBlend=SIMD4<Float>.zero,worldHeading=SIMD4<Float>.zero
                 solved.withUnsafeBufferPointer{ptr in

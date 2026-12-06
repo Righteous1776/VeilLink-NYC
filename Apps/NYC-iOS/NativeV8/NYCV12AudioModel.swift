@@ -53,7 +53,7 @@ struct V12AudioMixer {
         if walking,walkDistance.isFinite,walkDistance>=0 {
             if let lastDistance,walkDistance>=lastDistance,walkDistance-lastDistance<=1 {
                 strideRemainder+=walkDistance-lastDistance
-                let stride=abs(playerSpeed)>2.35 ? 0.88:0.63
+                let stride=V14AudioPreferences.stepLength(playerSpeed)
                 if strideRemainder>=stride {
                     strideRemainder=strideRemainder.truncatingRemainder(dividingBy:stride)
                     step=Float(0.12+0.12*Self.unit(abs(playerSpeed)/4.2))
@@ -83,10 +83,10 @@ struct V12AudioMixer {
 /// Deterministic procedural mono waveforms inspired by the original game's
 /// combustion pulses, filtered wind and transient footsteps; no external audio.
 enum V12AudioWave:CaseIterable {
-    case engine,rotor,wind,rain,traffic,footstep,room,bus,pedestrian
+    case engine,rotor,wind,rain,traffic,footstep,room,bus,pedestrian,music
     static let rate=24000
     func samples()->[Float] {
-        let n=self == .footstep ? 5520:Self.rate*2
+        let n=self == .footstep ? 5520:self == .music ? Self.rate*16:Self.rate*2
         var seed:UInt32=0x93a517d3,low=0.0,mid=0.0
         var out=[Float]();out.reserveCapacity(n)
         for i in 0..<n {
@@ -109,12 +109,23 @@ enum V12AudioWave:CaseIterable {
                 let pulse=(t*20).truncatingRemainder(dividingBy:1)
                 v=sin(2*Double.pi*20*t)*0.22+exp(-pulse*5)*(0.30*mid+0.15*sin(2*Double.pi*60*t))
             case .wind:v=low*1.7+mid*0.12
-            case .rain:v=(noise-mid)*0.34+mid*0.35
+            case .rain:v=(mid-low)*0.34+low*0.22
             case .traffic:v=low*1.4+sin(2*Double.pi*55*t)*0.08+mid*0.08
             case .room:v=low*0.9+sin(2*Double.pi*60*t)*0.12+sin(2*Double.pi*120*t)*0.045
             case .footstep:
                 let sole=max(0,t-0.048)
-                v=(mid-low)*(1-exp(-t*1200))*exp(-t*65)+(noise-mid)*0.4*(1-exp(-sole*400))*exp(-sole*45)
+                // Short heel thump and filtered sole texture, not a white-noise click.
+                v=0.42*sin(2*Double.pi*92*t)*(1-exp(-t*180))*exp(-t*34)+(mid-low)*0.38*(1-exp(-t*220))*exp(-t*48)+(mid-low)*0.24*(1-exp(-sole*180))*exp(-sole*38)
+            case .music:
+                // Original procedural four-chord ambient bed, no external recording.
+                let chords:[[Double]]=[[130.81,164.81,196,246.94],[110,130.81,164.81,196],[87.31,130.81,174.61,220],[98,146.83,196,246.94]]
+                let bar=min(3,Int(t/4)),u=t-Double(bar)*4
+                let envelope=min(1,u/0.65,(4-u)/0.65)
+                var pad=0.0
+                for hz in chords[bar]{
+                    pad+=sin(2*Double.pi*hz*t)*0.07+sin(2*Double.pi*hz*2*t)*0.012
+                }
+                v=pad*max(0,envelope)*(0.82+0.18*sin(2*Double.pi*0.25*t))
             }
             let fade=min(1,Double(i)/240,Double(n-1-i)/240)
             out.append(Float(max(-0.8,min(0.8,v*fade))))
@@ -159,5 +170,16 @@ struct V12AudioExchange {
             else{expiredSteps &+= 1}
         }
         return (epoch,value,gain)
+    }
+}
+
+struct V14AudioPreferences {
+    static let effectsKey="NYC.V14.effectsVolume",musicKey="NYC.V14.musicVolume",musicEnabledKey="NYC.V14.musicEnabled"
+    static func bounded(_ x:Double)->Float{Float(x.isFinite ? max(0,min(1,x)):0)}
+    static var effects:Float{bounded(UserDefaults.standard.object(forKey:effectsKey) as? Double ?? 0.70)}
+    static var music:Float{UserDefaults.standard.bool(forKey:musicEnabledKey) ? bounded(UserDefaults.standard.object(forKey:musicKey) as? Double ?? 0.20):0}
+    static func stepLength(_ speed:Double)->Double{
+        let t=Double(V12AudioMixer.unit((abs(speed)-1.9)/1.7))
+        return 0.63+0.25*t*t*(3-2*t)
     }
 }

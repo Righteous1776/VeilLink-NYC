@@ -25,6 +25,7 @@ final class V12CityAudio {
     private var rotor:Voice?
     private var beds:[AVAudioPlayerNode]=[]
     private var foot:AVAudioPlayerNode?
+    private var musicNode:AVAudioPlayerNode?
     private var footBuffer:AVAudioPCMBuffer?
     private var tokens:[NSObjectProtocol]=[]
     private var failed=false
@@ -109,6 +110,7 @@ final class V12CityAudio {
         scheduled=false;lock.unlock()
         guard !interrupted,let packet,journal.accepts(packet.epoch),isWanted else{return}
         let frame=packet.frame
+        let effects=V14AudioPreferences.effects
         startIfNeeded()
         guard engine?.isRunning==true,let environment,journal.accepts(packet.epoch),isWanted else{return}
         // Relative listener coordinates avoid large city-coordinate precision loss.
@@ -122,16 +124,17 @@ final class V12CityAudio {
             guard let voice=motors.first(where:{$0.id==s.key}) ?? motors.first(where:{$0.id==nil}),let buffer=sourceBuffers[s.kind] else{continue}
             if voice.id != s.key || voice.kind != s.kind{voice.node.stop();voice.node.scheduleBuffer(buffer,at:nil,options:.loops,completionHandler:nil);voice.node.play()}
             voice.id=s.key;voice.kind=s.kind;voice.spatial.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
-            voice.node.volume=s.gain
+            voice.node.volume=s.gain*effects
             voice.pitch.rate=s.rate
         }
-        player?.node.volume=frame.playerKind==1 ? frame.playerGain:0
+        player?.node.volume=frame.playerKind==1 ? frame.playerGain*effects:0
         player?.pitch.rate=frame.playerRate
-        rotor?.node.volume=frame.playerKind==2 ? frame.playerGain:0
+        rotor?.node.volume=frame.playerKind==2 ? frame.playerGain*effects:0
         rotor?.pitch.rate=0.95+frame.playerRate*0.08
-        if beds.count==4{beds[0].volume=frame.wind;beds[1].volume=frame.rain;beds[2].volume=frame.traffic;beds[3].volume=frame.roomGain}
+        if beds.count==4{beds[0].volume=frame.wind*effects;beds[1].volume=frame.rain*effects;beds[2].volume=frame.traffic*effects;beds[3].volume=frame.roomGain*effects}
+        musicNode?.volume=V14AudioPreferences.music*0.45
         if packet.step>0,let foot,let footBuffer {
-            foot.volume=packet.step
+            foot.volume=packet.step*effects
             foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
             if !foot.isPlaying {foot.play()}
         }
@@ -147,7 +150,7 @@ final class V12CityAudio {
         journal.deviceTrace.audio(.init(epoch:journal.scope(),outputTypes:outputs.map{$0.portType.rawValue},routeSpatial:outputs.contains{$0.isSpatialAudioEnabled},headTrackingRequested:tracking,engineRunning:engine?.isRunning==true,wanted:isWanted,interrupted:interrupted))
     }
     private func teardown(){
-        engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil
+        engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil;musicNode=nil
         publishDeviceAudio()
     }
     private func configureSpatial(_ env:AVAudioEnvironmentNode){
@@ -211,12 +214,14 @@ final class V12CityAudio {
                 let node=AVAudioPlayerNode();graph.attach(node);graph.connect(node,to:graph.mainMixerNode,format:format)
                 node.volume=0;node.scheduleBuffer(buffers[kind]!,at:nil,options:.loops,completionHandler:nil);beds.append(node)
             }
+            let music=AVAudioPlayerNode();graph.attach(music);graph.connect(music,to:graph.mainMixerNode,format:format)
+            music.volume=0;music.scheduleBuffer(buffers[.music]!,at:nil,options:.loops,completionHandler:nil);musicNode=music
             let foot=AVAudioPlayerNode();graph.attach(foot);graph.connect(foot,to:graph.mainMixerNode,format:format)
             self.foot=foot;footBuffer=buffers[.footstep]
             graph.mainMixerNode.outputVolume=0.55
             configureSpatial(env)
             graph.prepare();try graph.start()
-            player?.node.play();rotor?.node.play();for b in beds{b.play()}
+            player?.node.play();rotor?.node.play();music.play();for b in beds{b.play()}
             engine=graph;environment=env;publishDeviceAudio()
             journal.record("audio","offline graph ready motors=6 beds=4 player=2 footsteps=1")
         }catch{

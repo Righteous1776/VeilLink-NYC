@@ -289,3 +289,112 @@ struct V13MobilityDeadline {
         token==generation && now.isFinite && now>=start && now-start>=8
     }
 }
+
+// Presentation-only preferences; stable input and save identifiers are unchanged.
+enum V14Language:String,CaseIterable {
+    case english, simplifiedChinese
+    static let key="NYC.V14.language"
+    var label:String{self == .english ? "English":"简体中文"}
+    static var selected:Self{Self(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .english}
+    func text(_ key:String)->String{self == .simplifiedChinese ? (Self.zh[key] ?? key):key}
+    private static let zh:[String:String]=[
+        "NYC SETTINGS":"纽约 · 设置",
+        "TIME & WEATHER":"时间与天气",
+        "Time":"时间",
+        "Weather":"天气",
+        "Close settings":"关闭设置",
+        "Close environment":"关闭环境面板",
+        "Language":"语言",
+        "Sound: On":"音效：开",
+        "Sound: Off":"音效：关",
+        "Photo mode":"摄影模式",
+        "Resume saved observer":"恢复存档位置",
+        "Restart from origin":"从起点重新开始",
+        "Start device QA recording":"开始真机诊断记录",
+        "Stop & export device QA":"停止并导出诊断",
+        "Export black box":"导出黑匣子",
+        "Vehicle haptics: On":"车辆触觉：开",
+        "Vehicle haptics: Off":"车辆触觉：关",
+        "Hide diagnostics":"隐藏诊断",
+        "Show diagnostics":"显示诊断",
+        "Trim cache":"清理缓存",
+        "Use legacy on next launch":"下次启动使用旧运行时",
+        "Use V13 candidate on next launch":"下次启动使用候选运行时",
+        "Performance · applies on resume":"性能设置 · 恢复游戏后生效",
+        "Auto":"自动",
+        "Balanced":"均衡",
+        "Performance":"性能优先",
+        "Endurance":"续航优先",
+        "Custom":"自定义",
+        "FPS limit":"帧率上限",
+        "60 FPS adaptive":"60 FPS 自适应",
+        "Allow expanded cache":"允许扩大缓存",
+        "Optional render scale":"可选渲染比例",
+        "Render scale":"渲染比例",
+        "Optional shadow resolution":"可选阴影分辨率",
+        "Shadow resolution":"阴影分辨率",
+        "Safety limits always apply. Only explicit Custom selections reduce resolution or shadows.":"安全限制始终生效。仅显式自定义设置可降低分辨率或阴影。",
+        "Reset performance defaults":"恢复默认性能设置",
+        "World cache preference · restart to apply":"世界缓存设置 · 重启后生效",
+        "Auto · 136–208 MiB":"自动 · 136–208 MiB",
+        "Standard · 136 MiB":"标准 · 136 MiB",
+        "Expanded allowed · 208 MiB":"允许扩展 · 208 MiB",
+        "Midday · 13:30":"正午 · 13:30",
+        "Golden · 17:45":"黄金时刻 · 17:45",
+        "Blue hour · 19:15":"蓝调时刻 · 19:15",
+        "Night · 23:00":"夜间 · 23:00",
+        "Auto cycle":"自动昼夜",
+        "Automatic weather":"自动天气",
+        "Clear":"晴天",
+        "Overcast":"阴天",
+        "Rain":"雨天",
+        "Fog":"雾天",
+        "NEW YORK":"纽约",
+        "SEDAN":"轿车",
+        "BICYCLE":"自行车",
+        "MOTORCYCLE":"摩托车",
+        "HELICOPTER":"直升机",
+        "PEDESTRIAN":"步行",
+        "R · Reverse":"R · 倒车",
+        "D · Drive":"D · 前进",
+        "YAW L":"左偏航",
+        "YAW R":"右偏航",
+        "DOWN":"下降",
+        "UP":"上升",
+        "BRAKE":"刹车",
+        "GAS":"油门",
+        "PEDAL":"踩踏",
+        "Orbit":"自由视角",
+        "Sedan":"轿车",
+        "Walk":"步行",
+        "Bicycle":"自行车",
+        "Motorcycle":"摩托车",
+        "Helicopter":"直升机",
+        "Vehicle paint":"车辆颜色",
+        "Music":"背景音乐",
+        "Effects volume":"音效音量",
+        "Music volume":"音乐音量",
+        "Glacier silver":"冰川银",
+        "Midnight blue":"午夜蓝",
+        "Crimson":"绯红",
+        "Graphite":"石墨灰",
+        "Sand":"沙金",
+        "Ocean blue":"海洋蓝",
+        "Forest":"森林绿",
+        "Pearl white":"珍珠白",
+        "Copper":"赤铜",
+        "Plum":"梅紫",
+        "Slate":"岩灰",
+        "Black":"曜石黑",
+        "No connected road route":"未找到连通道路",
+        "Stop before switching":"停车后才能切换",
+        "Dismiss message":"关闭提示"
+    ]
+}
+enum V14VehiclePaint:Int,CaseIterable {
+    case silver,midnight,crimson,graphite,sand,ocean,forest,pearl,copper,plum,slate,black
+    static let key="NYC.V14.vehiclePaint"
+    static var selected:Self{Self(rawValue:UserDefaults.standard.object(forKey:key) as? Int ?? 5) ?? .ocean}
+    var label:String{["Glacier silver","Midnight blue","Crimson","Graphite","Sand","Ocean blue","Forest","Pearl white","Copper","Plum","Slate","Black"][rawValue]}
+    static func traffic(_ id:UInt32)->Int{Int((id &* 2654435761 ^ (id >> 8)) % UInt32(allCases.count))}
+}

@@ -218,7 +218,7 @@ final class V12SimulationHost {
         let speed=flying ? hypot(f.stats.vx,f.stats.vz):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
-        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:active == .sedan && distance<0 ? .cabin:.outdoor),epoch:epoch)
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:(active == .sedan || active == .helicopter) && distance<0 ? .cabin:.outdoor),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)

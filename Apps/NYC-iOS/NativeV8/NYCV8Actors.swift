@@ -82,7 +82,7 @@ final class V8ActorRenderer {
         cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -146,7 +146,7 @@ final class V8ActorRenderer {
             let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
             let taxi=kind==1
             let pose=SIMD4(p.x,0.03,p.z,Float.pi-p.heading)
-            var phase=Float(p.id%5)
+            var phase=Float(V14VehiclePaint.traffic(p.id))
             if kind==3 {
                 let old=wheelPhases[p.id]
                 let dt=max(0,min(0.25,elapsed-(old?.time ?? elapsed)))
@@ -173,11 +173,11 @@ final class V8ActorRenderer {
             if b>0{brakeCount+=1}
         }
         if let parked,parked.valid,ready.contains(V8CellID(x:Int32(floor(parked.x/64)),z:Int32(floor(parked.z/64)))) {
-            sedans.append(contentsOf:[SIMD4(Float(parked.x),Float(parked.y),Float(parked.z),Float.pi-Float(parked.heading)),SIMD4(0,0,0,1)])
+            sedans.append(contentsOf:[SIMD4(Float(parked.x),Float(parked.y),Float(parked.z),Float.pi-Float(parked.heading)),SIMD4(Float(max(0,min(11,playerPaint))),0,0,1)])
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))
-            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(0,b,Float(dynamics.steering),1.125)])
+            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(Float(max(0,min(11,playerPaint))),b,Float(dynamics.steering),1.125)])
             if b>0{brakeCount+=1}
         }
         // Reuse exactly the accepted opaque vehicle poses; no separate traffic simulation.

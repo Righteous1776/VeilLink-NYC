@@ -72,3 +72,10 @@ for n in 0...V13CrowdIKSelection.capacity{
     precondition(total==n)
 }
 print("V13 crowd IK: deterministic selection, hysteresis, seeds and inline batch bounds")
+
+var skipped=V13PlantedRig()
+check(skipped.update(x:0,z:0,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
+for i in 1...120{
+    check(skipped.update(x:0,z:Double(i)*0.12,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
+}
+print("V14 skipped-render walking pose bounds PASS")
