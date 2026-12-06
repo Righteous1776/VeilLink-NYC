@@ -16,6 +16,8 @@ struct V13PlantedRig {
     private var placed=false,root=V.zero,velocity=V.zero
     private var yaw=0.0,phase=0.05,gait=0.0,run=0.0,pelvis=0.0,sway=0.0,time=3.066
     private var pelvisYaw=0.0,pelvisRoll=0.0,pelvisTilt=0.035,spread=0.0
+    private let seed:Double
+    init(seed:Double=0.42){self.seed=seed.isFinite ? seed:0.42;time=self.seed*7.3}
     private let thigh=0.42,shin=0.42,ankleH=0.08
     private let heel=V(0,-0.08,-0.07),toeJoint=V(0,-0.06,0.135)
     private static func clamp(_ x:Double,_ a:Double=0,_ b:Double=1)->Double{min(b,max(a,x))}
@@ -35,7 +37,7 @@ struct V13PlantedRig {
     private func hipOffset(_ side:Double,_ q:simd_quatd)->V{q.act(V(side*0.09,-0.04,0))}
     // Read-only harness view; does not change the simulation or rendering.
     var contacts:[(plant:V,swing:Bool)]{feet.map{($0.plant,$0.swing)}}
-    mutating func reset(){self=Self()}
+    mutating func reset(){self=Self(seed:seed)}
     private mutating func place(_ p:V,_ heading:Double){
         reset();placed=true;root=p;yaw=heading;pelvis=p.y+ankleH+(thigh+shin)*0.997+0.04
         for i in 0..<2{
@@ -155,7 +157,7 @@ struct V13PlantedRig {
         let chestQ=q*Self.q(V(0,1,0),-1.75*pelvisYaw)*Self.q(V(1,0,0),0.015+0.03*gait+0.14*run+sin(time*1.7)*0.008*idle)*Self.q(V(0,0,1),-0.8*pelvisRoll)
         let chest=q.act(j1-j0)+body
         write(1,chestQ,chest,j1)
-        let headQ=Self.q(V(0,1,0),yaw+sin(time*0.37+0.42)*0.25*idle*idle)*Self.q(V(1,0,0),0.05-0.1*run)
+        let headQ=Self.q(V(0,1,0),yaw+sin(time*0.37+seed)*0.25*idle*idle)*Self.q(V(1,0,0),0.05-0.1*run)
         write(2,headQ,chestQ.act(j2-j1)+chest,j2)
         for i in 0..<2{
             let f=feet[i],side=f.side,arm=3+i*2,leg=7+i*4
@@ -180,5 +182,28 @@ struct V13PlantedRig {
             write(leg+3,Self.q(V(0,1,0),fy)*Self.q(V(1,0,0),f.pitch+f.toe),solved.ankle+footQ.act(toeBind-footBind),toeBind)
         }
         return out
+    }
+}
+
+
+/// Bounded, deterministic presentation LOD. Existing mesh and baked
+/// animation are retained for everyone outside the active runtime IK set.
+enum V13CrowdIKSelection {
+    static let capacity=12
+    static let enter=18.0,exit=24.0
+    static func choose(_ candidates:[(id:UInt32,distance:Double)],previous:Set<UInt32>)->[UInt32]{
+        let sorted=candidates.filter{$0.distance.isFinite && $0.distance>=0 &&
+            $0.distance <= (previous.contains($0.id) ? exit:enter)}.sorted{
+            let a=previous.contains($0.id),b=previous.contains($1.id)
+            if a != b{return a}
+            if $0.distance != $1.distance{return $0.distance<$1.distance}
+            return $0.id<$1.id
+        }
+        var ids=[UInt32](),seen=Set<UInt32>()
+        for c in sorted where seen.insert(c.id).inserted{
+            ids.append(c.id)
+            if ids.count==capacity{break}
+        }
+        return ids
     }
 }
