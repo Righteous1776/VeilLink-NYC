@@ -75,6 +75,7 @@ for(const s of index.transitStops){
  previousStop=s.lane;
 }
 if(!Number.isInteger(index.busInteriorVertices)||index.busInteriorVertices<360||index.busInteriorVertices>=index.bus.vertices||index.busInteriorVertices%3)throw Error('bus interior span');
+if(index.busDetailVertices!==1512||index.busDetailVertices>=index.busInteriorVertices)throw Error('V13 bus detail suffix missing');
  const busSign=await readFile(resolve(dir,'bus-sign.rgba')),bs=index.busSign;
 if(bs?.width!==256||bs?.height!==64||bs.bytes!==65536||busSign.length!==bs.bytes||createHash('sha256').update(busSign).digest('hex')!==bs.sha256)throw Error('bus sign pack mismatch');
 for(const name of ['suv','bus']){
@@ -86,6 +87,12 @@ if(!person||person.vertices<=0||person.vertices%3||person.meshBytes!==person.ver
 for(const name of ['bike','motorcycle']){
  const b=await readFile(resolve(dir,name+'.bin')),m=index.ride?.[name];
  if(!m||m.vertices<=0||m.vertices%3||m.bytes!==m.vertices*48||b.length!==m.bytes||createHash('sha256').update(b).digest('hex')!==m.sha256)throw Error('ride mesh mismatch '+name);
+}
+const motor=index.ride.motorcycle;
+if(!Number.isInteger(motor.baseVertices)||motor.baseVertices<=0||motor.baseVertices%3||motor.detailVertices!==504||motor.baseVertices+motor.detailVertices!==motor.vertices)throw Error('V13 motorcycle detail suffix missing');
+const motorBytes=await readFile(resolve(dir,'motorcycle.bin'));
+for(let i=motor.baseVertices*48;i<motorBytes.length;i+=48){
+ if(motorBytes.readFloatLE(i+28)!==0)throw Error('V13 motorcycle body fitting assigned to moving wheel group');
 }
 const rider=await readFile(resolve(dir,'rider-poses.bin')),rp=index.ride.poses;
 if(rp.frames!==49||rider.length!==49*480||rider.length!==rp.bytes||createHash('sha256').update(rider).digest('hex')!==rp.sha256)throw Error('rider poses mismatch');
