@@ -33,6 +33,8 @@ struct V13PlantedRig {
         Self.q(V(0,1,0),yaw+pelvisYaw)*Self.q(V(0,0,1),pelvisRoll)*Self.q(V(1,0,0),pelvisTilt)
     }
     private func hipOffset(_ side:Double,_ q:simd_quatd)->V{q.act(V(side*0.09,-0.04,0))}
+    // Read-only harness view; does not change the simulation or rendering.
+    var contacts:[(plant:V,swing:Bool)]{feet.map{($0.plant,$0.swing)}}
     mutating func reset(){self=Self()}
     private mutating func place(_ p:V,_ heading:Double){
         reset();placed=true;root=p;yaw=heading;pelvis=p.y+ankleH+(thigh+shin)*0.997+0.04
