@@ -162,3 +162,37 @@ test('original steam cloud and authored particles conserve source data',async()=
  rows[0][8]=.9;
  assert.throws(()=>validateSteamParticles(rows),/source steam particle/);
 });
+
+import {buildCanyonShafts,contactOpacity} from '../../Tools/WorldCompiler/source-light-effects.mjs';
+test('original six canyon shaft locations and contact mask invariants',async()=>{
+ const source=await readFile('Engine/Scene/js/street-details.js','utf8');
+ const rows=buildCanyonShafts(source,reflectionGeo.fromOldFrame);
+ assert.equal(rows.length,6);
+ assert.deepEqual(rows.map(r=>r.slice(0,3)),[[0,42,640.5],[0,44,.3],[389,46,.3],[-310,42,-244.6],[-582,40,-85.4],[-155,48,-1290.1]]);
+ assert.ok(rows.every(r=>r[4]===.12&&r[3]===0&&r[7]===0));
+ assert.equal(contactOpacity(.5,.5),.88);
+ assert.equal(contactOpacity(0,0),0);
+ for(let y=0;y<=100;y++)for(let x=0;x<=100;x++){
+   const u=x/100,v=y/100,a=contactOpacity(u,v);
+   assert.ok(Number.isFinite(a)&&a>=0&&a<=.88);
+   assert.ok(Math.abs(a-contactOpacity(1-u,v))<1e-12);
+   assert.ok(Math.abs(a-contactOpacity(u,1-v))<1e-12);
+ }
+ assert.throws(()=>buildCanyonShafts(source.replace('  const canyonShafts = [','  const otherShafts = ['),reflectionGeo.fromOldFrame),/anchors/);
+});
+test('native light effects retain source plane dimensions and bounded inline uploads',async()=>{
+ const contact=await readFile('Apps/NYC-iOS/NativeV8/NYCV13Contact.metal','utf8');
+ const shaft=await readFile('Apps/NYC-iOS/NativeV8/NYCV13Steam.metal','utf8');
+ const actors=await readFile('Apps/NYC-iOS/NativeV8/NYCV8Actors.swift','utf8');
+ assert.ok(contact.includes('pose.y+.018f')&&contact.includes('chassis*.72f+core*.18f+wheel*.18f'));
+ assert.ok(shaft.includes('float2(54,92)')&&shaft.includes('radial*rays*angle*sunActive*.065f'));
+ assert.ok(actors.includes('contact(sedans,2.22,5.05)')&&actors.includes('contact(buses,2.92,12.1)'));
+ assert.equal(actors.split('by:256').length-1,3);
+ for(const count of [1,127,128,129,257,504]){
+  let sum=0;
+  for(let start=0;start<count*2;start+=256){
+   const n=Math.min(256,count*2-start);assert.ok(n*16<=4096&&n%2===0);sum+=n/2;
+  }
+  assert.equal(sum,count);
+ }
+});
