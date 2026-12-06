@@ -186,7 +186,24 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
             base=v9EnvRGB(uint(b.x));
         }
         window*=wall*detail*(1-solid)*(1-coping);
+        // Close-range reveal and glazing response on original source bays.
+        // Derivative-filtered masks use the same openings, not new façade
+        // geometry, and never modify the existing solid pier/coping coverage.
+        float2 extent=family==7u?float2(b.z,b.w)*.5f:float2(.5f-c.y,.5f-c.z);
+        float2 edge=abs(q-.5f)-extent;
+        float border=(1-smoothstep(.008f,.045f,abs(max(edge.x,edge.y))))*wall*detail*(1-solid)*(1-coping);
+        float verticalReveal=v11Pulse(q.x,.5f-extent.x-.035f,.5f-extent.x+.012f)*v11Pulse(q.y,.5f-extent.y,.5f+extent.y);
+        float sill=v11Pulse(q.x,.5f-extent.x-.045f,.5f+extent.x+.045f)*v11Pulse(q.y,.5f-extent.y-.055f,.5f-extent.y-.012f);
+        float trim=(verticalReveal*.14f+sill*.20f)*wall*detail*(1-solid)*(1-coping);
+        float nearDetail=1-smoothstep(30.0f,120.0f,length(in.viewVector));
+        base*=1-trim*nearDetail;
         base=mix(base,v9EnvRGB(uint(b.y)),window);
+        float3 glassSky=v9Sky(reflect(-normalize(in.viewVector),n).y,e);
+        float grazing=pow(1-saturate(abs(dot(n,normalize(in.viewVector)))),5.0f);
+        base=mix(base,glassSky,window*nearDetail*(.08f+.20f*grazing));
+        base*=1-border*.13f*nearDetail;
+        rough=mix(rough,.19f,window*nearDetail);
+        metal=mix(metal,.24f,window*nearDetail);
         base=mix(base,v9EnvRGB(uint(b.x)),coping*detail);
         float lit=step(1-a.z,v11Hash(floor(grid)+float2(c.x,19.4f)));
         float3 warm=mix(v9EnvRGB(0xcfe2ff),v9EnvRGB(0xffcf86),step(1-a.w,v11Hash(floor(grid)+83.1f)));
@@ -415,9 +432,29 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
 // same HDR/depth targets, with fixed indoor lighting and no outdoor fog.
 fragment float4 nycV13InteriorFragment(StaticOut in [[stage_in]]){
     if(in.rgb==0xfefdf1)return float4(v9Decode(in.color)*2.0f,1);
-    float3 n=normalize(in.normal);
-    float light=.43f+.57f*abs(dot(n,normalize(float3(.35,.88,.30))));
-    return float4(v9Decode(in.color)*light,1);
+    float3 n=normalize(in.normal),p=in.worldPosition,v=normalize(in.viewVector);
+    float3 base=v9Decode(in.color);
+    float2 uv=abs(n.y)>.65f?p.xz:abs(n.x)>abs(n.z)?p.zy:p.xy;
+    float rough=.75f,metal=0;
+    float detail=1-smoothstep(10.0f,24.0f,length(in.viewVector));
+    if(in.rgb==0x747c80u){
+        float2 grid=uv/.60f;
+        float joint=1-v11Pulse(fract(grid.x),.013f,.987f)*v11Pulse(fract(grid.y),.013f,.987f);
+        base*=mix(1.0f,.86f+.24f*v11FilteredNoise(uv,6.0f),detail)*(1-.32f*joint*detail);
+        rough=.48f;
+    }else if(in.rgb==0x806d56u||in.rgb==0xbd9165u||in.rgb==0xc1a989u||in.rgb==0x805739u||in.rgb==0x6e503bu){
+        float grain=v11FilteredNoise(float2(uv.x*2.0f,uv.y*.13f),24.0f);
+        base*=mix(1.0f,.82f+.36f*grain,detail);
+        rough=.48f;
+    }else if(in.rgb==0x9daab1u||in.rgb==0xb6b7adu||in.rgb==0x53646bu||in.rgb==0x9b968bu){
+        float brush=v11FilteredNoise(float2(uv.x*.16f,uv.y*6.0f),18.0f);
+        base*=mix(1.0f,.92f+.16f*brush,detail);rough=.34f;metal=.65f;
+    }else if(in.rgb==0x344f62u||in.rgb==0x315c69u){rough=.29f;metal=.20f;}
+    else base*=mix(1.0f,.93f+.14f*v11FilteredNoise(uv,9.0f),detail);
+    float3 lightDir=normalize(float3(.35f,.88f,.30f));
+    float light=.43f+.57f*abs(dot(n,lightDir));
+    float spec=pow(max(0.0f,dot(reflect(-lightDir,n),v)),mix(12.0f,72.0f,1-rough))*(.035f+.18f*metal);
+    return float4(base*light+mix(float3(.8f,.86f,.91f),base,metal)*spec,1);
 }
 
 // Dedicated actor surfaces: model-rest coordinates survive animation and
