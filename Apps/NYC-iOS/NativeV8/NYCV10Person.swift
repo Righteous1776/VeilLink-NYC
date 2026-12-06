@@ -81,7 +81,8 @@ final class V10PersonRenderer{
         d.vertexFunction=flightVS;flightPipeline=try device.makeRenderPipelineState(descriptor:d)
         let permit=reserve?(0)
         if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+        let worker=reserve == nil ? DispatchQueue.global(qos:.userInitiated):V13AssetLoadQueue.shared
+        worker.async{[weak self,permit] in
             defer{permit?.finish()}
             let r=Result{try V10PersonAssets(device:device,directory:directory)}
             guard let self else{return}

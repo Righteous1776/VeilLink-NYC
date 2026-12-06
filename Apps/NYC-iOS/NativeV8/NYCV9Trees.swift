@@ -116,14 +116,15 @@ final class V9TreeRenderer {
         pipeline=try device.makeRenderPipelineState(descriptor:d)
         let permit=reserve?(0)
         if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+        let worker=reserve == nil ? DispatchQueue.global(qos:.userInitiated):V13AssetLoadQueue.shared
+        worker.async{[weak self,permit] in
             defer{permit?.finish()}
             let result=Result{try V9TreeAssets(device:device,directory:directory)}
             guard let self else{return}
             self.lock.lock();self.reply=result;self.lock.unlock()
         }
     }
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32)->Int{
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int{
         lock.lock();let r=reply;reply=nil;lock.unlock()
         if let r {
             pending=0
@@ -169,12 +170,19 @@ final class V9TreeRenderer {
             }
             if flat.isEmpty {instances=nil;groups=[]}
             else {
+                let finish:(() -> Void)?
+                if let reserveGPU{
+                    guard let admitted=reserveGPU(flat.count*MemoryLayout<V9TreeInstance>.stride) else{error="Tree instance allocation deferred";return 0}
+                    finish=admitted
+                }else{finish=nil}
+                defer{finish?()}
                 guard let b=flat.withUnsafeBufferPointer({ptr -> MTLBuffer? in
                     guard let p=ptr.baseAddress else{return nil}
                     return device.makeBuffer(bytes:p,length:ptr.count*MemoryLayout<V9TreeInstance>.stride,options:.storageModeShared)
                 }) else{error="Tree instance allocation";return 0}
                 instances=b;groups=next
             }
+            error=nil
             last=eye;lastYaw=params.w;lastPressure=pressure;lastAspect=params.z;lastMode=mode.x;lastFirstPerson=firstPerson
         }
         gpuBytes=a.gpuBytes+(instances?.length ?? 0)

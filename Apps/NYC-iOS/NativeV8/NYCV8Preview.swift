@@ -1508,7 +1508,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && !firstPerson,firstPersonSedan:driving && firstPerson,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
-            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison) ?? 0
+            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,reserveGPU:reserveAllocation) ?? 0
         // Restore static-scene bindings, retaining the original long-period
         // harbor clock rather than imposing the shorter precipitation clock.
         encoder.setFragmentTexture(shadow,index:0)
@@ -1595,7 +1595,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
         streetTriangles+=furnitureTriangles
-        let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel) ?? 0
+        let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel,reserveGPU:reserveAllocation) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0

@@ -25,7 +25,7 @@ final class V8ActorRenderer {
         return sedanBytes+taxiBytes+suvBytes+busBytes+signBytes
     }
     private(set) var error:String?
-    var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
+    var ready:Bool {assets != nil && buffer != nil && taxiBuffer != nil && busSignTexture != nil && (assets?.busMesh == nil || (busBuffer != nil && suvBuffer != nil)) && error == nil}
     private let pipeline:MTLRenderPipelineState
     private let glassPipeline:MTLRenderPipelineState
     private let glassDepth:MTLDepthStencilState
@@ -82,38 +82,38 @@ final class V8ActorRenderer {
         cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
-        if buffer==nil {
-            buffer=assets.mesh.withUnsafeBytes { raw in
-                guard let base=raw.baseAddress else { return nil }
+        func allocate(_ data:Data)->MTLBuffer?{
+            let finish:(() -> Void)?
+            if let reserveGPU{guard let admitted=reserveGPU(data.count) else{return nil};finish=admitted}else{finish=nil}
+            defer{finish?()}
+            return data.withUnsafeBytes{raw in
+                guard let base=raw.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
             }
+        }
+        if buffer==nil {
+            buffer=allocate(assets.mesh)
             if buffer==nil {error="Sedan GPU allocation failed";return 0}
         }
         if taxiBuffer==nil {
-            taxiBuffer=assets.taxiMesh.withUnsafeBytes{raw in
-                guard let p=raw.baseAddress else{return nil}
-                return device.makeBuffer(bytes:p,length:raw.count,options:.storageModeShared)
-            }
+            taxiBuffer=allocate(assets.taxiMesh)
             if taxiBuffer==nil {error="Taxi GPU allocation failed";return 0}
         }
-        func fleetBuffer(_ data:Data)->MTLBuffer?{
-            data.withUnsafeBytes{raw in
-                guard let p=raw.baseAddress else{return nil}
-                return device.makeBuffer(bytes:p,length:raw.count,options:.storageModeShared)
-            }
-        }
-        if let suv=assets.suvMesh,suvBuffer==nil{suvBuffer=fleetBuffer(suv);if suvBuffer==nil{error="SUV GPU allocation failed";return 0}}
-        if let bus=assets.busMesh,busBuffer==nil{busBuffer=fleetBuffer(bus);if busBuffer==nil{error="Bus GPU allocation failed";return 0}}
+        if let suv=assets.suvMesh,suvBuffer==nil{suvBuffer=allocate(suv);if suvBuffer==nil{error="SUV GPU allocation failed";return 0}}
+        if let bus=assets.busMesh,busBuffer==nil{busBuffer=allocate(bus);if busBuffer==nil{error="Bus GPU allocation failed";return 0}}
         if busSignTexture==nil {
             let w=assets.busSign==nil ? 1:256,h=assets.busSign==nil ? 1:64
             let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm_srgb,width:w,height:h,mipmapped:false)
             desc.usage = .shaderRead
             desc.storageMode = .shared
+            let finish:(() -> Void)?
+            if let reserveGPU{guard let admitted=reserveGPU(w*h*4) else{error="Bus sign GPU allocation deferred";return 0};finish=admitted}else{finish=nil}
+            defer{finish?()}
             guard let texture=device.makeTexture(descriptor:desc) else{error="Bus sign GPU allocation failed";return 0}
             let bytes=assets.busSign ?? Data([12,15,20,255])
             bytes.withUnsafeBytes{raw in
@@ -122,6 +122,9 @@ final class V8ActorRenderer {
             busSignTexture=texture
         }
         guard let buffer,let taxiBuffer,let busSignTexture else{return 0}
+        // Allocation failures are retryable; once the whole set is ready,
+        // clear the transient fault instead of poisoning readiness forever.
+        error=nil
         let poses=presentation.traffic,elapsed=presentation.elapsed
         var sedans=[SIMD4<Float>](),taxis=[SIMD4<Float>](),suvs=[SIMD4<Float>](),buses=[SIMD4<Float>](),nearBuses=[SIMD4<Float>]()
         var glassInstances=[(distance:Double,pose:SIMD4<Float>,state:SIMD4<Float>)]()

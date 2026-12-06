@@ -462,6 +462,11 @@ final class V12DiagnosticArchive {
 /// Session-wide accounting of observed resource ownership. GPU leases refer
 /// to a subset of Metal allocation, not additional bytes. CPU cache sizes are
 /// payload estimates, not RSS. Never add these fields to infer physical RAM.
+// PERF10: candidate heavy asset bootstrap jobs share one serial worker.
+// Do not put frame-critical chunk reads on this queue.
+enum V13AssetLoadQueue {
+    static let shared=DispatchQueue(label:"com.zeostudio.nyc.perf10.assets",qos:.userInitiated)
+}
 final class V12ResourceAuthority {
     struct Sample:Codable,Equatable {
         let nearCPU,coarseCPU,nearGPU,coarseGPU,hdr,shadow,metalAllocated,headroom,nearBudget,pendingIO:Int
