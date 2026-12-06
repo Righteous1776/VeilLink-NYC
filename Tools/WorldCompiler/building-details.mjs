@@ -13,7 +13,12 @@ export function extractEscapeGeometry(source){
  if(source.split(a).length!==2||source.split(b).length!==2)throw Error('source escape geometry anchor');
  return source.slice(source.indexOf(a),source.indexOf(b));
 }
-export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerSource,escapeSource){
+export function extractEscapeProxy(source){
+ const a='function proxyGeometry() {',b='function flagRange(attribute, count) {';
+ if(source.split(a).length!==2||source.split(b).length!==2||source.indexOf(a)>=source.indexOf(b))throw Error('source escape proxy anchor');
+ return source.slice(source.indexOf(a),source.indexOf(b));
+}
+export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerSource,escapeSource,proxySource){
  const keys=['cornices','waterTowers','hvacUnits','awnings','scaffoldSheds','yards','fireEscapes'];
  if(!Array.isArray(blocks)||!blocks.length||blocks.length>100000)throw Error('building detail blocks');
  const unit=new THREE.BoxGeometry(1,1,1);
@@ -25,6 +30,7 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
  const storeLights=[];
  const floor=new Function('THREE','const STOREY=3.5;'+escapeSource+';return floorGeometry();')(THREE);
  const floorVariants=new Map();
+ const proxy=new Function('THREE','mergeGeometries',proxySource+';return proxyGeometry();')(THREE,mergeGeometries);
  // Extract only the source triangles visible for each original flag/parity.
  function escapeVariant(parity,flight,ladder){
   const key=parity+'-'+Number(flight)+'-'+Number(ladder);
@@ -67,10 +73,10 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
   const t={name,vertices,placements:[],bounds:[sphere.center.x,sphere.center.y,sphere.center.z,sphere.radius]};
   templates.set(name,t);return t;
  }
- function place(name,geo,row,y,w,h,d,rgb,family,ry){
+ function place(name,geo,row,y,w,h,d,rgb,family,ry,storey=0,nominalHeight=0){
   if(![row.x,y,row.z,w,h,d,ry].every(Number.isFinite)||Math.max(Math.abs(row.x),Math.abs(y),Math.abs(row.z))>100000||Math.min(w,h,d)<=0||Math.max(w,h,d)>1000)throw Error('source building detail transform '+name);
   dummy.position.set(row.x,y,row.z);dummy.rotation.set(0,ry,0);dummy.scale.set(w,h,d);dummy.updateMatrix();
-  template(name,geo).placements.push(...dummy.matrix.elements,rgb,family,0,0);
+  template(name,geo).placements.push(...dummy.matrix.elements,rgb,family,storey,nominalHeight);
  }
  for(const b of blocks){
   if(!keys.every(k=>Array.isArray(b[k]))||!Number.isFinite(b.ry))throw Error('source building detail record');
@@ -97,7 +103,9 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
   for(const s of b.scaffoldSheds)place('Architecture-ScaffoldShed',unit,s,s.y+3.6,s.w,.85,s.d,0x214f37,27,s.ry??b.ry);
   for(const y of b.yards)place('Architecture-Yard',unit,{x:(y.x0+y.x1)*.5,z:(y.z0+y.z1)*.5},.225,y.x1-y.x0,.05,y.z1-y.z0,0x6b8545,33,y.ry??0);
   for(const fe of b.fireEscapes){
-   if(!Number.isInteger(fe.landings)||fe.landings<2||fe.landings>7||!Number.isFinite(fe.storey)||fe.storey<=0||fe.storey>10||!Number.isFinite(fe.facing))throw Error('source escape record');
+   if(!Number.isInteger(fe.landings)||fe.landings<2||fe.landings>7||!Number.isFinite(fe.storey)||fe.storey<=0||fe.storey>10||!Number.isFinite(fe.facing)||!Number.isFinite(fe.h)||Math.abs(fe.h-((fe.landings-1)*fe.storey+1))>1e-6)throw Error('source escape record');
+   const scale=fe.storey/3.5;
+   place('Architecture-EscapeProxy',proxy,fe,fe.y-scale*2.2,1,fe.h-1+scale*3.2,1,0x25292c,35,(fe.ry??b.ry)+fe.facing,fe.storey,fe.h);
    for(let i=0;i<fe.landings;i++){
     const parity=i%2,flight=i<fe.landings-1,ladder=i===0;
     const name='Architecture-Escape-'+parity+'-'+Number(flight)+'-'+Number(ladder);
@@ -108,7 +116,7 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
  }
  const result=[...templates.values()];
  const instances=result.reduce((n,t)=>n+t.placements.length/20,0);
- if(instances!==counts.cornices+counts.waterTowers*3+counts.hvacUnits+counts.awnings*2+counts.scaffoldSheds+counts.yards+escapeFloors)throw Error('building detail instance conservation');
+ if(instances!==counts.cornices+counts.waterTowers*3+counts.hvacUnits+counts.awnings*2+counts.scaffoldSheds+counts.yards+escapeFloors+counts.fireEscapes)throw Error('building detail instance conservation');
  counts.escapeFloors=escapeFloors;
  return {templates:result,counts,instances,storeLights};
 }
