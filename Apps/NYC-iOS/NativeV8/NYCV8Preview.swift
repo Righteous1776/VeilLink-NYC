@@ -186,7 +186,11 @@ final class NYCV8PreviewModel: ObservableObject {
             resourceAgeSeconds:resource.map{now-$0.timestamp},resource:resource,
             leasedBytes:ledger.leasedBytes,ioBytes:ledger.ioBytes,unfinishedIO:ledger.unfinishedIO,
             allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied,
-            memoryLedger:V12DeviceTrace.MemoryLedger(snapshot:ledger))
+            memoryLedger:V12DeviceTrace.MemoryLedger(snapshot:ledger),
+            tuning:.init(profile:pacing.profile ?? "auto",reason:pacing.limitReason ?? "startup",
+                requestedFPS:pacing.requestedFPS ?? 60,admissions:pacing.ioAdmissions ?? 4,
+                renderScale:pacing.renderScale ?? 100,shadowSize:pacing.shadowSize ?? 2048,
+                deferredFrames:pacing.deferredFrames ?? 0,retrySkippedTicks:pacing.retrySkippedTicks ?? 0))
         journal.deviceTrace.sample(now:now,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
             completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
             metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf)
@@ -818,10 +822,18 @@ private struct NYCV8SessionScreen: View {
                                 .accessibilityIdentifier("nyc.perf.admissions")
                             Toggle("Allow expanded cache",isOn:$performanceSettings.customExpansion)
                                 .accessibilityIdentifier("nyc.perf.expansion")
+                            Text("Optional render scale").font(.caption2)
+                            Picker("Render scale",selection:Binding(get:{performanceSettings.customRenderScale ?? 100},set:{performanceSettings.customRenderScale=$0})){
+                                Text("100%").tag(100);Text("85%").tag(85);Text("70%").tag(70)
+                            }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.scale")
+                            Text("Optional shadow resolution").font(.caption2)
+                            Picker("Shadow resolution",selection:Binding(get:{performanceSettings.customShadowSize ?? 2048},set:{performanceSettings.customShadowSize=$0})){
+                                Text("2048").tag(2048);Text("1024").tag(1024)
+                            }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.shadows")
                         }
                         Text("Requested cap: \(performanceSettings.requestedFPS) FPS · last applied: \(model.frameGovernor.snapshot().targetFPS) FPS")
                             .font(.caption2).foregroundColor(.secondary)
-                        Text("Thermal, memory and Low Power Mode safety limits always apply. No resolution or shadow reduction.")
+                        Text("Safety limits always apply. Only explicit Custom selections reduce resolution or shadows.")
                             .font(.caption2).foregroundColor(.secondary)
                         settingsAction("Reset performance defaults",icon:"arrow.counterclockwise"){
                             performanceSettings=V13PerformanceSettings();applyPerformanceSettings()
@@ -886,6 +898,19 @@ private final class NYCV8LandscapeView: MTKView {
     var runtimeSession=""
     private var lastLayout=""
     private var requested=false
+    private var performanceScale=100
+    func setPerformanceScale(_ value:Int){
+        let next=[70,85,100].contains(value) ? value:100
+        guard next != performanceScale else{return}
+        performanceScale=next;autoResizeDrawable=next==100
+        applyDrawableScale()
+    }
+    private func applyDrawableScale(){
+        guard bounds.width>0,bounds.height>0 else{return}
+        let scale=contentScaleFactor*CGFloat(performanceScale)/100
+        let next=CGSize(width:max(1,(bounds.width*scale).rounded(.down)),height:max(1,(bounds.height*scale).rounded(.down)))
+        if drawableSize != next{drawableSize=next}
+    }
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { requested=false; return }
@@ -903,6 +928,7 @@ private final class NYCV8LandscapeView: MTKView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
+        if performanceScale != 100{applyDrawableScale()}
         guard let scene=window?.windowScene else { return }
         let width=Int(bounds.width),height=Int(bounds.height),orientation=scene.interfaceOrientation.rawValue
         guard width>0 && height>0 else { return }
@@ -925,6 +951,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
         view.clearColor = MTLClearColor(red:0.045,green:0.06,blue:0.08,alpha:1)
         view.clearDepth = 1
         view.preferredFramesPerSecond = 30
+        view.setPerformanceScale(model.frameGovernor.settings().renderScale)
         context.coordinator.setSimulationPaused(paused)
         view.isPaused = paused
         context.coordinator.configure(view)
@@ -932,6 +959,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
     }
     func updateUIView(_ view: MTKView, context: Context) {
         if paused { view.isPaused = true }
+        (view as? NYCV8LandscapeView)?.setPerformanceScale(model.frameGovernor.settings().renderScale)
         context.coordinator.setSimulationPaused(paused)
         if !paused { view.isPaused = false }
     }
@@ -1006,6 +1034,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var memoryPolicy=V10MemoryPolicy()
     private var loadPolicy=V13LoadPolicy()
     private var lastAdmissions=4
+    private var retryRenderAt:Double=0
+    private func deferResourceFrame(now:Double,urgent:Bool){
+        if simulation.candidate{
+            model.frameGovernor.deferFrame()
+            retryRenderAt=max(retryRenderAt,now+0.08)
+            if urgent || (memoryHeadroom>0 && memoryHeadroom<128*1024*1024){model.requestTrim()}
+        }else{model.requestTrim()}
+    }
     private var expandedCache=false
     private var memorySampleTime:Double = -100
     private var memoryHeadroom:UInt64=0
@@ -1026,7 +1062,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // a rapid modal open/close may have coalesced representable updates.
         model.journal.setSurfacePaused(paused)
         guard simulationPaused != paused else{return}
-        simulationPaused=paused;lastTime=nil
+        simulationPaused=paused;lastTime=nil;retryRenderAt=0
         if !simulation.candidate {simulation.legacyPause()}
         if paused {model.frameGovernor.resetCadence();audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
@@ -1255,6 +1291,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
+        if simulation.candidate && CACurrentMediaTime()<retryRenderAt{model.frameGovernor.skipRetryTick();return}
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
         defer {
@@ -1277,7 +1314,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             memoryHeadroom=UInt64(os_proc_available_memory())
         }
         let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
-        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom || (simulation.candidate && model.journal.resources.snapshot().trimRecommended),thermal:thermal)
+        let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom || (simulation.candidate && model.journal.resources.shouldTrim(epoch:frameEpoch,now:now)),thermal:thermal)
         let lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
         let preferences=model.frameGovernor.settings()
         let decision=loadPolicy.decide(now:now,thermal:thermal,pressure:pressureLevel,headroom:memoryHeadroom,lowPower:lowPower,settings:preferences)
@@ -1435,7 +1472,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     guard let uploaded=instances.withUnsafeBufferPointer({ptr -> MTLBuffer? in
                         guard let base=ptr.baseAddress else{return nil}
                         return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
-                    }) else{model.requestTrim();return}
+                    }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
                     nextMass=uploaded
                 }
             }
@@ -1452,7 +1489,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     guard let uploaded=far.withUnsafeBufferPointer({ptr -> MTLBuffer? in
                         guard let base=ptr.baseAddress else{return nil}
                         return admittedBuffer(base,ptr.count*16)
-                    }) else{model.requestTrim();return}
+                    }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
                     nextSkyline=uploaded
                 }
             }
@@ -1460,7 +1497,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
             expectedUniqueMassing=nextExpected
         }
-        if allocationDeferred || (simulation.candidate && allocationError){model.frameGovernor.deferFrame();model.requestTrim();return}
+        if allocationDeferred || (simulation.candidate && allocationError){deferResourceFrame(now:now,urgent:!allocationDeferred);return}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let firstPerson=active != .orbit && frame.firstPerson
         // Candidate camera uses the exact same frame's collision probe and pose.
@@ -1500,7 +1537,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }else{audio.setActive(false,epoch:frameEpoch);audioMixer.reset();audioElapsed=0}
         }
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else {
-            if allocationDeferred {model.requestTrim();return}
+            if allocationDeferred {deferResourceFrame(now:now,urgent:false);return}
             fatal("HDR scene allocation failed");return
         }
         defer {if !submitted {hdr.release(scene)}}
@@ -1511,11 +1548,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation)
-        if allocationDeferred{model.frameGovernor.deferFrame();model.requestTrim();return}
+        if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation) else {
-            if allocationDeferred{model.requestTrim();return}
+            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize) else {
+            if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
             fatal("Shadow depth target allocation or encoding failed");return
         }
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
@@ -1679,7 +1716,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.endEncoding()
         // A failed GPU allocation is not a valid partial world frame.
         if allocationDeferred || (simulation.candidate && allocationError){
-            model.frameGovernor.deferFrame();model.requestTrim();return
+            deferResourceFrame(now:now,urgent:!allocationDeferred);return
         }
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
         let shouldReport = now-lastReport >= (cadence.fps==30 && (lowPower || decision.reason=="thermal" || preferences.profile == .endurance) ? 0.5:0.25)
@@ -1702,6 +1739,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             boroughRenderer?.error,terrainRenderer?.error,physicsError,frame.actorError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
         let issue=errors.compactMap{$0}.first
+        // Independent renderer allocation failures must not publish a
+        // partial candidate scene. Other data faults remain diagnostic.
+        if simulation.candidate,errors.compactMap({$0}).contains(where:{
+            $0.contains("GPU allocation failed") || $0=="Tree instance allocation" || $0=="Borough compute scratch allocation failed"
+        }){deferResourceFrame(now:now,urgent:true);return}
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
         let resourcesReady=(!separateSimulation || Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).isSubset(of:installed)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
@@ -1710,24 +1752,28 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
-        let cpuMS=(CACurrentMediaTime()-now)*1000
+        let logMetrics=now-lastMetricLog>=1
+        let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)
         let cpuBytes=nearCPU+coarseCPU
-        let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}+staticAttributeBuffers.values.reduce(0){$0+$1.length}+staticMaterials.bytes
-        let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
-        let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
-        let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-        let nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
-        let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
-        let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
-        let coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
-        let hdrBytes=hdr.allocatedBytes()
-        let gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
-        let metalAllocated=Int(device.currentAllocatedSize)
+        // These totals only feed the periodic report/ledger. Avoid scanning
+        // all cache dictionaries on every 60 Hz frame.
+        var nearGPU=0,coarseGPU=0,hdrBytes=0,gpuBytes=0
+        if needResourceMetrics{
+            let staticGPU=staticBuffers.values.reduce(0){$0+$1.length}+staticAttributeBuffers.values.reduce(0){$0+$1.length}+staticMaterials.bytes
+            let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
+            let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
+            let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
+            nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
+            let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
+            let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
+            coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
+            hdrBytes=hdr.allocatedBytes();gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
+        }
+        let metalAllocated=logMetrics ? Int(device.currentAllocatedSize):0
         let headroom=memoryHeadroom
         let cacheLimit=expandedCache ? 208:136
-        let logMetrics=now-lastMetricLog>=1
         if logMetrics {lastMetricLog=now}
         let nearIO=snapshot.pending+staticSnapshot.pending+scenery.pending+skyline.pending+street.pending
         let coarseIO=(boroughRenderer?.pending ?? 0)+(terrainRenderer?.pending ?? 0)
@@ -1765,6 +1811,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             _ = journal.finishGPUFrame(receipt)
             fatal("GPU resource ledger admission mismatch");return
         }
+        let cpuMS=(CACurrentMediaTime()-now)*1000
+        let reportedGPUBytes=gpuBytes
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             // Read indirect GPU counts before releasing this frame slot.
@@ -1823,14 +1871,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if facadeComparison && !self.libertyCapture && logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V9_FACADE_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) mass=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public) borough=\(boroughVisible,privacy:.public) scenery=\(sceneryTriangles,privacy:.public) terrain=\(terrainTriangles,privacy:.public) actors=\(actors,privacy:.public) io=\(captureIO,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }
-                if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:gpuBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
+                if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if first || logMetrics || candidateResult?.newEpoch==true {
                     if let issue {journal.record("resource",issue)}
                     if logMetrics {
-                        self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:gpuBytes,pressure:pressureLevel,thermal:thermal,time:now))
+                        self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
-                        journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(gpuBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
+                        journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(reportedGPUBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
                     let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
@@ -1848,7 +1896,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
-                        String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(gpuBytes)/1048576),scope:frameEpoch)
+                        String(format:" / pressure \(pressureLevel) / borough visible %d / CPU %.1f ms GPU %.1f ms / cache %.1f MiB buffers %.1f MiB",boroughVisible,cpuMS,gpuMS,Double(cpuBytes)/1048576,Double(reportedGPUBytes)/1048576),scope:frameEpoch)
                 }
             }
         }

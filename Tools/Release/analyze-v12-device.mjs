@@ -23,7 +23,7 @@ function analyze(data, expectedSha) {
   const fps=[],modeSeconds=Object.fromEntries(modes.map(m=>[m,0])),distances={},memory={},audio={samples:0,spatialEnabled:0,headTrackingRequested:0,engineRunning:0,interrupted:0,outputTypes:[]},thermal={},pressure={};
   const modeFrames=Object.fromEntries(modes.map(m=>[m,0]));
   let cpuCount=0,gpuCount=0,slowIntervals=0,continuousIntervals=0;
-  const perf={samples:0,resourceSamples:0,lowPowerSeconds:0,thermalSeconds:{},targetSeconds:{},resource:{},battery:{knownSamples:0,unpluggedSeconds:0,netUnpluggedPercentagePoints:0,chargingOrUnknownIntervals:0},denials:{allocationMax:null,ioMax:null}};
+  const perf={samples:0,resourceSamples:0,lowPowerSeconds:0,thermalSeconds:{},targetSeconds:{},resource:{},battery:{knownSamples:0,unpluggedSeconds:0,netUnpluggedPercentagePoints:0,chargingOrUnknownIntervals:0},denials:{allocationMax:null,ioMax:null},tuning:{samples:0,profiles:{},reasons:{},deferredFramesMax:null,retrySkippedTicksMax:null}};
   const resourceKeys=["nearCPU","coarseCPU","nearGPU","coarseGPU","hdr","shadow","metalAllocated","headroom","nearBudget","pendingIO"];
   function range(key,v){const m=perf.resource[key]??{min:v,max:v,samples:0};m.min=Math.min(m.min,v);m.max=Math.max(m.max,v);m.samples++;perf.resource[key]=m;}
   function optionalPerf(s,p){
@@ -43,6 +43,12 @@ function analyze(data, expectedSha) {
       const m=p.memoryLedger,keys=["allocationTickets","allocationReservedBytes","peakAllocationReservedBytes","trackedGPUResidentBytes","trackedGPUInFlightBytes","trackedGPURetiredBytes","peakTrackedGPURetiredBytes"];
       assert(keys.every(k=>count(m[k]))&&m.allocationTickets<=32&&m.allocationReservedBytes<=m.peakAllocationReservedBytes&&m.peakAllocationReservedBytes<=256*1024*1024&&(m.allocationTickets===0)===(m.allocationReservedBytes===0)&&m.trackedGPURetiredBytes<=m.trackedGPUInFlightBytes&&m.trackedGPURetiredBytes<=m.peakTrackedGPURetiredBytes,"invalid PERF10 memory ledger");
       for(const k of keys)range(k,m[k]);
+    }
+    if(p.tuning!=null){
+      const v=p.tuning;
+      assert(["auto","balanced","performance","endurance","custom"].includes(v.profile)&&["adaptive","startup","waitingSimulation","interior","thermal","memory","lowPower","profile","profileChange"].includes(v.reason)&&[30,60].includes(v.requestedFPS)&&p.targetFPS<=v.requestedFPS&&count(v.admissions)&&v.admissions>=2&&v.admissions<=6&&[70,85,100].includes(v.renderScale)&&[1024,2048].includes(v.shadowSize)&&count(v.deferredFrames)&&count(v.retrySkippedTicks),"invalid PERF10 tuning");
+      perf.tuning.samples++;perf.tuning.profiles[v.profile]=(perf.tuning.profiles[v.profile]??0)+1;perf.tuning.reasons[v.reason]=(perf.tuning.reasons[v.reason]??0)+1;
+      perf.tuning.deferredFramesMax=Math.max(perf.tuning.deferredFramesMax??0,v.deferredFrames);perf.tuning.retrySkippedTicksMax=Math.max(perf.tuning.retrySkippedTicksMax??0,v.retrySkippedTicks);
     }
     perf.samples++;for(const k of ["leasedBytes","ioBytes","unfinishedIO"])range(k,p[k]);
     perf.denials.allocationMax=Math.max(perf.denials.allocationMax??0,p.allocationDenied);
@@ -132,12 +138,14 @@ function selfTest(analyze){
   modern.deviceTrace.presentation={registered:4,observed:3,rejected:0,longFrames:1,estimatedMissedSlots:6,intervals:{bins:presentBins,count:2},maxIntervalMS:120};
   modern.deviceTrace.samples[1].presentation={intervalCount:2,longFrames:1,estimatedMissedSlots:6,maxIntervalMS:120,totalIntervalMS:137};
   modern.deviceTrace.samples[1].perf10.memoryLedger={allocationTickets:1,allocationReservedBytes:4096,peakAllocationReservedBytes:8192,trackedGPUResidentBytes:100,trackedGPUInFlightBytes:150,trackedGPURetiredBytes:50,peakTrackedGPURetiredBytes:60};
+  modern.deviceTrace.samples[1].perf10.tuning={profile:"custom",reason:"lowPower",requestedFPS:60,admissions:2,renderScale:85,shadowSize:1024,deferredFrames:3,retrySkippedTicks:8};
   const m=analyze(modern,sha);
+  if(m.perf10.tuning.samples!==1||m.perf10.tuning.reasons.lowPower!==1||m.perf10.tuning.retrySkippedTicksMax!==8)throw Error("tuning evidence mismatch");
   if(m.perf10.resource.trackedGPURetiredBytes.max!==50||m.perf10.resource.allocationReservedBytes.samples!==1)throw Error("memory ledger fixture mismatch");
   if(m.presentationTimeline.length!==1||m.presentationTimeline[0].meanIntervalMS!==68.5||m.presentationTimeline[0].targetFPS!==30)throw Error("presentation timeline mismatch");
   if(m.perf10.samples!==2||m.perf10.resourceSamples!==1||m.perf10.lowPowerSeconds!==1||m.perf10.targetSeconds[30]!==1||Math.abs(m.perf10.battery.netUnpluggedPercentagePoints-1)>1e-9||m.perf10.battery.unpluggedSeconds!==1||m.perf10.resource.nearCPU.max!==10||m.presentation.callbackCoverage!==.75||m.presentation.longFrames!==1||m.presentation.intervals.p99.ms!==120||m.presentation.unobserved!==1)throw Error("PERF10 fixture mismatch");
   if(a.perf10!==null||a.presentation!==null)throw Error("legacy optional telemetry not preserved");
-  for(const mutate of [x=>x.deviceTrace.samples[0].perf10.batteryLevel=2,x=>x.deviceTrace.samples[1].perf10.resource.epoch=99,x=>x.deviceTrace.presentation.longFrames=0,x=>x.deviceTrace.presentation.observed=5,x=>x.deviceTrace.samples[1].perf10.resourceAgeSeconds=3,x=>x.deviceTrace.samples[1].presentation.intervalCount=3,x=>x.deviceTrace.samples[1].perf10.memoryLedger.trackedGPURetiredBytes=151,x=>x.deviceTrace.samples[1].perf10.memoryLedger.allocationTickets=0]){
+  for(const mutate of [x=>x.deviceTrace.samples[0].perf10.batteryLevel=2,x=>x.deviceTrace.samples[1].perf10.resource.epoch=99,x=>x.deviceTrace.presentation.longFrames=0,x=>x.deviceTrace.presentation.observed=5,x=>x.deviceTrace.samples[1].perf10.resourceAgeSeconds=3,x=>x.deviceTrace.samples[1].presentation.intervalCount=3,x=>x.deviceTrace.samples[1].perf10.memoryLedger.trackedGPURetiredBytes=151,x=>x.deviceTrace.samples[1].perf10.memoryLedger.allocationTickets=0,x=>x.deviceTrace.samples[1].perf10.tuning.renderScale=1]){
     const bad=JSON.parse(JSON.stringify(modern));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid PERF10 accepted");
   }
   return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage and malformed evidence.";

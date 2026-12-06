@@ -11,7 +11,13 @@ struct V13PerformanceSettings:Codable,Equatable {
     var customFPS=60
     var customAdmissions=4
     var customExpansion=false
-    var valid:Bool{schema==1 && [30,60].contains(customFPS) && (2...6).contains(customAdmissions)}
+    var customRenderScale:Int?=nil
+    var customShadowSize:Int?=nil
+    var valid:Bool{schema==1 && [30,60].contains(customFPS) && (2...6).contains(customAdmissions) &&
+        [70,85,100].contains(customRenderScale ?? 100) && [1024,2048].contains(customShadowSize ?? 2048)}
+    var renderScale:Int{profile == .custom ? customRenderScale ?? 100:100}
+    var shadowSize:Int{profile == .custom ? customShadowSize ?? 2048:2048}
+    var promotionFrames:Int{profile == .performance ? 90:profile == .balanced ? 180:120}
     var requestedFPS:Int{profile == .endurance ? 30:profile == .custom ? customFPS:60}
     var allowsExpansion:Bool{profile == .auto || profile == .performance || (profile == .custom && customExpansion)}
     var maxAdmissions:Int{
@@ -52,13 +58,13 @@ struct V13LoadPolicy {
 struct V10FramePolicy {
     private(set) var fps=30
     private var good=0,bad=0
-    mutating func observe(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool) {
+    mutating func observe(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool,promotionFrames:Int=120) {
         if thermal>=2 || pressure>0 || !canPromote {fps=30;good=0;bad=0;return}
         // Missing GPU timings must not count toward a continuous promotion window.
         guard cpu.isFinite,gpu.isFinite,cpu>=0,gpu>=0 else{good=0;return}
         if fps==30 {
             good = max(cpu,gpu)<=12 ? good+1:0
-            if good>=120 {fps=60;good=0;bad=0}
+            if good>=max(90,min(180,promotionFrames)) {fps=60;good=0;bad=0}
         } else {
             bad = max(cpu,gpu)>17 ? bad+1:0
             if bad>=12 {fps=30;good=0;bad=0}
@@ -75,7 +81,8 @@ final class V10FrameGovernor {
         let requestedFPS:Int?
         let limitReason:String?
         let ioAdmissions:Int?
-        let deferredFrames:UInt64?
+        let deferredFrames,retrySkippedTicks:UInt64?
+        let renderScale,shadowSize:Int?
         let submitted,completed,backpressure:UInt64
     }
     private let lock=NSLock()
@@ -86,7 +93,7 @@ final class V10FrameGovernor {
     private var effectiveFPS=30
     private var preferences:V13PerformanceSettings
     private var limitReason="startup",ioAdmissions=4
-    private var deferredFrames:UInt64=0
+    private var deferredFrames:UInt64=0,retrySkippedTicks:UInt64=0
     private var submitted:UInt64=0,completed:UInt64=0,backpressure:UInt64=0
     init(settings:V13PerformanceSettings = .init()){preferences=settings.valid ? settings:.init()}
     func settings()->V13PerformanceSettings{lock.lock();defer{lock.unlock()};return preferences}
@@ -95,7 +102,11 @@ final class V10FrameGovernor {
         guard value.valid,value != preferences else{return}
         preferences=value;policy.reset();promotionAllowed=false;generation &+= 1;effectiveFPS=30;limitReason="profileChange"
     }
-    func deferFrame(){lock.lock();defer{lock.unlock()};deferredFrames &+= 1}
+    func deferFrame(){
+        lock.lock();defer{lock.unlock()}
+        deferredFrames &+= 1;policy.reset();promotionAllowed=false;generation &+= 1
+    }
+    func skipRetryTick(){lock.lock();defer{lock.unlock()};retrySkippedTicks &+= 1}
     // Render owner applies constraints before setting the MTKView cadence.
     // Older completion evidence cannot promote a new constraint generation.
     func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool,reason:String="adaptive",admissions:Int=4)->Cadence{
@@ -115,7 +126,7 @@ final class V10FrameGovernor {
         lock.lock();defer{lock.unlock()}
         completed &+= 1
         if let evidence,evidence != generation{return}
-        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (evidence==nil || promotionAllowed))
+        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (evidence==nil || promotionAllowed),promotionFrames:preferences.promotionFrames)
     }
     func resetCadence(){
         lock.lock();defer{lock.unlock()}
@@ -123,7 +134,7 @@ final class V10FrameGovernor {
     }
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
-        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,profile:preferences.profile.rawValue,requestedFPS:preferences.requestedFPS,limitReason:limitReason,ioAdmissions:ioAdmissions,deferredFrames:deferredFrames,submitted:submitted,completed:completed,backpressure:backpressure)
+        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,profile:preferences.profile.rawValue,requestedFPS:preferences.requestedFPS,limitReason:limitReason,ioAdmissions:ioAdmissions,deferredFrames:deferredFrames,retrySkippedTicks:retrySkippedTicks,renderScale:preferences.renderScale,shadowSize:preferences.shadowSize,submitted:submitted,completed:completed,backpressure:backpressure)
     }
 }
 

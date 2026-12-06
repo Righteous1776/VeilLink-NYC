@@ -74,3 +74,19 @@ config.customAdmissions=99
 let invalid=try JSONEncoder().encode(config)
 check(V13PerformanceSettings.decode(invalid)==V13PerformanceSettings(),"invalid settings fallback")
 print("V13 PERF10 C-G profile, thermal hold, admission limits and settings validation PASS")
+
+var visual=V13PerformanceSettings()
+visual.profile = .custom;visual.customRenderScale=85;visual.customShadowSize=1024
+check(visual.valid && visual.renderScale==85 && visual.shadowSize==1024,"explicit custom quality")
+visual.profile = .auto
+check(visual.renderScale==100 && visual.shadowSize==2048,"default fidelity unaffected")
+visual.profile = .performance
+check(visual.promotionFrames==90 && visual.renderScale==100,"performance profile")
+visual.profile = .balanced
+check(visual.promotionFrames==180 && visual.shadowSize==2048,"balanced profile")
+let deferred=V10FrameGovernor()
+let old=deferred.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+deferred.deferFrame();deferred.skipRetryTick()
+for _ in 0..<130{deferred.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:old.generation)}
+check(deferred.snapshot().adaptiveFPS==30 && deferred.snapshot().deferredFrames==1 && deferred.snapshot().retrySkippedTicks==1,"deferred frame invalidates evidence")
+print("V13 PERF10 quality opt-in, profile differentiation and render deferral PASS")

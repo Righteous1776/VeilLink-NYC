@@ -679,6 +679,13 @@ final class V12ResourceAuthority {
         guard leases[id]?.epoch==epoch else{duplicateReleases &+= 1;return false}
         leases.removeValue(forKey:id);return true
     }
+    // A stale render sample must not continuously refresh a trim hold
+    // when admission is deferred. Live headroom is sampled separately.
+    func shouldTrim(epoch:UInt64,now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard let sample,sample.epoch==epoch,now>=sample.timestamp,now-sample.timestamp<=2.5 else{return false}
+        return sample.nearCPU>sample.nearBudget
+    }
     func snapshot()->Snapshot{
         lock.lock();defer{lock.unlock()}
         let trackedInFlight=trackedInFlightLocked()
@@ -776,6 +783,17 @@ final class V12DeviceTrace {
             guard valid else{return nil}
         }
     }
+    struct Tuning:Codable {
+        let profile,reason:String
+        let requestedFPS,admissions,renderScale,shadowSize:Int
+        let deferredFrames,retrySkippedTicks:UInt64
+        var valid:Bool{
+            ["auto","balanced","performance","endurance","custom"].contains(profile) &&
+            ["adaptive","startup","waitingSimulation","interior","thermal","memory","lowPower","profile","profileChange"].contains(reason) &&
+            [30,60].contains(requestedFPS) && (2...6).contains(admissions) &&
+            [70,85,100].contains(renderScale) && [1024,2048].contains(shadowSize)
+        }
+    }
     struct Perf10:Codable {
         let targetFPS:Int
         let lowPowerMode:Bool
@@ -786,13 +804,14 @@ final class V12DeviceTrace {
         let leasedBytes,ioBytes,unfinishedIO:Int
         let allocationDenied,ioDenied:UInt64
         var memoryLedger:MemoryLedger?=nil
+        var tuning:Tuning?=nil
         var valid:Bool{
             (1...240).contains(targetFPS) &&
             (batteryLevel.map{$0.isFinite && (0...1).contains($0)} ?? true) &&
             (batteryState.map{(1...3).contains($0)} ?? true) &&
             (resourceAgeSeconds.map{$0.isFinite && (0...2.5).contains($0)} ?? true) &&
             (resource == nil) == (resourceAgeSeconds == nil) &&
-            (resource?.valid ?? true) && (memoryLedger?.valid ?? true) &&
+            (resource?.valid ?? true) && (memoryLedger?.valid ?? true) && (tuning?.valid ?? true) &&
             [leasedBytes,ioBytes,unfinishedIO].allSatisfy{$0>=0 && $0<=Int.max/16}
         }
     }

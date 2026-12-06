@@ -59,8 +59,8 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil)->MTLTexture? {
-        let size=legacy ? 1:2048
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil,shadowSize:Int=2048)->MTLTexture? {
+        let size=legacy ? 1:([1024,2048].contains(shadowSize) ? shadowSize:2048)
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
         func allocate()->MTLTexture?{
