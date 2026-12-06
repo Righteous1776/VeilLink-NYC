@@ -284,6 +284,21 @@ inline float3 personBone(const device float4 *poses,uint frame,uint bone,float3 
     const device float4 *b=poses+frame*30+bone*2;
     return personRotate(b[0],p)*(normal?1:b[1].w)+(normal?float3(0):b[1].xyz);
 }
+// Original pedestrian material palettes, stable across visibility and draw order.
+inline uint v13PersonPalette(uint part,uint identity){
+ const uint coats[16]={0x2b3a52,0x33332f,0x8a6a44,0x5a2f2f,0x4f5238,0x6a6a66,0x222024,0x7d3f22,0x7a2630,0xb89a72,0x2e3e5c,0x1f1d22,0xc9c1b2,0x5b6b4a,0x8c5a7a,0x3c3c40};
+ const uint legs[8]={0x22242c,0x35485b,0x51473d,0x7c7160,0x252526,0x2f4a6e,0x46413b,0xcfc8bb};
+ const uint shoes[4]={0x252b32,0x201e1c,0x4a3524,0xc8c3b8};
+ const uint skin[5]={0xc68863,0xa96f4c,0x8a5535,0x6b3d24,0xd9a077};
+ const uint hair[7]={0x1a1512,0x3a2a1a,0x584022,0x6e6862,0x2a2624,0x8f6d43,0x5e3020};
+ uint h=identity*747796405u+2891336453u;
+ h=((h>>((h>>28u)+4u))^h)*277803737u;h=(h>>22u)^h;
+ if(part==0u||part==3u)return coats[h%16u];
+ if(part==1u)return legs[(h>>5u)%8u];
+ if(part==2u)return shoes[(h>>9u)%4u];
+ if(part==4u||part==5u)return skin[(h>>13u)%5u];
+ return hair[(h>>18u)%7u];
+}
 vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
  constant float4 &frame [[buffer(4)]],constant float4 &rideState [[buffer(5)]]){
@@ -306,14 +321,13 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
- o.rgb=colors[min(uint(a.w),7u)];o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+ o.rgb=v13PersonPalette(min(uint(a.w),7u),42u);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
 }
 
 vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
- constant float4 *instances [[buffer(4)]]){
+ constant float4 *instances [[buffer(4)]],constant uint *identities [[buffer(5)]]){
  float4 origin=instances[iid*2],frame=instances[iid*2+1];
  float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
  uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
@@ -331,10 +345,8 @@ vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- const uint colors[8]={0x344759,0x29313a,0x252529,0x344759,0xb98568,0xb98568,0x302a26,0x302a26};
- o.rgb=colors[min(uint(a.w),7u)];
- if(uint(a.w)==0u||uint(a.w)==3u){const uint shirts[6]={0x344759,0x735548,0x61705e,0x737b87,0x9b927f,0x443b4b};o.rgb=shirts[iid%6];}o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+ o.rgb=v13PersonPalette(min(uint(a.w),7u),identities[iid]);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
 }
 
 inline float3 v10RotateX(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);}
@@ -362,7 +374,7 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=200u+min(uint(b.w),3u);return o;
 }
 
 inline float3 v10RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);}
@@ -395,7 +407,7 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
  float z=dot(rel,forward),nearZ=.5,farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
- o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=float3(0);o.materialID=0;return o;
+ o.rgb=0xffffff;o.color=color;o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=300u+min(part,5u);return o;
 }
 
 
@@ -406,4 +418,54 @@ fragment float4 nycV13InteriorFragment(StaticOut in [[stage_in]]){
     float3 n=normalize(in.normal);
     float light=.43f+.57f*abs(dot(n,normalize(float3(.35,.88,.30))));
     return float4(v9Decode(in.color)*light,1);
+}
+
+// Dedicated actor surfaces: model-rest coordinates survive animation and
+// camera rebasing. Filter subpixel detail; retain the original mesh and rig.
+fragment float4 nycV13DetailedActorFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
+ if(in.legacy>.5f)return float4(in.color,1);
+ float3 n=normalize(in.normal),v=normalize(in.viewVector),p=in.worldPosition;
+ float3 base=v9Decode(in.color);
+ float rough=.65f,metal=0;
+ float detail=1-smoothstep(12.0f,28.0f,length(in.viewVector));
+ uint kind=in.materialID;
+ if(kind>=100u&&kind<108u){
+    uint part=kind-100u;
+    if(part<=3u){
+       float weave=v11FilteredNoise(float2(p.x+p.z*.73f,p.y),185.0f);
+       base*=mix(1.0f,.90f+.20f*weave,detail);
+       rough=part==2u?.48f:.86f;
+       if(part==0u){
+          float front=smoothstep(.035f,.075f,p.z);
+          float opening=max(0.0f,(p.y-1.33f)*.42f);
+          float shirt=smoothstep(1.33f,1.35f,p.y)*(1-smoothstep(opening,opening+.008f,abs(p.x)))*front;
+          float lapel=(1-smoothstep(.009f,.024f,abs(abs(p.x)-opening)))*smoothstep(1.32f,1.37f,p.y)*front*(1-shirt);
+          base=mix(base,base*.74f,lapel*detail);
+          base=mix(base,v9EnvRGB(0xcfc8b8),shirt*detail*.85f);
+       }
+       if(part==1u){
+          float crease=(1-smoothstep(.004f,.013f,abs(abs(p.x)-.09f)))*smoothstep(0.0f,.04f,p.z);
+          base*=1-.12f*crease*detail;
+       }
+       if(part==2u)base=mix(base,v9EnvRGB(0x28292b),(1-smoothstep(.025f,.045f,p.y))*detail);
+    }else if(part>=6u){rough=.72f;base*=mix(1.0f,.90f+.20f*v11FilteredNoise(float2(p.x+p.z,p.y),100.0f),detail);}
+    else rough=.55f;
+ }else if(kind>=200u&&kind<204u){
+    bool tire=in.rgb==0x202126u||in.rgb==0x252525u;
+    bool alloy=in.rgb==0xaab6bdu||in.rgb==0x91a6b1u||in.rgb==0x58666eu;
+    rough=tire?.90f:alloy?.23f:.38f;metal=alloy?.70f:tire?0.0f:.35f;
+    if(tire)base*=mix(1.0f,.82f+.30f*v11FilteredNoise(float2(p.y,p.z),85.0f),detail);
+ }else if(kind>=300u&&kind<306u){
+    uint part=kind-300u;rough=part==0u?.24f:.48f;metal=part==0u?.35f:.52f;
+    if(part==0u){
+       float panel=1-v11Pulse(fract(p.z),.014f,.986f);
+       base*=1-.10f*panel*detail;
+       if(in.color.b>in.color.r*1.3f){rough=.15f;metal=.12f;}
+    }
+ }
+ float vis=v9ShadowVisibility(shadow,in.localPosition,n,e);
+ float3 light=v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps);
+ float3 color=base*light*(1-metal*.35f)+v9Specular(n,in.viewVector,base,rough,metal,vis,e);
+ color+=v9Sky(reflect(-v,n).y,e)*(1-rough)*(.025f+.20f*metal);
+ return float4(v9Fog(color,in.viewVector,e),1);
 }
