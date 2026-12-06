@@ -1,0 +1,224 @@
+{
+  "status": "shortlisted_only",
+  "sourceBranch": "assets/third-party-v14",
+  "records": [
+    {
+      "id": "family-sedan",
+      "use": "player sedan",
+      "source": "https://tevy.dev/models/family-sedan",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 149996,
+          "displayKBApprox": 2400,
+          "url": "https://tevy.dev/models/family-sedan/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 60300,
+          "displayKBApprox": 983,
+          "url": "https://tevy.dev/models/family-sedan/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 5632,
+          "displayKBApprox": 120,
+          "url": "https://tevy.dev/models/family-sedan/v1/lod2.glb"
+        }
+      ],
+      "notes": "full cabin advertised; independent steering, wheels, doors; preserve native physics",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "yellow-taxi",
+      "use": "NPC taxi",
+      "source": "https://tevy.dev/models/yellow-taxi",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 39690,
+          "displayKBApprox": 679,
+          "url": "https://tevy.dev/models/yellow-taxi/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 10092,
+          "displayKBApprox": 226,
+          "url": "https://tevy.dev/models/yellow-taxi/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 3408,
+          "displayKBApprox": 75,
+          "url": "https://tevy.dev/models/yellow-taxi/v1/lod2.glb"
+        }
+      ],
+      "notes": "near LOD1, far LOD2; generic yellow cab, no official NYC markings",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "city-bus",
+      "use": "NPC city bus",
+      "source": "https://tevy.dev/models/city-bus",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 34909,
+          "displayKBApprox": 626,
+          "url": "https://tevy.dev/models/city-bus/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 11435,
+          "displayKBApprox": 245,
+          "url": "https://tevy.dev/models/city-bus/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 4036,
+          "displayKBApprox": 93,
+          "url": "https://tevy.dev/models/city-bus/v1/lod2.glb"
+        }
+      ],
+      "notes": "seats and wheel nodes; generic bus, not MTA licensed identity",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "city-bicycle",
+      "use": "player bicycle",
+      "source": "https://tevy.dev/models/city-bicycle",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 45924,
+          "displayKBApprox": 2800,
+          "url": "https://tevy.dev/models/city-bicycle/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 12894,
+          "displayKBApprox": 1200,
+          "url": "https://tevy.dev/models/city-bicycle/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 7148,
+          "displayKBApprox": 212,
+          "url": "https://tevy.dev/models/city-bicycle/v1/lod2.glb"
+        }
+      ],
+      "notes": "handlebar, wheel and crank groups; verify rider anchors",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "sport-motorcycle",
+      "use": "player motorcycle",
+      "source": "https://tevy.dev/models/sport-motorcycle",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 53948,
+          "displayKBApprox": 2600,
+          "url": "https://tevy.dev/models/sport-motorcycle/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 20412,
+          "displayKBApprox": 1200,
+          "url": "https://tevy.dev/models/sport-motorcycle/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 5704,
+          "displayKBApprox": 253,
+          "url": "https://tevy.dev/models/sport-motorcycle/v1/lod2.glb"
+        }
+      ],
+      "notes": "fork and wheels; verify rider fit and materials",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "light-helicopter",
+      "use": "civilian sightseeing helicopter",
+      "source": "https://tevy.dev/models/light-helicopter",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 71420,
+          "displayKBApprox": 3300,
+          "url": "https://tevy.dev/models/light-helicopter/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 21926,
+          "displayKBApprox": 1200,
+          "url": "https://tevy.dev/models/light-helicopter/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 3912,
+          "displayKBApprox": 428,
+          "url": "https://tevy.dev/models/light-helicopter/v1/lod2.glb"
+        }
+      ],
+      "notes": "cabin and rotor groups; verify camera and original collision envelope",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    },
+    {
+      "id": "glass-bus-shelter",
+      "use": "street furniture",
+      "source": "https://tevy.dev/models/glass-bus-shelter",
+      "author": "tevy (publisher; individual provenance pending)",
+      "licenseAdvertised": "CC0-1.0",
+      "version": "v1",
+      "lods": [
+        {
+          "lod": 0,
+          "trianglesAdvertised": 30452,
+          "displayKBApprox": 5200,
+          "url": "https://tevy.dev/models/glass-bus-shelter/v1/lod0.glb"
+        },
+        {
+          "lod": 1,
+          "trianglesAdvertised": 12688,
+          "displayKBApprox": 1000,
+          "url": "https://tevy.dev/models/glass-bus-shelter/v1/lod1.glb"
+        },
+        {
+          "lod": 2,
+          "trianglesAdvertised": 1786,
+          "displayKBApprox": 298,
+          "url": "https://tevy.dev/models/glass-bus-shelter/v1/lod2.glb"
+        }
+      ],
+      "notes": "generic shelter; placement requires sidewalk clearance, not every MTA stop has shelter",
+      "status": "selected_pending_download_license_and_geometry_verification"
+    }
+  ],
+  "gate": [
+    "Verify actual license and provenance, SHA256 and GLB dependency closure",
+    "Decode meshopt/quantization/BasisU offline where present; retain material/transform hierarchy",
+    "Compute true packed bytes and per-LOD triangle/texture budgets",
+    "Do not replace native collision, map geometry or vehicle control before fit tests",
+    "No runtime downloads; no IPA or main merge"
+  ],
+  "excluded": "No unrelated or weapon assets; existing stylized assets only distant alternatives"
+}
