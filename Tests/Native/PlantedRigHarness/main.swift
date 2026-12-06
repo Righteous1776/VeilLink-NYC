@@ -48,3 +48,27 @@ check(rig.update(x:x+5,z:z,ground:0.16,heading:heading,dt:1.0/60))
 precondition(rig.update(x:.nan,z:0,ground:0,heading:0,dt:1.0/60).isEmpty)
 check(rig.update(x:0,z:0,ground:0,heading:0,dt:1.0/60))
 print("V13 planted rig: 4913 leg targets and 1200 deterministic pose frames")
+
+let candidates=(1...20).map{(id:UInt32($0),distance:Double($0))}
+let selected=V13CrowdIKSelection.choose(candidates,previous:[])
+precondition(selected==Array(1...12).map{UInt32($0)})
+let reversed=V13CrowdIKSelection.choose(Array(candidates.reversed()),previous:[])
+precondition(selected==reversed)
+let sticky=V13CrowdIKSelection.choose([(id:1,distance:24),(id:2,distance:24.001),(id:3,distance:18),(id:4,distance:18.001),(id:5,distance:.nan),(id:6,distance:-1),(id:3,distance:18)],previous:[1,2])
+precondition(sticky==[1,3])
+precondition(V13CrowdIKSelection.choose([],previous:Set(selected)).isEmpty)
+var seededA=V13PlantedRig(seed:0.1),seededB=V13PlantedRig(seed:0.9)
+let a=seededA.update(x:0,z:0,ground:0.16,heading:0,dt:1.0/60)
+let b=seededB.update(x:0,z:0,ground:0.16,heading:0,dt:1.0/60)
+check(a);check(b);precondition(a != b)
+seededA.reset()
+precondition(seededA.update(x:0,z:0,ground:0.16,heading:0,dt:1.0/60)==a)
+for n in 0...V13CrowdIKSelection.capacity{
+    var total=0
+    for start in stride(from:0,to:n,by:8){
+        let count=min(8,n-start)
+        precondition(count*480<=4096);total+=count
+    }
+    precondition(total==n)
+}
+print("V13 crowd IK: deterministic selection, hysteresis, seeds and inline batch bounds")
