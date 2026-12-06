@@ -17,3 +17,16 @@ export function contactOpacity(u,v){
  const d=Math.hypot(Math.max(qx,0),Math.max(qy,0))+Math.min(Math.max(qx,qy),0);
  return Math.min(.88,.72*(1-smooth(-.14,.30,d))+.18*(1-smooth(.12,.76,x))*(1-smooth(.16,.82,y))+.18*(1-smooth(0,.22,Math.hypot((x-.68)*1.4,y-.56))));
 }
+
+export function sourceFlareParameters(source){
+ const a='const BODY_SPECS = {',b='const lerp = ';
+ if(source.split(a).length!==2||source.split(b).length!==2)throw Error('source vehicle flare specification');
+ const specs=new Function(source.slice(source.indexOf(a),source.indexOf(b))+';return BODY_SPECS;')();
+ return ['sedan','taxi','suv'].map(name=>{
+  const s=specs[name];return [name,s.lampX[0],s.lamps[0],s.zFront+.3,s.lampX[1],s.lamps[1],s.zRear-.3];
+ });
+}
+export function nativeFlareWeight(distance,facing){
+ const t=Math.max(0,Math.min(1,(facing+.3)/.9));
+ return Math.max(0,Math.min(1,(distance-40)/80))/(1+(distance/2000)**2)*(.3+.7*t*t*(3-2*t));
+}
