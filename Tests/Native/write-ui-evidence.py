@@ -20,7 +20,7 @@ for name in required:
 app=Path("Build/V10UITestDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app")
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC"
-assert info["CFBundleShortVersionString"]=="0.13.0" and info["NYCReleaseCandidate"]=="V13-RC1"
+assert info["CFBundleShortVersionString"]=="0.14.0" and info["NYCReleaseCandidate"]=="V14-RC1"
 assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"]
 assert info["NYCRuntimeDefault"]=="legacy" and info["NYCRuntimeOptIn"] is True
 result={"schema":1,"commit":info["NYCBuildCommit"],"candidate":info["NYCReleaseCandidate"],"configuration":"NativeRC","runtimeDefault":"legacy","runtimeOptIn":True,

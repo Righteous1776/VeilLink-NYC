@@ -327,7 +327,7 @@ enum V14Language:String,CaseIterable {
         "Show diagnostics":"显示诊断",
         "Trim cache":"清理缓存",
         "Use legacy on next launch":"下次启动使用旧运行时",
-        "Use V13 candidate on next launch":"下次启动使用候选运行时",
+        "Use V14 candidate on next launch":"下次启动使用候选运行时",
         "Performance · applies on resume":"性能设置 · 恢复游戏后生效",
         "Auto":"自动",
         "Balanced":"均衡",

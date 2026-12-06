@@ -51,12 +51,12 @@ targets:
         NativeRC:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NYC_V8_RC"
           PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.nativeRC
-          MARKETING_VERSION: "0.13.0"
-          INFOPLIST_KEY_CFBundleDisplayName: "NYC V13 RC"
+          MARKETING_VERSION: "0.14.0"
+          INFOPLIST_KEY_CFBundleDisplayName: "NYC V14 RC"
           INFOPLIST_FILE: Config/NativeRC-Info.plist
           CODE_SIGN_ENTITLEMENTS: Config/NativeRC-SpatialAudio.entitlements
           INFOPLIST_EXPAND_BUILD_SETTINGS: YES
-          NYC_RELEASE_CANDIDATE: "V13-RC1"
+          NYC_RELEASE_CANDIDATE: "V14-RC1"
           NYC_BUILD_COMMIT: "local-unrecorded"
   NYCV10UITests:
     type: bundle.ui-testing

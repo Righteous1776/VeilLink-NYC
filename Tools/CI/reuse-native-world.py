@@ -63,10 +63,10 @@ def recipe(raw):
 # Only exact audited release-label substitutions are neutral to world generation.
 # All other bytes in these files remain part of the dependency hash.
 RELEASE_LABELS = {
-    b"project.yml": ((b'0.13.0', b'0.12.0'), (b'NYC V13 RC', b'NYC V12 RC'), (b'V13-RC1', b'V12-RC1'), (b'CURRENT_PROJECT_VERSION: "20261206"', b'CURRENT_PROJECT_VERSION: "20261205"')),
-    b"Config/NativeRC-Info.plist": ((b'NYC V13 RC', b'NYC V12 RC'),),
-    b"Tools/WorldCompiler/package-native-rc.py": ((b'0.13.0', b'0.12.0'), (b'V13-RC1', b'V12-RC1')),
-    b"Tools/Release/analyze-v12-device.mjs": ((b'0.13.0', b'0.12.0'),),
+    b"project.yml": ((b'0.14.0', b'0.13.0'), (b'0.13.0', b'0.12.0'), (b'NYC V14 RC', b'NYC V13 RC'), (b'NYC V13 RC', b'NYC V12 RC'), (b'V14-RC1', b'V13-RC1'), (b'V13-RC1', b'V12-RC1'), (b'CURRENT_PROJECT_VERSION: "20261206"', b'CURRENT_PROJECT_VERSION: "20261205"')),
+    b"Config/NativeRC-Info.plist": ((b'NYC V14 RC', b'NYC V13 RC'), (b'NYC V13 RC', b'NYC V12 RC'),),
+    b"Tools/WorldCompiler/package-native-rc.py": ((b'0.14.0', b'0.13.0'), (b'0.13.0', b'0.12.0'), (b'V14-RC1', b'V13-RC1'), (b'V13-RC1', b'V12-RC1')),
+    b"Tools/Release/analyze-v12-device.mjs": ((b'0.14.0', b'0.13.0'), (b'0.13.0', b'0.12.0'),),
 }
 
 def fingerprint(sha):
