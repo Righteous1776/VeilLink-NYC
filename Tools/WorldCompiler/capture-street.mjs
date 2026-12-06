@@ -98,7 +98,7 @@ globalThis.nycCaptureStreet=()=>{
    }
  }
  if(stats.paintStrips<1000||stats.furnitureInstances<100||stats.trees<100)throw Error('missing original street content');
- return {triangles,templates,stats,treeSites:street.nativeTrees,lamps:{...street.nativeLamps,stores:architecture.storeLights}};
+ return {triangles,templates,stats,treeSites:street.nativeTrees,lamps:{...street.nativeLamps,stores:architecture.storeLights},steam:street.nativeSteam};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'street.js'),
 plugins:[{name:'original-street-capture',setup(b){
@@ -135,7 +135,7 @@ plugins:[{name:'original-street-capture',setup(b){
       new THREE.BoxGeometry(.035,.045,.78).translate(-.482,.25,0)
     ]);
     addMatrixArrayInstanced(nativeCartShell, cartSteelMat, cartBoxMatrices);`);
-    replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions,nativeLamps:{cobra:cobraLampSites,point:[...streetPointSites,...(parkLampSites||[]).map(s=>({x:s.x,y:s.y,z:s.z,color:0xffe4b4,intensity:32,dist:14}))]}};\n  const treeField = createTreeField(scene, treePositions);');
+    replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions,nativeSteam:Array.from({length:totalSteamSprites},(_,i)=>[...smokeOriginArr.slice(i*3,i*3+3),0,...smokeWindArr.slice(i*3,i*3+3),0,...smokeParamsArr.slice(i*4,i*4+4)]),nativeLamps:{cobra:cobraLampSites,point:[...streetPointSites,...(parkLampSites||[]).map(s=>({x:s.x,y:s.y,z:s.z,color:0xffe4b4,intensity:32,dist:14}))]}};\n  const treeField = createTreeField(scene, treePositions);');
     // Capture static signal housing and unlit lens color, not frozen live signals.
     replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;\n    else if(mat===pedGlobeGlow)inst.userData.nativeRGB=0xfefdf2;\n    group.add(inst);');
     replace('    group.add(shaft);','    // Volumetric shafts are not opaque geometry.');
