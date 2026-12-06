@@ -7,6 +7,7 @@ on:
       - 'Packages/VeilLinkCoreAdapter/**'
       - 'Tests/Native/**'
       - 'Tools/WorldCompiler/**'
+      - 'Tools/CI/reuse-native-world.py'
       - 'Tools/Release/**'
       # The native offline compiler executes original scene source factories.
       - 'Engine/Scene/js/**'
@@ -22,6 +23,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   perf10-swift-check:
     runs-on: ubuntu-24.04
@@ -331,34 +333,69 @@ jobs:
       - run: |
           node Tools/Release/analyze-v12-device.mjs --self-test
           python Tests/Native/scenery-transfer-test.py
+      # BEGIN ASSET REUSE RESOLVER (not generation recipe)
+      - name: Resolve verified world asset by dependency fingerprint
+        id: reuse
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python Tools/CI/reuse-native-world.py
+      # END ASSET REUSE RESOLVER
+      - if: steps.reuse.outputs.hit != 'true'
+        run: |
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
-      - run: node Tools/WorldCompiler/compile-lines.mjs
-      - run: node Tools/WorldCompiler/capture-massing.mjs
-      - run: python Tools/WorldCompiler/capture-massing.py
-      - run: node Tools/WorldCompiler/compile-massing.mjs
-      - run: node Tools/WorldCompiler/capture-static.mjs
-      - run: python Tools/WorldCompiler/capture-static.py
-      - run: node Tools/WorldCompiler/compile-static.mjs
-      - run: node Tools/WorldCompiler/capture-scenery.mjs
-      - run: /usr/bin/time -v python Tools/WorldCompiler/capture-scenery.py
-      - run: /usr/bin/time -v node Tools/WorldCompiler/compile-scenery.mjs
-      - run: node Tools/WorldCompiler/capture-actors.mjs
-      - run: python Tools/WorldCompiler/capture-actors.py
-      - run: node Tools/WorldCompiler/compile-actors.mjs
-      - run: python Tools/WorldCompiler/bake-source-artwork.py
-      - run: node Tools/WorldCompiler/bake-water-wave.mjs
-      - run: node Tools/WorldCompiler/capture-boroughs.mjs
-      - run: python Tools/WorldCompiler/capture-boroughs.py
-      - run: node Tools/WorldCompiler/compile-boroughs.mjs
-      - run: node Tools/WorldCompiler/capture-terrain.mjs
-      - run: python Tools/WorldCompiler/capture-terrain.py
-      - run: node Tools/WorldCompiler/compile-terrain.mjs
-      - run: node Tools/WorldCompiler/capture-street.mjs
-      - run: python Tools/WorldCompiler/capture-street.py
-      - run: node Tools/WorldCompiler/compile-street.mjs
-      - run: node Tools/WorldCompiler/capture-trees.mjs
-      - run: python Tools/WorldCompiler/capture-trees.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-lines.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-massing.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-massing.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-massing.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-static.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-static.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-static.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-scenery.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: /usr/bin/time -v python Tools/WorldCompiler/capture-scenery.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: /usr/bin/time -v node Tools/WorldCompiler/compile-scenery.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-actors.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-actors.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-actors.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/bake-source-artwork.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/bake-water-wave.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-boroughs.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-boroughs.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-boroughs.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-terrain.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-terrain.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-terrain.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-street.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-street.py
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/compile-street.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/capture-trees.mjs
+      - if: steps.reuse.outputs.hit != 'true'
+        run: python Tools/WorldCompiler/capture-trees.py
       - run: node Tools/WorldCompiler/verify-native-packs.mjs
       - uses: actions/upload-artifact@v4
         with:

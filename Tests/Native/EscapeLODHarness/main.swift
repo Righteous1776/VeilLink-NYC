@@ -14,7 +14,12 @@ func selected(_ points:[SIMD4<Float>],_ focus:SIMD2<Float>,_ detail:Bool)->[Int]
 precondition(selected(origins,.zero,true)==[0,1,4,6])
 precondition(selected(origins,.zero,false)==[2,3,5,7])
 precondition(selected([],.zero,true).isEmpty)
-let grid=(0..<1000).map{ i in SIMD4<Float>(Float(i%41-20)*3,Float(i%7),Float(i/41-12)*3,1)}
+let grid:[SIMD4<Float>]=(0..<1000).map{ i in
+    let x:Float=Float(i % 41 - 20) * 3.0
+    let y:Float=Float(i % 7)
+    let z:Float=Float(i / 41 - 12) * 3.0
+    return SIMD4<Float>(x,y,z,1.0)
+}
 for x in -10...10{for z in -10...10{
     let focus=SIMD2<Float>(Float(x)*3,Float(z)*3)
     let near=selected(grid,focus,true),far=selected(grid,focus,false)
