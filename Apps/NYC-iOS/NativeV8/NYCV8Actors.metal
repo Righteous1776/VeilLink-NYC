@@ -349,11 +349,43 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
         float3 m=normals[j/6u];
         n=float3(m.x*cos(a)-m.y*sin(a),m.x*sin(a)+m.y*cos(a),m.z);
         color=float3(.60,.75,.82);glow=.35f;
+    }else if(vid<2580u+36u*32u){
+        // V13 09A: bounded driver-visible detail, entirely local to the
+        // player's existing cabin. Dimensions remain inside its envelope.
+        const uint k=vid-2580u,part=k/36u,j=k%36u;
+        float3 center,halfSize;
+        if(part<16u){
+            // Four independent louvres in each of four recessed air vents.
+            uint vent=part/4u,slat=part%4u;
+            const float vx[4]={-.65f,-.25f,.16f,.65f};
+            center=float3(vx[vent],.912f+float(slat)*.017f,1.045f);
+            halfSize=float3(.062f,.0035f,.008f);color=float3(.24f,.25f,.26f);
+        }else if(part<24u){
+            // Physical buttons under the display, with restrained backlighting.
+            uint button=part-16u;
+            center=float3(-.19f+float(button%4u)*.09f,.795f-float(button/4u)*.036f,.907f);
+            halfSize=float3(.028f,.011f,.007f);color=float3(.26f,.29f,.30f);glow=.10f;
+        }else if(part<28u){
+            // Screen bezel and upper/lower trim, no invented UI overlays.
+            uint side=part-24u;
+            center=side<2u ? float3(-.04f+ (side==0u ? -.171f:.171f),.89f,.913f):
+                float3(-.04f,.89f+(side==2u ? -.081f:.081f),.913f);
+            halfSize=side<2u ? float3(.004f,.084f,.006f):float3(.175f,.004f,.006f);
+            color=float3(.34f,.35f,.36f);
+        }else{
+            // Driver/passenger armrests and metallic door release handles.
+            uint side=(part-28u)/2u,detail=(part-28u)%2u;
+            float x=side==0u ? -.76f:.76f;
+            center=detail==0u ? float3(x,.73f,.45f):float3(x,.86f,.67f);
+            halfSize=detail==0u ? float3(.045f,.024f,.21f):float3(.012f,.018f,.065f);
+            color=detail==0u ? float3(.10f,.11f,.12f):float3(.48f,.50f,.52f);
+        }
+        p=corners[indices[j]]*halfSize+center;n=normals[j/6u];
     }else{
-        // Source-scale sloping windshield, same body transform as cabin.
+        // Separate transparent pass follows the complete opaque span.
         const float3 glass[4]={float3(-.79f,.94f,1.43f),float3(.79f,.94f,1.43f),float3(.71f,1.42f,.91f),float3(-.71f,1.42f,.91f)};
         const uint ix[6]={0,1,2,0,2,3};
-        p=glass[ix[vid-2580u]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
+        p=glass[ix[vid-(2580u+36u*32u)]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
     }
     float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
     float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;
