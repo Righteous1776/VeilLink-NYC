@@ -131,6 +131,7 @@ final class NYCV8PreviewModel: ObservableObject {
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
+        journal.deviceTrace.presentationLifecycle(active:active)
         if !active {performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
@@ -1779,6 +1780,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        // Metal presentation time is distinct from command-buffer completion.
+        if let token=journal.deviceTrace.registerPresentation(){
+            let target=model.frameGovernor.snapshot().targetFPS
+            drawable.addPresentedHandler{d in
+                guard journal.accepts(receipt.epoch) else{return}
+                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
+            }
+        }
         command.present(drawable)
         submitted = true
         model.frameGovernor.submit()
@@ -1906,6 +1915,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit){model.speedKPH=0}
                 }
                 self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
+            }
+        }
+        if let token=journal.deviceTrace.registerPresentation(){
+            let target=model.frameGovernor.snapshot().targetFPS
+            drawable.addPresentedHandler{d in
+                guard journal.accepts(receipt.epoch) else{return}
+                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
             }
         }
         command.present(drawable);sent=true;model.frameGovernor.submit();command.commit()

@@ -370,3 +370,30 @@ oldReport["samples"]=oldIntervals
 let oldDecoded=try JSONDecoder().decode(V12DeviceTrace.Report.self,from:JSONSerialization.data(withJSONObject:oldReport))
 precondition(oldDecoded.samples.allSatisfy{$0.perf10==nil})
 print("V13 PERF10 additive telemetry: valid resource, unknown battery, invalid range, stale epoch and legacy export decode PASS")
+
+let presentTrace=V12DeviceTrace()
+presentTrace.start(now:1)
+func submitPresent(_ id:UInt64,_ time:Double,_ fps:Int=60,_ epoch:UInt64=1){
+    let token=presentTrace.registerPresentation()!
+    presentTrace.presented(token:token,epoch:epoch,frame:id,time:time,targetFPS:fps)
+}
+submitPresent(1,1)
+submitPresent(2,1+1.0/60)
+submitPresent(3,1.15)
+submitPresent(2,1.16) // stale frame
+submitPresent(4,1.17,30) // cadence change must not generate gap
+let oldToken=presentTrace.registerPresentation()!
+presentTrace.presentationLifecycle(active:false)
+precondition(presentTrace.registerPresentation()==nil)
+presentTrace.presentationLifecycle(active:true)
+presentTrace.presented(token:oldToken,epoch:1,frame:5,time:10,targetFPS:30)
+submitPresent(6,10,30)
+submitPresent(7,10.0334,30)
+submitPresent(8,11,30,2) // epoch change
+let shown=presentTrace.report().presentation!
+precondition(shown.registered==9 && shown.observed==7 && shown.rejected==1)
+precondition(shown.intervals.count==3 && shown.longFrames==1 && shown.estimatedMissedSlots==7)
+precondition(shown.maxIntervalMS!>130 && shown.maxIntervalMS!<135)
+presentTrace.stop()
+precondition(presentTrace.registerPresentation()==nil)
+print("V13 PERF10 actual presentation telemetry: cadence, long intervals, stale frame, suspend token and epoch boundaries PASS")

@@ -637,12 +637,18 @@ final class V12DeviceTrace {
         let audio:Audio?
         let travelMeters:[String:Double]
     }
+    struct Presentation:Codable {
+        var registered=0,observed=0,rejected=0,longFrames=0,estimatedMissedSlots=0
+        var intervals=Histogram()
+        var maxIntervalMS:Double?
+    }
     struct Report:Codable {
         let schema:Int
         let recording:Bool
         let samples:[Interval]
         let cpu,gpu:Histogram
         let capacityReached:Bool
+        let presentation:Presentation?
     }
     private let lock=NSLock()
     private var recording=false,capacityReached=false
@@ -653,6 +659,10 @@ final class V12DeviceTrace {
     private var motion:(epoch:UInt64,tick:UInt64,mode:String,x:Double,z:Double)?
     private var distances=[String:Double]()
     private var lastPressure:UInt32?
+    private var presentation=Presentation()
+    private var presentationGeneration:UInt64=0
+    private var presentationActive=false
+    private var presentedPrior:(epoch:UInt64,frame:UInt64,time:Double,target:Int)?
     var isRecording:Bool{lock.lock();defer{lock.unlock()};return recording}
     func start(now:Double){
         lock.lock();defer{lock.unlock()}
@@ -660,8 +670,39 @@ final class V12DeviceTrace {
         recording=true;capacityReached=false;began=now;last=nil;lastActive=false;lastEpoch=nil
         intervals.removeAll(keepingCapacity:true);cpu=Histogram();gpu=Histogram();totalCPU=Histogram();totalGPU=Histogram()
         motion=nil;distances.removeAll();lastPressure=nil
+        presentation=Presentation();presentationGeneration &+= 1;presentedPrior=nil;presentationActive=true
     }
-    func stop(){lock.lock();defer{lock.unlock()};recording=false}
+    func stop(){lock.lock();defer{lock.unlock()};recording=false;presentationActive=false;presentationGeneration &+= 1;presentedPrior=nil}
+    // A callback can arrive after suspend or recording restart; invalidate its
+    // token at boundaries rather than attributing it to the next session.
+    func presentationLifecycle(active:Bool){
+        lock.lock();defer{lock.unlock()}
+        if presentationActive != active{presentationGeneration &+= 1;presentedPrior=nil;presentationActive=active}
+    }
+    func registerPresentation()->UInt64?{
+        lock.lock();defer{lock.unlock()}
+        guard recording,presentationActive else{return nil}
+        presentation.registered+=1;return presentationGeneration
+    }
+    func presented(token:UInt64,epoch:UInt64,frame:UInt64,time:Double,targetFPS:Int){
+        lock.lock();defer{lock.unlock()}
+        guard recording,presentationActive,token==presentationGeneration else{return}
+        guard frame>0,time.isFinite,time>0,(1...240).contains(targetFPS) else{presentation.rejected+=1;return}
+        if let p=presentedPrior{
+            guard epoch>=p.epoch,frame>p.frame,time>p.time else{presentation.rejected+=1;return}
+            if epoch==p.epoch,targetFPS==p.target{
+                let ms=(time-p.time)*1000
+                guard ms.isFinite,ms>0 else{presentation.rejected+=1;return}
+                presentation.intervals.add(ms)
+                presentation.maxIntervalMS=max(presentation.maxIntervalMS ?? 0,ms)
+                if ms>100{presentation.longFrames+=1}
+                // Cadence-relative diagnostic estimate, not an OS dropped-frame count.
+                let slots=min(1_000_000.0,(ms*Double(targetFPS)/1000).rounded())
+                presentation.estimatedMissedSlots+=max(0,Int(slots)-1)
+            }
+        }
+        presentation.observed+=1;presentedPrior=(epoch,frame,time,targetFPS)
+    }
     func frame(cpuMS:Double,gpuMS:Double,pressure:UInt32){
         lock.lock();defer{lock.unlock()};guard recording else{return}
         cpu.add(cpuMS);gpu.add(gpuMS);totalCPU.add(cpuMS);totalGPU.add(gpuMS);lastPressure=pressure
@@ -705,7 +746,7 @@ final class V12DeviceTrace {
     }
     func report()->Report{
         lock.lock();defer{lock.unlock()}
-        return .init(schema:1,recording:recording,samples:intervals,cpu:totalCPU,gpu:totalGPU,capacityReached:capacityReached)
+        return .init(schema:1,recording:recording,samples:intervals,cpu:totalCPU,gpu:totalGPU,capacityReached:capacityReached,presentation:presentation)
     }
 }
 
