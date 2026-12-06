@@ -7,7 +7,8 @@ final class V12CityAudio {
     private final class Voice {
         let node=AVAudioPlayerNode()
         let pitch=AVAudioUnitVarispeed()
-        var id:UInt32?
+        var id:UInt64?
+        var kind:V13SourceKind?
     }
     private let queue=DispatchQueue(label:"nyc.audio.control",qos:.utility)
     private let lock=NSLock()
@@ -18,6 +19,7 @@ final class V12CityAudio {
     private var engine:AVAudioEngine?
     private var environment:AVAudioEnvironmentNode?
     private var motors:[Voice]=[]
+    private var sourceBuffers:[V13SourceKind:AVAudioPCMBuffer]=[:]
     private var player:Voice?
     private var rotor:Voice?
     private var beds:[AVAudioPlayerNode]=[]
@@ -37,7 +39,7 @@ final class V12CityAudio {
                 guard let self else{return}
                 self.interrupted = !ended || options & AVAudioSession.InterruptionOptions.shouldResume.rawValue == 0
                 self.lock.lock();self.exchange.discard();self.lock.unlock()
-                if self.interrupted {self.engine?.pause()}
+                if self.interrupted {self.teardown()}
                 else if self.isWanted {self.failed=false;self.startIfNeeded()}
                 self.publishDeviceAudio()
             }
@@ -113,12 +115,14 @@ final class V12CityAudio {
         environment.listenerVectorOrientation=AVAudio3DVectorOrientation(
             forward:AVAudio3DVector(x:-sin(frame.yaw),y:0,z:-cos(frame.yaw)),
             up:AVAudio3DVector(x:0,y:1,z:0))
-        let ids=Set(frame.voices.map{$0.id})
-        for v in motors where v.id.map({!ids.contains($0)}) ?? false {v.id=nil;v.node.volume=0}
+        let ids=Set(frame.voices.map{$0.key})
+        for v in motors where v.id.map({!ids.contains($0)}) ?? false {v.id=nil;v.kind=nil;v.node.volume=0;v.node.stop()}
         for s in frame.voices {
-            guard let voice=motors.first(where:{$0.id==s.id}) ?? motors.first(where:{$0.id==nil}) else{continue}
-            voice.id=s.id;voice.node.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
+            guard let voice=motors.first(where:{$0.id==s.key}) ?? motors.first(where:{$0.id==nil}),let buffer=sourceBuffers[s.kind] else{continue}
+            if voice.id != s.key || voice.kind != s.kind{voice.node.stop();voice.node.scheduleBuffer(buffer,at:nil,options:.loops,completionHandler:nil);voice.node.play()}
+            voice.id=s.key;voice.kind=s.kind;voice.node.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
             voice.node.volume=s.gain
+            voice.pitch.rate=s.rate
         }
         player?.node.volume=frame.playerKind==1 ? frame.playerGain:0
         player?.pitch.rate=frame.playerRate
@@ -142,7 +146,7 @@ final class V12CityAudio {
         journal.deviceTrace.audio(.init(epoch:journal.scope(),outputTypes:outputs.map{$0.portType.rawValue},routeSpatial:outputs.contains{$0.isSpatialAudioEnabled},headTrackingRequested:tracking,engineRunning:engine?.isRunning==true,wanted:isWanted,interrupted:interrupted))
     }
     private func teardown(){
-        engine?.stop();engine=nil;environment=nil;motors=[];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil
+        engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil
         publishDeviceAudio()
     }
     private func configureSpatial(_ env:AVAudioEnvironmentNode){
@@ -190,12 +194,13 @@ final class V12CityAudio {
                 voice.node.scheduleBuffer(buffers[kind]!,at:nil,options:.loops,completionHandler:nil)
                 return voice
             }
+            sourceBuffers=[.car:buffers[.engine]!,.bus:buffers[.bus]!,.pedestrian:buffers[.pedestrian]!]
             for _ in 0..<6 {
-                let voice=Voice();graph.attach(voice.node)
-                graph.connect(voice.node,to:env,format:format)
+                let voice=Voice();graph.attach(voice.node);graph.attach(voice.pitch)
+                graph.connect(voice.node,to:voice.pitch,format:format)
+                graph.connect(voice.pitch,to:env,format:format)
                 voice.node.renderingAlgorithm = .HRTF
                 voice.node.volume=0
-                voice.node.scheduleBuffer(buffers[.engine]!,at:nil,options:.loops,completionHandler:nil)
                 motors.append(voice)
             }
             player=motor(.engine);rotor=motor(.rotor)
@@ -208,7 +213,6 @@ final class V12CityAudio {
             graph.mainMixerNode.outputVolume=0.55
             configureSpatial(env)
             graph.prepare();try graph.start()
-            for v in motors {v.node.play()}
             player?.node.play();rotor?.node.play();for b in beds{b.play()}
             engine=graph;environment=env;publishDeviceAudio()
             journal.record("audio","offline graph ready motors=6 beds=4 player=2 footsteps=1")
