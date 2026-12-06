@@ -110,3 +110,18 @@ test('original poster and rear plate factories expose all source canvas themes',
  assert.ok(bake.includes('page.route("https://**/*"'));
  // Pixel-level checks belong to the Chromium bake and offline pack verifier.
 });
+
+import {DataUtils} from 'three';
+import {buildWaterWaveMips,verifyWaterWaveMips} from '../../Tools/WorldCompiler/water-wave.mjs';
+test('original deterministic FFT produces unit-energy LEAN moment mipmaps',async()=>{
+ const source=await readFile('Engine/Scene/js/tsl-materials.js','utf8');
+ const a=buildWaterWaveMips(source,DataUtils.toHalfFloat),b=buildWaterWaveMips(source,DataUtils.toHalfFloat);
+ assert.equal(a.length,9);
+ assert.equal(a.reduce((n,l)=>n+l.data.byteLength,0),699048);
+ for(let i=0;i<a.length;i++)assert.deepEqual(a[i].data,b[i].data);
+ const stats=verifyWaterWaveMips(a);
+ assert.ok(Math.abs(stats.slopeMoment-1)<.005&&Math.abs(stats.heightRMS-1)<.005);
+ a[8].data[2]=0;
+ assert.throws(()=>verifyWaterWaveMips(a),/wave/);
+ assert.throws(()=>buildWaterWaveMips(source.replace('function getWaterWaveTexture()','function removedWaveTexture()'),DataUtils.toHalfFloat),/getWaterWaveTexture/);
+});
