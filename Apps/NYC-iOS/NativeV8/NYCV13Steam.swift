@@ -6,7 +6,8 @@ import simd
 /// Source-authored steam particles. No runtime web view or particle texture synthesis.
 final class V13SteamRenderer {
     private struct Manifest:Decodable {
-        let schema,textureSHA256,particleSHA256,sourceSHA256:String
+        let schema,textureSHA256,particleSHA256,sourceSHA256,shaftSourceSHA256:String
+        let shafts:[[Float]]
         let width,height,mips,particles,textureBytes,particleBytes:Int
     }
     private struct Puff {
@@ -14,14 +15,16 @@ final class V13SteamRenderer {
     }
     private let particles:[Puff]
     private let texture:MTLTexture
-    private let pipeline:MTLRenderPipelineState
+    private let pipeline,shaftPipeline:MTLRenderPipelineState
+    private let shaftRows:[SIMD4<Float>]
     private let depth:MTLDepthStencilState
     let bytes:Int
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depthFormat:MTLPixelFormat)throws {
         let m=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:directory.appendingPathComponent("steam.index.json")))
         guard m.schema=="nyc-source-steam.v1",m.width==256,m.height==256,m.mips==9,m.particles==504,
               m.textureBytes==349524,m.particleBytes==504*48,
-              m.sourceSHA256.count==64,m.sourceSHA256.allSatisfy({"0123456789abcdef".contains($0)})
+              [m.sourceSHA256,m.shaftSourceSHA256].allSatisfy({$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}}),
+              m.shafts.count==6,m.shafts.allSatisfy({r in r.count==8 && r.allSatisfy{$0.isFinite} && abs(r[0])<=100000 && abs(r[2])<=100000 && (0...100).contains(r[1]) && r[3]==0 && r[4]==0.12 && abs(r[5])<=1 && abs(r[6])<=1 && r[7]==0})
         else{throw V8PackError.invalid("Steam manifest")}
         func checked(_ name:String,_ size:Int,_ hash:String)throws->Data{
             let url=directory.appendingPathComponent(name)
@@ -66,7 +69,26 @@ final class V13SteamRenderer {
         let ds=MTLDepthStencilDescriptor();ds.depthCompareFunction = .lessEqual;ds.isDepthWriteEnabled=false
         guard let state=device.makeDepthStencilState(descriptor:ds) else{throw V8PackError.invalid("Steam depth")}
         pipeline=try device.makeRenderPipelineState(descriptor:d);depth=state;texture=t;particles=p
-        bytes=m.textureBytes+m.particleBytes
+        guard let shaftVS=library.makeFunction(name:"nycV13ShaftVertex"),let shaftFS=library.makeFunction(name:"nycV13ShaftFragment") else{throw V8PackError.invalid("Canyon shaft shaders")}
+        d.vertexFunction=shaftVS;d.fragmentFunction=shaftFS
+        ca.destinationRGBBlendFactor = .one
+        ca.sourceAlphaBlendFactor = .zero;ca.destinationAlphaBlendFactor = .one
+        shaftPipeline=try device.makeRenderPipelineState(descriptor:d)
+        shaftRows=m.shafts.flatMap{[SIMD4($0[0],$0[1],$0[2],$0[3]),SIMD4($0[4],$0[5],$0[6],$0[7])]}
+        bytes=m.textureBytes+m.particleBytes+6*32
+    }
+    func drawShafts(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Double)->Int{
+        guard mode.w<0.5,time.isFinite else{return 0}
+        // Original six fixed planes, with GPU clipping against the scene.
+        encoder.setRenderPipelineState(shaftPipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
+        var u=params,m=mode,t=Float(time.truncatingRemainder(dividingBy:86400))
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.setFragmentBytes(&t,length:4,index:9)
+        shaftRows.withUnsafeBufferPointer{ptr in
+            if let base=ptr.baseAddress{encoder.setVertexBytes(base,length:ptr.count*16,index:0)}
+        }
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6,instanceCount:shaftRows.count/2)
+        return shaftRows.count
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Double)->Int{
         guard mode.w<0.5,time.isFinite else{return 0}
