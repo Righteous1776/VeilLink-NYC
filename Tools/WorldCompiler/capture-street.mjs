@@ -2,11 +2,16 @@ import {build} from 'esbuild';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
+import {extractTowerGeometry,buildBuildingDetailTemplates} from './building-details.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
 const hits={street:0,grid:0,paint:0};
+const buildingBlocks=JSON.parse(await readFile(resolve(out,'building-details.json'),'utf8'));
+const towerSource=extractTowerGeometry(await readFile(resolve(root,'buildings.js'),'utf8'));
 await build({stdin:{resolveDir:root,sourcefile:'native-street-entry.js',contents:`
 import * as THREE from 'three/webgpu';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+const buildBuildingDetailTemplates = ${buildBuildingDetailTemplates.toString()};
 import {buildCityGrid} from './city-grid.js';
 import {buildLandmarks} from './landmarks.js';
 import {buildStreetDetails} from './street-details.js';
@@ -61,6 +66,14 @@ globalThis.nycCaptureStreet=()=>{
  }
  street.group.traverse(emit);
  grid.nativeFurniture.forEach(emit);
+ const architecture=buildBuildingDetailTemplates(THREE,mergeGeometries,${JSON.stringify(buildingBlocks)},${JSON.stringify(towerSource)});
+ stats.buildingDetails=architecture.counts;
+ for(const t of architecture.templates){
+   templates.push(t);
+   const count=t.placements.length/20;
+   stats.furnitureMeshes++;stats.furnitureInstances+=count;
+   stats.furnitureTriangles+=count*t.vertices.length/12;
+ }
  // Original paint strip parameters and dash phase captured from the actual generator.
  // Keep actual painted intervals instead of drawing entire dashed strips solid.
  const strips=paint.userData.nativePaint;
@@ -143,6 +156,6 @@ plugins:[{name:'original-street-capture',setup(b){
 }}]});
 if(Object.values(hits).some(n=>n!==1))throw Error('street hook count '+JSON.stringify(hits));
 const provenance={};
-for(const name of ['street-details.js','city-grid.js','city-config.js','road-network.js','road-paint.js','trees.js','landmarks.js','tsl-materials.js','nyc-geodata.js'])
+for(const name of ['street-details.js','city-grid.js','city-config.js','road-network.js','road-paint.js','trees.js','landmarks.js','tsl-materials.js','nyc-geodata.js','buildings.js'])
  provenance[name]=createHash('sha256').update(await readFile(resolve(root,name))).digest('hex');
 await writeFile(resolve(out,'street-provenance.json'),JSON.stringify(provenance));
