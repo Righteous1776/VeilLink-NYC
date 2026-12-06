@@ -818,6 +818,30 @@ struct V13InteriorState:Codable,Equatable{
         for z in [-4.0,0,4.0]{add(0,z,3.12,2.7,0.12,0.06,0xfefdf1)}
         for x in [-4.7,4.7]{for z in [-4.0,0,4.0]{add(x,z,1.6,0.17,0.17,1.6,0x9b968b)}}
         for z in stride(from:-5.0,through:5.0,by:1.0){add(0,z,0.005,4.9,0.008,0.006,0x555e64)}
+        // V13 09D3 architectural trim: all low wall fittings remain outside
+        // the walkable center bounds (|x|<=4.53, |z|<=5.65). No new obstacles.
+        for x in [-4.88,4.88]{
+            add(x,0,0.095,0.045,5.9,0.095,0x5b6265)
+            add(x,0,2.96,0.065,5.9,0.045,0x9b968b)
+            for z in [-5.25,-3.75,-2.25,-0.75,0.75,2.25,3.75,5.25]{
+                add(x,z,0.80,0.025,0.018,0.60,0x9b968b)
+            }
+        }
+        for z in [-5.87,5.87]{
+            if z<0 && room == .platform{continue}
+            for x in [-0.94,0.94]{add(x,z,1.18,0.055,0.035,1.18,0x53646b)}
+            add(0,z,2.38,0.99,0.035,0.055,0x53646b)
+            add(0.66,z>0 ? 5.81:-5.81,1.02,0.055,0.035,0.11,0xb6b7ad)
+            add(0.66,z>0 ? 5.77:-5.77,1.02,0.024,0.012,0.075,0x315c69)
+        }
+        // Suspended ceiling coffers, secondary luminous strips and diffusers.
+        // Their lowest face is above the normal first-person eye.
+        for z in [-4.0,0,4.0]{
+            for x in [-2.8,2.8]{
+                add(x,z,3.09,0.055,1.45,0.045,0x68757b)
+                for dz in [-0.6,0.6]{add(x,z+dz,3.04,0.07,0.38,0.012,0xfefdf1)}
+            }
+        }
         for b in room.furniture{box(b)}
         if room == .gallery{
             // Stylized skyline exhibits, not reconstructed real interiors.
@@ -844,6 +868,49 @@ struct V13InteriorState:Codable,Equatable{
         }else{
             add(-3,-1,1.15,1.25,0.6,0.05,0xc1a989)
             add(-4.88,0,2.1,0.04,2.2,0.40,0x315c69)
+        }
+        // Room-specific fittings either sit on an existing collision
+        // footprint or on the perimeter wall; preserve all interaction zones.
+        switch room{
+        case .lobby:
+            for z in [-3.7,-2.4,2.4,3.7]{
+                add(4.86,z,1.75,0.03,0.49,0.58,0x53646b)
+                add(4.81,z,1.75,0.012,0.44,0.50,0xc1a989)
+                for dz in [-0.22,0,0.22]{add(4.79,z+dz,1.68,0.009,0.025,0.27,0x806d56)}
+            }
+        case .gallery:
+            for b in room.furniture{
+                add(b.x,b.z,1.125,0.52,0.52,0.018,0x53646b)
+                for dx in [-0.47,0.47]{for dz in [-0.47,0.47]{
+                    add(b.x+dx,b.z+dz,1.52,0.016,0.016,0.36,0x9b968b)
+                }}
+                add(b.x,b.z+0.47,1.94,0.48,0.018,0.016,0x9b968b)
+            }
+        case .cafe:
+            for b in room.furniture{
+                add(b.x,b.z,0.875,0.80,0.80,0.018,0x6e503b)
+                for dx in [-0.53,0.53]{for dz in [-0.53,0.53]{
+                    add(b.x+dx,b.z+dz,0.965,0.10,0.10,0.012,0x53646b)
+                }}
+            }
+            for z in [-3.6,3.6]{for y in [1.35,1.88,2.41]{
+                add(-4.82,z,y,0.12,0.64,0.025,0xbd9165)
+                for dz in [-0.42,-0.14,0.14,0.42]{add(-4.83,z+dz,y+0.12,0.06,0.08,0.09,0xe0ddd0)}
+            }}
+        case .concourse:
+            for b in room.furniture{
+                add(b.x,b.z,1.13,0.66,1.76,0.035,0x9daab1)
+                for z in [-1.25,0,1.25]{
+                    add(b.x,b.z+z,1.19,0.60,0.025,0.024,0x315c69)
+                }
+            }
+        case .platform:
+            for z in [-1.8,-0.6,0.6,1.8]{
+                for dz in [-0.43,0.43]{add(-2.26,z+dz,1.53,0.014,0.018,0.26,0x53646b)}
+                add(-2.26,z,1.80,0.014,0.42,0.018,0x53646b)
+                add(-2.26,z,1.26,0.014,0.42,0.018,0x53646b)
+            }
+            add(-2.26,0,0.81,0.014,2.5,0.024,0x9b968b)
         }
         if room.rawValue>=3{
             add(0,-3.4,0.012,4.7,0.12,0.012,0xd5a64b)
