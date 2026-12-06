@@ -7,6 +7,7 @@ final class V12CityAudio {
     private final class Voice {
         let node=AVAudioPlayerNode()
         let pitch=AVAudioUnitVarispeed()
+        let spatial=AVAudioMixerNode()
         var id:UInt64?
         var kind:V13SourceKind?
     }
@@ -120,7 +121,7 @@ final class V12CityAudio {
         for s in frame.voices {
             guard let voice=motors.first(where:{$0.id==s.key}) ?? motors.first(where:{$0.id==nil}),let buffer=sourceBuffers[s.kind] else{continue}
             if voice.id != s.key || voice.kind != s.kind{voice.node.stop();voice.node.scheduleBuffer(buffer,at:nil,options:.loops,completionHandler:nil);voice.node.play()}
-            voice.id=s.key;voice.kind=s.kind;voice.node.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
+            voice.id=s.key;voice.kind=s.kind;voice.spatial.position=AVAudio3DPoint(x:s.x,y:s.y,z:s.z)
             voice.node.volume=s.gain
             voice.pitch.rate=s.rate
         }
@@ -198,8 +199,10 @@ final class V12CityAudio {
             for _ in 0..<6 {
                 let voice=Voice();graph.attach(voice.node);graph.attach(voice.pitch)
                 graph.connect(voice.node,to:voice.pitch,format:format)
-                graph.connect(voice.pitch,to:env,format:format)
-                voice.node.renderingAlgorithm = .HRTF
+                graph.attach(voice.spatial)
+                graph.connect(voice.pitch,to:voice.spatial,format:format)
+                graph.connect(voice.spatial,to:env,format:format)
+                voice.spatial.renderingAlgorithm = .HRTF
                 voice.node.volume=0
                 motors.append(voice)
             }
