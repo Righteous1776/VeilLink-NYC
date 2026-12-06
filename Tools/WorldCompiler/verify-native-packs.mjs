@@ -84,6 +84,14 @@ for(const name of ['suv','bus']){
 }
 const person=index.person,personMesh=await readFile(resolve(dir,'person-mesh.bin')),personPoses=await readFile(resolve(dir,'person-poses.bin'));
 if(!person||person.vertices<=0||person.vertices%3||person.meshBytes!==person.vertices*48||personMesh.length!==person.meshBytes||personPoses.length!==person.poseBytes||person.poseBytes!==(1+person.walkFrames+person.runFrames)*480||createHash('sha256').update(personMesh).digest('hex')!==person.meshSHA256||createHash('sha256').update(personPoses).digest('hex')!==person.poseSHA256)throw Error('person pack mismatch');
+if(person.morphEncoding!=='hair-s8x3-6mm/girth-s12x2-4096')throw Error('V13 person morph encoding');
+let hairMorph=0,girthMorph=0;
+for(let i=0;i<personMesh.length;i+=48){
+ const h=personMesh.readFloatLE(i+28),g=personMesh.readFloatLE(i+44);
+ if(![h,g].every(x=>Number.isInteger(x)&&x>=0&&x<=0xffffff))throw Error('V13 person morph lane');
+ if(h)hairMorph++;if(g)girthMorph++;
+}
+if(!hairMorph||!girthMorph)throw Error('V13 person morph coverage');
 for(const name of ['bike','motorcycle']){
  const b=await readFile(resolve(dir,name+'.bin')),m=index.ride?.[name];
  if(!m||m.vertices<=0||m.vertices%3||m.bytes!==m.vertices*48||b.length!==m.bytes||createHash('sha256').update(b).digest('hex')!==m.sha256)throw Error('ride mesh mismatch '+name);
