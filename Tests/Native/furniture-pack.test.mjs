@@ -14,17 +14,18 @@ test('shared triangle, exact transforms, negative cell and original equivalent c
 import {readFile} from 'node:fs/promises';
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {extractTowerGeometry,buildBuildingDetailTemplates} from '../../Tools/WorldCompiler/building-details.mjs';
+import {extractTowerGeometry,extractEscapeGeometry,buildBuildingDetailTemplates} from '../../Tools/WorldCompiler/building-details.mjs';
 test('original architecture templates preserve source placement, UV, shared geometry and stable fascia themes',async()=>{
  const source=await readFile('Engine/Scene/js/buildings.js','utf8');
  const tower=extractTowerGeometry(source);
+ const escape=extractEscapeGeometry(await readFile('Engine/Scene/js/fire-escapes.js','utf8'));
  const base={x:11,y:30,z:-8,ry:Math.PI/2};
  const block={ry:Math.PI/2,cornices:[{...base,w:12,h:.9,d:8}],waterTowers:[base],
-  hvacUnits:[{...base,w:4,h:3,d:5}],awnings:Array.from({length:5},(_,i)=>({...base,x:i*10+11,y:3.8,w:1.8,d:7,colorIdx:i})),
-  scaffoldSheds:[{...base,y:.22,w:3.8,d:12}]};
- const r=buildBuildingDetailTemplates(THREE,mergeGeometries,[block],tower);
- assert.equal(r.templates.length,8);assert.equal(r.instances,16);
- assert.deepEqual(r.counts,{cornices:1,waterTowers:1,hvacUnits:1,awnings:5,scaffoldSheds:1});
+  hvacUnits:[{...base,w:4,h:3,d:5}],awnings:Array.from({length:5},(_,i)=>({...base,x:i*10+11,y:3.8,w:1.8,d:7,colorIdx:i,sideDir:i%2?-1:1})),
+  scaffoldSheds:[{...base,y:.22,w:3.8,d:12}],yards:[{x0:1,x1:5,z0:4,z1:9,ry:Math.PI/2}],fireEscapes:[{...base,y:3.6,landings:3,storey:3.5,facing:Math.PI}]};
+ const r=buildBuildingDetailTemplates(THREE,mergeGeometries,[block],tower,escape);
+ assert.equal(r.templates.length,12);assert.equal(r.instances,20);
+ assert.deepEqual(r.counts,{cornices:1,waterTowers:1,hvacUnits:1,awnings:5,scaffoldSheds:1,yards:1,fireEscapes:1,escapeFloors:3});
  const t=name=>r.templates.find(v=>v.name==='Architecture-'+name);
  assert.equal(t('WaterTowerBarrel').placements[13],34.2);
  assert.equal(t('WaterTowerRoof').placements[13],36.7);
@@ -35,10 +36,17 @@ test('original architecture templates preserve source placement, UV, shared geom
  assert.ok(t('WaterTowerBarrel').vertices.some((v,i)=>i%4===3&&v>0));
  assert.deepEqual(t('StoreFascia').placements.filter((_,i)=>i%20===17),[28,29,30,31,32]);
  assert.equal(t('StoreFascia').placements[13],4.68);
+ const yard=t('Yard');assert.equal(yard.placements[12],3);assert.equal(yard.placements[13],.225);assert.equal(yard.placements[14],6.5);
+ const parts=t=>new Set(t.vertices.filter((_,i)=>i%4===3).map(v=>Math.floor(v/2097152)));
+ assert.deepEqual([...parts(t('Escape-0-1-1'))].sort(),[0,1,2,3,4]);
+ assert.deepEqual([...parts(t('Escape-1-1-0'))].sort(),[0,1,2,3]);
+ assert.deepEqual([...parts(t('Escape-0-0-0'))].sort(),[0,1]);
+ assert.equal(t('Escape-1-1-0').placements[13],7.1);
+ assert.equal(r.storeLights.length,5);assert.ok(r.storeLights.every(l=>l.store&&l.spot&&l.range===12&&Math.abs(Math.hypot(l.tx-l.x,l.tz-l.z)-1.4)<1e-9));
  const packed=buildFurniture(r.templates);
- assert.equal(packed.index.instanceCount,16);
- assert.equal(packed.index.types.length,8);
- assert.equal(packed.poses.length,16*80);
+ assert.equal(packed.index.instanceCount,20);
+ assert.equal(packed.index.types.length,12);
+ assert.equal(packed.poses.length,20*80);
  assert.throws(()=>extractTowerGeometry(source.replace('const barrelGeo =','const missingBarrel =')),/source tower template anchor/);
 });
 test('source storefront canvas uses five distinct authored themes and correct dimensions',async()=>{
