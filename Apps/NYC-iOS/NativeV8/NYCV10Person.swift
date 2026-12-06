@@ -58,6 +58,7 @@ final class V10PersonRenderer{
     private var reply:Result<V10PersonAssets,Error>?
     private var assets:V10PersonAssets?
     private var gait:Double=0
+    private var runBlend:Double=0
     private var lastDistance:Double=0
     private var phase:Double=0
     private(set) var error:String?
@@ -86,21 +87,29 @@ final class V10PersonRenderer{
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
         lock.lock();let r=reply;reply=nil;lock.unlock()
         if let r{switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        guard let a=assets,visible else{gait=0;lastDistance=0;phase=0;return 0}
-        let running=walk.speed>2.35
-        let count=running ? a.index.runFrames:a.index.walkFrames
-        let start=running ? 1+a.index.walkFrames:1
-        let stride=(running ? 4.2:1.55)*Double(count)/60
+        guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;return 0}
+        let t=max(0,min(1,(walk.speed-1.9)/1.1))
+        let target=t*t*(3-2*t)
+        runBlend+=(target-runBlend)*(1-exp(-max(0,min(0.1,dt))*8))
+        if abs(runBlend-target)<0.001{runBlend=target}
+        let walkStride=1.55*Double(a.index.walkFrames)/60
+        let runStride=4.2*Double(a.index.runFrames)/60
+        let stride=walkStride+(runStride-walkStride)*runBlend
         let distance=max(0,min(0.5,walk.distance-lastDistance));lastDistance=walk.distance
         phase=(phase+distance/max(0.1,stride)).truncatingRemainder(dividingBy:1)
         gait+=(min(1,walk.speed/0.85)-gait)*(1-exp(-max(0,min(0.1,dt))*9))
-        let frame=phase*Double(count),i=min(count-1,Int(frame))
-        var f=SIMD4<Float>(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(gait))
+        func clip(_ start:Int,_ count:Int,_ weight:Double)->SIMD4<Float>{
+            let frame=phase*Double(count),i=min(count-1,Int(frame))
+            return SIMD4(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(weight))
+        }
+        var f=clip(1,a.index.walkFrames,gait)
+        var alternate=clip(1+a.index.walkFrames,a.index.runFrames,runBlend)
         var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(walk.heading),0,0,0)
         encoder.setRenderPipelineState(pipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
         encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
+        encoder.setVertexBytes(&alternate,length:16,index:7)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
     }
@@ -111,13 +120,15 @@ final class V10PersonRenderer{
         for p in poses {
             let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
             guard ready.contains(cell) else{continue}
-            let count=a.index.walkFrames
-            let stride=max(0.1,1.55*Double(count)/60)
+            let running=p.speed>2.5
+            let count=running ? a.index.runFrames:a.index.walkFrames
+            let start=running ? 1+a.index.walkFrames:1
+            let stride=max(0.1,(running ? 4.2:1.55)*Double(count)/60)
             let frame=(p.distance/stride).truncatingRemainder(dividingBy:1)*Double(count)
             let i=min(count-1,Int(frame))
             identities.append(p.id)
             instances.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
-            instances.append(SIMD4(Float(1+i),Float(1+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
+            instances.append(SIMD4(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
         guard !instances.isEmpty else{return 0}
         var u=params,m=mode
@@ -157,6 +168,8 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.rider,offset:0,index:2)
         encoder.setVertexBytes(&f,length:16,index:4);encoder.setVertexBytes(&h,length:16,index:5)
+        var alternate=SIMD4<Float>.zero
+        encoder.setVertexBytes(&alternate,length:16,index:7)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return (count+a.index.vertices)/3
     }
