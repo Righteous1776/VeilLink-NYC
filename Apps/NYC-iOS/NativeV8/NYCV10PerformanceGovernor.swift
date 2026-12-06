@@ -6,7 +6,8 @@ struct V10FramePolicy {
     private var good=0,bad=0
     mutating func observe(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool) {
         if thermal>=2 || pressure>0 || !canPromote {fps=30;good=0;bad=0;return}
-        guard cpu.isFinite,gpu.isFinite,cpu>=0,gpu>=0 else{return}
+        // Missing GPU timings must not count toward a continuous promotion window.
+        guard cpu.isFinite,gpu.isFinite,cpu>=0,gpu>=0 else{good=0;return}
         if fps==30 {
             good = max(cpu,gpu)<=12 ? good+1:0
             if good>=120 {fps=60;good=0;bad=0}
