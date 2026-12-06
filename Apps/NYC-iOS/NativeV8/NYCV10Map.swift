@@ -225,6 +225,15 @@ struct V10MapCanvas:View {
                     context.draw(Text(e.name).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.72)),at:p)
                 }
             }
+            if detailed{
+                for landmark in map.landmarks{
+                    let p=point(SIMD2(landmark.x,landmark.z))
+                    guard p.x>=0,p.y>=0,p.x<=size.width,p.y<=size.height else{continue}
+                    let discovered=map.profile.visited.contains(landmark.id)
+                    context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(discovered ? .green:.orange))
+                    if s>0.25{context.draw(Text(landmark.title).font(.system(size:9,weight:.semibold)).foregroundColor(discovered ? .green:.orange),at:CGPoint(x:p.x,y:p.y-10))}
+                }
+            }
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
                 let p=point(target)
@@ -274,13 +283,37 @@ struct V10FullMap:View{
                 HStack{
                     VStack(alignment:.leading,spacing:3){Text("NEW YORK / ATLAS").font(.headline).accessibilityIdentifier("nyc.map.title");Text("Offline · tap waypoint · drag map").font(.caption2)}
                     Spacer()
+                    Menu{
+                        if map.landmarks.isEmpty{Text("No source landmarks available")}
+                        ForEach(map.landmarks){landmark in
+                            Button{map.selectLandmark(landmark,pose:pose);center=SIMD2(landmark.x,landmark.z)}label:{Label(landmark.title,systemImage:map.profile.visited.contains(landmark.id) ? "checkmark.circle.fill":"mappin.circle")}
+                        }
+                    }label:{Image(systemName:"mappin.and.ellipse")}.accessibilityLabel("Landmarks").accessibilityIdentifier("nyc.map.landmarks")
+                    Menu{
+                        Text("Credits: \(map.profile.credits) · Discoveries: \(map.profile.visited.count)")
+                        Text("Taxi: \(map.profile.taxiCompleted) · Tours: \(map.profile.tourCompleted) · Photos: \(map.profile.photos)")
+                        if let mission=map.missionTitle{
+                            Text(mission)
+                            Button("Navigate to current stop"){map.resumeMission(pose:pose)}
+                            Button("Cancel mission",role:.destructive){map.cancelMission()}
+                        }else{
+                            Button("Start taxi service"){map.beginMission(.taxi,pose:pose)}
+                            Button("Start city tour"){map.beginMission(.tour,pose:pose)}
+                        }
+                        Divider()
+                        ForEach(map.profile.achievements,id:\.self){achievement in Label(achievement,systemImage:"trophy")}
+                    }label:{Image(systemName:"person.crop.circle")}.accessibilityLabel("Explorer profile").accessibilityIdentifier("nyc.map.profile")
                     Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}.accessibilityLabel("Zoom out").accessibilityIdentifier("nyc.map.zoomOut")
                     Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}.accessibilityLabel("Zoom in").accessibilityIdentifier("nyc.map.zoomIn")
                     Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel("Center on player").accessibilityIdentifier("nyc.map.center")
                     Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel("Clear route").accessibilityIdentifier("nyc.map.clear")
                     Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel("Close map").accessibilityIdentifier("nyc.map.close")
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
-                VStack{Spacer();HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();if map.waypoint != nil{Text(map.navigationText);if let meters=map.remainingMeters{Text("\(meters) m")}}}.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
+                VStack{Spacer();VStack(alignment:.leading,spacing:3){
+                    if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
+                    if let mission=map.missionTitle{Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
+                    HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(map.navigationText);if let meters=map.remainingMeters{Text("\(meters) m")}}}
+                }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)
     }
