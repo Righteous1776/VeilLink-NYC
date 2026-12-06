@@ -70,7 +70,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     let journal=V8RuntimeJournal()
     let performance=V8PerformanceWindow()
-    let frameGovernor=V10FrameGovernor()
+    let frameGovernor=V10FrameGovernor(settings:V13PerformanceSettings.selected)
     private var watchdog=V8StartupWatchdog()
     let checkpoint:V8ObserverCheckpoint?
     private let previous:V8RuntimeJournal.Snapshot?
@@ -569,6 +569,7 @@ private struct NYCV8SessionScreen: View {
     @State private var settingsOpen=false
     @State private var diagnostics=false
     @State private var profile=V10CacheProfile.selected
+    @State private var performanceSettings=V13PerformanceSettings.selected
     @State private var candidateNextLaunch=UserDefaults.standard.bool(forKey:V12RuntimeSelection.preferenceKey)
     @State private var controlEpoch=0
     @State private var controllerIdentity:ObjectIdentifier?
@@ -723,6 +724,7 @@ private struct NYCV8SessionScreen: View {
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
+        .onChange(of:performanceSettings){_ in applyPerformanceSettings()}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
         .onChange(of:paused){value in model.setVehicleHapticPaused(value)}
@@ -802,7 +804,29 @@ private struct NYCV8SessionScreen: View {
                         settingsAction(model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off",icon:"waveform"){model.toggleVehicleHaptics()}.accessibilityIdentifier("nyc.settings.vehicleHaptics")
                         settingsAction(diagnostics ? "Hide diagnostics":"Show diagnostics",icon:"list.bullet.rectangle"){diagnostics.toggle();settingsOpen=false}
                         settingsAction("Trim cache",icon:"memorychip"){model.requestTrim();settingsOpen=false}
-                        Text("World cache · restart to apply").font(.caption).foregroundColor(.secondary)
+                        Text("Performance · applies on resume").font(.caption).foregroundColor(.secondary)
+                        ForEach(V13PerformanceProfile.allCases,id:\.rawValue){option in
+                            settingsAction(option.label,icon:performanceSettings.profile==option ? "checkmark.circle.fill":"circle"){
+                                performanceSettings.profile=option;applyPerformanceSettings()
+                            }.accessibilityIdentifier("nyc.perf.profile."+option.rawValue)
+                        }
+                        if performanceSettings.profile == .custom{
+                            Picker("FPS limit",selection:$performanceSettings.customFPS){
+                                Text("30 FPS").tag(30);Text("60 FPS adaptive").tag(60)
+                            }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.fps")
+                            Stepper("Stream admissions: \(performanceSettings.customAdmissions)",value:$performanceSettings.customAdmissions,in:2...6)
+                                .accessibilityIdentifier("nyc.perf.admissions")
+                            Toggle("Allow expanded cache",isOn:$performanceSettings.customExpansion)
+                                .accessibilityIdentifier("nyc.perf.expansion")
+                        }
+                        Text("Requested cap: \(performanceSettings.requestedFPS) FPS · last applied: \(model.frameGovernor.snapshot().targetFPS) FPS")
+                            .font(.caption2).foregroundColor(.secondary)
+                        Text("Thermal, memory and Low Power Mode safety limits always apply. No resolution or shadow reduction.")
+                            .font(.caption2).foregroundColor(.secondary)
+                        settingsAction("Reset performance defaults",icon:"arrow.counterclockwise"){
+                            performanceSettings=V13PerformanceSettings();applyPerformanceSettings()
+                        }.accessibilityIdentifier("nyc.perf.reset")
+                        Text("World cache preference · restart to apply").font(.caption).foregroundColor(.secondary)
                         ForEach(V10CacheProfile.allCases,id:\.rawValue){option in
                             settingsAction(option.label,icon:profile==option ? "checkmark.circle.fill":"circle"){
                                 profile=option;UserDefaults.standard.set(option.rawValue,forKey:V10CacheProfile.key)
@@ -813,6 +837,9 @@ private struct NYCV8SessionScreen: View {
             }.padding(12).frame(maxWidth:440).background(.black.opacity(0.94),in:RoundedRectangle(cornerRadius:18))
              .padding(12).foregroundColor(.white).accessibilityIdentifier("nyc.settings.panel")
         }
+    }
+    private func applyPerformanceSettings(){
+        performanceSettings.save();model.frameGovernor.setSettings(performanceSettings)
     }
     private func settingsAction(_ title:String,icon:String,action:@escaping()->Void)->some View {
         Button(action:action){
@@ -977,6 +1004,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var pressure=V8PressurePolicy()
     private let cacheProfile=V10CacheProfile.selected
     private var memoryPolicy=V10MemoryPolicy()
+    private var loadPolicy=V13LoadPolicy()
+    private var lastAdmissions=4
     private var expandedCache=false
     private var memorySampleTime:Double = -100
     private var memoryHeadroom:UInt64=0
@@ -999,7 +1028,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard simulationPaused != paused else{return}
         simulationPaused=paused;lastTime=nil
         if !simulation.candidate {simulation.legacyPause()}
-        if paused {audio.setActive(false);audioMixer.reset();audioElapsed=0}
+        if paused {model.frameGovernor.resetCadence();audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var audio:V12CityAudio{runtime.audio}
     private var audioMixer=V12AudioMixer()
@@ -1222,16 +1251,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
         let frameEpoch=model.journal.scope()
-        defer{
-            if simulation.candidate{model.journal.resources.updateTrackedGPUResident(trackedStreamResources())}
-        }
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
         var submitted = false
-        defer { if !submitted { frames.signal() } }
+        defer {
+            if !submitted {
+                if simulation.candidate{model.journal.resources.updateTrackedGPUResident(trackedStreamResources())}
+                frames.signal()
+            }
+        }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
@@ -1247,22 +1278,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let lowHeadroom=memoryHeadroom>0 && memoryHeadroom<128*1024*1024
         let pressureLevel=pressure.update(now:now,memoryWarning:trim || lowHeadroom || (simulation.candidate && model.journal.resources.snapshot().trimRecommended),thermal:thermal)
-        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:cacheProfile != .standard && !facadeComparison)
-        if candidate != expandedCache {
-            expandedCache=candidate
+        let lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
+        let preferences=model.frameGovernor.settings()
+        let decision=loadPolicy.decide(now:now,thermal:thermal,pressure:pressureLevel,headroom:memoryHeadroom,lowPower:lowPower,settings:preferences)
+        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:decision.expansion && cacheProfile != .standard && !facadeComparison)
+        let slots=min(candidate ? 6:4,decision.admissions)
+        if candidate != expandedCache || slots != lastAdmissions {
+            expandedCache=candidate;lastAdmissions=slots
             func mib(_ low:Int,_ high:Int)->Int{(candidate ? high:low)*1024*1024}
-            let slots=candidate ? 6:4
             lineStore.setBudget(mib(24,40),admissions:slots)
             staticStore.setBudget(mib(32,48),admissions:slots)
             sceneryStore.setBudget(mib(32,48),admissions:slots)
             streetStore.setBudget(mib(32,48),admissions:slots)
             skylineStore.setBudget(mib(16,24),admissions:slots)
-            model.journal.record("cacheBudget",candidate ? "expanded 208 MiB":"standard 136 MiB")
+            model.journal.record("cacheBudget","\(candidate ? "expanded 208 MiB":"standard 136 MiB") admissions=\(slots) reason=\(decision.reason)")
         }
-        let lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
-        let canPromote=canMove && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") && thermal<2 && pressureLevel==0 && !lowPower
-        let cadence=model.frameGovernor.applyConstraints(canPromote:canPromote,thermal:thermal,pressure:pressureLevel,lowPower:lowPower)
-        if view.preferredFramesPerSecond != cadence.fps {view.preferredFramesPerSecond=cadence.fps}
         let trimmed=pressureLevel>=2
         let separateSimulation=simulation.candidate
         let frame:V12SimulationFrame?
@@ -1273,7 +1303,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             frame=simulation.legacyStep(now:now,dt:dt,intent:intent,canMove:canMove,
                 pressureLevel:pressureLevel,facadeComparison:facadeComparison)
         }
-        guard let frame else{return}
+        guard let frame else{
+            let cadence=model.frameGovernor.applyConstraints(canPromote:false,thermal:thermal,pressure:pressureLevel,lowPower:lowPower,reason:"waitingSimulation",admissions:slots)
+            if view.preferredFramesPerSecond != cadence.fps{view.preferredFramesPerSecond=cadence.fps}
+            return
+        }
+        let canPromote=canMove && frame.interior==nil && decision.ceiling==60 && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test")
+        let reason=decision.reason != "adaptive" ? decision.reason:frame.interior != nil ? "interior":canPromote ? "adaptive":"startup"
+        let cadence=model.frameGovernor.applyConstraints(canPromote:canPromote,thermal:thermal,pressure:pressureLevel,lowPower:lowPower,reason:reason,admissions:slots)
+        if view.preferredFramesPerSecond != cadence.fps{view.preferredFramesPerSecond=cadence.fps}
         if !separateSimulation{model.journal.deviceTrace.simulation(epoch:frameEpoch,tick:frame.tick,mode:frame.active.rawValue,x:frame.stats.x,z:frame.stats.z)}
         if let meshes=simulation.takeMeshes(){actorRenderer?.install(meshes)}
         let active=frame.active,yaw=frame.yaw
@@ -1315,9 +1353,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             (physicsError,installed)=simulation.legacyReconcile(massing:physicalMass,ground:physicalGround)
         }
         if let indoor=frame.interior{
-            let indoorCadence=model.frameGovernor.applyConstraints(canPromote:false,thermal:thermal,pressure:pressureLevel,lowPower:lowPower)
-            if view.preferredFramesPerSecond != indoorCadence.fps{view.preferredFramesPerSecond=indoorCadence.fps}
-            submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:indoorCadence)
+            submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
             return
         }
         interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
@@ -1424,7 +1460,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
             expectedUniqueMassing=nextExpected
         }
-        if allocationDeferred {model.requestTrim();return}
+        if allocationDeferred || (simulation.candidate && allocationError){model.frameGovernor.deferFrame();model.requestTrim();return}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let firstPerson=active != .orbit && frame.firstPerson
         // Candidate camera uses the exact same frame's collision probe and pose.
@@ -1475,7 +1511,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation)
-        if allocationDeferred{model.requestTrim();return}
+        if allocationDeferred{model.frameGovernor.deferFrame();model.requestTrim();return}
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
             legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation) else {
@@ -1641,10 +1677,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
         streetTriangles+=steamPuffs*2
         encoder.endEncoding()
-        // An allocation denied mid-encode is not a valid partial world frame.
-        if allocationDeferred{model.requestTrim();return}
+        // A failed GPU allocation is not a valid partial world frame.
+        if allocationDeferred || (simulation.candidate && allocationError){
+            model.frameGovernor.deferFrame();model.requestTrim();return
+        }
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
-        let shouldReport = now-lastReport >= 0.25
+        let shouldReport = now-lastReport >= (cadence.fps==30 && (lowPower || decision.reason=="thermal" || preferences.profile == .endurance) ? 0.5:0.25)
         if shouldReport {
             lastReport = now
             let speed=Int((flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed))*3.6)

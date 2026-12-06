@@ -52,3 +52,25 @@ check(constrained.applyConstraints(canPromote:true,thermal:0,pressure:1,lowPower
 constrained.resetCadence()
 check(constrained.snapshot().targetFPS==30,"lifecycle reset")
 print("V13 PERF10 10C01 effective cadence, power/thermal caps and generation hysteresis PASS")
+
+var profilePolicy=V13LoadPolicy()
+var config=V13PerformanceSettings()
+let ample:UInt64=900*1048576
+check(profilePolicy.decide(now:0,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==60,"auto")
+check(profilePolicy.decide(now:1,thermal:1,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==60,"brief fair")
+check(profilePolicy.decide(now:16,thermal:1,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==30,"sustained fair")
+check(profilePolicy.decide(now:17,thermal:2,pressure:0,headroom:ample,lowPower:false,settings:config).admissions==2,"serious admission cap")
+check(profilePolicy.decide(now:31,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==30,"thermal hold")
+check(profilePolicy.decide(now:32,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==60,"thermal recovery")
+check(!profilePolicy.decide(now:33,thermal:0,pressure:0,headroom:200*1048576,lowPower:false,settings:config).expansion,"memory safety")
+config.profile = .endurance
+check(profilePolicy.decide(now:34,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==30,"endurance")
+config.profile = .custom;config.customFPS=60;config.customAdmissions=3;config.customExpansion=true
+check(profilePolicy.decide(now:35,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:config).admissions==3,"custom slots")
+check(profilePolicy.decide(now:36,thermal:3,pressure:0,headroom:ample,lowPower:false,settings:config).ceiling==30,"custom cannot override safety")
+let data=try JSONEncoder().encode(config)
+check(V13PerformanceSettings.decode(data)==config,"settings round trip")
+config.customAdmissions=99
+let invalid=try JSONEncoder().encode(config)
+check(V13PerformanceSettings.decode(invalid)==V13PerformanceSettings(),"invalid settings fallback")
+print("V13 PERF10 C-G profile, thermal hold, admission limits and settings validation PASS")

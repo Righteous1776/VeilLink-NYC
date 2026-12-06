@@ -1,5 +1,53 @@
 import Foundation
 
+enum V13PerformanceProfile:String,Codable,CaseIterable {
+    case auto,balanced,performance,endurance,custom
+    var label:String{rawValue.capitalized}
+}
+struct V13PerformanceSettings:Codable,Equatable {
+    static let key="NYC.PERF10.settings.v1"
+    var schema=1
+    var profile:V13PerformanceProfile = .auto
+    var customFPS=60
+    var customAdmissions=4
+    var customExpansion=false
+    var valid:Bool{schema==1 && [30,60].contains(customFPS) && (2...6).contains(customAdmissions)}
+    var requestedFPS:Int{profile == .endurance ? 30:profile == .custom ? customFPS:60}
+    var allowsExpansion:Bool{profile == .auto || profile == .performance || (profile == .custom && customExpansion)}
+    var maxAdmissions:Int{
+        switch profile{case .auto,.performance:return 6;case .balanced:return 4;case .endurance:return 2;case .custom:return customAdmissions}
+    }
+    static func decode(_ data:Data?)->Self{
+        guard let data,let settings=try? JSONDecoder().decode(Self.self,from:data),settings.valid else{return .init()}
+        return settings
+    }
+    static var selected:Self{decode(UserDefaults.standard.data(forKey:key))}
+    func save(){if valid,let data=try? JSONEncoder().encode(self){UserDefaults.standard.set(data,forKey:Self.key)}}
+}
+// Safety overrides are independent of preference. A sustained fair state
+// limits work before serious; serious/critical enforce a cooldown.
+struct V13LoadPolicy {
+    struct Decision:Equatable {
+        let ceiling,admissions:Int
+        let expansion:Bool
+        let reason:String
+    }
+    private var fairSince:Double?
+    private var thermalHoldUntil:Double=0
+    mutating func decide(now:Double,thermal:Int,pressure:UInt32,headroom:UInt64,lowPower:Bool,settings:V13PerformanceSettings)->Decision{
+        if thermal>=2{thermalHoldUntil=max(thermalHoldUntil,now+15)}
+        if thermal==1{if fairSince==nil{fairSince=now}}else{fairSince=nil}
+        let warm=thermal==1 && now-(fairSince ?? now)>=15
+        let thermalLimited=thermal>=2 || now<thermalHoldUntil || warm
+        let memoryLimited=pressure>0 || (headroom>0 && headroom<384*1024*1024)
+        let reason=thermalLimited ? "thermal":memoryLimited ? "memory":lowPower ? "lowPower":settings.requestedFPS==30 ? "profile":"adaptive"
+        let limited=thermalLimited || memoryLimited || lowPower
+        return .init(ceiling:limited ? 30:settings.requestedFPS,
+            admissions:limited ? min(2,settings.maxAdmissions):settings.maxAdmissions,
+            expansion:!limited && settings.allowsExpansion,reason:reason)
+    }
+}
+
 // Cadence requests, not measured FPS guarantees. No resolution or shader changes.
 struct V10FramePolicy {
     private(set) var fps=30
@@ -23,6 +71,11 @@ final class V10FrameGovernor {
     struct Snapshot:Codable {
         let targetFPS:Int
         let adaptiveFPS:Int?
+        let profile:String?
+        let requestedFPS:Int?
+        let limitReason:String?
+        let ioAdmissions:Int?
+        let deferredFrames:UInt64?
         let submitted,completed,backpressure:UInt64
     }
     private let lock=NSLock()
@@ -31,12 +84,24 @@ final class V10FrameGovernor {
     private var promotionAllowed=false
     private var generation:UInt64=0
     private var effectiveFPS=30
+    private var preferences:V13PerformanceSettings
+    private var limitReason="startup",ioAdmissions=4
+    private var deferredFrames:UInt64=0
     private var submitted:UInt64=0,completed:UInt64=0,backpressure:UInt64=0
+    init(settings:V13PerformanceSettings = .init()){preferences=settings.valid ? settings:.init()}
+    func settings()->V13PerformanceSettings{lock.lock();defer{lock.unlock()};return preferences}
+    func setSettings(_ value:V13PerformanceSettings){
+        lock.lock();defer{lock.unlock()}
+        guard value.valid,value != preferences else{return}
+        preferences=value;policy.reset();promotionAllowed=false;generation &+= 1;effectiveFPS=30;limitReason="profileChange"
+    }
+    func deferFrame(){lock.lock();defer{lock.unlock()};deferredFrames &+= 1}
     // Render owner applies constraints before setting the MTKView cadence.
     // Older completion evidence cannot promote a new constraint generation.
-    func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool)->Cadence{
+    func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool,reason:String="adaptive",admissions:Int=4)->Cadence{
         lock.lock();defer{lock.unlock()}
-        let allowed=canPromote && thermal<2 && pressure==0 && !lowPower
+        let allowed=canPromote && thermal<2 && pressure==0 && !lowPower && preferences.requestedFPS==60
+        limitReason=reason;ioAdmissions=max(2,min(6,admissions))
         if allowed != promotionAllowed{
             promotionAllowed=allowed;generation &+= 1;policy.reset()
         }
@@ -58,7 +123,7 @@ final class V10FrameGovernor {
     }
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
-        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,submitted:submitted,completed:completed,backpressure:backpressure)
+        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,profile:preferences.profile.rawValue,requestedFPS:preferences.requestedFPS,limitReason:limitReason,ioAdmissions:ioAdmissions,deferredFrames:deferredFrames,submitted:submitted,completed:completed,backpressure:backpressure)
     }
 }
 
