@@ -505,7 +505,10 @@ final class V13BootstrapLoader<Asset> {
     private typealias IntResult=Result<Int,Error>
     private typealias AssetResult=Result<Asset,Error>
     init(candidate:Bool,estimate:@escaping()->Result<Int,Error>,admit:((Int)->(() -> Void)?)?,load:@escaping()->Result<Asset,Error>){
-        worker=candidate ? V13AssetLoadQueue.shared:DispatchQueue.global(qos:.userInitiated)
+        // Both paths load the same large immutable payloads; serialize
+        // bootstrap jobs even in legacy mode to bound overlapping heap peaks.
+        // The candidate still owns the explicit admission/retirement contract.
+        worker=V13AssetLoadQueue.shared
         self.estimate=estimate;self.admit=admit;self.load=load
     }
     func poll(now:Double=ProcessInfo.processInfo.systemUptime)->Result<Asset,Error>?{
@@ -526,11 +529,11 @@ final class V13BootstrapLoader<Asset> {
                     }
                     // Publish the result only after the creation reservation
                     // has been released; the reply is already resident now.
-                    let result=self.load()
+                    let result=autoreleasepool{self.load()}
                     finish()
                     self.complete(result)
                 }
-            }else{self.complete(self.load())}
+            }else{self.complete(autoreleasepool{self.load()})}
         }
         return nil
     }

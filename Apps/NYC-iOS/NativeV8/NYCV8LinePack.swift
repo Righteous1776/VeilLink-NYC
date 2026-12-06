@@ -149,29 +149,38 @@ final class V14BlockFile {
             guard let data=try file.read(upToCount:count),data.count==count else{throw V8PackError.invalid("Short raw asset read")}
             return data
         }
-        var out=Data();out.reserveCapacity(count)
+        var out=Data(count:count)
         let end=offset+count
-        for i in (offset/Self.blockBytes)...((end-1)/Self.blockBytes){
-            let b=blocks[i]
-            try file.seek(toOffset:b.offset)
-            guard let raw=try file.read(upToCount:b.stored),raw.count==b.stored else{throw V8PackError.invalid("Short compressed block")}
-            let decoded:Data
-            if b.stored==b.decoded{decoded=raw}
-            else{
-                var bytes=Data(count:b.decoded+1)
-                let capacity=b.decoded+1
-                let written=bytes.withUnsafeMutableBytes{(dest:UnsafeMutableRawBufferPointer) in
-                    raw.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
-                        compression_decode_buffer(dest.bindMemory(to:UInt8.self).baseAddress!,capacity,src.bindMemory(to:UInt8.self).baseAddress!,raw.count,nil,COMPRESSION_ZLIB)
+        // One destination allocation; release Foundation temporaries at each
+        // block boundary rather than at the end of a long dispatch work item.
+        try out.withUnsafeMutableBytes{(dest:UnsafeMutableRawBufferPointer) in
+            for i in (offset/Self.blockBytes)...((end-1)/Self.blockBytes){
+                try autoreleasepool{
+                    let b=blocks[i]
+                    try file.seek(toOffset:b.offset)
+                    guard let raw=try file.read(upToCount:b.stored),raw.count==b.stored else{throw V8PackError.invalid("Short compressed block")}
+                    let decoded:Data
+                    if b.stored==b.decoded{decoded=raw}
+                    else{
+                        var bytes=Data(count:b.decoded+1)
+                        let capacity=b.decoded+1
+                        let written=bytes.withUnsafeMutableBytes{(target:UnsafeMutableRawBufferPointer) in
+                            raw.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                                compression_decode_buffer(target.bindMemory(to:UInt8.self).baseAddress!,capacity,src.bindMemory(to:UInt8.self).baseAddress!,raw.count,nil,COMPRESSION_ZLIB)
+                            }
+                        }
+                        guard written==b.decoded else{throw V8PackError.invalid("Block decompression length")}
+                        decoded=bytes
+                    }
+                    let start=i*Self.blockBytes,lo=max(0,offset-start),hi=min(b.decoded,end-start)
+                    let at=start+lo-offset
+                    guard lo<hi,at>=0,hi-lo<=count-at else{throw V8PackError.invalid("Block destination bounds")}
+                    decoded.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                        dest.baseAddress!.advanced(by:at).copyMemory(from:src.baseAddress!.advanced(by:lo),byteCount:hi-lo)
                     }
                 }
-                guard written==b.decoded else{throw V8PackError.invalid("Block decompression length")}
-                bytes.removeLast();decoded=bytes
             }
-            let start=i*Self.blockBytes,lo=max(0,offset-start),hi=min(b.decoded,end-start)
-            out.append(decoded[lo..<hi])
         }
-        guard out.count==count else{throw V8PackError.invalid("Incomplete block read")}
         return out
     }
 }

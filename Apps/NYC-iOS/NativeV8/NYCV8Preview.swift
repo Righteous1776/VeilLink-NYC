@@ -1771,6 +1771,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
         let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let logMetrics=now-lastMetricLog>=1
+        if logMetrics && !resourcesReady{
+            logger.notice("V14_BOOTSTRAP_PENDING session=\(self.model.journal.session,privacy:.public) mass=\(snapshot.activeReady) static=\(staticSnapshot.activeReady) scenery=\(scenery.opened) skyline=\(skyline.opened) street=\(street.activeReady) borough=\(boroughRenderer?.opened == true) terrain=\(terrainRenderer?.opened == true) actors=\(actorRenderer?.ready == true) person=\(personRenderer?.ready == true) trees=\(treeRenderer?.ready == true) lights=\(streetLights?.ready == true) furniture=\(furnitureRenderer?.ready == true) issue=\(issue ?? "none",privacy:.public)")
+        }
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)

@@ -514,3 +514,26 @@ let bootstrapValue=try bootstrapReply!.get()
 precondition(bootstrapValue==42 && bootstrapLedger.snapshot().allocationTickets==0)
 precondition(bootstrapLoader.poll()==nil,"terminal reply must be consumed exactly once")
 print("V13 PERF10 bootstrap publish-after-release regression PASS")
+
+// Legacy and candidate bootstrap jobs must share one bounded heavy-load lane.
+let bootstrapConcurrencyLock=NSLock()
+var bootstrapActive=0,bootstrapPeak=0
+func bootstrapJob(_ candidate:Bool)->V13BootstrapLoader<Int>{
+    V13BootstrapLoader(candidate:candidate,estimate:{.success(1)},admit:nil,load:{
+        bootstrapConcurrencyLock.lock();bootstrapActive+=1;bootstrapPeak=max(bootstrapPeak,bootstrapActive);bootstrapConcurrencyLock.unlock()
+        Thread.sleep(forTimeInterval:0.025)
+        bootstrapConcurrencyLock.lock();bootstrapActive-=1;bootstrapConcurrencyLock.unlock()
+        return .success(1)
+    })
+}
+let serialBootstraps=[bootstrapJob(false),bootstrapJob(true),bootstrapJob(false)]
+var serialReplies=Set<Int>()
+let serialDeadline=ProcessInfo.processInfo.systemUptime+5
+while serialReplies.count<serialBootstraps.count && ProcessInfo.processInfo.systemUptime<serialDeadline{
+    for (i,job) in serialBootstraps.enumerated() where !serialReplies.contains(i){
+        if let reply=job.poll(){let value=try reply.get();precondition(value==1);serialReplies.insert(i)}
+    }
+    Thread.sleep(forTimeInterval:0.005)
+}
+precondition(serialReplies.count==3 && bootstrapPeak==1 && bootstrapActive==0)
+print("V14 bounded bootstrap concurrency across runtime modes PASS")

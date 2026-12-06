@@ -130,7 +130,22 @@ try:
             print("Resume:",restored,flush=True)
             if restored["pass"]: break
             if failure: break
-        if not restored.get("pass"): raise RuntimeError("Native observer resume gate failed")
+        if not restored.get("pass"):
+            # Keep the strict gate, but collect process/OS evidence even if
+            # the app died before its next session-scoped log message.
+            try:
+                sim("io",udid,"screenshot",str(out/"resume-failed-frame.png"),check=False,timeout=20)
+                (out/"resume-processes.txt").write_text(sim("spawn",udid,"launchctl","list",check=False,timeout=20))
+                (out/"resume-os-log.txt").write_text(sim("spawn",udid,"log","show","--last","5m","--style","compact","--predicate",
+                    'process == "VeilLinkNYC" OR (eventMessage CONTAINS[c] "VeilLinkNYC" AND (process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash" OR process == "launchd"))',
+                    check=False,timeout=45))
+                diag=Path.home()/"Library/Logs/DiagnosticReports"
+                for report in sorted(diag.glob("VeilLinkNYC*"),key=lambda p:p.stat().st_mtime,reverse=True)[:3]:
+                    if report.is_file() and time.time()-report.stat().st_mtime<600 and report.stat().st_size<=8*1024*1024:
+                        (out/("resume-"+report.name)).write_bytes(report.read_bytes())
+            except Exception as fault:
+                print("Resume diagnostics collection failed:",repr(fault),flush=True)
+            raise RuntimeError("Native observer resume gate failed")
         sim("io",udid,"screenshot",str(out/"resume-frame.png"))
         restored["screenshotSHA256"]=hashlib.sha256((out/"resume-frame.png").read_bytes()).hexdigest()
         (out/"resume-result.json").write_text(json.dumps(restored,indent=2))
