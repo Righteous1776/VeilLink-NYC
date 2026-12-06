@@ -77,3 +77,6 @@ Current milestone: 10A00 (inventory/measurement contract) PLANNED, 10B–10H OPE
 - Recoverable zero-byte open slot denial retries on reconcile after 0.5 s instead of a permanent open fault; data read denial retries after 0.1 s, no polling storm. Actual file errors remain explicit. Tests add candidate warm reuse/expiry and recoverable open admission. Actual trim and read backoff need additional regression and device profiling; Swift CI pending.
 
 - Follow-up regression: explicit pressure trim immediately purges warmed cells, active demand remains ready; repeated identical reconcile calls before read retry deadline do not request another permit, and subsequent admission recovers without a permanent fault. Tests added, execution pending.
+
+## 10B06A — join memory governance with device evidence
+- Add optional validated per-interval memory ledger to existing PERF10 export. Capture creation tickets/current/peak reserved bytes and selected GPU resident/in-flight/retired/peak bytes from the same authority snapshot. Offline analyzer validates bounds, conservation constraints and reports each range with sample count; historical exports remain readable. Tracked categories overlap Metal allocated memory; do not sum them or interpret as RSS. Add Codable and malformed evidence fixtures. No claim of a measured memory reduction; native and physical device tests pending.

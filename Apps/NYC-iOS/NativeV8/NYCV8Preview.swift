@@ -185,7 +185,8 @@ final class NYCV8PreviewModel: ObservableObject {
             batteryState:batteryState == .unknown ? nil:batteryState.rawValue,
             resourceAgeSeconds:resource.map{now-$0.timestamp},resource:resource,
             leasedBytes:ledger.leasedBytes,ioBytes:ledger.ioBytes,unfinishedIO:ledger.unfinishedIO,
-            allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied)
+            allocationDenied:ledger.allocationDenied,ioDenied:ledger.ioDenied,
+            memoryLedger:V12DeviceTrace.MemoryLedger(snapshot:ledger))
         journal.deviceTrace.sample(now:now,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
             completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
             metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf)

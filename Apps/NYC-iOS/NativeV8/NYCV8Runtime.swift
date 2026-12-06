@@ -752,6 +752,30 @@ final class V12DeviceTrace {
         let routeSpatial,headTrackingRequested,engineRunning,wanted,interrupted:Bool
     }
     // Optional additive PERF10 fields: old schema-1 exports remain readable.
+    struct MemoryLedger:Codable {
+        let allocationTickets,allocationReservedBytes,peakAllocationReservedBytes:Int
+        let trackedGPUResidentBytes,trackedGPUInFlightBytes,trackedGPURetiredBytes,peakTrackedGPURetiredBytes:Int
+        var valid:Bool{
+            let values=[allocationTickets,allocationReservedBytes,peakAllocationReservedBytes,trackedGPUResidentBytes,trackedGPUInFlightBytes,trackedGPURetiredBytes,peakTrackedGPURetiredBytes]
+            return values.allSatisfy{$0>=0 && $0<=Int.max/16} &&
+                allocationTickets<=32 && allocationReservedBytes<=256*1024*1024 &&
+                peakAllocationReservedBytes<=256*1024*1024 &&
+                (allocationTickets==0)==(allocationReservedBytes==0) &&
+                allocationReservedBytes<=peakAllocationReservedBytes &&
+                trackedGPURetiredBytes<=trackedGPUInFlightBytes &&
+                trackedGPURetiredBytes<=peakTrackedGPURetiredBytes
+        }
+        init?(snapshot:V12ResourceAuthority.Snapshot){
+            guard let tickets=snapshot.allocationTickets,let reserved=snapshot.allocationReservedBytes,
+                let peak=snapshot.peakAllocationReservedBytes,let resident=snapshot.trackedGPUResidentBytes,
+                let inFlight=snapshot.trackedGPUInFlightBytes,let retired=snapshot.trackedGPURetiredBytes,
+                let retiredPeak=snapshot.peakTrackedGPURetiredBytes else{return nil}
+            allocationTickets=tickets;allocationReservedBytes=reserved;peakAllocationReservedBytes=peak
+            trackedGPUResidentBytes=resident;trackedGPUInFlightBytes=inFlight;trackedGPURetiredBytes=retired
+            peakTrackedGPURetiredBytes=retiredPeak
+            guard valid else{return nil}
+        }
+    }
     struct Perf10:Codable {
         let targetFPS:Int
         let lowPowerMode:Bool
@@ -761,13 +785,14 @@ final class V12DeviceTrace {
         let resource:V12ResourceAuthority.Sample?
         let leasedBytes,ioBytes,unfinishedIO:Int
         let allocationDenied,ioDenied:UInt64
+        var memoryLedger:MemoryLedger?=nil
         var valid:Bool{
             (1...240).contains(targetFPS) &&
             (batteryLevel.map{$0.isFinite && (0...1).contains($0)} ?? true) &&
             (batteryState.map{(1...3).contains($0)} ?? true) &&
             (resourceAgeSeconds.map{$0.isFinite && (0...2.5).contains($0)} ?? true) &&
             (resource == nil) == (resourceAgeSeconds == nil) &&
-            (resource?.valid ?? true) &&
+            (resource?.valid ?? true) && (memoryLedger?.valid ?? true) &&
             [leasedBytes,ioBytes,unfinishedIO].allSatisfy{$0>=0 && $0<=Int.max/16}
         }
     }

@@ -485,3 +485,10 @@ precondition(residentLedger.snapshot().trackedGPURetiredBytes==400)
 precondition(residentLedger.release(id:2,epoch:1))
 precondition(residentLedger.snapshot().trackedGPUInFlightBytes==0 && residentLedger.snapshot().peakTrackedGPURetiredBytes==400)
 print("V13 PERF10 tracked GPU residency: identity dedup, retired fence scope, stale release and peak PASS")
+
+let memoryEvidence=V12DeviceTrace.MemoryLedger(snapshot:residentLedger.snapshot())!
+precondition(memoryEvidence.valid && memoryEvidence.trackedGPURetiredBytes==0 && memoryEvidence.peakTrackedGPURetiredBytes==400)
+let memoryEncoded=try JSONEncoder().encode(memoryEvidence)
+let memoryDecoded=try JSONDecoder().decode(V12DeviceTrace.MemoryLedger.self,from:memoryEncoded)
+precondition(memoryDecoded.valid && memoryDecoded.peakTrackedGPURetiredBytes==400)
+print("V13 PERF10 memory ledger sample: reservation and retired resource Codable evidence PASS")
