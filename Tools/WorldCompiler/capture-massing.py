@@ -14,11 +14,16 @@ with sync_playwright() as p:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_script_tag(path=str(root / "capture.js"))
-        buckets = page.evaluate("() => globalThis.nycCaptureMassing()")
+        capture = page.evaluate("() => globalThis.nycCaptureMassing()")
+        buckets = capture["buckets"]
+        billboards = capture["billboards"]
         if errors:
             raise RuntimeError(errors)
         assert len(buckets) == 6 and sum(map(len, buckets)) > 1000, "original geometry unexpectedly empty"
         (root / "massing.json").write_text(json.dumps(buckets, separators=(",", ":"), allow_nan=False))
-        print("Original Manhattan facade boxes:", [len(b) for b in buckets], flush=True)
+        assert 0 < len(billboards) <= 10000
+        assert {b["variant"] for b in billboards} == set(range(6))
+        (root / "broadway-billboards.json").write_text(json.dumps(billboards, separators=(",", ":"), allow_nan=False))
+        print("Original Manhattan facade boxes:", [len(b) for b in buckets], "Broadway billboards:",len(billboards),flush=True)
     finally:
         browser.close()
