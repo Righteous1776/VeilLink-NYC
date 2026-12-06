@@ -68,3 +68,17 @@ test('source storefront canvas uses five distinct authored themes and correct di
  assert.ok(canvases.every(c=>c.width===512&&c.height===96));
  assert.equal(new Set(labels).size,5);
 });
+
+test('architecture W lane preserves full 24-bit payload without relaxing XYZ limits',()=>{
+ const fixture=()=>({name:'Architecture-Fixture',vertices:[0,0,0,0xffffff,1,0,0,1<<23,0,1,0,0],placements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0x25292c,34,0,0],bounds:[0,0,0,1]});
+ const a=buildFurniture([fixture()]);
+ assert.equal(a.mesh.readFloatLE(12),0xffffff);
+ assert.equal(a.mesh.readFloatLE(28),1<<23);
+ for(const bad of [-1,0x1000000,.5,NaN,Infinity]){
+  const t=fixture();t.vertices[3]=bad;assert.throws(()=>buildFurniture([t]),/architecture UV encoding/);
+ }
+ for(const bad of [-1000001,1000001,NaN,Infinity]){
+  const t=fixture();t.vertices[0]=bad;assert.throws(()=>buildFurniture([t]),/furniture vertex/);
+ }
+ const ordinary=fixture();ordinary.name='ordinary';assert.throws(()=>buildFurniture([ordinary]),/furniture vertex/);
+});
