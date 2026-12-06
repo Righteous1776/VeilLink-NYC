@@ -1,0 +1,102 @@
+import Foundation
+#if canImport(Metal) && canImport(CryptoKit)
+import Metal
+import CryptoKit
+#endif
+
+/// Validates build-time GPU blocks before creating a texture. No Basis
+/// decoder, remote URL, or runtime download is required by this ABI.
+enum V14GPUTexture {
+    enum Fault: Error {case invalid(String)}
+    struct Level: Codable, Equatable {
+        let level,width,height,offset,bytes,bytesPerRow:Int
+    }
+    struct Entry: Codable, Equatable {
+        let sourceSHA256,path,sha256,format,transfer:String
+        let bytes,width,height:Int
+        let hasAlpha:Bool
+        let mips:[Level]
+    }
+    struct Manifest: Decodable {
+        let schema,status:String
+        let textures:[Entry]
+    }
+    static func require(_ condition:Bool,_ message:String)throws{
+        if !condition{throw Fault.invalid(message)}
+    }
+    private static func hex(_ x:String)->Bool{
+        x.utf8.count==64 && x.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
+    static func validate(_ t:Entry)throws{
+        try require(hex(t.sourceSHA256) && hex(t.sha256) && t.path==t.sourceSHA256+".gpu","texture identity")
+        try require(["astc4x4","etc2rgba8"].contains(t.format) && ["sRGB","linear"].contains(t.transfer),"texture format")
+        try require((1...4096).contains(t.width) && (1...4096).contains(t.height) && t.bytes>0 && t.bytes<=32*1024*1024,"texture extent")
+        let maxMip=Int.bitWidth-max(t.width,t.height).leadingZeroBitCount
+        try require(!t.mips.isEmpty && t.mips.count<=maxMip,"mip count")
+        var end=0
+        for (i,m) in t.mips.enumerated(){
+            let w=max(1,t.width>>i),h=max(1,t.height>>i)
+            let row=((w+3)/4)*16,n=row*((h+3)/4)
+            try require(m.level==i && m.width==w && m.height==h && m.offset==end && m.bytes==n && m.bytesPerRow==row,"mip extent")
+            end+=n
+        }
+        try require(end==t.bytes,"texture block length")
+    }
+    static func validate(_ manifest:Manifest)throws{
+        try require(manifest.schema=="nyc-gpu-textures.v1" && manifest.status=="offline_transcoded_not_device_uploaded" && !manifest.textures.isEmpty && manifest.textures.count<=256,"manifest schema")
+        var seen=Set<String>(),total=0
+        for t in manifest.textures{
+            try validate(t)
+            try require(seen.insert(t.sourceSHA256).inserted,"duplicate texture source")
+            total+=t.bytes
+            try require(total<=128*1024*1024,"texture catalogue budget")
+        }
+    }
+    #if canImport(Metal) && canImport(CryptoKit)
+    private static func digest(_ data:Data)->String{
+        SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+    }
+    static func openManifest(root:URL,expectedSHA256:String)throws->Manifest{
+        try require(hex(expectedSHA256),"manifest expected digest")
+        let u=root.appendingPathComponent("GPU_TEXTURE_MANIFEST.json")
+        let info=try u.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+        try require(info.isRegularFile==true && (info.fileSize ?? 0)>0 && (info.fileSize ?? 0)<=2*1024*1024,"manifest extent")
+        let b=try Data(contentsOf:u,options:.mappedIfSafe)
+        try require(digest(b)==expectedSHA256,"manifest digest")
+        let m=try JSONDecoder().decode(Manifest.self,from:b)
+        try validate(m)
+        return m
+    }
+    /// Call from the asset admission queue after reserving the decoded byte
+    /// budget. sRGB/linear is selected explicitly by the material binding.
+    /// Keep optional assets disabled until native visual/device validation.
+    static func makeTexture(root:URL,entry:Entry,device:MTLDevice,sRGB:Bool,byteBudget:Int)throws->MTLTexture{
+        try validate(entry)
+        try require(entry.bytes<=byteBudget,"texture admission budget")
+        let url=root.appendingPathComponent(entry.path)
+        let info=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+        try require(info.isRegularFile==true && info.fileSize==entry.bytes,"texture file extent")
+        let data=try Data(contentsOf:url,options:.mappedIfSafe)
+        try require(data.count==entry.bytes && digest(data)==entry.sha256,"texture SHA256")
+        let format:MTLPixelFormat
+        switch entry.format{
+        case "astc4x4":format=sRGB ? .astc_4x4_srgb:.astc_4x4_ldr
+        case "etc2rgba8":format=sRGB ? .eacRGBA8_srgb:.eacRGBA8
+        default:throw Fault.invalid("format")
+        }
+        let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:entry.width,height:entry.height,mipmapped:entry.mips.count>1)
+        d.mipmapLevelCount=entry.mips.count
+        d.storageMode = .shared
+        d.usage = .shaderRead
+        guard let texture=device.makeTexture(descriptor:d) else{throw Fault.invalid("GPU texture unavailable")}
+        try data.withUnsafeBytes{raw in
+            guard let base=raw.baseAddress else{throw Fault.invalid("empty texture")}
+            for m in entry.mips{
+                texture.replace(region:MTLRegionMake2D(0,0,m.width,m.height),mipmapLevel:m.level,withBytes:base.advanced(by:m.offset),bytesPerRow:m.bytesPerRow)
+            }
+        }
+        texture.label="V14 "+entry.sourceSHA256.prefix(12)
+        return texture
+    }
+    #endif
+}

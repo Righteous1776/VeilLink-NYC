@@ -50,6 +50,8 @@ jobs:
           /tmp/v14-audio
           swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Tests/Native/IndexedVehicleHarness/main.swift -o /tmp/v14-indexed-vehicle
           /tmp/v14-indexed-vehicle
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-gpu-textures
+          /tmp/v14-gpu-textures
           # Syntax-only check for iOS-specific files; no SDK/typecheck claim.
           find Apps/NYC-iOS/NativeV8 -name '*.swift' -print0 | xargs -0 -n 1 swiftc -frontend -parse
   perf10-evidence-check:
