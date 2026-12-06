@@ -323,3 +323,6 @@ Owner established a dedicated performance and resource governance batch covering
 
 ## 09D50 observation — dense-cell blocker persists
 - Actual CI 47601206053 / job 145929588437: Node 45/45, Python 5/5, C++ PASS; all 1,362,491 scenery triangles transferred in 128.80s, max RSS 1,270,096 KiB. Slab compiler rejects cell (3,32) at unchanged 1 MiB bound, 5.93s, max RSS 1,601,804 KiB vs earlier failed 2,303,792 KiB. Earlier rejection confounds RSS/time comparison; not full-pack performance. Keep 09D50 open; lossless dense cell paging/partition requires coordinated compiler/index/runtime/render admission changes. PERF10 telemetry work may proceed independently.
+
+## 09D50A — complete density audit before lossless paging
+- Add a diagnostic-only pass on scenery cell overflow, reusing exact source clipping including attributes, counting all fragments without allocating geometry/sidecar buffers. Report 16 densest cells, total overflow count, theoretical minimum extra pages, geometry/decoded bytes and degenerate count; keep the existing cap and original failure (no partial asset). Tests compare density against compiled small packs and check overflow/degenerate accounting. This is prerequisite evidence, not implementation of paging. Next use actual CI SCENERY_CELL_DENSITY to choose bounded page admission and update compiler/index/loader/renderer together.

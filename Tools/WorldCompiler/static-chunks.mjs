@@ -65,6 +65,35 @@ export function splitTriangle(tri,cell=CELL){
   if(Math.abs(covered-originalArea)>Math.max(1e-7,originalArea*1e-8))throw Error('triangle area not preserved');
   return out;
 }
+// Diagnostic-only pass: count every clipped fragment, without allocating
+// geometry buffers or publishing an incomplete pack. Reuse exact clip path.
+export function auditStaticCellDensity(capture,cell=CELL,maxTriangles=1_000_000){
+  const flat=capture.triangles,attrs=capture.vertexAttributes;
+  if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');
+  if(attrs!==undefined)validateCaptureAttributes(attrs,flat.length/11);
+  const cells=new Map();let fragments=0,degenerate=0;
+  for(let i=0;i<flat.length;i+=11){
+    const tri=[flat.slice(i,i+3),flat.slice(i+3,i+6),flat.slice(i+6,i+9)];
+    const parts=splitTriangle(attrs===undefined?tri:extendTriangle(tri,attrs,i/11),cell);
+    if(!parts.length)degenerate++;
+    for(const {x,z} of parts){
+      const key=x+','+z;let row=cells.get(key);
+      if(!row){
+        if(cells.size>=500_000)throw Error('density audit cell limit');
+        row={x,z,count:0};cells.set(key,row);
+      }
+      row.count++;fragments++;
+    }
+  }
+  const ranked=[...cells.values()].sort((a,b)=>b.count-a.count||a.x-b.x||a.z-b.z);
+  const oversized=ranked.filter(r=>r.count>MAX_CELL_RECORDS);
+  const top=ranked.slice(0,16).map(r=>({...r,geometryBytes:r.count*STRIDE,
+    minimumPages:Math.ceil(r.count/MAX_CELL_RECORDS),
+    decodedBytes:r.count*(STRIDE+(capture.triangleMaterialIDs===undefined?0:2)+(attrs===undefined?0:FRAGMENT_BYTES))}));
+  return {cellMeters:cell,recordBytes:STRIDE,maxCellRecords:MAX_CELL_RECORDS,sourceCount:flat.length/11,
+    fragments,degenerate,cells:cells.size,oversizedCells:oversized.length,
+    minimumExtraPages:oversized.reduce((s,r)=>s+Math.ceil(r.count/MAX_CELL_RECORDS)-1,0),top};
+}
 export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_000,allowGroundOnly=false){
   const flat=capture.triangles;
   if(!Array.isArray(flat)||flat.length%11||flat.length/11>maxTriangles)throw Error('invalid static capture');

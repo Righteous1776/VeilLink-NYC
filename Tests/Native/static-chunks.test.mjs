@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitTriangle,buildStaticPack,sourceTriangleLimit} from '../../Tools/WorldCompiler/static-chunks.mjs';
+import {splitTriangle,buildStaticPack,sourceTriangleLimit,auditStaticCellDensity} from '../../Tools/WorldCompiler/static-chunks.mjs';
 import {createMaterialRegistry,verifyMaterialPack} from '../../Tools/WorldCompiler/material-protocol.mjs';
 import {verifyAttributePack} from '../../Tools/WorldCompiler/geometry-attributes.mjs';
 import {createHash} from 'node:crypto';
@@ -77,4 +77,20 @@ test('cell limit rejects overflow during accumulation, never truncates',()=>{
  const triangles=[],n=Math.floor(1_048_576/48)+1;
  for(let i=0;i<n;i++)triangles.push(1,0,1,2,0,1,1,0,2,0x123456,i%2?1:2);
  assert.throws(()=>buildStaticPack({triangles},{}),/static cell too large 0,0/);
+});
+
+test('density audit counts exact fragments and minimum lossless pages without changing cap',()=>{
+  const triangles=[],n=Math.floor(1_048_576/48)+1;
+  for(let i=0;i<n;i++)triangles.push(1,0,1,2,0,1,1,0,2,0x123456,i%2?1:2);
+  triangles.push(-2,0,-2,-1,0,-2,-2,0,-1,0x123456,1);
+  triangles.push(0,0,0,0,0,0,0,0,0,0x123456,2);
+  const result=auditStaticCellDensity({triangles});
+  assert.equal(result.fragments,n+1);assert.equal(result.degenerate,1);assert.equal(result.cells,2);
+  assert.equal(result.oversizedCells,1);assert.equal(result.minimumExtraPages,1);
+  assert.deepEqual(result.top[0],{x:0,z:0,count:n,geometryBytes:n*48,minimumPages:2,decodedBytes:n*48});
+  assert.throws(()=>buildStaticPack({triangles},{}),/static cell too large 0,0/);
+  const small={triangles:[-16,0,-16,80,0,-16,32,0,80,0x987654,2,1,0,1,1,100,1,1,0,10,0x123456,1]};
+  const audit=auditStaticCellDensity(small),pack=buildStaticPack(small,{});
+  assert.equal(audit.fragments,pack.index.fragments);
+  for(const cell of pack.index.chunks)assert.equal(audit.top.find(r=>r.x===cell.x&&r.z===cell.z).count,cell.count);
 });
