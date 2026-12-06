@@ -355,7 +355,7 @@ inline uint v13PersonPalette(uint part,uint identity){
 }
 vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *mesh [[buffer(0)]],
  constant float4 &u [[buffer(1)]],const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],
- constant float4 &frame [[buffer(4)]],constant float4 &rideState [[buffer(5)]]){
+ constant float4 &frame [[buffer(4)]],constant float4 &rideState [[buffer(5)]],constant float4 &alternate [[buffer(7)]]){
  float4 a=mesh[vid*3],b=mesh[vid*3+1],skin=mesh[vid*3+2];
  uint i=uint(skin.x),j=uint(skin.y),f0=uint(frame.x),f1=uint(frame.y);
  float3 pp[3],nn[3];uint frames[3]={0u,f0,f1};
@@ -363,7 +363,17 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
     pp[k]=mix(personBone(poses,frames[k],i,a.xyz,false),personBone(poses,frames[k],j,a.xyz,false),skin.z);
     nn[k]=mix(personBone(poses,frames[k],i,b.xyz,true),personBone(poses,frames[k],j,b.xyz,true),skin.z);
  }
- float3 p=mix(pp[0],mix(pp[1],pp[2],frame.z),frame.w),n=mix(nn[0],mix(nn[1],nn[2],frame.z),frame.w);
+ float3 locomotion=mix(pp[1],pp[2],frame.z),locomotionN=mix(nn[1],nn[2],frame.z);
+ if(alternate.w>.001f){
+    float3 rp[2],rn[2];uint af[2]={uint(alternate.x),uint(alternate.y)};
+    for(uint k=0;k<2;k++){
+       rp[k]=mix(personBone(poses,af[k],i,a.xyz,false),personBone(poses,af[k],j,a.xyz,false),skin.z);
+       rn[k]=mix(personBone(poses,af[k],i,b.xyz,true),personBone(poses,af[k],j,b.xyz,true),skin.z);
+    }
+    locomotion=mix(locomotion,mix(rp[0],rp[1],alternate.z),alternate.w);
+    locomotionN=mix(locomotionN,mix(rn[0],rn[1],alternate.z),alternate.w);
+ }
+ float3 p=mix(pp[0],locomotion,frame.w),n=mix(nn[0],locomotionN,frame.w);
  float cl=cos(rideState.y),sl=sin(rideState.y);
  p=float3(p.x*cl-p.y*sl,p.x*sl+p.y*cl,p.z);
  n=float3(n.x*cl-n.y*sl,n.x*sl+n.y*cl,n.z);
