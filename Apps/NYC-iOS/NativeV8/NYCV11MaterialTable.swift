@@ -10,8 +10,8 @@ enum V11MaterialGPU {
         func f(_ key:String,_ fallback:Double=0)->Float{Float(p[key] ?? fallback)}
         func unit(_ key:String,_ fallback:Double=0)->Float{max(0,min(1,f(key,fallback)))}
         func rgb(_ key:String,_ fallback:UInt32)->Float{Float(max(0,min(Double(0xffffff),p[key] ?? Double(fallback))).rounded())}
-        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9,"urban-water":10,"park-lawn":11,"road-surface":12,"sidewalk":13,"curb":14,"park-paving":15,"borough-land":16,"bulkhead":17,"park-wall":18]
-        let family=(m.textureReferenced && m.family != "borough-land") || m.transparent || m.alphaTest>0 ? 0:families[m.family] ?? 0
+        let families=["standard":1,"landmark-weathered":2,"emissive-trim":3,"striped-stack":4,"glass-band":5,"bridge-lamp":6,"prewar":7,"curtain-wall":8,"chrysler-crown":9,"urban-water":10,"park-lawn":11,"road-surface":12,"sidewalk":13,"curb":14,"park-paving":15,"borough-land":16,"bulkhead":17,"park-wall":18,"billboard":19]
+        let family=(m.textureReferenced && m.family != "borough-land" && m.family != "billboard") || m.transparent || m.alphaTest>0 ? 0:families[m.family] ?? 0
         var a=SIMD4<Float>.zero,b=SIMD4<Float>.zero,c=SIMD4<Float>.zero
         var tint=SIMD4<Float>(Float(m.emissiveRGB),Float(m.emissiveIntensity),0,0)
         switch family {
@@ -31,6 +31,7 @@ enum V11MaterialGPU {
         case 12,13,14:a=SIMD4(rgb("lightRGB",m.baseRGB),max(0.01,f("panel",1.5)),0,0)
         case 16:a.x=f("ridge")
         case 17:a=SIMD4(max(0.01,f("course",0.85)),f("wetLow",-1.95),f("wetHigh",-1),0)
+        case 19:a.x=max(0,min(5,f("themeIndex")))
         default:break
         }
         let boxLocal=(family==7 || family==8) && f("boxLocal")==1 && f("boxW")>0 && f("boxH")>0 && f("boxD")>0
