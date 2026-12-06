@@ -9,6 +9,26 @@ import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
 import {verifyLandUse} from './urban-environment.mjs';
 import {verifyLibertyEnhancement} from './liberty-hd.mjs';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
+const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
+if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,tsl-materials.js')throw Error('source artwork index');
+for(const [name,hash] of Object.entries(artwork.sources)){
+ const bytes=await readFile(resolve('Engine/Scene/js',name));
+ if(createHash('sha256').update(bytes).digest('hex')!==hash)throw Error('source artwork provenance '+name);
+}
+for(const [name,w,h,slices,mips] of [['billboards',512,256,6,10],['plates',128,64,4,8]]){
+ const e=artwork.entries[name],data=await readFile(resolve(dir,name+'.rgba'));
+ const size=Array.from({length:mips},(_,l)=>Math.max(1,w>>l)*Math.max(1,h>>l)*4).reduce((a,b)=>a+b,0);
+ if(e.file!==name+'.rgba'||e.width!==w||e.height!==h||e.slices!==slices||e.mips!==mips||e.bytes!==slices*size||data.length!==e.bytes||createHash('sha256').update(data).digest('hex')!==e.sha256)throw Error('source artwork pack '+name);
+ const distinct=new Set();
+ for(let slice=0;slice<slices;slice++){
+  const start=slice*size,base=data.subarray(start,start+w*h*4);
+  const red=new Set();for(let i=0;i<base.length;i+=4){red.add(base[i]);if(base[i+3]!==255)throw Error('source artwork alpha');}
+  if(red.size<=8)throw Error('blank artwork '+name);
+  distinct.add(createHash('sha256').update(base).digest('hex'));
+ }
+ if(distinct.size!==slices)throw Error('duplicate artwork '+name);
+}
+
 const packs=[['lines','nyc-native-lines.v1',64,48],['massing','nyc-native-massing.v2',64,48],['skyline','nyc-native-massing.v2',256,48],['static','nyc-native-static.v1',64,48],['scenery','nyc-native-static.v1',64,48],['street','nyc-native-static.v1',64,48],['boroughs','nyc-native-boroughs.v1',256,64],['terrain','nyc-native-static.v1',256,48]];
 for(const [name,schema,cell,record] of packs){
  const stem='world-'+name;
