@@ -15,12 +15,12 @@ final class V13SourceArtwork {
         let entries:[String:Entry]
         let sources:[String:String]
     }
-    let billboards,plates:MTLTexture
+    let billboards,plates,stores:MTLTexture
     let bytes:Int
     init(device:MTLDevice,directory:URL)throws {
         let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:directory.appendingPathComponent("source-artwork.index.json")))
-        guard manifest.schema=="nyc-source-artwork.v1",Set(manifest.entries.keys)==Set(["billboards","plates"]),
-              Set(manifest.sources.keys)==Set(["tsl-materials.js","actor-models.js"]),
+        guard manifest.schema=="nyc-source-artwork.v1",Set(manifest.entries.keys)==Set(["billboards","plates","stores"]),
+              Set(manifest.sources.keys)==Set(["tsl-materials.js","actor-models.js","buildings.js"]),
               manifest.sources.values.allSatisfy({$0.count==64 && $0.allSatisfy{"0123456789abcdef".contains($0)}})
         else{throw V8PackError.invalid("Source artwork manifest")}
         func load(_ name:String,_ w:Int,_ h:Int,_ slices:Int,_ mips:Int)throws->(MTLTexture,Int){
@@ -57,6 +57,7 @@ final class V13SourceArtwork {
             return (texture,count)
         }
         let a=try load("billboards",512,256,6,10),b=try load("plates",128,64,4,8)
-        billboards=a.0;plates=b.0;bytes=a.1+b.1
+        let c=try load("stores",512,96,5,10)
+        billboards=a.0;plates=b.0;stores=c.0;bytes=a.1+b.1+c.1
     }
 }
