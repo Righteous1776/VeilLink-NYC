@@ -1432,6 +1432,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
         encoder.setFragmentTexture(sourceArtwork.billboards,index:3)
         encoder.setFragmentTexture(sourceArtwork.plates,index:4)
+        encoder.setFragmentTexture(sourceArtwork.stores,index:5)
         var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         var atmosphere=V13Atmosphere.uniform(hour:frame.worldHour,pressure:pressureLevel,enabled:!facadeComparison)
