@@ -2,6 +2,39 @@ import XCTest
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
+    func testV14SettingsLanguageAndAudioControls(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let phase=app.staticTexts["nyc.runtime.phase"]
+        expectation(for:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),evaluatedWith:phase)
+        waitForExpectations(timeout:100)
+        let settings=app.buttons["nyc.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:10));settings.tap()
+        let title=app.staticTexts["nyc.settings.title"]
+        XCTAssertTrue(title.waitForExistence(timeout:10))
+        let scroll=app.scrollViews.firstMatch
+        let chinese=app.buttons["简体中文"],english=app.buttons["English"]
+        // Scroll within the actual modal, not the world camera gesture.
+        for _ in 0..<8{if chinese.exists && chinese.isHittable{break};scroll.swipeUp()}
+        XCTAssertTrue(chinese.exists && chinese.isHittable,app.debugDescription)
+        chinese.tap()
+        XCTAssertTrue(title.label.contains("设置"))
+        // Verify the preference updates the existing settings rather than a
+        // separate mock screen, then restore English for the other UI tests.
+        let music=app.switches["nyc.settings.music"]
+        XCTAssertTrue(music.waitForExistence(timeout:8))
+        XCTAssertTrue(app.sliders["nyc.settings.effectsVolume"].exists)
+        XCTAssertTrue(app.sliders["nyc.settings.musicVolume"].exists)
+        XCTAssertTrue(app.descendants(matching:.any)["nyc.settings.paint"].exists)
+        XCTAssertTrue(english.exists && english.isHittable)
+        english.tap()
+        XCTAssertEqual(title.label,"NYC SETTINGS")
+        app.buttons["nyc.settings.close"].tap()
+    }
+
     func testV14WeatherSelectionReachesRenderedFrame(){
         continueAfterFailure=false
         let app=XCUIApplication()

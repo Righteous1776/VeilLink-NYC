@@ -8,3 +8,5 @@ Scope selected from remaining V13 device feedback; no new world compilation or I
 - 07: near-detail bounded clear-coat highlight. Existing authored meshes retained. New third-party/high-poly geometry and bike/helicopter skin variants not implemented here.
 - 08: development Linux mobility/audio tests plus Apple planted-rig regression; existing full RC gates preserved. Full SDK, GPU, UI, physical A15 and perceptual listening validation must occur before certification. No full release triggered.
 - Remaining: real MTA import and same-version device QA, additional localization, audio fidelity listening and detailed vehicle geometry. Do not mark all eight batches 100% accepted solely on source commit.
+
+Follow-up: preallocate score data once per waveform instead of in the inner sample loop; localize remaining dynamic performance settings and environment applied label; add end-to-end settings-language and real audio/paint control presence test. This still does not certify Apple runtime or perceptual quality.

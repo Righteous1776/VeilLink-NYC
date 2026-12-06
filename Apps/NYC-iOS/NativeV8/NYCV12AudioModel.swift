@@ -88,6 +88,8 @@ enum V12AudioWave:CaseIterable {
     func samples()->[Float] {
         let n=self == .footstep ? 5520:self == .music ? Self.rate*16:Self.rate*2
         var seed:UInt32=0x93a517d3,low=0.0,mid=0.0
+        // Preallocate the score once, never allocate chord arrays per sample.
+        let chords:[[Double]]=[[130.81,164.81,196,246.94],[110,130.81,164.81,196],[87.31,130.81,174.61,220],[98,146.83,196,246.94]]
         var out=[Float]();out.reserveCapacity(n)
         for i in 0..<n {
             let t=Double(i)/Double(Self.rate)
@@ -118,7 +120,6 @@ enum V12AudioWave:CaseIterable {
                 v=0.42*sin(2*Double.pi*92*t)*(1-exp(-t*180))*exp(-t*34)+(mid-low)*0.38*(1-exp(-t*220))*exp(-t*48)+(mid-low)*0.24*(1-exp(-sole*180))*exp(-sole*38)
             case .music:
                 // Original procedural four-chord ambient bed, no external recording.
-                let chords:[[Double]]=[[130.81,164.81,196,246.94],[110,130.81,164.81,196],[87.31,130.81,174.61,220],[98,146.83,196,246.94]]
                 let bar=min(3,Int(t/4)),u=t-Double(bar)*4
                 let envelope=min(1,u/0.65,(4-u)/0.65)
                 var pad=0.0

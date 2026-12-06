@@ -670,7 +670,7 @@ private struct NYCV8SessionScreen: View {
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.missionTitle{Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(map.navigationText).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
-                        Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityIdentifier("nyc.interior.room")
+                        Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
@@ -834,7 +834,7 @@ private struct NYCV8SessionScreen: View {
                 HStack{
                     VStack(alignment:.leading,spacing:3){
                         Text(tr("TIME & WEATHER")).font(.system(size:16,weight:.bold))
-                        Text("Applied: "+model.renderedWeatherPhase).font(.caption2).foregroundColor(.secondary)
+                        Text(language == .simplifiedChinese ? "已应用："+tr(V12WeatherMode(rawValue:model.renderedWeatherPhase)?.label ?? model.renderedWeatherPhase):"Applied: "+model.renderedWeatherPhase).font(.caption2).foregroundColor(.secondary)
                             .accessibilityIdentifier("nyc.weather.applied")
                     }
                     Spacer()
@@ -874,7 +874,7 @@ private struct NYCV8SessionScreen: View {
             VStack(alignment:.leading,spacing:8) {
                 HStack {
                     VStack(alignment:.leading,spacing:2){
-                        Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold))
+                        Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold)).accessibilityIdentifier("nyc.settings.title")
                         Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer()
@@ -933,7 +933,7 @@ private struct NYCV8SessionScreen: View {
                             Picker(tr("FPS limit"),selection:$performanceSettings.customFPS){
                                 Text("30 FPS").tag(30);Text(tr("60 FPS adaptive")).tag(60)
                             }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.fps")
-                            Stepper("Stream admissions: \(performanceSettings.customAdmissions)",value:$performanceSettings.customAdmissions,in:2...6)
+                            Stepper(language == .simplifiedChinese ? "流式加载并发数：\(performanceSettings.customAdmissions)":"Stream admissions: \(performanceSettings.customAdmissions)",value:$performanceSettings.customAdmissions,in:2...6)
                                 .accessibilityIdentifier("nyc.perf.admissions")
                             Toggle(tr("Allow expanded cache"),isOn:$performanceSettings.customExpansion)
                                 .accessibilityIdentifier("nyc.perf.expansion")
@@ -946,7 +946,7 @@ private struct NYCV8SessionScreen: View {
                                 Text("2048").tag(2048);Text("1024").tag(1024)
                             }.pickerStyle(.segmented).accessibilityIdentifier("nyc.perf.shadows")
                         }
-                        Text("Requested cap: \(performanceSettings.requestedFPS) FPS · last applied: \(model.frameGovernor.snapshot().targetFPS) FPS")
+                        Text(language == .simplifiedChinese ? "请求上限：\(performanceSettings.requestedFPS) FPS · 实际上限：\(model.frameGovernor.snapshot().targetFPS) FPS":"Requested cap: \(performanceSettings.requestedFPS) FPS · last applied: \(model.frameGovernor.snapshot().targetFPS) FPS")
                             .font(.caption2).foregroundColor(.secondary)
                         Text(tr("Safety limits always apply. Only explicit Custom selections reduce resolution or shadows."))
                             .font(.caption2).foregroundColor(.secondary)
