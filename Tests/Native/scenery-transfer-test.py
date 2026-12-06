@@ -25,8 +25,9 @@ class FakePage:
             return result[:-1] if self.short else result
         if "delete globalThis" in code:
             return None
-        return {"meta":{k:v for k,v in self.data.items() if k not in m.FIELDS},
-                "lengths":{k:len(self.data[k]) for k in m.FIELDS}}
+        fields=m.FIELDS + (("triangleScopes",) if "nycCaptureTerrain" in code else ())
+        return {"meta":{k:v for k,v in self.data.items() if k not in fields},
+                "lengths":{k:len(self.data[k]) for k in fields}}
 
 def fixture(n=10001):
     return {"stats":{"groundTriangles":n},"materials":[{"legacyRGB":1}],
@@ -44,6 +45,22 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(json.loads(target.read_text()),data)
             self.assertGreater(page.calls,3)
             self.assertLessEqual(page.max_chunk,m.STEP)
+            self.assertFalse(target.with_suffix(".json.tmp").exists())
+
+    def test_terrain_scope_roundtrip_and_length_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/"terrain.json"
+            data=fixture(10001)
+            data["triangleScopes"]=["ground","liberty"]*5000+["ground"]
+            page=FakePage(data)
+            m.transfer(page,target,kind="terrain",progress=lambda _:None)
+            self.assertEqual(json.loads(target.read_text()),data)
+            self.assertLessEqual(page.max_chunk,m.STEP)
+            original=target.read_bytes()
+            data["triangleScopes"].pop()
+            with self.assertRaises(ValueError):
+                m.transfer(FakePage(data),target,kind="terrain",progress=lambda _:None)
+            self.assertEqual(target.read_bytes(),original)
             self.assertFalse(target.with_suffix(".json.tmp").exists())
 
     def test_invalid_preserves_previous(self):
