@@ -7,6 +7,7 @@ on:
       - 'Packages/VeilLinkCoreAdapter/**'
       - 'Tests/Native/**'
       - 'Tools/WorldCompiler/**'
+      - 'Tools/Release/**'
       # The native offline compiler executes original scene source factories.
       - 'Engine/Scene/js/**'
       - 'package.json'
@@ -22,6 +23,15 @@ on:
 permissions:
   contents: read
 jobs:
+  perf10-evidence-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/Release/analyze-v12-device.mjs --self-test
   cpp:
     runs-on: ubuntu-24.04
     steps:
@@ -78,7 +88,7 @@ jobs:
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
           python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
   ios-build:
-    needs: [world-compiler, ios-source-check]
+    needs: [world-compiler, ios-source-check, perf10-evidence-check]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -200,7 +210,7 @@ jobs:
           path: Build/V8Visual/
           if-no-files-found: warn
   ios-device-rc:
-    needs: [world-compiler, cpp, ios-source-check]
+    needs: [world-compiler, cpp, ios-source-check, perf10-evidence-check]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -230,7 +240,7 @@ jobs:
           path: Build/V8RC/
           if-no-files-found: error
   ios-ui-smoke:
-    needs: [world-compiler, ios-source-check]
+    needs: [world-compiler, ios-source-check, perf10-evidence-check]
     runs-on: macos-15
     timeout-minutes: 30
     steps:

@@ -847,6 +847,7 @@ final class V12DeviceTrace {
     struct Presentation:Codable {
         var registered=0,observed=0,rejected=0,longFrames=0,estimatedMissedSlots=0
         var intervals=Histogram()
+        var byTargetFPS:[String:Histogram]?=[:]
         var maxIntervalMS:Double?
     }
     struct Report:Codable {
@@ -902,6 +903,9 @@ final class V12DeviceTrace {
                 let ms=(time-p.time)*1000
                 guard ms.isFinite,ms>0 else{presentation.rejected+=1;return}
                 presentation.intervals.add(ms)
+                if targetFPS==30 || targetFPS==60{
+                    presentation.byTargetFPS?[String(targetFPS),default:Histogram()].add(ms)
+                }
                 presentation.maxIntervalMS=max(presentation.maxIntervalMS ?? 0,ms)
                 if ms>100{presentation.longFrames+=1}
                 // Cadence-relative diagnostic estimate, not an OS dropped-frame count.

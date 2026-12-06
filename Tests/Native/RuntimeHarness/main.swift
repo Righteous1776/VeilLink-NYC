@@ -394,6 +394,8 @@ submitPresent(6,10,30)
 submitPresent(7,10.0334,30)
 submitPresent(8,11,30,2) // epoch change
 let shown=presentTrace.report().presentation!
+precondition(shown.byTargetFPS?["60"]?.count == 2 && shown.byTargetFPS?["30"]?.count == 1)
+precondition(shown.byTargetFPS?.values.reduce(0,{$0+$1.count}) == shown.intervals.count)
 precondition(shown.registered==9 && shown.observed==7 && shown.rejected==1)
 precondition(shown.intervals.count==3 && shown.longFrames==1 && shown.estimatedMissedSlots==7)
 precondition(shown.maxIntervalMS!>130 && shown.maxIntervalMS!<135)
