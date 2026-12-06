@@ -60,6 +60,8 @@ jobs:
           /tmp/v12-checkpoint-early-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
           /tmp/v13-gameplay-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v13-planted-rig-test
+          /tmp/v13-planted-rig-test
           python3 Tests/Native/architecture-acceptance.py --self-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
           /tmp/v10-hud-test
@@ -105,6 +107,8 @@ jobs:
           /tmp/v12-checkpoint-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
           /tmp/v13-gameplay-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v13-planted-rig-test
+          /tmp/v13-planted-rig-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Performance.swift Tests/Native/PerformanceHarness/main.swift -o /tmp/v8-perf-test
           /tmp/v8-perf-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
