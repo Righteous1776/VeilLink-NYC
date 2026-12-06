@@ -77,6 +77,77 @@ inline float v13BusRect(float2 p,float2 halfSize,float radius){
     float edge=max(fwidth(d),.001f);
     return 1-smoothstep(-edge,edge,d);
 }
+// Generated from original BODY_SPECS/carLayout/polygonPlanes (sedan/taxi and SUV).
+// Source polygon smooth maximum rounds convex corners before coverage.
+inline float v13GlassDistance(float2 p,bool suv,uint start,uint count,float k){
+    const float3 sedan[26]={
+        float3(0.43872218f,0.89862275f,1.16314072f),
+        float3(0.03996804f,0.99920096f,1.31892129f),
+        float3(-0.06982913f,0.99755897f,1.37157035f),
+        float3(-0.47522323f,0.87986526f,1.58484336f),
+        float3(-0.01479828f,-0.99989050f,-0.96275874f),
+        float3(0.43872218f,0.89862275f,1.17914072f),
+        float3(0.03996804f,0.99920096f,1.33292129f),
+        float3(-0.06982913f,0.99755897f,1.38557035f),
+        float3(-0.47522323f,0.87986526f,1.59984336f),
+        float3(-0.01479828f,-0.99989050f,-0.94675874f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,-0.04500000f),
+        float3(0.98261545f,-0.18565255f,0.57378697f),
+        float3(0.00000000f,1.00000000f,0.81000000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,-0.03000000f),
+        float3(0.98261545f,-0.18565255f,0.58878697f),
+        float3(0.00000000f,1.00000000f,0.82500000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,1.63500000f),
+        float3(0.96205587f,0.27285254f,0.26343238f),
+        float3(0.00000000f,1.00000000f,-1.05000000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,1.65000000f),
+        float3(0.96205587f,0.27285254f,0.27843238f),
+        float3(0.00000000f,1.00000000f,-1.03500000f)
+    };
+    const float3 utility[26]={
+        float3(0.60672602f,0.79491103f,1.31014128f),
+        float3(0.02446139f,0.99970078f,1.62146319f),
+        float3(-0.01466321f,0.99989249f,1.65856143f),
+        float3(-0.89647954f,0.44308514f,2.42762122f),
+        float3(-0.02464756f,-0.99969620f,-1.13983452f),
+        float3(0.60672602f,0.79491103f,1.32614128f),
+        float3(0.02446139f,0.99970078f,1.63546319f),
+        float3(-0.01466321f,0.99989249f,1.67256143f),
+        float3(-0.89647954f,0.44308514f,2.44262122f),
+        float3(-0.02464756f,-0.99969620f,-1.12383452f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,-0.12500000f),
+        float3(0.97985224f,-0.19972378f,0.61971719f),
+        float3(0.00000000f,1.00000000f,0.75000000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,-0.11000000f),
+        float3(0.97985224f,-0.19972378f,0.63471719f),
+        float3(0.00000000f,1.00000000f,0.76500000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,2.15500000f),
+        float3(0.88487592f,0.46582680f,-0.35860739f),
+        float3(0.00000000f,1.00000000f,-2.01000000f),
+        float3(-1.00000000f,0.00000000f,1.00000000f),
+        float3(0.00000000f,-1.00000000f,2.17000000f),
+        float3(0.88487592f,0.46582680f,-0.34360739f),
+        float3(0.00000000f,1.00000000f,-1.99500000f)
+    };
+    float d=-1000.0f;
+    for(uint i=0;i<count;i++){
+        float3 plane=suv?utility[start+i]:sedan[start+i];
+        float e=dot(p,plane.xy)-plane.z;
+        if(i==0u)d=e;
+        else{float h=max(k-abs(d-e),0.0f)/k;d=max(d,e)+h*h*k*.25f;}
+    }
+    return d;
+}
+inline float v13GlassCoverage(float d){
+    float w=max(fwidth(d),.0008f);return 1-smoothstep(-w,w,d);
+}
 struct V13BusGlazing {float cabin,door,glass;};
 inline V13BusGlazing v13BusGlazing(float3 p,float3 normal){
             const float3 mn=normal;
@@ -270,10 +341,28 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     }
     if(part==1){
         float3 n=normalize(in.normal),view=normalize(in.viewVector);
+        float2 sideP=model.zy,topP=float2(abs(model.x),model.z);
+        float sideD=v13GlassDistance(sideP,suv,0u,5u,.07f);
+        sideD=max(sideD,.036f-abs(model.z+.30f));
+        if(suv)sideD=max(sideD,.036f-abs(model.z+1.18f));
+        float rearGlass=v13GlassCoverage(v13GlassDistance(topP,suv,18u,4u,.09f));
+        float glass=max(max(v13GlassCoverage(sideD),v13GlassCoverage(v13GlassDistance(topP,suv,10u,4u,.09f))),rearGlass);
+        float seal=max(v13GlassCoverage(v13GlassDistance(sideP,suv,5u,5u,.07f)),max(v13GlassCoverage(v13GlassDistance(topP,suv,14u,4u,.09f)),v13GlassCoverage(v13GlassDistance(topP,suv,22u,4u,.09f))));
+        float belt=mix(.96772582f,.93013408f,saturate((model.z+1.68f)/2.54f));
+        float chrome=suv?0.0f:smoothstep(.003f,.006f,model.y-belt)*(1-smoothstep(.012f,.016f,model.y-belt))*smoothstep(.5f,.7f,abs(mn.x))*step(-1.63f,model.z)*step(model.z,.78f);
+        float brakeStrip=v13BusRect(float2(model.x,model.z-(suv?-2.035f:-1.075f)),float2(.14f,.012f),.005f)*rearGlass*step(mn.z,-.1f);
+        float wiper=suv?v13BusRect(float2(model.x+.15f,model.z+2.125f),float2(.22f,.006f),.003f)*rearGlass:0.0f;
+        const float3 paints[5]={float3(.8,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19)};
+        float3 paint=v9Decode(in.state.w>.5f?float3(.17,.37,.69):in.state.z>.5f?float3(1,190.0f/255.0f,20.0f/255.0f):paints[min(uint(in.state.x),4u)]);
+        float3 window=mix(mix(paint,v9EnvRGB(0x111315),seal),mix(v9EnvRGB(0x0a1016),v9EnvRGB(0x1a2632),smoothstep(.2f,.9f,mn.y)),glass);
+        window=mix(mix(mix(window,v9EnvRGB(0xc9ced3),chrome),v9EnvRGB(0x6a0a0e),brakeStrip),v9EnvRGB(0x15181b),wiper);
+        float glossy=max(glass,chrome)*(1-wiper),matte=max(seal*(1-glossy),wiper);
+        float r=mix(mix(.20f,.07f,glossy),.82f,matte);
+        float m=mix(mix(.45f,.04f,glass),.95f,chrome);
+        color=window*(v9Lighting(n,in.localPosition.y,vis,e)+v9LocalLights(in.localPosition,n,lamps))+v9Specular(n,in.viewVector,window,r,m,vis,e);
         float fresnel=pow(1-saturate(abs(dot(n,view))),5.0f);
-        color=mix(color,v9Sky(saturate(reflect(-view,n).y),e),fresnel*.55+.06);
-        float pillars=max(1-smoothstep(.035f,.065f,abs(model.z+.30f)),suv?(1-smoothstep(.035f,.065f,abs(model.z+1.18f))):0.0f)*side;
-        color=mix(color,v9EnvRGB(0x1d2228)*(.65f+.35f*vis),pillars*nearDetail);
+        color=mix(color,v9Sky(reflect(-view,n).y,e),glass*(fresnel*.55f+.06f));
+        color+=v9EnvRGB(0xff0a12)*brakeStrip*in.state.y*2.1f;
     }
     if(part==2||part==3){
         // Source five-ray alloy SDF, hub/rim/valve and tyre shoulder pattern.
