@@ -7,6 +7,7 @@ import {createMaterialRegistry,injectTSLMaterialParameters,injectBoroughMaterial
 import {createAttributeCapture,injectBoroughUV} from './geometry-attributes.mjs';
 import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {sourceScope,injectManhattanRestoration,facadeInstanceParameters} from './landmark-restoration.mjs';
+import {injectManhattanDetail} from './landmark-detail.mjs';
 import {resolve,dirname} from 'node:path';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
@@ -74,7 +75,7 @@ await build({
     b.onLoad({filter:/landmarks\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'landmarks.js'))return;
       landmarkPatched++;
-      return {contents:injectManhattanRestoration(injectManhattanAudit(await readFile(args.path,'utf8'))),loader:'js',resolveDir:dirname(args.path)};
+      return {contents:injectManhattanRestoration(injectManhattanAudit(injectManhattanDetail(await readFile(args.path,'utf8')))),loader:'js',resolveDir:dirname(args.path)};
     });
     b.onLoad({filter:/city-grid\.js$/},async args=>{
     if(resolve(args.path)!==original)return;
