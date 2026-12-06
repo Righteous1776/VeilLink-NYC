@@ -111,6 +111,8 @@ inline float2 v13WaterShore(constant float4 *g,float z){
 }
 inline float3 v13WaterCity(float3 p,float3 v,float3 n,float variance,float pond,float fresnel,constant V9Environment &e,constant float4 *g){
     float night=smoothstep(.55f,1.35f,e.state.x);
+    // Environment state is uniform across the draw; skip daytime analytic work.
+    if(night<=0.0f)return float3(0);
     float region=smoothstep(g[0].z-400,g[0].z-100,p.z)*(1-smoothstep(g[0].w+200,g[0].w+600,p.z));
     // Do not put derivative expressions in a nonuniform early-return branch.
     float3 R=reflect(-v,n);float horiz=max(length(R.xz),.001f);
