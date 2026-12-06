@@ -125,3 +125,20 @@ test('original deterministic FFT produces unit-energy LEAN moment mipmaps',async
  assert.throws(()=>verifyWaterWaveMips(a),/wave/);
  assert.throws(()=>buildWaterWaveMips(source.replace('function getWaterWaveTexture()','function removedWaveTexture()'),DataUtils.toHalfFloat),/getWaterWaveTexture/);
 });
+
+import {buildWaterReflection} from '../../Tools/WorldCompiler/water-reflection.mjs';
+import * as reflectionGeo from '../../Engine/Scene/js/city-config.js';
+test('source water reflection geography conserves slabs and paired shoreline controls',async()=>{
+ const source=await readFile('Engine/Scene/js/tsl-materials.js','utf8');
+ const g=buildWaterReflection(source,reflectionGeo);
+ assert.equal(g.length,52);
+ assert.deepEqual(g[0],[11,18,-7090,6512]);
+ assert.deepEqual(g[4],[-2044,-7090,747,-5950]);
+ assert.deepEqual(g[14],[-381,4310,999,5450]);
+ assert.deepEqual(g[1],[-845.1,-5491.2,-13.6,-1397.5]);
+ const shore=g.slice(20,38);
+ assert.ok(shore.every((r,i)=>r[1]<r[2] && (!i||r[0]-shore[i-1][0]===900)));
+ assert.ok(g.slice(15,20).concat(g.slice(38)).flat().every(x=>x===0));
+ assert.deepEqual(buildWaterReflection(source,reflectionGeo),g);
+ assert.throws(()=>buildWaterReflection(source.replace('  // A shoreline x(z)','  // changed anchor'),reflectionGeo),/anchor/);
+});
