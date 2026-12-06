@@ -8,6 +8,7 @@ import {createAttributeCapture,injectBoroughUV} from './geometry-attributes.mjs'
 import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 import {resolve,dirname} from 'node:path';
+import {bakeIronFence} from './iron-fence.mjs';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
 const original=resolve(root,'city-grid.js');
@@ -24,6 +25,7 @@ await build({
     const addGeometryAudit = ${addGeometryAudit.toString()};
     const createMaterialRegistry = ${createMaterialRegistry.toString()};
     const createAttributeCapture = ${createAttributeCapture.toString()};
+    const bakeIronFence = ${bakeIronFence.toString()};
     globalThis.nycCaptureScenery=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), bridges=buildBoroughs(scene,{sidewalks:[]});
       if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
@@ -32,17 +34,19 @@ await build({
       const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
-        const g=obj.geometry, pos=g?.attributes?.position, idx=g?.index;
+        const isFence=obj.material?.userData?.nativeIronFence===true;
+        const g=isFence?bakeIronFence(THREE,obj.geometry):obj.geometry, pos=g?.attributes?.position, idx=g?.index;
         if(!pos||pos.itemSize!==3||Array.isArray(obj.material))throw Error('unsupported original static mesh');
         const n=idx?idx.count:pos.count;
         if(n%3)throw Error('nontriangle mesh');
         // Material base colors are approximate when a TSL color node overrides
         // them; positions and transformations are extracted from the actual mesh.
-        const rgb=override??capturedLandmarkRGB(obj.material);
-        const materialID=registry.register(obj.material,rgb);
+        const rgb=isFence?0x171a17:(override??capturedLandmarkRGB(obj.material));
+        const material=isFence?new THREE.MeshStandardMaterial({color:0x171a17,metalness:.55,roughness:.5,side:THREE.DoubleSide}):obj.material;
+        const materialID=registry.register(material,rgb);
         const count=obj.isInstancedMesh?obj.count:1;
         stats[category+'Meshes']++;
-        addGeometryAudit(emittedScopes,category,g,obj.material,count);
+        addGeometryAudit(emittedScopes,category,g,material,count);
         for(let inst=0;inst<count;inst++){
           if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrices);world.multiplyMatrices(obj.matrixWorld,matrices);}
           else world.copy(obj.matrixWorld);
@@ -69,7 +73,13 @@ await build({
   plugins:[{name:'capture-scenery',setup(b){
     b.onLoad({filter:/tsl-materials\.js$/},async args=>{
       if(resolve(args.path)!==resolve(root,'tsl-materials.js'))return;
-      return {contents:injectUrbanTSL(injectTSLMaterialParameters(await readFile(args.path,'utf8'))),loader:'js',resolveDir:dirname(args.path)};
+      let source=await readFile(args.path,'utf8');
+      const anchor='  mat.alphaTest = 0.5;';
+      const begin=source.indexOf('function createIronFenceMaterial()');
+      const end=source.indexOf('\nfunction ',begin+1);
+      if(begin<0||end<0||source.slice(begin,end).split(anchor).length!==2)throw Error('source fence material anchor');
+      source=source.slice(0,begin)+source.slice(begin,end).replace(anchor,anchor+'\n  mat.userData.nativeIronFence=true;')+source.slice(end);
+      return {contents:injectUrbanTSL(injectTSLMaterialParameters(source)),loader:'js',resolveDir:dirname(args.path)};
     });
     b.onLoad({filter:/city-grid\.js$/},async args=>{
       if(resolve(args.path)!==original)return;
