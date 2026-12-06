@@ -1,0 +1,42 @@
+name: V14 Real Asset Draw Plan Verification
+on:
+  push:
+    branches: ['assets/third-party-v14']
+    paths:
+      - '.github/workflows/v14-real-draw-plans.yml'
+permissions:
+  contents: read
+jobs:
+  plans:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: staging
+      - uses: actions/checkout@v4
+        with:
+          ref: cc7a494cf9854ddb125f1add04c47870ad35e758
+          path: engine
+          sparse-checkout: |
+            Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift
+            Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift
+            Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift
+            Tests/Native/VehicleDrawPlanHarness/main.swift
+          sparse-checkout-cone-mode: false
+      - run: |
+          command -v python3 || (apt-get update -qq && apt-get install -y --no-install-recommends python3)
+          python3 staging/third_party/asset_staging/verify-v14-conversion.py
+          python3 staging/third_party/asset_staging/verify-v14-textures.py
+      - run: |
+          swiftc engine/Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift engine/Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift engine/Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift engine/Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-real-plans
+          /tmp/v14-real-plans staging/third_party/asset_staging/converted-v14-vehicles staging/third_party/asset_staging/converted-v14-textures | tee v14-plan-evidence.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V14-Real-Draw-Plan-Evidence
+          path: v14-plan-evidence.txt
+          if-no-files-found: error
+          retention-days: 3
