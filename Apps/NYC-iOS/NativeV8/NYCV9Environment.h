@@ -22,7 +22,9 @@ inline float3 v9Lighting(float3 normal,float y,float visibility,constant V9Envir
     float skyWeight=.55+.45*saturate(n.y*.5+.5);
     float3 ambient=e.hemi.xyz*e.hemi.w*.65*canyon*skyWeight;
     float3 sunlight=e.sunColor.xyz*max(dot(n,v9Sun(e)),0.0f)*(e.sun.w*.2845f)*visibility;
-    float bounce=smoothstep(0.0,14.0,y)*(1-smoothstep(22.0,75.0,y));
+    // Warm reflected street light reaches vertical canyon walls near ground;
+    // do not inject the same warm bounce into upward-facing asphalt.
+    float bounce=(1-smoothstep(14.0f,75.0f,max(0.0f,y)))*(.25f+.75f*(1-saturate(n.y)));
     return ambient+sunlight+e.ground.xyz*bounce*e.ground.w*.16;
 }
 inline float3 v9Fog(float3 color,float3 viewVector,constant V9Environment &e){
@@ -58,6 +60,12 @@ inline float v13WaterSample(float2 p,constant float*water,float fallback){
     return mix(mix(water[a.y*16+a.x],water[a.y*16+b.x],t.x),
                mix(water[b.y*16+a.x],water[b.y*16+b.x],t.x),t.y);
 }
+inline float v14RoadWetness(float2 p,constant float*water,constant V9Environment&e,bool enabled){
+    return enabled?max(saturate(e.sunColor.w),v13WaterSample(p,water,e.state.y)):e.state.y;
+}
+// Fade precipitation out above the procedural cloud ceiling; inside the
+// layer the same attenuation is used for near and distant rain.
+inline float v14RainAltitude(float y){return 1-smoothstep(680.0f,1450.0f,y);}
 inline float2 v13RippleSlope(float2 world,float time,float rain,float footprint){
     float detail=1-smoothstep(.018f,.13f,footprint);
     if(rain<=.002f||detail<=.001f)return float2(0);
@@ -105,12 +113,17 @@ inline float v9ShadowVisibility(depth2d<float> map,float3 p,float3 normal,consta
     float2 uv=clip.xy*float2(.5,-.5)+.5;
     if(any(uv<=.002)||any(uv>=.998)||clip.z<=0||clip.z>=1)return 1;
     constexpr sampler pc(filter::linear,address::clamp_to_edge,compare_func::less_equal);
-    float bias=.00035+.0010*(1-saturate(dot(normalize(normal),v9Sun(e))));
     float2 texel=1.0/float2(map.get_width(),map.get_height());
+    // Bound slope bias to the actual selected shadow resolution; same
+    // nine PCF taps with a separable tent kernel instead of a box kernel.
+    float resolutionScale=clamp(float(2048)*texel.x,1.0f,2.0f);
+    float bias=(.00025f+.00075f*(1-saturate(dot(normalize(normal),v9Sun(e)))))*resolutionScale;
     float sum=0;
-    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
-        sum+=map.sample_compare(pc,uv+float2(x,y)*texel,clip.z-bias);
+    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+        float weight=float((2-abs(x))*(2-abs(y)));
+        sum+=weight*map.sample_compare(pc,uv+float2(x,y)*texel,clip.z-bias);
+    }
     float edge=1-smoothstep(.88,.995,max(abs(clip.x),abs(clip.y)));
-    return mix(1.0,sum/9.0,edge);
+    return mix(1.0,sum/16.0,edge);
 }
 #endif

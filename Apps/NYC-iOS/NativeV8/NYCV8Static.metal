@@ -1,6 +1,7 @@
 #include "NYCV9Environment.h"
 #include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
+#include "NYCV9Road.h"
 using namespace metal;
 struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];float2 uv;float uvValid;float3 worldPosition;uint materialID [[flat]];};
 inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
@@ -348,6 +349,16 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         rough=.92f;
         relief=(v11FilteredNoise(p.xz,7.5f)-.5f)*.008f*(1-smoothstep(10.0f,85.0f,length(in.viewVector)));
     }else if(family==12u){
+        // The full-resolution Manhattan road deck is material family 12.
+        // It previously omitted the wet-road BRDF and reflection weight,
+        // while the coarse road strips had both. Use the same path.
+        if(n.y>.85f){
+            float reflectionWeight=0;
+            float wetness=v14RoadWetness(p.xz,surfaceWater,e,atmosphere.z>.5f);
+            float3 road=roadRadiance(p.xz,n,in.viewVector,vis,wetness,reflectionWeight,e,urban.x,urban.w);
+            road+=base*v9LocalLights(in.localPosition,n,lamps);
+            return float4(v9Fog(road,in.viewVector,e),1-reflectionWeight);
+        }
         float patch=v11FilteredNoise(p.xz,.18f),fine=v11FilteredNoise(p.xz,3.2f),grit=v11FilteredNoise(p.xz,16);
         float stain=smoothstep(.52f,.84f,v11FilteredNoise(p.xz,.42f));
         base=mix(base,v9EnvRGB(uint(a.x)),fine*.36f+grit*.22f+patch*.26f)*(1-stain*.32f);
@@ -358,7 +369,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         base=mix(base,v9EnvRGB(uint(a.x)),v11FilteredNoise(p.xz,.48f))*(1-joints*.42f*detail);
         // Source createSidewalkMaterial/createCurbMaterial: use the retained
         // regional water field already bound by the road renderer.
-        float wet=atmosphere.z>.5f?max(e.state.w>.5f?.62f:.08f,v13WaterSample(p.xz,surfaceWater,e.state.y)):e.state.y;
+        float wet=v14RoadWetness(p.xz,surfaceWater,e,atmosphere.z>.5f);
         float film=smoothstep(.2f,.8f,wet);
         if(family==13u){
             float field=v11Noise(p.xz*.14f+float2(7.4f,-13.1f))*.65f+v11Noise(p.xz*.38f)*.35f;

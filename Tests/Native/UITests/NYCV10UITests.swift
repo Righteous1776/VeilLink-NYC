@@ -2,6 +2,33 @@ import XCTest
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
+    func testV14WeatherSelectionReachesRenderedFrame(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let phase=app.staticTexts["nyc.runtime.phase"]
+        expectation(for:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),evaluatedWith:phase)
+        waitForExpectations(timeout:100)
+        let menu=app.buttons["nyc.time"]
+        XCTAssertTrue(menu.waitForExistence(timeout:10))
+        func select(_ raw:String,_ label:String){
+            menu.tap()
+            let byID=app.buttons["nyc.weather."+raw]
+            let choice=byID.exists ? byID:app.buttons[label]
+            XCTAssertTrue(choice.waitForExistence(timeout:8))
+            choice.tap()
+            let applied=NSPredicate{_,_ in
+                (menu.value as? String)?.contains("Applied: "+raw)==true
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:applied,object:nil)],timeout:20),.completed,"Weather not GPU-completed: "+String(describing:menu.value))
+        }
+        select("rain","Rain")
+        select("fog","Fog")
+        select("clear","Clear")
+    }
+
     func testCandidatePhotoAndExplorerAtlas(){
         continueAfterFailure=false
         let app=XCUIApplication()

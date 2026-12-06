@@ -5,7 +5,7 @@ import simd
 /// Seven SIMD4 fields match Metal V9Environment (112 bytes).
 struct V9Environment:Equatable {
     var sun:SIMD4<Float>       // direction, source intensity
-    var sunColor:SIMD4<Float>
+    var sunColor:SIMD4<Float>   // linear RGB, w = source preset wetness floor
     var top:SIMD4<Float>
     var horizon:SIMD4<Float>
     var hemi:SIMD4<Float>      // linear sky RGB, source hemi intensity
@@ -18,12 +18,14 @@ struct V9Environment:Equatable {
     static func make(_ dir:SIMD3<Float>,_ intensity:Float,_ sunColor:UInt32,_ top:UInt32,_ horizon:UInt32,_ hemi:UInt32,_ hemiIntensity:Float,_ ground:UInt32,_ bounce:Float,_ glow:Float,_ wet:Float,_ fog:Float,_ night:Float)->Self {
         func c(_ hex:UInt32,_ w:Float=0)->SIMD4<Float>{let v=rgb(hex);return SIMD4(v.x,v.y,v.z,w)}
         let n=simd_normalize(dir)
-        return Self(sun:SIMD4(n.x,n.y,n.z,intensity),sunColor:c(sunColor),top:c(top),horizon:c(horizon),hemi:c(hemi,hemiIntensity),ground:c(ground,bounce),state:SIMD4(glow,wet,fog,night))
+        return Self(sun:SIMD4(n.x,n.y,n.z,intensity),sunColor:c(sunColor,wet),top:c(top),horizon:c(horizon),hemi:c(hemi,hemiIntensity),ground:c(ground,bounce),state:SIMD4(glow,wet,fog,night))
     }
     static let midday=make(SIMD3(-0.34,0.82,-0.46),6.6,0xfff5e8,0x225ea8,0xc8dff5,0xaad2ff,1.58,0xb89678,0.58,0.24,0.08,0.00018,0)
     static let golden=make(SIMD3(-0.44,0.58,-0.68),5.8,0xffca92,0x2c568c,0xebd1b5,0x9abbe6,1.48,0xc88a62,0.52,0.48,0.28,0.00024,0)
     static let twilight=make(SIMD3(-0.52,0.36,-0.77),3.1,0xff9466,0x102248,0xb86b6c,0x4c6ca8,0.85,0x6e5048,0.32,1.25,0.55,0.00032,0.28)
     static let midnight=make(SIMD3(0.42,0.68,-0.60),1.45,0x8cb0e8,0x060c1a,0x182640,0x263a62,0.72,0x382e36,0.18,1.55,0.62,0.00036,0.86)
+    // Dawn is a new stylized bridge; the four authored source presets stay exact.
+    static let dawn=make(SIMD3(0.68,0.30,0.66),3.0,0xffbd96,0x243e70,0xe1b3a0,0x7896c4,1.05,0x98725c,0.34,0.90,0.30,0.00030,0.30)
     static func blend(_ a:Self,_ b:Self,_ fraction:Float)->Self {
         let t=max(0,min(1,fraction)),k=t*t*(3-2*t)
         func mix(_ x:SIMD4<Float>,_ y:SIMD4<Float>)->SIMD4<Float>{x+(y-x)*k}
@@ -34,7 +36,9 @@ struct V9Environment:Equatable {
     static func at(hour:Double)->Self{
         guard hour.isFinite else{return golden}
         let h=(hour.truncatingRemainder(dividingBy:24)+24).truncatingRemainder(dividingBy:24)
-        let keys:[(Double,Self)]=[(-1,midnight),(13.5,midday),(17.75,golden),(19.25,twilight),(23,midnight),(37.5,midday)]
+        // Hold deep night across midnight; do not blend toward noon for
+        // the entire night. Dawn and morning have their own bounded interval.
+        let keys:[(Double,Self)]=[(0,midnight),(5,midnight),(6.5,dawn),(10,midday),(13.5,midday),(17.75,golden),(19.25,twilight),(23,midnight),(24,midnight)]
         for i in 0..<keys.count-1 where h>=keys[i].0 && h<=keys[i+1].0{
             return blend(keys[i].1,keys[i+1].1,Float((h-keys[i].0)/(keys[i+1].0-keys[i].0)))
         }
@@ -135,6 +139,11 @@ struct V12Weather {
         return e
     }
     private func mix3(_ a:SIMD3<Float>,_ b:SIMD3<Float>,_ t:Float)->SIMD3<Float>{a+(b-a)*max(0,min(1,t))}
+    // Exact same wetness floor as v14RoadWetness in Metal.
+    static func roadWetness(baseline:V9Environment,regional:Double)->Double{
+        let w=regional.isFinite ? max(0,min(1,regional)):0
+        return max(Double(baseline.sunColor.w),w)
+    }
     // A single weather clock drives precipitation and wet-road perturbations.
     var shader:SIMD4<Float> {SIMD4(Float(elapsed.truncatingRemainder(dividingBy:3600)),Float(rain),Float(cloud),Float(water))}
     // The old urban vector includes availability of baked land-use data;

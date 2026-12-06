@@ -338,7 +338,12 @@ final class NYCV8PreviewModel: ObservableObject {
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
     private var weatherMode:V12WeatherMode = .automatic
     @Published private(set) var weatherLabel="Automatic weather"
+    @Published private(set) var renderedWeatherPhase="pending"
     func setWeather(_ mode:V12WeatherMode){lock.lock();weatherMode=mode;lock.unlock();weatherLabel=mode.label}
+    func publishRenderedWeather(_ phase:String,epoch:UInt64){
+        guard journal.accepts(epoch),renderedWeatherPhase != phase else{return}
+        renderedWeatherPhase=phase
+    }
     func environmentSelection()->(V9TimeMode,V12WeatherMode) {lock.lock();defer{lock.unlock()};return (timeMode,weatherMode)}
     private var soundEnabled=UserDefaults.standard.object(forKey:"NYC.V12.sound") as? Bool ?? true
     @Published private(set) var soundLabel="Sound"
@@ -635,7 +640,7 @@ private struct NYCV8SessionScreen: View {
                             }label:{
                                 if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
                                 else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
-                            }.accessibilityIdentifier("nyc.time").accessibilityLabel("Time and weather").accessibilityValue(model.timeLabel+" · "+model.weatherLabel)
+                            }.accessibilityIdentifier("nyc.time").accessibilityLabel("Time and weather").accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
                             Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel("Open map").accessibilityIdentifier("nyc.map.open")
                             Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel("Center camera")
                             Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel("Toggle camera perspective").accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
@@ -1926,6 +1931,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
+                        if resourcesReady && issue==nil{model?.publishRenderedWeather(weatherPhase,epoch:frameEpoch)}
                         model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)
                         if let continuation{model?.persistV3(continuation,receipt:receipt)}
                     }

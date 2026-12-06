@@ -468,6 +468,15 @@ final class V12SimulationHost {
             }
         }
         let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged && !changedInterior
+        let selection=model.environmentSelection()
+        let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
+        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
+        if timeMode == .cycle {cycleElapsed+=timestep}
+        if !facadeComparison {
+            weather.advance(dt:timestep,mode:selection.1)
+            surfaceWater.advance(dt:timestep,rain:weather.rain,time:weather.elapsed)
+        }
+        let baseline=timeMode.sample(elapsed:cycleElapsed)
         let input=acceptsControls ? intent.effectiveInput : SIMD2<Double>.zero
         let motionStep=resumedMotion || holdForProof || changedInterior ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
@@ -476,7 +485,7 @@ final class V12SimulationHost {
             if previousMode != active { nyc_world_reset_drive(world,transitionHeading) }
             let command=acceptsControls ? intent.driveCommand:V13DriveCommand()
             let position=nyc_world_stats(world)
-            let water=surfaceWater.sample(x:position.x,z:position.z,fallback:weather.water)
+            let water=V12Weather.roadWetness(baseline:baseline,regional:surfaceWater.sample(x:position.x,z:position.z,fallback:weather.water))
             nyc_world_drive_surface(world,command.steer,command.gas,command.brake,command.reverse ? 1:0,water,motionStep)
         case .walk:
             if previousMode != active { nyc_world_reset_walk(world,transitionHeading) }
@@ -501,20 +510,13 @@ final class V12SimulationHost {
         // The actor simulation owns its mutable state during this step.
         // Density changes govern new admissions; do not delete nearby actors.
         // Sample one environment snapshot before all dependent simulation/rendering.
-        let selection=model.environmentSelection()
-        let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
-        if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
-        if timeMode == .cycle {cycleElapsed+=timestep}
-        if !facadeComparison {
-            weather.advance(dt:timestep,mode:selection.1)
-            surfaceWater.advance(dt:timestep,rain:weather.rain,time:weather.elapsed)
-        }
-        let baseline=timeMode.sample(elapsed:cycleElapsed)
+        // Weather and its dry-floor baseline were sampled before motion
+        // so the tyre model and renderer consume the same environment tick.
         let localCloud=V13Atmosphere.coverage(x:stats.x,z:stats.z,time:weather.elapsed)
         let environment=facadeComparison ? baseline:weather.apply(to:baseline,localCoverage:localCloud)
         // Use the player eye, not the orbit camera. Only apply roof shelter
         // to the first-person walking view; missing cells remain exposed.
-        let roofCovered=interior != nil || (active == .walk && intent.firstPerson && walk.ready != 0 &&
+        let roofCovered=interior != nil || (active == .helicopter && intent.firstPerson) || (active == .walk && intent.firstPerson && walk.ready != 0 &&
             nyc_world_roof_cover(world,stats.x,stats.z,walk.groundY+Double(active.eyeHeight))==1)
         let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue

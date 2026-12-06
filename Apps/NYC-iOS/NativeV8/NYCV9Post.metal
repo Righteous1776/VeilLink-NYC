@@ -27,8 +27,10 @@ inline float v12RainLayer(float2 uv,float time,float aspect,float scale,float sp
 // Use screen-projected world cells, not screen-position-only seeds.
 inline float v13RainSlice(float3 world,float time,float spacing,float density,float footprint){
     float3 p=world;
-    p.x+=p.y*.13f-time*.42f;
-    p.z+=p.y*.07f-time*.19f;
+    // Periodic wind keeps hashed cells stable at the 3600-second shader-clock wrap.
+    float phase=time*2*M_PI_F/3600.0f;
+    p.x+=p.y*.13f-sin(phase)*9.0f;
+    p.z+=p.y*.07f-cos(phase)*6.0f;
     float2 cell=floor(p.xz/spacing),q=fract(p.xz/spacing);
     float h=v13WeatherHash(cell);
     float2 offset=float2(v13WeatherHash(cell+31),v13WeatherHash(cell+79))*.72f+.14f;
@@ -94,15 +96,18 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
             if(visibility<=.001f)continue;
             float3 world=v13ViewToWorld(ray*distances[i],screen);
             float footprint=2.0f*distances[i]/(1.7320508f*float(depth.get_height()));
-            rain+=v13RainSlice(world,weather.x,spacing[i],weather.y*.66f*v13SpatialCoverage(world.xz,weather.x),footprint)*weights[i]*visibility;
+            rain+=v13RainSlice(world,weather.x,spacing[i],weather.y*.66f*v13SpatialCoverage(world.xz,weather.x)*v14RainAltitude(world.y),footprint)*weights[i]*visibility;
         }
         // Retain a subtle near-camera streak layer, also depth occluded.
         if(screen.flags.z==0){
-            float local=v13SpatialCoverage(screen.camera.xy,weather.x);
+            float eyeY=v10CameraEye(screen.camera.w,screen.mode).y;
+            float local=v13SpatialCoverage(screen.camera.xy,weather.x)*v14RainAltitude(eyeY);
             rain+=v12RainLayer(in.uv,weather.x,aspect,73.0f,15.0f,weather.y*.58f*local)*.55f*v13RainVisibility(sceneZ,1.2f);
             rain+=v12RainLayer(in.uv,weather.x+17,aspect,118.0f,23.0f,weather.y*.46f*local)*.30f*v13RainVisibility(sceneZ,2.4f);
         }
-        c+=float3(.36,.43,.52)*rain*weather.y*.32f;
+        // Density already includes the precipitation intensity. Do not
+        // square it and make light rain disappear.
+        c+=float3(.36,.43,.52)*rain*.32f;
     }
     return float4(saturate(v9Encode(v9Tone((c+bloom*.018)*1.05))),1);
 }
@@ -124,6 +129,7 @@ fragment float4 nycV9ScreenFixture(float4 pixel [[position]],depth2d<float> dept
     bool projection=abs(z-10)<.01f&&length(v9Project(point,1)-float2(.25,.75))<.0001f;
     bool valid=pixel.x<1?hit.z>.9f&&length(hit.xy-float2(.5))<.01f:hit.z==0;
     bool rainDepth=v13RainVisibility(z,4)>.99f&&v13RainVisibility(z,13)==0&&
-        v13RainVisibility(z,35)==0&&v13RainVisibility(1600,35)>.99f;
+        v13RainVisibility(z,35)==0&&v13RainVisibility(1600,35)>.99f&&
+        v14RainAltitude(0)>.999f&&v14RainAltitude(1000)>0&&v14RainAltitude(1500)==0;
     return float4(valid?1:0,projection?1:0,rainDepth?1:0,1);
 }

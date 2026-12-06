@@ -122,7 +122,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
         float reflectionWeight=0;
         if(in.material==6&&in.face==1){
             // Original golden-hour road wetness, not an arbitrary global gloss.
-            float wetness=atmosphere.z>.5f?max(e.state.w>.5f?.62f:.08f,v13WaterSample(in.worldXZ,surfaceWater,e.state.y)):e.state.y;
+            float wetness=v14RoadWetness(in.worldXZ,surfaceWater,e,atmosphere.z>.5f);
             color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,wetness,reflectionWeight,e,urban.x,urban.w);
         }
         // Alpha stores inverse reflection weight (1 = non-reflective).

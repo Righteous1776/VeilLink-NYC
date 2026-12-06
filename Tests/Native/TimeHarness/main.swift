@@ -88,3 +88,21 @@ for i in 1...100{
 }
 precondition(regional==resumedRegional)
 print("V13 persistent regional water, bilinear samples, dry retention and continuation PASS")
+
+precondition(V9Environment.at(hour:0)==V9Environment.midnight)
+precondition(V9Environment.at(hour:4)==V9Environment.midnight)
+precondition(V9Environment.at(hour:6.5)==V9Environment.dawn)
+precondition(V9Environment.at(hour:13.5)==V9Environment.midday)
+for mode in [V9TimeMode.midday,.golden,.twilight,.midnight]{
+    let e=mode.sample(elapsed:0)
+    precondition(e.sunColor.w==e.state.y)
+    precondition(V12Weather.roadWetness(baseline:e,regional:0)==Double(e.state.y))
+    precondition(V12Weather.roadWetness(baseline:e,regional:0.95)==0.95)
+    precondition(V12Weather.roadWetness(baseline:e,regional:.nan)==Double(e.state.y))
+    precondition(weather.apply(to:e).sunColor.w==e.sunColor.w)
+}
+for h in stride(from:0.0,through:24.0,by:0.25){
+    let e=V9Environment.at(hour:h)
+    precondition(abs(e.state.y-e.sunColor.w)<1e-6)
+}
+print("V14 deep-night hold, dawn, shared CPU/GPU road wetness floor PASS")

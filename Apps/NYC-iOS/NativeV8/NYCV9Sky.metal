@@ -20,13 +20,16 @@ fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
     float3 color=v9Sky(max(0.0f,ray.y),e);
     float sun=max(dot(ray,v9Sun(e)),0.0f);
     float cloud=0;
-    if(urban.z>.001f && ray.y>0){
+    if(urban.z>.001f && abs(ray.y)>.001f){
         // Bounded extinction/scattering through a world-anchored height slab.
         float3 origin=eye+float3(u.x,0,u.y);
         float t=urban.x*2*M_PI_F/3600.0f;
         float2 wind=float2(sin(t),cos(t))*3.0f;
-        float nearT=max(0.0f,(680.0f-origin.y)/ray.y);
-        float farT=min(22000.0f,(1450.0f-origin.y)/ray.y);
+        // Sort both slab intersections so an airborne observer looking
+        // downward also sees the cloud layer. Negative intersections are behind the eye.
+        float a=(680.0f-origin.y)/ray.y,b=(1450.0f-origin.y)/ray.y;
+        float nearT=max(0.0f,min(a,b));
+        float farT=min(22000.0f,max(a,b));
         if(farT>nearT){
             uint steps=uint(clamp(atmosphere.y,3.0f,8.0f));
             float stride=(farT-nearT)/float(steps);
@@ -47,7 +50,7 @@ fragment float4 nycV9SkyFragment(V9SkyOut in [[stage_in]],
                 transmittance*=1-opacity;
                 if(transmittance<.025f)break;
             }
-            float fade=smoothstep(0.015f,.12f,ray.y);
+            float fade=smoothstep(0.015f,.12f,abs(ray.y));
             cloud=(1-transmittance)*fade;
             color=mix(color,color*transmittance+scattering,fade);
         }
