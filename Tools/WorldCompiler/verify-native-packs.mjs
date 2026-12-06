@@ -255,7 +255,7 @@ const bikeBytes=await readFile(resolve(dir,'bike.bin'));
 const bikeGroups=new Set();for(let i=0;i<bikeBytes.length;i+=48)bikeGroups.add(bikeBytes.readFloatLE(i+28));
 if(![0,1,2,3].every(g=>bikeGroups.has(g)))throw Error('V13 bicycle animation group coverage');
 const motor=index.ride.motorcycle;
-if(!Number.isInteger(motor.baseVertices)||motor.baseVertices<=0||motor.baseVertices%3||motor.detailVertices!==504||motor.baseVertices+motor.detailVertices!==motor.vertices)throw Error('V13 motorcycle detail suffix missing');
+if(!Number.isInteger(motor.baseVertices)||motor.baseVertices<=0||motor.baseVertices%3||motor.detailVertices!==936||motor.baseVertices+motor.detailVertices!==motor.vertices)throw Error('V13 motorcycle detail suffix missing');
 const motorBytes=await readFile(resolve(dir,'motorcycle.bin'));
 for(let i=motor.baseVertices*48;i<motorBytes.length;i+=48){
  if(motorBytes.readFloatLE(i+28)!==0)throw Error('V13 motorcycle body fitting assigned to moving wheel group');
@@ -264,7 +264,7 @@ const rider=await readFile(resolve(dir,'rider-poses.bin')),rp=index.ride.poses;
 if(rp.frames!==49||rider.length!==49*480||rider.length!==rp.bytes||createHash('sha256').update(rider).digest('hex')!==rp.sha256)throw Error('rider poses mismatch');
 const heli=await readFile(resolve(dir,'helicopter.bin')),hi=index.helicopter;
 if(!hi||hi.vertices<=0||hi.vertices%3||hi.bytes!==hi.vertices*48||heli.length!==hi.bytes||createHash('sha256').update(heli).digest('hex')!==hi.sha256)throw Error('helicopter pack mismatch');
-if(!Number.isInteger(hi.baseVertices)||hi.baseVertices<=0||hi.baseVertices%3||hi.detailVertices!==576||hi.baseVertices+hi.detailVertices!==hi.vertices)throw Error('V13 helicopter detail accounting');
+if(!Number.isInteger(hi.baseVertices)||hi.baseVertices<=0||hi.baseVertices%3||hi.detailVertices!==1008||hi.baseVertices+hi.detailVertices!==hi.vertices)throw Error('V13 helicopter detail accounting');
 for(let i=hi.baseVertices*48;i<heli.length;i+=48)if(heli.readFloatLE(i+28)!==0)throw Error('V13 helicopter exterior detail assigned to rotor');
 const trees=JSON.parse(await readFile(resolve(dir,'trees.index.json'),'utf8'));
 if(trees.schema!=='nyc-native-trees.v1'||trees.types.length!==15||trees.mips.length!==11||trees.count<=100)throw Error('tree schema');

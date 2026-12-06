@@ -59,6 +59,11 @@ jobs:
         with:
           node-version: '22'
       - run: node Tools/Release/analyze-v12-device.mjs --self-test
+      - run: |
+          node --check Tools/WorldCompiler/capture-actors.mjs
+          node --check Tools/WorldCompiler/compile-actors.mjs
+          node --check Tools/WorldCompiler/verify-native-packs.mjs
+          python3 Tests/Native/check-v14-vehicle-spans.py
   cpp:
     runs-on: ubuntu-24.04
     steps:

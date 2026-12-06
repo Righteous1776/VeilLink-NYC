@@ -254,8 +254,8 @@ final class V10PersonRenderer{
             encoder.setRenderPipelineState(flightCockpitPipeline);encoder.setCullMode(.none)
             encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
             encoder.setVertexBytes(&state,length:16,index:5)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:12*36)
-            return 12*12
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:24*36)
+            return 24*12
         }
         encoder.setRenderPipelineState(flightPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.helicopter,offset:0,index:0)

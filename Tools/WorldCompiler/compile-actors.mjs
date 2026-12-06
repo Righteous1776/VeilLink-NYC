@@ -68,7 +68,7 @@ for(const [name,mesh] of [['bike',ride.bikeMesh],['motorcycle',ride.motorMesh]])
  const b=binaryFloats(mesh);await writeFile(resolve(out,name+'.bin'),b);
  index.ride[name]={vertices:mesh.length/12,bytes:b.length,sha256:sha(b)};
 }
-if(!Number.isInteger(ride.motorBaseVertices)||ride.motorBaseVertices<=0||ride.motorBaseVertices%3||ride.motorDetailVertices!==504||ride.motorBaseVertices+ride.motorDetailVertices!==index.ride.motorcycle.vertices)throw Error('V13 motorcycle detail accounting');
+if(!Number.isInteger(ride.motorBaseVertices)||ride.motorBaseVertices<=0||ride.motorBaseVertices%3||ride.motorDetailVertices!==936||ride.motorBaseVertices+ride.motorDetailVertices!==index.ride.motorcycle.vertices)throw Error('V13 motorcycle detail accounting');
 index.ride.motorcycle.baseVertices=ride.motorBaseVertices;
 index.ride.motorcycle.detailVertices=ride.motorDetailVertices;
 if(!Number.isInteger(ride.bikeBaseVertices)||ride.bikeBaseVertices<=0||ride.bikeBaseVertices%3||!Number.isInteger(ride.bikeDetailVertices)||ride.bikeDetailVertices<=0||ride.bikeDetailVertices%3||ride.bikeBaseVertices+ride.bikeDetailVertices!==index.ride.bike.vertices)throw Error('V13 bicycle detail accounting');
@@ -80,7 +80,7 @@ const hm=capture.heli;
 if(!hm.length||hm.length%36||hm.length>12*200000)throw Error('helicopter mesh layout');
 for(let i=0;i<hm.length;i+=12)if(hm.slice(i,i+3).some(x=>Math.abs(x)>12)||![0,1,2,3,4,5].includes(hm[i+3])||![0,1,2].includes(hm[i+7]))throw Error('helicopter parts');
 const heli=binaryFloats(hm);index.helicopter={vertices:hm.length/12,bytes:heli.length,sha256:sha(heli)};
-if(!Number.isInteger(capture.heliBaseVertices)||capture.heliBaseVertices<=0||capture.heliBaseVertices%3||capture.heliDetailVertices!==576||capture.heliBaseVertices+capture.heliDetailVertices!==index.helicopter.vertices)throw Error('V13 helicopter detail accounting');
+if(!Number.isInteger(capture.heliBaseVertices)||capture.heliBaseVertices<=0||capture.heliBaseVertices%3||capture.heliDetailVertices!==1008||capture.heliBaseVertices+capture.heliDetailVertices!==index.helicopter.vertices)throw Error('V13 helicopter detail accounting');
 index.helicopter.baseVertices=capture.heliBaseVertices;index.helicopter.detailVertices=capture.heliDetailVertices;
 await writeFile(resolve(out,'helicopter.bin'),heli);
 const routes=validatePedestrianRoutes(capture.pedestrianRoutes);

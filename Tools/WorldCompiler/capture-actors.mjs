@@ -270,6 +270,19 @@ globalThis.nycCaptureActors=()=>{
   }
   bikeAdd(bike.leanPivot,new THREE.CylinderGeometry(.045,.045,.18,12),bikeTrim,0,.37,-.145,0,Math.PI/2);
   bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.075,.06,.065),bikeRubber,0,.96,.48);
+  // V14: actual three-dimensional drivetrain and frame accessories.
+  // Ring/cassette follow the existing crank/rear wheel animation groups.
+  const ring=new THREE.TorusGeometry(.11,.009,8,32);ring.rotateY(Math.PI/2);
+  bikeAdd(bike.crankPivot,ring,bikeMetal,.045,0,0);
+  for(let i=0;i<3;i++){
+    const cog=new THREE.TorusGeometry(.047+i*.012,.006,6,24);cog.rotateY(Math.PI/2);
+    bikeAdd(bike.rearWheel,cog,bikeMetal,.048+i*.009,0,0);
+  }
+  for(const y of [.425,.345]){
+    bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.014,.014,.43),bikeTrim,.065,y,-.36);
+  }
+  bikeAdd(bike.leanPivot,new THREE.CylinderGeometry(.031,.031,.19,12),bikeMetal,0,.72,-.15,-.22);
+  bikeAdd(bike.leanPivot,new THREE.BoxGeometry(.075,.038,.10),bikeTrim,0,1.005,.46);
   const bikeMesh=flatten(bike.mesh,bikeGroups);
   const bikeDetailVertices=bikeMesh.length/12-bikeBaseVertices;
   if(bikeDetailVertices<=0||bikeDetailVertices%3)throw Error('V13 bicycle detail geometry');
@@ -318,9 +331,19 @@ globalThis.nycCaptureActors=()=>{
   add(motor,new THREE.BoxGeometry(.16,.065,.08),rubber,0,1.07,.55);
   add(motor,new THREE.BoxGeometry(.135,.015,.065),mirror,0,1.11,.55);
   add(motor,new THREE.BoxGeometry(.23,.035,.16),trim,0,.79,-.87);
+  // V14: fixed body fittings, retain the two animated wheel groups.
+  for(const side of [-1,1]){
+    add(motor,new THREE.BoxGeometry(.026,.15,.23),trim,side*.20,.55,.12);
+    add(motor,new THREE.BoxGeometry(.023,.03,.20),metal,side*.19,.48,.12);
+    add(motor,new THREE.BoxGeometry(.025,.038,.15),rubber,side*.22,.41,-.34);
+    add(motor,new THREE.BoxGeometry(.055,.07,.12),trim,side*.17,.75,-.63);
+    add(motor,new THREE.BoxGeometry(.05,.055,.025),mirror,side*.17,.80,.70);
+  }
+  add(motor,new THREE.BoxGeometry(.105,.018,.075),metal,0,1.072,.15);
+  add(motor,new THREE.BoxGeometry(.12,.025,.04),trim,0,.80,-.80);
   const motorMesh=flatten(motor,motorGroups);
   const motorDetailVertices=motorMesh.length/12-motorBaseVertices;
-  if(motorDetailVertices!==14*36)throw Error('V13 motorcycle detail span mismatch');
+  if(motorDetailVertices!==26*36)throw Error('V13 motorcycle detail span mismatch');
   const rider=new PersonRig({seed:12.8,scale:1,girth:1,hair:.2});
   const bikePose=[],motorPose=[];
   for(let i=0;i<48;i++){
@@ -359,8 +382,18 @@ globalThis.nycCaptureActors=()=>{
       heliFitting(new THREE.BoxGeometry(.055,.12,.06).translate(side*.55,2.18,z),5);
     }
   }
+  // V14 civilian exterior fittings: recessed door trim, access steps,
+  // skid bracing covers and position-light housings. Static group only.
+  for(const side of [-1,1]){
+    for(const z of [-.78,.67]){
+      heliFitting(new THREE.BoxGeometry(.035,.20,.045).translate(side*1.08,1.04,z),3);
+      heliFitting(new THREE.BoxGeometry(.16,.035,.13).translate(side*1.03,.37,z),3);
+    }
+    heliFitting(new THREE.BoxGeometry(.075,.055,.14).translate(side*1.05,.31,-.22),3);
+    heliFitting(new THREE.BoxGeometry(.065,.055,.085).translate(side*1.12,1.22,-.40),3);
+  }
   const heliDetailVertices=heli.length/12-heliBaseVertices;
-  if(heliDetailVertices!==16*36)throw Error('V13 helicopter detail span');
+  if(heliDetailVertices!==28*36)throw Error('V13 helicopter detail span');
   return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,heliBaseVertices,heliDetailVertices,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose,bikeBaseVertices,bikeDetailVertices,motorBaseVertices,motorDetailVertices}};
 
 };

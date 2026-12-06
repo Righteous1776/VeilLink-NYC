@@ -577,11 +577,29 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
         const float3 sizes[3]={float3(.72f,.035f,1.15f),float3(.74f,.038f,.12f),float3(.72f,.045f,.12f)};
         p=centers[part]+corners[indices[j]]*sizes[part];
         n=normals[j/6u];color=float3(.23f,.24f,.25f);
+    }else if(vid<2580u+36u*47u){
+        // Twelve new solid cabin fittings: rearview mirror housing/glass,
+        // visors, pillars, door speaker panels, console trim and seatbacks.
+        uint k=vid-(2580u+36u*35u),part=k/36u,j=k%36u;
+        const float3 centers[12]={float3(0,1.365f,.99f),float3(0,1.365f,.952f),
+            float3(-.38f,1.425f,.81f),float3(.38f,1.425f,.81f),
+            float3(-.76f,1.13f,-.49f),float3(.76f,1.13f,-.49f),
+            float3(-.79f,.66f,.45f),float3(.79f,.66f,.45f),
+            float3(-.145f,.735f,.35f),float3(.145f,.735f,.35f),
+            float3(-.38f,.85f,-.57f),float3(.38f,.85f,-.57f)};
+        const float3 sizes[12]={float3(.12f,.045f,.028f),float3(.105f,.033f,.003f),
+            float3(.27f,.018f,.095f),float3(.27f,.018f,.095f),
+            float3(.044f,.30f,.085f),float3(.044f,.30f,.085f),
+            float3(.009f,.085f,.12f),float3(.009f,.085f,.12f),
+            float3(.007f,.016f,.27f),float3(.007f,.016f,.27f),
+            float3(.235f,.27f,.085f),float3(.235f,.27f,.085f)};
+        p=centers[part]+corners[indices[j]]*sizes[part];n=normals[j/6u];
+        color=part==1u?float3(.39,.47,.52):part==8u||part==9u?float3(.39,.40,.42):part==6u||part==7u?float3(.075,.08,.09):float3(.18,.19,.20);
     }else{
         // Separate transparent pass follows the complete opaque span.
         const float3 glass[4]={float3(-.79f,.94f,1.43f),float3(.79f,.94f,1.43f),float3(.71f,1.42f,.91f),float3(-.71f,1.42f,.91f)};
         const uint ix[6]={0,1,2,0,2,3};
-        p=glass[ix[vid-(2580u+36u*35u)]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
+        p=glass[ix[vid-(2580u+36u*47u)]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
     }
     float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
     float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;
@@ -624,8 +642,22 @@ vertex V13CockpitOut nycV14FlightCockpitVertex(uint vid [[vertex_id]],
     const float3 normals[6]={float3(0,0,-1),float3(0,0,1),float3(-1,0,0),float3(1,0,0),float3(0,-1,0),float3(0,1,0)};
     const float3 centers[12]={float3(0,.96,1.24),float3(0,1.07,1.21),float3(0,2.10,.72),float3(-.76,1.59,1.36),float3(.76,1.59,1.36),float3(0,1.62,1.64),float3(-.78,1.05,.63),float3(.78,1.05,.63),float3(0,.73,.62),float3(-.26,1.12,1.00),float3(.26,1.12,1.00),float3(0,1.24,.82)};
     const float3 sizes[12]={float3(.73,.14,.31),float3(.68,.045,.27),float3(.78,.055,1.05),float3(.047,.50,.048),float3(.047,.50,.048),float3(.026,.48,.037),float3(.055,.11,.90),float3(.055,.11,.90),float3(.15,.12,.30),float3(.19,.047,.14),float3(.19,.047,.14),float3(.045,.14,.045)};
+    // Twelve additional cabin fittings: instrument bezels, lower panel,
+    // centre console, pedal housings and door grips. No HUD overlay.
+    const float3 extraCenters[12]={float3(-.26,1.16,1.035),float3(.26,1.16,1.035),
+        float3(-.26,1.075,1.035),float3(.26,1.075,1.035),
+        float3(-.455,1.118,1.035),float3(.455,1.118,1.035),
+        float3(0,.85,.93),float3(0,.88,.69),
+        float3(-.26,.40,1.24),float3(.26,.40,1.24),
+        float3(-.76,1.13,.73),float3(.76,1.13,.73)};
+    const float3 extraSizes[12]={float3(.20,.008,.14),float3(.20,.008,.14),
+        float3(.20,.008,.14),float3(.20,.008,.14),
+        float3(.008,.047,.14),float3(.008,.047,.14),
+        float3(.20,.08,.13),float3(.12,.035,.12),
+        float3(.095,.025,.075),float3(.095,.025,.075),
+        float3(.025,.018,.095),float3(.025,.018,.095)};
     const uint part=vid/36u,k=vid%36u;
-    float3 q=centers[part]+corners[indices[k]]*sizes[part],n=normals[k/6u];
+    float3 q=(part<12u?centers[part]:extraCenters[part-12u])+corners[indices[k]]*(part<12u?sizes[part]:extraSizes[part-12u]),n=normals[k/6u];
     float c=cos(state.x),s=sin(state.x);
     float3 p=float3(q.x*c+q.z*s,q.y+mode.y,-q.x*s+q.z*c);
     n=float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c);
@@ -634,6 +666,6 @@ vertex V13CockpitOut nycV14FlightCockpitVertex(uint vid [[vertex_id]],
     float z=dot(rel,forward),nearZ=.5f,farZ=1600.f;
     V13CockpitOut out;
     out.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    out.color=(part==9u||part==10u)?float3(.08,.38,.46):part==2u?float3(.26,.28,.29):float3(.15,.17,.19);
+    out.color=(part==9u||part==10u)?float3(.08,.38,.46):part==2u?float3(.26,.28,.29):part>=12u&&part<18u?float3(.28,.30,.32):part>=22u?float3(.34,.36,.38):float3(.15,.17,.19);
     out.normal=n;out.glow=(part==9u||part==10u)?.35f:0;out.viewVector=eye-p;return out;
 }
