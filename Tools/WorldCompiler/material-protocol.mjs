@@ -65,7 +65,7 @@ export function injectBoroughMaterialParameters(source){
 }
 export function validateMaterials(materials){
  if(!Array.isArray(materials)||!materials.length||materials.length>65535)throw Error('invalid material table');
- const families=new Set(['standard','texture','unresolved-node','prewar','curtain-wall','chrysler-crown','billboard','landmark-weathered','emissive-trim','striped-stack','glass-band','bridge-lamp','sign','urban-water','park-lawn','road-surface','sidewalk','curb','park-paving','borough-land','bulkhead']);
+ const families=new Set(['standard','texture','unresolved-node','prewar','curtain-wall','chrysler-crown','billboard','landmark-weathered','emissive-trim','striped-stack','glass-band','bridge-lamp','sign','urban-water','park-lawn','road-surface','sidewalk','curb','park-paving','borough-land','bulkhead','park-wall']);
  for(const m of materials){
   if(!families.has(m.family)||![m.baseRGB,m.legacyRGB,m.emissiveRGB].every(x=>Number.isInteger(x)&&x>=0&&x<=0xffffff)||
    ![m.roughness,m.metalness,m.opacity,m.alphaTest].every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
