@@ -23,6 +23,7 @@ struct V12AudioFrame {
     let yaw:Float
     var zone:V13AcousticZone = .outdoor
     var roomGain:Float=0
+    var contactFootsteps=false
 }
 struct V12AudioMixer {
     private var lastDistance:Double?
@@ -33,7 +34,7 @@ struct V12AudioMixer {
     static func unit(_ x:Double)->Double{x.isFinite ? max(0,min(1,x)):0}
     mutating func sample(sources:[V12AudioSource],x:Double,y:Double,z:Double,yaw:Double,
         playerSpeed:Double,playerKind:Int,walking:Bool,walkDistance:Double,
-        rain:Double,pressure:UInt32,zone:V13AcousticZone = .outdoor)->V12AudioFrame {
+        rain:Double,pressure:UInt32,zone:V13AcousticZone = .outdoor,synchronizedFootsteps:Bool=false)->V12AudioFrame {
         let limit=pressure>=2 ? 2:pressure==1 ? 4:6
         let ordered=sources.compactMap{s -> (V12AudioSource,Double)? in
             let d=hypot(hypot(s.x-x,s.z-z),s.y-y)
@@ -50,7 +51,9 @@ struct V12AudioMixer {
         }
         let speed=Self.unit(abs(playerSpeed)/32),wet=Self.unit(rain)
         var step:Float=0
-        if walking,walkDistance.isFinite,walkDistance>=0 {
+        if synchronizedFootsteps && walking{
+            lastDistance=nil;strideRemainder=0
+        }else if walking,walkDistance.isFinite,walkDistance>=0 {
             if let lastDistance,walkDistance>=lastDistance,walkDistance-lastDistance<=1 {
                 strideRemainder+=walkDistance-lastDistance
                 let stride=V14AudioPreferences.stepLength(playerSpeed)
@@ -64,7 +67,7 @@ struct V12AudioMixer {
         return .init(voices:Array(voices),wind:Float(0.035+0.14*speed+0.06*wet)*(zone == .cabin ? 0.35:1),
             rain:Float(0.19*wet),traffic:Float(0.055*Self.unit(Double(ordered.filter{$0.0.kind != .pedestrian}.count)/18))*(zone == .cabin ? 0.35:1),
             stepGain:step,playerGain:playerKind==0 ? 0:Float(0.14+0.13*speed),
-            playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0,zone:zone,roomGain:zone.roomGain)
+            playerRate:Float(0.75+speed*1.25),playerKind:playerKind,yaw:yaw.isFinite ? Float(yaw):0,zone:zone,roomGain:zone.roomGain,contactFootsteps:synchronizedFootsteps && walking)
     }
     mutating func sampleIndoor(zone:V13AcousticZone,x:Double,z:Double,yaw:Double,dt:Double,pressure:UInt32)->V12AudioFrame{
         guard zone != .outdoor,zone != .cabin,x.isFinite,z.isFinite,dt.isFinite,dt>0 else{reset();return .init(voices:[],wind:0,rain:0,traffic:0,stepGain:0,playerGain:0,playerRate:1,playerKind:0,yaw:0)}
@@ -142,24 +145,40 @@ struct V12AudioExchange {
     private(set) var epoch:UInt64=0
     private(set) var active=false
     private var frame:V12AudioFrame?
+    private var latest:(value:V12AudioFrame,time:Double)?
+    private var lastReceipt:UInt64?
     private var step:(gain:Float,time:Double)?
     private(set) var overwrittenSteps:UInt64=0
     private(set) var expiredSteps:UInt64=0
     mutating func setActive(_ value:Bool,epoch next:UInt64)->Bool {
         guard next>=epoch else{return false}
         let changed=next != epoch || active != value
-        if changed {frame=nil;step=nil}
+        if changed {frame=nil;step=nil;latest=nil;lastReceipt=nil}
         epoch=next;active=value
         return changed
     }
-    mutating func discard(){frame=nil;step=nil}
+    mutating func discard(){frame=nil;step=nil;latest=nil;lastReceipt=nil}
     mutating func submit(_ value:V12AudioFrame,epoch expected:UInt64,now:Double)->Bool{
         guard active,expected==epoch,now.isFinite else{return false}
-        frame=value
+        if let old=latest,old.value.contactFootsteps != value.contactFootsteps{step=nil}
+        latest=(value,now);frame=value
         if value.stepGain>0 {
             if step != nil{overwrittenSteps &+= 1}
             step=(value.stepGain,now)
         }
+        return true
+    }
+    // Accept a contact only from a qualified rendered frame and a recent
+    // third-person walking state; retain one transient, never a backlog.
+    mutating func submitContact(gain:Float,receipt:UInt64,epoch expected:UInt64,encodedAt:Double,now:Double)->Bool{
+        guard active,expected==epoch,gain.isFinite,gain>0,now.isFinite,encodedAt.isFinite,
+              now>=encodedAt,now-encodedAt<=0.25,
+              let latest,latest.value.contactFootsteps,now>=latest.time,now-latest.time<=0.25,
+              lastReceipt.map({receipt>$0}) ?? true else{return false}
+        lastReceipt=receipt
+        if step != nil{overwrittenSteps &+= 1}
+        step=(min(0.3,gain),encodedAt)
+        if frame==nil{frame=latest.value}
         return true
     }
     mutating func take(now:Double)->(epoch:UInt64,frame:V12AudioFrame,step:Float)?{

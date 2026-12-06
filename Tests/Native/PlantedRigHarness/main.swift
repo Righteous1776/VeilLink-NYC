@@ -79,3 +79,19 @@ for i in 1...120{
     check(skipped.update(x:0,z:Double(i)*0.12,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
 }
 print("V14 skipped-render walking pose bounds PASS")
+
+var contactRig=V13PlantedRig()
+var landingCount=0
+for i in 0..<480{
+    let previous=contactRig.contacts
+    check(contactRig.update(x:0,z:Double(i)*1.55/60,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
+    if contactRig.landed{
+        let after=contactRig.contacts
+        precondition((0..<2).contains{previous[$0].swing && !after[$0].swing})
+        landingCount+=1
+    }
+}
+precondition(landingCount>5 && landingCount<40)
+check(contactRig.update(x:0,z:100,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
+precondition(!contactRig.landed)
+print("V14 planted heel contact events and teleport reset PASS")

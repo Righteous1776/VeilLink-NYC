@@ -1647,7 +1647,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
                     x:stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,
                     playerSpeed:playerSpeed,playerKind:kind,walking:walking,walkDistance:walk.distance,
-                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*((driving && firstPerson) || frame.roofCovered ? 0.25:1),pressure:pressureLevel,zone:(driving && firstPerson) || (flying && firstPerson) ? .cabin:.outdoor),epoch:frameEpoch)
+                    rain:Double(weatherUniform.y)*V13Atmosphere.coverage(x:stats.x,z:stats.z,time:Double(weatherUniform.x))*((driving && firstPerson) || frame.roofCovered ? 0.25:1),pressure:pressureLevel,zone:(driving && firstPerson) || (flying && firstPerson) ? .cabin:.outdoor,synchronizedFootsteps:walking && !firstPerson && cameraMode.w<0.5 && !facadeComparison),epoch:frameEpoch)
             }
         }else{audio.setActive(false,epoch:frameEpoch);audioMixer.reset();audioElapsed=0}
         }
@@ -1812,6 +1812,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let taxiCount=actorRenderer?.taxiCount ?? 0
         let brakeCount=actorRenderer?.brakeCount ?? 0
         let personTriangles=personRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,walk:walk,visible:walking && walk.ready != 0 && !firstPerson,dt:timestep) ?? 0
+        let contactGain=personRenderer?.landedGain ?? 0
+        let contactEncodedAt=ProcessInfo.processInfo.systemUptime
         // The captured Manhattan sidewalk tracks are ground-level. Only
         // draw in resident physics cells, using the same original person mesh.
         let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
@@ -1962,6 +1964,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let first=candidateResult?.first ?? journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
+                }
+                if contactGain>0 && resourcesReady && issue==nil && canMove && !facadeComparison{
+                    self.audio.submitContact(gain:contactGain,receipt:receipt.id,epoch:frameEpoch,encodedAt:contactEncodedAt)
                 }
                 if hasLines && issue == nil { self.logFirstMassing(count3D) }
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }

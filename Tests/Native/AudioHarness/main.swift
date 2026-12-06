@@ -74,3 +74,23 @@ check(abs(V14AudioPreferences.stepLength(2.35)-V14AudioPreferences.stepLength(2.
 let music=V12AudioWave.music.samples()
 check(music.count==V12AudioWave.rate*16 && music.first==0 && music.last==0,"bounded offline music loop")
 print("V14 audio gain, stride and original music fixtures PASS")
+
+var contactMixer=V12AudioMixer()
+func contactFrame(_ distance:Double,_ sync:Bool)->V12AudioFrame{
+    contactMixer.sample(sources:[],x:0,y:0,z:0,yaw:0,playerSpeed:1.55,playerKind:0,walking:true,walkDistance:distance,rain:0,pressure:0,synchronizedFootsteps:sync)
+}
+var contacts=V12AudioExchange()
+check(contacts.setActive(true,epoch:7),"contact scope")
+let contactState=contactFrame(0,true)
+check(contactState.contactFootsteps && contactFrame(0.8,true).stepGain==0,"no distance double-trigger")
+check(contacts.submit(contactState,epoch:7,now:10),"contact state")
+_ = contacts.take(now:10)
+check(contacts.submitContact(gain:0.18,receipt:1,epoch:7,encodedAt:10.02,now:10.05),"completed frame contact")
+check(!contacts.submitContact(gain:0.18,receipt:1,epoch:7,encodedAt:10.02,now:10.06),"duplicate contact rejected")
+check(contacts.take(now:10.07)?.step==0.18,"event wakes mailbox without a new continuous frame")
+check(!contacts.submitContact(gain:0.18,receipt:2,epoch:7,encodedAt:10.01,now:10.4),"expired contact rejected")
+check(contacts.submit(contactFrame(1,false),epoch:7,now:10.41),"first person transition")
+check(!contacts.submitContact(gain:0.18,receipt:3,epoch:7,encodedAt:10.42,now:10.43),"reject contact after view transition")
+check(contacts.setActive(false,epoch:8),"freeze contact scope")
+check(!contacts.submitContact(gain:0.18,receipt:4,epoch:7,encodedAt:10.44,now:10.45),"stale epoch rejected")
+print("V14 GPU-qualified foot contact mailbox, deduplication, expiry and perspective fallback PASS")

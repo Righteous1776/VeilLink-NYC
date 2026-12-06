@@ -62,6 +62,7 @@ final class V10PersonRenderer{
     private var lastDistance:Double=0
     private var phase:Double=0
     private var plantedRig=V13PlantedRig()
+    private(set) var landedGain:Float=0
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
@@ -95,6 +96,7 @@ final class V10PersonRenderer{
         _=loader.poll()
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
+        landedGain=0
         let r=loader.poll()
         if let r{switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
         guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
@@ -124,6 +126,7 @@ final class V10PersonRenderer{
         if mode.w<0.5 {
             let solved=plantedRig.update(x:Double(params.x),z:Double(params.y),ground:walk.groundY,heading:Double.pi-walk.heading,dt:dt,authoritativeSpeed:abs(walk.speed))
             if solved.count==30 {
+                if plantedRig.landed{landedGain=Float(0.12+0.12*min(1,abs(walk.speed)/4.2))}
                 var direct=SIMD4<Float>(0,0,0,1),noBlend=SIMD4<Float>.zero,worldHeading=SIMD4<Float>.zero
                 solved.withUnsafeBufferPointer{ptr in
                     if let base=ptr.baseAddress{encoder.setVertexBytes(base,length:480,index:2)}

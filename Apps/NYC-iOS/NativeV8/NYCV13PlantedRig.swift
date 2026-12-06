@@ -14,6 +14,7 @@ struct V13PlantedRig {
     }
     private var feet=[Foot(side:1),Foot(side:-1)]
     private var placed=false,root=V.zero,velocity=V.zero
+    private(set) var landed=false
     private var yaw=0.0,phase=0.05,gait=0.0,run=0.0,pelvis=0.0,sway=0.0,time=3.066
     private var pelvisYaw=0.0,pelvisRoll=0.0,pelvisTilt=0.035,spread=0.0
     private let seed:Double
@@ -46,6 +47,7 @@ struct V13PlantedRig {
         }
     }
     mutating func update(x:Double,z:Double,ground:Double,heading:Double,dt:Double,authoritativeSpeed:Double?=nil)->[SIMD4<Float>]{
+        landed=false
         guard [x,z,ground,heading,dt].allSatisfy({$0.isFinite}) else{reset();return []}
         let p=V(x,ground,z)
         if !placed || hypot(p.x-root.x,p.z-root.z)>3 || abs(p.y-root.y)>0.5{
@@ -84,6 +86,7 @@ struct V13PlantedRig {
             let off=Double(i)*0.5,lp0=(prev+off).truncatingRemainder(dividingBy:1),lp=(phase+off).truncatingRemainder(dividingBy:1)
             if cadence>0 && f.swing && lp<lp0{
                 f.swing=false;f.plant=f.target;f.yaw=f.targetYaw
+                if speed>0.12 && (authoritativeSpeed ?? speed)>0.12{landed=true}
             }else if cadence>0 && !f.swing && lp>=duty && lp>=lp0{
                 f.swing=true;f.lift=f.ankle;f.liftYaw=f.yaw;f.liftPitch=f.pitch;f.liftToe=f.toe;f.liftGround=f.plant.y
             }

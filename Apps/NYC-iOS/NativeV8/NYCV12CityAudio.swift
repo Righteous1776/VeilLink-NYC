@@ -97,6 +97,14 @@ final class V12CityAudio {
         scheduled=true;lock.unlock()
         queue.async{[weak self] in self?.drain()}
     }
+    func submitContact(gain:Float,receipt:UInt64,epoch:UInt64,encodedAt:Double){
+        guard journal.accepts(epoch) else{return}
+        lock.lock()
+        guard !retired,exchange.submitContact(gain:gain,receipt:receipt,epoch:epoch,encodedAt:encodedAt,now:ProcessInfo.processInfo.systemUptime) else{lock.unlock();return}
+        guard !scheduled else{lock.unlock();return}
+        scheduled=true;lock.unlock()
+        queue.async{[weak self] in self?.drain()}
+    }
     func retire(epoch:UInt64){
         lock.lock();retired=true;_ = exchange.setActive(false,epoch:epoch);exchange.discard();lock.unlock()
         queue.async{[self] in
