@@ -1,0 +1,43 @@
+import Foundation
+import simd
+
+typealias V=SIMD3<Double>
+func check(_ p:[SIMD4<Float>]){
+    precondition(p.count==30)
+    for i in 0..<15{
+        let q=p[2*i],t=p[2*i+1]
+        precondition([q.x,q.y,q.z,q.w,t.x,t.y,t.z,t.w].allSatisfy{$0.isFinite})
+        precondition(abs(simd_length(q)-1)<0.001 && t.w==1)
+    }
+    func joint(_ b:Int,_ bind:V)->V{
+        let q=p[2*b],t=p[2*b+1]
+        let r=simd_quatd(ix:Double(q.x),iy:Double(q.y),iz:Double(q.z),r:Double(q.w))
+        return r.act(bind)+V(Double(t.x),Double(t.y),Double(t.z))
+    }
+    for i in 0..<2{
+        let s=i==0 ? 0.09:-0.09,b=7+i*4
+        let hip=joint(b,V(s,0.92,0)),knee=joint(b+1,V(s,0.5,0)),ankle=joint(b+2,V(s,0.08,0))
+        precondition(abs(simd_length(hip-knee)-0.42)<0.0001)
+        precondition(abs(simd_length(knee-ankle)-0.42)<0.0001)
+    }
+}
+for x in -8...8{for y in -8...8{for z in -8...8{
+    let h=V(0,0.92,0),t=V(Double(x)*0.1,0.92+Double(y)*0.1,Double(z)*0.1)
+    let s=V13PlantedRig.leg(hip:h,target:t,front:V(0,0,1))
+    precondition(abs(simd_length(s.knee-h)-0.42)<1e-9)
+    precondition(abs(simd_length(s.ankle-s.knee)-0.42)<1e-9)
+}}}
+var rig=V13PlantedRig(),other=V13PlantedRig()
+var x=5000.0,z=4000.0,heading=0.0
+for i in 0..<1200{
+    let speed=i<120 ? 0.0:i<480 ? 1.55:i<840 ? 4.2:i<960 ? 1.55:0
+    heading += (i>=480 && i<600 ? Double.pi/240:0)
+    x+=sin(heading)*speed/60;z+=cos(heading)*speed/60
+    let a=rig.update(x:x,z:z,ground:0.16,heading:heading,dt:1.0/60)
+    let b=other.update(x:x,z:z,ground:0.16,heading:heading,dt:1.0/60)
+    check(a);precondition(a==b)
+}
+check(rig.update(x:x+5,z:z,ground:0.16,heading:heading,dt:1.0/60))
+precondition(rig.update(x:.nan,z:0,ground:0,heading:0,dt:1.0/60).isEmpty)
+check(rig.update(x:0,z:0,ground:0,heading:0,dt:1.0/60))
+print("V13 planted rig: 4913 leg targets and 1200 deterministic pose frames")
