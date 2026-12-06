@@ -16,6 +16,7 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
  const palette=[0x9e222e,0x1f593b,0x213d68,0xd9912b,0x2d2d32];
  const templates=new Map(),counts=Object.fromEntries(keys.map(k=>[k,0]));
  const dummy=new THREE.Object3D();
+ let awningOrdinal=0;
  function template(name,geo){
   if(templates.has(name))return templates.get(name);
   const p=geo.attributes.position,uv=geo.attributes.uv,index=geo.index;
@@ -48,11 +49,15 @@ export function buildBuildingDetailTemplates(THREE,mergeGeometries,blocks,towerS
   for(const a of b.awnings){
    if(!Number.isInteger(a.colorIdx)||a.colorIdx<0||a.colorIdx>=palette.length)throw Error('source awning color');
    place('Architecture-Awning',unit,a,a.y,a.w,.75,a.d,palette[a.colorIdx],23,a.ry??b.ry);
+   // Original source selected a theme by transient stream order. Native
+   // chooses a stable global ordinal so a sign cannot change while moving.
+   const theme=awningOrdinal++%5;
+   place('Architecture-StoreFascia',unit,a,4.68,.28,.86,a.d*.92,0xffffff,28+theme,a.ry??b.ry);
   }
   for(const s of b.scaffoldSheds)place('Architecture-ScaffoldShed',unit,s,s.y+3.6,s.w,.85,s.d,0x214f37,27,s.ry??b.ry);
  }
  const result=[...templates.values()];
  const instances=result.reduce((n,t)=>n+t.placements.length/20,0);
- if(instances!==counts.cornices+counts.waterTowers*3+counts.hvacUnits+counts.awnings+counts.scaffoldSheds)throw Error('building detail instance conservation');
+ if(instances!==counts.cornices+counts.waterTowers*3+counts.hvacUnits+counts.awnings*2+counts.scaffoldSheds)throw Error('building detail instance conservation');
  return {templates:result,counts,instances};
 }
