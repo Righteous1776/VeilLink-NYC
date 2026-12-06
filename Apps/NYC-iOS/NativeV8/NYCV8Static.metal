@@ -412,7 +412,9 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=32u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=34u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;
+ if(o.materialID==34u){o.uv=float2(float(packed&2047u)*20.0f/2047.0f,float((packed>>11u)&1023u)/1023.0f);o.uvValid=float(packed>>21u);}
+ if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
 
 
@@ -426,6 +428,19 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float3 day=v9EnvRGB(in.rgb==0xfefdf1u?0x8f918c:0xd4d2c8);
         float3 glow=v9EnvRGB(in.rgb==0xfefdf1u?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1u?2.1f:1.95f);
         return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
+    }
+    if(in.materialID==34u){
+        // Original floorGeometry and near maskNode: part flags are resolved
+        // offline. Source UV retains unscaled guard bay coordinates.
+        uint part=uint(round(in.uvValid));float2 u=in.uv;
+        float2 p=in.worldPosition.xz,grid=p*10.0f;
+        float2 bars=step(abs(fract(grid+.5f)-.5f),max(float2(.08f),fwidth(grid)*.5f));
+        float edge=min(min(abs(abs(p.x)-1.7f),abs(abs(p.x)-1.2f)),min(abs(abs(p.y)-.55f),abs(p.y+.18f)));
+        float frame=step(edge,max(.025f,max(fwidth(p.x),fwidth(p.y))*.5f));
+        float guard=max(step(abs(fract(u.x+.5f)-.5f),max(.08f,fwidth(u.x)*.5f)),max(step(abs(u.y-.97f),max(.03f,fwidth(u.y)*.5f)),step(abs(u.y-.48f),max(.018f,fwidth(u.y)*.5f))));
+        float ladder=max(step(min(u.x,1-u.x),max(.065f,fwidth(u.x)*.5f)),step(abs(fract(u.y*8.0f+.5f)-.5f),max(.07f,fwidth(u.y)*4.0f)));
+        float coverage=part==0u?max(max(bars.x,bars.y),frame):part==2u?1.0f:part==4u?ladder:guard;
+        if(coverage<.5f)discard_fragment();
     }
     if(in.materialID>=28u&&in.materialID<=32u){
         constexpr sampler fascia(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
@@ -457,7 +472,32 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float seam=1-smoothstep(0.0f,.03f,abs(fract(u.x*3.0f)-.5f));
         float3 side=mix(v9EnvRGB(0x7c848c),v9EnvRGB(0x282e36),max(slat*.72f,seam*.35f));
         base=mix(side,top,step(.7f,n.y));rough=.52f;metal=.45f;
-    }else if(in.materialID==23u){rough=.65f;metal=0;}
+    }else if(in.materialID==33u){
+        // Source yard slab material, world-space lawn/patio and crown pattern.
+        float2 q=p.xz;
+        float px=length(fwidth(q)),fine=1-smoothstep(.12f,.9f,px);
+        float crownLOD=1-smoothstep(3.0f,8.0f,px);
+        float grain=mix(.5f,v11Noise(q*1.9f),fine);
+        float clump=mix(.5f,v11Noise(q*.7f+5.3f),1-smoothstep(.4f,2.0f,px));
+        float patch=(v11Noise(q*.21f)*2-1)*(1-smoothstep(4.0f,12.0f,px));
+        float3 ground=mix(mix(v9EnvRGB(0x5d7a3a),v9EnvRGB(0x7a944c),grain),mix(v9EnvRGB(0x8c8679),v9EnvRGB(0xa59e90),grain),smoothstep(.15f,.45f,patch));
+        float w1=2,w2=2;
+        float2 a=q*.085f,b=q*.16f+17.0f;
+        // Cellular nearest-point approximation of the original Worley fields.
+        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+            float2 off=float2(x,y),ia=floor(a)+off,ib=floor(b)+off;
+            float2 ha=float2(v11Hash(ia),v11Hash(ia+float2(17.1f,3.8f)));
+            float2 hb=float2(v11Hash(ib),v11Hash(ib+float2(17.1f,3.8f)));
+            w1=min(w1,length(off+ha-fract(a)));w2=min(w2,length(off+hb-fract(b)));
+        }
+        float crowns=max(1-smoothstep(.3f,.55f,w1),(1-smoothstep(.25f,.45f,w2))*.85f);
+        float rim=smoothstep(0.0f,1.0f,min(w1/.55f,w2/.45f));
+        float3 leaves=mix(v9EnvRGB(0x3f5e2a),v9EnvRGB(0x5e7f3b),clump*.6f+grain*.4f)*mix(1.08f,.78f,rim);
+        float3 mean=mix(v9EnvRGB(0x3f5e2a),v9EnvRGB(0x5e7f3b),.5f)*.93f;
+        base=mix(ground,mix(mean,leaves,crownLOD),mix(.5f,crowns,crownLOD));
+        rough=.94f;metal=0;
+    }else if(in.materialID==34u){rough=.65f;metal=.6f;}
+    else if(in.materialID==23u){rough=.65f;metal=0;}
     else if(in.materialID==24u){rough=.78f;metal=.08f;}
     else if(in.materialID==25u){rough=.65f;metal=.3f;}
     else if(in.materialID==26u){rough=.45f;metal=.68f;}
