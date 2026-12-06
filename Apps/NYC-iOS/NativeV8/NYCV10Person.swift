@@ -65,7 +65,7 @@ final class V10PersonRenderer{
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
-        guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV8StaticFragment") else{throw V8PackError.invalid("Person shader")}
+        guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV13DetailedActorFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let crowdVS=library.makeFunction(name:"nycV12CrowdVertex") else{throw V8PackError.invalid("Crowd shader")}
@@ -107,6 +107,7 @@ final class V10PersonRenderer{
     func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>)->Int{
         guard let a=assets else{return 0}
         var instances:[SIMD4<Float>]=[]
+        var identities:[UInt32]=[]
         for p in poses {
             let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
             guard ready.contains(cell) else{continue}
@@ -114,6 +115,7 @@ final class V10PersonRenderer{
             let stride=max(0.1,1.55*Double(count)/60)
             let frame=(p.distance/stride).truncatingRemainder(dividingBy:1)*Double(count)
             let i=min(count-1,Int(frame))
+            identities.append(p.id)
             instances.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
             instances.append(SIMD4(Float(1+i),Float(1+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
@@ -122,10 +124,17 @@ final class V10PersonRenderer{
         encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        // Keep each inline instance payload at or below Metal's 4 KiB limit.
+        // The stable identity buffer uses the same batch offset as the poses.
         instances.withUnsafeBufferPointer{p in
-            if let base=p.baseAddress {
-                encoder.setVertexBytes(base,length:p.count*16,index:4)
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices,instanceCount:p.count/2)
+            identities.withUnsafeBufferPointer{ids in
+                guard let base=p.baseAddress,let idBase=ids.baseAddress else{return}
+                for start in stride(from:0,to:ids.count,by:128){
+                    let count=min(128,ids.count-start)
+                    encoder.setVertexBytes(base.advanced(by:start*2),length:count*32,index:4)
+                    encoder.setVertexBytes(idBase.advanced(by:start),length:count*MemoryLayout<UInt32>.stride,index:5)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices,instanceCount:count)
+                }
             }
         }
         return a.index.vertices/3*(instances.count/2)
