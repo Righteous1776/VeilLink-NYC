@@ -223,10 +223,17 @@ final class V8ActorRenderer {
         }
         if showSignals {
             var lights=[SIMD4<Float>]()
+            // Signal phase remains lane-owned; merge only nearby same-phase,
+            // same-approach visual heads, never opposing or crossing traffic.
             for p in presentation.signals {
                 let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
                 guard ready.contains(cell) else{continue}
-                lights.append(SIMD4(p.x,p.z,atan2(p.dx,-p.dz),Float(p.state)))
+                let facing=atan2(-p.dx,-p.dz)
+                if lights.contains(where:{head in
+                    let dx=head.x-p.x,dz=head.y-p.z
+                    return dx*dx+dz*dz<=25 && abs(cos(head.z-facing)-1)<0.02 && head.w==Float(p.state)
+                }){continue}
+                lights.append(SIMD4(p.x,p.z,facing,Float(p.state)))
             }
             if !lights.isEmpty {
                 encoder.setRenderPipelineState(signalPipeline)
@@ -246,7 +253,7 @@ final class V8ActorRenderer {
             encoder.setRenderPipelineState(cockpitPipeline)
             encoder.setVertexBytes(&cockpit,length:16,index:2)
             encoder.setVertexBytes(&suspension,length:16,index:4)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+32*36)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+35*36)
         }
         return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
     }
@@ -297,7 +304,7 @@ final class V8ActorRenderer {
         encoder.setRenderPipelineState(cockpitGlassPipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&car,length:16,index:2)
         encoder.setVertexBytes(&m,length:16,index:3);encoder.setVertexBytes(&spring,length:16,index:4)
-        encoder.drawPrimitives(type:.triangle,vertexStart:2580+32*36,vertexCount:6)
+        encoder.drawPrimitives(type:.triangle,vertexStart:2580+35*36,vertexCount:6)
     }
     func drawBusGlazing(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>){
         guard let assets,let busBuffer,!nearBusGlass.isEmpty else{return}

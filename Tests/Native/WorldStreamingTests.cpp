@@ -203,6 +203,29 @@ int main(){
     for(int i=0;i<75;++i)nyc_world_flight_step(flight,0,1,0,1.0/60);
     assert(nyc_world_stats(flight).z<stopped.z-5);
     nyc_world_destroy(flight);
+    // Independent translation does not change heading. Opposite input returns
+    // to the starting point; a yaw-only command does not move a hovering craft.
+    auto*strafe=nyc_world_create();assert(strafe);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(strafe,x,z,nullptr,0,g.data(),2));
+        assert(nyc_world_set_air_cell(strafe,x,z,nullptr,0));
+    }
+    NYCPlayerMotion hovering{};hovering.mode=5;hovering.altitude=12;
+    assert(nyc_world_restore_motion(strafe,&hovering,1)==NYC_DRIVE_CLEAR);
+    for(int i=0;i<30;++i)nyc_world_flight_controls(strafe,0,0,1,0,1.0/60);
+    auto right=nyc_world_stats(strafe);
+    assert(std::abs(right.x-6)<1e-7&&std::abs(right.z)<1e-7&&right.vx>11);
+    assert(std::abs(nyc_world_flight_stats(strafe).heading)<1e-9);
+    for(int i=0;i<30;++i)nyc_world_flight_controls(strafe,0,0,-1,0,1.0/60);
+    assert(std::abs(nyc_world_stats(strafe).x)<1e-7);
+    for(int i=0;i<30;++i)nyc_world_flight_controls(strafe,1,0,0,0,1.0/60);
+    assert(nyc_world_flight_stats(strafe).heading>0.6&&std::abs(nyc_world_stats(strafe).x)<1e-7);
+    nyc_world_remove_physics_cell(strafe,0,0);
+    nyc_world_flight_controls(strafe,0,0,1,0,1.0/60);
+    assert(nyc_world_flight_stats(strafe).blocked==NYC_DRIVE_WAITING);
+    assert(std::abs(nyc_world_stats(strafe).x)<1e-7);
+    nyc_world_destroy(strafe);
+    std::cout<<"V14 independent lateral/yaw control and readiness PASS\n";
     // Low-altitude dynamic footprint prevents descent or horizontal approach.
     auto*low=nyc_world_create();assert(low);
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){

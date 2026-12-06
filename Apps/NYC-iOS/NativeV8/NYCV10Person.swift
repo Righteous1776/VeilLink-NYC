@@ -215,7 +215,7 @@ final class V10PersonRenderer{
     }
     func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool)->Int{
         guard let a=assets,visible else{return 0}
-        var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(ride.heading),Float(ride.lean),Float(ride.wheel),Float(ride.crank))
+        var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(ride.heading),-Float(ride.lean),Float(ride.wheel),Float(ride.crank))
         var type:UInt32=motor ? 1:0
         let count=motor ? a.rideIndex.motorcycle.vertices:a.rideIndex.bike.vertices
         encoder.setRenderPipelineState(ridePipeline);encoder.setCullMode(.none)

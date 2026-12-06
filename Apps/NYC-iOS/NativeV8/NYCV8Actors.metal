@@ -557,11 +557,19 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
             color=detail==0u ? float3(.10f,.11f,.12f):float3(.48f,.50f,.52f);
         }
         p=corners[indices[j]]*halfSize+center;n=normals[j/6u];
+    }else if(vid<2580u+36u*35u){
+        // Full roof liner, front header and rear header. Opaque surfaces
+        // remain depth-tested against the same scene as the windshield.
+        uint k=vid-(2580u+36u*32u),part=k/36u,j=k%36u;
+        const float3 centers[3]={float3(0,1.49f,-.28f),float3(0,1.445f,.87f),float3(0,1.43f,-1.23f)};
+        const float3 sizes[3]={float3(.72f,.035f,1.15f),float3(.74f,.038f,.12f),float3(.72f,.045f,.12f)};
+        p=centers[part]+corners[indices[j]]*sizes[part];
+        n=normals[j/6u];color=float3(.23f,.24f,.25f);
     }else{
         // Separate transparent pass follows the complete opaque span.
         const float3 glass[4]={float3(-.79f,.94f,1.43f),float3(.79f,.94f,1.43f),float3(.71f,1.42f,.91f),float3(-.71f,1.42f,.91f)};
         const uint ix[6]={0,1,2,0,2,3};
-        p=glass[ix[vid-(2580u+36u*32u)]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
+        p=glass[ix[vid-(2580u+36u*35u)]];n=normalize(float3(0,.52f,.48f));color=float3(.75,.84,.90);
     }
     float cp=cos(spring.x),sp=sin(spring.x),cr=cos(spring.y),sr=sin(spring.y);
     float y=p.y-.5f;p.y=y*cp+p.z*sp;p.z=p.z*cp-y*sp;

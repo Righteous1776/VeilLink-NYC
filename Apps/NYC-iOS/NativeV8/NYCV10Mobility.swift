@@ -101,9 +101,19 @@ struct V10MobilityState {
     private(set) var reverseSelected=false
     private var pad=V13ControllerSample()
     private var padArmed=false
-    private var touchOwns:Bool {input != .zero || accelerator || brake}
+    private var yawLeft=false,yawRight=false
+    private var touchOwns:Bool {input != .zero || accelerator || brake || yawLeft || yawRight}
     mutating func releaseController(){pad = .init();padArmed=false}
-    mutating func release() { input = .zero; accelerator = false; brake = false; releaseController() }
+    mutating func release() { input = .zero; accelerator = false; brake = false; yawLeft=false;yawRight=false;releaseController() }
+    mutating func flightYaw(right:Bool,held:Bool){
+        guard active == .helicopter,pending==nil else{return}
+        if held{releaseController()}
+        if right{yawRight=held}else{yawLeft=held}
+    }
+    var effectiveFlightYaw:Double {
+        guard active == .helicopter else{return 0}
+        return touchOwns ? (yawLeft == yawRight ? 0:yawRight ? 1:-1):pad.look
+    }
     mutating func sampleController(_ sample:V13ControllerSample?,mode:V10MobilityMode,dt:Double){
         guard pending==nil,active==mode,let sample else{releaseController();return}
         let v=sample.normalized
@@ -113,7 +123,7 @@ struct V10MobilityState {
         if dt.isFinite {
             let delta=Float(-v.look*1.8*max(0,min(0.05,dt)))
             if active == .walk || active == .orbit {yaw=(yaw+delta).remainder(dividingBy:2 * .pi)}
-            else {look=max(-1.55,min(1.55,look+delta))}
+            else if active != .helicopter {look=max(-1.55,min(1.55,look+delta))}
         }
     }
     var effectiveInput:SIMD2<Double>{

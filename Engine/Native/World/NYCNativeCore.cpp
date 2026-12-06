@@ -544,12 +544,18 @@ extern "C" void nyc_world_reset_flight(NYCWorld*w,double heading){
 }
 extern "C" NYCFlightStats nyc_world_flight_stats(const NYCWorld*w){return w?w->flight:NYCFlightStats{};}
 extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,double lift,double dt){
+    nyc_world_flight_controls(w,turn,forward,0,lift,dt);
+}
+extern "C" void nyc_world_flight_controls(NYCWorld*w,double turn,double forward,double lateral,double lift,double dt){
     if(!w||!std::isfinite(dt)||dt<=0)return;
-    turn=safe(turn);forward=safe(forward);lift=safe(lift);
+    turn=safe(turn);forward=safe(forward);lateral=safe(lateral);lift=safe(lift);
+    // The lateral game input is transient, never persisted as a held control.
+    const double sideSpeed=lateral*12.0;
     w->flightAccumulator+=std::min(dt,.1);
     for(int i=0;i<6&&w->flightAccumulator>=step-1e-12;++i){
         w->flightAccumulator=std::max(0.0,w->flightAccumulator-step);
         auto&s=w->stats;auto&f=w->flight;
+        const double oldX=s.x,oldZ=s.z;
         f.blocked=flightClear(w,s.x,s.z,f.altitude);f.ready=f.blocked==NYC_DRIVE_CLEAR;
         if(f.ready){
             f.heading=std::remainder(f.heading+turn*1.45*step,6.283185307179586);
@@ -565,8 +571,10 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
             if(status==NYC_DRIVE_CLEAR){f.altitude=y;if(y<=.25||y>=380)f.verticalSpeed=0;}
             else{f.verticalSpeed=0;f.blocked=status;}
             if(f.altitude>1){
-                const double x=std::clamp(s.x+std::sin(f.heading)*f.speed*step,-worldLimit,worldLimit);
-                const double z=std::clamp(s.z-std::cos(f.heading)*f.speed*step,-worldLimit,worldLimit);
+                const double dx=std::sin(f.heading)*f.speed+std::cos(f.heading)*sideSpeed;
+                const double dz=-std::cos(f.heading)*f.speed+std::sin(f.heading)*sideSpeed;
+                const double x=std::clamp(s.x+dx*step,-worldLimit,worldLimit);
+                const double z=std::clamp(s.z+dz*step,-worldLimit,worldLimit);
                 status=flightClear(w,x,z,f.altitude);
                 if(status==NYC_DRIVE_CLEAR&&f.altitude<4&&!w->dynamicClear(s.x,s.z,x,z,6.5))
                     status=NYC_DRIVE_COLLISION;
@@ -574,9 +582,9 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
             }else f.speed=0;
         }else{f.speed=0;f.verticalSpeed=0;}
         f.pitch+=(f.speed/32*.24-f.pitch)*std::min(1.0,step*5);
-        f.roll+=(-turn*.28-f.roll)*std::min(1.0,step*5);
+        f.roll+=(std::clamp(lateral*.28+turn*.08,-.28,.28)-f.roll)*std::min(1.0,step*5);
         f.rotor=std::remainder(f.rotor+35*step,6.283185307179586);
-        s.vx=std::sin(f.heading)*f.speed;s.vz=-std::cos(f.heading)*f.speed;
+        s.vx=(s.x-oldX)/step;s.vz=(s.z-oldZ)/step;
         ++s.tick;w->plan();
     }
 }

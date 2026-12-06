@@ -71,6 +71,8 @@ int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObsta
 uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);
 void nyc_world_flight_step(NYCWorld *world,double turn,double forward,double lift,double seconds);
+// Game-only independent local lateral translation and yaw. Existing ABI remains valid.
+void nyc_world_flight_controls(NYCWorld *world,double turn,double forward,double lateral,double lift,double seconds);
 NYCFlightStats nyc_world_flight_stats(const NYCWorld *world);
 // Versioned field-wise motion restore at the current observer coordinates.
 // mode: 0 orbit, 1 sedan, 2 walk, 3 bicycle, 4 motorcycle, 5 helicopter.

@@ -493,6 +493,9 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock(); defer { lock.unlock() }
         mobility.pedal(accelerator, held:held, mode:mode)
     }
+    func flightYaw(right:Bool,held:Bool){
+        lock.lock();defer{lock.unlock()};mobility.flightYaw(right:right,held:held)
+    }
     func releaseControls() { lock.lock(); mobility.release(); lock.unlock() }
     func releaseController(){lock.lock();mobility.releaseController();lock.unlock()}
     func sampleController(_ sample:V13ControllerSample?,dt:Double,mode:V10MobilityMode){
@@ -649,7 +652,12 @@ private struct NYCV8SessionScreen: View {
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
                     if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN").font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(model.reverseSelected ? "R · Reverse":"D · Drive").font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel("Change drive gear").accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel("Controller connected")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
-                            if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)}
+                            if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
+                                HStack(spacing:4){
+                                    V10TouchPedal(title:"YAW L",icon:"arrow.counterclockwise",width:44,height:44){model.flightYaw(right:false,held:$0)}
+                                    V10TouchPedal(title:"YAW R",icon:"arrow.clockwise",width:44,height:44){model.flightYaw(right:true,held:$0)}
+                                }.disabled(model.requestedMode != nil || paused)
+                            }
                         }}}
                 }
                 Spacer(minLength:0)
@@ -1536,7 +1544,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let angle=Double(params.w),d=Double(cameraMode.z)
                 let offset=active == .orbit ? 110:d<0 ? 0:max(active == .sedan ? 2.5:1.5,d)
                 let eyeY=active == .orbit ? 75:Double(cameraMode.y)+(d<0 ? -d:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
-                let playerSpeed=flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed)
+                let playerSpeed=flying ? hypot(stats.vx,stats.vz):riding ? ride.speed:walking ? walk.speed:abs(drive.speed)
                 let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
                 let seat=V13SedanCamera.isSeat(cameraMode) ? V13SedanCamera.offset(encoded:cameraMode.x):SIMD2<Float>.zero
                 audio.submit(audioMixer.sample(sources:frame.actors.audioSources,
@@ -1732,9 +1740,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let shouldReport = now-lastReport >= (cadence.fps==30 && (lowPower || decision.reason=="thermal" || preferences.profile == .endurance) ? 0.5:0.25)
         if shouldReport {
             lastReport = now
-            let speed=Int((flying ? abs(flight.speed):riding ? ride.speed:walking ? walk.speed:abs(drive.speed))*3.6)
+            let speed=Int((flying ? hypot(stats.vx,stats.vz):riding ? ride.speed:walking ? walk.speed:abs(drive.speed))*3.6)
             let pose=V10MapPose(x:stats.x,z:stats.z,heading:flying ? flight.heading:riding ? ride.heading:walking ? walk.heading:driving ? drive.heading : -Double(yaw))
-            let motionSpeed=flying ? abs(flight.speed):riding ? ride.speed:abs(drive.speed)
+            let motionSpeed=flying ? hypot(stats.vx,stats.vz):riding ? ride.speed:abs(drive.speed)
             let motionBlocked=flying ? flight.blocked:riding ? ride.blocked:drive.blocked
             let slip=driving ? frame.driveDynamics.slip:0
             let heave=driving ? frame.driveDynamics.heave:0

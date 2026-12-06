@@ -215,7 +215,7 @@ final class V12SimulationHost {
         let ground=flying ? f.flight.altitude:riding ? f.ride.groundY:walking ? f.walk.groundY:f.drive.groundY
         let offset=active == .orbit ? 110:distance<0 ? 0:max(active == .sedan ? 2.5:1.5,distance)
         let eyeY=active == .orbit ? 75:ground+(distance<0 ? -distance:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
-        let speed=flying ? abs(f.flight.speed):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
+        let speed=flying ? hypot(f.stats.vx,f.stats.vz):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
         audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:active == .sedan && distance<0 ? .cabin:.outdoor),epoch:epoch)
@@ -358,7 +358,7 @@ final class V12SimulationHost {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
             let d=nyc_world_drive_stats(world),r=nyc_world_ride_stats(world)
-            let speed=active == .sedan ? d.speed:active == .helicopter ? f.speed:r.speed
+            let speed=active == .sedan ? d.speed:active == .helicopter ? max(abs(f.speed),hypot(pos.vx,pos.vz)):r.speed
             let stored=parkedVehicles.first{$0.mode==target.rawValue}
             let returning=stored != nil || (target == .sedan && parkedSedan != nil)
             let spawnRadius:Double=target == .walk ? 0.35:target == .bicycle ? 0.65:target == .motorcycle ? 1.15:target == .helicopter ? 6.5:1.05
@@ -482,7 +482,7 @@ final class V12SimulationHost {
             }else{nyc_world_walk_step(world,input.x*c+input.y*s,-input.x*s+input.y*c,motionStep)}
         case .helicopter:
             if previousMode != active && !enteredParkedVehicle { nyc_world_reset_flight(world,transitionHeading) }
-            nyc_world_flight_step(world,input.x,-input.y,acceptsControls ? intent.effectiveLift:0,motionStep)
+            nyc_world_flight_controls(world,acceptsControls ? intent.effectiveFlightYaw:0,-input.y,input.x,acceptsControls ? intent.effectiveLift:0,motionStep)
         case .bicycle,.motorcycle:
             if previousMode != active && !enteredParkedVehicle { nyc_world_reset_ride(world,transitionHeading) }
             nyc_world_ride_step(world,input.x,-input.y,active == .motorcycle ? 1:0,motionStep)
