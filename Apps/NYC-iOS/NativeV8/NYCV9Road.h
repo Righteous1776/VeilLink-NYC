@@ -35,6 +35,14 @@ inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float w
     float seam=(1-smoothstep(0.0,.04,abs(patch-.52)))*.42*detail;
     float3 base=mix(v9EnvRGB(0x2b2e33),v9EnvRGB(0x464a51),fine*.36+grain*.22+patch*.26);
     base*=(1-stain*.32)*(1-seam);
+    // Small patch boundaries and fine aggregate variation, faded by pixel
+    // footprint. No geometry or collision change and no new texture.
+    float fineDetail=(1-smoothstep(.008f,.036f,pixelSize))*detail;
+    float aggregate=roadNoise(p*54.0f);
+    float repair=roadNoise(p*.72f+float2(31.0f,17.0f));
+    float repairEdge=(1-smoothstep(.009f,.026f,abs(repair-.65f)))*smoothstep(.58f,.78f,patch);
+    base*=mix(1.0f,.87f+.26f*aggregate,fineDetail)*(1-.16f*repairEdge*detail);
+    base=mix(base,v9EnvRGB(0x35383d),smoothstep(.65f,.71f,repair)*smoothstep(.58f,.78f,patch)*.16f*detail);
     float2 cell=floor(p/14),center=(cell+float2(roadHash(cell+13.7),roadHash(cell+29.1))*.6+.2)*14;
     float md=length(p-center),mh=(1-smoothstep(.52,.60,md))*step(.66,roadHash(cell))*detail;
     base=mix(base,v9EnvRGB(0x4a433c)*(sin(md*36)*.15+.85),mh);
