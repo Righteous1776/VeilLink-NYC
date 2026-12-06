@@ -555,8 +555,36 @@ final class V12ResourceAuthority {
         let ioTickets,ioBytes,peakIOBytes,unfinishedIO:Int
         let ioDenied,allocationApproved,allocationDenied:UInt64
         let allocationTickets,allocationReservedBytes,peakAllocationReservedBytes:Int?
+        // Selected streamed buffers only; overlap Metal currentAllocatedSize.
+        let trackedGPUResidentBytes,trackedGPUInFlightBytes,trackedGPURetiredBytes,peakTrackedGPURetiredBytes:Int?
     }
-    private struct Lease {let epoch:UInt64;let bytes:Int}
+    struct TrackedGPUResource {
+        let object:AnyObject
+        let bytes:Int
+        var key:ObjectIdentifier{ObjectIdentifier(object)}
+    }
+    private struct Lease {
+        let epoch:UInt64;let bytes:Int
+        let tracked:[ObjectIdentifier:TrackedGPUResource]
+    }
+    private var trackedResident:[ObjectIdentifier:Int]=[:]
+    private var peakTrackedRetired=0
+    private func trackedInFlightLocked()->[ObjectIdentifier:Int]{
+        var result=[ObjectIdentifier:Int]()
+        for lease in leases.values{for (key,value) in lease.tracked{result[key]=value.bytes}}
+        return result
+    }
+    private func trackedRetiredLocked(_ inFlight:[ObjectIdentifier:Int])->Int{
+        inFlight.reduce(0){$0+(trackedResident[$1.key]==nil ? $1.value:0)}
+    }
+    func updateTrackedGPUResident(_ resources:[TrackedGPUResource]){
+        lock.lock();defer{lock.unlock()}
+        trackedResident.removeAll(keepingCapacity:true)
+        for resource in resources where resource.bytes>0 && resource.bytes<=256*1024*1024{
+            trackedResident[resource.key]=resource.bytes
+        }
+        peakTrackedRetired=max(peakTrackedRetired,trackedRetiredLocked(trackedInFlightLocked()))
+    }
     private let lock=NSLock()
     private var sample:Sample?
     private var leases:[UInt64:Lease]=[:]
@@ -632,10 +660,17 @@ final class V12ResourceAuthority {
         sample=value;peakMetalAllocated=max(peakMetalAllocated,value.metalAllocated);peakNearCPU=max(peakNearCPU,value.nearCPU)
         return true
     }
-    @discardableResult func admit(id:UInt64,epoch:UInt64,bytes:Int)->Bool{
+    @discardableResult func admit(id:UInt64,epoch:UInt64,bytes:Int,tracked:[TrackedGPUResource]=[])->Bool{
         lock.lock();defer{lock.unlock()}
         guard !admissionClosed,id>0,bytes>0,bytes<=Int.max/16,leases.count<2,leases[id]==nil else{rejected &+= 1;return false}
-        leases[id]=Lease(epoch:epoch,bytes:bytes)
+        var unique=[ObjectIdentifier:TrackedGPUResource]()
+        for resource in tracked{
+            guard resource.bytes>0,resource.bytes<=256*1024*1024,
+                  unique[resource.key].map({$0.bytes==resource.bytes}) ?? true else{rejected &+= 1;return false}
+            unique[resource.key]=resource
+        }
+        leases[id]=Lease(epoch:epoch,bytes:bytes,tracked:unique)
+        peakTrackedRetired=max(peakTrackedRetired,trackedRetiredLocked(trackedInFlightLocked()))
         peakLeasedBytes=max(peakLeasedBytes,leases.values.reduce(0){$0+$1.bytes})
         return true
     }
@@ -646,10 +681,13 @@ final class V12ResourceAuthority {
     }
     func snapshot()->Snapshot{
         lock.lock();defer{lock.unlock()}
+        let trackedInFlight=trackedInFlightLocked()
+        let trackedRetired=trackedRetiredLocked(trackedInFlight)
         let trim=sample.map{$0.nearCPU>$0.nearBudget || ($0.headroom>0 && $0.headroom<128*1024*1024)} ?? false
         return .init(sample:sample,leases:leases.count,leasedBytes:leases.values.reduce(0){$0+$1.bytes},peakLeasedBytes:peakLeasedBytes,
                      peakMetalAllocated:peakMetalAllocated,peakNearCPU:peakNearCPU,rejected:rejected,duplicateReleases:duplicateReleases,trimRecommended:trim,ioTickets:io.count,ioBytes:io.values.reduce(0){$0+$1.bytes},peakIOBytes:peakIOBytes,unfinishedIO:io.values.filter{!$0.finished}.count,ioDenied:ioDenied,allocationApproved:allocationApproved,allocationDenied:allocationDenied,
-                     allocationTickets:pendingAllocations.count,allocationReservedBytes:allocationReservedLocked(),peakAllocationReservedBytes:peakAllocationReservedBytes)
+                     allocationTickets:pendingAllocations.count,allocationReservedBytes:allocationReservedLocked(),peakAllocationReservedBytes:peakAllocationReservedBytes,
+                     trackedGPUResidentBytes:trackedResident.values.reduce(0,+),trackedGPUInFlightBytes:trackedInFlight.values.reduce(0,+),trackedGPURetiredBytes:trackedRetired,peakTrackedGPURetiredBytes:peakTrackedRetired)
     }
 }
 

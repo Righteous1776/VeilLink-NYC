@@ -950,6 +950,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var sourceArtwork:V13SourceArtwork?
     private var waterWave:V13WaterWave?
     private var steamRenderer:V13SteamRenderer?
+    // Selected streamed mesh/material buffers; other renderers remain in device totals.
+    private func trackedStreamResources()->[V12ResourceAuthority.TrackedGPUResource]{
+        var buffers=Array(streetBuffers.values)
+        buffers.append(contentsOf:staticBuffers.values);buffers.append(contentsOf:sceneryBuffers.values)
+        buffers.append(contentsOf:staticAttributeBuffers.values);buffers.append(contentsOf:sceneryAttributeBuffers.values)
+        buffers.append(contentsOf:staticMaterials.trackedBuffers);buffers.append(contentsOf:sceneryMaterials.trackedBuffers)
+        if let massBuffer{buffers.append(massBuffer)}
+        if let skylineBuffer{buffers.append(skylineBuffer)}
+        if let interiorBuffer{buffers.append(interiorBuffer)}
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}
+    }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
     private var staticAttributeBuffers=[V8CellID:MTLBuffer]()
@@ -1042,6 +1053,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
+                    interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
+                    model.journal.resources.updateTrackedGPUResident([])
                     urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;steamRenderer=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
                 }
@@ -1208,6 +1221,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         drawLock.lock(); defer { drawLock.unlock() }
         let phase=model.journal.currentPhase()
         let frameEpoch=model.journal.scope()
+        defer{
+            if simulation.candidate{model.journal.resources.updateTrackedGPUResident(trackedStreamResources())}
+        }
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
@@ -1360,48 +1376,49 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
         let nearChanged=visible != lastVisible
-        if nearChanged {
-            var seen = V12MassingCoverage()
-            var instances = [SIMD4<Float>]()
-            for chunk in snapshot.chunks {
-                for i in stride(from:0,to:chunk.vertices.count,by:3) {
-                    let id = UInt32(chunk.vertices[i+2].x)
-                    if seen.include(id) { instances.append(contentsOf:chunk.vertices[i..<i+3]) }
+        let farChanged=nearChanged || skylineVisible != lastSkylineVisible
+        if nearChanged || farChanged {
+            // Prepare both generations before publishing the exclusion IDs.
+            var nextNearIDs=nearIDs,nextMass=massBuffer,nextMassCount=massCount
+            var nextSkyline=skylineBuffer,nextSkylineCount=skylineCount
+            var nextExpected=expectedUniqueMassing
+            if nearChanged {
+                var seen=V12MassingCoverage(),instances=[SIMD4<Float>]()
+                for chunk in snapshot.chunks {
+                    for i in stride(from:0,to:chunk.vertices.count,by:3) {
+                        if seen.include(UInt32(chunk.vertices[i+2].x)){instances.append(contentsOf:chunk.vertices[i..<i+3])}
+                    }
+                }
+                nextNearIDs=seen.ids;nextMassCount=instances.count/3
+                if instances.isEmpty{nextMass=nil}
+                else{
+                    guard let uploaded=instances.withUnsafeBufferPointer({ptr -> MTLBuffer? in
+                        guard let base=ptr.baseAddress else{return nil}
+                        return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
+                    }) else{model.requestTrim();return}
+                    nextMass=uploaded
                 }
             }
-            nearIDs=seen.ids
-            if instances.isEmpty {
-                massBuffer = nil; massCount = 0; lastVisible = visible
-            } else {
-                let buffer = instances.withUnsafeBufferPointer { ptr -> MTLBuffer? in
-                    guard let base = ptr.baseAddress else { return nil }
-                    return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
+            if farChanged {
+                var seen=V12MassingCoverage(ids:nextNearIDs),far=[SIMD4<Float>]()
+                for chunk in skyline.chunks {
+                    for i in stride(from:0,to:chunk.vertices.count,by:3) {
+                        if seen.include(UInt32(chunk.vertices[i+2].x)){far.append(contentsOf:chunk.vertices[i..<i+3])}
+                    }
                 }
-                if let buffer {
-                    massBuffer = buffer; massCount = instances.count/3; lastVisible = visible
-                } else {
-                    massBuffer = nil; massCount = 0; lastVisible.removeAll(); allocationError = true
-                }
-            }
-        }
-        if nearChanged || skylineVisible != lastSkylineVisible {
-            var seen=V12MassingCoverage(ids:nearIDs),far=[SIMD4<Float>]()
-            for chunk in skyline.chunks {
-                for i in stride(from:0,to:chunk.vertices.count,by:3) {
-                    let id=UInt32(chunk.vertices[i+2].x)
-                    if seen.include(id) {far.append(contentsOf:chunk.vertices[i..<i+3])}
+                nextExpected=seen.count;nextSkylineCount=far.count/3
+                if far.isEmpty{nextSkyline=nil}
+                else{
+                    guard let uploaded=far.withUnsafeBufferPointer({ptr -> MTLBuffer? in
+                        guard let base=ptr.baseAddress else{return nil}
+                        return admittedBuffer(base,ptr.count*16)
+                    }) else{model.requestTrim();return}
+                    nextSkyline=uploaded
                 }
             }
-            expectedUniqueMassing=seen.count
-            if far.isEmpty {skylineBuffer=nil;skylineCount=0;lastSkylineVisible=skylineVisible}
-            else {
-                let next=far.withUnsafeBufferPointer{ptr -> MTLBuffer? in
-                    guard let base=ptr.baseAddress else{return nil}
-                    return admittedBuffer(base,ptr.count*16)
-                }
-                if let next {skylineBuffer=next;skylineCount=far.count/3;lastSkylineVisible=skylineVisible}
-                else {skylineBuffer=nil;skylineCount=0;lastSkylineVisible.removeAll();allocationError=true}
-            }
+            massBuffer=nextMass;massCount=nextMassCount;nearIDs=nextNearIDs;lastVisible=visible
+            skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
+            expectedUniqueMassing=nextExpected
         }
         if allocationDeferred {model.requestTrim();return}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
@@ -1699,7 +1716,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let photo=separateSimulation && !libertyCapture && !facadeComparison && resourcesReady && issue==nil ?
             encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:cameraMode.w>0.5,
                 params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered):nil
-        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0)) else{
+        let tracked=simulation.candidate ? trackedStreamResources():[]
+        if simulation.candidate{journal.resources.updateTrackedGPUResident(tracked)}
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0),tracked:tracked) else{
             if let photo{completePhoto(photo,qualified:false,epoch:receipt.epoch)}
             _ = journal.finishGPUFrame(receipt)
             fatal("GPU resource ledger admission mismatch");return
@@ -1878,7 +1897,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
         let candidate=simulation.candidate
         let photo=candidate ? encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true):nil
-        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0)) else{
+        let tracked=simulation.candidate ? trackedStreamResources():[]
+        if simulation.candidate{journal.resources.updateTrackedGPUResident(tracked)}
+        guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0),tracked:tracked) else{
             if let photo{completePhoto(photo,qualified:false,epoch:receipt.epoch)}
             _=journal.finishGPUFrame(receipt);fatal("Indoor GPU ledger admission failed");return false
         }
