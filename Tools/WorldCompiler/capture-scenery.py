@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Original mesh geometry capture using build-time Chromium; no render runtime."""
-import json
+from importlib import import_module
+transfer=import_module('scenery-transfer').transfer
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 root=Path("Build/V8Capture").resolve()
@@ -13,10 +14,9 @@ with sync_playwright() as p:
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.add_script_tag(path=str(root/"scenery.js"))
-        capture=page.evaluate("() => globalThis.nycCaptureScenery()")
+        print("Scenery capture: generating original geometry",flush=True)
+        capture=transfer(page,root/"scenery.json",progress=lambda msg: print(msg,flush=True))
         if errors: raise RuntimeError(errors)
-        assert len(capture["triangles"])%11==0
-        (root/"scenery.json").write_text(json.dumps(capture,separators=(",",":"),allow_nan=False))
         print("Original park/bridge capture:",capture["stats"],flush=True)
     finally:
         browser.close()
