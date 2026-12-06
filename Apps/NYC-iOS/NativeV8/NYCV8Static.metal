@@ -496,15 +496,57 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=34u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;
  if(o.materialID==34u){o.uv=float2(float(packed&2047u)*20.0f/2047.0f,float((packed>>11u)&1023u)/1023.0f);o.uvValid=float(packed>>21u);}
+ if(o.materialID==35u){
+    float3 localN=cross(vertices[first+1].xyz-vertices[first].xyz,vertices[first+2].xyz-vertices[first].xyz);
+    o.uv=m[4].zw;
+    o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
+ }
+ // Near and far templates have identical horizontal anchor coordinates.
+ // Collapse inactive triangles before rasterization (no overlap at 30m).
+ if(o.materialID==34u||o.materialID==35u){
+    float2 delta=m[3].xz-u.xy;
+    bool near=dot(delta,delta)<900.0f;
+    if(near!=(o.materialID==34u))o.position=float4(2,2,2,1);
+ }
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
 
 
 // Instanced street furniture: differentiated surfaces using captured RGB
 // swatches, retaining original lamp emission and shared instance transforms.
+inline float v13EscapeBar(float d,float w,float footprint){
+    return step(d,max(w,footprint*.5f));
+}
+inline float v13EscapeFlight(float index,float across,float height,float storey,float nominal,float scale,float py){
+    float x=mix(across,3.4f-across,fract(index*.5f)*2.0f)-.5f;
+    float y=height-index*storey,railY=(y-x*storey/2.4f)/scale;
+    float footprint=fwidth(railY),bay=x*(14.0f/2.4f);
+    float pickets=v13EscapeBar(abs(fract(bay+.5f)-.5f),.08f,fwidth(bay))*step(0.0f,railY)*step(railY,1.0f);
+    float rails=max(v13EscapeBar(abs(railY+.025f),.055f,footprint),max(v13EscapeBar(abs(railY-.97f),.03f,footprint),v13EscapeBar(abs(railY-.48f),.018f,footprint)));
+    float treadY=(floor(x*(16.0f/2.4f))+1.0f)*storey/16.0f;
+    float treads=v13EscapeBar(abs(y-treadY),.01f,py);
+    float visible=step(0.0f,index)*step(index+1.0f,floor(nominal/storey));
+    return max(max(pickets,rails),treads)*visible;
+}
+inline float v13EscapeProxyCoverage(StaticOut in){
+    float storey=in.uv.x,nominal=in.uv.y,scale=storey/3.5f;
+    float3 p=in.worldPosition;
+    float across=p.x+1.7f,height=p.y*(nominal-1.0f+scale*3.2f)-scale*2.2f;
+    float level=height/storey,up=fract(level)*storey,py=fwidth(height);
+    float front=step(.125f,fract(in.uvValid));
+    float along=mix(p.z+.55f,across,front),bay=along*mix(6.0f/1.1f,20.0f/3.4f,front);
+    float pickets=v13EscapeBar(abs(fract(bay+.5f)-.5f),.08f,fwidth(bay))*step(up,scale);
+    float guards=max(pickets,max(v13EscapeBar(abs(up-scale*.97f),scale*.03f,py),v13EscapeBar(abs(up-scale*.48f),scale*.018f,py)));
+    float deck=v13EscapeBar(abs(up-.04f),.05f,py);
+    float stairs=max(v13EscapeFlight(floor(level),across,height,storey,nominal,scale,py),v13EscapeFlight(floor(level)-1.0f,across,height,storey,nominal,scale,py));
+    float ladderX=(across-.08f)/.34f,ladderY=(height/scale+2.2f)/2.15f;
+    float ladder=max(v13EscapeBar(min(ladderX,1.0f-ladderX),.065f,fwidth(ladderX)),v13EscapeBar(abs(fract(ladderY*8.0f+.5f)-.5f),.07f,fwidth(ladderY)*8.0f))*step(0.0f,ladderY)*step(ladderY,1.0f);
+    float part=floor(in.uvValid);
+    return mix(mix(max(deck,guards)*step(0.0f,height),stairs,step(1.5f,part)),ladder,step(3.5f,part));
+}
 fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
     bool lens=in.rgb>=0xfefdf1u&&in.rgb<=0xfefdf3u;
-    if(in.legacy>.5f&&in.materialID!=34u)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
+    if(in.legacy>.5f&&in.materialID!=34u&&in.materialID!=35u)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
     if(lens){
         float night=smoothstep(.4f,1.1f,e.state.x);
         float3 day=v9EnvRGB(in.rgb==0xfefdf1u?0x8f918c:0xd4d2c8);
@@ -523,6 +565,10 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float ladder=max(step(min(u.x,1-u.x),max(.065f,fwidth(u.x)*.5f)),step(abs(fract(u.y*8.0f+.5f)-.5f),max(.07f,fwidth(u.y)*4.0f)));
         float coverage=part==0u?max(max(bars.x,bars.y),frame):part==2u?1.0f:part==4u?ladder:guard;
         if(coverage<.5f)discard_fragment();
+        if(in.legacy>.5f)return float4(in.color,1);
+    }
+    if(in.materialID==35u){
+        if(v13EscapeProxyCoverage(in)<.5f)discard_fragment();
         if(in.legacy>.5f)return float4(in.color,1);
     }
     if(in.materialID>=28u&&in.materialID<=32u){
@@ -579,7 +625,7 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float3 mean=mix(v9EnvRGB(0x3f5e2a),v9EnvRGB(0x5e7f3b),.5f)*.93f;
         base=mix(ground,mix(mean,leaves,crownLOD),mix(.5f,crowns,crownLOD));
         rough=.94f;metal=0;
-    }else if(in.materialID==34u){rough=.65f;metal=.6f;}
+    }else if(in.materialID==34u||in.materialID==35u){rough=.65f;metal=.6f;}
     else if(in.materialID==23u){rough=.65f;metal=0;}
     else if(in.materialID==24u){rough=.78f;metal=.08f;}
     else if(in.materialID==25u){rough=.65f;metal=.3f;}
