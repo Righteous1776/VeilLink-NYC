@@ -12,6 +12,7 @@ struct V12PedestrianPose {
     let id:UInt32
     let x,z,heading,speed,distance:Double
     var elevation:Double=0
+    var inTransit:Bool=false
 }
 // Render-only transfer path; authoritative ownership changes at admission.
 // A snapshot retains the same actor ID until the 0.8 s transition ends.
@@ -29,7 +30,7 @@ struct V13TransitMotion {
         let angle=Double.pi-heading
         return .init(id:rider.id,x:busX+x*cos(angle)+z*sin(angle),
                      z:busZ-x*sin(angle)+z*cos(angle),heading:heading,speed:0,
-                     distance:rider.distance,elevation:0.49)
+                     distance:rider.distance,elevation:0.49,inTransit:true)
     }
     static func compose(street:[V12PedestrianPose],motions:[Self],tick:UInt64,fraction:Double)->[V12PedestrianPose]{
         var output=street
@@ -46,7 +47,7 @@ struct V13TransitMotion {
             let length=hypot(dx,dz)
             let rise=m.boarding ? max(0,(t-0.65)/0.35)*0.62:max(0,1-t/0.35)*0.62
             let pose=V12PedestrianPose(id:m.id,x:m.ax+dx*t,z:m.az+dz*t,
-                heading:atan2(dx,-dz),speed:min(1.6,length/0.8),distance:m.distance+length*t,elevation:rise)
+                heading:atan2(dx,-dz),speed:min(1.6,length/0.8),distance:m.distance+length*t,elevation:rise,inTransit:true)
             output.removeAll{$0.id==m.id}
             output.append(pose)
         }
