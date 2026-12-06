@@ -7,7 +7,7 @@ final class V9StreetLights {
     private struct Index:Decodable {let lampSites:Int;let lampSitesSHA256:String}
     private struct Site:Decodable {
         let x,y,z,tx,tz,intensity,range:Float
-        let color:UInt32;let spot:Bool
+        let color:UInt32;let spot:Bool;let store:Bool?
     }
     private struct SpatialSites {let sites:[Site];let cells:[V8CellID:[Int]]}
     private let lock=NSLock()
@@ -33,7 +33,7 @@ final class V9StreetLights {
                 let list=try JSONDecoder().decode([Site].self,from:b)
                 guard list.count==idx.lampSites,list.allSatisfy({s in
                     [s.x,s.y,s.z,s.tx,s.tz,s.intensity,s.range].allSatisfy{$0.isFinite && abs($0)<=1_000_000} &&
-                    s.y>0 && s.y<=100 && s.range>0 && s.range<=50 && s.intensity>0 && s.intensity<=1000 && s.color<=0xffffff
+                    s.y>0 && s.y<=100 && s.range>0 && s.range<=50 && s.intensity>0 && s.intensity<=1000 && s.color<=0xffffff && (s.store != true || (s.spot && s.range==12))
                 }) else{throw V8PackError.invalid("Lamp records")}
                 var cells=[V8CellID:[Int]]()
                 for (i,s) in list.enumerated(){
@@ -61,6 +61,9 @@ final class V9StreetLights {
             guard let candidates=cells[V8CellID(x:cx+Int32(dx),z:cz+Int32(dz))] else{continue}
             for i in candidates {
                 let s=sites[i],delta=SIMD2(s.x,s.z)-eye,d=simd_length_squared(delta)
+                // Retail lamps have a shorter physical reach; do not let
+                // distant storefronts displace useful street lighting.
+                if s.store==true && d>40*40{continue}
                 guard d<115*115 else{continue}
                 if nearest.count==cap,let last=nearest.last,d>last.0 || (d==last.0 && i>last.1){continue}
                 let insert=nearest.firstIndex{$0.0>d || ($0.0==d && $0.1>i)} ?? nearest.count
@@ -75,7 +78,7 @@ final class V9StreetLights {
             let fade=max(0,min(1,(115-sqrt(p.0))/44))
             values[j*3]=SIMD4(s.x-params.x,s.y,s.z-params.y,s.range)
             values[j*3+1]=SIMD4(color.x,color.y,color.z,s.intensity*scale*fade*fade*(3-2*fade))
-            values[j*3+2]=SIMD4(dir.x,dir.y,dir.z,s.spot ? 1:0)
+            values[j*3+2]=SIMD4(dir.x,dir.y,dir.z,s.store==true ? 2:(s.spot ? 1:0))
         }
         count=nearest.count;return values
     }
