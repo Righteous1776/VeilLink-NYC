@@ -19,11 +19,14 @@ private struct V10MapSegment {
 }
 private final class V10MapAtlas {
     let cells:[V8CellID:[V10MapSegment]]
+    let landmarks:[V13Landmark]
     init(directory:URL)throws {
         let pack=try V8LinePack(directory:directory,kind:.lines)
         let data=try Data(contentsOf:directory.appendingPathComponent("world-lines.index.json"))
         let index=try JSONDecoder().decode(V10MapIndex.self,from:data)
+        guard Set(index.sources.map(\.id)).count==index.sources.count else{throw V8PackError.invalid("Duplicate map source IDs")}
         let names=Dictionary(uniqueKeysWithValues:index.sources.map{($0.id,$0.name)})
+        var bounds=[String:(minX:Double,minZ:Double,maxX:Double,maxZ:Double)]()
         var result=[V8CellID:[V10MapSegment]]()
         for id in pack.indexedCells {
             let chunk=try pack.read(id),origin=SIMD2(Double(id.x)*64,Double(id.z)*64)
@@ -32,11 +35,20 @@ private final class V10MapAtlas {
                 let a=chunk.vertices[i],b=chunk.vertices[i+1]
                 let raw=names[Int(a.w)] ?? ""
                 let name=Int(a.z)==1 ? String(raw.split(separator:":",maxSplits:1).last ?? ""):raw
-                segments.append(.init(a:origin+SIMD2(Double(a.x),Double(a.y)),b:origin+SIMD2(Double(b.x),Double(b.y)),kind:Int(a.z),name:name))
+                let start=origin+SIMD2(Double(a.x),Double(a.y)),end=origin+SIMD2(Double(b.x),Double(b.y))
+                segments.append(.init(a:start,b:end,kind:Int(a.z),name:name))
+                if Int(a.z)==3,V13PlayerProfile.validID(name){
+                    let b=bounds[name] ?? (minX:start.x,minZ:start.y,maxX:start.x,maxZ:start.y)
+                    bounds[name]=(min(b.minX,start.x,end.x),min(b.minZ,start.y,end.y),max(b.maxX,start.x,end.x),max(b.maxZ,start.y,end.y))
+                }
             }
             result[id]=segments
         }
         cells=result
+        landmarks=bounds.keys.sorted().compactMap{name in
+            guard let b=bounds[name] else{return nil}
+            return V13Landmark(id:name,x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2)
+        }
     }
     func visible(center:SIMD2<Double>,half:SIMD2<Double>)->[V10MapSegment] {
         let left=Int32(floor((center.x-half.x)/64)),right=Int32(floor((center.x+half.x)/64))
@@ -63,15 +75,70 @@ final class V10OfflineMap:ObservableObject {
     private var router:V10RoadRouter?
     private var generation=0
     private var planning=false
+    private let routeQueue=DispatchQueue(label:"nyc.offline.navigation",qos:.userInitiated)
+    private var pendingPlan:DispatchWorkItem?
     private var lastRequest=Date.distantPast
     private var lastPlanOrigin=SIMD2<Double>(repeating:0)
     private var routeSegment=0
     private var lastPose=V10MapPose()
     private var routeLoadError:String?
     private var started=false
+    private let profileStore=V13ProfileStore(url:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Player/Profile-v1.json"))
+    @Published private(set) var profile=V13PlayerProfile()
+    @Published private(set) var profileError:String?
+    private var lastQualified:V13VisitSample?
+    var landmarks:[V13Landmark]{atlas?.landmarks ?? []}
     var ready:Bool{atlas != nil}
+    var missionTitle:String?{
+        guard let m=profile.mission else{return nil}
+        let title=landmarks.first{$0.id==m.target}?.title ?? m.target
+        let action=m.kind == .taxi ? (m.stage==0 ? "Pickup":"Drop-off"):"Stop \(m.stage+1)/\(m.stops.count)"
+        return m.kind.title+" · "+action+" · "+title
+    }
+    @discardableResult private func commitProfile(_ next:V13PlayerProfile)->Bool{
+        guard next != profile else{return true}
+        do{try profileStore.save(next);profile=next;profileError=nil;return true}
+        catch{profileError="Player profile: "+String(describing:error);return false}
+    }
+    func observe(_ sample:V13VisitSample){
+        if let last=lastQualified,(sample.epoch<last.epoch || (sample.epoch==last.epoch && sample.frame<=last.frame)){return}
+        lastQualified=sample
+        guard ready else{return}
+        var next=profile
+        let previous=next.mission
+        if sample.indoors{next.recordPavilion(sample.pavilionUsed)}
+        else{_ = next.observe(sample,landmarks:landmarks)}
+        if commitProfile(next),previous != profile.mission,let mission=profile.mission{
+            routeToMission(mission,pose:.init(x:sample.x,z:sample.z))
+        }
+    }
+    func recordPhoto(){var next=profile;next.recordPhoto();_ = commitProfile(next)}
+    func selectLandmark(_ landmark:V13Landmark,pose:V10MapPose){choose(SIMD2(landmark.x,landmark.z),pose:pose)}
+    private func routeToMission(_ mission:V13Mission,pose:V10MapPose){
+        guard let target=landmarks.first(where:{$0.id==mission.target}) else{profileError="Mission target unavailable in this offline atlas";return}
+        selectLandmark(target,pose:pose)
+    }
+    func beginMission(_ kind:V13MissionKind,pose:V10MapPose){
+        guard profile.mission==nil,let sample=lastQualified,sample.ground else{profileError="Use ground travel before accepting a mission";return}
+        let ordered=landmarks.sorted{a,b in
+            let d1=a.distance(x:sample.x,z:sample.z),d2=b.distance(x:sample.x,z:sample.z)
+            return d1==d2 ? a.id<b.id:d1<d2
+        }
+        var selected=[V13Landmark]()
+        let count=kind == .taxi ? 2:3
+        for candidate in ordered where selected.count<count{
+            if selected.allSatisfy({$0.distance(x:candidate.x,z:candidate.z)>150}){selected.append(candidate)}
+        }
+        guard selected.count==count else{profileError="Not enough distinct source landmarks";return}
+        var next=profile
+        guard next.begin(kind,stops:selected.map(\.id)),commitProfile(next),let mission=profile.mission else{return}
+        routeToMission(mission,pose:pose)
+    }
+    func cancelMission(){var next=profile;next.mission=nil;if commitProfile(next){clear()}}
+    func resumeMission(pose:V10MapPose){if let mission=profile.mission{routeToMission(mission,pose:pose)}}
     func load(){
         guard !started else{return};started=true
+        do{profile=try profileStore.load();if let w=profile.waypoint{waypoint=SIMD2(w.x,w.z)}}catch{profileError="Player profile protected: "+String(describing:error)}
         let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
         DispatchQueue.global(qos:.utility).async{[weak self] in
             let result=Result{try V10MapAtlas(directory:directory)}
@@ -79,21 +146,27 @@ final class V10OfflineMap:ObservableObject {
             DispatchQueue.main.async {
                 switch result{case .success(let atlas):self?.atlas=atlas;case .failure(let error):self?.error=error.localizedDescription}
                 switch routing{case .success(let router):self?.router=router;case .failure(let error):self?.routeLoadError=error.localizedDescription}
-                if let self,self.waypoint != nil {self.plan()}
+                if let self{
+                    if let mission=self.profile.mission{self.routeToMission(mission,pose:self.lastPose)}
+                    else if self.waypoint != nil{self.plan()}
+                }
             }
         }
     }
     func choose(_ target:SIMD2<Double>,pose:V10MapPose){
-        generation+=1;planning=false;route=nil;remainingMeters=nil;routeSegment=0;waypoint=target;lastPose=pose;plan()
+        let destination=V13Destination(x:target.x,z:target.y)
+        guard destination.valid else{return}
+        var next=profile;next.waypoint=destination;_ = commitProfile(next)
+        pendingPlan?.cancel();generation+=1;planning=false;route=nil;remainingMeters=nil;routeSegment=0;waypoint=target;lastPose=pose;plan()
     }
-    func clear(){generation+=1;planning=false;waypoint=nil;route=nil;remainingMeters=nil;routeSegment=0;navigationText="Choose destination"}
+    func clear(){var next=profile;next.waypoint=nil;_ = commitProfile(next);pendingPlan?.cancel();generation+=1;planning=false;waypoint=nil;route=nil;remainingMeters=nil;routeSegment=0;navigationText="Choose destination"}
     private func plan(){
         guard let target=waypoint else{return}
         guard let router else{navigationText=routeLoadError == nil ? "Loading road network…":"Road network unavailable";return}
         guard !planning else{return}
         planning=true;lastRequest=Date();generation+=1;let ticket=generation
         let start=SIMD2(lastPose.x,lastPose.z);lastPlanOrigin=start;navigationText="Calculating road route…"
-        DispatchQueue.global(qos:.userInitiated).async{[weak self] in
+        let item=DispatchWorkItem{[weak self] in
             let result=router.route(from:start,to:target)
             DispatchQueue.main.async{[weak self] in
                 guard let self,self.generation==ticket else{return}
@@ -102,6 +175,7 @@ final class V10OfflineMap:ObservableObject {
                 else{self.update(self.lastPose)}
             }
         }
+        pendingPlan=item;routeQueue.async(execute:item)
     }
     func update(_ pose:V10MapPose){
         lastPose=pose
@@ -111,8 +185,11 @@ final class V10OfflineMap:ObservableObject {
             if simd_distance(p,lastPlanOrigin)>35 && Date().timeIntervalSince(lastRequest)>3{plan()}
             return
         }
-        if route.length<0.01 || (simd_distance(p,route.points.last ?? target)<15 && simd_distance(p,target)<85){remainingMeters=0;navigationText="Destination reached (road access)";return}
-        guard let projection=route.project(p,from:max(0,routeSegment-2)) else{return}
+        if simd_distance(p,route.points.last ?? target)<15 && simd_distance(p,target)<85{remainingMeters=0;navigationText="Destination reached (road access)";return}
+        let local=route.project(p,from:max(0,routeSegment-8),through:routeSegment+48)
+        guard let projection=(local.map{$0.distance<=35} == true ? local:route.project(p)) else{
+            if Date().timeIntervalSince(lastRequest)>3{plan()};return
+        }
         routeSegment=projection.segment
         remainingMeters=Int(max(0,route.length-projection.along).rounded())
         if projection.distance>35 && Date().timeIntervalSince(lastRequest)>3 {plan();return}
