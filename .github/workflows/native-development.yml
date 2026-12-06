@@ -1,0 +1,113 @@
+name: Native Development Checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Engine/Native/**'
+      - 'Packages/VeilLinkCoreAdapter/**'
+      - 'Tests/Native/**'
+      - 'Tools/WorldCompiler/**'
+      - 'Tools/CI/**'
+      - 'Tools/Release/**'
+      # The native offline compiler executes original scene source factories.
+      - 'Engine/Scene/js/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Assets/NYC/Boroughs/**'
+      - 'Apps/NYC-iOS/NativeV8/**'
+      - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
+      - 'project.yml'
+      - 'Config/**'
+      - 'Apps/NYC-iOS/Assets.xcassets/**'
+      - '.github/workflows/v8-native-core.yml'
+      - '.github/workflows/native-development.yml'
+  workflow_dispatch:
+    inputs:
+      sdk_check:
+        description: "Optional iOS SDK source check only (no world or IPA)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  perf10-swift-check:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc --version
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/perf10-governor
+          /tmp/perf10-governor
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
+          /tmp/perf10-runtime
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
+          /tmp/perf10-pressure
+          # Syntax-only check for iOS-specific files; no SDK/typecheck claim.
+          find Apps/NYC-iOS/NativeV8 -name '*.swift' -print0 | xargs -0 -n 1 swiftc -frontend -parse
+  perf10-evidence-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/Release/analyze-v12-device.mjs --self-test
+  cpp:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/WorldStreamingTests.cpp -o /tmp/nyc-v8-tests
+          /tmp/nyc-v8-tests
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCTraffic.cpp Tests/Native/TrafficTests.cpp -o /tmp/nyc-v8-traffic
+          /tmp/nyc-v8-traffic
+  # The resource folder is optional in project.yml. Compile actual NativeRC
+  # source independently; this job is not an installable app or runtime proof.
+  ios-source-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sdk_check }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: mkdir -p Build/NativeWorld
+      - run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v10-mobility-test
+          /tmp/v10-mobility-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
+          /tmp/v10-a15-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Tests/Native/WorldAuthorityHarness/main.swift -o /tmp/v12-world-test
+          /tmp/v12-world-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift Tests/Native/PedestrianHarness/main.swift -o /tmp/v12-pedestrian-test
+          /tmp/v12-pedestrian-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v12-weather-test
+          /tmp/v12-weather-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
+          /tmp/v12-audio-test
+          swift test --package-path Packages/VeilLinkCoreAdapter
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
+          /tmp/v12-runtime-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
+          /tmp/v12-checkpoint-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
+          /tmp/v13-gameplay-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v13-planted-rig-test
+          /tmp/v13-planted-rig-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13EscapeLOD.swift Tests/Native/EscapeLODHarness/main.swift -o /tmp/v13-escape-lod-test
+          /tmp/v13-escape-lod-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13OfflineAssets.swift Tests/Native/OfflineAssetsHarness/main.swift -o /tmp/v13-offline-assets-test
+          /tmp/v13-offline-assets-test
+          python3 Tests/Native/architecture-acceptance.py --self-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
+          /tmp/v10-hud-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
+          /tmp/v11-material-test
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -o pipefail
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
+          python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app

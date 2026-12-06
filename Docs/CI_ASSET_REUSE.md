@@ -7,3 +7,7 @@ The dependency scope is conservative: Assets, Engine/Scene, Runtime, Scripts, To
 The existing developer-approved macos-26 standard runner remains selected. No game runtime, fidelity, signing, or release gates are modified by this policy.
 
 V13-RC1 release metadata normalization (fingerprint v2): exact audited version/display/candidate/build-number token substitutions in project.yml, NativeRC-Info.plist, package-native-rc.py and the device analyzer do not invalidate world generation. All other bytes in these files remain hashed; the world recipe and full pack verification are unchanged. Latest verified seed 15982214439. Existing historical delivery workflow and world artifact identity remain stable.
+
+## V-version release cadence (2026-12-07)
+
+Ordinary main pushes now run `native-development.yml` only (three inexpensive Linux regression jobs); optional manual SDK check does not download or generate NativeWorld or package an IPA. `v8-native-core.yml` remains the full release workflow and is manual-dispatch only, normally once after the complete V-version is frozen. All eleven release jobs, dependency edges, asset fingerprint recipe and mandatory validation remain intact. The world job definition is unchanged byte-for-byte. The current in-flight historical run is not cancelled. Failed release attempts may be repaired; one accepted IPA is the normal delivery target, not a prohibition on necessary retries. No automatic dispatch from a development batch.

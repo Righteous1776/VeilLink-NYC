@@ -1,25 +1,5 @@
 name: V8 Native Core
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Engine/Native/**'
-      - 'Packages/VeilLinkCoreAdapter/**'
-      - 'Tests/Native/**'
-      - 'Tools/WorldCompiler/**'
-      - 'Tools/CI/reuse-native-world.py'
-      - 'Tools/Release/**'
-      # The native offline compiler executes original scene source factories.
-      - 'Engine/Scene/js/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'Assets/NYC/Boroughs/**'
-      - 'Apps/NYC-iOS/NativeV8/**'
-      - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
-      - 'project.yml'
-      - 'Config/**'
-      - 'Apps/NYC-iOS/Assets.xcassets/**'
-      - '.github/workflows/v8-native-core.yml'
   workflow_dispatch:
 permissions:
   contents: read
