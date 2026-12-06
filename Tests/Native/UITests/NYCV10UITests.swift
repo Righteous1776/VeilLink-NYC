@@ -2,6 +2,45 @@ import XCTest
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
+    func testCandidatePhotoAndExplorerAtlas(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let phase=app.staticTexts["nyc.runtime.phase"]
+        let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
+        expectation(for:running,evaluatedWith:phase);waitForExpectations(timeout:100)
+        app.buttons["nyc.map.open"].tap()
+        XCTAssertTrue(app.buttons["nyc.map.landmarks"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["nyc.map.profile"].exists)
+        XCTAssertTrue(app.staticTexts["nyc.profile.summary"].exists)
+        app.buttons["nyc.map.close"].tap()
+        let settings=app.buttons["nyc.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:8));settings.tap()
+        let photo=app.buttons["nyc.settings.photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout:8));XCTAssertTrue(photo.isHittable);photo.tap()
+        let shutter=app.buttons["nyc.photo.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout:10))
+        let enabled=NSPredicate{_,_ in shutter.isHittable && shutter.isEnabled}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:enabled,object:nil)],timeout:60),.completed)
+        let count=app.staticTexts["nyc.photo.count"]
+        let old=count.label
+        shutter.tap()
+        let status=app.staticTexts["nyc.photo.status"]
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@","PNG saved"),object:status)],timeout:60),.completed,"Photo status: "+status.label)
+        let changed=NSPredicate{_,_ in count.label != old}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:changed,object:nil)],timeout:10),.completed)
+        XCTAssertTrue(app.buttons["nyc.photo.export"].exists)
+        let savedCount=count.label
+        app.buttons["nyc.photo.exit"].tap()
+        app.terminate();app.launch()
+        expectation(for:running,evaluatedWith:phase);waitForExpectations(timeout:100)
+        settings.tap();XCTAssertTrue(photo.waitForExistence(timeout:8));photo.tap()
+        XCTAssertTrue(count.waitForExistence(timeout:10));XCTAssertEqual(count.label,savedCount)
+        XCTAssertTrue(app.buttons["nyc.photo.export"].exists)
+        app.buttons["nyc.photo.exit"].tap()
+    }
     func testCandidatePavilionEntryAndReturn(){
         continueAfterFailure=false
         let app=XCUIApplication()
