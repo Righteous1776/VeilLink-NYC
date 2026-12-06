@@ -51,7 +51,7 @@ vertex V13FlareOut nycV13FlareVertex(uint vid [[vertex_id]],uint iid [[instance_
     float facing=-dot(delta.xz,float2(s,c))/distance;
     float vis=.3f+.7f*smoothstep(-.3f,.6f,front?facing:-facing);
     float fade=saturate((distance-40.0f)/80.0f)/(1+pow(distance/2000.0f,2.0f));
-    float size=max(.6f,distance*pixelScale*3.0f);
+    float size=max(.6f,distance*pixelScale*3.0f)*step(.000001f,fade);
     float2 q=corners[vid%6u];
     float3 center=origin+float3(lx*c+lz*s,ly,-lx*s+lz*c);
     float3 rel=center-eye+(right*q.x+up*q.y)*size;
