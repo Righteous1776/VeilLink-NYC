@@ -9,6 +9,8 @@ import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
 import {verifyLandUse} from './urban-environment.mjs';
 import {verifyLibertyEnhancement} from './liberty-hd.mjs';
 import {verifyWaterWaveMips} from './water-wave.mjs';
+import {buildWaterReflection} from './water-reflection.mjs';
+import * as waveGeo from '../../Engine/Scene/js/city-config.js';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
 const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
 if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates,stores'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,buildings.js,tsl-materials.js')throw Error('source artwork index');
@@ -35,6 +37,7 @@ const waveBytes=await readFile(resolve(dir,'water-wave.rgba16f'));
 const waveSource=await readFile(resolve('Engine/Scene/js','tsl-materials.js'));
 const digest=b=>createHash('sha256').update(b).digest('hex');
 if(wave.schema!=='nyc-source-water-wave.v1'||wave.format!=='rgba16float-le'||wave.width!==256||wave.height!==256||wave.mips!==9||wave.bytes!==699048||waveBytes.length!==wave.bytes||digest(waveBytes)!==wave.sha256||digest(waveSource)!==wave.sourceSHA256)throw Error('original FFT wave asset integrity');
+if(wave.geographySHA256!==digest(await readFile('Engine/Scene/js/city-config.js'))||wave.geodataSHA256!==digest(await readFile('Engine/Scene/js/nyc-geodata.js'))||JSON.stringify(wave.reflection)!==JSON.stringify(buildWaterReflection(waveSource.toString('utf8'),waveGeo)))throw Error('source water reflection geography');
 let waveOffset=0;
 const waveLevels=Array.from({length:9},(_,level)=>{
  const width=256>>level,data=new Uint16Array(width*width*4);
