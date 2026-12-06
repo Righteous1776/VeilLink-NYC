@@ -65,6 +65,9 @@ public struct GameRoomState: Sendable {
     public var peerCount: Int { entries.count }
     public mutating func enter(_ descriptor: GameRoomDescriptor) throws {
         guard descriptor.isValid else { throw GameRoomError.invalidRoom }
+        // A duplicated room notification must not clear peer watermarks.
+        if room == descriptor { return }
+        guard room == nil else { throw GameRoomError.invalidRoom }
         entries.removeAll(); room = descriptor
     }
     public mutating func leave() { entries.removeAll(); room = nil }
