@@ -1436,6 +1436,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(sourceArtwork.plates,index:4)
         encoder.setFragmentTexture(sourceArtwork.stores,index:5)
         encoder.setFragmentTexture(waterWave.texture,index:6)
+        waterWave.reflection.withUnsafeBufferPointer{p in
+            if let a=p.baseAddress{encoder.setFragmentBytes(a,length:p.count*16,index:12)}
+        }
         var urban=V12Weather.urbanShader(weather:weatherUniform,landUseAvailable:urbanEnvironment.available)
         encoder.setFragmentBytes(&urban,length:16,index:9)
         var atmosphere=V13Atmosphere.uniform(hour:frame.worldHour,pressure:pressureLevel,enabled:!facadeComparison)
