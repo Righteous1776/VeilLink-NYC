@@ -87,7 +87,19 @@ await build({
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
       if(resolve(args.path)!==borough)return;
-      const source=injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(await readFile(args.path,'utf8')))));
+      let raw=await readFile(args.path,'utf8');
+      // Native visual detail only. Decorative bridge-edge trim follows the
+      // authored deck curve, never changes its roadway/collision or routes.
+      const detailAnchor='    // Deck lamps every 15 m along both parapets';
+      if(raw.split(detailAnchor).length!==2)throw Error('V13 bridge detail anchor');
+      raw=raw.replace(detailAnchor,`    // Low parapet strips and spaced decorative cap blocks, inside original deck edges.
+    for(const s of [-W*.5+.12,W*.5-.12]){
+      B.beam(steel,at(t0,s,y0+.24),at(t1,s,y1+.24),.16,.16);
+      B.beam(steel,at(t0,s,y0+.63),at(t1,s,y1+.63),.10,.12);
+      if(i%2===0)B.block(steel,at(t0,s,y0+.39),dir,.17,.55,.17);
+    }
+`+detailAnchor);
+      const source=injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(raw))));
       const begin='  // Buildings (generic grid blocks + skyline signatures + island & landmark buildings) in chunked instanced meshes';
       const boundary='  // East River bridges, and the Roosevelt Island Tramway beside the Queensboro Bridge (before the island\'s trees,';
       const finish='  bridgeParts.build(group, { castShadow: true });';
