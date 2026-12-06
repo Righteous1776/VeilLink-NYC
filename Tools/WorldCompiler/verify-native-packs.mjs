@@ -82,6 +82,39 @@ let mc=0,pc=0,expanded=0;
 for(const t of furniture.types){if(t.offset!==mc||t.vertices<=0||t.vertices%3)throw Error('furniture mesh span');mc+=t.vertices*16;}
 for(const g of furniture.groups){if(g.offset!==pc||g.count<=0||!furniture.types[g.type])throw Error('furniture instance span');pc+=g.count*80;expanded+=g.count*furniture.types[g.type].vertices/3;}
 if(mc!==fm.length||pc!==fp.length||expanded!==furniture.expandedTriangles)throw Error('furniture incomplete');
+const architectureCounts=JSON.parse(await readFile(resolve(dir,'world-street.index.json'),'utf8')).captureStats.buildingDetails;
+const expectedArchitecture={
+ 'Architecture-Cornice':[architectureCounts?.cornices,24],
+ 'Architecture-WaterTowerTrestle':[architectureCounts?.waterTowers,26],
+ 'Architecture-WaterTowerBarrel':[architectureCounts?.waterTowers,21],
+ 'Architecture-WaterTowerRoof':[architectureCounts?.waterTowers,25],
+ 'Architecture-HVAC':[architectureCounts?.hvacUnits,22],
+ 'Architecture-Awning':[architectureCounts?.awnings,23],
+ 'Architecture-StoreFascia':[architectureCounts?.awnings,null],
+ 'Architecture-ScaffoldShed':[architectureCounts?.scaffoldSheds,27]
+};
+for(const [name,[expected,family]] of Object.entries(expectedArchitecture)){
+ if(!Number.isSafeInteger(expected)||expected<=0)throw Error('missing source architecture '+name);
+ const matches=furniture.types.map((t,i)=>({t,i})).filter(v=>v.t.name===name);
+ if(matches.length!==1)throw Error('architecture shared template '+name);
+ const {t,i}=matches[0];let count=0;
+ for(let j=t.offset+12;j<t.offset+t.vertices*16;j+=16){
+  const uv=fm.readFloatLE(j);
+  if(!Number.isInteger(uv)||uv<0||uv>0xffffff)throw Error('architecture UV lane '+name);
+ }
+ const themes=new Set();
+ for(const g of furniture.groups.filter(g=>g.type===i)){
+  count+=g.count;
+  for(let j=g.offset;j<g.offset+g.count*80;j+=80){
+   const id=fp.readFloatLE(j+68);
+   if(family===null?(!Number.isInteger(id)||id<28||id>32):id!==family)throw Error('architecture material lane '+name);
+   if(fp.readFloatLE(j+72)!==0||fp.readFloatLE(j+76)!==0)throw Error('architecture reserved lane '+name);
+   themes.add(id);
+  }
+ }
+ if(count!==expected||family===null&&themes.size!==5)throw Error('architecture instance conservation '+name);
+}
+console.log('Original architecture restored: '+JSON.stringify(architectureCounts));
 console.log('Furniture verified: '+furniture.instanceCount+' instances, '+expanded+' equivalent triangles');
 const index=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const data=await readFile(resolve(dir,'sedan.bin'));
