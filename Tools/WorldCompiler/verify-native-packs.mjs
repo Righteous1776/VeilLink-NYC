@@ -10,12 +10,12 @@ import {verifyLandUse} from './urban-environment.mjs';
 import {verifyLibertyEnhancement} from './liberty-hd.mjs';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
 const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
-if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,tsl-materials.js')throw Error('source artwork index');
+if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates,stores'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,buildings.js,tsl-materials.js')throw Error('source artwork index');
 for(const [name,hash] of Object.entries(artwork.sources)){
  const bytes=await readFile(resolve('Engine/Scene/js',name));
  if(createHash('sha256').update(bytes).digest('hex')!==hash)throw Error('source artwork provenance '+name);
 }
-for(const [name,w,h,slices,mips] of [['billboards',512,256,6,10],['plates',128,64,4,8]]){
+for(const [name,w,h,slices,mips] of [['billboards',512,256,6,10],['plates',128,64,4,8],['stores',512,96,5,10]]){
  const e=artwork.entries[name],data=await readFile(resolve(dir,name+'.rgba'));
  const size=Array.from({length:mips},(_,l)=>Math.max(1,w>>l)*Math.max(1,h>>l)*4).reduce((a,b)=>a+b,0);
  if(e.file!==name+'.rgba'||e.width!==w||e.height!==h||e.slices!==slices||e.mips!==mips||e.bytes!==slices*size||data.length!==e.bytes||createHash('sha256').update(data).digest('hex')!==e.sha256)throw Error('source artwork pack '+name);
