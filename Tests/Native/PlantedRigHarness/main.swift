@@ -29,6 +29,7 @@ for x in -8...8{for y in -8...8{for z in -8...8{
 }}}
 var rig=V13PlantedRig(),other=V13PlantedRig()
 var x=5000.0,z=4000.0,heading=0.0
+var previous=rig.contacts,locked=0
 for i in 0..<1200{
     let speed=i<120 ? 0.0:i<480 ? 1.55:i<840 ? 4.2:i<960 ? 1.55:0
     heading += (i>=480 && i<600 ? Double.pi/240:0)
@@ -36,7 +37,13 @@ for i in 0..<1200{
     let a=rig.update(x:x,z:z,ground:0.16,heading:heading,dt:1.0/60)
     let b=other.update(x:x,z:z,ground:0.16,heading:heading,dt:1.0/60)
     check(a);precondition(a==b)
+    let contacts=rig.contacts
+    if i>0{for j in 0..<2 where !previous[j].swing && !contacts[j].swing{
+        precondition(previous[j].plant==contacts[j].plant);locked+=1
+    }}
+    previous=contacts
 }
+precondition(locked>200)
 check(rig.update(x:x+5,z:z,ground:0.16,heading:heading,dt:1.0/60))
 precondition(rig.update(x:.nan,z:0,ground:0,heading:0,dt:1.0/60).isEmpty)
 check(rig.update(x:0,z:0,ground:0,heading:0,dt:1.0/60))
