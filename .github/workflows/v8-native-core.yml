@@ -7,9 +7,11 @@ on:
       - 'Packages/VeilLinkCoreAdapter/**'
       - 'Tests/Native/**'
       - 'Tools/WorldCompiler/**'
-      - 'Engine/Scene/js/nyc-geodata.js'
-      - 'Engine/Scene/js/buildings.js'
-      - 'Engine/Scene/js/tsl-materials.js'
+      # The native offline compiler executes original scene source factories.
+      - 'Engine/Scene/js/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Assets/NYC/Boroughs/**'
       - 'Apps/NYC-iOS/NativeV8/**'
       - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
       - 'project.yml'
@@ -283,13 +285,14 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
+      # Fail on source/geometry contracts before installing Chromium.
+      - run: node --test Tests/Native/liberty-hd.test.mjs Tests/Native/urban-environment.test.mjs Tests/Native/landmark-restoration.test.mjs Tests/Native/landmark-detail.test.mjs Tests/Native/geometry-attributes.test.mjs Tests/Native/material-protocol.test.mjs Tests/Native/landmark-audit.test.mjs Tests/Native/landmark-material-capture.test.mjs Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs Tests/Native/furniture-pack.test.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: |
           pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
-      - run: node --test Tests/Native/liberty-hd.test.mjs Tests/Native/urban-environment.test.mjs Tests/Native/landmark-restoration.test.mjs Tests/Native/landmark-detail.test.mjs Tests/Native/geometry-attributes.test.mjs Tests/Native/material-protocol.test.mjs Tests/Native/landmark-audit.test.mjs Tests/Native/landmark-material-capture.test.mjs Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs Tests/Native/furniture-pack.test.mjs
       - run: node Tools/WorldCompiler/compile-lines.mjs
       - run: node Tools/WorldCompiler/capture-massing.mjs
       - run: python Tools/WorldCompiler/capture-massing.py
