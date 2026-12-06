@@ -1,0 +1,524 @@
+# Owner-authorized frozen V13 backup; never changes source or original run.
+name: V13 Frozen IPA Backup (macos-26)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v13-ipa-macos26-backup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  NYC_FROZEN_SHA: '0d757ab6318fe8cb551e0fa8ca3917b0d4d9b6be'
+  NYC_SOURCE_RUN: '47612963512'
+  NYC_WORLD_ARTIFACT: '15972735566'
+  NYC_WORLD_SHA256: '957811f33b1873fa8f29e70ce58378487c750d07a81084cca435f10116e9fe2e'
+jobs:
+  frozen-provenance:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirm public repository, original push, four successful gates, exact artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY" > /tmp/repo.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NYC_SOURCE_RUN" > /tmp/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NYC_SOURCE_RUN/jobs?per_page=100" > /tmp/jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$NYC_WORLD_ARTIFACT" > /tmp/artifact.json
+          python3 - <<'PY'
+          import json,os
+          def read(n): return json.load(open('/tmp/'+n+'.json'))
+          repo,run,jobs,a=map(read,['repo','run','jobs','artifact'])
+          assert repo['private'] is False and repo['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert str(run['id'])==os.environ['NYC_SOURCE_RUN'] and run['head_sha']==os.environ['NYC_FROZEN_SHA'] and run['head_branch']=='main' and run['event']=='push'
+          required={'world-compiler','cpp','perf10-swift-check','perf10-evidence-check'}
+          passed={j['name'] for j in jobs['jobs'] if j['status']=='completed' and j['conclusion']=='success'}
+          assert required<=passed,required-passed
+          assert str(a['id'])==os.environ['NYC_WORLD_ARTIFACT'] and not a['expired']
+          assert a['name']=='NYC-V8-native-geographic-lines' and a['size_in_bytes']==79032262
+          assert str(a['workflow_run']['id'])==os.environ['NYC_SOURCE_RUN'] and a['workflow_run']['head_sha']==os.environ['NYC_FROZEN_SHA']
+          assert a['digest']=='sha256:'+os.environ['NYC_WORLD_SHA256']
+          print('Frozen source and all four original successful gates verified; artifact identity/digest verified.')
+          PY
+  ios-source-check:
+    needs: frozen-provenance
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - name: Verify pinned standard ARM64 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes available
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          brew install xcodegen
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          mkdir -p Build/NativeWorld
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v10-mobility-test
+          /tmp/v10-mobility-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
+          /tmp/v10-a15-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Tests/Native/WorldAuthorityHarness/main.swift -o /tmp/v12-world-test
+          /tmp/v12-world-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift Tests/Native/PedestrianHarness/main.swift -o /tmp/v12-pedestrian-test
+          /tmp/v12-pedestrian-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v12-weather-test
+          /tmp/v12-weather-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
+          /tmp/v12-audio-test
+          swift test --package-path Packages/VeilLinkCoreAdapter
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
+          /tmp/v12-runtime-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
+          /tmp/v12-checkpoint-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
+          /tmp/v13-gameplay-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v13-planted-rig-test
+          /tmp/v13-planted-rig-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13EscapeLOD.swift Tests/Native/EscapeLODHarness/main.swift -o /tmp/v13-escape-lod-test
+          /tmp/v13-escape-lod-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13OfflineAssets.swift Tests/Native/OfflineAssetsHarness/main.swift -o /tmp/v13-offline-assets-test
+          /tmp/v13-offline-assets-test
+          python3 Tests/Native/architecture-acceptance.py --self-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
+          /tmp/v10-hud-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
+          /tmp/v11-material-test
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          xcodegen generate --spec project.yml
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -o pipefail
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V9SourceCheck build
+          python3 Tests/Native/check-rc-plist.py Build/V9SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+  ios-build:
+    needs: [frozen-provenance, ios-source-check]
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - name: Verify pinned standard ARM64 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes available
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download exact original world ZIP and verify raw SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nyc-frozen-world.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$NYC_WORLD_ARTIFACT/zip" -o "$archive"
+          python3 - "$archive" <<'PY'
+          import hashlib,os,pathlib,stat,sys,zipfile
+          path=pathlib.Path(sys.argv[1])
+          h=hashlib.sha256()
+          with path.open('rb') as f:
+              for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+          assert path.stat().st_size==79032262
+          assert h.hexdigest()==os.environ['NYC_WORLD_SHA256'],'original artifact digest mismatch'
+          target=pathlib.Path('Build/NativeWorld')
+          assert not target.exists() or not any(target.iterdir()),'unexpected existing assets'
+          target.mkdir(parents=True,exist_ok=True)
+          with zipfile.ZipFile(path) as z:
+              for i in z.infolist():
+                  p=pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and '..' not in p.parts and not stat.S_ISLNK(i.external_attr>>16)
+              z.extractall(target)
+          print('Exact original world ZIP verified and extracted without regeneration.')
+          PY
+          rm "$archive"
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v8-line-test
+          /tmp/v8-line-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v10-mobility-test
+          /tmp/v10-mobility-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV10Navigation.swift Tests/Native/NavigationHarness/main.swift -o /tmp/v10-nav-test
+          /tmp/v10-nav-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/MassingHarness/main.swift -o /tmp/v8-mass-test
+          /tmp/v8-mass-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/StaticHarness/main.swift -o /tmp/v8-static-test
+          /tmp/v8-static-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/ExtendedPackHarness/main.swift -o /tmp/v8-extended-test
+          /tmp/v8-extended-test Build/NativeWorld
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/v8-pressure-test
+          /tmp/v8-pressure-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
+          /tmp/v8-runtime-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-test
+          /tmp/v12-checkpoint-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
+          /tmp/v13-gameplay-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v13-planted-rig-test
+          /tmp/v13-planted-rig-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13EscapeLOD.swift Tests/Native/EscapeLODHarness/main.swift -o /tmp/v13-escape-lod-test
+          /tmp/v13-escape-lod-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13OfflineAssets.swift Tests/Native/OfflineAssetsHarness/main.swift -o /tmp/v13-offline-assets-test
+          /tmp/v13-offline-assets-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Performance.swift Tests/Native/PerformanceHarness/main.swift -o /tmp/v8-perf-test
+          /tmp/v8-perf-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/v10-a15-test
+          /tmp/v10-a15-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
+          /tmp/v10-hud-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v9-time-test
+          /tmp/v9-time-test
+          clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
+          swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
+          /tmp/v8-physics-test Build/NativeWorld
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          brew install xcodegen
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          xcodegen generate --spec project.yml
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -o pipefail
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V8Derived build
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -eu
+          APP=Build/V8Derived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+          python3 Tests/Native/check-rc-plist.py "$APP"
+          cmp Build/NativeWorld/world-lines.bin "$APP/NativeWorld/world-lines.bin"
+          cmp Build/NativeWorld/world-lines.index.json "$APP/NativeWorld/world-lines.index.json"
+          cmp Build/NativeWorld/world-massing.bin "$APP/NativeWorld/world-massing.bin"
+          cmp Build/NativeWorld/world-massing.index.json "$APP/NativeWorld/world-massing.index.json"
+          cmp Build/NativeWorld/world-skyline.bin "$APP/NativeWorld/world-skyline.bin"
+          cmp Build/NativeWorld/world-skyline.index.json "$APP/NativeWorld/world-skyline.index.json"
+          cmp Build/NativeWorld/world-street.bin "$APP/NativeWorld/world-street.bin"
+          cmp Build/NativeWorld/world-street.index.json "$APP/NativeWorld/world-street.index.json"
+          cmp Build/NativeWorld/world-tree-sites.json "$APP/NativeWorld/world-tree-sites.json"
+          cmp Build/NativeWorld/world-lamps.json "$APP/NativeWorld/world-lamps.json"
+          for f in furniture.index.json furniture-mesh.bin furniture-poses.bin; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
+          for f in trees.index.json trees-mesh.bin trees-atlas.bin trees-placements.json; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
+          cmp Build/NativeWorld/world-static.bin "$APP/NativeWorld/world-static.bin"
+          cmp Build/NativeWorld/world-static.index.json "$APP/NativeWorld/world-static.index.json"
+          cmp Build/NativeWorld/world-scenery.bin "$APP/NativeWorld/world-scenery.bin"
+          cmp Build/NativeWorld/world-scenery.index.json "$APP/NativeWorld/world-scenery.index.json"
+          cmp Build/NativeWorld/sedan.bin "$APP/NativeWorld/sedan.bin"
+          cmp Build/NativeWorld/taxi.bin "$APP/NativeWorld/taxi.bin"
+          cmp Build/NativeWorld/suv.bin "$APP/NativeWorld/suv.bin"
+          cmp Build/NativeWorld/bus.bin "$APP/NativeWorld/bus.bin"
+          cmp Build/NativeWorld/bus-sign.rgba "$APP/NativeWorld/bus-sign.rgba"
+          for f in source-artwork.index.json billboards.rgba plates.rgba stores.rgba water-wave.index.json water-wave.rgba16f steam.index.json steam.rgba steam-particles.bin; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
+          cmp Build/NativeWorld/pedestrian-routes.json "$APP/NativeWorld/pedestrian-routes.json"
+          cmp Build/NativeWorld/person-mesh.bin "$APP/NativeWorld/person-mesh.bin"
+          cmp Build/NativeWorld/person-poses.bin "$APP/NativeWorld/person-poses.bin"
+          for f in bike.bin motorcycle.bin rider-poses.bin helicopter.bin; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
+          cmp Build/NativeWorld/actors.index.json "$APP/NativeWorld/actors.index.json"
+          cmp Build/NativeWorld/world-boroughs.bin "$APP/NativeWorld/world-boroughs.bin"
+          cmp Build/NativeWorld/world-boroughs.index.json "$APP/NativeWorld/world-boroughs.index.json"
+          cmp Build/NativeWorld/world-terrain.bin "$APP/NativeWorld/world-terrain.bin"
+          cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          tar -czf Build/V8SimulatorApp.tar.gz -C Build/V8Derived/Build/Products/NativeRC-iphonesimulator VeilLinkNYC.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V8-Simulator-App
+          path: Build/V8SimulatorApp.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  ios-visual-smoke:
+    needs: ios-build
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - name: Verify pinned standard ARM64 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes available
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-Simulator-App
+          path: Build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          pip install Pillow
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          mkdir -p Build/V8Simulator Build/V8Visual
+          tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
+          python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --facade-ab
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V8-Simulator-Visual-Evidence
+          path: Build/V8Visual/
+          retention-days: 1
+          if-no-files-found: warn
+  ios-device-rc:
+    needs: [frozen-provenance, ios-source-check]
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - name: Verify pinned standard ARM64 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes available
+      - name: Download exact original world ZIP and verify raw SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nyc-frozen-world.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$NYC_WORLD_ARTIFACT/zip" -o "$archive"
+          python3 - "$archive" <<'PY'
+          import hashlib,os,pathlib,stat,sys,zipfile
+          path=pathlib.Path(sys.argv[1])
+          h=hashlib.sha256()
+          with path.open('rb') as f:
+              for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+          assert path.stat().st_size==79032262
+          assert h.hexdigest()==os.environ['NYC_WORLD_SHA256'],'original artifact digest mismatch'
+          target=pathlib.Path('Build/NativeWorld')
+          assert not target.exists() or not any(target.iterdir()),'unexpected existing assets'
+          target.mkdir(parents=True,exist_ok=True)
+          with zipfile.ZipFile(path) as z:
+              for i in z.infolist():
+                  p=pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and '..' not in p.parts and not stat.S_ISLNK(i.external_attr>>16)
+              z.extractall(target)
+          print('Exact original world ZIP verified and extracted without regeneration.')
+          PY
+          rm "$archive"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          brew install xcodegen
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          xcodegen generate --spec project.yml
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -eu
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V8Device build
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -eu
+          APP=Build/V8Device/Build/Products/NativeRC-iphoneos/VeilLinkNYC.app
+          python3 Tests/Native/check-rc-plist.py "$APP"
+          node Tools/WorldCompiler/verify-native-packs.mjs "$APP/NativeWorld"
+          python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V12-RC1-UNSIGNED-arm64
+          path: Build/V8RC/
+          retention-days: 1
+          if-no-files-found: error
+  ios-ui-smoke:
+    needs: [frozen-provenance, ios-source-check]
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - name: Verify pinned standard ARM64 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes available
+      - name: Download exact original world ZIP and verify raw SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nyc-frozen-world.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$NYC_WORLD_ARTIFACT/zip" -o "$archive"
+          python3 - "$archive" <<'PY'
+          import hashlib,os,pathlib,stat,sys,zipfile
+          path=pathlib.Path(sys.argv[1])
+          h=hashlib.sha256()
+          with path.open('rb') as f:
+              for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+          assert path.stat().st_size==79032262
+          assert h.hexdigest()==os.environ['NYC_WORLD_SHA256'],'original artifact digest mismatch'
+          target=pathlib.Path('Build/NativeWorld')
+          assert not target.exists() or not any(target.iterdir()),'unexpected existing assets'
+          target.mkdir(parents=True,exist_ok=True)
+          with zipfile.ZipFile(path) as z:
+              for i in z.infolist():
+                  p=pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and '..' not in p.parts and not stat.S_ISLNK(i.external_attr>>16)
+              z.extractall(target)
+          print('Exact original world ZIP verified and extracted without regeneration.')
+          PY
+          rm "$archive"
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          brew install xcodegen
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          xcodegen generate --spec project.yml
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/V10UI.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" test
+          mkdir -p Build/V10UIEvidence
+          xcrun xcresulttool get test-results summary --path Build/V10UI.xcresult > Build/V10UIEvidence/summary.json
+          xcrun xcresulttool get test-results tests --path Build/V10UI.xcresult > Build/V10UIEvidence/tests.json
+          python3 Tests/Native/write-ui-evidence.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V12-UI-XCResult
+          path: Build/V10UI.xcresult
+          retention-days: 1
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V12-UI-Evidence
+          path: Build/V10UIEvidence/
+          retention-days: 1
+          if-no-files-found: warn
+  rc-acceptance:
+    needs: [ios-device-rc, ios-visual-smoke, ios-ui-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.NYC_FROZEN_SHA }}
+          persist-credentials: false
+      - name: Check exact source identity
+        run: test "$(git rev-parse HEAD)" = "$NYC_FROZEN_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V12-RC1-UNSIGNED-arm64
+          path: Build/V8RC
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-Simulator-Visual-Evidence
+          path: Build/V8Visual
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V12-UI-Evidence
+          path: Build/V10UIEvidence
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tests/Native/verify-rc-evidence.py
+      - run: |
+          export GITHUB_SHA="$NYC_FROZEN_SHA"
+          python3 Tests/Native/architecture-acceptance.py --report Build/V8RC/architecture-acceptance.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V12-RC1-Automated-Acceptance
+          path: |
+            Build/V8RC/automated-acceptance.json
+            Build/V8RC/architecture-acceptance.json
+          retention-days: 1
+          if-no-files-found: error
