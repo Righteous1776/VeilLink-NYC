@@ -467,6 +467,75 @@ final class V12DiagnosticArchive {
 enum V13AssetLoadQueue {
     static let shared=DispatchQueue(label:"com.zeostudio.nyc.perf10.assets",qos:.userInitiated)
 }
+// Estimate whole-job declared payload. Binary files include upload copies;
+// JSON multiplier is a conservative policy estimate, not measured heap use.
+enum V13BootstrapBudget {
+    static let cap=256*1024*1024
+    enum Fault:Error{case invalidFile,capacity}
+    static func estimate(_ files:[(bytes:Int,multiplier:Int)])throws->Int{
+        var total=0
+        for file in files{
+            guard file.bytes>0,(1...4).contains(file.multiplier) else{throw Fault.invalidFile}
+            guard file.bytes<=(cap-total)/file.multiplier else{throw Fault.capacity}
+            total+=file.bytes*file.multiplier
+        }
+        guard total>0 else{throw Fault.invalidFile}
+        return total
+    }
+    static func estimate(directory:URL,files:[(String,Int)])throws->Int{
+        try estimate(files.map{file in
+            let bytes=try directory.appendingPathComponent(file.0).resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+            return (bytes:bytes,multiplier:file.1)
+        })
+    }
+}
+// Poll-driven startup job: only one attempt per loader, no sleeping on the
+// shared serial worker, no unbounded callback/timer queue. A denied permit is
+// retried at most twice per second by the render owner. Actual asset faults
+// are terminal, not silently retried. Existing startup watchdog remains active.
+final class V13BootstrapLoader<Asset> {
+    private let lock=NSLock()
+    private var running=false,terminal=false
+    private var nextAttempt:Double=0
+    private var reply:Result<Asset,Error>?
+    private let worker:DispatchQueue
+    private let estimate:()->IntResult
+    private let admit:((Int)->(() -> Void)?)?
+    private let load:()->AssetResult
+    private typealias IntResult=Result<Int,Error>
+    private typealias AssetResult=Result<Asset,Error>
+    init(candidate:Bool,estimate:@escaping()->Result<Int,Error>,admit:((Int)->(() -> Void)?)?,load:@escaping()->Result<Asset,Error>){
+        worker=candidate ? V13AssetLoadQueue.shared:DispatchQueue.global(qos:.userInitiated)
+        self.estimate=estimate;self.admit=admit;self.load=load
+    }
+    func poll(now:Double=ProcessInfo.processInfo.systemUptime)->Result<Asset,Error>?{
+        lock.lock()
+        if let result=reply{reply=nil;lock.unlock();return result}
+        guard now.isFinite,!terminal,!running,now>=nextAttempt else{lock.unlock();return nil}
+        running=true;lock.unlock()
+        worker.async{[weak self] in
+            guard let self else{return}
+            if let admit=self.admit{
+                switch self.estimate(){
+                case .failure(let e):self.complete(.failure(e));return
+                case .success(let bytes):
+                    guard let finish=admit(bytes) else{
+                        self.lock.lock();self.running=false
+                        self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
+                        self.lock.unlock();return
+                    }
+                    defer{finish()}
+                    self.complete(self.load())
+                }
+            }else{self.complete(self.load())}
+        }
+        return nil
+    }
+    private func complete(_ result:Result<Asset,Error>){
+        lock.lock();defer{lock.unlock()}
+        reply=result;terminal=true;running=false
+    }
+}
 final class V12ResourceAuthority {
     struct Sample:Codable,Equatable {
         let nearCPU,coarseCPU,nearGPU,coarseGPU,hdr,shadow,metalAllocated,headroom,nearBudget,pendingIO:Int

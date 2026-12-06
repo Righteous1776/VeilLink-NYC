@@ -1154,17 +1154,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
                 return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
             }:nil
+            let reserveBootstrap:((Int)->(() -> Void)?)? = simulation.candidate ? {bytes in
+                ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            }:nil
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
-            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
+            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             streetLights=V9StreetLights(directory:directory,reserve:reserve)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street,reserve:reserve)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline,reserve:reserve)
             terrainRenderer=V8TerrainRenderer(directory:directory,reserve:reserve)
             boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat,reserve:reserve)
-            treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
-            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve)
+            treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
+            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
             simulation.configure(directory:directory,reserve:reserve){[weak self] message in self?.fatal(message)}
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {

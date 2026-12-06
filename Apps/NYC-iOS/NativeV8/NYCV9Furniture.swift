@@ -48,31 +48,33 @@ private final class V9FurnitureAssets {
 }
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
-    private let lock=NSLock()
-    private var reply:Result<V9FurnitureAssets,Error>?
+    private let loader:V13BootstrapLoader<V9FurnitureAssets>
     private var assets:V9FurnitureAssets?
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
     var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        let permit=reserve?(0)
-        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        let worker=reserve == nil ? DispatchQueue.global(qos:.userInitiated):V13AssetLoadQueue.shared
-        worker.async{[weak self,permit] in
-            defer{permit?.finish()}
-            let result=Result{try V9FurnitureAssets(device:device,directory:directory)}
-            guard let self else{return}
-            self.lock.lock();self.reply=result;self.lock.unlock()
-        }
+        let admission:((Int)->(() -> Void)?)?
+        if let reserve,let reserveBootstrap{
+            admission={bytes in
+                guard let permit=reserve(0) else{return nil}
+                guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
+                return {finish();permit.finish()}
+            }
+        }else{admission=nil}
+        loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
+            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("furniture.index.json",4),("furniture-mesh.bin",2),("furniture-poses.bin",2)])}
+        },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
+        _=loader.poll()
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Int{
-        lock.lock();let r=reply;reply=nil;lock.unlock()
+        let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
         instanceCount=0
         guard let a=assets else{return 0}

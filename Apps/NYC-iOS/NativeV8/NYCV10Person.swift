@@ -55,8 +55,7 @@ final class V10PersonRenderer{
     private let crowdPipeline,crowdIKPipeline:MTLRenderPipelineState
     private var crowdRigs=[UInt32:V13PlantedRig]()
     private let flightPipeline:MTLRenderPipelineState
-    private let lock=NSLock()
-    private var reply:Result<V10PersonAssets,Error>?
+    private let loader:V13BootstrapLoader<V10PersonAssets>
     private var assets:V10PersonAssets?
     private var gait:Double=0
     private var runBlend:Double=0
@@ -66,7 +65,7 @@ final class V10PersonRenderer{
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV13DetailedActorFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
@@ -79,18 +78,21 @@ final class V10PersonRenderer{
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
         d.vertexFunction=flightVS;flightPipeline=try device.makeRenderPipelineState(descriptor:d)
-        let permit=reserve?(0)
-        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        let worker=reserve == nil ? DispatchQueue.global(qos:.userInitiated):V13AssetLoadQueue.shared
-        worker.async{[weak self,permit] in
-            defer{permit?.finish()}
-            let r=Result{try V10PersonAssets(device:device,directory:directory)}
-            guard let self else{return}
-            self.lock.lock();self.reply=r;self.lock.unlock()
-        }
+        let admission:((Int)->(() -> Void)?)?
+        if let reserve,let reserveBootstrap{
+            admission={bytes in
+                guard let permit=reserve(0) else{return nil}
+                guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
+                return {finish();permit.finish()}
+            }
+        }else{admission=nil}
+        loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
+            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])}
+        },admit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
+        _=loader.poll()
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
-        lock.lock();let r=reply;reply=nil;lock.unlock()
+        let r=loader.poll()
         if let r{switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
         guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
         let t=max(0,min(1,(walk.speed-1.9)/1.1))

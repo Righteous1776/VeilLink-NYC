@@ -454,3 +454,12 @@ precondition(gpuLedger.reserveAllocation(bytes:1,headroom:0)==nil)
 gpuLarge();gpuLedger.releaseIO(ioFinishTicket)
 precondition(gpuLedger.snapshot().allocationReservedBytes==0 && gpuLedger.snapshot().ioBytes==0)
 print("V13 PERF10 GPU creation reservations: IO cross-admission, aggregate cap, idempotent finish, drain PASS")
+
+let bootstrapCap=V13BootstrapBudget.cap
+let bootstrapSmall=try V13BootstrapBudget.estimate([(bytes:10,multiplier:2),(bytes:30,multiplier:4)])
+let bootstrapExact=try V13BootstrapBudget.estimate([(bytes:bootstrapCap/4,multiplier:4)])
+precondition(bootstrapSmall==140 && bootstrapExact==bootstrapCap)
+for invalid in [[(bytes:0,multiplier:2)],[(bytes:1,multiplier:5)],[(bytes:bootstrapCap,multiplier:2)],[(bytes:bootstrapCap,multiplier:1),(bytes:1,multiplier:1)]]{
+    do{_=try V13BootstrapBudget.estimate(invalid);preconditionFailure("invalid bootstrap budget accepted")}catch{}
+}
+print("V13 PERF10 bootstrap declared file reservation: exact boundary, multiplier and overflow rejection PASS")

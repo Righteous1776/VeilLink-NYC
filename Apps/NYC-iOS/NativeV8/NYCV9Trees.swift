@@ -90,8 +90,7 @@ private extension SIMD4 where Scalar==Float {
 }
 final class V9TreeRenderer {
     private let pipeline:MTLRenderPipelineState
-    private let lock=NSLock()
-    private var reply:Result<V9TreeAssets,Error>?
+    private let loader:V13BootstrapLoader<V9TreeAssets>
     private var assets:V9TreeAssets?
     private var groups=[(type:Int,count:Int,offset:Int)]()
     private var instances:MTLBuffer?
@@ -108,24 +107,27 @@ final class V9TreeRenderer {
     private(set) var cpuBytes=0
     private(set) var triangleCount=0
     var ready:Bool {assets != nil && error==nil}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil)throws {
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws {
         let d=MTLRenderPipelineDescriptor()
         d.vertexFunction=library.makeFunction(name:"nycV9TreeVertex")
         d.fragmentFunction=library.makeFunction(name:"nycV9TreeFragment")
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        let permit=reserve?(0)
-        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        let worker=reserve == nil ? DispatchQueue.global(qos:.userInitiated):V13AssetLoadQueue.shared
-        worker.async{[weak self,permit] in
-            defer{permit?.finish()}
-            let result=Result{try V9TreeAssets(device:device,directory:directory)}
-            guard let self else{return}
-            self.lock.lock();self.reply=result;self.lock.unlock()
-        }
+        let admission:((Int)->(() -> Void)?)?
+        if let reserve,let reserveBootstrap{
+            admission={bytes in
+                guard let permit=reserve(0) else{return nil}
+                guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
+                return {finish();permit.finish()}
+            }
+        }else{admission=nil}
+        loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
+            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("trees.index.json",4),("trees-mesh.bin",2),("trees-atlas.bin",2),("trees-placements.json",4),("world-tree-sites.json",1)])}
+        },admit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
+        _=loader.poll()
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int{
-        lock.lock();let r=reply;reply=nil;lock.unlock()
+        let r=loader.poll()
         if let r {
             pending=0
             switch r {
