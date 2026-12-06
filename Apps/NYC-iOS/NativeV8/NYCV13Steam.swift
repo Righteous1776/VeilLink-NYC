@@ -95,9 +95,11 @@ final class V13SteamRenderer {
             let phase=Double(p.params.x)+time*0.16
             let l=Float(phase-floor(phase))
             let lift=pow(l,0.78)*p.wind.y,drift=pow(l,1.68)*4.6
-            let curl=Float((Double(l*5.4+p.params.z)+time*0.85).truncatingRemainder(dividingBy:2*Double.pi))
+            let phaseCurl=Double(l*5.4+p.params.z)+time*0.85
+            let curl=Float(phaseCurl.truncatingRemainder(dividingBy:2*Double.pi))
+            let verticalCurl=Float((phaseCurl*1.3).truncatingRemainder(dividingBy:2*Double.pi))
             let amp=pow(l,1.15)*0.68
-            let center=origin+SIMD3(p.wind.x*drift-p.wind.z*sin(curl)*amp,lift+cos(curl*1.3)*l*0.25,p.wind.z*drift+p.wind.x*cos(curl)*amp)
+            let center=origin+SIMD3(p.wind.x*drift-p.wind.z*sin(curl)*amp,lift+cos(verticalCurl)*l*0.25,p.wind.z*drift+p.wind.x*cos(curl)*amp)
             let z=simd_dot(center-eye,forward)
             guard z > -6 else{continue}
             let size=(0.88+(4.35-0.88)*pow(l,0.72))*p.params.w
