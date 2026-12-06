@@ -852,3 +852,19 @@ struct V13InteriorState:Codable,Equatable{
         return out
     }
 }
+
+
+// Batch 05J: a completed frame from an older room/domain must not replace
+// a newer presentation even when both receipts belong to the same epoch.
+// Session identity is owned by the enclosing model; epoch validity is
+// checked by the journal before this main-thread reducer is called.
+struct V13DomainReceiptGate {
+    private var epoch:UInt64?
+    private var frame:UInt64=0
+    mutating func accept(epoch next:UInt64,frame id:UInt64)->Bool{
+        guard id>0 else{return false}
+        if let epoch, next<epoch || (next==epoch && id<=frame){return false}
+        epoch=next;frame=id
+        return true
+    }
+}
