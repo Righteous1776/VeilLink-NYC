@@ -1,0 +1,336 @@
+{
+  "batch": "06",
+  "status": "staged_pending_visual_and_runtime_validation",
+  "files": [
+    {
+      "path": "models/LICENSE-CC0.txt",
+      "bytes": 703,
+      "sha256": "d23f51360ca2cd81711bc5b09ddfb28ac94da96d7ca2dbdef12c50f33f35c353",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "License.txt"
+    },
+    {
+      "path": "models/Textures/colormap.png",
+      "bytes": 11428,
+      "sha256": "a48e2962661ae44368ffddf3054f80ed8491d082b757dcc3011184cd9a98b185",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/Textures/colormap.png"
+    },
+    {
+      "path": "models/construction-light.glb",
+      "bytes": 15320,
+      "sha256": "80dd781d6ad1bcb6e07670cc1ce03027031381768aca62b9c7b6e7df99c33650",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/construction-light.glb"
+    },
+    {
+      "path": "models/road-sign-empty-hanging.glb",
+      "bytes": 12072,
+      "sha256": "41021007cd856fada1f372a1f8ed93c229461cfac85ad888e16549e559455b23",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/road-sign-empty-hanging.glb"
+    },
+    {
+      "path": "models/road-sign-object-street.glb",
+      "bytes": 6648,
+      "sha256": "c44690d1d12f1a45dd1a24254fecf95c62c1ba088ef6104d677bf716f2a1cad3",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/road-sign-object-street.glb"
+    },
+    {
+      "path": "models/traffic-light-object-horizontal.glb",
+      "bytes": 11664,
+      "sha256": "882fbe0b1934445282ee4499b354f63b3d837615ffe1898ec679ecbb95cbb3a1",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/traffic-light-object-horizontal.glb"
+    },
+    {
+      "path": "models/traffic-light-object-vertical.glb",
+      "bytes": 12408,
+      "sha256": "0e620c08dd25cd4eee700ff983f35ce2e7ebd20f1027e13b01c020fd961d0730",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/traffic-light-object-vertical.glb"
+    },
+    {
+      "path": "models/traffic-light-hanging.glb",
+      "bytes": 22132,
+      "sha256": "a433ad0e253da289f40a859fd4f3fe35dd6b575804c5f8262fec7fad331b9522",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/traffic-light-hanging.glb"
+    },
+    {
+      "path": "models/road-crossing.glb",
+      "bytes": 8700,
+      "sha256": "eb8575335f77da513add4a5277a7b60cad4886c07966f024b15cf55e5966cde3",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/road-crossing.glb"
+    },
+    {
+      "path": "models/light-square-cross.glb",
+      "bytes": 13512,
+      "sha256": "0492d4389579336c0385e3e786bff351be43434b8a2805fb09aa380e28e2d108",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney City Kit Roads 2.2",
+      "archive_sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "archive_member": "Models/GLB format/light-square-cross.glb"
+    },
+    {
+      "path": "sfx/LICENSE-CC0.txt",
+      "bytes": 574,
+      "sha256": "f7966c773bbed0eca6a9c75081c44a178b38eae112724dbb5fdfbd4192d118a9",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "License.txt"
+    },
+    {
+      "path": "sfx/back_001.ogg",
+      "bytes": 6997,
+      "sha256": "07db973f79f6ae0f2edc34561e7592e24d0577455919fb602cb8ecc0da991dcf",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/back_001.ogg"
+    },
+    {
+      "path": "sfx/click_001.ogg",
+      "bytes": 4876,
+      "sha256": "ccfb7fa0cccdd9faec0eb16033c732b1e308d139d80f799161495d58f7adcdb9",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/click_001.ogg"
+    },
+    {
+      "path": "sfx/confirmation_001.ogg",
+      "bytes": 8968,
+      "sha256": "063564703b6094d70718a3e787a55cc9141611e4ecd6b6637f8828f79b4a8c3a",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/confirmation_001.ogg"
+    },
+    {
+      "path": "sfx/drop_001.ogg",
+      "bytes": 5859,
+      "sha256": "692ee3a6f1821402ca649ff735bee9591dc4846c8098fc7d6a90fd15fa57c1af",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/drop_001.ogg"
+    },
+    {
+      "path": "sfx/error_001.ogg",
+      "bytes": 7373,
+      "sha256": "46e67425d16339772e8d328fb36a49426c9467418686e11beeb71ff84b0f6433",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/error_001.ogg"
+    },
+    {
+      "path": "sfx/select_001.ogg",
+      "bytes": 5468,
+      "sha256": "aec0c31ea934a35936ae0d2ab8fac8123c93aa5647f935853a58dbaf90278b7a",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/select_001.ogg"
+    },
+    {
+      "path": "sfx/switch_001.ogg",
+      "bytes": 6753,
+      "sha256": "3b74efad87f1e69dbd1d05c5ad952ab90859b5a3d11da6ec5bd79b4f03b42afa",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/switch_001.ogg"
+    },
+    {
+      "path": "sfx/tick_001.ogg",
+      "bytes": 4497,
+      "sha256": "9d057b918024c787bbe6c00beed13a7ef72a3fa0c259add3cef36582792f4230",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "archive": "Kenney Interface Sounds",
+      "archive_sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "archive_member": "Audio/tick_001.ogg"
+    },
+    {
+      "path": "animation/LICENSE-CC0.txt",
+      "bytes": 332,
+      "sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+      "source": "https://quaternius.itch.io/universal-animation-library",
+      "author": "Quaternius",
+      "license": "CC0-1.0",
+      "archive": "Quaternius Universal Animation Library Standard",
+      "archive_sha256": "cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724",
+      "archive_member": "Universal Animation Library[Standard]/License.txt"
+    },
+    {
+      "path": "animation/UAL1_Standard.glb",
+      "bytes": 7618436,
+      "sha256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997",
+      "source": "https://quaternius.itch.io/universal-animation-library",
+      "author": "Quaternius",
+      "license": "CC0-1.0",
+      "archive": "Quaternius Universal Animation Library Standard",
+      "archive_sha256": "cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724",
+      "archive_member": "Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb",
+      "clips": 43,
+      "note": "In-place version; retarget and test before integrating."
+    },
+    {
+      "path": "animation/UPSTREAM-README.txt",
+      "bytes": 702,
+      "sha256": "ccd02718886b5a57f10f0a8911a38cfe10c36880e1d6dfa3445923fba32d2a72",
+      "source": "https://quaternius.itch.io/universal-animation-library",
+      "author": "Quaternius",
+      "license": "CC0-1.0",
+      "archive": "Quaternius Universal Animation Library Standard",
+      "archive_sha256": "cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724",
+      "archive_member": "Universal Animation Library[Standard]/README.txt"
+    },
+    {
+      "path": "materials/red-brick/red_brick_diff_1k.jpg",
+      "bytes": 766044,
+      "sha256": "6dea3a2b5a3185ff48d299d182c405a9f787129d79677792db6de4afd81c47f6",
+      "source": "https://polyhaven.com/a/red_brick",
+      "author": "Rob Tuytel / Poly Haven",
+      "license": "CC0-1.0",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_diff_1k.jpg",
+      "color_space": "sRGB"
+    },
+    {
+      "path": "materials/red-brick/red_brick_nor_gl_1k.jpg",
+      "bytes": 1052038,
+      "sha256": "99bd2c60dfdb02b011cc3551bd9ab51d9b0be2807e3ba8f7a53c8a4c945b2f87",
+      "source": "https://polyhaven.com/a/red_brick",
+      "author": "Rob Tuytel / Poly Haven",
+      "license": "CC0-1.0",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_nor_gl_1k.jpg",
+      "color_space": "linear"
+    },
+    {
+      "path": "materials/red-brick/red_brick_rough_1k.jpg",
+      "bytes": 178614,
+      "sha256": "9bc9ece8264eb53d6f290bd2950ece5e462f83ce9e65b945fb1caf9972973ab9",
+      "source": "https://polyhaven.com/a/red_brick",
+      "author": "Rob Tuytel / Poly Haven",
+      "license": "CC0-1.0",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_rough_1k.jpg",
+      "color_space": "linear"
+    },
+    {
+      "path": "lighting/urban_street_01_1k.exr",
+      "bytes": 1902015,
+      "sha256": "5576aef99638d30d8266dc3a8bf7a731b0c25b0843b03439373c976ac10e0f9e",
+      "source": "https://polyhaven.com/a/urban_street_01",
+      "author": "Andreas Mischok / Poly Haven",
+      "license": "CC0-1.0",
+      "download": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/1k/urban_street_01_1k.exr",
+      "note": "1024×512. London overcast capture for diffuse/reflection lighting and scene reference."
+    },
+    {
+      "path": "music/jazz.ogg",
+      "bytes": 1369162,
+      "sha256": "97f967ff80cc68befdd3b8b195e18219e740cf7036ce8d38d9196765f4e59592",
+      "source": "https://opengameart.org/content/jazz-1",
+      "author": "Julie Damsgaard / Spring Spring",
+      "license": "CC0-1.0",
+      "download": "https://opengameart.org/sites/default/files/jazz_2.ogg",
+      "note": "72-second candidate; loop transition untested."
+    },
+    {
+      "path": "type/BarlowCondensed-SemiBold.ttf",
+      "bytes": 109428,
+      "sha256": "7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9",
+      "source": "https://github.com/google/fonts/tree/main/ofl/barlowcondensed",
+      "author": "The Barlow Project Authors",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "type/OFL.txt",
+      "bytes": 4377,
+      "sha256": "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f",
+      "source": "https://github.com/google/fonts/blob/main/ofl/barlowcondensed/OFL.txt",
+      "author": "The Barlow Project Authors",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "reference/times-square-muted.webm",
+      "bytes": 4754564,
+      "sha256": "bff3c931f7dd53d8ced9c705959c6b889b00820b284e04cdb81ebf1ac4d2b266",
+      "source": "https://commons.wikimedia.org/wiki/File:Time_Square_Video_by_Don_Ramey_Logan.webm",
+      "author": "Don Ramey Logan",
+      "license": "CC-BY-SA-4.0",
+      "original_sha256": "466529cff6819f16ecaf73a835ceeaf108577cc456650318ceb3cef7b05d94a5",
+      "changes": "Audio stream removed; video stream copied without re-encoding.",
+      "note": "1.64-second scene reference. Keep this as a separately credited media work; no runtime integration."
+    },
+    {
+      "path": "reference/TIMES-SQUARE-ATTRIBUTION.txt",
+      "bytes": 474,
+      "sha256": "ee5a6371d6194f91660cbb87dcd9c381a1e93f38473ccf5c7b7f97a236c037b1",
+      "source": "https://commons.wikimedia.org/wiki/File:Time_Square_Video_by_Don_Ramey_Logan.webm",
+      "author": "Don Ramey Logan (video)",
+      "license": "CC-BY-SA-4.0",
+      "note": "Attribution notice for accompanying video."
+    }
+  ]
+}
