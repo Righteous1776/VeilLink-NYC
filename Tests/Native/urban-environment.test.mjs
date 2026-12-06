@@ -142,3 +142,23 @@ test('source water reflection geography conserves slabs and paired shoreline con
  assert.deepEqual(buildWaterReflection(source,reflectionGeo),g);
  assert.throws(()=>buildWaterReflection(source.replace('  // A shoreline x(z)','  // changed anchor'),reflectionGeo),/anchor/);
 });
+
+import {bakeSteamCloud,validateSteamParticles} from '../../Tools/WorldCompiler/steam-source.mjs';
+test('original steam cloud and authored particles conserve source data',async()=>{
+ const source=await readFile('Engine/Scene/js/tsl-materials.js','utf8');
+ const a=bakeSteamCloud(source),b=bakeSteamCloud(source);
+ assert.equal(a.length,9);assert.equal(a.reduce((n,l)=>n+l.length,0),349524);
+ for(let i=0;i<9;i++)assert.deepEqual(a[i],b[i]);
+ assert.equal(a[0][3],0);
+ assert.ok(a[0].some((v,i)=>i%4===3&&v>0));
+ const st=await readFile('Engine/Scene/js/street-details.js','utf8');
+ const locations=st.slice(st.indexOf('  const steamLocations = ['),st.indexOf('  const steamOrangeMat'));
+ const arrays=st.slice(st.indexOf('  const puffsPerStack = 36;'),st.indexOf('  const orangeMatrices'));
+ const loop=st.slice(st.indexOf('    for (let p = 0; p < puffsPerStack; p++) {'),st.indexOf('  addMatrixArrayInstanced(unitCyl, steamOrangeMat'));
+ const rows=new Function('fromOldFrame','LANDMARK_SITES',locations+arrays+
+  'for(let sIdx=0;sIdx<steamLocations.length;sIdx++){const {x:sx,z:sz,windX,windZ}=steamLocations[sIdx];'+loop+
+  'return Array.from({length:totalSteamSprites},(_,i)=>[...smokeOriginArr.slice(i*3,i*3+3),0,...smokeWindArr.slice(i*3,i*3+3),0,...smokeParamsArr.slice(i*4,i*4+4)]);')(reflectionGeo.fromOldFrame,reflectionGeo.LANDMARK_SITES);
+ assert.equal(validateSteamParticles(rows).length,504);
+ rows[0][8]=.9;
+ assert.throws(()=>validateSteamParticles(rows),/source steam particle/);
+});
