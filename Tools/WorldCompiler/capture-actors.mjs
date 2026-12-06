@@ -266,7 +266,25 @@ globalThis.nycCaptureActors=()=>{
   add(motor,new THREE.SphereGeometry(1,20,12),mat(0xffedc1),0,.96,.78,.13,.11,.065);
   add(motor,new THREE.SphereGeometry(1,16,12),mat(0xe63c32),0,.76,-.86,.12,.05,.04);
   add(motor,new THREE.SphereGeometry(1,20,12),paint,0,.65,-.73,.20,.09,.25);
-  const motorMesh=flatten(motor,new Map([[front,1],[rear,2]]));
+  const motorGroups=new Map([[front,1],[rear,2]]);
+  const motorBaseVertices=flatten(motor,motorGroups).length/12;
+  // V13 09D: close-inspection fittings on the existing fictional motorcycle.
+  // Append only root/body geometry; preserve wheel groups and rider anchors.
+  const mirror=mat(0x91a6b1),trim=mat(0x58666e);
+  for(const side of [-1,1]){
+    add(motor,new THREE.BoxGeometry(.025,.16,.025),metal,side*.26,1.10,.53,1,1,1,0,-side*.22);
+    add(motor,new THREE.BoxGeometry(.12,.065,.028),mirror,side*.28,1.18,.53);
+    add(motor,new THREE.BoxGeometry(.11,.036,.055),rubber,side*.24,1.02,.53);
+    add(motor,new THREE.BoxGeometry(.13,.035,.055),trim,side*.22,.44,-.22);
+    add(motor,new THREE.BoxGeometry(.028,.12,.19),trim,side*.18,.48,-.05);
+  }
+  add(motor,new THREE.BoxGeometry(.12,.022,.12),metal,0,1.055,.13);
+  add(motor,new THREE.BoxGeometry(.16,.065,.08),rubber,0,1.07,.55);
+  add(motor,new THREE.BoxGeometry(.135,.015,.065),mirror,0,1.11,.55);
+  add(motor,new THREE.BoxGeometry(.23,.035,.16),trim,0,.79,-.87);
+  const motorMesh=flatten(motor,motorGroups);
+  const motorDetailVertices=motorMesh.length/12-motorBaseVertices;
+  if(motorDetailVertices!==14*36)throw Error('V13 motorcycle detail span mismatch');
   const rider=new PersonRig({seed:12.8,scale:1,girth:1,hair:.2});
   const bikePose=[],motorPose=[];
   for(let i=0;i<48;i++){
@@ -284,7 +302,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose,motorBaseVertices,motorDetailVertices}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
