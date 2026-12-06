@@ -271,7 +271,7 @@ final class V8ActorRenderer {
         encoder.setRenderPipelineState(flarePipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
         var u=params,m=mode
         // Native projection uses 60 degree vertical FOV, unlike browser FOV.
-        var pixelScale=Float(2.0/sqrt(3.0))/Float(max(360,height))
+        var pixelScale:Float=1.154700538/Float(max(360,height))
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
         encoder.setVertexBytes(&pixelScale,length:4,index:4)
         flareInstances.withUnsafeBufferPointer{ptr in
