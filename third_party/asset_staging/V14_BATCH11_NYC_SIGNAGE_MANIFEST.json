@@ -1,0 +1,137 @@
+{
+  "batch": "11",
+  "status": "asset_staging",
+  "selection": "NYC street-name graphics and documented real Manhattan examples; generic billboard and camera meshes retained separately.",
+  "files": [
+    {
+      "path": "models/billboard/billboard.glb",
+      "bytes": 1335236,
+      "sha256": "7c649646d6b494b24c88d6abcbfdee68ac6be1de82c675846a3f1cee92e5950a",
+      "source": "https://grab3d.com/models/city/billboard/",
+      "author": "Grab3D",
+      "license": "CC0-1.0",
+      "kind": "generic_billboard_model",
+      "scope": "Off-the-shelf billboard geometry. Actual Times Square placement is represented by the separate reference photo."
+    },
+    {
+      "path": "models/security-camera/security_camera_01_1k.gltf",
+      "bytes": 4743,
+      "sha256": "d2468fe353cd9f992a5549709cf9efcfae67e9fd17f80bf7ff3866e2881dd2ae",
+      "source": "https://polyhaven.com/a/security_camera_01",
+      "author": "Alexander Otterbeck (model and textures); Yann Kervran (rigging) / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "e155ea9e3cd650c89904abd79b07a54c"
+    },
+    {
+      "path": "models/security-camera/security_camera_01.bin",
+      "bytes": 386836,
+      "sha256": "c43dd3576213c169d1b3a9968788c0da2d14073e59c7d2503bc230c05042bb21",
+      "source": "https://polyhaven.com/a/security_camera_01",
+      "author": "Alexander Otterbeck (model and textures); Yann Kervran (rigging) / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "e48ddbe564323963c0c37e29b4d0ca4b"
+    },
+    {
+      "path": "models/security-camera/textures/security_camera_01_diff_1k.jpg",
+      "bytes": 521174,
+      "sha256": "572968d8c693682aa5c87d59428e1db234b0d81ec620af8a019c72e3f011d53f",
+      "source": "https://polyhaven.com/a/security_camera_01",
+      "author": "Alexander Otterbeck (model and textures); Yann Kervran (rigging) / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "a88344425885875615f1b276fc6f312e"
+    },
+    {
+      "path": "models/security-camera/textures/security_camera_01_arm_1k.jpg",
+      "bytes": 530966,
+      "sha256": "68bb728aff5af6bd4141201cd221c7e17ef537f49978c321b0e183677f8877ba",
+      "source": "https://polyhaven.com/a/security_camera_01",
+      "author": "Alexander Otterbeck (model and textures); Yann Kervran (rigging) / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "0e0eea7f2bfb87f38d24304797336a6d"
+    },
+    {
+      "path": "models/security-camera/textures/security_camera_01_nor_gl_1k.jpg",
+      "bytes": 315604,
+      "sha256": "80e791da5d975177d16d5f30202deac0b262ffe6b13311605c09c630b93d0de5",
+      "source": "https://polyhaven.com/a/security_camera_01",
+      "author": "Alexander Otterbeck (model and textures); Yann Kervran (rigging) / Poly Haven",
+      "license": "CC0-1.0",
+      "upstream_md5": "8476d7209627fe850d9926992f39ed0d"
+    },
+    {
+      "path": "sign-faces/broadway.svg",
+      "bytes": 12841,
+      "sha256": "8236c3bce75b182ca73b8c2ca7ea97c5207e9c9fc540aa3ffc9202218c3fc380",
+      "source": "https://commons.wikimedia.org/wiki/File:NYCDOT_Broadway_Sign_(2).svg",
+      "author": "Overpush~commonswiki (credited by Commons)",
+      "license": "Public domain dedication (PD-self)",
+      "kind": "street_sign_vector",
+      "scope": "Re-creation of NYC street-name signage on Commons."
+    },
+    {
+      "path": "sign-faces/west-47-st.svg",
+      "bytes": 56268,
+      "sha256": "b392768a70052f5a434ee797818c9d112cc8b8de1e0d67671d6f8062c7f8557b",
+      "source": "https://commons.wikimedia.org/wiki/File:NYCDOT_W47_ST_Sign.svg",
+      "author": "Overpush~commonswiki (credited by Commons)",
+      "license": "Public domain dedication (PD-self)",
+      "kind": "street_sign_vector",
+      "scope": "Re-creation of NYC street-name signage on Commons."
+    },
+    {
+      "path": "sign-faces/east-broadway.svg",
+      "bytes": 874,
+      "sha256": "55c2c73cdd0f7b71c146e4e2f338ac90cdf6aa0e0781ae8f09e0349e7f336c78",
+      "source": "https://commons.wikimedia.org/wiki/File:NYCDOT_East_Broadway_Sign.svg",
+      "author": "C16sh (based on NYCDOT specs)",
+      "license": "Public domain dedication (PD-self)",
+      "kind": "street_sign_vector",
+      "scope": "Re-creation of NYC street-name signage on Commons."
+    },
+    {
+      "path": "reference/times-square-wikipedia-billboard-2026.jpg",
+      "bytes": 1210219,
+      "sha256": "831082c4e5229b267a34f1027ba6f2095d858c0af8de9caf91c752ad46022fd5",
+      "source": "https://commons.wikimedia.org/wiki/File:Wikipedia_Times_Square_Billboard_03.jpg",
+      "author": "Wikimedia Foundation",
+      "license": "CC-BY-SA-4.0",
+      "kind": "reference_photo",
+      "dimensions": [
+        2014,
+        3580
+      ],
+      "changes": "None",
+      "scope": "Real March 2026 campaign and placement reference. Original photograph; project runtime display rights for depicted marks and adjacent ads were not separately cleared."
+    },
+    {
+      "path": "reference/1700-broadway-public-access-plaques.jpg",
+      "bytes": 8270121,
+      "sha256": "57179feea4d213b93b412d00d4f52c1b1b7ed54ac2f9ad3dbd7af4d87f0dff41",
+      "source": "https://commons.wikimedia.org/wiki/File:53rd_St_Bway_7th_Av_06_-_1700_Broadway.jpg",
+      "author": "Tdorante10",
+      "license": "CC-BY-SA-4.0",
+      "kind": "reference_photo",
+      "dimensions": [
+        5152,
+        3864
+      ],
+      "changes": "None",
+      "scope": "Public-access plaques at a real Manhattan building, for sign layout and mounting reference."
+    },
+    {
+      "path": "reference/97-trinity-place-entrance.jpg",
+      "bytes": 3051751,
+      "sha256": "bd6a7e73ae4c67432f1ffd411279221af796080f98481b494b52e6b427f2a608",
+      "source": "https://commons.wikimedia.org/wiki/File:United-States-Realty-Building-97-Trinity-Place-entrance.jpg",
+      "author": "DutchTreat / Wikimedia Commons",
+      "license": "CC-BY-SA-4.0",
+      "kind": "reference_photo",
+      "dimensions": [
+        2777,
+        2747
+      ],
+      "changes": "None",
+      "scope": "Real Financial District commercial entrance; reference for façade and plaque placement."
+    }
+  ]
+}
