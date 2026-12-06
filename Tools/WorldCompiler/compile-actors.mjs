@@ -67,6 +67,9 @@ for(const [name,mesh] of [['bike',ride.bikeMesh],['motorcycle',ride.motorMesh]])
  const b=binaryFloats(mesh);await writeFile(resolve(out,name+'.bin'),b);
  index.ride[name]={vertices:mesh.length/12,bytes:b.length,sha256:sha(b)};
 }
+if(!Number.isInteger(ride.motorBaseVertices)||ride.motorBaseVertices<=0||ride.motorBaseVertices%3||ride.motorDetailVertices!==504||ride.motorBaseVertices+ride.motorDetailVertices!==index.ride.motorcycle.vertices)throw Error('V13 motorcycle detail accounting');
+index.ride.motorcycle.baseVertices=ride.motorBaseVertices;
+index.ride.motorcycle.detailVertices=ride.motorDetailVertices;
 const rider=binaryFloats([...ride.bikePose,...ride.motorPose]);
 await writeFile(resolve(out,'rider-poses.bin'),rider);
 index.ride.poses={bytes:rider.length,sha256:sha(rider),frames:49};
