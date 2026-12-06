@@ -145,7 +145,7 @@ jobs:
           cmp Build/NativeWorld/suv.bin "$APP/NativeWorld/suv.bin"
           cmp Build/NativeWorld/bus.bin "$APP/NativeWorld/bus.bin"
           cmp Build/NativeWorld/bus-sign.rgba "$APP/NativeWorld/bus-sign.rgba"
-          for f in source-artwork.index.json billboards.rgba plates.rgba stores.rgba; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
+          for f in source-artwork.index.json billboards.rgba plates.rgba stores.rgba water-wave.index.json water-wave.rgba16f; do cmp "Build/NativeWorld/$f" "$APP/NativeWorld/$f"; done
           cmp Build/NativeWorld/pedestrian-routes.json "$APP/NativeWorld/pedestrian-routes.json"
           cmp Build/NativeWorld/person-mesh.bin "$APP/NativeWorld/person-mesh.bin"
           cmp Build/NativeWorld/person-poses.bin "$APP/NativeWorld/person-poses.bin"
@@ -304,6 +304,7 @@ jobs:
       - run: python Tools/WorldCompiler/capture-actors.py
       - run: node Tools/WorldCompiler/compile-actors.mjs
       - run: python Tools/WorldCompiler/bake-source-artwork.py
+      - run: node Tools/WorldCompiler/bake-water-wave.mjs
       - run: node Tools/WorldCompiler/capture-boroughs.mjs
       - run: python Tools/WorldCompiler/capture-boroughs.py
       - run: node Tools/WorldCompiler/compile-boroughs.mjs
