@@ -29,7 +29,8 @@ final class V8ActorRenderer {
     private let pipeline:MTLRenderPipelineState
     private let glassPipeline:MTLRenderPipelineState
     private let glassDepth:MTLDepthStencilState
-    private let contactPipeline:MTLRenderPipelineState
+    private let contactPipeline,flarePipeline:MTLRenderPipelineState
+    private var flareInstances=[SIMD4<Float>]()
     private var contactInstances=[SIMD4<Float>]()
     private var nearBusGlass:[SIMD4<Float>]=[]
     private let signalPipeline:MTLRenderPipelineState
@@ -57,6 +58,11 @@ final class V8ActorRenderer {
         guard let contactVS=library.makeFunction(name:"nycV13ContactVertex"),let contactFS=library.makeFunction(name:"nycV13ContactFragment") else{throw V8PackError.invalid("Vehicle contact shader")}
         desc.vertexFunction=contactVS;desc.fragmentFunction=contactFS
         contactPipeline=try device.makeRenderPipelineState(descriptor:desc)
+        guard let flareVS=library.makeFunction(name:"nycV13FlareVertex"),let flareFS=library.makeFunction(name:"nycV13FlareFragment") else{throw V8PackError.invalid("Vehicle flare shader")}
+        desc.vertexFunction=flareVS;desc.fragmentFunction=flareFS
+        attachment.sourceRGBBlendFactor = .one;attachment.destinationRGBBlendFactor = .one
+        attachment.sourceAlphaBlendFactor = .zero;attachment.destinationAlphaBlendFactor = .one
+        flarePipeline=try device.makeRenderPipelineState(descriptor:desc)
         guard let sv=library.makeFunction(name:"nycV13SignalVertex"),let sf=library.makeFunction(name:"nycV13SignalFragment") else {throw V8PackError.invalid("Traffic signal shader unavailable")}
         let sd=MTLRenderPipelineDescriptor()
         sd.vertexFunction=sv;sd.fragmentFunction=sf
@@ -79,6 +85,7 @@ final class V8ActorRenderer {
               driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
+        flareInstances.removeAll(keepingCapacity:true)
         guard let assets else { return 0 }
         if buffer==nil {
             buffer=assets.mesh.withUnsafeBytes { raw in
@@ -155,6 +162,11 @@ final class V8ActorRenderer {
             else if kind==2 {suvs.append(contentsOf:[pose,state])}
             else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state])}
+            if mode.w<0.5 && kind != 3 {
+                // Only real accepted moving traffic poses; no invented highway cars.
+                flareInstances.append(pose)
+                flareInstances.append(SIMD4(kind==2 ? 1:0,0,0,0))
+            }
             if b>0{brakeCount+=1}
         }
         if let parked,parked.valid,ready.contains(V8CellID(x:Int32(floor(parked.x/64)),z:Int32(floor(parked.z/64)))) {
@@ -225,7 +237,7 @@ final class V8ActorRenderer {
                 }
             }
         }
-        if firstPersonSedan && drive.ready != 0 && mode.z<0 && showSignals {
+        if firstPersonSedan && drive.ready != 0 && mode.z<0 && mode.w<0.5 {
             // World-space geometry with shared camera and scene depth. No HUD overlay.
             var cockpit=SIMD4<Float>(Float.pi-Float(drive.heading),Float(drive.groundY),Float(abs(drive.speed)),Float(dynamics.steering))
             encoder.setRenderPipelineState(cockpitPipeline)
@@ -251,6 +263,26 @@ final class V8ActorRenderer {
             }
         }
         return contactInstances.count
+    }
+    /// Source additive lamp flares, bound to the accepted native traffic
+    /// snapshot; no extra physics or distant traffic population.
+    func drawLampFlares(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,height:Int,night:Float)->Int{
+        guard mode.w<0.5,night>0.65,!flareInstances.isEmpty,height>0 else{return 0}
+        encoder.setRenderPipelineState(flarePipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
+        var u=params,m=mode
+        // Native projection uses 60 degree vertical FOV, unlike browser FOV.
+        var pixelScale=Float(2.0/sqrt(3.0))/Float(max(360,height))
+        encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
+        encoder.setVertexBytes(&pixelScale,length:4,index:4)
+        flareInstances.withUnsafeBufferPointer{ptr in
+            guard let p=ptr.baseAddress else{return}
+            for start in stride(from:0,to:ptr.count,by:256){
+                let count=min(256,ptr.count-start)
+                encoder.setVertexBytes(p.advanced(by:start),length:count*16,index:2)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:24,instanceCount:count/2)
+            }
+        }
+        return flareInstances.count*4
     }
     // After other opaque geometry and bus glass: the near windshield
     // blends against the actual scene; it never writes depth.
