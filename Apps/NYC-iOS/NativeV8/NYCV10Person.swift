@@ -52,7 +52,8 @@ private final class V10PersonAssets{
 final class V10PersonRenderer{
     private let pipeline:MTLRenderPipelineState
     private let ridePipeline:MTLRenderPipelineState
-    private let crowdPipeline:MTLRenderPipelineState
+    private let crowdPipeline,crowdIKPipeline:MTLRenderPipelineState
+    private var crowdRigs=[UInt32:V13PlantedRig]()
     private let flightPipeline:MTLRenderPipelineState
     private let lock=NSLock()
     private var reply:Result<V10PersonAssets,Error>?
@@ -72,6 +73,8 @@ final class V10PersonRenderer{
         pipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let crowdVS=library.makeFunction(name:"nycV12CrowdVertex") else{throw V8PackError.invalid("Crowd shader")}
         d.vertexFunction=crowdVS;crowdPipeline=try device.makeRenderPipelineState(descriptor:d)
+        guard let liveVS=library.makeFunction(name:"nycV13CrowdIKVertex") else{throw V8PackError.invalid("Crowd IK shader")}
+        d.vertexFunction=liveVS;crowdIKPipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let rideVS=library.makeFunction(name:"nycV10RideVertex") else{throw V8PackError.invalid("Ride shader")}
         d.vertexFunction=rideVS;ridePipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let flightVS=library.makeFunction(name:"nycV10FlightVertex") else{throw V8PackError.invalid("Flight shader")}
@@ -130,13 +133,34 @@ final class V10PersonRenderer{
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
     }
-    func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>)->Int{
-        guard let a=assets else{return 0}
-        var instances:[SIMD4<Float>]=[]
-        var identities:[UInt32]=[]
-        for p in poses {
-            let cell=V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
-            guard ready.contains(cell) else{continue}
+    func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>,dt:Double)->Int{
+        guard let a=assets else{crowdRigs.removeAll();return 0}
+        var instances:[SIMD4<Float>]=[],liveOrigins:[SIMD4<Float>]=[],liveBones:[SIMD4<Float>]=[]
+        var identities:[UInt32]=[],liveIDs:[UInt32]=[]
+        let eligible=poses.filter{p in
+            guard [p.x,p.z,p.heading,p.speed,p.distance,p.elevation].allSatisfy({$0.isFinite}),
+                  abs(p.x)<=100000,abs(p.z)<=100000,p.speed>=0,p.distance>=0 else{return false}
+            return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64))))
+        }
+        // Elevated boarding/onboard actors retain the existing clip path;
+        // their surface moves with the bus, not the world-space sidewalk.
+        let candidates=eligible.filter{abs($0.elevation)<0.001}.map{p in
+            (id:p.id,distance:hypot(p.x-Double(params.x),p.z-Double(params.y)))
+        }
+        let active=mode.w<0.5 ? Set(V13CrowdIKSelection.choose(candidates,previous:Set(crowdRigs.keys))):Set<UInt32>()
+        crowdRigs=crowdRigs.filter{active.contains($0.key)}
+        for p in eligible {
+            if active.contains(p.id) && abs(p.elevation)<0.001{
+                var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536)
+                let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.elevation,heading:Double.pi-p.heading,dt:dt)
+                if bones.count==30{
+                    crowdRigs[p.id]=rig
+                    liveIDs.append(p.id);liveOrigins.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),0))
+                    liveBones.append(contentsOf:bones)
+                    continue
+                }
+                crowdRigs.removeValue(forKey:p.id)
+            }
             let running=p.speed>2.5
             let count=running ? a.index.runFrames:a.index.walkFrames
             let start=running ? 1+a.index.walkFrames:1
@@ -147,7 +171,7 @@ final class V10PersonRenderer{
             instances.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
             instances.append(SIMD4(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
-        guard !instances.isEmpty else{return 0}
+        guard !instances.isEmpty || !liveIDs.isEmpty else{return 0}
         var u=params,m=mode
         encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
@@ -165,7 +189,25 @@ final class V10PersonRenderer{
                 }
             }
         }
-        return a.index.vertices/3*(instances.count/2)
+        if !liveIDs.isEmpty{
+            encoder.setRenderPipelineState(crowdIKPipeline)
+            // Eight actors x 480 bytes = 3840 bytes, under Metal's 4 KiB cap.
+            liveBones.withUnsafeBufferPointer{bones in
+                liveOrigins.withUnsafeBufferPointer{origins in
+                    liveIDs.withUnsafeBufferPointer{ids in
+                        guard let b=bones.baseAddress,let o=origins.baseAddress,let id=ids.baseAddress else{return}
+                        for start in stride(from:0,to:ids.count,by:8){
+                            let count=min(8,ids.count-start)
+                            encoder.setVertexBytes(b.advanced(by:start*30),length:count*480,index:2)
+                            encoder.setVertexBytes(o.advanced(by:start),length:count*16,index:4)
+                            encoder.setVertexBytes(id.advanced(by:start),length:count*4,index:5)
+                            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices,instanceCount:count)
+                        }
+                    }
+                }
+            }
+        }
+        return a.index.vertices/3*(instances.count/2+liveIDs.count)
     }
     func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool)->Int{
         guard let a=assets,visible else{return 0}
