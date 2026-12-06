@@ -299,7 +299,12 @@ var pavilion=V13InteriorState()
 precondition(pavilion.valid && pavilion.interaction == .exit)
 for room in V13InteriorRoom.allCases{
     let mesh=V13InteriorState.mesh(room)
-    precondition(mesh.count%3==0 && mesh.count/3>100 && mesh.count/3<=4096)
+    // V13 09D3: detailed per-room geometry remains in the existing bounded
+    // single-room budget. Material and fixture diversity must survive packing.
+    precondition(mesh.count%3==0 && mesh.count/3>700 && mesh.count/3<=4096)
+    let colors=Set(mesh.map{UInt32($0.w)})
+    precondition([UInt32(0x747c80),0x5b6265,0x9b968b,0xfefdf1,0x53646b].allSatisfy{colors.contains($0)})
+    precondition(mesh.allSatisfy{abs($0.x)<=5.2 && abs($0.z)<=6.2 && $0.y>=room.floor-0.3 && $0.y<=room.floor+3.6})
     precondition(mesh.allSatisfy{$0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite})
     precondition(pavilion.room==room)
     pavilion.x=0;pavilion.z=0
