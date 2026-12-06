@@ -15,8 +15,9 @@ with sync_playwright() as p:
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.add_script_tag(path=str(root/"scenery.js"))
         print("Scenery capture: generating original geometry",flush=True)
-        capture=transfer(page,root/"scenery.json",progress=lambda msg: print(msg,flush=True))
-        if errors: raise RuntimeError(errors)
+        def check_errors():
+            if errors: raise RuntimeError(errors)
+        capture=transfer(page,root/"scenery.json",progress=lambda msg: print(msg,flush=True),check_errors=check_errors)
         print("Original park/bridge capture:",capture["stats"],flush=True)
     finally:
         browser.close()
