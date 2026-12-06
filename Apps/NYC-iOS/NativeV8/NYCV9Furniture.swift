@@ -92,18 +92,10 @@ final class V9FurnitureRenderer {
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
             if proxy || detail{
-                // Same packed Float32 origin and strict 30m predicate as
-                // the vertex shader. No discarded LOD vertices submitted.
+                // Packed Float32 anchor is identical across both LODs.
+                // No discarded LOD vertices are submitted.
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
-                var start:Int?=nil
-                for i in 0..<g.count{
-                    let pose=records[i*5+3],dx=pose.x-params.x,dz=pose.z-params.y
-                    let near=dx*dx+dz*dz<900
-                    if near==detail{
-                        if start==nil{start=i}
-                    }else if let first=start{submit(first,i-first);start=nil}
-                }
-                if let first=start{submit(first,g.count-first)}
+                V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:detail,origin:{records[$0*5+3]},submit:submit)
             }else{submit(0,g.count)}
         }
         return triangles
