@@ -2,13 +2,14 @@ import {build} from 'esbuild';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
-import {extractTowerGeometry,extractEscapeGeometry,buildBuildingDetailTemplates} from './building-details.mjs';
+import {extractTowerGeometry,extractEscapeGeometry,extractEscapeProxy,buildBuildingDetailTemplates} from './building-details.mjs';
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
 const hits={street:0,grid:0,paint:0};
 const buildingBlocks=JSON.parse(await readFile(resolve(out,'building-details.json'),'utf8'));
 const towerSource=extractTowerGeometry(await readFile(resolve(root,'buildings.js'),'utf8'));
-const escapeSource=extractEscapeGeometry(await readFile(resolve(root,'fire-escapes.js'),'utf8'));
+const escapeText=await readFile(resolve(root,'fire-escapes.js'),'utf8');
+const escapeSource=extractEscapeGeometry(escapeText),proxySource=extractEscapeProxy(escapeText);
 await build({stdin:{resolveDir:root,sourcefile:'native-street-entry.js',contents:`
 import * as THREE from 'three/webgpu';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -67,7 +68,7 @@ globalThis.nycCaptureStreet=()=>{
  }
  street.group.traverse(emit);
  grid.nativeFurniture.forEach(emit);
- const architecture=buildBuildingDetailTemplates(THREE,mergeGeometries,${JSON.stringify(buildingBlocks)},${JSON.stringify(towerSource)},${JSON.stringify(escapeSource)});
+ const architecture=buildBuildingDetailTemplates(THREE,mergeGeometries,${JSON.stringify(buildingBlocks)},${JSON.stringify(towerSource)},${JSON.stringify(escapeSource)},${JSON.stringify(proxySource)});
  stats.buildingDetails=architecture.counts;
  for(const t of architecture.templates){
    templates.push(t);
