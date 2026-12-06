@@ -17,8 +17,10 @@ index.treeSites=capture.treeSites.length;
 index.treeSitesSHA256=createHash('sha256').update(sites).digest('hex');
 const lamps=[
  ...capture.lamps.cobra.map(s=>({x:s.x,y:s.y,z:s.z,tx:s.tx,tz:s.tz,color:0xffe8c2,intensity:88,range:25,spot:true})),
- ...capture.lamps.point.map(s=>({x:s.x,y:s.y,z:s.z,tx:s.x,tz:s.z,color:s.color,intensity:s.intensity,range:s.dist,spot:false}))
+ ...capture.lamps.point.map(s=>({x:s.x,y:s.y,z:s.z,tx:s.x,tz:s.z,color:s.color,intensity:s.intensity,range:s.dist,spot:false})),
+ ...capture.lamps.stores
 ];
+if(capture.lamps.stores.length!==capture.stats.buildingDetails.awnings||capture.lamps.stores.some(s=>s.store!==true||s.spot!==true||s.range!==12))throw Error('source store lamp coverage');
 if(lamps.length<100||lamps.length>100000)throw Error('invalid original lamp count');
 for(const l of lamps){
  if(![l.x,l.y,l.z,l.tx,l.tz,l.color,l.intensity,l.range].every(Number.isFinite)||Math.max(Math.abs(l.x),Math.abs(l.z),Math.abs(l.tx),Math.abs(l.tz))>1e6||l.y<=0||l.y>100||l.range<=0||l.range>50||l.intensity<=0||l.intensity>1000||!Number.isInteger(l.color)||l.color<0||l.color>0xffffff)throw Error('invalid original lamp site');
