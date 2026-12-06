@@ -412,13 +412,13 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
- o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=27u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;return o;
+ o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=32u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;return o;
 }
 
 
 // Instanced street furniture: differentiated surfaces using captured RGB
 // swatches, retaining original lamp emission and shared instance transforms.
-fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
+fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
     bool lens=in.rgb>=0xfefdf1u&&in.rgb<=0xfefdf3u;
     if(in.legacy>.5f)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
     if(lens){
@@ -426,6 +426,11 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
         float3 day=v9EnvRGB(in.rgb==0xfefdf1u?0x8f918c:0xd4d2c8);
         float3 glow=v9EnvRGB(in.rgb==0xfefdf1u?0xfff1d6:0xffe4b0)*(in.rgb==0xfefdf1u?2.1f:1.95f);
         return float4(v9Fog(mix(day,glow,night),in.viewVector,e),1);
+    }
+    if(in.materialID>=28u&&in.materialID<=32u){
+        constexpr sampler fascia(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float3 art=stores.sample(fascia,float2(in.uv.x,1-in.uv.y),in.materialID-28u).rgb;
+        return float4(v9Fog(art,in.viewVector,e),1);
     }
     float3 n=normalize(in.normal),p=in.worldPosition,v=normalize(in.viewVector);
     float3 base=v9Decode(in.color);
