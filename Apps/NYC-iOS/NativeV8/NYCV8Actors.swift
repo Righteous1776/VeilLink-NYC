@@ -205,7 +205,7 @@ final class V8ActorRenderer {
             encoder.setRenderPipelineState(cockpitPipeline)
             encoder.setVertexBytes(&cockpit,length:16,index:2)
             encoder.setVertexBytes(&suspension,length:16,index:4)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+32*36)
         }
         return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
     }
@@ -219,7 +219,7 @@ final class V8ActorRenderer {
         encoder.setRenderPipelineState(cockpitGlassPipeline);encoder.setDepthStencilState(glassDepth);encoder.setCullMode(.none)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&car,length:16,index:2)
         encoder.setVertexBytes(&m,length:16,index:3);encoder.setVertexBytes(&spring,length:16,index:4)
-        encoder.drawPrimitives(type:.triangle,vertexStart:2580,vertexCount:6)
+        encoder.drawPrimitives(type:.triangle,vertexStart:2580+32*36,vertexCount:6)
     }
     func drawBusGlazing(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>){
         guard let assets,let busBuffer,!nearBusGlass.isEmpty else{return}
