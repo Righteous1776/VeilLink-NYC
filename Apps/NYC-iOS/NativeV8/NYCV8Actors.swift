@@ -140,7 +140,7 @@ final class V8ActorRenderer {
             let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
             let near=kind==3 && assets.hasBusInterior && distance<=45 && mode.w<0.5
             // Fractional bus variant bits preserve the 2-float4 instance ABI.
-            let variant:Float=kind==3 ? Float(near ? 3:2)+Float(presentation.busIndicators[p.id] ?? 0)*0.125:0
+            let variant:Float=kind==3 ? Float(near ? 3:2)+Float(presentation.busIndicators[p.id] ?? 0)*0.125:kind==2 ? 0.25:0
             let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),variant)
             if kind==3 {
                 if near{nearBuses.append(contentsOf:[pose,state]);glassInstances.append((distance,pose,state))}
