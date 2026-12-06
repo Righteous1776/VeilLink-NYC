@@ -27,6 +27,10 @@ struct V9Environment:Equatable {
     // Dawn is a new stylized bridge; the four authored source presets stay exact.
     static let dawn=make(SIMD3(0.68,0.30,0.66),3.0,0xffbd96,0x243e70,0xe1b3a0,0x7896c4,1.05,0x98725c,0.34,0.90,0.30,0.00030,0.30)
     static func blend(_ a:Self,_ b:Self,_ fraction:Float)->Self {
+        // Exact authored presets and constant intervals must not incur
+        // a second normalization or floating-point endpoint interpolation.
+        if fraction<=0 || a==b{return a}
+        if fraction>=1{return b}
         let t=max(0,min(1,fraction)),k=t*t*(3-2*t)
         func mix(_ x:SIMD4<Float>,_ y:SIMD4<Float>)->SIMD4<Float>{x+(y-x)*k}
         let s=mix(a.sun,b.sun),dir=simd_normalize(SIMD3(s.x,s.y,s.z))
