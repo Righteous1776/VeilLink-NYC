@@ -121,11 +121,26 @@ int main(){
     assert(nyc_world_set_dynamic_vehicles(front,&frontBody,1));
     for(int i=0;i<180;++i)nyc_world_drive_controls(front,0,1,0,0,1.0/60);
     auto frontStopped=nyc_world_stats(front);
-    assert(frontStopped.z>-4.71&&frontStopped.z<-4.0&&nyc_world_drive_stats(front).blocked==NYC_DRIVE_COLLISION);
+    // Both noses now contribute 2.25 m, instead of a 1.05 m player circle.
+    assert(frontStopped.z>=-3.500001&&frontStopped.z<-3.40&&nyc_world_drive_stats(front).blocked==NYC_DRIVE_COLLISION);
     for(int i=0;i<60;++i)nyc_world_drive_controls(front,0,1,0,1,1.0/60);
     assert(nyc_world_stats(front).z>frontStopped.z+.5);
     nyc_world_destroy(front);
-    std::cout<<"V14 oriented NPC side clearance and front collision reverse PASS\n";
+    // A perpendicular NPC has its narrow side facing the approaching nose.
+    // Changing the target yaw must change contact distance, not its radius.
+    auto*crossing=nyc_world_create();assert(crossing);
+    for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
+        auto g=tileGround(x,z);assert(nyc_world_set_physics_cell(crossing,x,z,nullptr,0,g.data(),2));
+    }
+    NYCObstacle crossingBody{0,-8,1.04f,2.25f,1.57079632679f};
+    assert(nyc_world_set_dynamic(crossing,&frontBroad,1));
+    assert(nyc_world_set_dynamic_vehicles(crossing,&crossingBody,1));
+    for(int i=0;i<180;++i)nyc_world_drive_controls(crossing,0,1,0,0,1.0/60);
+    const auto crossStopped=nyc_world_stats(crossing);
+    assert(crossStopped.z>=-4.710001&&crossStopped.z<-4.60);
+    assert(nyc_world_drive_stats(crossing).blocked==NYC_DRIVE_COLLISION);
+    nyc_world_destroy(crossing);
+    std::cout<<"V14 two-body oriented vehicle SAT: side clearance, aligned and perpendicular nose contacts, reverse PASS\n";
     auto*analog=nyc_world_create();assert(analog);
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
         auto g=tileGround(x,z);

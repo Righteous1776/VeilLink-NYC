@@ -31,18 +31,36 @@ struct NYCWorld {
     uint32_t dynamicCount=0;
     std::array<NYCObstacle,NYC_TRAFFIC_CAPACITY> dynamicVehicles{};
     uint32_t dynamicVehicleCount=0;
-    // Signed distance to the actual oriented NPC body envelope. The
-    // broadphase circle remains unchanged for other mobility/parking users.
+    // Four-axis separating-axis test for two oriented vehicle bodies.
+    // The player's local dimensions match the source sedan BODY_SPECS.
+    // Positive gap = separated; negative = minimum-axis penetration.
+    // Circle-only actors retain the prior collision behavior.
+    double vehicleGap(uint32_t i,double x,double z,double heading)const{
+        const auto&b=dynamicVehicles[i];
+        const double dx=x-b.x,dz=z-b.z;
+        const double a=3.141592653589793-heading;
+        const double ac=std::cos(a),as=std::sin(a),bc=std::cos(b.yaw),bs=std::sin(b.yaw);
+        constexpr double playerHalfX=1.04,playerHalfZ=2.25;
+        const double alignment=std::abs(ac*bc+as*bs);
+        const double cross=std::abs(as*bc-ac*bs);
+        const double onAX=std::abs(dx*ac-dz*as)-playerHalfX-b.halfX*alignment-b.halfZ*cross;
+        const double onAZ=std::abs(dx*as+dz*ac)-playerHalfZ-b.halfX*cross-b.halfZ*alignment;
+        const double onBX=std::abs(dx*bc-dz*bs)-b.halfX-playerHalfX*alignment-playerHalfZ*cross;
+        const double onBZ=std::abs(dx*bs+dz*bc)-b.halfZ-playerHalfX*cross-playerHalfZ*alignment;
+        return std::max({onAX,onAZ,onBX,onBZ});
+    }
     double dynamicDistance(uint32_t i,double x,double z,bool precise)const{
-        if(precise&&i<dynamicVehicleCount){
-            const auto&b=dynamicVehicles[i];
-            const double dx=x-b.x,dz=z-b.z,c=std::cos(b.yaw),s=std::sin(b.yaw);
-            const double a=std::abs(dx*c-dz*s)-b.halfX;
-            const double d=std::abs(dx*s+dz*c)-b.halfZ;
-            return std::hypot(std::max(0.0,a),std::max(0.0,d))+std::min(0.0,std::max(a,d));
-        }
+        // Normalize the two-body signed gap to the existing radius threshold.
+        if(precise&&i<dynamicVehicleCount)return carRadius+vehicleGap(i,x,z,drive.heading);
         const auto&p=dynamic[i];
         return std::hypot(x-p.x,z-p.z)-p.radius;
+    }
+    bool vehicleTurnClear(double x,double z,double previous,double next)const{
+        for(uint32_t i=0;i<dynamicVehicleCount;++i){
+            const double before=vehicleGap(i,x,z,previous),after=vehicleGap(i,x,z,next);
+            if(after<0&&after<before-1e-8)return false;
+        }
+        return true;
     }
     bool dynamicClear(double x,double z,double nx,double nz,double radius,bool precise=false) const {
         for(uint32_t i=0;i<dynamicCount;++i){
@@ -263,7 +281,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
     for(int i=0;i<6&&w->driveAccumulator>=step-1e-12;++i){
         w->driveAccumulator=std::max(0.0,w->driveAccumulator-step);
         auto&s=w->stats;auto&d=w->drive;
-        const double oldSpeed=d.speed,oldX=s.x,oldZ=s.z;
+        const double oldSpeed=d.speed,oldX=s.x,oldZ=s.z,oldHeading=d.heading;
         double lateral=0;
         double ground=d.groundY;
         d.blocked=w->check(s.x,s.z,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
@@ -323,6 +341,9 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                 d.speed+=std::clamp(target-d.speed,-accel*step,accel*step);
                 d.heading=std::remainder(d.heading+steer*d.speed*.055*step,6.283185307179586);
             }
+            // Reject only the heading change if it deepens an NPC overlap.
+            // Translation can still separate the vehicles (including reverse).
+            if(!w->vehicleTurnClear(s.x,s.z,oldHeading,d.heading))d.heading=oldHeading;
             const double dx=std::sin(d.heading)*d.speed*step,dz=-std::cos(d.heading)*d.speed*step;
             const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/.25)));
             for(int k=0;k<slices;++k){
