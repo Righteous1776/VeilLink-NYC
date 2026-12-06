@@ -110,3 +110,18 @@ for _ in 0..<200 where !retry.activeReady{
 }
 precondition(retry.activeReady && reads==2 && retry.openFailure==nil)
 print("V13 PERF10 pressure trim and bounded read admission retry PASS")
+
+// Expiry still applies if the next reconcile both observes expiry and
+// promotes the same cell directly to active demand (no intermediate poll).
+var direct=warmStore.reconcile([demand],trim:false)
+for _ in 0..<200 where !direct.activeReady{
+    Thread.sleep(forTimeInterval:0.01);direct=warmStore.reconcile([demand],trim:false)
+}
+precondition(direct.activeReady && direct.bytes>0)
+let directNow=ProcessInfo.processInfo.systemUptime
+let directWarm=warmStore.reconcile([absent],trim:false,now:directNow)
+precondition(directWarm.warmBytes>0)
+let directExpired=warmStore.reconcile([demand],trim:false,now:directNow+2.1)
+precondition(!directExpired.activeReady && directExpired.pending==1 && directExpired.warmBytes==0)
+precondition(directExpired.warmHits==directWarm.warmHits && directExpired.evictions==directWarm.evictions+1)
+print("V13 PERF10 direct reactivation after warm TTL: no expired reuse PASS")

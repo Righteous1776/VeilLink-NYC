@@ -475,6 +475,14 @@ final class V8LineStore {
         // and only the capacity left after *all* desired cells are reserved.
         // Empty demand, trim or expired entries cannot retain warm data.
         var retainedWarm=Set<V8CellID>(),warmBytes=0
+        // Check expiry before any wanted-cell promotion. If a cell becomes
+        // wanted on the first poll *after* expiry it must not silently retain
+        // an expired warm entry just because it is now active.
+        let expiredWarm=warmUntil.compactMap{$0.value<=now ? $0.key:nil}
+        for id in expiredWarm{
+            warmUntil.removeValue(forKey:id)
+            if cache.removeValue(forKey:id) != nil{evictions &+= 1}
+        }
         if reserve != nil,!trim,!sorted.isEmpty{
             for id in wanted where warmUntil[id] != nil{
                 if cache[id] != nil,warmUntil[id]!>now{warmHits &+= 1}

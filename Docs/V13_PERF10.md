@@ -107,3 +107,8 @@ Current milestone: 10A00 (inventory/measurement contract) PLANNED, 10B–10H OPE
 
 ## 10H02B — Linux regression compile blocker
 - Run 47612447358 / job 145964946181 used Swift 6.2.4, governor groups 5/5 passed; runtime harness compilation failed on duplicate top-level `oldGPU` test fixture name. Rename the tracked resource object without changing assertions or production behavior. Runtime execution and downstream iOS acceptance remain pending; no bypass of failed gate.
+
+## 10H02C — strict warm-cache expiry and expanded early verification
+- Run 47612611236, SHA 7aa86189b932266ff0f1879514932f829cac4733: C++, PERF10 analyzer and Linux Swift 6.2.4 gates all passed. The Swift log reports 5 governor groups and 23 runtime groups including presentation cadence, resource ledger, GPU retirement and asynchronous startup publish-after-release. This does not certify Metal/iOS integration.
+- Audit found expired warm cells could be reused without counting a hit when the first poll after the deadline directly demanded the same cell. Evict expired entries before promoting wanted cells; add regression for direct reactivation and actual reread. No budget enlargement, active-cell loss beyond the existing TTL contract, or geometry change. The asset harness still needs its real pack and Apple CryptoKit/simd on macOS.
+- Extend the independent Linux gate with existing pressure-policy harness and syntax-only parsing of native Swift files. Parse is deliberately not iOS SDK typechecking; mandatory macOS source/build gates remain. New checks pending execution.

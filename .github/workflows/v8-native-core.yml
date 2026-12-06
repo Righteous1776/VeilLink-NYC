@@ -35,6 +35,10 @@ jobs:
           /tmp/perf10-governor
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
+          /tmp/perf10-pressure
+          # Syntax-only check for iOS-specific files; no SDK/typecheck claim.
+          find Apps/NYC-iOS/NativeV8 -name '*.swift' -print0 | xargs -0 -n 1 swiftc -frontend -parse
   perf10-evidence-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
