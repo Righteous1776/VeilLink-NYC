@@ -1085,6 +1085,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
               let skyFS=library.makeFunction(name:"nycV9SkyFragment") else {
             fatal("native core / Metal device / shader library unavailable"); return
         }
+        let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
+        if let issue=V13OfflineAssets.issue(directory:directory){fatal(issue);return}
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vs; desc.fragmentFunction = fs
         desc.colorAttachments[0].pixelFormat = .rgba16Float
@@ -1115,7 +1117,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             skyDepth=device.makeDepthStencilState(descriptor:sd)
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
-            let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
             urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
             waterWave=try V13WaterWave(device:device,directory:directory)
