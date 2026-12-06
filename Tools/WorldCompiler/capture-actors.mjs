@@ -83,6 +83,30 @@ globalThis.nycCaptureActors=()=>{
     }
   }
   for(const z of [4.86,-1.01])box(.25,.12,.92,-1.19,.42,z,2);
+  // V13 09B: authored close-range cabin fittings, appended to the existing
+  // interior suffix so distant buses and their exterior/collision are unchanged.
+  const detailStart=bus.length;
+  for(const side of [-1,1]){
+    for(const z of [-4.1,-2.45,.35,2.8]){
+      // Overhead handgrips, with an open center and separate mounting point.
+      box(.035,.20,.035,side*.59,2.48,z-.09,4);
+      box(.035,.20,.035,side*.59,2.48,z+.09,4);
+      box(.035,.035,.215,side*.59,2.39,z,4);
+    }
+    // Low wall panels stay clear of the left-side door openings.
+    for(const z of [-4.45,-3.1,.6,2.25]){
+      box(.045,.18,.62,side*1.10,.83,z,2);
+    }
+  }
+  for(const z of [-4.2,-2.1,0,2.1,4.2]){
+    box(.31,.035,1.05,0,2.80,z,5);
+  }
+  // Two driver console panels and three modest switch faces.
+  box(.31,.06,.28,.58,1.33,4.75,3);
+  box(.18,.035,.11,.58,1.37,4.75,4);
+  for(const x of [.47,.58,.69])box(.035,.025,.035,x,1.37,4.61,3);
+  const busDetailVertices=(bus.length-detailStart)/9;
+  if(busDetailVertices!==42*36)throw Error('V13 bus detail span mismatch');
   const busInteriorVertices=(bus.length-interiorStart)/9;
   const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
   // Original road graph using original curb, grid footprint and landmark
@@ -260,7 +284,7 @@ globalThis.nycCaptureActors=()=>{
       heli.push(p.getX(j)+offset[0],p.getY(j)+offset[1],p.getZ(j)+offset[2],part.getX(j),n.getX(j),n.getY(j),n.getZ(j),group,0,0,0,0);
     }
   }
-  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
+  return {mesh,taxi,suv,bus,busSign,busInteriorVertices,busDetailVertices,lanes,curves,transitStops,heli,pedestrianRoutes:segments,person:{mesh:person,idle,walk:clip(1.55),run:clip(4.2)},ride:{bikeMesh,motorMesh,bikePose,motorPose}};
 
 };
  `},bundle:true,format:'iife',platform:'browser',target:'es2022',plugins:[{name:'native-pedestrian-route-export',setup(build){
