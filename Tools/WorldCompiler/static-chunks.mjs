@@ -7,6 +7,27 @@ export const CELL=64, STRIDE=48;
 // headroom for measured full-detail fence geometry. Cell/byte caps unchanged.
 export const sourceTriangleLimit=kind=>kind==='scenery'?1_500_000:kind==='street'?2_000_000:1_000_000;
 const sha=b=>createHash('sha256').update(b).digest('hex');
+const MAX_CELL_RECORDS=Math.floor(1_048_576/STRIDE);
+// Grow packed cell slabs geometrically instead of allocating one Buffer
+// object per fragment/sidecar. Every published byte is explicitly written.
+function reserveCellRecord(target,hasMaterials,hasAttributes){
+  const i=target.count;
+  if(i>=MAX_CELL_RECORDS)throw Error('static cell too large '+target.x+','+target.z);
+  if(i===target.capacity){
+    const capacity=Math.min(MAX_CELL_RECORDS,Math.max(1,target.capacity*2));
+    const grow=(previous,stride)=>{
+      const next=Buffer.alloc(capacity*stride);
+      previous?.copy(next,0,0,i*stride);
+      return next;
+    };
+    target.geometry=grow(target.geometry,STRIDE);
+    if(hasMaterials)target.material=grow(target.material,2);
+    if(hasAttributes)target.attribute=grow(target.attribute,FRAGMENT_BYTES);
+    target.capacity=capacity;
+  }
+  target.count++;
+  return i;
+}
 function clip(poly,axis,bound,sign){
   const out=[];
   for(let i=0;i<poly.length;i++){
@@ -73,17 +94,17 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
     counts[category===1?'landmark':'ground']++;
     for(const part of parts){
       const key=part.x+','+part.z;
-      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,records:[],materialIDs:[],attributes:[],scopeRuns:[]});
-      const b=Buffer.alloc(STRIDE);
+      if(!cells.has(key))cells.set(key,{x:part.x,z:part.z,count:0,capacity:0,scopeRuns:[]});
+      const target=cells.get(key),record=reserveCellRecord(target,hasMaterials,hasAttributes),base=record*STRIDE;
       part.tri.forEach((v,j)=>{
         const local=[Math.max(0,Math.min(cell,v[0]-part.x*cell)),v[1],Math.max(0,Math.min(cell,v[2]-part.z*cell))];
-        local.forEach((n,k)=>b.writeFloatLE(n,j*16+k*4));
-        b.writeFloatLE(rgb,j*16+12);
+        local.forEach((n,k)=>target.geometry.writeFloatLE(n,base+j*16+k*4));
+        target.geometry.writeFloatLE(rgb,base+j*16+12);
       });
-      const target=cells.get(key);target.records.push(b);if(hasScopes)addScopeRun(target.scopeRuns,scope);if(hasMaterials)target.materialIDs.push(materialID);
+      if(hasScopes)addScopeRun(target.scopeRuns,scope);
+      if(hasMaterials)target.material.writeUInt16LE(materialID,record*2);
       if(hasAttributes){
-        const a=Buffer.alloc(FRAGMENT_BYTES);
-        part.tri.forEach((v,j)=>writeVertexAttributes(a,j*VERTEX_BYTES,v));target.attributes.push(a);
+        part.tri.forEach((v,j)=>writeVertexAttributes(target.attribute,record*FRAGMENT_BYTES+j*VERTEX_BYTES,v));
       }
       fragments++;
     }
@@ -91,15 +112,15 @@ export function buildStaticPack(capture,provenance,cell=CELL,maxTriangles=1_000_
   if((!allowGroundOnly&&!counts.landmark)||!counts.ground)throw Error('missing static geometry category');
   const chunks=[],buffers=[],materialBuffers=[],attributeBuffers=[];let offset=0;
   for(const cell of [...cells.values()].sort((a,b)=>a.x-b.x||a.z-b.z)){
-    const buf=Buffer.concat(cell.records);
+    const buf=cell.geometry.subarray(0,cell.count*STRIDE);
     if(buf.length>1_048_576)throw Error('static cell too large '+cell.x+','+cell.z);
-    const entry={x:cell.x,z:cell.z,offset,bytes:buf.length,count:cell.records.length,sha256:sha(buf)};
+    const entry={x:cell.x,z:cell.z,offset,bytes:buf.length,count:cell.count,sha256:sha(buf)};
     if(hasMaterials){
-      const m=Buffer.alloc(cell.materialIDs.length*2);
-      cell.materialIDs.forEach((id,j)=>m.writeUInt16LE(id,j*2));entry.materialSHA256=sha(m);materialBuffers.push(m);
+      const m=cell.material.subarray(0,cell.count*2);
+      entry.materialSHA256=sha(m);materialBuffers.push(m);
     }
     if(hasAttributes){
-      const a=Buffer.concat(cell.attributes);entry.attributeSHA256=sha(a);attributeBuffers.push(a);
+      const a=cell.attribute.subarray(0,cell.count*FRAGMENT_BYTES);entry.attributeSHA256=sha(a);attributeBuffers.push(a);
     }
     if(hasScopes)entry.scopeRuns=cell.scopeRuns;
     chunks.push(entry);

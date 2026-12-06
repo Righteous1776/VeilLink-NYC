@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {splitTriangle,buildStaticPack,sourceTriangleLimit} from '../../Tools/WorldCompiler/static-chunks.mjs';
+import {createMaterialRegistry,verifyMaterialPack} from '../../Tools/WorldCompiler/material-protocol.mjs';
+import {verifyAttributePack} from '../../Tools/WorldCompiler/geometry-attributes.mjs';
+import {createHash} from 'node:crypto';
 test('triangle clipping preserves negative-cell boundaries and vertical faces',()=>{
   const p=splitTriangle([[-16,0,-16],[80,0,-16],[32,0,80]]);
   assert.ok(p.length>3);
@@ -41,4 +44,37 @@ test('scenery measured fence expansion has scoped source headroom',()=>{
  assert.equal(sourceTriangleLimit('street'),2_000_000);
  const oversize=[];oversize.length=(sourceTriangleLimit('scenery')+1)*11;
  assert.throws(()=>buildStaticPack({triangles:oversize},{},64,sourceTriangleLimit('scenery')),/invalid static capture/);
+});
+
+test('growing cell slabs preserve exact independently encoded geometry and sidecars',()=>{
+ const registry=createMaterialRegistry(),rgb=0x123456;
+ const ids=[registry.register({roughness:.4,metalness:0},rgb),registry.register({roughness:.8,metalness:0},rgb)];
+ assert.notEqual(ids[0],ids[1]);
+ const triangles=[],vertexAttributes=[],triangleMaterialIDs=[],triangleScopes=[];
+ const expectedGeometry=Buffer.alloc(65*48),expectedMaterials=Buffer.alloc(65*2),expectedAttributes=Buffer.alloc(65*36);
+ for(let i=0;i<65;i++){
+   const y=i/8,coords=[1,y,1,2,y,1,1,y,2];
+   triangles.push(...coords,rgb,i%2?1:2);
+   triangleMaterialIDs.push(ids[i%2]);triangleScopes.push(i%2?'landmark':'ground');
+   expectedMaterials.writeUInt16LE(ids[i%2],i*2);
+   for(let j=0;j<3;j++){
+     const uv=[i/16,j/4];vertexAttributes.push(0,1,0,...uv,3);
+     const o=i*48+j*16;for(let k=0;k<3;k++)expectedGeometry.writeFloatLE(coords[j*3+k],o+k*4);
+     expectedGeometry.writeFloatLE(rgb,o+12);
+     const a=i*36+j*12;expectedAttributes.writeUInt32LE((0xc0000000|(511<<10))>>>0,a);
+     expectedAttributes.writeFloatLE(uv[0],a+4);expectedAttributes.writeFloatLE(uv[1],a+8);
+   }
+ }
+ const p=buildStaticPack({triangles,materials:registry.materials,triangleMaterialIDs,vertexAttributes,triangleScopes},{});
+ assert.deepEqual(p.binary,expectedGeometry);assert.deepEqual(p.materialBinary,expectedMaterials);assert.deepEqual(p.attributeBinary,expectedAttributes);
+ const c=p.index.chunks[0],sha=b=>createHash('sha256').update(b).digest('hex');
+ assert.equal(p.index.chunks.length,1);assert.equal(c.count,65);
+ assert.equal(c.sha256,sha(expectedGeometry));assert.equal(c.materialSHA256,sha(expectedMaterials));assert.equal(c.attributeSHA256,sha(expectedAttributes));
+ assert.deepEqual(c.scopeRuns,triangleScopes.map(scope=>[scope,1]));
+ verifyMaterialPack(p.index,p.binary,p.materialBinary);verifyAttributePack(p.index,p.attributeBinary);
+});
+test('cell limit rejects overflow during accumulation, never truncates',()=>{
+ const triangles=[],n=Math.floor(1_048_576/48)+1;
+ for(let i=0;i<n;i++)triangles.push(1,0,1,2,0,1,1,0,2,0x123456,i%2?1:2);
+ assert.throws(()=>buildStaticPack({triangles},{}),/static cell too large 0,0/);
 });
