@@ -1575,7 +1575,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // The captured Manhattan sidewalk tracks are ground-level. Only
         // draw in resident physics cells, using the same original person mesh.
         let pedestrianTriangles=personRenderer?.drawCrowd(encoder:encoder,params:params,mode:cameraMode,
-            poses:facadeComparison ? []:frame.actors.pedestrians,ready:readyActorCells) ?? 0
+            poses:facadeComparison ? []:frame.actors.pedestrians,ready:readyActorCells,dt:timestep) ?? 0
         streetTriangles+=pedestrianTriangles
         let rideTriangles=personRenderer?.drawRide(encoder:encoder,params:params,mode:cameraMode,ride:ride,motor:rideMode==2,visible:riding && ride.ready != 0 && !firstPerson) ?? 0
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying && !firstPerson) ?? 0
