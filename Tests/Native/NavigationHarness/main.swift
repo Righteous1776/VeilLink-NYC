@@ -29,3 +29,10 @@ for l in real.lanes where l.length>100 && !l.links.isEmpty{
 }
 precondition(found)
 print("V10 navigation: directed links, disconnected rejection, same-lane route, projection and real road graph PASS")
+
+let reverseProjection=V10Route((0...100).map{SIMD2(Double($0),0)})
+precondition(reverseProjection.project(SIMD2(15,0),from:10,through:20)?.along==15)
+precondition(reverseProjection.project(SIMD2(15,0),from:40,through:60)?.distance==25)
+precondition(reverseProjection.project(SIMD2(15,0))?.along==15)
+precondition(reverseProjection.project(SIMD2(Double.nan,0))==nil)
+print("V13 navigation bounded projection and global recovery PASS")
