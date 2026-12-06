@@ -427,7 +427,13 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      uint part=vid/36;
      const float3 centers[5]={float3(0,1.55,0),float3(0,3.05,0),float3(0,3.27,.18),float3(0,3.05,.18),float3(0,2.83,.18)};
      const float3 halfSizes[5]={float3(.055,1.55,.055),float3(.18,.36,.16),float3(.115,.085,.035),float3(.115,.085,.035),float3(.115,.085,.035)};
-     float4 signal=signals[iid];float3 v=centers[part]+corners[indices[vid%36]]*halfSizes[part];
+     float4 signal=signals[iid];
+     bool transit=uint(signal.w)==4u;
+     // Slim roadside signpost with cyan, double-sided sign and white bus glyph.
+     // Same 180-vertex bounded instance ABI as signal heads, not a new asset.
+     const float3 stopCenters[5]={float3(0,1.35,0),float3(0,2.40,0),float3(0,2.43,.061),float3(0,2.43,-.061),float3(0,2.18,0)};
+     const float3 stopSizes[5]={float3(.038,1.35,.038),float3(.24,.32,.045),float3(.14,.095,.018),float3(.14,.095,.018),float3(.19,.035,.052)};
+     float3 v=transit?stopCenters[part]+corners[indices[vid%36]]*stopSizes[part]:centers[part]+corners[indices[vid%36]]*halfSizes[part];
      float c=cos(signal.z),s=sin(signal.z);
      float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+float3(signal.x-u.x,.03,signal.y-u.y);
      float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
@@ -441,6 +447,7 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      bool lit=(part==2&&state==1)||(part==3&&state==3)||(part==4&&state==2);
      out.color=part==0?float3(.18,.2,.22):part==1?float3(.12,.11,.06):lit?(part==2?float3(1,.035,.015):part==3?float3(1,.57,.035):float3(.025,1,.2)):float3(.025,.028,.025);
      out.glow=lit?1:0;
+     if(transit){out.color=part==0?float3(.32,.34,.36):part==1?float3(.04,.46,.62):float3(.92,.95,.96);out.glow=0;}
      return out;
  }
  fragment float4 nycV13SignalFragment(SignalOut in [[stage_in]],constant V9Environment &e [[buffer(6)]]) {

@@ -256,6 +256,17 @@ struct V14LaneCorridor {
 struct V14SimulatedBusStop {
     let lane:Int
     let position:SIMD2<Double>
+    let heading:Double
+    // Shared source projection for the map and the world marker. These are
+    // simulated stops, not a surveyed or licensed MTA stop inventory.
+    static func project(lane:Int,x:Double,z:Double,dx:Double,dz:Double,length:Double,s:Double)throws->Self{
+        guard lane>=0,[x,z,dx,dz,length,s].allSatisfy({$0.isFinite}),abs(x)<=1e6,abs(z)<=1e6,
+              length>=24,length<=2e6,s>=12,s<=length-12,abs(hypot(dx,dz)-1)<0.0001
+        else{throw V8PackError.invalid("Bus stop geometry")}
+        let position=SIMD2(x+dx*(s+4.86)-dz*1.45,z+dz*(s+4.86)+dx*1.45)
+        guard abs(position.x)<=1e6,abs(position.y)<=1e6 else{throw V8PackError.invalid("Bus stop bounds")}
+        return .init(lane:lane,position:position,heading:atan2(-dx,-dz))
+    }
     private struct Input:Decodable {
         struct Stop:Decodable{let lane:Int;let s:Double}
         let schema:String;let lanes:[V10RoadRouter.Lane];let transitStops:[Stop]?
@@ -270,11 +281,8 @@ struct V14SimulatedBusStop {
         return try rows.map{row in
             guard input.lanes.indices.contains(row.lane),row.s.isFinite else{throw V8PackError.invalid("Bus stop reference")}
             let l=input.lanes[row.lane]
-            guard l.id==row.lane,l.length.isFinite,row.s>=12,row.s<=l.length-12,
-                  [l.x,l.z,l.dx,l.dz].allSatisfy({$0.isFinite}),abs(l.x)<=1e6,abs(l.z)<=1e6,
-                  abs(simd_length(l.direction)-1)<0.0001 else{throw V8PackError.invalid("Bus stop geometry")}
-            let curb=l.point(row.s+4.86)+SIMD2(-l.dz,l.dx)*1.45
-            return .init(lane:row.lane,position:curb)
+            guard l.id==row.lane else{throw V8PackError.invalid("Bus stop lane ID")}
+            return try project(lane:l.id,x:l.x,z:l.z,dx:l.dx,dz:l.dz,length:l.length,s:row.s)
         }
     }
 }

@@ -48,3 +48,10 @@ for l in real.lanes.prefix(100){let p=l.point(l.length/2);precondition(actualCor
 let stops=try V14SimulatedBusStop.load(directory:root)
 precondition(!stops.isEmpty && Set(stops.map(\.lane)).count==stops.count)
 print("V14 lane-corridor boundary and packed simulated-stop projection PASS")
+
+let projection=try V14SimulatedBusStop.project(lane:0,x:0,z:0,dx:1,dz:0,length:50,s:20)
+precondition(abs(projection.position.x-24.86)<1e-8 && abs(projection.position.y-1.45)<1e-8)
+precondition(abs(projection.heading+Double.pi/2)<1e-8)
+for stop in stops{precondition(stop.heading.isFinite && abs(stop.heading)<=Double.pi)}
+do{_ = try V14SimulatedBusStop.project(lane:0,x:0,z:0,dx:2,dz:0,length:50,s:20);fatalError("Invalid transit direction accepted")}catch is V8PackError{}
+print("V14 shared world/map stop placement PASS")

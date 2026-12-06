@@ -29,6 +29,7 @@ struct V12ActorMeshes {
     let hasBusInterior:Bool
     let busInteriorVertices:Int
     let suvVertices,busVertices:Int
+    let simulatedStops:[V14SimulatedBusStop]
 }
 /// Exclusive CPU simulation state, no Metal dependencies.
 private final class V12ActorCore {
@@ -111,6 +112,15 @@ private struct V12LoadedActors {
             guard l.id==i,l.links.allSatisfy({$0>=0 && $0<index.lanes.count}) else { throw V8PackError.invalid("Invalid road graph links") }
             lanes.append(NYCLane(x:l.x,z:l.z,dx:l.dx,dz:l.dz,length:l.length))
         }
+        // Reuse the decoded traffic index: no second city-scale JSON load.
+        let sourceStops=index.transitStops ?? []
+        guard sourceStops.count<=lanes.count,Set(sourceStops.map(\.lane)).count==sourceStops.count else{throw V8PackError.invalid("Transit stop identity")}
+        let simulatedStops=try sourceStops.map{row -> V14SimulatedBusStop in
+            let id=Int(row.lane)
+            guard index.lanes.indices.contains(id) else{throw V8PackError.invalid("Transit stop lane")}
+            let l=index.lanes[id]
+            return try V14SimulatedBusStop.project(lane:id,x:Double(l.x),z:Double(l.z),dx:Double(l.dx),dz:Double(l.dz),length:Double(l.length),s:row.s)
+        }
         guard let core=lanes.withUnsafeBufferPointer({nyc_traffic_create($0.baseAddress,UInt32($0.count))}) else { throw V8PackError.invalid("Native traffic rejected graph") }
         guard index.curves.count<=200_000 else {nyc_traffic_destroy(core);throw V8PackError.invalid("Curve table size")}
         let curves=index.curves.map{NYCLaneLink(from:$0.from,to:$0.to,x0:$0.x0,z0:$0.z0,x1:$0.x1,z1:$0.z1,x2:$0.x2,z2:$0.z2,x3:$0.x3,z3:$0.z3)}
@@ -166,7 +176,7 @@ private struct V12LoadedActors {
             }else{pedestrians=nil} // old V11 packs remain readable
         }catch{nyc_traffic_destroy(core);throw error}
         self.core=V12ActorCore(traffic:core,pedestrians:pedestrians)
-        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,hasBusInterior:interior>0,busInteriorVertices:interior,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0)
+        meshes=V12ActorMeshes(mesh:data,taxiMesh:taxi,taxiVertices:index.taxi.vertices,vertexCount:index.vertices,suvMesh:suv,busMesh:bus,busSign:sign,hasBusInterior:interior>0,busInteriorVertices:interior,suvVertices:index.suv?.vertices ?? 0,busVertices:index.bus?.vertices ?? 0,simulatedStops:simulatedStops)
     }
 }
 

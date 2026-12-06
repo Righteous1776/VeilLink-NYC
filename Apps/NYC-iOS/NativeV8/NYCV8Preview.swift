@@ -327,6 +327,12 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var firstPerson = false
     @Published private(set) var reverseSelected=false
     @Published private(set) var mobilityStatus = ""
+    // Dismiss only completed requests. Generation/message checks prevent a
+    // delayed dismissal from hiding a newly pending spawn request.
+    func dismissMobilityMessage(_ expected:String){
+        guard requestedMode==nil,mobilityStatus==expected else{return}
+        mobilityStatus="";rejectedMode=nil
+    }
     private var timeMode:V9TimeMode = .golden
     @Published var timeLabel="Golden · 17:45"
     func setTime(_ mode:V9TimeMode){lock.lock();timeMode=mode;lock.unlock();timeLabel=mode.label}
@@ -616,15 +622,20 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:2){
                             Menu{
-                                ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button(mode.label){model.setTime(mode)}}
-                                Divider()
-                                Menu("Weather · "+model.weatherLabel){
-                                    ForEach(V12WeatherMode.allCases,id:\.rawValue){weather in Button(weather.label){model.setWeather(weather)}}
+                                Section("Time"){
+                                    ForEach(V9TimeMode.allCases,id:\.rawValue){mode in Button{model.setTime(mode)}label:{
+                                        Label(mode.label,systemImage:model.timeLabel==mode.label ? "checkmark":"clock")
+                                    }}
+                                }
+                                Section("Weather"){
+                                    ForEach(V12WeatherMode.allCases,id:\.rawValue){weather in Button{model.setWeather(weather)}label:{
+                                        Label(weather.label,systemImage:model.weatherLabel==weather.label ? "checkmark":"cloud")
+                                    }.accessibilityIdentifier("nyc.weather."+weather.rawValue)}
                                 }
                             }label:{
                                 if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
                                 else {Label(model.timeLabel,systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
-                            }.accessibilityIdentifier("nyc.time")
+                            }.accessibilityIdentifier("nyc.time").accessibilityLabel("Time and weather").accessibilityValue(model.timeLabel+" · "+model.weatherLabel)
                             Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel("Open map").accessibilityIdentifier("nyc.map.open")
                             Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel("Center camera")
                             Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel("Toggle camera perspective").accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
@@ -664,8 +675,13 @@ private struct NYCV8SessionScreen: View {
                 if !model.mobilityStatus.isEmpty {
                     HStack(spacing:6){
                         if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
-                        Text(model.mobilityStatus).font(.caption2.bold()).accessibilityIdentifier("nyc.mobility.message")
-                    }.padding(7).background(.black.opacity(0.8),in:Capsule()).allowsHitTesting(false)
+                        Text(model.mobilityStatus).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mobility.message")
+                        if model.requestedMode==nil{
+                            Button{model.dismissMobilityMessage(model.mobilityStatus)}label:{
+                                Image(systemName:"xmark.circle.fill").font(.system(size:14)).frame(minWidth:44,minHeight:44)
+                            }.buttonStyle(.plain).accessibilityLabel("Dismiss message").accessibilityIdentifier("nyc.mobility.dismiss")
+                        }
+                    }.padding(7).background(.black.opacity(0.8),in:Capsule()).allowsHitTesting(model.requestedMode==nil)
                      .accessibilityIdentifier("nyc.mobility.status").transition(.opacity)
                 }
                 if diagnostics || model.status.hasPrefix("FAIL:"){
@@ -753,6 +769,13 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:mode){_ in lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused);V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
             if !message.isEmpty && model.requestedMode==nil{UINotificationFeedbackGenerator().notificationOccurred(.warning)}
+        }
+        .task(id:model.mobilityStatus){
+            let message=model.mobilityStatus
+            guard !message.isEmpty,model.requestedMode==nil else{return}
+            do{try await Task.sleep(nanoseconds:8_000_000_000)}catch{return}
+            guard !Task.isCancelled else{return}
+            model.dismissMobilityMessage(message)
         }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)

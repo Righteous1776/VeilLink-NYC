@@ -235,6 +235,14 @@ final class V8ActorRenderer {
                 }){continue}
                 lights.append(SIMD4(p.x,p.z,facing,Float(p.state)))
             }
+            // Distinct state 4 draws the simulated transit stop sign.
+            // It never changes traffic signal state or participates in merging.
+            for stop in assets.simulatedStops{
+                let x=stop.position.x,z=stop.position.y
+                guard hypot(x-stats.x,z-stats.z)<=175,
+                      ready.contains(V8CellID(x:Int32(floor(x/64)),z:Int32(floor(z/64)))) else{continue}
+                lights.append(SIMD4(Float(x),Float(z),Float(stop.heading),4))
+            }
             if !lights.isEmpty {
                 encoder.setRenderPipelineState(signalPipeline)
                 lights.withUnsafeBufferPointer{ ptr in
