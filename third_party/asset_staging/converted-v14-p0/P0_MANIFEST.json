@@ -1,0 +1,334 @@
+{
+  "schema": 1,
+  "status": "p0_nonvehicle_prepared_not_runtime_integrated",
+  "entries": [
+    {
+      "id": "traffic-signal-mast",
+      "category": "street",
+      "sourceManifest": "V14_BATCH10_STREET_INFRASTRUCTURE_MANIFEST.json",
+      "sources": [
+        {
+          "path": "traffic-signal-mast/lod1.glb",
+          "bytes": 485228,
+          "sha256": "e16f3fa96a5b1340fe929ca5c30d9c6a25d85b145fd60998b1e736c325d92427",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "traffic-signal-mast/lod2.glb",
+          "bytes": 227188,
+          "sha256": "18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",
+          "license": "CC0-1.0"
+        }
+      ],
+      "files": [
+        {
+          "path": "street/traffic-signal-mast/lod1.glb",
+          "bytes": 485228,
+          "sha256": "e16f3fa96a5b1340fe929ca5c30d9c6a25d85b145fd60998b1e736c325d92427",
+          "format": "GLB",
+          "status": "verified_source_only",
+          "nodeNames": [
+            "lamp_1_amber",
+            "lamp_1_green",
+            "lamp_1_red",
+            "lamp_2_amber",
+            "lamp_2_green",
+            "lamp_2_red",
+            "traffic-signal-mast"
+          ],
+          "requiredExtensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        },
+        {
+          "path": "street/traffic-signal-mast/lod2.glb",
+          "bytes": 227188,
+          "sha256": "18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",
+          "format": "GLB",
+          "status": "verified_source_only",
+          "nodeNames": [
+            "lamp_1_amber",
+            "lamp_1_green",
+            "lamp_1_red",
+            "lamp_2_amber",
+            "lamp_2_green",
+            "lamp_2_red",
+            "traffic-signal-mast"
+          ],
+          "requiredExtensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "road-patched",
+      "category": "material",
+      "sourceManifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "sources": [
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+          "bytes": 687416,
+          "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 789780,
+          "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+          "license": "CC0-1.0"
+        }
+      ],
+      "files": [
+        {
+          "path": "materials/road-patched/color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "role": "color",
+          "colorSpace": "sRGB",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/road-patched/normal.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "role": "normal",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/road-patched/arm.png",
+          "bytes": 2006772,
+          "sha256": "0c2a7845a813ff2d935f6ef4be68e667221877a6d49ef465bdec00981cef4328",
+          "role": "ao-roughness-metalness",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024,
+          "metalness": 0,
+          "aoDefault": null
+        }
+      ]
+    },
+    {
+      "id": "sidewalk",
+      "category": "material",
+      "sourceManifest": "V14_BATCH08_NYC_MANIFEST.json",
+      "sources": [
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+          "bytes": 541803,
+          "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+          "license": "CC0-1.0"
+        }
+      ],
+      "files": [
+        {
+          "path": "materials/sidewalk/color.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "role": "color",
+          "colorSpace": "sRGB",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/sidewalk/normal.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "role": "normal",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/sidewalk/arm.png",
+          "bytes": 759432,
+          "sha256": "a3d96a561285a8849540c63a7ecceadb8c018ade5dcc6a8e1a3b1f4323102a14",
+          "role": "ao-roughness-metalness",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024,
+          "metalness": 0,
+          "aoDefault": 255
+        }
+      ]
+    },
+    {
+      "id": "Asphalt021",
+      "category": "material",
+      "sourceManifest": "ambientcg/PBR_1K_MANIFEST.json",
+      "sources": [
+        {
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "license": "CC0-1.0"
+        }
+      ],
+      "files": [
+        {
+          "path": "materials/Asphalt021/color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "role": "color",
+          "colorSpace": "sRGB",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/Asphalt021/normal.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "role": "normal",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "path": "materials/Asphalt021/arm.png",
+          "bytes": 2014747,
+          "sha256": "96d95093875f08d36d10da05102880267c2136014dbb7c74a5bad58ab3ca0a73",
+          "role": "ao-roughness-metalness",
+          "colorSpace": "linear",
+          "width": 1024,
+          "height": 1024,
+          "metalness": 0,
+          "aoDefault": null
+        }
+      ]
+    },
+    {
+      "id": "vehicle-door-sfx",
+      "category": "audio",
+      "sourceManifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "sources": [
+        {
+          "path": "sfx/car-door-opening.wav",
+          "bytes": 174544,
+          "sha256": "3f8f458e388ca1e3f8ebc2e3b144655e4d53b377951556e12c9796dd2b6f029d",
+          "license": "CC0-1.0",
+          "author": "looneybits",
+          "source": "https://opengameart.org/content/cardoorsfx",
+          "durationSeconds": 0.99,
+          "codec": "pcm_f32le"
+        },
+        {
+          "path": "sfx/car-door-closing.wav",
+          "bytes": 126088,
+          "sha256": "0f5a47631d8705c583999998f75f4384d555fef3089a4ad61e0484800089576c",
+          "license": "CC0-1.0",
+          "author": "looneybits",
+          "source": "https://opengameart.org/content/cardoorsfx",
+          "durationSeconds": 0.71,
+          "codec": "pcm_f32le"
+        }
+      ],
+      "files": [
+        {
+          "path": "audio/car-door-opening.pcm",
+          "bytes": 47408,
+          "sha256": "fff64c67502437a97f45ba2348ab9ca297e1731197d6902c5226420f9dad4a93",
+          "format": "pcm_s16le",
+          "sampleRate": 24000,
+          "channels": 1,
+          "frames": 23704,
+          "loop": false,
+          "overlapFrames": 0,
+          "seamDelta": 0
+        },
+        {
+          "path": "audio/car-door-closing.pcm",
+          "bytes": 34220,
+          "sha256": "6582e00724b74548d3aa0d0e599862b903f04068ed6e741a2c1854abb8eb176d",
+          "format": "pcm_s16le",
+          "sampleRate": 24000,
+          "channels": 1,
+          "frames": 17110,
+          "loop": false,
+          "overlapFrames": 0,
+          "seamDelta": 0
+        }
+      ]
+    },
+    {
+      "id": "rain-ambience",
+      "category": "audio",
+      "sourceManifest": "V14_BATCH13_BGM_SFX_MANIFEST.json",
+      "sources": [
+        {
+          "path": "ambience/rain-loop.ogg",
+          "bytes": 1593741,
+          "sha256": "ae578791d46218d180a0e3aebefb5d621dbdd3f1627899c25210379f57d480b0",
+          "license": "CC0-1.0",
+          "author": "Kresiek The Furry",
+          "source": "https://opengameart.org/content/amb-rain-loop-1",
+          "durationSeconds": 88.61,
+          "codec": "vorbis"
+        }
+      ],
+      "files": [
+        {
+          "path": "audio/rain-loop.pcm",
+          "bytes": 4229376,
+          "sha256": "a4592003e01748b3886f7690e02489e59f3fbdbb23bab17140fea07e7d576bf9",
+          "format": "pcm_s16le",
+          "sampleRate": 24000,
+          "channels": 1,
+          "frames": 2114688,
+          "loop": true,
+          "overlapFrames": 12000,
+          "seamDelta": 449
+        }
+      ]
+    }
+  ],
+  "totalBytes": 18502836
+}
