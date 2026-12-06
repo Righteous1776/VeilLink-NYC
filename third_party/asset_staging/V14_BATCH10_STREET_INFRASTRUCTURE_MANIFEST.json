@@ -1,0 +1,201 @@
+{
+  "batch": "10",
+  "status": "asset_staging",
+  "selection": "Generic infrastructure visually compatible with a realistic NYC streetscape. Source models retained; no claim of NYC DOT or MTA provenance.",
+  "groups": [
+    {
+      "folder": "street_lamp_01",
+      "source": "https://polyhaven.com/a/street_lamp_01",
+      "author": "Josh Dean / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Freestanding heritage cast-iron lantern for historic blocks, plazas, or park paths.",
+      "files": [
+        {
+          "path": "street_lamp_01/street_lamp_01_1k.gltf",
+          "bytes": 6419,
+          "sha256": "5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8",
+          "upstream_md5": "d29d1fc30bbdad99a58371754f144e65"
+        },
+        {
+          "path": "street_lamp_01/street_lamp_01.bin",
+          "bytes": 748908,
+          "sha256": "c283db9b6d95835d9e8fc1692829acadcb21a0623b2daaa7231cec1440488401",
+          "upstream_md5": "324bc6295e3962322514ddcfc7037b23"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_arm_1k.jpg",
+          "bytes": 664324,
+          "sha256": "4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c",
+          "upstream_md5": "63d980174db10cf22a1b175743c465c9"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_diff_1k.jpg",
+          "bytes": 307889,
+          "sha256": "3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165",
+          "upstream_md5": "82efb7531a25cda3ef8af2aff8ecccf7"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_nor_gl_1k.jpg",
+          "bytes": 438623,
+          "sha256": "172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d",
+          "upstream_md5": "c27d8102c7e851a8f0f654bb959b9d67"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/street_lamp_01"
+    },
+    {
+      "folder": "street_lamp_02",
+      "source": "https://polyhaven.com/a/street_lamp_02",
+      "author": "Josh Dean / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Wall-mounted heritage lantern for older facades or alley entrances.",
+      "files": [
+        {
+          "path": "street_lamp_02/street_lamp_02_1k.gltf",
+          "bytes": 6429,
+          "sha256": "3a8a42486c5dc4538a8b44aeeef502c64a1c9d0d42fa5610e37886c355337ff8",
+          "upstream_md5": "94023fbd7e6392d9276d91ca36c00144"
+        },
+        {
+          "path": "street_lamp_02/street_lamp_02.bin",
+          "bytes": 530092,
+          "sha256": "e544c04855dcf728ff2724f691f6784690b8ba3ac323a9a332e56b271ffe1d7c",
+          "upstream_md5": "5c89269a65d65cdb33d018012f003ef7"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_arm_1k.jpg",
+          "bytes": 657710,
+          "sha256": "a1e2d654e7d5d48a1fdfbf720840192d171df54e5ea5f055145d0472d617eede",
+          "upstream_md5": "d4d49b0153762ebe5ccde8e87af87dd5"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_diff_1k.jpg",
+          "bytes": 303714,
+          "sha256": "19882567313dd43fef60f9fa41a4c55f81a957f9fee539e931fc36a32e386b6c",
+          "upstream_md5": "381097a4c700b86b1c8f7e0d115b1a0a"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_nor_gl_1k.jpg",
+          "bytes": 372301,
+          "sha256": "fdd9fb26ca853020ed156fdd84e90ce3f9a68bf94edf71c0ffe72add67e316c6",
+          "upstream_md5": "39389c9a5c2c467ea559ac3ad3a03218"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/street_lamp_02"
+    },
+    {
+      "folder": "concrete_road_barrier_02",
+      "source": "https://polyhaven.com/a/concrete_road_barrier_02",
+      "author": "Amal Kumar / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Unpainted weathered concrete barrier for work zones or temporary lane closures.",
+      "files": [
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02_1k.gltf",
+          "bytes": 2910,
+          "sha256": "52d13b5105ce861db5dd1413a1a924ad5594dee5a8eb37dbe1a9df441fcd7caf",
+          "upstream_md5": "4e6ba4903224a56a2dc3ce4126529c1e"
+        },
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02.bin",
+          "bytes": 542900,
+          "sha256": "254ee05467733e224e127dc76e019e5b5211c0da4248fa3fc75117ec005d7c90",
+          "upstream_md5": "205f6effdf30936bd1db4ea7d56e179c"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_arm_1k.jpg",
+          "bytes": 717138,
+          "sha256": "6fb282f242ce86a3e44663678c2e0366c37de8244b08acc003d99771cb780e53",
+          "upstream_md5": "1da1c5b70aacf06c2aef3f7fe72d3bda"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_diff_1k.jpg",
+          "bytes": 741673,
+          "sha256": "9329260ebfc8632a5d47d9b344ab6f916e26604e73ebd2c495fee544df4bdefa",
+          "upstream_md5": "f2f6eea94258691bc344441b9e6a15fc"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_nor_gl_1k.jpg",
+          "bytes": 923479,
+          "sha256": "42ec702843df209f0aef1d247c76dfb91385f0bf3b226b752d22a4c0e3780a31",
+          "upstream_md5": "473dc2f984640804503c500ccf677ae4"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/concrete_road_barrier_02"
+    },
+    {
+      "folder": "traffic-signal-mast",
+      "source": "https://tevy.dev/models/traffic-signal-mast",
+      "author": "tevy",
+      "license": "CC0-1.0",
+      "use": "Generic North American–style signal mast candidate. Includes mesh LODs and a blank street-name plate. Check project-specific hardware and light states before promotion.",
+      "files": [
+        {
+          "path": "traffic-signal-mast/lod0.glb",
+          "bytes": 1314020,
+          "sha256": "a0f9044c609c07cd8076eedb38974e973db9039939edacbe115f2f34402db384",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        },
+        {
+          "path": "traffic-signal-mast/lod1.glb",
+          "bytes": 485228,
+          "sha256": "e16f3fa96a5b1340fe929ca5c30d9c6a25d85b145fd60998b1e736c325d92427",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        },
+        {
+          "path": "traffic-signal-mast/lod2.glb",
+          "bytes": 227188,
+          "sha256": "18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",
+          "required_extensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        }
+      ]
+    },
+    {
+      "folder": "bollard",
+      "source": "https://grab3d.com/models/city/bollard/",
+      "author": "Grab3D",
+      "license": "CC0-1.0",
+      "use": "Black steel reflective bollard for pedestrian edges and protected plazas. Lightweight street prop.",
+      "files": [
+        {
+          "path": "bollard/bollard.glb",
+          "bytes": 183212,
+          "sha256": "69e9f116ed4880e9f1c2373c21c62b52941b70c6a98c9403e6bab36ada1f4b82",
+          "required_extensions": []
+        }
+      ]
+    },
+    {
+      "folder": "manhole-cover",
+      "source": "https://grab3d.com/models/city/manhole-cover/",
+      "author": "Grab3D",
+      "license": "CC0-1.0",
+      "use": "Cast-iron cover in square frame, raised diamond pattern. Generic roadway or sidewalk utility detail.",
+      "files": [
+        {
+          "path": "manhole-cover/manhole-cover.glb",
+          "bytes": 2175408,
+          "sha256": "e1efe3cf2ffc9d367d80b3f5c0386e2d2b1b138cdc3fddfe8f62033a4ee7078c",
+          "required_extensions": []
+        }
+      ]
+    }
+  ],
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "excluded": [
+    "Black-and-white painted concrete barrier (use plain variant instead).",
+    "NYC subway entrance and storm drain pending verified source."
+  ]
+}
