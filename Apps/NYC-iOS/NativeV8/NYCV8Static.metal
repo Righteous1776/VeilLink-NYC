@@ -501,13 +501,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
     o.uv=m[4].zw;
     o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
  }
- // Near and far templates have identical horizontal anchor coordinates.
- // Collapse inactive triangles before rasterization (no overlap at 30m).
- if(o.materialID==34u||o.materialID==35u){
-    float2 delta=m[3].xz-u.xy;
-    bool near=dot(delta,delta)<900.0f;
-    if(near!=(o.materialID==34u))o.position=float4(2,2,2,1);
- }
+ // CPU selects exactly one LOD per source site before submission.
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
 
