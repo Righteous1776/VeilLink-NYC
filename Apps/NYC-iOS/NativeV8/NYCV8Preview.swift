@@ -1828,7 +1828,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if sample{lastMetricLog=now}
         let publish=now-lastReport>=0.25
         if publish{lastReport=now}
-        audio.setActive(false,epoch:epoch)
+        // Candidate audio belongs exclusively to the simulation owner.
+        if !candidate{audio.setActive(false,epoch:epoch)}
         command.addCompletedHandler{[weak self] cb in
             defer{hdr.release(scene);_=journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal()}
             guard let self else{_=journal.finishGPUFrame(receipt);return}
