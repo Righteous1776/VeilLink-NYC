@@ -197,7 +197,15 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
     if(in.legacy>.5)return float4(in.color,1);
     float vis=v9ShadowVisibility(shadow,in.localPosition,in.normal,e);
     float3 base=v9Decode(in.color);
-    // Provisional paint/glass/rubber/metal parameters by original part ID.
+    // Sedan/taxi and SUV use the dimensions in original BODY_SPECS.
+    // Variant .25 is reserved for SUV; player/parked and bus variants retain their ABI.
+    bool suv=in.state.w>.20f&&in.state.w<.30f;
+    float3 model=in.modelPosition,mn=normalize(in.modelNormal);
+    float front=smoothstep(.10f,.45f,mn.z)*smoothstep(1.75f,suv?2.30f:2.25f,model.z);
+    float rear=smoothstep(.10f,.45f,-mn.z)*smoothstep(1.75f,suv?2.30f:2.25f,-model.z);
+    float side=smoothstep(.55f,.80f,abs(mn.x));
+    float nearDetail=1-smoothstep(18.0f,60.0f,length(in.viewVector));
+    // Original source material families.
     const float rough[9]={.11,.12,.90,.24,.82,.43,.34,.30,.35};
     const float metal[9]={.56,.0,.0,.75,.0,.50,.25,.0,.0};
     uint part=min(in.part,8u);
@@ -211,15 +219,45 @@ fragment float4 nycV8ActorFragment(ActorOut in [[stage_in]],depth2d<float> shado
         color+=e.sunColor.xyz*pow(max(dot(reflected,v9Sun(e)),0.0f),36.0f)*.55*vis;
         // Original model's rear lamp center/extent; procedural fascia mask
         // on the existing body, since the original material encodes its lamps.
-        float3 p=in.modelPosition;
-        float rear=step(.7,-p.z)*smoothstep(1.85,2.18,-p.z);
-        float lamp=(1-smoothstep(.235,.265,abs(abs(p.x)-.575)))*(1-smoothstep(.054,.074,abs(p.y-.795)))*rear;
-        color=mix(color,v9EnvRGB(0x860e0b)*(.65+in.state.y*5),lamp);
+        float3 p=model;float ax=abs(p.x);
+        float4 hl=suv?float4(.64f,.86f,.235f,.065f):float4(.59f,.69f,.23f,.055f);
+        float4 tl=suv?float4(.745f,.985f,.105f,.13f):float4(.575f,.795f,.255f,.064f);
+        float3 gr=suv?float3(.83f,.36f,.095f):float3(.68f,.31f,.06f);
+        float3 intake=suv?float3(.465f,.44f,.04f):float3(.37f,.46f,.045f);
+        float head=v13BusRect(float2(ax-hl.x,p.y-hl.y),hl.zw,.035f)*front;
+        float tail=v13BusRect(float2(ax-tl.x,p.y-tl.y),tl.zw,.035f)*rear;
+        float grille=v13BusRect(float2(p.x,p.y-gr.x),gr.yz,.022f)*front;
+        float lower=v13BusRect(float2(p.x,p.y-intake.x),intake.yz,.022f)*front;
+        float plateF=v13BusRect(float2(p.x,p.y-(suv?.66f:.555f)),float2(.145f,.052f),.009f)*front;
+        float plateR=v13BusRect(float2(p.x,p.y-(suv?.82f:.68f)),float2(.145f,.052f),.009f)*rear;
+        float bars=.35f+.40f*smoothstep(.25f,.60f,fract(p.y*85.0f));
+        color=mix(color,v9EnvRGB(0x15191e)*bars,max(grille,lower)*nearDetail);
+        color=mix(color,v9EnvRGB(0xdce7ee)*(.55f+2.8f*smoothstep(.35f,1.15f,e.state.x)),head);
+        color=mix(color,v9EnvRGB(0x860e0b)*(.65f+in.state.y*5),tail);
+        color=mix(color,v9EnvRGB(0xe2c35c)*(.55f+.25f*vis),max(plateF,plateR)*nearDetail);
+        float seamZ=min(abs(p.z-(suv?.78f:.84f)),min(abs(p.z+.30f),abs(p.z+(suv?1.18f:1.02f))));
+        float seam=(1-smoothstep(.004f,.012f,seamZ))*smoothstep(.31f,.45f,p.y)*side;
+        float handle=max(v13BusRect(float2(p.z+.13f,p.y-(suv?1.02f:.87f)),float2(.082f,.017f),.009f),
+                         v13BusRect(float2(p.z+(suv?1.0f:.86f),p.y-(suv?1.02f:.87f)),float2(.082f,.017f),.009f))*side;
+        color*=1-.40f*seam*nearDetail;
+        color=mix(color,v9EnvRGB(0xa9b3b9)*(.40f+.35f*vis),handle*nearDetail);
+        if(suv)color=mix(color,v9EnvRGB(0x25282c)*(.5f+.5f*vis),(1-smoothstep(.49f,.52f,p.y))*side);
+        float bumper=(1-smoothstep(.008f,.018f,abs(p.y-(suv?.965f:.775f))))*front+
+                     (1-smoothstep(.008f,.018f,abs(p.y-(suv?.655f:.565f))))*rear;
+        color*=1-.24f*saturate(bumper)*nearDetail;
     }
     if(part==1){
         float3 n=normalize(in.normal),view=normalize(in.viewVector);
         float fresnel=pow(1-saturate(abs(dot(n,view))),5.0f);
         color=mix(color,v9Sky(saturate(reflect(-view,n).y),e),fresnel*.55+.06);
+        float pillars=max(1-smoothstep(.035f,.065f,abs(model.z+.30f)),suv?(1-smoothstep(.035f,.065f,abs(model.z+1.18f))):0.0f)*side;
+        color=mix(color,v9EnvRGB(0x1d2228)*(.65f+.35f*vis),pillars*nearDetail);
+    }
+    if(part==2){
+        float2 tire= float2(model.z-(model.z<0?-(suv?1.4f:1.38f):(suv?1.4f:1.38f)),model.y-(suv?.39f:.35f));
+        float r=length(tire),a=atan2(tire.y,tire.x);
+        float grooves=(1-smoothstep(.08f,.20f,abs(sin(a*36.0f))))*smoothstep(.27f,.34f,r);
+        color*=1-.20f*grooves*nearDetail*(1-smoothstep(.04f,.16f,fwidth(a*36.0f)));
     }
     if(part==7)color+=v9EnvRGB(0xffefd1)*smoothstep(.35f,1.3f,e.state.x)*3.2f;
     if(part==8)color+=v9EnvRGB(0xff170c)*(.10+e.state.w*.6+in.state.y*2.5);
