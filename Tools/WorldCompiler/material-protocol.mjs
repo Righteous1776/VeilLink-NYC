@@ -72,6 +72,7 @@ export function validateMaterials(materials){
    !Number.isFinite(m.emissiveIntensity)||m.emissiveIntensity<0||m.emissiveIntensity>10000||![0,1,2].includes(m.side)||
    ![m.transparent,m.nodeColor,m.nodeEmission,m.textureReferenced].every(x=>typeof x==='boolean')||
    !m.parameters||Array.isArray(m.parameters)||Object.entries(m.parameters).length>64||Object.entries(m.parameters).some(([k,v])=>!/^\w{1,64}$/.test(k)||!Number.isFinite(v)||Math.abs(v)>0xffffff))throw Error('invalid material descriptor');
+  if(m.family==='billboard'&&(!m.textureReferenced||m.transparent||m.alphaTest!==0||!Number.isInteger(m.parameters.themeIndex)||m.parameters.themeIndex<0||m.parameters.themeIndex>5))throw Error('invalid original billboard theme');
  }
 }
 export function attachMaterialIndex(index,materials,materialBinary){
