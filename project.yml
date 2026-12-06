@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.9"
     CLANG_CXX_LANGUAGE_STANDARD: "c++20"
     MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "20261205"
+    CURRENT_PROJECT_VERSION: "20261206"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 targets:
@@ -51,12 +51,12 @@ targets:
         NativeRC:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NYC_V8_RC"
           PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC.nativeRC
-          MARKETING_VERSION: "0.12.0"
-          INFOPLIST_KEY_CFBundleDisplayName: "NYC V12 RC"
+          MARKETING_VERSION: "0.13.0"
+          INFOPLIST_KEY_CFBundleDisplayName: "NYC V13 RC"
           INFOPLIST_FILE: Config/NativeRC-Info.plist
           CODE_SIGN_ENTITLEMENTS: Config/NativeRC-SpatialAudio.entitlements
           INFOPLIST_EXPAND_BUILD_SETTINGS: YES
-          NYC_RELEASE_CANDIDATE: "V12-RC1"
+          NYC_RELEASE_CANDIDATE: "V13-RC1"
           NYC_BUILD_COMMIT: "local-unrecorded"
   NYCV10UITests:
     type: bundle.ui-testing

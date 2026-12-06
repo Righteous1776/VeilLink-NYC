@@ -7,7 +7,7 @@ function analyze(data, expectedSha) {
   const count=x=>Number.isSafeInteger(x)&&x>=0;
   const modes=["orbit","walk","sedan","bicycle","motorcycle","helicopter"];
   assert(/^[0-9a-f]{40}$/.test(expectedSha),"exact production SHA required");
-  assert(data.schema===1&&data.device?.commit===expectedSha&&data.device.version==="0.12.0"&&data.device.bundleID==="com.zeostudio.VeilLinkNYC.nativeRC","source/version/bundle mismatch");
+  assert(data.schema===1&&data.device?.commit===expectedSha&&data.device.version==="0.13.0"&&data.device.bundleID==="com.zeostudio.VeilLinkNYC.nativeRC","source/version/bundle mismatch");
   assert(typeof data.candidateRuntime==="boolean","missing runtime selection");
   const t=data.deviceTrace;
   assert(t?.schema===1&&Array.isArray(t.samples)&&t.samples.length<=7200,"bad trace");
@@ -144,7 +144,7 @@ function analyze(data, expectedSha) {
 function selfTest(analyze){
   const sha="a".repeat(40),bins=Array(501).fill(0);bins[10]=30;
   const sample={elapsed:0,duration:0,epoch:1,active:true,continuous:false,phase:"running",mode:"walk",completed:0,submitted:0,backpressure:0,tick:0,cpuCount:0,gpuCount:0,thermal:0,travelMeters:{}};
-  const fixture={schema:1,device:{commit:sha,version:"0.12.0",bundleID:"com.zeostudio.VeilLinkNYC.nativeRC",model:"fixture",systemVersion:"fixture"},candidateRuntime:true,deviceTrace:{schema:1,recording:false,capacityReached:false,cpu:{bins,count:30},gpu:{bins,count:30},samples:[sample,{...sample,elapsed:1,duration:1,continuous:true,completed:30,submitted:30,completedFPS:30,tick:60,cpuCount:30,gpuCount:30,footprint:123,travelMeters:{walk:3}},{...sample,elapsed:9,duration:8,epoch:2,active:false,completed:30,submitted:30,tick:60,travelMeters:{walk:3}}]}};
+  const fixture={schema:1,device:{commit:sha,version:"0.13.0",bundleID:"com.zeostudio.VeilLinkNYC.nativeRC",model:"fixture",systemVersion:"fixture"},candidateRuntime:true,deviceTrace:{schema:1,recording:false,capacityReached:false,cpu:{bins,count:30},gpu:{bins,count:30},samples:[sample,{...sample,elapsed:1,duration:1,continuous:true,completed:30,submitted:30,completedFPS:30,tick:60,cpuCount:30,gpuCount:30,footprint:123,travelMeters:{walk:3}},{...sample,elapsed:9,duration:8,epoch:2,active:false,completed:30,submitted:30,tick:60,travelMeters:{walk:3}}]}};
   const a=analyze(fixture,sha);if(a.weightedFPS!==30||a.continuousSeconds!==1||a.unmeasuredSeconds!==8||a.cpu.p99.ms!==5||a.simulation.observedTicksPerSecond!==60||a.releaseAllowed!==false||a.memory.footprint.maxBytes!==123||a.modePerformance.walk.weightedFPS!==30||a.modePerformance.sedan.weightedFPS!==null||a.evidenceCoverage.validGPUTimingFraction!==1||a.evidenceCoverage.continuousIntervals!==1)throw Error("fixture mismatch");
   for(const mutate of [x=>x.device.commit="b".repeat(40),x=>x.deviceTrace.samples[1].completedFPS=60,x=>x.deviceTrace.samples[2].continuous=true,x=>x.deviceTrace.cpu.count=31]){
     const bad=JSON.parse(JSON.stringify(fixture));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid trace accepted");

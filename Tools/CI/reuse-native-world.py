@@ -13,7 +13,7 @@ import zipfile
 
 WORKFLOW = ".github/workflows/v8-native-core.yml"
 NAME = "NYC-V8-native-geographic-lines"
-SEED_ID = 15982426523
+SEED_ID = 15982214439
 # Conservative closure: full scene/assets, compiler/support tooling, lockfiles
 # and data-bearing configuration. Runtime-only Swift/Metal/C++ and test harness
 # changes cannot alter these source factories. The world recipe is hashed too.
@@ -60,6 +60,15 @@ def recipe(raw):
         raise ValueError("world recipe missing or malformed")
     return "\n".join(out).encode()
 
+# Only exact audited release-label substitutions are neutral to world generation.
+# All other bytes in these files remain part of the dependency hash.
+RELEASE_LABELS = {
+    b"project.yml": ((b'0.13.0', b'0.12.0'), (b'NYC V13 RC', b'NYC V12 RC'), (b'V13-RC1', b'V12-RC1'), (b'CURRENT_PROJECT_VERSION: "20261206"', b'CURRENT_PROJECT_VERSION: "20261205"')),
+    b"Config/NativeRC-Info.plist": ((b'NYC V13 RC', b'NYC V12 RC'),),
+    b"Tools/WorldCompiler/package-native-rc.py": ((b'0.13.0', b'0.12.0'), (b'V13-RC1', b'V12-RC1')),
+    b"Tools/Release/analyze-v12-device.mjs": ((b'0.13.0', b'0.12.0'),),
+}
+
 def fingerprint(sha):
     # Git tree entries include object ID, mode, and path, avoiding checkout or
     # local-cache contamination. Exclude only the CI resolver implementation.
@@ -68,13 +77,21 @@ def fingerprint(sha):
     for entry in entries:
         if not entry:
             continue
-        _, path = entry.split(b"\t", 1)
+        meta, path = entry.split(b"\t", 1)
         if path.startswith(b"Tools/CI/"):
             continue
+        if path in RELEASE_LABELS:
+            mode, kind, _ = meta.split(b" ")
+            if kind != b"blob":
+                raise ValueError("release metadata is not a regular blob")
+            data = command("git", "show", sha + ":" + path.decode())
+            for newer, older in RELEASE_LABELS[path]:
+                data = data.replace(newer, older)
+            entry = mode + b" " + kind + b" " + hashlib.sha256(data).hexdigest().encode() + b"\t" + path
         relevant.append(entry)
     if not relevant:
         raise ValueError("empty dependency closure")
-    h = hashlib.sha256(b"NYC-native-world-fingerprint-v1\0")
+    h = hashlib.sha256(b"NYC-native-world-fingerprint-v2\0")
     for entry in sorted(relevant):
         h.update(entry + b"\0")
     h.update(recipe(command("git", "show", sha + ":" + WORKFLOW)))

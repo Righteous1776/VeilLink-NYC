@@ -55,8 +55,8 @@ struct V12CheckpointRecord:Codable,Equatable {
 }
 /// One serial disk writer, two atomic slots, monotonic reserved sequence.
 /// Incompatible and future schema records are protected, not overwritten.
-/// Exact build binding is intentionally conservative until asset identity
-/// migration is specified. Legacy observer storage remains separate.
+/// Exact build binding with explicit, audited compatible predecessor SHAs.
+/// Other builds and future schemas stay protected. Legacy storage is separate.
 final class V12CheckpointStore {
     private struct Envelope:Codable {let schema:Int;let payload:Data;let checksum:String}
     private struct Counter:Codable {let sequence:UInt64;let checksum:String}
@@ -64,6 +64,7 @@ final class V12CheckpointStore {
     private enum Slot {case missing,invalid,protected,valid(V12CheckpointRecord)}
     private let folder:URL
     private let build:String
+    private let compatiblePredecessors:Set<String>
     private let queue=DispatchQueue(label:"nyc.checkpoint.v3",qos:.utility)
     private let lock=NSLock()
     private var active:String?
@@ -75,7 +76,9 @@ final class V12CheckpointStore {
     // Bounded route arrays (48x512 traffic and 96x64 pedestrian lanes)
     // can exceed the former 64 KiB JSON envelope after Base64 encoding.
     private let maxBytes=512*1024
-    init(folder:URL,build:String){self.folder=folder;self.build=build}
+    init(folder:URL,build:String,compatiblePredecessors:Set<String> = []){
+        self.folder=folder;self.build=build;self.compatiblePredecessors=compatiblePredecessors
+    }
     private var validBuild:Bool{build.utf8.count==40 && build.allSatisfy{"0123456789abcdef".contains($0)}}
     static func digest(_ data:Data)->String{SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
     private func url(_ name:String)->URL{folder.appendingPathComponent(name)}
@@ -94,7 +97,7 @@ final class V12CheckpointStore {
             let e=try JSONDecoder().decode(Envelope.self,from:data)
             guard e.schema==3,Self.digest(e.payload)==e.checksum else{return .invalid}
             let r=try JSONDecoder().decode(V12CheckpointRecord.self,from:e.payload)
-            guard r.schema==3,r.build==build else{return .protected}
+            guard r.schema==3,(r.build==build || compatiblePredecessors.contains(r.build)) else{return .protected}
             guard r.sequence>0,r.frameID>0,UUID(uuidString:r.session) != nil,r.state.valid else{return .invalid}
             return .valid(r)
         }catch{return .invalid}

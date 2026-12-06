@@ -7,8 +7,8 @@ out=Path(sys.argv[2]).resolve()
 source=Path("Build/NativeWorld").resolve()
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC", "wrong RC bundle"
-assert info["CFBundleShortVersionString"]=="0.12.0", "wrong RC version"
-assert info["NYCReleaseCandidate"]=="V12-RC1","wrong candidate identity"
+assert info["CFBundleShortVersionString"]=="0.13.0", "wrong RC version"
+assert info["NYCReleaseCandidate"]=="V13-RC1","wrong candidate identity"
 assert info["NYCBuildCommit"]==os.environ["GITHUB_SHA"],"missing build provenance"
 assert info["NYCRuntimeDefault"]=="legacy" and info["NYCRuntimeOptIn"] is True
 assert "iPhoneOS" in info["CFBundleSupportedPlatforms"], "not an iOS device app"
@@ -40,7 +40,7 @@ stage=out/"stage"
 if stage.exists():shutil.rmtree(stage)
 payload=stage/"Payload";payload.mkdir(parents=True)
 subprocess.run(["ditto",str(app),str(payload/app.name)],check=True)
-ipa=out/"NYC-V12-RC1-UNSIGNED.ipa"
+ipa=out/"NYC-V13-RC1-UNSIGNED.ipa"
 if ipa.exists():ipa.unlink()
 subprocess.run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)],check=True)
 shutil.rmtree(stage)

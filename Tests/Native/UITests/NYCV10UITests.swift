@@ -121,7 +121,7 @@ final class NYCV10UITests:XCTestCase {
         let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
         expectation(for:running,evaluatedWith:phase)
         waitForExpectations(timeout:100)
-        XCTAssertEqual(app.staticTexts["nyc.runtime.selection"].label,candidate ? "V12 CANDIDATE":"LEGACY")
+        XCTAssertEqual(app.staticTexts["nyc.runtime.selection"].label,candidate ? "V13 CANDIDATE":"LEGACY")
         let modes=["orbit","sedan","walk","bicycle","motorcycle","helicopter"]
         for mode in modes{
             XCTAssertTrue(app.buttons["nyc.mode."+mode].exists,"Missing mode "+mode)
@@ -173,7 +173,7 @@ final class NYCV10UITests:XCTestCase {
         }
         let outcomes=XCTAttachment(string:"Accepted: "+accepted.joined(separator:", ")+"; Rejected: "+rejected.joined(separator:", "))
         outcomes.name="Actual spawn outcomes; rejected does not prove travel";outcomes.lifetime = .keepAlways;add(outcomes)
-        let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name=(candidate ? "V12 candidate":"V10 legacy")+" HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
+        let evidence=XCTAttachment(screenshot:app.screenshot());evidence.name=(candidate ? "V13 candidate":"V10 legacy")+" HUD map and mode round trip";evidence.lifetime = .keepAlways;add(evidence)
     }
     func testRuntimeOptInColdLaunchAndRollback(){
         continueAfterFailure=false
@@ -190,8 +190,8 @@ final class NYCV10UITests:XCTestCase {
         }
         func preference(_ candidate:Bool){
             XCTAssertTrue(settings.waitForExistence(timeout:8));XCTAssertTrue(settings.isHittable,"Settings must be a visible real control");settings.tap()
-            let desired=app.buttons[candidate ? "Use V12 candidate on next launch":"Use legacy on next launch"]
-            let opposite=app.buttons[candidate ? "Use legacy on next launch":"Use V12 candidate on next launch"]
+            let desired=app.buttons[candidate ? "Use V13 candidate on next launch":"Use legacy on next launch"]
+            let opposite=app.buttons[candidate ? "Use legacy on next launch":"Use V13 candidate on next launch"]
             if desired.waitForExistence(timeout:5){XCTAssertTrue(desired.isHittable);desired.tap()}
             else{XCTAssertTrue(opposite.exists);app.buttons["nyc.settings.close"].tap()}
             XCTAssertTrue(settings.waitForExistence(timeout:8))
@@ -202,9 +202,9 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertEqual(selection.label,"LEGACY","Preference must not replace a live owner")
         app.terminate()
         app.launchArguments=["--nyc-v8-native-preview"]
-        app.launch();ready("V12 CANDIDATE")
+        app.launch();ready("V13 CANDIDATE")
         preference(false)
-        XCTAssertEqual(selection.label,"V12 CANDIDATE","Rollback must wait for process relaunch")
+        XCTAssertEqual(selection.label,"V13 CANDIDATE","Rollback must wait for process relaunch")
         app.terminate();app.launch();ready("LEGACY")
         let evidence=XCTAttachment(screenshot:app.screenshot())
         evidence.name="Explicit candidate opt-in and cold-launch legacy rollback";evidence.lifetime = .keepAlways;add(evidence)

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>NYC V12 RC</string>
+    <string>NYC V13 RC</string>
     <key>NYCReleaseCandidate</key>
     <string>$(NYC_RELEASE_CANDIDATE)</string>
     <key>AVGameBypassSystemSpatialAudio</key>

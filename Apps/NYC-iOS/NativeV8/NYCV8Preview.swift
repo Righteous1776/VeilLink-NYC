@@ -76,7 +76,7 @@ final class NYCV8PreviewModel: ObservableObject {
     private let previous:V8RuntimeJournal.Snapshot?
     private static let checkpointKey="NYC.V8.observer.v1"
     private static var candidateEnabled:Bool{V12RuntimeComposition.candidateEnabled}
-    private static let v3=V12CheckpointStore(folder:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Checkpoint-V3",isDirectory:true),build:Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? "")
+    private static let v3=V12CheckpointStore(folder:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Checkpoint-V3",isDirectory:true),build:Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? "",compatiblePredecessors:["57589f538f4b436e5378cf864ba9254e519601de"])
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
@@ -606,7 +606,7 @@ private struct NYCV8SessionScreen: View {
                     V10Glass{
                         HStack(spacing:8){
                             Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
+                            VStack(alignment:.leading,spacing:2){Text("NEW YORK").font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)}}
                         }
                     }
                     Spacer()
@@ -781,7 +781,7 @@ private struct NYCV8SessionScreen: View {
                 HStack {
                     VStack(alignment:.leading,spacing:2){
                         Text("NYC SETTINGS").font(.system(size:16,weight:.bold))
-                        Text(V12RuntimeComposition.candidateEnabled ? "V12 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
+                        Text(V12RuntimeComposition.candidateEnabled ? "V13 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer()
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
@@ -790,7 +790,7 @@ private struct NYCV8SessionScreen: View {
                 ScrollView{
                     VStack(alignment:.leading,spacing:6){
                         if V12RuntimeComposition.optInAvailable {
-                            settingsAction(candidateNextLaunch ? "Use legacy on next launch":"Use V12 candidate on next launch",icon:"arrow.triangle.2.circlepath"){
+                            settingsAction(candidateNextLaunch ? "Use legacy on next launch":"Use V13 candidate on next launch",icon:"arrow.triangle.2.circlepath"){
                                 candidateNextLaunch.toggle()
                                 UserDefaults.standard.set(candidateNextLaunch,forKey:V12RuntimeSelection.preferenceKey)
                                 model.status="Runtime preference saved; close and reopen the app to apply"
