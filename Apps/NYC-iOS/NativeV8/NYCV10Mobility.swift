@@ -183,13 +183,22 @@ struct V14NovaTuning:Equatable{
         let ceiling=shortTravel ? min(0.55,bounded(limit,1,0.35,1)):bounded(limit,1,0.35,1)
         return pow(min(1,(v-d)/(ceiling-d)),p)
     }
-    func condition(_ raw:V14PadReadout)->V14PadReadout{
+    static func radial(_ x:Double,_ y:Double,dead:Double,power:Double)->SIMD2<Double>{
+        let v=SIMD2(V14PadReadout.finiteAxis(x),V14PadReadout.finiteAxis(y))
+        let magnitude=hypot(v.x,v.y)
+        guard magnitude>0 else{return .zero}
+        let response=Self.axis(min(1,magnitude),dead:dead,power:power)
+        return v/magnitude*response
+    }
+    func condition(_ raw:V14PadReadout,radial:Bool=false)->V14PadReadout{
         func encAxis(_ v:Double)->Double{v==0 ? 0:(v<0 ? -1:1)*(0.12+0.88*abs(v))}
         func encTrigger(_ v:Double)->Double{v==0 ? 0:0.05+0.95*v}
-        return .init(lx:encAxis(Self.axis(raw.lx,dead:leftDead,power:steerPower)),
-                     ly:encAxis(Self.axis(raw.ly,dead:leftDead,power:steerPower)),
-                     rx:encAxis(Self.axis(raw.rx,dead:rightDead,power:lookPower)),
-                     ry:encAxis(Self.axis(raw.ry,dead:rightDead,power:lookPower)),
+        let l=radial ? Self.radial(raw.lx,raw.ly,dead:leftDead,power:steerPower):SIMD2(Self.axis(raw.lx,dead:leftDead,power:steerPower),Self.axis(raw.ly,dead:leftDead,power:steerPower))
+        let r=radial ? Self.radial(raw.rx,raw.ry,dead:rightDead,power:lookPower):SIMD2(Self.axis(raw.rx,dead:rightDead,power:lookPower),Self.axis(raw.ry,dead:rightDead,power:lookPower))
+        return .init(lx:encAxis(l.x),
+                     ly:encAxis(l.y),
+                     rx:encAxis(r.x),
+                     ry:encAxis(r.y),
                      lt:encTrigger(Self.trigger(raw.lt,dead:triggerDead,power:triggerPower,shortTravel:leftShortOverride ?? shortTravel,limit:leftTriggerLimit)),
                      rt:encTrigger(Self.trigger(raw.rt,dead:triggerDead,power:triggerPower,shortTravel:rightShortOverride ?? shortTravel,limit:rightTriggerLimit)),buttons:raw.buttons)
     }
