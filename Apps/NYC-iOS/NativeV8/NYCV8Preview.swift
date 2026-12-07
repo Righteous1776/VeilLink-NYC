@@ -675,6 +675,8 @@ private struct NYCV8SessionScreen: View {
     @State private var controllerConnected=false
     @State private var controllerModeActive=false
     @State private var controllerWakeArmed=false
+    @GestureState private var touchInputActive=false
+    @State private var controllerRestartConfirm:Int?
     private func preferTouch(){
         guard controllerModeActive || controllerWakeArmed else{return}
         controllerModeActive=false;controllerWakeArmed=false
@@ -896,7 +898,7 @@ private struct NYCV8SessionScreen: View {
             if settingsOpen {settingsPanel.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
         }
-        .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in preferTouch()})
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()})
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -904,7 +906,7 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
         .onChange(of:paused){value in model.setVehicleHapticPaused(value || environmentOpen)}
-        .onChange(of:settingsOpen){value in if !value{model.stopControllerTest();controllerHapticResult=""}}
+        .onChange(of:settingsOpen){value in if !value{model.stopControllerTest();controllerHapticResult="";controllerRestartConfirm=nil}}
         .onChange(of:environmentOpen){value in
             resetInput(cancel:true)
             model.setVehicleHapticPaused(value || paused)
@@ -943,7 +945,7 @@ private struct NYCV8SessionScreen: View {
             if let error=photoExportError{Text(error).font(.caption2).foregroundColor(.orange)}
             Button{model.requestPhoto()}label:{Image(systemName:"camera.circle.fill").font(.system(size:44))}
                 .disabled(model.photoBusy || !model.journal.hasCurrentRenderProof() || paused).accessibilityLabel(tr("Take photograph")).accessibilityIdentifier("nyc.photo.shutter")
-            Text("\(map.profile.photos) photos · swipe to compose").font(.caption2).accessibilityIdentifier("nyc.photo.count")
+            Text(controllerModeActive ? "RS · A / X · Y Export · R3 · B" : "\(map.profile.photos) photos · swipe to compose").font(.caption2).accessibilityIdentifier("nyc.photo.count")
         }.padding(14).foregroundColor(.white).buttonStyle(.plain)
     }
     // Dedicated modal, not a nested SwiftUI Menu. Keep critical actions at
@@ -1019,6 +1021,7 @@ private struct NYCV8SessionScreen: View {
                             if !controllerHapticResult.isEmpty{Text(controllerHapticResult).font(.caption2).accessibilityIdentifier("nyc.controller.hapticTest")}
                             if controllerDiagnostics{controllerDiagnosticsPanel}
                         }
+                        if !controllerModeActive{
                         if V12RuntimeComposition.optInAvailable {
                             settingsAction(candidateNextLaunch ? "Use legacy on next launch":"Use V14 candidate on next launch",icon:"arrow.triangle.2.circlepath"){
                                 candidateNextLaunch.toggle()
@@ -1098,10 +1101,12 @@ private struct NYCV8SessionScreen: View {
                                 profile=option;UserDefaults.standard.set(option.rawValue,forKey:V10CacheProfile.key)
                             }
                         }
+                        }
                     }
                 }
                 .onChange(of:controllerMenuItem){index in
-                    if controllerConnected{reader.scrollTo("controller-menu-\(index)",anchor:.center)}
+                    controllerRestartConfirm=nil
+                    if controllerModeActive{reader.scrollTo("controller-menu-\(index)",anchor:.center)}
                 }
                 }
             }.padding(12).frame(maxWidth:440).background(.black.opacity(0.94),in:RoundedRectangle(cornerRadius:18))
@@ -1143,7 +1148,19 @@ private struct NYCV8SessionScreen: View {
         tr("Music volume")+" · "+String(Int((musicVolume.isFinite ? max(0,min(1,musicVolume)):0)*100))+"%",
         tr("Performance · applies on resume")+" · "+tr(performanceSettings.profile.label),
         tr("World cache preference · restart to apply")+" · "+tr(profile.label),
-        diagnostics ? tr("Hide diagnostics"):tr("Show diagnostics")]}
+        diagnostics ? tr("Hide diagnostics"):tr("Show diagnostics"),
+        tr("FPS limit")+" · "+String(performanceSettings.customFPS),
+        tr("Stream admissions")+" · "+String(performanceSettings.customAdmissions),
+        tr("Allow expanded cache")+" · "+(performanceSettings.customExpansion ? "ON":"OFF"),
+        tr("Render scale")+" · "+String(performanceSettings.customRenderScale ?? 100)+"%",
+        tr("Shadow resolution")+" · "+String(performanceSettings.customShadowSize ?? 2048),
+        tr("Reset performance defaults"),
+        tr("Trim cache"),
+        candidateNextLaunch ? tr("Use legacy on next launch"):tr("Use V14 candidate on next launch"),
+        (controllerRestartConfirm==28 ? "A ✓ · ":"")+tr("Resume saved observer"),
+        (controllerRestartConfirm==29 ? "A ✓ · ":"")+tr("Restart from origin"),
+        tr(model.deviceRecording ? "Stop & export device QA":"Start device QA recording"),
+        tr("Export black box")]}
     private func stopControllerMotion(){
         if let old=gyroMotion,old.sensorsRequireManualActivation{old.sensorsActive=false}
         gyroMotion=nil;gyroFilter.reset()
@@ -1213,6 +1230,10 @@ private struct NYCV8SessionScreen: View {
         case 16:musicVolume=max(0,min(1,(musicVolume.isFinite ? musicVolume:0)+Double(delta)*0.1))
         case 17:performanceSettings.profile=controllerCycle(V13PerformanceProfile.allCases,current:performanceSettings.profile,delta:delta);applyPerformanceSettings()
         case 18:profile=controllerCycle(V10CacheProfile.allCases,current:profile,delta:delta);UserDefaults.standard.set(profile.rawValue,forKey:V10CacheProfile.key)
+        case 20:guard performanceSettings.profile == .custom else{return};performanceSettings.customFPS=controllerCycle([30,60],current:performanceSettings.customFPS,delta:delta);applyPerformanceSettings()
+        case 21:guard performanceSettings.profile == .custom else{return};performanceSettings.customAdmissions=max(2,min(6,performanceSettings.customAdmissions+delta));applyPerformanceSettings()
+        case 23:guard performanceSettings.profile == .custom else{return};performanceSettings.customRenderScale=controllerCycle([100,85,70],current:performanceSettings.customRenderScale ?? 100,delta:delta);applyPerformanceSettings()
+        case 24:guard performanceSettings.profile == .custom else{return};performanceSettings.customShadowSize=controllerCycle([2048,1024],current:performanceSettings.customShadowSize ?? 2048,delta:delta);applyPerformanceSettings()
         default:break
         }
     }
@@ -1235,6 +1256,22 @@ private struct NYCV8SessionScreen: View {
         case 11,12,13,15,16,17,18:adjustControllerQuick(item,delta:1)
         case 14:musicEnabled.toggle()
         case 19:diagnostics.toggle();settingsOpen=false
+        case 20,21,23,24:adjustControllerQuick(item,delta:1)
+        case 22:if performanceSettings.profile == .custom{performanceSettings.customExpansion.toggle();applyPerformanceSettings()}
+        case 25:performanceSettings=V13PerformanceSettings();applyPerformanceSettings()
+        case 26:model.requestTrim();settingsOpen=false
+        case 27:
+            if V12RuntimeComposition.optInAvailable{candidateNextLaunch.toggle();UserDefaults.standard.set(candidateNextLaunch,forKey:V12RuntimeSelection.preferenceKey);settingsOpen=false}
+        case 28,29:
+            guard !model.retiring,item==29 || NYCV8PreviewModel.hasSavedObserver() else{return}
+            guard controllerRestartConfirm==item else{controllerRestartConfirm=item;return}
+            controllerRestartConfirm=nil;settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:item==28,perform:restart)
+        case 30:
+            settingsOpen=false
+            if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
+            else{model.startDeviceRecording()}
+        case 31:
+            settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
         default:break
         }
     }
@@ -1266,13 +1303,16 @@ private struct NYCV8SessionScreen: View {
         if controllerDiagnostics && settingsOpen && controllerReadout != raw{controllerReadout=raw}
         let edges=controllerEdges.sample(held)
         let neutral=held.isEmpty && raw.analogNeutral
+        if touchInputActive{preferTouch();return}
         if neutral{controllerWakeArmed=true}
+        if !controllerModeActive && neutral{_ = controllerAnalogGate.admit(raw,context:exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:paused || model.requestedMode != nil ? .blocked:.gameplay)}
         if !controllerModeActive{
             if controllerWakeArmed && (!edges.isEmpty || !raw.analogNeutral){enterControllerMode()}
             else{stopControllerMotion();return}
         }
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
-        let action:V14PadAction? = context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : V14PadAction.select(edges,context:context,mode:mode)
+        let baseAction=V14PadAction.select(edges,context:context,mode:mode)
+        let action:V14PadAction? = baseAction == .close ? .close : context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : baseAction
         let analog=controllerAnalogGate.admit(raw,context:context)
         let gyro=controllerGyro(controller,active:(analog && (context == .gameplay || context == .photo)) || (context == .settings && controllerDiagnostics),dt:dt)
         let gain=novaCameraGain.isFinite ? max(0.6,min(1.4,novaCameraGain)):1
@@ -1314,6 +1354,10 @@ private struct NYCV8SessionScreen: View {
             if action == .close{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}
             else if action == .shutter,!model.photoBusy,model.journal.hasCurrentRenderProof(){model.requestPhoto()}
             else if action == .recenter{model.resetLook()}
+            else if edges.contains(.y),let url=model.lastPhotoURL{
+                do{photoDocument=V13PNGDocument(data:try Data(contentsOf:url));photoExportError=nil;exportingPhoto=true}
+                catch{photoExportError=error.localizedDescription}
+            }
             else if analog{model.lookDelta(Float((-V13ControllerSample.axis(raw.rx)*1.8-gyro.y)*dt*gain),pitch:Float((V13ControllerSample.axis(raw.ry)*1.3+gyro.x)*dt*gain*pitchSign),mode:mode)}
             return
         case .gameplay:break
