@@ -493,6 +493,12 @@ enum V13BootstrapBudget {
 // shared serial worker, no unbounded callback/timer queue. A denied permit is
 // retried at most twice per second by the render owner. Actual asset faults
 // are terminal, not silently retried. Existing startup watchdog remains active.
+// I/O completion and resident-memory retirement are independent milestones.
+// A decoded reply awaiting its render consumer is no longer unfinished I/O.
+struct V13BootstrapReservation {
+    let completed:()->Void
+    let release:()->Void
+}
 final class V13BootstrapLoader<Asset> {
     private let lock=NSLock()
     private var running=false,terminal=false,cancelled=false
@@ -501,15 +507,16 @@ final class V13BootstrapLoader<Asset> {
     private let worker:DispatchQueue
     private let estimate:()->IntResult
     private let admit:((Int)->(() -> Void)?)?
+    private let trackedAdmit:((Int)->V13BootstrapReservation?)?
     private let load:()->AssetResult
     private typealias IntResult=Result<Int,Error>
     private typealias AssetResult=Result<Asset,Error>
-    init(candidate:Bool,estimate:@escaping()->Result<Int,Error>,admit:((Int)->(() -> Void)?)?,load:@escaping()->Result<Asset,Error>){
+    init(candidate:Bool,estimate:@escaping()->Result<Int,Error>,admit:((Int)->(() -> Void)?)?,trackedAdmit:((Int)->V13BootstrapReservation?)?=nil,load:@escaping()->Result<Asset,Error>){
         // Both paths load the same large immutable payloads; serialize
         // bootstrap jobs even in legacy mode to bound overlapping heap peaks.
         // The candidate still owns the explicit admission/retirement contract.
         worker=V13AssetLoadQueue.shared
-        self.estimate=estimate;self.admit=admit;self.load=load
+        self.estimate=estimate;self.admit=admit;self.trackedAdmit=trackedAdmit;self.load=load
     }
     private func loadBounded()->AssetResult{
         #if canImport(ObjectiveC)
@@ -537,20 +544,24 @@ final class V13BootstrapLoader<Asset> {
         worker.async{[weak self] in
             guard let self else{return}
             guard !self.isCancelled else{self.finishCancelled();return}
-            if let admit=self.admit{
+            if self.trackedAdmit != nil || self.admit != nil{
                 switch self.estimate(){
                 case .failure(let e):self.complete(.failure(e));return
                 case .success(let bytes):
-                    guard let finish=admit(bytes) else{
+                    let reservation:V13BootstrapReservation?
+                    if let tracked=self.trackedAdmit{reservation=tracked(bytes)}
+                    else{reservation=self.admit?(bytes).map{V13BootstrapReservation(completed:{},release:$0)}}
+                    guard let reservation else{
                         self.lock.lock();self.running=false
                         self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
                         self.lock.unlock();return
                     }
                     // A completed but unclaimed asset still consumes memory.
                     // Keep its reservation until poll, cancel or destruction.
-                    guard !self.isCancelled else{finish();self.finishCancelled();return}
+                    guard !self.isCancelled else{reservation.completed();reservation.release();self.finishCancelled();return}
                     let result=self.loadBounded()
-                    self.complete(result,finish:finish)
+                    reservation.completed()
+                    self.complete(result,finish:reservation.release)
                 }
             }else if !self.isCancelled{self.complete(self.loadBounded())}
             else{self.finishCancelled()}
