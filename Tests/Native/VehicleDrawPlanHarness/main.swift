@@ -2,11 +2,11 @@ import Foundation
 // Real-pack mode uses preverified file hashes from the independent Python
 // verifier and checks every authored material, hierarchy and residency plan.
 let args=CommandLine.arguments
-if args.count==4 && args[1]=="--traffic"{
+if args.count==4 && (args[1]=="--traffic" || args[1]=="--suv"){
     let root=URL(fileURLWithPath:args[2],isDirectory:true)
     let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
     let records=lock["records"] as! [[String:Any]]
-    precondition(records.count==2)
+    precondition(records.count==(args[1]=="--suv" ? 1:2))
     for r in records{
         let id=r["id"] as! String,folder=root.appendingPathComponent(id,isDirectory:true)
         let data=try Data(contentsOf:folder.appendingPathComponent("geometry/"+id+"/lod2.meshbin"))
@@ -183,3 +183,15 @@ precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:0,speed:0.1,elapsed:0
 precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:10,speed:10,elapsed:0.01,previousBrake:1)==1)
 precondition(V14VehicleDrawPlan.trafficLampKind("light_front")==1 && V14VehicleDrawPlan.trafficLampKind("light_rear")==2 && V14VehicleDrawPlan.trafficLampKind("sign_glow")==3 && V14VehicleDrawPlan.trafficLampKind("lamp_housing")==0)
 print("V14_TRAFFIC_BRAKE_LAMP PASS")
+
+precondition(V14VehicleDrawPlan.fittedSedanHeadlamp(source:"family-sedan/lod2.glb",node:"body",material:"lamp_housing"))
+precondition(!V14VehicleDrawPlan.fittedSedanHeadlamp(source:"suv/lod2.glb",node:"body",material:"lamp_housing"))
+precondition(!V14VehicleDrawPlan.fittedSedanHeadlamp(source:"family-sedan/lod2.glb",node:"body",material:"lamp_red"))
+print("V14_SEDAN_FITTED_LAMP PASS")
+
+let lightCandidates=(0..<10).map{(pose:SIMD4<Float>(Float(10-$0),0,0,0),front:Float(2.4))}
+let roadLights=V14VehicleDrawPlan.roadLights(lightCandidates,enabled:true)
+precondition(roadLights.count==6 && roadLights.first?.x==1 && roadLights.last?.x==6)
+precondition(V14VehicleDrawPlan.roadLights(lightCandidates,enabled:false).allSatisfy{$0 == .zero})
+precondition(V14VehicleDrawPlan.roadLights([(SIMD4<Float>(.nan,0,0,0),2)],enabled:true).allSatisfy{$0 == .zero})
+print("V14_ROAD_LIGHT_ADMISSION PASS")

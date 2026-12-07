@@ -208,11 +208,12 @@ final class V14VehicleCandidateRenderer {
                 // Original paint texture is preserved as a modulation; verify
                 // palette fidelity visually before general release.
             }
+            let fittedLamp=V14VehicleDrawPlan.fittedSedanHeadlamp(source:candidate.index.source,node:plan.nodes[draw.node]?.name ?? "",material:m.name)
             let lampScale=instances.isEmpty ? V14VehicleDrawPlan.sedanLampEmission(node:plan.nodes[draw.node]?.name ?? "",material:m.name,night:night,brake:brake):1
             var u=Uniform(model:model,normalMatrix:simd_transpose(simd_inverse(model)),cameraParams:params,mode:mode,
-                baseColor:baseColor,emissive:vec(m.emissive,Float(m.emissiveStrength)*lampScale),
+                baseColor:baseColor,emissive:fittedLamp ? SIMD4(1,0.97,0.92,6):vec(m.emissive,Float(m.emissiveStrength)*lampScale),
                 brdf:.init(Float(m.metallic),Float(m.roughness),Float(m.normalScale),Float(m.occlusionStrength)),
-                coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),instances.isEmpty ? 0:V14VehicleDrawPlan.trafficLampKind(m.name),!instances.isEmpty && candidate.index.source=="family-sedan/lod2.glb" && m.name=="paint" ? 1:0),
+                coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),fittedLamp ? 4:(instances.isEmpty ? 0:V14VehicleDrawPlan.trafficLampKind(m.name)),!instances.isEmpty && (candidate.index.source=="family-sedan/lod2.glb" || candidate.index.source=="suv/lod2.glb") && m.name=="paint" ? 1:0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),
                 flags:.init(hasUV ? 1:0,Float(flags),m.alphaMode=="MASK" ? 1:0,m.alphaMode=="BLEND" ? 1:0))
             encoder.setCullMode(m.doubleSided ? .none:.back)

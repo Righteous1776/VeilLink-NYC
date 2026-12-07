@@ -106,6 +106,7 @@ fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[fr
     if(d.coat.z==1)emission*=.035f+.165f*darkness;
     else if(d.coat.z==2)emission*=.025f+.075f*darkness+.30f*clamp(in.traffic.w,0.0f,1.0f);
     else if(d.coat.z==3)emission*=.04f+.20f*darkness;
+    else if(d.coat.z==4)emission*=.025f+.135f*darkness;
     if(flags&16u)emission*=emissiveMap.sample(smp,in.uv).rgb;
     float3 v=normalize(in.view),refl=reflect(-v,n);
     float nv=saturate(dot(n,v));

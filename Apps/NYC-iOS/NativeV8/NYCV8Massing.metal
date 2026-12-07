@@ -113,7 +113,7 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
-fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant float4 &urban [[buffer(9)]],texture2d<float> landUse [[texture(1)]],constant float4 &atmosphere [[buffer(10)]],constant float*surfaceWater [[buffer(11)]]) {
+fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant float4 &urban [[buffer(9)]],texture2d<float> landUse [[texture(1)]],constant float4 &atmosphere [[buffer(10)]],constant float*surfaceWater [[buffer(11)]],constant float4*roadLights [[buffer(13)]]) {
     if(in.legacy>.5)return v8LegacyFacade(in);
     if(in.material>=6){
         float3 albedo=v9EnvRGB(in.material==6?0x33383e:0xe6ae39);
@@ -124,6 +124,7 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
             // Original golden-hour road wetness, not an arbitrary global gloss.
             float wetness=v14RoadWetness(in.worldXZ,surfaceWater,e,atmosphere.z>.5f);
             color=roadRadiance(in.worldXZ,in.normal,in.viewVector,vis,wetness,reflectionWeight,e,urban.x,urban.w);
+            color+=v9EnvRGB(0x53565a)*v14RoadHeadlights(in.shadowPosition,in.normal,roadLights,e);
         }
         // Alpha stores inverse reflection weight (1 = non-reflective).
         color+=albedo*v9LocalLights(in.shadowPosition,in.normal,lamps);

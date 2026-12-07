@@ -1,0 +1,34 @@
+name: V14 SUV LOD2 Offline Pack
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-suv-lod2-pack.yml'
+      - 'Tools/CI/stage-v14-suv-lod2.py'
+      - 'Tools/CI/v14-suv-lod2-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f6d24334c262ffb4f2e2db8df3977c9d0acc3ef
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/converted-v14-followup
+      - run: python3 Tools/CI/stage-v14-suv-lod2.py staging/third_party/asset_staging/converted-v14-followup V14SUVLOD2
+      - name: Verify actual LOD2 material and motion plans
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-lod2-plan
+          /tmp/v14-lod2-plan --suv V14SUVLOD2 Tools/CI/v14-suv-lod2-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V14SUVLOD2
+          path: V14SUVLOD2/
+          if-no-files-found: error
+          retention-days: 7

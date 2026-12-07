@@ -91,21 +91,22 @@ final class V8ActorRenderer {
         let value=V14VehicleDrawPlan.trafficBrake(previousSpeed:old?.speed,speed:speed,elapsed:elapsed-(old?.time ?? elapsed),previousBrake:old?.brake ?? 0)
         samples[id]=(abs(speed),elapsed,value);return value
     }
-    func prepareAuthoredTraffic(presentation:V12ActorPresentation,stats:NYCWorldStats,ready:Set<V8CellID>,params:SIMD4<Float>,taxi:Bool,bus:Bool,sedan:Bool)->(taxis:[TrafficInstance],buses:[TrafficInstance],sedans:[TrafficInstance]){
-        guard let assets,taxi || bus || sedan else{return ([],[],[])}
+    func prepareAuthoredTraffic(presentation:V12ActorPresentation,stats:NYCWorldStats,ready:Set<V8CellID>,params:SIMD4<Float>,taxi:Bool,bus:Bool,sedan:Bool,suv:Bool)->(taxis:[TrafficInstance],buses:[TrafficInstance],sedans:[TrafficInstance],suvs:[TrafficInstance]){
+        guard let assets,taxi || bus || sedan || suv else{return ([],[],[],[])}
         let live=Set(presentation.traffic.map(\.id))
         authoredPhases=authoredPhases.filter{live.contains($0.key)}
-        var taxis=[(instance:TrafficInstance,distance:Double)](),buses=[(instance:TrafficInstance,distance:Double)](),sedans=[(instance:TrafficInstance,distance:Double)]()
+        var taxis=[(instance:TrafficInstance,distance:Double)](),buses=[(instance:TrafficInstance,distance:Double)](),sedans=[(instance:TrafficInstance,distance:Double)](),suvs=[(instance:TrafficInstance,distance:Double)]()
         for p in presentation.traffic{
             let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
-            guard kind==0 || kind==1 || kind==3 else{continue}
+            guard kind<=3 else{continue}
             let old=authoredPhases[p.id],elapsed=presentation.elapsed
-            let phase=V14VehicleDrawPlan.trafficWheelPhase(previous:old?.angle ?? 0,speed:p.speed,elapsed:elapsed-(old?.time ?? elapsed),radius:kind==3 ? 0.48:kind==1 ? 0.335:0.334)
+            let phase=V14VehicleDrawPlan.trafficWheelPhase(previous:old?.angle ?? 0,speed:p.speed,elapsed:elapsed-(old?.time ?? elapsed),radius:kind==3 ? 0.48:kind==2 ? 0.355:kind==1 ? 0.335:0.334)
             authoredPhases[p.id]=(elapsed,phase)
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
             guard ready.contains(cell) else{continue}
             let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
             let instance=TrafficInstance(id:p.id,pose:SIMD4(p.x-params.x,0.03,p.z-params.y,Float.pi-p.heading),phase:phase,brake:sampleBrake(p.id,p.speed,elapsed),paint:V14VehiclePaint.traffic(p.id))
+            if suv && kind==2 && assets.suvMesh != nil && distance>=20 && distance<=65{suvs.append((instance,distance))}
             if sedan && kind==0 && distance>=20 && distance<=65{sedans.append((instance,distance))}
             if taxi && kind==1 && distance>=18 && distance<=70{taxis.append((instance,distance))}
             if bus && kind==3 && distance>=50 && distance<=90 && (presentation.busDoors[p.id] ?? 0)==0 && (presentation.busIndicators[p.id] ?? 0)==0{buses.append((instance,distance))}
@@ -114,12 +115,12 @@ final class V8ActorRenderer {
             let ids=V14VehicleDrawPlan.selectTraffic(entries.map{($0.instance.id,$0.distance)},limit:limit)
             return entries.filter{ids.contains($0.instance.id)}.map{$0.instance}
         }
-        return (select(taxis,8),select(buses,2),select(sedans,6))
+        return (select(taxis,8),select(buses,2),select(sedans,6),select(suvs,4))
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxiIDs:Set<UInt32>=[],authoredBusIDs:Set<UInt32>=[],authoredSedanIDs:Set<UInt32>=[]) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxiIDs:Set<UInt32>=[],authoredBusIDs:Set<UInt32>=[],authoredSedanIDs:Set<UInt32>=[],authoredSUVIDs:Set<UInt32>=[]) -> Int {
         playerBrakeIndicator=0
-        var taxiIDs=[UInt32](),busIDs=[UInt32](),sedanIDs=[UInt32]()
+        var taxiIDs=[UInt32](),busIDs=[UInt32](),sedanIDs=[UInt32](),suvIDs=[UInt32]()
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -192,7 +193,7 @@ final class V8ActorRenderer {
                 if near{nearBuses.append(contentsOf:[pose,state]);glassInstances.append((distance,pose,state))}
                 else{buses.append(contentsOf:[pose,state]);busIDs.append(p.id)}
             }
-            else if kind==2 {suvs.append(contentsOf:[pose,state])}
+            else if kind==2 {suvs.append(contentsOf:[pose,state]);suvIDs.append(p.id)}
             else if taxi {taxis.append(contentsOf:[pose,state]);taxiIDs.append(p.id);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state]);sedanIDs.append(p.id)}
             if mode.w<0.5 && kind != 3 {
@@ -234,11 +235,12 @@ final class V8ActorRenderer {
             guard !selected.isEmpty else{return values}
             return ids.enumerated().filter{!selected.contains($0.element)}.flatMap{[values[$0.offset*2],values[$0.offset*2+1]]}
         }
-        let replaced=taxiIDs.filter{authoredTaxiIDs.contains($0)}.count+busIDs.filter{authoredBusIDs.contains($0)}.count+sedanIDs.filter{authoredSedanIDs.contains($0)}.count
+        let replaced=taxiIDs.filter{authoredTaxiIDs.contains($0)}.count+busIDs.filter{authoredBusIDs.contains($0)}.count+sedanIDs.filter{authoredSedanIDs.contains($0)}.count+suvIDs.filter{authoredSUVIDs.contains($0)}.count
         // Only NPC prefix is indexed; player and parked suffix remains intact.
         let npcEnd=sedanIDs.count*2
         let npcSedans=Array(sedans.prefix(npcEnd)),otherSedans=Array(sedans.dropFirst(npcEnd))
         sedans=exclude(npcSedans,ids:sedanIDs,selected:authoredSedanIDs)+otherSedans
+        suvs=exclude(suvs,ids:suvIDs,selected:authoredSUVIDs)
         taxis=exclude(taxis,ids:taxiIDs,selected:authoredTaxiIDs)
         buses=exclude(buses,ids:busIDs,selected:authoredBusIDs)
         encoder.setRenderPipelineState(pipeline)

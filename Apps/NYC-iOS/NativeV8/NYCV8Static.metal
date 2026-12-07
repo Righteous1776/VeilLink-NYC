@@ -210,7 +210,7 @@ inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
 }
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],texture2d<float> wave [[texture(6)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]],constant float4 *reflectionGeo [[buffer(12)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]],constant float4 *reflectionGeo [[buffer(12)]],constant float4 *roadLights [[buffer(13)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -356,7 +356,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
             float reflectionWeight=0;
             float wetness=v14RoadWetness(p.xz,surfaceWater,e,atmosphere.z>.5f);
             float3 road=roadRadiance(p.xz,n,in.viewVector,vis,wetness,reflectionWeight,e,urban.x,urban.w);
-            road+=base*v9LocalLights(in.localPosition,n,lamps);
+            road+=base*(v9LocalLights(in.localPosition,n,lamps)+v14RoadHeadlights(in.localPosition,n,roadLights,e));
             return float4(v9Fog(road,in.viewVector,e),1-reflectionWeight);
         }
         float patch=v11FilteredNoise(p.xz,.18f),fine=v11FilteredNoise(p.xz,3.2f),grit=v11FilteredNoise(p.xz,16);

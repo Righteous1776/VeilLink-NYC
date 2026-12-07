@@ -81,6 +81,25 @@ inline float2 v13RippleSlope(float2 world,float time,float rain,float footprint)
     float slope=sin(ring*62.0f)*envelope*detail*rain*.065f;
     return delta/max(distance,.004f)*slope;
 }
+// Bounded analytic low-beam footprint on actual upward road receivers.
+ // Each descriptor is observer-relative centre X/Z, yaw, front bumper offset.
+ // No beam shadow map: occlusion and physical photometry are future work.
+inline float3 v14RoadHeadlights(float3 p,float3 normal,constant float4*lights,constant V9Environment&e){
+    if(normal.y<.85f || e.state.x<=.35f)return float3(0);
+    float darkness=smoothstep(.35f,1.15f,e.state.x),sum=0;
+    for(uint i=0;i<6;i++){
+        float4 a=lights[i];if(a.w<=0)continue;
+        float2 f=float2(sin(a.z),cos(a.z)),r=float2(f.y,-f.x);
+        float2 delta=p.xz-a.xy;float forward=dot(delta,f)-a.w;
+        if(forward<0 || forward>32)continue;
+        float side=dot(delta,r);
+        float width=.7f+forward*.16f;
+        float pair=exp(-pow((side-.68f)/width,2.0f))+exp(-pow((side+.68f)/width,2.0f));
+        float envelope=smoothstep(0.0f,2.0f,forward)*(1-smoothstep(18.0f,32.0f,forward));
+        sum+=pair*envelope/(1+.035f*forward*forward);
+    }
+    return float3(1.0f,.91f,.77f)*min(sum*.65f,1.5f)*darkness;
+}
 // GGX microfacet direct specular term (Schlick Fresnel, Smith masking).
 // Existing diffuse/ambient and analytic city reflection are retained; not a
 // full energy-conserving BRDF/IBL implementation.

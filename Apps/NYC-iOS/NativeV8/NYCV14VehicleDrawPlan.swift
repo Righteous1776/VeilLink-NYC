@@ -170,6 +170,9 @@ enum V14VehicleDrawPlan {
     }
     // The simplified sedan has no authored emissive front lamp. Never
     // classify its non-emissive housing as a functioning light.
+    static func fittedSedanHeadlamp(source:String,node:String,material:String)->Bool{
+        source=="family-sedan/lod2.glb" && node=="body" && material=="lamp_housing"
+    }
     static func trafficLampKind(_ material:String)->Float{
         switch material{
         case "light_front":return 1
@@ -193,6 +196,21 @@ enum V14VehicleDrawPlan {
             current=n.parent
         }
         return .zero
+    }
+    // Observer-relative road receivers share a fixed, bounded array.
+    // x/z = vehicle centre, z component = heading, w = front axle-to-bumper extent.
+    static let roadLightLimit=6
+    static func roadLights(_ candidates:[(pose:SIMD4<Float>,front:Float)],enabled:Bool)->[SIMD4<Float>]{
+        guard enabled else{return Array(repeating:.zero,count:roadLightLimit)}
+        let eligible=candidates.filter{$0.pose.x.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.front.isFinite && $0.front>0}
+        let ordered=eligible.sorted{a,b in
+            let da=a.pose.x*a.pose.x+a.pose.z*a.pose.z,db=b.pose.x*b.pose.x+b.pose.z*b.pose.z
+            if da != db{return da<db}
+            if a.pose.x != b.pose.x{return a.pose.x<b.pose.x}
+            return a.pose.z<b.pose.z
+        }
+        let selected=ordered.prefix(roadLightLimit).map{SIMD4($0.pose.x,$0.pose.z,$0.pose.w,$0.front)}
+        return selected+Array(repeating:.zero,count:roadLightLimit-selected.count)
     }
     static let trafficBatchLimit=16
     static func selectTraffic(_ candidates:[(id:UInt32,distance:Double)],limit:Int)->Set<UInt32>{
