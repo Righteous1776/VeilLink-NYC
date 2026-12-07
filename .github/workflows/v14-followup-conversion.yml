@@ -1,0 +1,54 @@
+name: V14 SUV and Front Lamp Reference Conversion
+on:
+  push:
+    branches: ['assets/third-party-v14']
+    paths:
+      - '.github/workflows/v14-followup-conversion.yml'
+      - 'third_party/asset_staging/prepare-v14-followup.py'
+      - 'third_party/asset_staging/V14_TEVY_SUV_V1*'
+      - 'third_party/asset_staging/V14_FRONT_LIGHT_SOURCE_REFERENCES*'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: v14-followup-conversion
+  cancel-in-progress: false
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 third_party/asset_staging/prepare-v14-followup.py
+      - run: |
+          cd third_party/asset_staging/v14-followup-work
+          node convert-v14-vehicles.mjs
+          python3 verify-v14-conversion.py
+          node transcode-v14-textures.mjs
+          python3 verify-v14-textures.py
+      - name: Collect independent verified outputs
+        run: |
+          cd third_party/asset_staging
+          mkdir -p converted-v14-followup
+          cp -a v14-followup-work/converted-v14-vehicles converted-v14-followup/
+          cp -a v14-followup-work/converted-v14-textures converted-v14-followup/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-SUV-Lamp-References
+          path: third_party/asset_staging/converted-v14-followup/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish verified follow-up only
+        run: |
+          git config user.name "NYC Asset Conversion"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add third_party/asset_staging/converted-v14-followup/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Stage verified SUV LODs and front-lamp reference conversion"
+          git push origin HEAD:refs/heads/assets/third-party-v14
