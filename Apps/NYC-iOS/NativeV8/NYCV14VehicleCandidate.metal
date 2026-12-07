@@ -33,17 +33,24 @@ vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
 }
 // One immutable indexed primitive per draw; observer-relative transforms
 // are supplied as a bounded float4 array (position, heading).
+inline float3 v14TrafficRotateX(float3 p,float phase){
+    float c=cos(phase),s=sin(phase);return float3(p.x,p.y*c-p.z*s,p.y*s+p.z*c);
+}
+inline float3 v14TrafficWorld(float3 p,float4 a){
+    float c=cos(a.w),s=sin(a.w);return float3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c)+a.xyz;
+}
 vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_id]],
     const device packed_float3 *positions [[buffer(0)]],
     const device packed_float3 *normals [[buffer(1)]],
     const device packed_float2 *uv [[buffer(2)]],
     constant V14DrawUniform& d [[buffer(5)]],
-    constant float4 *instances [[buffer(8)]]){
+    constant float4 *instances [[buffer(8)]],constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]]){
     V14DrawOut out;
     float3 local=(d.model*float4(float3(positions[id]),1)).xyz;
     float3 normal=normalize((d.normalMatrix*float4(float3(normals[id]),0)).xyz);
+    if(pivot.w>.5f){local=v14TrafficRotateX(local-pivot.xyz,phases[iid])+pivot.xyz;normal=v14TrafficRotateX(normal,phases[iid]);}
     float4 a=instances[iid];float c=cos(a.w),s=sin(a.w);
-    float3 p=float3(local.x*c+local.z*s,local.y,-local.x*s+local.z*c)+a.xyz;
+    float3 p=v14TrafficWorld(local,a);
     float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
     float3 camera=v10CameraEye(d.cameraParams.w,d.mode),target=v10CameraTarget(d.cameraParams.w,d.mode);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
@@ -51,6 +58,14 @@ vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_
     out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     out.world=p;out.normal=n;out.view=camera-p;out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
     return out;
+}
+vertex float4 nycV14TrafficShadowVertex(uint id [[vertex_id]],uint iid [[instance_id]],
+    const device packed_float3 *positions [[buffer(0)]],constant float4x4 &model [[buffer(5)]],
+    constant V9Environment &e [[buffer(6)]],constant float4 *instances [[buffer(8)]],
+    constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]]){
+    float3 p=(model*float4(float3(positions[id]),1)).xyz;
+    if(pivot.w>.5f)p=v14TrafficRotateX(p-pivot.xyz,phases[iid])+pivot.xyz;
+    return v9ShadowClip(v14TrafficWorld(p,instances[iid]),e);
 }
 vertex float4 nycV14VehicleShadowVertex(uint id [[vertex_id]],
     const device packed_float3 *positions [[buffer(0)]],

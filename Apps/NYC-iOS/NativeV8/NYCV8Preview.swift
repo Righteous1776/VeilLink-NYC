@@ -1792,17 +1792,27 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
             }catch{disablePilot("joint fallback: "+String(describing:error));return}
         }
-        var pilotShadowError:String?
-        let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = pilot.map{renderer in
-            return {e in
-                do{try renderer.drawShadow(encoder:e,pose:pilotPose,overrides:pilotJoints);return true}
+        let preparedTraffic=actorRenderer?.prepareAuthoredTraffic(presentation:frame.actors,stats:stats,ready:readyActorCells,params:params,taxi:trafficTaxi != nil && pilotAllowed && pressureLevel==0,bus:trafficBus != nil && pilotAllowed && pressureLevel==0)
+        let trafficBatches:[(V14VehicleCandidateRenderer,[V14VehicleDrawPlan.TrafficInstance])]=[
+            trafficTaxi.map{($0,preparedTraffic?.taxis ?? [])},
+            trafficBus.map{($0,preparedTraffic?.buses ?? [])}
+        ].compactMap{$0}
+        var pilotShadowError:String?,trafficShadowError:String?
+        let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = {e in
+            if let pilot{
+                do{try pilot.drawShadow(encoder:e,pose:pilotPose,overrides:pilotJoints)}
                 catch{pilotShadowError=String(describing:error);return false}
             }
+            do{
+                for (renderer,instances) in trafficBatches where !instances.isEmpty{try renderer.drawTrafficShadow(encoder:e,instances:instances)}
+                return true
+            }catch{trafficShadowError=String(describing:error);return false}
         }
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
             legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize,additionalCaster:additionalCaster) else {
             if let pilotShadowError{disablePilot("shadow fallback: "+pilotShadowError);return}
+            if let trafficShadowError{trafficTaxi=nil;trafficBus=nil;model.journal.record("v14Traffic","shadow fallback: "+trafficShadowError);return}
             if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
             fatal("Shadow depth target allocation or encoding failed");return
         }
@@ -1857,13 +1867,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
-            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation,authoredTaxi:trafficTaxi != nil && pilotAllowed && pressureLevel==0,authoredBus:trafficBus != nil && pilotAllowed && pressureLevel==0) ?? 0
+            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation,authoredTaxiIDs:Set(preparedTraffic?.taxis.map{$0.id} ?? []),authoredBusIDs:Set(preparedTraffic?.buses.map{$0.id} ?? [])) ?? 0
         // Two bounded instance batches; transparent draws are deferred until
         // after the world opaque queue. No per-vehicle asset or physics state.
-        let trafficBatches:[(V14VehicleCandidateRenderer,[SIMD4<Float>])]=[
-            trafficTaxi.map{($0,actorRenderer?.authoredTaxis ?? [])},
-            trafficBus.map{($0,actorRenderer?.authoredBuses ?? [])}
-        ].compactMap{$0}
         let trafficEye=V14SedanPilot.eye(params:params,mode:cameraMode)
         var trafficTriangles=0
         do{
@@ -1998,7 +2004,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         do{
-            let glass=trafficBatches.flatMap{batch in batch.1.map{(batch.0,$0)}}.sorted{a,b in
+            let glass=trafficBatches.flatMap{batch in batch.1.map{(batch.0,$0.pose)}}.sorted{a,b in
                 simd_length_squared(SIMD3<Float>(a.1.x,a.1.y,a.1.z)-trafficEye)>simd_length_squared(SIMD3<Float>(b.1.x,b.1.y,b.1.z)-trafficEye)
             }
             if !glass.isEmpty{

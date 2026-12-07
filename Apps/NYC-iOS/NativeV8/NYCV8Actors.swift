@@ -34,8 +34,8 @@ final class V8ActorRenderer {
     private var flareInstances=[SIMD4<Float>]()
     private var contactInstances=[SIMD4<Float>]()
     private var nearBusGlass:[SIMD4<Float>]=[]
-    private(set) var authoredTaxis=[SIMD4<Float>]()
-    private(set) var authoredBuses=[SIMD4<Float>]()
+    private var authoredPhases=[UInt32:(time:Double,angle:Float)]()
+    typealias TrafficInstance=V14VehicleDrawPlan.TrafficInstance
     private let signalPipeline:MTLRenderPipelineState
     private let cockpitPipeline:MTLRenderPipelineState
     private let cockpitGlassPipeline:MTLRenderPipelineState
@@ -84,10 +84,35 @@ final class V8ActorRenderer {
         ca.sourceAlphaBlendFactor = .one;ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
+    /// One accepted snapshot for both shadow and visible replacement.
+    func prepareAuthoredTraffic(presentation:V12ActorPresentation,stats:NYCWorldStats,ready:Set<V8CellID>,params:SIMD4<Float>,taxi:Bool,bus:Bool)->(taxis:[TrafficInstance],buses:[TrafficInstance]){
+        guard let assets else{return ([],[])}
+        let live=Set(presentation.traffic.map(\.id))
+        authoredPhases=authoredPhases.filter{live.contains($0.key)}
+        var taxis=[(instance:TrafficInstance,distance:Double)](),buses=[(instance:TrafficInstance,distance:Double)]()
+        for p in presentation.traffic{
+            let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
+            guard kind==1 || kind==3 else{continue}
+            let old=authoredPhases[p.id],elapsed=presentation.elapsed
+            let phase=V14VehicleDrawPlan.trafficWheelPhase(previous:old?.angle ?? 0,speed:p.speed,elapsed:elapsed-(old?.time ?? elapsed),radius:kind==3 ? 0.48:0.335)
+            authoredPhases[p.id]=(elapsed,phase)
+            let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
+            guard ready.contains(cell) else{continue}
+            let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
+            let instance=TrafficInstance(id:p.id,pose:SIMD4(p.x-params.x,0.03,p.z-params.y,Float.pi-p.heading),phase:phase)
+            if taxi && kind==1 && distance>=18 && distance<=70{taxis.append((instance,distance))}
+            if bus && kind==3 && distance>=50 && distance<=90 && (presentation.busDoors[p.id] ?? 0)==0 && (presentation.busIndicators[p.id] ?? 0)==0{buses.append((instance,distance))}
+        }
+        func select(_ entries:[(instance:TrafficInstance,distance:Double)],_ limit:Int)->[TrafficInstance]{
+            let ids=V14VehicleDrawPlan.selectTraffic(entries.map{($0.instance.id,$0.distance)},limit:limit)
+            return entries.filter{ids.contains($0.instance.id)}.map{$0.instance}
+        }
+        return (select(taxis,8),select(buses,2))
+    }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxi:Bool=false,authoredBus:Bool=false) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxiIDs:Set<UInt32>=[],authoredBusIDs:Set<UInt32>=[]) -> Int {
         playerBrakeIndicator=0
-        authoredTaxis.removeAll(keepingCapacity:true);authoredBuses.removeAll(keepingCapacity:true)
+        var taxiIDs=[UInt32](),busIDs=[UInt32]()
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -165,10 +190,10 @@ final class V8ActorRenderer {
             let state=SIMD4<Float>(phase,b,kind==3 ? (presentation.busDoors[p.id] ?? 0):(taxi ? 1:0),variant)
             if kind==3 {
                 if near{nearBuses.append(contentsOf:[pose,state]);glassInstances.append((distance,pose,state))}
-                else{buses.append(contentsOf:[pose,state])}
+                else{buses.append(contentsOf:[pose,state]);busIDs.append(p.id)}
             }
             else if kind==2 {suvs.append(contentsOf:[pose,state])}
-            else if taxi {taxis.append(contentsOf:[pose,state]);taxiCount+=1}
+            else if taxi {taxis.append(contentsOf:[pose,state]);taxiIDs.append(p.id);taxiCount+=1}
             else {sedans.append(contentsOf:[pose,state])}
             if mode.w<0.5 && kind != 3 {
                 // Only real accepted moving traffic poses; no invented highway cars.
@@ -203,29 +228,15 @@ final class V8ActorRenderer {
                 contactInstances.append(SIMD4(2.22,5.05,0,0))
             }
         }
-        // Reuse accepted poses only. Preserve contacts, counts, flares and
-        // near-bus interiors/door animation; replace exterior-only candidates.
-        func extract(_ values:inout [SIMD4<Float>],minDistance:Double,maxDistance:Double,limit:Int,bus:Bool)->[SIMD4<Float>]{
-            var eligible=[(id:UInt32,distance:Double)]()
-            for i in stride(from:0,to:values.count,by:2){
-                let pose=values[i],state=values[i+1]
-                let d=hypot(Double(pose.x)-stats.x,Double(pose.z)-stats.z)
-                if d>=minDistance && d<=maxDistance && (!bus || (state.z==0 && state.w==2)){eligible.append((UInt32(i/2),d))}
-            }
-            let selected=V14VehicleDrawPlan.selectTraffic(eligible,limit:limit)
-            var remaining=[SIMD4<Float>](),replacement=[SIMD4<Float>]()
-            for i in stride(from:0,to:values.count,by:2){
-                let pose=values[i]
-                if selected.contains(UInt32(i/2)){
-                    replacement.append(SIMD4(pose.x-params.x,pose.y,pose.z-params.y,pose.w))
-                }else{remaining.append(contentsOf:[pose,values[i+1]])}
-            }
-            values=remaining;return replacement
+        // Filter the exact IDs prepared before the shadow pass, retaining
+        // contact shadows and original actor counts.
+        func exclude(_ values:[SIMD4<Float>],ids:[UInt32],selected:Set<UInt32>)->[SIMD4<Float>]{
+            guard !selected.isEmpty else{return values}
+            return ids.enumerated().filter{!selected.contains($0.element)}.flatMap{[values[$0.offset*2],values[$0.offset*2+1]]}
         }
-        if mode.w<0.5{
-            if authoredTaxi{authoredTaxis=extract(&taxis,minDistance:18,maxDistance:70,limit:8,bus:false)}
-            if authoredBus{authoredBuses=extract(&buses,minDistance:50,maxDistance:90,limit:2,bus:true)}
-        }
+        let replaced=taxiIDs.filter{authoredTaxiIDs.contains($0)}.count+busIDs.filter{authoredBusIDs.contains($0)}.count
+        taxis=exclude(taxis,ids:taxiIDs,selected:authoredTaxiIDs)
+        buses=exclude(buses,ids:busIDs,selected:authoredBusIDs)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(busSignTexture,index:2)
         var u=params,c=mode
@@ -294,7 +305,7 @@ final class V8ActorRenderer {
             encoder.setVertexBytes(&suspension,length:16,index:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+47*36)
         }
-        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2+authoredTaxis.count+authoredBuses.count+(externalPlayerSedan && driving && drive.ready != 0 ? 1:0)
+        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2+replaced+(externalPlayerSedan && driving && drive.ready != 0 ? 1:0)
     }
     /// Draw only after all opaque world geometry. The source shadow plane
     /// is depth tested against roads, vehicles and foreground geometry.

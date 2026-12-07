@@ -11,7 +11,7 @@ final class V14VehicleCandidateRenderer {
         var model,normalMatrix:simd_float4x4
         var cameraParams,mode,baseColor,emissive,brdf,coat,glass,flags:SIMD4<Float>
     }
-    private let solid,blend,shadowPipeline,instancedSolid:MTLRenderPipelineState
+    private let solid,blend,shadowPipeline,instancedSolid,instancedShadow:MTLRenderPipelineState
     private let writeDepth,readDepth:MTLDepthStencilState
     private let geometry:MTLBuffer
     private let dummyUV:MTLBuffer
@@ -81,6 +81,8 @@ final class V14VehicleCandidateRenderer {
         guard let shadowVS=library.makeFunction(name:"nycV14VehicleShadowVertex") else{throw V14VehicleDrawPlan.Fault.invalid("candidate shadow shader")}
         let sd=MTLRenderPipelineDescriptor();sd.vertexFunction=shadowVS;sd.depthAttachmentPixelFormat = .depth32Float
         shadowPipeline=try device.makeRenderPipelineState(descriptor:sd)
+        guard let sv=library.makeFunction(name:"nycV14TrafficShadowVertex") else{throw V14VehicleDrawPlan.Fault.invalid("traffic shadow shader")}
+        sd.vertexFunction=sv;instancedShadow=try device.makeRenderPipelineState(descriptor:sd)
         let a=desc.colorAttachments[0]!
         a.isBlendingEnabled=true;a.sourceRGBBlendFactor = .sourceAlpha;a.destinationRGBBlendFactor = .oneMinusSourceAlpha
         a.sourceAlphaBlendFactor = .one;a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
@@ -133,11 +135,31 @@ final class V14VehicleCandidateRenderer {
         }
         encoder.setFrontFacing(.counterClockwise)
     }
+    private func bindTraffic(_ instances:[V14VehicleDrawPlan.TrafficInstance],encoder:MTLRenderCommandEncoder)throws{
+        guard !instances.isEmpty,instances.count<=V14VehicleDrawPlan.trafficBatchLimit,instances.allSatisfy({$0.pose.x.isFinite && $0.pose.y.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.phase.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic motion extent")}
+        let poses=instances.map{$0.pose},phases=instances.map{$0.phase}
+        poses.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:8)}}
+        phases.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*4,index:9)}}
+    }
+    func drawTrafficShadow(encoder:MTLRenderCommandEncoder,instances:[V14VehicleDrawPlan.TrafficInstance])throws{
+        guard !instances.isEmpty else{return}
+        try bindTraffic(instances,encoder:encoder)
+        encoder.setRenderPipelineState(instancedShadow);encoder.setCullMode(.none)
+        for draw in plan.opaque where plan.materials[draw.material].castsOpaqueShadow{
+            guard let node=plan.nodes[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("traffic shadow node")}
+            var model=matrix(node.world),pivot=V14VehicleDrawPlan.trafficWheelPivot(node:draw.node,nodes:plan.nodes)
+            let det=simd_determinant(model)
+            guard det.isFinite && abs(det)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("traffic shadow transform")}
+            encoder.setVertexBytes(&model,length:MemoryLayout<simd_float4x4>.stride,index:5)
+            encoder.setVertexBytes(&pivot,length:16,index:10)
+            V14VehicleDrawPlan.encodeGeometry(draw,index:candidate.index,buffer:geometry,encoder:encoder,instanceCount:instances.count)
+        }
+    }
     /// Encode each queue separately so a caller can schedule all opaque
     /// scene draws before transparent ones. Glass sorting is per vehicle.
     /// The caller provides fragment buffer 6 (V9Environment).
-    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0,instances:[SIMD4<Float>]=[])throws->Int{
-        guard instances.count<=V14VehicleDrawPlan.trafficBatchLimit && (instances.isEmpty || !transparent) && instances.allSatisfy({$0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic instance extent")}
+    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0,instances:[V14VehicleDrawPlan.TrafficInstance]=[])throws->Int{
+        guard instances.isEmpty || !transparent else{throw V14VehicleDrawPlan.Fault.invalid("traffic glass batch")}
         let matrices=try plan.worldMatrices(overrides:overrides)
         var draws=transparent ? plan.transparent:plan.opaque
         if transparent{
@@ -155,7 +177,7 @@ final class V14VehicleCandidateRenderer {
             guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
         }
         encoder.setRenderPipelineState(instances.isEmpty ? (transparent ? blend:solid):instancedSolid)
-        if !instances.isEmpty{instances.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:8)}}}
+        if !instances.isEmpty{try bindTraffic(instances,encoder:encoder)}
         encoder.setDepthStencilState(transparent ? readDepth:writeDepth)
         let keys=["baseColor","metallicRoughness","normal","occlusion","emissive"]
         var count=0
@@ -192,6 +214,10 @@ final class V14VehicleCandidateRenderer {
             encoder.setFrontFacing(determinant>0 ? .counterClockwise:.clockwise)
             encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:5)
             encoder.setFragmentBytes(&u,length:MemoryLayout<Uniform>.stride,index:5)
+            if !instances.isEmpty{
+                var pivot=V14VehicleDrawPlan.trafficWheelPivot(node:draw.node,nodes:plan.nodes)
+                encoder.setVertexBytes(&pivot,length:16,index:10)
+            }
             let p=draw.primitive,j=candidate.index
             for (semantic,slot) in [("POSITION",0),("NORMAL",1),("TEXCOORD_0",2)]{
                 if let id=p.attributes[semantic]{encoder.setVertexBuffer(geometry,offset:j.streams[id].offset,index:slot)}

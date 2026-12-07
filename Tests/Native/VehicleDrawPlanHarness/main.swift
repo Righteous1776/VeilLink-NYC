@@ -17,6 +17,8 @@ if args.count==4 && args[1]=="--traffic"{
         let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:tex,budget:2*1024*1024)
         precondition(!plan.opaque.isEmpty && !plan.transparent.isEmpty)
         precondition(plan.nodes.values.filter{["wheel_FL","wheel_FR","wheel_RL","wheel_RR"].contains($0.name)}.count==4)
+        let pivots=plan.opaque.map{V14VehicleDrawPlan.trafficWheelPivot(node:$0.node,nodes:plan.nodes)}
+        precondition(Set(pivots.filter{$0.w==1}).count==4 && pivots.contains(.zero))
         print("V14_TRAFFIC_PLAN",id,"opaque",plan.opaque.count,"glass",plan.transparent.count,"triangles",candidate.index.triangles)
     }
     print("V14_TRAFFIC_REAL_PLANS PASS")
@@ -168,3 +170,9 @@ precondition(V14VehicleDrawPlan.selectTraffic([(3,10),(3,11),(2,12)],limit:2)==[
 precondition(V14VehicleDrawPlan.selectTraffic([(1,1)],limit:0).isEmpty)
 precondition(V14VehicleDrawPlan.selectTraffic((0..<30).map{(UInt32($0),Double($0))},limit:30).count==16)
 print("V14_TRAFFIC_BATCH_POLICY PASS")
+
+precondition(abs(V14VehicleDrawPlan.trafficWheelPhase(previous:0,speed:3.35,elapsed:0.1,radius:0.335)-1)<0.0001)
+precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:0,elapsed:0.1,radius:0.335)==1)
+precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:5,elapsed:-1,radius:0.335)==1)
+precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:.nan,elapsed:0.1,radius:0.335)==0)
+print("V14_TRAFFIC_WHEEL_PHASE PASS")

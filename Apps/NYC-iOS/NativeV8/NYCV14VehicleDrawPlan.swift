@@ -159,6 +159,25 @@ enum V14VehicleDrawPlan {
     /// Explicit LOD experiment only. Use camera distance relative to the
     /// mode's normal chase distance, with separate enter/exit thresholds.
     /// Near/cockpit retains LOD1; pressure 1 selects LOD2 outside cockpit.
+    struct TrafficInstance{
+        let id:UInt32,pose:SIMD4<Float>,phase:Float
+    }
+    static func trafficWheelPhase(previous:Float,speed:Float,elapsed:Double,radius:Float)->Float{
+        guard previous.isFinite,speed.isFinite,elapsed.isFinite,radius.isFinite,radius>0 else{return 0}
+        return (previous+abs(speed)*Float(max(0,min(0.25,elapsed)))/radius).truncatingRemainder(dividingBy:2 * .pi)
+    }
+    /// Root-space pivot inherited by all authored wheel descendants.
+    static func trafficWheelPivot(node:Int,nodes:[Int:Node])->SIMD4<Float>{
+        var current:Int?=node
+        while let id=current,let n=nodes[id]{
+            if ["wheel_FL","wheel_FR","wheel_RL","wheel_RR"].contains(n.name){
+                let p=n.world.origin
+                return SIMD4(Float(p[0]),Float(p[1]),Float(p[2]),1)
+            }
+            current=n.parent
+        }
+        return .zero
+    }
     static let trafficBatchLimit=16
     static func selectTraffic(_ candidates:[(id:UInt32,distance:Double)],limit:Int)->Set<UInt32>{
         let sorted=candidates.filter{$0.distance.isFinite && $0.distance>=0}.sorted{a,b in a.distance==b.distance ? a.id<b.id:a.distance<b.distance}
@@ -286,15 +305,15 @@ enum V14VehicleDrawPlan {
         buffer.label="V14 "+candidate.index.source
         return buffer
     }
-    static func encodeGeometry(_ draw:Draw,index:V14IndexedVehicle.Index,buffer:MTLBuffer,encoder:MTLRenderCommandEncoder){
+    static func encodeGeometry(_ draw:Draw,index:V14IndexedVehicle.Index,buffer:MTLBuffer,encoder:MTLRenderCommandEncoder,instanceCount:Int=1){
         let p=draw.primitive
         for (semantic,slot) in [("POSITION",0),("NORMAL",1),("TEXCOORD_0",2)]{
             if let id=p.attributes[semantic]{encoder.setVertexBuffer(buffer,offset:index.streams[id].offset,index:slot)}
             else{encoder.setVertexBuffer(nil,offset:0,index:slot)}
         }
         if let ix=p.index{
-            encoder.drawIndexedPrimitives(type:.triangle,indexCount:p.indexCount,indexType:.uint32,indexBuffer:buffer,indexBufferOffset:index.streams[ix].offset)
-        }else{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.vertexCount)}
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:p.indexCount,indexType:.uint32,indexBuffer:buffer,indexBufferOffset:index.streams[ix].offset,instanceCount:instanceCount)
+        }else{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.vertexCount,instanceCount:instanceCount)}
     }
     #endif
 }
