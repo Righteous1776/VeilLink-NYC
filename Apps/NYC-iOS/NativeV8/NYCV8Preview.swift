@@ -693,45 +693,52 @@ private struct NYCV8SessionScreen: View {
         }
     }
     private func padHint(_ key:String,_ label:String)->some View{V14ConsoleHint(key:key,label:label)}
-    private var controllerHUD:some View{
-        HStack(alignment:.bottom,spacing:8){
-            V14ConsolePanel{
-                VStack(alignment:.leading,spacing:5){
-                    HStack(spacing:7){
-                        Image(systemName:mode.icon).foregroundColor(V14ConsoleTheme.accent)
-                        Text(tr(mode.label).uppercased()).font(.system(size:12,weight:.bold)).lineLimit(1)
+    // The right-side rail deliberately has no panel or tile backgrounds.
+    // Only the accepted simulation mode receives the gold active highlight.
+    private func controllerRideRail(height:CGFloat)->some View{
+        let compact=height<360
+        return VStack(alignment:.trailing,spacing:compact ? 5:9){
+            ForEach(V14PadModeSelection.rides,id:\.rawValue){candidate in
+                let active=mode==candidate,pending=model.requestedMode==candidate,rejected=model.rejectedMode==candidate
+                HStack(spacing:7){
+                    if active || pending || rejected{
+                        Text(tr(candidate.label)).font(.system(size:compact ? 10:12,weight:.semibold))
+                            .foregroundColor(rejected ? .orange:active ? V14ConsoleTheme.accent:.white)
+                            .lineLimit(1)
                     }
-                    HStack(spacing:8){padHint("LS",walking ? tr("Walk"):mode.groundVehicle ? (language == .simplifiedChinese ? "转向":"Steer"):(language == .simplifiedChinese ? "移动":"Move"));padHint("RS",language == .simplifiedChinese ? "视角":"Look")}
-                    if poweredControls{
-                        HStack(spacing:8){padHint("LT",rideMode==3 ? (language == .simplifiedChinese ? "下降":"Descend"):tr("BRAKE"));padHint("RT",rideMode==3 ? (language == .simplifiedChinese ? "上升":"Climb"):tr("GAS"))}
-                    }else if walking{padHint("A",language == .simplifiedChinese ? "互动":"Interact")}
-                    HStack(spacing:8){padHint("↑",language == .simplifiedChinese ? "观察":"Orbit");padHint("↓ / B",language == .simplifiedChinese ? "步行":"Walk")}
+                    ZStack(alignment:.trailing){
+                        if pending{ProgressView().tint(V14ConsoleTheme.accent).scaleEffect(0.8)}
+                        else{Image(systemName:candidate.icon)
+                            .font(.system(size:compact ? 18:22,weight:active ? .bold:.medium))
+                            .foregroundColor(active ? V14ConsoleTheme.accent:rejected ? .orange:.white.opacity(0.72))
+                            .frame(width:compact ? 27:32)}
+                    }.frame(width:compact ? 28:34,height:compact ? 24:30)
+                    Capsule().fill(active ? V14ConsoleTheme.accent:pending ? V14ConsoleTheme.accent.opacity(0.55):rejected ? .orange:Color.clear)
+                        .frame(width:2,height:compact ? 18:23)
                 }
-            }
-            Spacer(minLength:4)
-            V14ConsolePanel{
-                VStack(alignment:.trailing,spacing:5){
-                    HStack(spacing:5){
-                        Text(language == .simplifiedChinese ? "载具":"VEHICLES").font(.system(size:9,weight:.bold)).tracking(1.2).foregroundColor(V14ConsoleTheme.muted)
-                        Spacer(minLength:4)
-                        padHint("← / →",language == .simplifiedChinese ? "轮换":"Cycle")
-                    }
-                    HStack(spacing:5){
-                        ForEach(V14PadModeSelection.rides,id:\.rawValue){candidate in
-                            VStack(spacing:3){
-                                if model.requestedMode==candidate{ProgressView().tint(V14ConsoleTheme.accent).frame(width:18,height:18)}
-                                else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold)).frame(height:18)}
-                                Text(tr(candidate.label)).font(.system(size:8,weight:.medium)).lineLimit(1).minimumScaleFactor(0.7)
-                            }.frame(width:45,height:37)
-                             .foregroundColor(mode==candidate ? V14ConsoleTheme.panel:model.rejectedMode==candidate ? .orange:.white)
-                             .background(mode==candidate ? V14ConsoleTheme.accent:Color.white.opacity(0.065),in:RoundedRectangle(cornerRadius:6))
-                             .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(model.requestedMode==candidate ? V14ConsoleTheme.accent:model.rejectedMode==candidate ? Color.orange:Color.clear,lineWidth:1))
-                             .accessibilityValue(mode==candidate ? "Active":model.requestedMode==candidate ? "Pending":model.rejectedMode==candidate ? "Unavailable":"Available")
-                        }
-                    }
-                }
+                .shadow(color:.black.opacity(0.9),radius:2,x:0,y:1)
+                .accessibilityElement(children:.ignore)
+                .accessibilityLabel(tr(candidate.label))
+                .accessibilityValue(active ? "Active":pending ? "Pending":rejected ? "Unavailable":"Available")
+                .accessibilityAddTraits(active ? .isSelected:[])
+                .accessibilityIdentifier("nyc.controller.ride."+candidate.rawValue)
             }
         }.accessibilityIdentifier("nyc.controller.hud").allowsHitTesting(false)
+    }
+    private var controllerDriveReadout:some View{
+        VStack(alignment:.trailing,spacing:2){
+            if driving{Text(model.reverseSelected ? "R":"D").font(.system(size:15,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
+            HStack(alignment:.firstTextBaseline,spacing:4){
+                Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:30,weight:.bold,design:.rounded)).monospacedDigit()
+                Text("MPH").font(.system(size:9,weight:.medium))
+            }
+            if rideMode==3{
+                Text("ALT \(model.altitude) m").font(.system(size:12,weight:.semibold)).monospacedDigit()
+                Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.system(size:10,weight:.medium)).monospacedDigit()
+                Text(model.flightStatus).font(.system(size:9,weight:.medium)).lineLimit(1).foregroundColor(V14ConsoleTheme.accent)
+            }
+        }.foregroundColor(.white).shadow(color:.black.opacity(0.95),radius:2,x:0,y:1)
+         .accessibilityIdentifier("nyc.controller.telemetry").allowsHitTesting(false)
     }
     @State private var lastControllerTime:Double?
     @State private var controllerEdges=V14PadEdges()
@@ -774,12 +781,14 @@ private struct NYCV8SessionScreen: View {
                         }
                     }
                     Spacer()
+                    if controllerModeActive{
+                        HStack(spacing:8){
+                            Image(systemName:"gamecontroller.fill").foregroundColor(V14ConsoleTheme.accent)
+                            Text(language == .simplifiedChinese ? "手柄模式":"GAMEPAD").font(.system(size:10,weight:.semibold))
+                        }.shadow(color:.black.opacity(0.9),radius:2,x:0,y:1).allowsHitTesting(false)
+                        .accessibilityIdentifier("nyc.controller.mode")
+                    }else{
                     V10Glass{
-                        if controllerModeActive{
-                            HStack(spacing:8){
-                                padHint("+",tr("Settings"));padHint("−",tr("Open map"));padHint("Y",model.firstPerson ? "1P":"3P");padHint("R3",tr("Center camera"))
-                            }.padding(5).allowsHitTesting(false)
-                        }else{
                         HStack(spacing:2){
                             Button{
                                 resetInput(cancel:true)
@@ -796,8 +805,8 @@ private struct NYCV8SessionScreen: View {
                             }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
                             .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
                         }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
-                        }
                     }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
+                    }
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
                     Button{openMap()}label:{
@@ -822,7 +831,7 @@ private struct NYCV8SessionScreen: View {
                         }
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
-                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving && controllerModeActive{padHint("X",tr(model.reverseSelected ? "R · Reverse":"D · Drive"))};if driving && !controllerModeActive {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
+                    if poweredControls && !controllerModeActive{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving && controllerModeActive{padHint("X",tr(model.reverseSelected ? "R · Reverse":"D · Drive"))};if driving && !controllerModeActive {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
                                 if !controllerModeActive{HStack(spacing:4){
                                     V10TouchPedal(title:"YAW L",icon:"arrow.counterclockwise",width:44,height:44){model.flightYaw(right:false,held:$0)}
@@ -832,14 +841,11 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
-                if controllerModeActive,let pending=model.requestedMode,!photoMode{
-                    Text(tr("Checking spawn…")+" · "+tr(pending.label)).font(.caption.bold()).padding(6).background(.black.opacity(0.75),in:Capsule()).accessibilityIdentifier("nyc.controller.selection")
-                }
-                if !model.mobilityStatus.isEmpty {
+                if !model.mobilityStatus.isEmpty && (!controllerModeActive || model.requestedMode==nil) {
                     HStack(spacing:6){
                         if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
                         Text(tr(model.mobilityStatus)).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mobility.message")
-                        if model.requestedMode==nil{
+                        if model.requestedMode==nil && !controllerModeActive{
                             Button{model.dismissMobilityMessage(model.mobilityStatus)}label:{
                                 Image(systemName:"xmark.circle.fill").font(.system(size:14)).frame(minWidth:44,minHeight:44)
                             }.buttonStyle(.plain).accessibilityLabel(tr("Dismiss message")).accessibilityIdentifier("nyc.mobility.dismiss")
@@ -850,7 +856,7 @@ private struct NYCV8SessionScreen: View {
                 if diagnostics || model.status.hasPrefix("FAIL:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
-                if controllerModeActive{controllerHUD}else{
+                if !controllerModeActive{
                 HStack(alignment:.bottom,spacing:layout.spacing){
                     V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     Spacer(minLength:0)
@@ -870,6 +876,18 @@ private struct NYCV8SessionScreen: View {
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
              .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || photoMode || environmentOpen)
+            if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !environmentOpen{
+                // Reserve the right edge only; no full-width background or hit targets.
+                controllerRideRail(height:geometry.size.height)
+                    .padding(.trailing,layout.padding+2)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
+                    .allowsHitTesting(false)
+                if poweredControls{
+                    controllerDriveReadout.padding(.trailing,layout.padding+3).padding(.bottom,layout.spacing+4)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+                        .allowsHitTesting(false)
+                }
+            }
             if photoMode{photoControls}
         }
         }
