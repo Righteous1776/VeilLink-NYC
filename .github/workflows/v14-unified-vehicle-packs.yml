@@ -13,6 +13,8 @@ on:
       - 'Tools/CI/convert-v14-infrastructure.mjs'
       - 'Tools/CI/*v14-environment*'
       - 'Tests/Native/VehicleDrawPlanHarness/main.swift'
+      - 'Tests/Native/StandingPropHarness/main.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14StandingProp.swift'
 permissions:
   contents: read
 jobs:
@@ -60,6 +62,10 @@ jobs:
           /tmp/v14-plans --lod2 Build/V14VehiclePacks/V14VehicleLOD2 Tools/CI/v14-vehicle-lod2-lock.json
           /tmp/v14-plans --traffic Build/V14VehiclePacks/V14TrafficLOD2 Tools/CI/v14-traffic-lod2-lock.json
           /tmp/v14-plans --suv Build/V14VehiclePacks/V14SUVLOD2 Tools/CI/v14-suv-lod2-lock.json
+      - name: Verify standing prop model contracts against actual offline assets
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14StandingProp.swift Tests/Native/StandingPropHarness/main.swift -o /tmp/v14-standing-props
+          /tmp/v14-standing-props Build/V14Environment
       - name: Test installation and reject damaged payload
         run: |
           mkdir -p /tmp/v14-world
