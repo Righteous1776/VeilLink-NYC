@@ -29,7 +29,9 @@ jobs:
           run-id: 47733843816
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: Build/VerifiedWorld
-      - run: python3 Tests/Native/prepare-v14-world-engine-audit.py Build/VerifiedWorld /tmp/nyc-world-input.txt
+          merge-multiple: true
+      - name: Validate downloaded world inventory and prepare engine inputs
+        run: python3 Tests/Native/prepare-v14-world-engine-audit.py Build/VerifiedWorld /tmp/nyc-world-input.txt
       - run: |
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/V14WorldEngineAudit.cpp -o /tmp/nyc-world-audit
           /tmp/nyc-world-audit /tmp/nyc-world-input.txt

@@ -44,7 +44,7 @@ int main(int argc,char**argv){
             both+=x&&z;partial+=bool(x)!=bool(z);none+=!x&&!z;
             lit+=(x?s.heads[0]:0)+(z?s.heads[1]:0);total+=s.heads[0]+s.heads[1];
         }
-        std::cout<<"V14_SIGNAL_REAL tick="<<nyc_traffic_stats(t).tick<<" both="<<both<<" partial="<<partial<<" unmatched="<<none<<" litHeads="<<lit<<"/"<<total<<"\n";
+        std::cout<<"V14_SIGNAL_REAL tick="<<nyc_traffic_stats(t).tick<<" both="<<both<<" partial="<<partial<<" unmatched="<<none<<" litHeads="<<lit<<"/"<<total<<std::endl;
         assert(both>63);
     }
     nyc_traffic_destroy(t);
@@ -62,11 +62,15 @@ int main(int argc,char**argv){
             assert(nyc_world_set_physics_cell(w,ix,iz,solid&&belongs?&o:nullptr,solid&&belongs?1:0,g,2));
             assert(nyc_world_set_air_cell(w,ix,iz,belongs?&a:nullptr,belongs?1:0));
         }
-        assert(nyc_world_probe_drive(w,x,z).blocked==(solid?NYC_DRIVE_COLLISION:NYC_DRIVE_CLEAR));
+        const auto actual=nyc_world_probe_drive(w,x,z).blocked;
+        if(actual!=(solid?NYC_DRIVE_COLLISION:NYC_DRIVE_CLEAR))std::cerr<<"ground mismatch at "<<x<<","<<z<<" status="<<actual<<std::endl;
+        assert(actual==(solid?NYC_DRIVE_COLLISION:NYC_DRIVE_CLEAR));
         if(solid)++ground;else ++openGround;
         if(b.minY<=380&&b.maxY>=.25f){
             NYCPlayerMotion m{};m.mode=5;m.altitude=std::clamp(double(b.minY+b.maxY)*.5,.25,380.);
-            assert(nyc_world_restore_motion(w,&m,0)==NYC_DRIVE_COLLISION);++air;
+            const auto status=nyc_world_restore_motion(w,&m,0);
+            if(status!=NYC_DRIVE_COLLISION)std::cerr<<"air mismatch at "<<x<<","<<z<<" altitude="<<m.altitude<<" status="<<status<<std::endl;
+            assert(status==NYC_DRIVE_COLLISION);++air;
         }else ++above;
         nyc_world_remove_physics_cell(w,cx,cz);
         assert(nyc_world_probe_drive(w,x,z).blocked==NYC_DRIVE_WAITING);
