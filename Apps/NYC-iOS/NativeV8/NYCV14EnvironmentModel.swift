@@ -95,7 +95,7 @@ final class V14InteriorAsset {
         let b=try Data(contentsOf:url,options:.mappedIfSafe)
         guard b.count==n else{throw V8PackError.invalid("interior length")};return b
     }
-    init(device:MTLDevice,world:URL,kind:Kind)throws{
+    init(device:MTLDevice,world:URL,kind:Kind,budget:Int,catalogue:V14GPUTexture.Manifest)throws{
         self.kind=kind
         let root=world.appendingPathComponent("V14Environment",isDirectory:true)
         let folder=root.appendingPathComponent(kind.rawValue+"/lod0",isDirectory:true)
@@ -123,7 +123,7 @@ final class V14InteriorAsset {
             }
             return true
         }
-        guard valid,let buffer=data.withUnsafeBytes({raw -> MTLBuffer? in
+        guard g.bytes<=budget,valid,let buffer=data.withUnsafeBytes({raw -> MTLBuffer? in
             guard let base=raw.baseAddress else{return nil}
             return device.makeBuffer(bytes:base,length:data.count,options:.storageModeShared)
         }) else{throw V8PackError.invalid("interior mesh")}
@@ -149,13 +149,16 @@ final class V14InteriorAsset {
             surfaceList.append(Surface(color:.init(color[0],color[1],color[2],color[3]),parameters:.init(rough,metal,i==0 ? 1:0,transmission),emission:.init(emission[0],emission[1],emission[2],strength)))
         }
         let gpu=root.appendingPathComponent("GPU",isDirectory:true)
-        let catalogue=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Self.read(gpu.appendingPathComponent("GPU_TEXTURE_MANIFEST.json"),cap:2*1024*1024))
-        try V14GPUTexture.validate(catalogue)
-        var textures=[MTLTexture](),bytes=[Int](),total=buffer.length
-        for (i,hash) in hashes.enumerated(){
+        let cap=min(budget,24*1024*1024)
+        let entries=try hashes.map{hash in
             guard let entry=catalogue.textures.first(where:{$0.sourceSHA256==hash}) else{throw V8PackError.invalid("interior texture binding")}
-            let t=try V14GPUTexture.makeTexture(root:gpu,entry:entry,device:device,sRGB:i==0,byteBudget:24*1024*1024-total)
-            total+=max(t.allocatedSize,entry.bytes);guard total<=24*1024*1024 else{throw V8PackError.invalid("interior resident cap")}
+            return entry
+        }
+        guard buffer.length+entries.reduce(0,{$0+$1.bytes})<=cap else{throw V8PackError.invalid("interior preflight cap")}
+        var textures=[MTLTexture](),bytes=[Int](),total=buffer.length
+        for (i,entry) in entries.enumerated(){
+            let t=try V14GPUTexture.makeTexture(root:gpu,entry:entry,device:device,sRGB:i==0,byteBudget:cap-total)
+            total+=max(t.allocatedSize,entry.bytes);guard total<=cap else{throw V8PackError.invalid("interior resident cap")}
             textures.append(t);bytes.append(entry.bytes)
         }
         mesh=buffer;vertices=g.vertices;maps=textures;sizes=bytes;parts=m.parts;surfaces=surfaceList
@@ -231,9 +234,14 @@ final class V14InteriorScene {
             }
         }
         guard !plan.isEmpty,plan.count<=32 else{throw V8PackError.invalid("interior site count")}
+        let catalogueURL=world.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json")
+        let data=try Data(contentsOf:catalogueURL,options:.mappedIfSafe)
+        guard data.count>0,data.count<=2*1024*1024 else{throw V8PackError.invalid("interior catalogue extent")}
+        let catalogue=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:data)
+        try V14GPUTexture.validate(catalogue)
         var loaded=[V14InteriorAsset.Kind:V14InteriorAsset](),resident=0
         for site in plan where loaded[site.kind]==nil{
-            let asset=try V14InteriorAsset(device:device,world:world,kind:site.kind)
+            let asset=try autoreleasepool{try V14InteriorAsset(device:device,world:world,kind:site.kind,budget:48*1024*1024-resident,catalogue:catalogue)}
             resident+=asset.resources.reduce(0){$0+$1.bytes}
             guard resident<=48*1024*1024 else{throw V8PackError.invalid("interior assembly resident cap")}
             loaded[site.kind]=asset

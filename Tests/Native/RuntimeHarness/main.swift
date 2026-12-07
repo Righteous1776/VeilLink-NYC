@@ -576,6 +576,32 @@ while serialReplies.count<serialBootstraps.count && ProcessInfo.processInfo.syst
 }
 precondition(serialReplies.count==3 && bootstrapPeak==1 && bootstrapActive==0)
 print("V14 bounded bootstrap concurrency across runtime modes PASS")
+// Cancellation is verified before execution and while a real reservation is
+// held. A following sentinel runs on the same worker, proving prior work ended.
+let entered=DispatchSemaphore(value:0),resume=DispatchSemaphore(value:0)
+let cancelLedger=V12ResourceAuthority()
+let activeJob=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:{bytes in
+    cancelLedger.reserveAllocation(bytes:bytes,headroom:0)
+},load:{
+    entered.signal();_ = resume.wait(timeout:.now()+5)
+    return .success(8)
+})
+precondition(activeJob.poll()==nil)
+precondition(entered.wait(timeout:.now()+5) == .success)
+let queuedJob=V13BootstrapLoader<Int>(candidate:false,estimate:{.success(1)},admit:nil,load:{fatalError("cancelled queued job executed")})
+precondition(queuedJob.poll()==nil)
+queuedJob.cancel();activeJob.cancel()
+resume.signal()
+let sentinel=V13BootstrapLoader<Int>(candidate:false,estimate:{.success(1)},admit:nil,load:{.success(99)})
+var sentinelReply:Result<Int,Error>?
+let cancelDeadline=ProcessInfo.processInfo.systemUptime+5
+while sentinelReply==nil && ProcessInfo.processInfo.systemUptime<cancelDeadline{
+    sentinelReply=sentinel.poll()
+    if sentinelReply==nil{Thread.sleep(forTimeInterval:0.005)}
+}
+precondition((try? sentinelReply?.get())==99)
+precondition(queuedJob.poll()==nil && activeJob.poll()==nil && cancelLedger.snapshot().allocationTickets==0)
+print("V14 cancelled queued/running bootstrap and reservation retirement PASS")
 
 // Dynamic candidate lease selection uses exact resource identities, not global
 // city frame count. A retired candidate must remain charged until completion.

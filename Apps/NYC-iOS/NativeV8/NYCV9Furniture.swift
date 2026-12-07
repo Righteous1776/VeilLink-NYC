@@ -413,7 +413,7 @@ final class V9FurnitureRenderer {
     ]
     private func releaseStanding(){
         if let standingAsset{retiredKeys.formUnion(standingAsset.resources.map{$0.key});standingReloadAfter=ProcessInfo.processInfo.systemUptime+2}
-        standingAsset=nil;standingLoader=nil;standingName=nil
+        standingLoader?.cancel();standingAsset=nil;standingLoader=nil;standingName=nil
     }
     private var makeSubwayLoader:(()->V13BootstrapLoader<V14SubwayEntrance>)?
     private(set) var authoredSubwayCount=0
@@ -512,9 +512,10 @@ final class V9FurnitureRenderer {
             }
             if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
             if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
-            subway=nil;subwayLoader=nil
+            subwayLoader?.cancel();subway=nil;subwayLoader=nil
             for asset in surfaceProps.values{retiredKeys.formUnion(asset.resources.map{$0.key})}
-            surfaceProps.removeAll();surfaceLoaders.removeAll();releaseStanding()
+            surfaceLoaders.values.forEach{$0.cancel()};surfaceProps.removeAll();surfaceLoaders.removeAll();releaseStanding()
+            hydrantLoader?.cancel();lampLoader?.cancel();signalLensLoader?.cancel();escapeLoader?.cancel()
             hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
             reloadAfter=now+5
         }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
@@ -641,7 +642,7 @@ final class V9FurnitureRenderer {
                 nearest.sort{l,r in l.1==r.1 ? l.0<r.0:l.1<r.1}
                 if nearest.isEmpty{
                     if let asset=surfaceProps.removeValue(forKey:name){retiredKeys.formUnion(asset.resources.map{$0.key})}
-                    surfaceLoaders.removeValue(forKey:name);continue
+                    surfaceLoaders.removeValue(forKey:name)?.cancel();continue
                 }
                 if surfaceProps[name]==nil && surfaceLoaders[name]==nil && !failedAuthored.contains(name){
                     surfaceLoaders[name]=makeSurfaceLoader?(name=="V14-Road-Drain")

@@ -1128,7 +1128,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var cafeReloadAfter:Double=0
     private func releaseCafe(){
         if let cafeCounter{cafeRetired.formUnion(cafeCounter.resources.map{$0.key});cafeReloadAfter=ProcessInfo.processInfo.systemUptime+5}
-        cafeCounter=nil;cafeLoader=nil;requestedInterior=nil
+        cafeLoader?.cancel();cafeCounter=nil;cafeLoader=nil;requestedInterior=nil
     }
     private var interiorBuffer:MTLBuffer?
     private var interiorRoom:V13InteriorRoom?
