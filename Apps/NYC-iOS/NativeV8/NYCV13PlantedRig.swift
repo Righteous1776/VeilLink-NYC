@@ -44,6 +44,90 @@ struct V14GaitCurves:Decodable {
         return (a+(value(lo+1,k)-a)*blend,b+(value(lo+1,k+1)-b)*blend)
     }
 }
+/// Four non-cyclic, source-derived turn transitions. Positive native yaw
+/// turns toward anatomical left (+X); negative turns toward right.
+struct V14TurnCurves:Decodable {
+    struct Turn:Decodable {
+        let source,sourceSHA256,mode:String
+        let direction,firstFrame,lastFrame,sourceFrames:Int
+        let durationSeconds,angleRadians,coherence:Double
+        let headingProgress:[Double],samples:[[Double]]
+    }
+    let schema,samplesPerTurn:Int
+    let turns:[Turn]
+    static let dataSHA256="48936e334355faf5e34f4ad78b5e40a25d33feae50fc9a3b07756541e0c2d27d"
+    static let pins=[
+        ("animation/turn-in-place-69_16.bvh","7f99fe5e6c1019c77b9e2b5d8b872226d71d4cff627a4181aa47b6a2e1902263","stand",1),
+        ("animation/turn-in-place-opposite-69_18.bvh","7ca026524368751b82c3adca6ca6855e3b9e95bd278cc275929e6aed96c7d1df","stand",-1),
+        ("animation/walk-turn-right-90-69_20.bvh","0c0fd03bfab2231ee17071262a0a91c4308c7a6a560bfc94f35708b7ddd1c3c3","walk",-1),
+        ("animation/walk-turn-left-90-69_24.bvh","0450ab19de96c28ab3d079e7770a23f2ea7986266c58e63a2fa9d2319036f74d","walk",1)
+    ]
+    var valid:Bool{
+        guard schema==1,samplesPerTurn==64,turns.count==4 else{return false}
+        for (i,t) in turns.enumerated(){
+            let p=Self.pins[i]
+            guard t.source==p.0,t.sourceSHA256==p.1,t.mode==p.2,t.direction==p.3,
+                  (0.4...3.3).contains(t.durationSeconds),(0.75...6.5).contains(t.angleRadians),
+                  (0.68...1.000001).contains(t.coherence),t.firstFrame>=0,t.lastFrame>t.firstFrame,t.lastFrame<t.sourceFrames,
+                  t.headingProgress.count==64,t.headingProgress.first==0,t.headingProgress.last==1,t.samples.count==64 else{return false}
+            for (a,b) in zip(t.headingProgress,t.headingProgress.dropFirst()) where !(a.isFinite && b.isFinite && a>=0 && a<=b && b<=1){return false}
+            for s in t.samples{
+                guard s.count==4,s.allSatisfy({$0.isFinite}),(-0.65...0.65).contains(s[0]),(0...0.95).contains(s[1]),(-0.65...0.65).contains(s[2]),(0...0.95).contains(s[3]) else{return false}
+            }
+        }
+        return true
+    }
+    func index(walking:Bool,direction:Int)->Int?{
+        guard direction==1 || direction == -1 else{return nil}
+        return walking ? (direction==1 ? 3:2):(direction==1 ? 0:1)
+    }
+    func arm(index:Int,side:Int,progress:Double)->(flex:Double,elbow:Double)?{
+        guard turns.indices.contains(index),(0...1).contains(side),progress.isFinite else{return nil}
+        let t=turns[index],p=min(1,max(0,progress)),k=side*2
+        guard t.samples.count==64,t.headingProgress.count==64 else{return nil}
+        // Invert the recorded monotone heading envelope; plateaus do not
+        // divide by zero and endpoints clamp (never wrap into a new turn).
+        let hi=p>=1 ? 63:p<=0 ? 0:(t.headingProgress.firstIndex(where:{$0>=p}) ?? 63)
+        let lo=max(0,hi-1),span=t.headingProgress[hi]-t.headingProgress[lo]
+        let blend=p>=1 ? 1:p<=0 ? 0:span>1e-9 ? min(1,max(0,(p-t.headingProgress[lo])/span)):0
+        guard t.samples[lo].count==4,t.samples[hi].count==4 else{return nil}
+        let a=t.samples[lo],b=t.samples[hi]
+        return (a[k]+(b[k]-a[k])*blend,a[k+1]+(b[k+1]-a[k+1])*blend)
+    }
+}
+/// Presentation transition owner. Tracks the yaw actually accepted by the
+/// existing rig, not source root motion or input commands. Never writes physics.
+struct V14TurnPlayback {
+    private(set) var index:Int?
+    private(set) var progress=0.0,weight=0.0
+    private var direction=0
+    private var walking=false
+    mutating func update(speed:Double,yawDelta:Double,headingError:Double,dt:Double,curves:V14TurnCurves?){
+        guard let curves,[speed,yawDelta,headingError,dt].allSatisfy({$0.isFinite}),dt>0,dt<=0.1 else{self=Self();return}
+        let active=abs(headingError)>0.12 || abs(yawDelta)/dt>0.48
+        let signed=abs(yawDelta)>0.0001 ? yawDelta:headingError
+        let sign=signed>=0 ? 1:-1
+        // Hold the current source through the turn. Mode changes/reversals
+        // retire its influence before selecting another transition.
+        let moving=walking ? speed>=0.22:speed>=0.42
+        let desired=active ? curves.index(walking:moving,direction:sign):nil
+        if index==nil,let desired{
+            index=desired;direction=sign;walking=moving;progress=0
+        }
+        let matches=active && desired==index
+        if let i=index,curves.turns.indices.contains(i),matches{
+            progress=min(1,progress+max(0,yawDelta*Double(direction))/curves.turns[i].angleRadians)
+        }
+        let target=matches && progress<1 ? 0.60:0.0
+        weight+=(target-weight)*(1-exp(-dt/(target>weight ? 0.14:0.10)))
+        if target==0 && weight<0.008{
+            index=nil;progress=0;weight=0;direction=0
+            if let desired,active && !matches{
+                index=desired;direction=sign;walking=moving
+            }
+        }
+    }
+}
 #if canImport(simd)
 /// Presentation-only original PersonRig gait on the authoritative walking
 /// ground plane. World-space contacts persist across ordinary turns/stops.
@@ -63,7 +147,10 @@ struct V13PlantedRig {
     private var pelvisYaw=0.0,pelvisRoll=0.0,pelvisTilt=0.035,spread=0.0
     private let seed:Double
     private let authoredGait:V14GaitCurves?
-    init(seed:Double=0.42,authoredGait:V14GaitCurves?=nil){self.seed=seed.isFinite ? seed:0.42;self.authoredGait=authoredGait?.valid==true ? authoredGait:nil;time=self.seed*7.3}
+    private let authoredTurns:V14TurnCurves?
+    private var turn=V14TurnPlayback()
+    var activeAuthoredTurn:Int?{turn.index}
+    init(seed:Double=0.42,authoredGait:V14GaitCurves?=nil,authoredTurns:V14TurnCurves?=nil){self.seed=seed.isFinite ? seed:0.42;self.authoredGait=authoredGait?.valid==true ? authoredGait:nil;self.authoredTurns=authoredTurns?.valid==true ? authoredTurns:nil;time=self.seed*7.3}
     private let thigh=0.42,shin=0.42,ankleH=0.08
     private let heel=V(0,-0.08,-0.07),toeJoint=V(0,-0.06,0.135)
     private static func clamp(_ x:Double,_ a:Double=0,_ b:Double=1)->Double{min(b,max(a,x))}
@@ -83,7 +170,7 @@ struct V13PlantedRig {
     private func hipOffset(_ side:Double,_ q:simd_quatd)->V{q.act(V(side*0.09,-0.04,0))}
     // Read-only harness view; does not change the simulation or rendering.
     var contacts:[(plant:V,swing:Bool)]{feet.map{($0.plant,$0.swing)}}
-    mutating func reset(){self=Self(seed:seed,authoredGait:authoredGait)}
+    mutating func reset(){self=Self(seed:seed,authoredGait:authoredGait,authoredTurns:authoredTurns)}
     private mutating func place(_ p:V,_ heading:Double){
         reset();placed=true;root=p;yaw=heading;pelvis=p.y+ankleH+(thigh+shin)*0.997+0.04
         for i in 0..<2{
@@ -108,7 +195,9 @@ struct V13PlantedRig {
         }
         velocity+=(v-velocity)*(1-exp(-d/0.1));root=p
         let speed=simd_length(velocity),err=Self.wrap(heading-yaw)
-        yaw=Self.wrap(yaw+Self.clamp(err,-3.4*d,3.4*d))
+        let yawDelta=Self.clamp(err,-3.4*d,3.4*d)
+        yaw=Self.wrap(yaw+yawDelta)
+        turn.update(speed:speed,yawDelta:yawDelta,headingError:err,dt:d,curves:authoredTurns)
         let sn=sin(yaw),cs=cos(yaw),forward=velocity.x*sn+velocity.z*cs
         gait+=(min(1,speed/0.9)-gait)*(1-exp(-d/0.22))
         run+=(Self.smooth(2.3,3.6,speed)-run)*(1-exp(-d/0.3))
@@ -220,12 +309,16 @@ struct V13PlantedRig {
             let proceduralFlex=0.06-side*spread*0.42*gait*(1+run*0.6)+idle*0.02
             let motion=authoredGait?.arm(side:i,phase:phase,speed:simd_length(velocity))
             let motionWeight=motion == nil ? 0 : 0.55*gait*(1-run)
-            let flex=Self.mix(proceduralFlex,motion?.flex ?? proceduralFlex,motionWeight)
+            let walkFlex=Self.mix(proceduralFlex,motion?.flex ?? proceduralFlex,motionWeight)
+            let turnMotion=turn.index.flatMap{authoredTurns?.arm(index:$0,side:i,progress:turn.progress)}
+            let turnWeight=turnMotion==nil ? 0:turn.weight
+            let flex=Self.mix(walkFlex,turnMotion?.flex ?? walkFlex,turnWeight)
             let upper=chestQ*Self.q(V(0,0,1),side*(0.1+run*0.08-0.14))*Self.q(V(1,0,0),-flex)
             let shoulder=chestQ.act(shoulderBind-j1)+chest
             write(arm,upper,shoulder,shoulderBind)
             let proceduralElbow=0.2+0.55*max(0,flex)+0.1*gait+run*0.72
-            let elbow=Self.mix(proceduralElbow,motion?.elbow ?? proceduralElbow,motionWeight)
+            let walkElbow=Self.mix(proceduralElbow,motion?.elbow ?? proceduralElbow,motionWeight)
+            let elbow=Self.mix(walkElbow,turnMotion?.elbow ?? walkElbow,turnWeight)
             write(arm+1,upper*Self.q(V(1,0,0),-elbow),upper.act(foreBind-shoulderBind)+shoulder,foreBind)
             let hipBind=V(side*0.09,0.92,0),kneeBind=V(side*0.09,0.5,0),footBind=V(side*0.09,0.08,0),toeBind=V(side*0.09,0.02,0.135)
             let hip=body+hipOffset(side,q),fy=f.swing ? f.swingYaw:f.yaw

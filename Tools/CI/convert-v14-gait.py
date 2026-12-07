@@ -89,7 +89,8 @@ def verify(root):
             need(len(r)==len(next_row)==4 and max(abs(x-y) for x,y in zip(r,next_row))<=.15,"gait cyclic continuity")
             need(len(r)==4 and all(type(x) in (float,int) and math.isfinite(x) for x in r) and -.65<=r[0]<=.65 and 0<=r[1]<=.95 and -.65<=r[2]<=.65 and 0<=r[3]<=.95,"gait samples")
     need(hashlib.sha256((root/"SOURCE-TERMS.txt").read_bytes()).hexdigest()==pins["animation/SOURCE-TERMS.txt"]["sha256"],"motion terms")
-    need({p.name for p in root.iterdir()}=={"GAIT.json","SOURCE-TERMS.txt","GAIT.sha256"},"gait inventory")
+    names={p.name for p in root.iterdir()};base={"GAIT.json","SOURCE-TERMS.txt","GAIT.sha256"}
+    need(names==base or names==base|{"TURNS.json","TURNS.sha256"},"gait inventory")
     need((root/"GAIT.sha256").read_text().strip()==hashlib.sha256(data).hexdigest(),"gait digest")
     print("V14_GAIT_VERIFY PASS",sum(c["cycles"] for c in d["curves"]),N*3)
     return d

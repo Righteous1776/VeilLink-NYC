@@ -115,3 +115,27 @@ if CommandLine.arguments.count==2{
     precondition(changes>300)
     print("V14 real authored upper-body gait, unchanged planted legs and root PASS",changes)
 }
+
+if CommandLine.arguments.count==2{
+    let root=URL(fileURLWithPath:CommandLine.arguments[1]).deletingLastPathComponent()
+    let source=try JSONDecoder().decode(V14TurnCurves.self,from:Data(contentsOf:root.appendingPathComponent("TURNS.json")))
+    precondition(source.valid)
+    for i in 0..<4{
+        let c=source.turns[i],speed=c.mode=="walk" ? 1.55:0.0
+        var a=V13PlantedRig(authoredTurns:source),b=V13PlantedRig()
+        var x=0.0,z=0.0,heading=0.0,seen=false,changes=0
+        for frame in 0..<420{
+            if frame>=120 && frame<210{heading+=Double(c.direction)*0.018}
+            x+=sin(heading)*speed/60;z+=cos(heading)*speed/60
+            let p=a.update(x:x,z:z,ground:0,heading:heading,dt:1.0/60,authoritativeSpeed:speed)
+            let q=b.update(x:x,z:z,ground:0,heading:heading,dt:1.0/60,authoritativeSpeed:speed)
+            check(p);check(q)
+            precondition(Array(p[0..<6])==Array(q[0..<6]) && Array(p[14..<30])==Array(q[14..<30]))
+            precondition(a.landed==b.landed)
+            if a.activeAuthoredTurn==i{seen=true}
+            if Array(p[6..<14]) != Array(q[6..<14]){changes+=1}
+        }
+        precondition(seen && changes>20 && a.activeAuthoredTurn==nil)
+    }
+    print("V14 all four real turn transitions preserve root, lower-body IK and contacts PASS")
+}

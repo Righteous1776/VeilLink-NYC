@@ -9,6 +9,7 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location("gait",HERE/"convert-v14-gait.py")
 gait=importlib.util.module_from_spec(spec);spec.loader.exec_module(gait)
 N=64
+TURN_SHA256="48936e334355faf5e34f4ad78b5e40a25d33feae50fc9a3b07756541e0c2d27d"
 NAMES=["turn-in-place-69_16.bvh","turn-in-place-opposite-69_18.bvh","walk-turn-right-90-69_20.bvh","walk-turn-left-90-69_24.bvh"]
 def need(x,m):
     if not x:raise ValueError(m)
@@ -74,14 +75,14 @@ def verify(root):
     d=json.loads(data);need(d["schema"]==1 and d["samplesPerTurn"]==N and len(d["turns"])==4,"turn schema")
     for i,(name,c) in enumerate(zip(NAMES,d["turns"])):
         need(c["source"]=="animation/"+name and c["sourceSHA256"]==pins[c["source"]]["sha256"],"turn provenance")
-        need(c["mode"]==("stand" if i<2 else "walk") and c["direction"] in (-1,1),"turn mode/direction")
+        need(c["mode"]==("stand" if i<2 else "walk") and c["direction"]==[1,-1,-1,1][i],"turn mode/direction")
         need(.4<=c["durationSeconds"]<=3.3 and .75<=c["angleRadians"]<=6.5 and .68<=c["coherence"]<=1.000001,"turn extent")
         need(0<=c["firstFrame"]<c["lastFrame"]<c["sourceFrames"] and len(c["samples"])==N,"turn frame extent")
         for s in c["samples"]:need(len(s)==4 and all(type(x) in (float,int) and math.isfinite(x) for x in s) and -.65<=s[0]<=.65 and 0<=s[1]<=.95 and -.65<=s[2]<=.65 and 0<=s[3]<=.95,"turn sample")
         p=c["headingProgress"];need(len(p)==N and p[0]==0 and p[-1]==1 and all(0<=a<=b<=1 for a,b in zip(p,p[1:])),"turn heading")
     for i in (0,2):need(d["turns"][i]["direction"]!=d["turns"][i+1]["direction"],"opposite turn pair")
     digest=hashlib.sha256(data).hexdigest()
-    need((root/"TURNS.sha256").read_text().strip()==digest,"turn digest")
+    need(digest==TURN_SHA256 and (root/"TURNS.sha256").read_text().strip()==digest,"pinned turn digest")
     print("V14_TURNS_VERIFY PASS",digest,4*N)
     return d
 def build(staging,out):

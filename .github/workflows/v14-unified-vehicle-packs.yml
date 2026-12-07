@@ -10,6 +10,7 @@ on:
       - 'Tools/CI/stage-v14-*.py'
       - 'Tools/CI/v14-release-vehicle-packs.py'
       - 'Tools/CI/convert-v14-gait.py'
+      - 'Tools/CI/convert-v14-turns.py'
       - 'Tools/CI/audit-v14-character-intake.py'
       - 'Tools/CI/prepare-v14-infrastructure.py'
       - 'Tools/CI/convert-v14-infrastructure.mjs'
@@ -112,6 +113,14 @@ jobs:
           if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
           mv /tmp/gait-original "$GAIT"
           cp Build/V14VehiclePacks/V14Motion/GAIT.sha256 /tmp/v14-world/V14Motion/GAIT.sha256
+          python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
+          TURNS=/tmp/v14-world/V14Motion/TURNS.json
+          cp "$TURNS" /tmp/turn-original
+          printf ' ' >> "$TURNS"
+          sha256sum "$TURNS" | cut -d' ' -f1 > /tmp/v14-world/V14Motion/TURNS.sha256
+          if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
+          mv /tmp/turn-original "$TURNS"
+          cp Build/V14VehiclePacks/V14Motion/TURNS.sha256 /tmp/v14-world/V14Motion/TURNS.sha256
           python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
       - uses: actions/upload-artifact@v4
         with:

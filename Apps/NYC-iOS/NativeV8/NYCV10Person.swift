@@ -21,6 +21,7 @@ private final class V10PersonAssets{
     let rideIndex:V10PersonIndex.Ride
     let index:V10PersonIndex.Person
     let authoredGait:V14GaitCurves?
+    let authoredTurns:V14TurnCurves?
     init(device:MTLDevice,directory:URL)throws{
         let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
         let idx=decoded.person,ri=decoded.ride
@@ -62,6 +63,18 @@ private final class V10PersonAssets{
                 authoredGait=gait;print("V14_AUTHORED_GAIT_LOADED",gait.curves.count)
             }catch{authoredGait=nil;print("V14_AUTHORED_GAIT_REJECTED",error)}
         }else{authoredGait=nil}
+        let turnURL=root.appendingPathComponent("TURNS.json")
+        if FileManager.default.fileExists(atPath:turnURL.path){
+            do{
+                let info=try turnURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+                guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...65536).contains(bytes) else{throw V8PackError.invalid("turn extent")}
+                let data=try Data(contentsOf:turnURL,options:.mappedIfSafe)
+                guard data.count==bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==V14TurnCurves.dataSHA256 else{throw V8PackError.invalid("turn digest")}
+                let turns=try JSONDecoder().decode(V14TurnCurves.self,from:data)
+                guard turns.valid else{throw V8PackError.invalid("turn contract")}
+                authoredTurns=turns;print("V14_AUTHORED_TURNS_LOADED",turns.turns.count)
+            }catch{authoredTurns=nil;print("V14_AUTHORED_TURNS_REJECTED",error)}
+        }else{authoredTurns=nil}
     }
 }
 final class V10PersonRenderer{
@@ -113,7 +126,7 @@ final class V10PersonRenderer{
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
         landedGain=0
         let r=loader.poll()
-        if let r{switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait);case .failure(let e):error=e.localizedDescription}}
+        if let r{switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait,authoredTurns:a.authoredTurns);case .failure(let e):error=e.localizedDescription}}
         guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
         let t=max(0,min(1,(walk.speed-1.9)/1.1))
         let target=t*t*(3-2*t)
@@ -176,7 +189,7 @@ final class V10PersonRenderer{
         crowdRigs=crowdRigs.filter{active.contains($0.key)}
         for p in eligible {
             if active.contains(p.id) && !p.inTransit && abs(p.elevation)<0.001{
-                var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536,authoredGait:a.authoredGait)
+                var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536,authoredGait:a.authoredGait,authoredTurns:a.authoredTurns)
                 let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.elevation,heading:Double.pi-p.heading,dt:dt)
                 if bones.count==30{
                     crowdRigs[p.id]=rig
