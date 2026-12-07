@@ -1,0 +1,35 @@
+name: V14 Nova Pro Apple SDK source check (no IPA)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-nova-controller-sdk.yml'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10Map.swift'
+      - 'Tests/Native/MobilityHarness/main.swift'
+permissions:
+  contents: read
+concurrency:
+  group: v14-nova-sdk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  controller-sdk:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Controller native regression
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-nova
+          /tmp/v14-nova
+      - run: brew install xcodegen
+      - run: mkdir -p Build/NativeWorld
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - name: Actual Apple GameController SwiftUI and Metal compilation only
+        run: |
+          set -o pipefail
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14NovaSDK build
+          python3 Tests/Native/check-rc-plist.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app

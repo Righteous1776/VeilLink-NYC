@@ -350,6 +350,7 @@ struct V10FullMap:View{
                 let next=center+SIMD2(command.dx,command.dy)*240/scale
                 center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)))
             }
+            if command.zoom != 0{scale=max(0.015,min(2,scale*exp(command.zoom*1.8)))}
             switch command.action{
             case .mapPin:map.choose(center,pose:pose)
             case .mapClear:map.clear()

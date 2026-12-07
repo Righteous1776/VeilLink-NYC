@@ -102,7 +102,7 @@ struct V14PadEdges {
         return held.subtracting(previous)
     }
 }
-enum V14PadContext {case gameplay,map,settings,environment,photo,blocked}
+enum V14PadContext:Equatable {case gameplay,map,settings,environment,photo,blocked}
 enum V14PadAction:Equatable {
     case settings,map,close,interact,exitVehicle,gear,perspective,recenter
     case previousMode,nextMode,confirmMode,walk
@@ -141,8 +141,31 @@ enum V14PadAction:Equatable {
 }
 struct V14PadMapCommand:Equatable {
     var serial:UInt64=0
-    var dx=0.0,dy=0.0
+    var dx=0.0,dy=0.0,zoom=0.0
     var action:V14PadAction?
+}
+/// Raw, sanitized controller telemetry for physical input diagnosis.
+/// Never fed back into physics without the existing dead-zone and ownership gate.
+struct V14PadReadout:Equatable{
+    var lx=0.0,ly=0.0,rx=0.0,ry=0.0,lt=0.0,rt=0.0
+    var buttons:V14PadButtons=[]
+    static func finiteAxis(_ v:Double)->Double{v.isFinite ? max(-1,min(1,v)):0}
+    static func finiteTrigger(_ v:Double)->Double{v.isFinite ? max(0,min(1,v)):0}
+    var safe:Self{.init(lx:Self.finiteAxis(lx),ly:Self.finiteAxis(ly),rx:Self.finiteAxis(rx),ry:Self.finiteAxis(ry),lt:Self.finiteTrigger(lt),rt:Self.finiteTrigger(rt),buttons:buttons)}
+    var analogNeutral:Bool{[lx,ly,rx,ry].allSatisfy{V13ControllerSample.axis($0)==0} && V13ControllerSample.trigger(lt)==0 && V13ControllerSample.trigger(rt)==0}
+    var pressedNames:[String]{
+        [(V14PadButtons.a,"A"),(.b,"B"),(.x,"X"),(.y,"Y"),(.lb,"LB"),(.rb,"RB"),(.up,"↑"),(.down,"↓"),(.left,"←"),(.right,"→"),(.menu,"+"),(.options,"−"),(.ls,"L3"),(.rs,"R3")].compactMap{buttons.contains($0.0) ? $0.1:nil}
+    }
+}
+struct V14PadAnalogGate{
+    private var context:V14PadContext?
+    private var armed=false
+    mutating func reset(){context=nil;armed=false}
+    mutating func admit(_ readout:V14PadReadout,context next:V14PadContext)->Bool{
+        if context != next{context=next;armed=false}
+        if !armed{if readout.analogNeutral{armed=true};return false}
+        return next == .gameplay || next == .map || next == .photo
+    }
 }
 enum V14PadModeSelection {
     static func step(_ mode:V10MobilityMode,delta:Int)->V10MobilityMode{
@@ -514,6 +537,10 @@ enum V14Language:String,CaseIterable {
         "Controller connected":"手柄已连接",
         "Controller controls":"手柄操作",
         "Controller quick menu":"手柄快捷菜单",
+        "Controller diagnostics":"手柄输入检测",
+        "Controller disconnected":"未连接手柄",
+        "No button pressed":"未按下按键",
+        "Detected buttons":"已识别按键",
         "Resume game":"继续游戏",
         "Controller selection":"手柄选中载具",
         "Controller: release sticks and triggers":"手柄：请松开摇杆和扳机",
