@@ -1116,6 +1116,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
     private var interiorPipeline:MTLRenderPipelineState?
+    private var environmentInteriorPipeline:MTLRenderPipelineState?
+    private var cafeCounter:V14CafeCounter?
+    private var cafeLoader:V13BootstrapLoader<V14CafeCounter>?
+    private var cafeFailed=false,interiorAuthored=false
+    private var cafeRetired=Set<ObjectIdentifier>()
+    private var cafeReloadAfter:Double=0
+    private func releaseCafe(){
+        if let cafeCounter{cafeRetired.formUnion(cafeCounter.resources.map{$0.key});cafeReloadAfter=ProcessInfo.processInfo.systemUptime+5}
+        cafeCounter=nil;cafeLoader=nil
+    }
     private var interiorBuffer:MTLBuffer?
     private var interiorRoom:V13InteriorRoom?
     private var interiorVertexCount=0
@@ -1136,7 +1146,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])+(cafeCounter?.resources ?? [])
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
@@ -1308,7 +1318,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
-                    interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
+                    interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0;interiorAuthored=false;releaseCafe()
                     model.journal.resources.updateTrackedGPUResident([])
                     streetMaterials?.close();streetMaterials=nil;urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;steamRenderer=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
@@ -1391,6 +1401,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard let indoorFS=library.makeFunction(name:"nycV13InteriorFragment") else{fatal("Interior shader unavailable");return}
             desc.fragmentFunction=indoorFS
             interiorPipeline=try device.makeRenderPipelineState(descriptor:desc)
+            if let vs=library.makeFunction(name:"nycV14EnvironmentInteriorVertex"),let fs=library.makeFunction(name:"nycV14EnvironmentInteriorFragment"){
+                desc.vertexFunction=vs;desc.fragmentFunction=fs
+                environmentInteriorPipeline=try? device.makeRenderPipelineState(descriptor:desc)
+            }
             desc.fragmentFunction=staticFS
             desc.vertexFunction=attributeVS
             attributePipeline=try device.makeRenderPipelineState(descriptor:desc)
@@ -1633,7 +1647,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
             return
         }
-        interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
+        interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0;interiorAuthored=false;releaseCafe()
         let readyActorCells=Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).intersection(installed)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
@@ -2344,8 +2358,29 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard model.journal.accepts(epoch) else{return nil}
             return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
-        if interiorRoom != indoor.room || interiorBuffer==nil{
-            let vertices=V13InteriorState.mesh(indoor.room)
+        if pressure>0{releaseCafe()}
+        if indoor.room == .cafe && pressure==0 && environmentInteriorPipeline != nil && !cafeFailed && cafeCounter==nil,
+           ProcessInfo.processInfo.systemUptime>=cafeReloadAfter && !model.journal.resources.hasTrackedInFlight(cafeRetired){
+            cafeRetired.removeAll(keepingCapacity:true)
+            if cafeLoader==nil{
+                let world=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
+                if FileManager.default.fileExists(atPath:world.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json").path){
+                    let journal=model.journal,candidate=simulation.candidate
+                    cafeLoader=V13BootstrapLoader(candidate:candidate,estimate:{.success(40*1024*1024)},admit:{bytes in
+                        guard candidate else{return {}}
+                        guard journal.accepts(epoch) else{return nil}
+                        return journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+                    },load:{Result{try V14CafeCounter(device:device,world:world)}})
+                }else{cafeFailed=true}
+            }
+            if let result=cafeLoader?.poll(){cafeLoader=nil;switch result{
+                case .success(let counter):cafeCounter=counter
+                case .failure(let error):cafeFailed=true;logger.error("V14_CAFE_ASSET_REJECTED \(String(describing:error),privacy:.public)")
+            }}
+        }
+        let authored=indoor.room == .cafe && pressure==0 && cafeCounter != nil && environmentInteriorPipeline != nil
+        if interiorRoom != indoor.room || interiorBuffer==nil || interiorAuthored != authored{
+            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
             guard vertices.count%3==0,vertices.count/3>100,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}
@@ -2353,7 +2388,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
             }) else{model.requestTrim();return false}
-            interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count
+            interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count;interiorAuthored=authored
         }
         guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
               let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else{model.requestTrim();return false}
@@ -2371,10 +2406,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(interiorPipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
         encoder.setVertexBuffer(buffer,offset:0,index:0)
         encoder.setVertexBytes(&params,length:16,index:1);encoder.setVertexBytes(&origin,length:8,index:2);encoder.setVertexBytes(&mode,length:16,index:3)
-        let expected=interiorVertexCount/3
+        let extra=authored ? (cafeCounter?.vertices ?? 0)/3:0
+        let expected=interiorVertexCount/3+extra
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:interiorVertexCount)
+        if authored,let counter=cafeCounter,let p=environmentInteriorPipeline{counter.draw(encoder:encoder,pipeline:p,params:params,mode:mode)}
         encoder.endEncoding()
-        let encoded=interiorVertexCount/3
+        let encoded=interiorVertexCount/3+extra
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true) else{fatal("Indoor HDR composite failed");return false}
         let journal=model.journal,semaphore=frames
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
@@ -2420,6 +2457,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
             if sample || newEpoch{
                 journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) exteriorDraws=0")
+                self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(extra,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     model.persist(checkpoint:observer,scope:epoch)

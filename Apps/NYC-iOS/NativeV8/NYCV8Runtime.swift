@@ -1185,7 +1185,8 @@ struct V13InteriorState:Codable,Equatable{
     }
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
-    static func mesh(_ room:V13InteriorRoom)->[SIMD4<Float>]{
+    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false)->[SIMD4<Float>]{
+        func replaceCafe(_ b:V13InteriorBox)->Bool{authoredCafe && room == .cafe && b.x == -2.7 && b.z == -2.0}
         var out=[SIMD4<Float>]()
         func box(_ b:V13InteriorBox){
             let y=b.y+Double(room.floor)
@@ -1243,7 +1244,7 @@ struct V13InteriorState:Codable,Equatable{
                 for dz in [-0.6,0.6]{add(x,z+dz,3.04,0.07,0.38,0.012,0xfefdf1)}
             }
         }
-        for b in room.furniture{box(b)}
+        for b in room.furniture where !replaceCafe(b){box(b)}
         if room == .gallery{
             // Stylized skyline exhibits, not reconstructed real interiors.
             for (i,b) in room.furniture.enumerated(){
@@ -1252,7 +1253,7 @@ struct V13InteriorState:Codable,Equatable{
                 add(b.x,b.z,2.07+Double(i%2)*0.15,0.085,0.085,0.15+Double(i%2)*0.15,0xa4a9a7)
             }
         }else if room == .cafe{
-            for b in room.furniture{
+            for b in room.furniture where !replaceCafe(b){
                 add(b.x,b.z,0.93,0.82,0.82,0.045,0xbd9165)
                 for x in [-0.23,0.23]{add(b.x+x,b.z,1.055,0.09,0.09,0.075,0xe0ddd0)}
             }
@@ -1288,7 +1289,7 @@ struct V13InteriorState:Codable,Equatable{
                 add(b.x,b.z+0.47,1.94,0.48,0.018,0.016,0x9b968b)
             }
         case .cafe:
-            for b in room.furniture{
+            for b in room.furniture where !replaceCafe(b){
                 add(b.x,b.z,0.875,0.80,0.80,0.018,0x6e503b)
                 for dx in [-0.53,0.53]{for dz in [-0.53,0.53]{
                     add(b.x+dx,b.z+dz,0.965,0.10,0.10,0.012,0x53646b)

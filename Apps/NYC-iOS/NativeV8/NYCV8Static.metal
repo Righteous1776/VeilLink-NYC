@@ -1021,3 +1021,33 @@ fragment float4 nycV13DetailedActorFragment(StaticOut in [[stage_in]],depth2d<fl
  color+=v9Sky(reflect(-v,n).y,e)*(1-rough)*(.025f+.20f*metal);
  return float4(v9Fog(color,in.viewVector,e),1);
 }
+
+ 
+// 32-byte world-space authored environment vertex ABI.
+vertex StaticOut nycV14EnvironmentInteriorVertex(uint vid [[vertex_id]],const device float *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float4 &placement [[buffer(2)]],constant float4 &mode [[buffer(3)]]){
+    const device float *a=vertices+vid*8;
+    float3 world=float3(a[0],a[1],a[2])*placement.w+placement.xyz;
+    float3 p=world-float3(u.x,0,u.y),camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
+    float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
+    float z=dot(rel,f),nearZ=v10NearPlane(mode),farZ=1600;
+    StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    o.normal=float3(a[3],a[4],a[5]);o.uv=float2(a[6],a[7]);o.localPosition=p;o.worldPosition=world;o.viewVector=camera-p;o.color=float3(1);o.legacy=0;o.rgb=0;o.uvValid=1;o.materialID=0;return o;
+}
+fragment float4 nycV14EnvironmentInteriorFragment(StaticOut in [[stage_in]],texture2d<float> color [[texture(0)]],texture2d<float> normalMap [[texture(1)]],texture2d<float> armMap [[texture(2)]]){
+    constexpr sampler atlas(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    float3 n=normalize(in.normal),v=normalize(in.viewVector);
+    float3 base=color.sample(atlas,in.uv).rgb,arm=armMap.sample(atlas,in.uv).rgb;
+    float3 dx=dfdx(in.localPosition),dy=dfdy(in.localPosition);float2 ux=dfdx(in.uv),uy=dfdy(in.uv);
+    float det=ux.x*uy.y-ux.y*uy.x;
+    if(abs(det)>1e-9f){
+        float3 t=(dx*uy.y-dy*ux.y)/det,b=(dy*ux.x-dx*uy.x)/det;
+        t-=n*dot(n,t);b-=n*dot(n,b);
+        if(length(t)>1e-6f&&length(b)>1e-6f){float3 nm=normalMap.sample(atlas,in.uv).xyz*2-1;n=normalize(normalize(t)*nm.x+normalize(b)*nm.y+n*nm.z);}
+    }
+    float rough=clamp(arm.g,.08f,1.0f),metal=arm.b;
+    float3 light=normalize(float3(.35f,.88f,.30f));
+    float diffuse=.43f+.57f*abs(dot(n,light));
+    float spec=pow(max(0.0f,dot(reflect(-light,n),v)),mix(12.0f,72.0f,1-rough))*(.035f+.18f*metal);
+    return float4(base*mix(.55f,1.0f,arm.r)*diffuse+mix(float3(.8f,.86f,.91f),base,metal)*spec,1);
+}
