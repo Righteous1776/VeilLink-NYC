@@ -14,6 +14,7 @@ final class V8ActorRenderer {
     private var samples=[UInt32:(speed:Float,time:Double,brake:Float)]()
     private(set) var taxiCount=0
     private(set) var brakeCount=0
+    private(set) var playerBrakeIndicator:Float=0
     var gpuBytes:Int {
         let sedanBytes=buffer?.length ?? 0
         let taxiBytes=taxiBuffer?.length ?? 0
@@ -83,6 +84,7 @@ final class V8ActorRenderer {
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
               driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
+        playerBrakeIndicator=0
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -177,6 +179,7 @@ final class V8ActorRenderer {
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))
+            playerBrakeIndicator=b
             if !externalPlayerSedan{
                 sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(Float(max(0,min(11,playerPaint))),b,Float(dynamics.steering),1.125)])
             }

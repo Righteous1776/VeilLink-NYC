@@ -55,4 +55,18 @@ if args.count==3{
     do{_=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0,roll:0,heave:0);fatalError("accepted missing axle")}catch{}
     print("V14_DRAW_PLAN_TRANSFORM PASS")
     print("V14_SEDAN_BODY_SUSPENSION PASS")
+    func lamp(_ node:String,_ material:String,_ night:Float,_ brake:Float)->Float{
+        V14VehicleDrawPlan.sedanLampEmission(node:node,material:material,night:night,brake:brake)
+    }
+    precondition(lamp("headlamp_internals","light_front",0,0)<lamp("headlamp_internals","light_front",2,0))
+    precondition(lamp("headlamp_internals","projector",0,0)<lamp("headlamp_internals","projector",2,0))
+    precondition(lamp("taillamp_internals","light_rear",0,0)<lamp("taillamp_internals","light_rear",0,1))
+    precondition(lamp("taillamp_internals","light_rear",2,0)<lamp("taillamp_internals","light_rear",2,1))
+    precondition(lamp("taillamp_internals","light_rear",2,99)==lamp("taillamp_internals","light_rear",2,1))
+    precondition(lamp("taillamp_internals","light_rear",.nan,.infinity)==lamp("taillamp_internals","light_rear",0,0))
+    for node in ["headlamp_internals","repeater_L","repeater_R"]{precondition(lamp(node,"lamp_amber",2,1)==0)}
+    precondition(lamp("glass_windshield","glass",2,1)==1)
+    precondition(lamp("headlamp_lens_L","lens",2,1)==1)
+    precondition(lamp("other","light_front",2,1)==1)
+    print("V14_SEDAN_LAMP_EMISSION PASS")
 }

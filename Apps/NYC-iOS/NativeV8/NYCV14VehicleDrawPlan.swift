@@ -112,6 +112,21 @@ enum V14VehicleDrawPlan {
         try require(!out.isEmpty,"sedan body nodes")
         return out
     }
+    /// Authored sedan lamp emitters only. Inputs use the existing actor brake
+    /// indication and V9 environment night factor; no synthetic turn signal.
+    /// Coefficients are provisional HDR calibration, not measured photometry.
+    static func sedanLampEmission(node:String,material:String,night:Float,brake:Float)->Float{
+        let n=night.isFinite ? max(0,min(1,(night-0.35)/0.8)):0
+        let darkness=n*n*(3-2*n)
+        let b=brake.isFinite ? max(0,min(1,brake)):0
+        switch (node,material){
+        case ("headlamp_internals","light_front"):return 0.035+0.165*darkness
+        case ("headlamp_internals","projector"):return 0.02+0.38*darkness
+        case ("taillamp_internals","light_rear"):return 0.025+0.075*darkness+0.30*b
+        case ("headlamp_internals","lamp_amber"),("repeater_L","lamp_amber"),("repeater_R","lamp_amber"):return 0
+        default:return 1
+        }
+    }
     static func require(_ valid:Bool,_ message:String)throws{if !valid{throw Fault.invalid(message)}}
     private static func number(_ value:Any?,_ fallback:Double,_ range:ClosedRange<Double>)throws->Double{
         guard value != nil else{return fallback}

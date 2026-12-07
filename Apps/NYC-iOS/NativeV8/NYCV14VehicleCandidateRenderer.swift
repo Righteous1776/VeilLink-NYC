@@ -105,7 +105,7 @@ final class V14VehicleCandidateRenderer {
     /// Encode each queue separately so a caller can schedule all opaque
     /// scene draws before transparent ones. Glass sorting is per vehicle.
     /// The caller provides fragment buffer 6 (V9Environment).
-    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil)throws->Int{
+    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0)throws->Int{
         let matrices=try plan.worldMatrices(overrides:overrides)
         var draws=transparent ? plan.transparent:plan.opaque
         if transparent{
@@ -148,8 +148,9 @@ final class V14VehicleCandidateRenderer {
                 // Original paint texture is preserved as a modulation; verify
                 // palette fidelity visually before general release.
             }
+            let lampScale=V14VehicleDrawPlan.sedanLampEmission(node:plan.nodes[draw.node]?.name ?? "",material:m.name,night:night,brake:brake)
             var u=Uniform(model:model,normalMatrix:simd_transpose(simd_inverse(model)),cameraParams:params,mode:mode,
-                baseColor:baseColor,emissive:vec(m.emissive,Float(m.emissiveStrength)),
+                baseColor:baseColor,emissive:vec(m.emissive,Float(m.emissiveStrength)*lampScale),
                 brdf:.init(Float(m.metallic),Float(m.roughness),Float(m.normalScale),Float(m.occlusionStrength)),
                 coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),0,0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),

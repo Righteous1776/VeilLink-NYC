@@ -1847,8 +1847,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let pose=V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
                 let eye=V14SedanPilot.eye(params:params,mode:cameraMode)
                 let joints=try pilot.sedanOverrides(steering:Float(frame.driveDynamics.steering),wheel:Float(frame.driveDynamics.wheel),pitch:Double(frame.driveDynamics.pitch),roll:Double(frame.driveDynamics.roll),heave:Double(frame.driveDynamics.heave))
-                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:false,paint:paintSettings[.sedan].rawValue)
-                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:true,paint:paintSettings[.sedan].rawValue)
+                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:false,paint:paintSettings[.sedan].rawValue,night:environment.state.x,brake:actorRenderer?.playerBrakeIndicator ?? 0)
+                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:true,paint:paintSettings[.sedan].rawValue,night:environment.state.x,brake:actorRenderer?.playerBrakeIndicator ?? 0)
                 encoder.setDepthStencilState(depth)
             }catch{
                 // Do not commit a partially encoded replacement frame.
