@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "status": "indexed_geometry_converted_texture_transcode_pending",
+  "runtimeIntegrated": false,
+  "records": [
+    {
+      "id": "suv",
+      "lod": 0,
+      "source": "suv/lod0.glb",
+      "sourceBytes": 735264,
+      "sourceSHA256": "f18997c19ba8220f0870456eda66c788b48db29b221113ee75fc57dc56771e41",
+      "geometry": "suv/lod0.meshbin",
+      "index": "suv/lod0.json",
+      "geometryBytes": 1332524,
+      "geometrySHA256": "0795ca5568558b97dc817b87c387fa0e332352d4735fb7126d23b4b2904b9a11",
+      "indexSHA256": "2d5f2f5e27abbe4a2f6d32785218ad73989573af236a68d18dd3ae618dcb6894",
+      "triangles": 44605,
+      "requiredNodes": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 2,
+      "streams": 131,
+      "materials": 24
+    },
+    {
+      "id": "suv",
+      "lod": 1,
+      "source": "suv/lod1.glb",
+      "sourceBytes": 223020,
+      "sourceSHA256": "25b58b42925eb7b97cfdd6189b364573c6b951d35caed5ed925c7c02979ccbbc",
+      "geometry": "suv/lod1.meshbin",
+      "index": "suv/lod1.json",
+      "geometryBytes": 333328,
+      "geometrySHA256": "58d3626f6e929447e1dd82c2e4d9a6b24ad0128957bad155fa9e62efda6c0050",
+      "indexSHA256": "749b06d33b4d7ec922df39306ac91027ffad4f9800b9190c99d58fed9a8935b9",
+      "triangles": 10902,
+      "requiredNodes": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 2,
+      "streams": 104,
+      "materials": 19
+    },
+    {
+      "id": "suv",
+      "lod": 2,
+      "source": "suv/lod2.glb",
+      "sourceBytes": 73424,
+      "sourceSHA256": "58e1dd78021bd9d10c21980ae447b686d8a79cf9b01a0735bac79a8354b395e4",
+      "geometry": "suv/lod2.meshbin",
+      "index": "suv/lod2.json",
+      "geometryBytes": 108508,
+      "geometrySHA256": "c589ba00cfe20288a24342a4e2a6cca647e640b879dba18d4c39489c4dbcc1da",
+      "indexSHA256": "de845b8cdc64c3b0c1f453204816b4b158fe8bd8f3cd2e65be3024d5a2103648",
+      "triangles": 3581,
+      "requiredNodes": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 1,
+      "streams": 87,
+      "materials": 14
+    },
+    {
+      "id": "city-taxi",
+      "lod": 2,
+      "source": "city-taxi/lod2.glb",
+      "sourceBytes": 113492,
+      "sourceSHA256": "468fd8c6b6c7356345f7db2f25f04cf06e9cfa2e8ab715c7f4d1d0ef416f8d39",
+      "geometry": "city-taxi/lod2.meshbin",
+      "index": "city-taxi/lod2.json",
+      "geometryBytes": 146368,
+      "geometrySHA256": "bfb43e61d3a0a35e9d1d28810b8ffe688bf5386aa89f3a41298cd227878b1c56",
+      "indexSHA256": "725807de2c38bed2b9ffd3875029a1742f6a703ab505a93aca467537196742e3",
+      "triangles": 4215,
+      "requiredNodes": [],
+      "textureRefs": 1,
+      "streams": 167,
+      "materials": 20
+    },
+    {
+      "id": "hatchback",
+      "lod": 2,
+      "source": "hatchback/lod2.glb",
+      "sourceBytes": 77432,
+      "sourceSHA256": "a313acc6600f7b0085875695ee477c39bbf8fa78c9c2d5127759a5ffc3252600",
+      "geometry": "hatchback/lod2.meshbin",
+      "index": "hatchback/lod2.json",
+      "geometryBytes": 123616,
+      "geometrySHA256": "66438487de1e37c94686b7db0fe8b06011b64f8d5e682465dccf9fcbee226543",
+      "indexSHA256": "cdaace6a83c014bbc151c7a8d7d39a09cc4aa10a875fd641b96b14e6fbd0de2f",
+      "triangles": 4086,
+      "requiredNodes": [],
+      "textureRefs": 1,
+      "streams": 88,
+      "materials": 14
+    }
+  ],
+  "textures": [
+    {
+      "path": "textures/154bfefe017a1a996ca70431cf1fd7900d49398dbc5f14b0b57ed1a026223542.ktx2",
+      "bytes": 383393,
+      "sha256": "154bfefe017a1a996ca70431cf1fd7900d49398dbc5f14b0b57ed1a026223542",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/6513760d2556e873f2f08897429b315d3476547a56d3e15ea57fc4dd6721f4cf.ktx2",
+      "bytes": 12338,
+      "sha256": "6513760d2556e873f2f08897429b315d3476547a56d3e15ea57fc4dd6721f4cf",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/a7a61a6d2d73f11110500ba37415547287a652e258636829aa540737569b01eb.ktx2",
+      "bytes": 89693,
+      "sha256": "a7a61a6d2d73f11110500ba37415547287a652e258636829aa540737569b01eb",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/a5c0df0ae4a52866b86e4f8fc91c9cc555bc05e1ba7739688bd3711bd1220c48.ktx2",
+      "bytes": 12326,
+      "sha256": "a5c0df0ae4a52866b86e4f8fc91c9cc555bc05e1ba7739688bd3711bd1220c48",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/4c3458a467b3c51aa84020c2395d077ac9268c479d881e9c2f8aa76d2946ba93.ktx2",
+      "bytes": 12303,
+      "sha256": "4c3458a467b3c51aa84020c2395d077ac9268c479d881e9c2f8aa76d2946ba93",
+      "mimeType": "image/ktx2"
+    },
+    {
+      "path": "textures/05e03ab35378f64fd1b3efa4cfcac1ee45ac8386202098fa6e7a2e81f0a9b031.ktx2",
+      "bytes": 12254,
+      "sha256": "05e03ab35378f64fd1b3efa4cfcac1ee45ac8386202098fa6e7a2e81f0a9b031",
+      "mimeType": "image/ktx2"
+    }
+  ],
+  "totals": {
+    "sourceBytes": 1222632,
+    "geometryBytes": 2044344,
+    "uniqueTextureBytes": 522307,
+    "uniqueTextures": 6,
+    "triangles": 67389
+  }
+}
