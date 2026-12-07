@@ -703,20 +703,23 @@ private struct NYCV8SessionScreen: View {
         V10Glass{
             VStack(spacing:7){
                 HStack(spacing:8){
-                    ForEach(V10MobilityMode.allCases,id:\.rawValue){candidate in
+                    padHint("←",language == .simplifiedChinese ? "下一载具":"Next")
+                    ForEach(V14PadModeSelection.rides,id:\.rawValue){candidate in
                         VStack(spacing:3){
-                            Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold))
+                            if model.requestedMode==candidate{ProgressView().tint(.yellow).frame(width:20,height:20)}
+                            else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold))}
                             Text(tr(candidate.label)).font(.system(size:9)).lineLimit(1)
                         }.padding(6).frame(minWidth:42)
-                         .foregroundColor(controllerMode==candidate ? .black:.white)
-                         .background(controllerMode==candidate ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:8))
-                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(mode==candidate ? Color.white.opacity(0.7):Color.clear,lineWidth:1))
+                         .foregroundColor(mode==candidate ? .black:model.rejectedMode==candidate ? .orange:.white)
+                         .background(mode==candidate ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:8))
+                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(model.requestedMode==candidate ? Color.yellow:model.rejectedMode==candidate ? Color.orange:Color.clear,lineWidth:1))
+                         .accessibilityValue(mode==candidate ? "Active":model.requestedMode==candidate ? "Pending":model.rejectedMode==candidate ? "Unavailable":"Available")
                     }
+                    padHint("→",language == .simplifiedChinese ? "上一载具":"Previous")
                 }
                 HStack(spacing:7){
-                    padHint("← →",language == .simplifiedChinese ? "选载具":"Select ride")
-                    padHint("↑",language == .simplifiedChinese ? "确认":"Confirm")
-                    padHint("B",language == .simplifiedChinese ? "下车":"Exit")
+                    padHint("↑",language == .simplifiedChinese ? "观察":"Orbit")
+                    padHint("↓ / B",language == .simplifiedChinese ? "步行":"Walk")
                     padHint("LS",language == .simplifiedChinese ? "移动":"Move")
                     padHint("RS",language == .simplifiedChinese ? "视角":"Look")
                     if poweredControls{padHint("LT / RT",rideMode==3 ? "↓ / ↑":"Brake / Gas")}
@@ -822,8 +825,8 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
-                if controllerModeActive && controllerMode != mode && !photoMode{
-                    Text(tr("Controller selection")+": "+tr(controllerMode.label)+" · ↑").font(.caption.bold()).padding(6).background(.black.opacity(0.75),in:Capsule()).accessibilityIdentifier("nyc.controller.selection")
+                if controllerModeActive,let pending=model.requestedMode,!photoMode{
+                    Text(tr("Checking spawn…")+" · "+tr(pending.label)).font(.caption.bold()).padding(6).background(.black.opacity(0.75),in:Capsule()).accessibilityIdentifier("nyc.controller.selection")
                 }
                 if !model.mobilityStatus.isEmpty {
                     HStack(spacing:6){
@@ -1371,11 +1374,16 @@ private struct NYCV8SessionScreen: View {
             case .perspective:model.togglePerspective()
             case .recenter:model.resetLook()
             case .photo:if V12RuntimeComposition.candidateEnabled{resetInput(cancel:true);photoMode=true;return}
-            case .previousMode:controllerMode=V14PadModeSelection.step(controllerMode,delta:-1)
-            case .nextMode:controllerMode=V14PadModeSelection.step(controllerMode,delta:1)
-            case .confirmMode:if controllerMode != mode{resetInput();model.requestMode(controllerMode);return}
-            case .walk,.exitVehicle:
-                if mode.powered || mode == .orbit{resetInput();model.requestMode(.walk);return}
+            case .previousMode,.nextMode,.confirmMode,.walk,.exitVehicle:
+                if let next=V14PadModeSelection.target(action,active:mode,cursor:controllerMode){
+                    // A rejected request advances the cycle cursor, but the
+                    // active highlight always follows the simulation owner.
+                    controllerMode=next
+                    if next != mode{
+                        if model.indoorTitle != nil || (mode == .helicopter && model.altitude>1){return}
+                        resetInput();model.requestMode(next);return
+                    }
+                }
             case .interact:
                 if mode == .walk{resetInput();model.requestInteriorAction();return}
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
