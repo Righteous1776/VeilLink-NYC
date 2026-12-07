@@ -499,6 +499,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
 inline float3 v14FurnitureLocal(float3 p,uint authored){
     if(authored==2u)return (p-float3(-.004333f,5.123857f,-.091525f))*float3(3.4f/4.711302f,1.0f/.984132f,1.1f/1.386675f);
     if(authored==3u)return (p-float3(-.004333f,4.123857f,-.084561f))*float3(3.4f/4.793094f,.18f/.772419f,1.1f/1.364432f);
+    if(authored==6u)return (p-float3(3.8728335f,-2.137506f,.603696f))*float3(.34f/.774973f,2.15f/6.465872f,1.0f)+float3(-1.45f,-2.2f,.56f);
     if(authored==4u||authored==5u){
         float3 q=(p-float3(-.110556f,2.99f,-.080998f))*float3(2.4f/2.994639f,3.28f/3.61f,.69f/1.371558f)+float3(0,3.5f,.175f);
         if(authored==5u)q.x=-q.x;

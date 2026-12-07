@@ -14,6 +14,7 @@ private final class V9FurnitureAssets {
     let index:V9FurnitureIndex;let mesh,poses:MTLBuffer
     let escapeRetained:[Int:[Range<Int>]]
     let escapeRetainedWithFlight:[Int:[Range<Int>]]
+    let escapeLadderTypes:Set<Int>
     init(device:MTLDevice,directory:URL)throws {
         func read(_ name:String,_ cap:Int)throws->Data{
             let url=directory.appendingPathComponent(name)
@@ -56,7 +57,7 @@ private final class V9FurnitureAssets {
         let meshBuffer=try buffer("furniture-mesh.bin",mc,idx.meshSHA256,64*1024*1024)
         mesh=meshBuffer
         poses=try buffer("furniture-poses.bin",pc,idx.poseSHA256,128*1024*1024)
-        var cached=[Int:[Range<Int>]](),flights=[Int:[Range<Int>]]()
+        var cached=[Int:[Range<Int>]](),flights=[Int:[Range<Int>]](),ladderTypes=Set<Int>()
         for (type,t) in idx.types.enumerated() where t.name.hasPrefix("Architecture-Escape-"){
             let source=meshBuffer.contents().advanced(by:t.offset).assumingMemoryBound(to:SIMD4<Float>.self)
             var retained:[Range<Int>]=[],flightRetained:[Range<Int>]=[],begin:Int?=nil,flightBegin:Int?=nil,guardCount=0,flightCount=0
@@ -65,10 +66,12 @@ private final class V9FurnitureAssets {
                 guard tags.allSatisfy({$0.isFinite && $0>=0 && $0<16777216 && $0.rounded()==$0}) else{throw V8PackError.invalid("escape packed tag")}
                 let parts=tags.map{UInt32($0)>>21}
                 guard parts[0]<=4,parts.allSatisfy({$0==parts[0]}) else{throw V8PackError.invalid("escape part mismatch")}
-                if parts[0] != 0 && parts[0] != 1{if begin==nil{begin=j}}
-                else{guardCount+=3;if let start=begin{retained.append(start..<j);begin=nil}}
-                if parts[0]==4{if flightBegin==nil{flightBegin=j}}
-                else{if parts[0]==2 || parts[0]==3{flightCount+=3};if let start=flightBegin{flightRetained.append(start..<j);flightBegin=nil}}
+                if parts[0]==4{ladderTypes.insert(type)}
+                // Authored floors replace landing, guard and the bottom ladder.
+                // Keep native flight only when the separate flight budget denies replacement.
+                if parts[0]==2 || parts[0]==3{if begin==nil{begin=j};flightCount+=3}
+                else{if parts[0]==0 || parts[0]==1{guardCount+=3};if let start=begin{retained.append(start..<j);begin=nil}}
+                if let start=flightBegin{flightRetained.append(start..<j);flightBegin=nil}
             }
             if let start=begin{retained.append(start..<t.vertices)}
             if let start=flightBegin{flightRetained.append(start..<t.vertices)}
@@ -77,6 +80,7 @@ private final class V9FurnitureAssets {
         }
         escapeRetained=cached
         escapeRetainedWithFlight=flights
+        escapeLadderTypes=ladderTypes
         index=idx
     }
 }
@@ -154,7 +158,8 @@ private final class V14StreetPropGeometry {
             let specs:[(Int,String,Int,Int,[Double],[Double])]=[
                 (0,"modular_fire_escape_railing_middle",0,2796,[-2.359984,5.123857,-0.784862],[2.351318,6.107989,0.601813]),
                 (2,"modular_fire_escape_platform_middle",4932,3732,[-2.400880,3.351438,-0.766777],[2.392214,4.123857,0.597655]),
-                (3,"modular_fire_escape_stairs",8664,17430,[-1.607875,-0.897312,-0.766777],[1.386764,3.108213,0.604781])]
+                (3,"modular_fire_escape_stairs",8664,17430,[-1.607875,-0.897312,-0.766777],[1.386764,3.108213,0.604781]),
+                (4,"modular_fire_escape_ladder_bottom",26094,1896,[3.485347,-2.137506,0.571489],[4.260320,4.328366,0.635903])]
             for spec in specs{
                 let part=parts[spec.0]
                 guard part.nodeName==spec.1,part.firstVertex==spec.2,part.vertexCount==spec.3,part.hasUV,part.bounds.count==2,
@@ -213,6 +218,7 @@ final class V9FurnitureRenderer {
     private(set) var authoredEscapeCount=0
     private(set) var authoredEscapePlatforms=0
     private(set) var authoredEscapeFlights=0
+    private(set) var authoredEscapeLadders=0
     private(set) var authoredSignalCount=0
     private(set) var authoredLampCount=0
     private(set) var synchronizedSignalCount=0
@@ -264,7 +270,7 @@ final class V9FurnitureRenderer {
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0
         guard let a=assets else{return 0}
         if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil}
         else{
@@ -422,7 +428,8 @@ final class V9FurnitureRenderer {
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 if detail,let guardMesh=escapeGuard,let retained=a.escapeRetained[g.type],!selectedEscapes.isEmpty{
                     // Source geometry replaces deck/guard, and at most four flights.
-                    // Original drop ladder remains; all unselected floors keep native LOD.
+                    // Only bottom-floor templates receive the authored ladder.
+                    // All unselected floors keep their complete native LOD.
                     V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:true,origin:{records[$0*5+3]}){from,count in
                         var start=from
                         for i in from..<from+count{
@@ -444,8 +451,14 @@ final class V9FurnitureRenderer {
                                 encoder.drawPrimitives(type:.triangle,vertexStart:8664,vertexCount:17430,instanceCount:1)
                                 authoredEscapeFlights+=1
                             }
+                            let replaceLadder=a.escapeLadderTypes.contains(g.type)
+                            if replaceLadder{
+                                guardMesh.bind(encoder,component:6)
+                                encoder.drawPrimitives(type:.triangle,vertexStart:26094,vertexCount:1896,instanceCount:1)
+                                authoredEscapeLadders+=1
+                            }
                             bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
-                            triangles+=(native.reduce(0){$0+$1.count}+2796+3732+(replaceFlight ? 17430:0))/3
+                            triangles+=(native.reduce(0){$0+$1.count}+2796+3732+(replaceFlight ? 17430:0)+(replaceLadder ? 1896:0))/3
                             instanceCount+=1;authoredEscapeCount+=1;authoredEscapePlatforms+=1;start=i+1
                         }
                         submit(start,from+count-start)
