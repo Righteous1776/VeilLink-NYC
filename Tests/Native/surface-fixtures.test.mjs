@@ -17,6 +17,7 @@ test('drains require road support plus an adjacent curb and deterministic separa
  const c={id:'drain',x:0,z:0,radius:.25,edge:[1,0]};
  const p=probesFor(c);for(const x of p)x.surface={family:'road-surface',y:.02};
  assert.equal(admit(c,p),null);p[5].surface.family='curb';
- assert.ok(admit(c,p));assert.equal(chooseSites([c,{...c,x:5},{...c,x:20}]).length,2);
+ assert.ok(admit(c,p));p[5].surface.conflict=true;assert.equal(admit(c,p),null);
+ assert.equal(chooseSites([c,{...c,x:5},{...c,x:20}]).length,2);
  assert.ok(candidateSites([{id:1,x:0,z:0,dx:1,dz:0,length:50}]).some(x=>x.id==='manhole'));
 });

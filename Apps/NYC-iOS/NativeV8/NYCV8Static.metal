@@ -538,7 +538,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
     o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
  }
  // CPU selects exactly one LOD per source site before submission.
- if(authored!=0u){o.materialID=authored==3u?37u:authored==8u?38u:authored==9u?39u:36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;o.uvValid=1.0f;}
+ if(authored!=0u){o.materialID=authored==3u?37u:authored==8u?38u:authored==9u?39u:authored==10u?40u:36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;if(authored==10u)o.uv=o.uv*2.0f-.5f;o.uvValid=1.0f;}
  if(authored==3u)o.worldPosition=v14FurnitureLocal(vertices[vid].xyz,authored);
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
@@ -637,10 +637,12 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
             if(max(max(bars.x,bars.y),frame)<.5f)discard_fragment();
         }
     }
-    if(in.materialID==36u||in.materialID==37u){
+    if(in.materialID==36u||in.materialID==37u||in.materialID==40u){
         constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-        base=propColor.sample(atlas,in.uv).rgb;
-        float3 arm=propARM.sample(atlas,in.uv).rgb;
+        constexpr sampler repeated(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+        bool repeatUV=in.materialID==40u;
+        base=repeatUV?propColor.sample(repeated,in.uv).rgb:propColor.sample(atlas,in.uv).rgb;
+        float3 arm=repeatUV?propARM.sample(repeated,in.uv).rgb:propARM.sample(atlas,in.uv).rgb;
         base*=mix(.55f,1.0f,arm.r);rough=clamp(arm.g,.08f,1.0f);metal=arm.b;
         float3 dx=dfdx(in.localPosition),dy=dfdy(in.localPosition);
         float2 ux=dfdx(in.uv),uy=dfdy(in.uv);
@@ -649,7 +651,7 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
             float3 t=(dx*uy.y-dy*ux.y)/det,b=(dy*ux.x-dx*uy.x)/det;
             t=t-n*dot(n,t);b=b-n*dot(n,b);
             if(length(t)>1e-6f&&length(b)>1e-6f){
-                float3 nm=propNormal.sample(atlas,in.uv).xyz*2-1;
+                float3 nm=(repeatUV?propNormal.sample(repeated,in.uv).xyz:propNormal.sample(atlas,in.uv).xyz)*2-1;
                 n=normalize(normalize(t)*nm.x+normalize(b)*nm.y+n*nm.z);
             }
         }

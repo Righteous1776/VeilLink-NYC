@@ -27,10 +27,12 @@ export function candidateSites(lanes){
    for(const sign of [-1,1]){
     for(const offset of [2,3,4,5,6,7,8,9]){
      const qx=x-l.dz*sign*offset,qz=z+l.dx*sign*offset;
-     out.push({id:'drain',x:qx,z:qz,dx:l.dx,dz:l.dz,radius:.25,edge:[qx-l.dz*sign*1.0,qz+l.dx*sign*1.0]});
+     const edge=[qx-l.dz*sign*1.0,qz+l.dx*sign*1.0];
+     const k='drain/'+Math.round(qx*2)+','+Math.round(qz*2)+'/'+Math.round((edge[0]-qx)*10)+','+Math.round((edge[1]-qz)*10);
+     if(!used.has(k)){used.add(k);out.push({id:'drain',x:qx,z:qz,dx:l.dx,dz:l.dz,radius:.25,edge});}
     }
    }
-   if(out.length>120000)throw Error('surface candidate cap');
+   if(out.length>500000)throw Error('surface candidate cap');
   }
  }
  return out;
@@ -44,7 +46,7 @@ export function admit(c,probes){
  if(body.some(p=>p.surface?.family!=='road-surface'||p.surface.conflict))return null;
  const heights=body.map(p=>p.surface.y),top=Math.max(...heights);
  if(top-Math.min(...heights)>.008)return null;
- if(c.id==='drain'&&!['sidewalk','curb'].includes(probes[5]?.surface?.family))return null;
+ if(c.id==='drain'&&(!['sidewalk','curb'].includes(probes[5]?.surface?.family)||probes[5].surface.conflict))return null;
  return {...c,y:top+.004};
 }
 export function chooseSites(candidates){

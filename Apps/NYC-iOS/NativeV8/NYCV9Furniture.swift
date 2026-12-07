@@ -289,10 +289,12 @@ private final class V14RoadSurfaceProp {
         struct Image:Decodable{let index,bytes:Int;let path,sha256,mime:String}
         let schema,lod:Int;let id:String;let geometry:Geometry;let parts:[Part];let images:[Image]
     }
-    let mesh:MTLBuffer,maps:[[MTLTexture]],spans:[(Range<Int>,Int)]
+    let mesh:MTLBuffer,maps:[[MTLTexture]],spans:[(Range<Int>,Int)],isDrain:Bool
     var vertices:Int{spans.reduce(0){$0+$1.0.count}}
     var resources:[V12ResourceAuthority.TrackedGPUResource]{
-        [.init(object:mesh as AnyObject,bytes:mesh.length)]+maps.flatMap{$0}.map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}
+        var seen=Set<ObjectIdentifier>()
+        let textures=maps.flatMap{$0}.filter{seen.insert(ObjectIdentifier($0 as AnyObject)).inserted}
+        return [.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}
     }
     private static func hash(_ b:Data)->String{SHA256.hash(data:b).map{String(format:"%02x",$0)}.joined()}
     private static func read(_ u:URL,cap:Int)throws->Data{
@@ -301,6 +303,7 @@ private final class V14RoadSurfaceProp {
         let b=try Data(contentsOf:u,options:.mappedIfSafe);guard b.count==n else{throw V8PackError.invalid("surface prop extent")};return b
     }
     init(device:MTLDevice,world:URL,drain:Bool)throws{
+        isDrain=drain
         let id=drain ? "storm-drain":"manhole-cover"
         let pin=drain ? "be753cedb9e5840eff573c663e23ff382f46a1fe8af4ac8cf002ab558808b05c":"afb6b540cf36f7ee4e2942cf4b274ad3791167449cfc5d3d56f5274133731dd1"
         let folder=world.appendingPathComponent("V14Environment/"+id+"/lod0")
@@ -321,9 +324,11 @@ private final class V14RoadSurfaceProp {
                     var tri=[SIMD4<Float>]();var visible=false
                     for j in i..<i+3{
                         let v=(0..<8).map{b.loadUnaligned(fromByteOffset:j*32+$0*4,as:Float.self)}
-                        guard v.allSatisfy({$0.isFinite}),abs(v[0])<=(drain ? 0.251:0.401),abs(v[2])<=(drain ? 0.251:0.401),v[6]>=0,v[6]<=1,v[7]>=0,v[7]<=1 else{throw V8PackError.invalid("surface prop vertex")}
+                        guard v.allSatisfy({$0.isFinite}),abs(v[0])<=(drain ? 0.251:0.401),abs(v[2])<=(drain ? 0.251:0.401) else{throw V8PackError.invalid("surface prop vertex")}
+                        let lo:Float=drain ? -0.5:0,hi:Float=drain ? 1.5:1
+                        guard v[6]>=lo,v[6]<=hi,v[7]>=lo,v[7]<=hi else{throw V8PackError.invalid("surface prop UV range")}
                         if v[1]>=(-0.008){visible=true}
-                        let u=UInt32((v[6]*2047).rounded()),w=UInt32((v[7]*2047).rounded())
+                        let u=UInt32(((v[6]-lo)/(hi-lo)*2047).rounded()),w=UInt32(((v[7]-lo)/(hi-lo)*2047).rounded())
                         // Thin visual relief above the actual flat ground.
                         // Preserve the top atlas and dimensions; no raised obstacle.
                         let y=drain ? max(-0.002,min(0.002,v[1]+0.002)):max(0,min(0.008,v[1]*0.16))
@@ -335,7 +340,7 @@ private final class V14RoadSurfaceProp {
                 cursor+=p.vertexCount
             }
         }
-        guard !vertices.isEmpty,let buffer=vertices.withUnsafeBufferPointer({b->MTLBuffer? in
+        guard vertices.count==(drain ? 4986:45282),let buffer=vertices.withUnsafeBufferPointer({b->MTLBuffer? in
             guard let base=b.baseAddress else{return nil}
             return device.makeBuffer(bytes:base,length:vertices.count*16,options:.storageModeShared)
         }) else{throw V8PackError.invalid("surface prop allocation")}
@@ -365,7 +370,7 @@ private final class V14RoadSurfaceProp {
     }
     func draw(_ encoder:MTLRenderCommandEncoder){
         encoder.setVertexBuffer(mesh,offset:0,index:0)
-        var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
+        var authored:UInt32=isDrain ? 10:1;encoder.setVertexBytes(&authored,length:4,index:4)
         for (span,material) in spans{
             for i in 0..<3{encoder.setFragmentTexture(maps[material][i],index:13+i)}
             encoder.drawPrimitives(type:.triangle,vertexStart:span.lowerBound,vertexCount:span.count,instanceCount:1)
