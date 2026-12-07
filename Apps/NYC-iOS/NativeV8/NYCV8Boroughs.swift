@@ -19,6 +19,15 @@ struct V8ViewFrustum {
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
         eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z);nearPlane=V13SedanCamera.nearPlane(mode)
     }
+    // Actual local vertex bounds; not an assumed 64 m cell footprint.
+    // A generous margin protects float conversion and CPU/GPU basis parity.
+    func excludesMesh(_ chunk:V8LineChunk)->Bool{
+        guard let b=chunk.shadowBounds else{return false}
+        let center=(b.lo+b.hi)*0.5+SIMD3<Float>(Float(chunk.id.x)*64,0,Float(chunk.id.z)*64)
+        let radius=simd_length((b.hi-b.lo)*0.5)+1
+        guard [center.x,center.y,center.z,radius,eye.x,eye.y,eye.z,forward.x,forward.y,forward.z,right.x,right.y,right.z,up.x,up.y,up.z,aspect,nearPlane].allSatisfy({$0.isFinite}),radius>0,aspect>0 else{return false}
+        return !intersects(center:center,radius:radius)
+    }
     func intersects(center:SIMD3<Float>,radius:Float)->Bool {
         let rel=center-eye,z=simd_dot(rel,forward),x=simd_dot(rel,right),y=simd_dot(rel,up)
         let h=aspect/1.7320508,v:Float=1/1.7320508

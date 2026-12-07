@@ -2965,8 +2965,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count);meshDraws+=1
             staticTriangles += chunk.vertices.count/3
         }
+        // Only secondary opaque mesh queues: retain the full static ground
+        // submission proof, physics, cache residency and shadow caster set.
+        // Diagnostic opt-out supports exact same-route visual A/B capture.
+        let meshCullEnabled = !facadeComparison && !libertyCapture && !ProcessInfo.processInfo.arguments.contains("--nyc-v15-no-mesh-frustum")
+        let meshFrustum=V8ViewFrustum(params:params,mode:cameraMode)
+        var meshFrustumCulled=0,meshFrustumTriangles=0
         var sceneryTriangles=0
         for chunk in scenery.chunks {
+            if meshCullEnabled && meshFrustum.excludesMesh(chunk){
+                meshFrustumCulled+=1;meshFrustumTriangles+=chunk.vertices.count/3;continue
+            }
             guard let buffer=sceneryBuffers[chunk.id] else {continue}
             if !chunk.attributes.isEmpty {
                 guard let attributes=sceneryAttributeBuffers[chunk.id] else{continue}
@@ -2985,6 +2994,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         selectMeshPipeline(0)
         var streetTriangles=0
         for chunk in street.chunks {
+            if meshCullEnabled && meshFrustum.excludesMesh(chunk){
+                meshFrustumCulled+=1;meshFrustumTriangles+=chunk.vertices.count/3;continue
+            }
             guard let buffer=streetBuffers[chunk.id] else{continue}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
@@ -3209,7 +3221,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let reportedGPUBytes=gpuBytes
         // Capture immutable evidence before the asynchronous completion.
         // The three CPU timings are encoder costs, NOT individual GPU times.
-        let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges)"
+        let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges) meshFrustumCulled=\(meshFrustumCulled) meshFrustumTriangles=\(meshFrustumTriangles)"
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             // Read indirect GPU counts before releasing this frame slot.

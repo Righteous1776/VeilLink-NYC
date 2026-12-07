@@ -63,6 +63,15 @@ print("V12 pedestrian checkpoint round trip and continuation PASS")
  check(resumed.reserveActiveCrossings{_ in leases+=1;return true} && leases==1,"rebuild crossing lease")
  check(!resumed.reserveActiveCrossings{_ in false},"conflicting restore fails closed")
  print("V13 crossing admission, waiting and restored reservation PASS")
+ // Far stale lease is retired by the existing 176 m policy before it can
+ // block either population. A nearby lease must retain its actor and ID.
+ check(resumed.retireOutsideObserver(x:0,z:0)==0 && resumed.crossingCount==1,"near crossing retained")
+ check(resumed.retireOutsideObserver(x:1000,z:1000)==1,"stale crossing retired before lease")
+ check(resumed.poses.isEmpty && resumed.crossingCount==0 && resumed.retired==1,"retirement updates visible state")
+ var staleRequests=0
+ check(resumed.reserveActiveCrossings{_ in staleRequests+=1;return false} && staleRequests==0,"retired crossing cannot block renewal")
+ check(resumed.retireOutsideObserver(x:1000,z:1000)==0,"retirement idempotent")
+ print("V15 pre-lease streaming retirement PASS")
 
 let transit=try V12PedestrianSimulation(rows:routes)
 let passengerFixture=V12PedestrianCheckpoint(people:[.init(id:3,route:0,s:100,speed:0,distance:4,visits:0,deferred:0)],nextID:4,tick:1)

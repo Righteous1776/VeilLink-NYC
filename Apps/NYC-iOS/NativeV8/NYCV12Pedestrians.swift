@@ -157,6 +157,16 @@ final class V12PedestrianSimulation {
     private(set) var crossingEntries:UInt64=0
     private(set) var crossingWaits:UInt64=0
     var crossingCount:Int {people.reduce(0){$0+(routes[$1.route].crossing ? 1:0)}}
+    // Ordinary streaming retirement must precede lease renewal: a distant
+    // stale crossing must not veto the tick which would have removed it.
+    @discardableResult func retireOutsideObserver(x:Double,z:Double)->Int {
+        guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{return 0}
+        let before=people.count
+        people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
+        let count=before-people.count
+        if count>0{retired+=count;poseCache=people.map{pose($0)}}
+        return count
+    }
     // Rebuild ephemeral crossing leases from checkpointed active route IDs.
     func reserveActiveCrossings(_ reserve:(V12PedestrianRoute)->Bool)->Bool {
         for id in Set(people.map(\.route)).sorted() where routes[id].crossing {
@@ -373,9 +383,7 @@ final class V12PedestrianSimulation {
     }
     private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,parkedObstacles:[V13PedestrianObstacle],reserveCrossing:(V12PedestrianRoute)->Bool) {
         tick &+= 1
-        let before=people.count
-        people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
-        retired+=before-people.count
+        retireOutsideObserver(x:x,z:z)
         if let policy{
             // Gradual, off-near-field retirement after demand declines.
             if tick%10==0 && people.count+passengers.count>target,

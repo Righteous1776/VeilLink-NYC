@@ -570,6 +570,7 @@ final class V12SimulationHost {
                 let population=a.populationMetrics
                 model.journal.record("populationSchedule","target=\(population.target) scheduled=\(population.scheduled) trips=\(population.trips) arrivals=\(population.arrivals)")
                 let crossing=a.crossingMetrics
+                model.journal.record("v15ActorHealth","rejected=\(a.rejectedActorTicks) consecutive=\(a.consecutiveActorRejects) recovered=\(a.recoveredActorStalls) preLeaseRetired=\(a.preLeaseRetirements)")
                 model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions) crossing=\(crossing.active) entries=\(crossing.entries) waits=\(crossing.waits)")
             }
             if let t=actorSimulation?.trafficStats {

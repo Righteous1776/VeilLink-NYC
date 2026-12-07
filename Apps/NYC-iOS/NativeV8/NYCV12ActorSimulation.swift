@@ -260,6 +260,10 @@ final class V12ActorSimulation {
     private(set) var simulationMS:Double=0
     private(set) var peakSimulationMS:Double=0
     private(set) var skippedFrames:UInt64=0
+    private(set) var rejectedActorTicks:UInt64=0
+    private(set) var consecutiveActorRejects:UInt64=0
+    private(set) var recoveredActorStalls:UInt64=0
+    private(set) var preLeaseRetirements:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
     func resetFraction(){actorAccumulator=0;previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
@@ -348,6 +352,9 @@ final class V12ActorSimulation {
             // Single simulation owner: restore active crossing leases, advance
             // pedestrians (which may acquire more), then advance the vehicles.
             // An active conflicting lease fails closed before either population moves.
+            if accepted != 0 {
+                preLeaseRetirements &+= UInt64(assets.pedestrians?.retireOutsideObserver(x:stats.x,z:stats.z) ?? 0)
+            }
             nyc_traffic_clear_crossings(assets.traffic)
             let reserve:(V12PedestrianRoute)->Bool = {r in
                 nyc_traffic_try_crossing(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
@@ -362,8 +369,13 @@ final class V12ActorSimulation {
                 assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,parkedObstacles:parkedObstacles,reserveCrossing:entry)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 stepped=true
+                if consecutiveActorRejects>0{recoveredActorStalls &+= 1;consecutiveActorRejects=0}
                 if error?.hasPrefix("Traffic snapshot rejected:")==true {error=nil}
             }else{
+                rejectedActorTicks &+= 1;consecutiveActorRejects &+= 1
+                // Do not accumulate presentation time for rejected simulation
+                // quanta; do not replay stale backlog after a recovery.
+                elapsed=max(0,elapsed-quantum)
                 // Distinguish input validation from lease conflicts; do not
                 // silently discard active crossings or advance either population.
                 error=accepted == 0 ? "Traffic snapshot rejected: obstacles count=\(obstacles.count)" :
@@ -426,7 +438,10 @@ final class V12ActorSimulation {
             observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))
             dynamicCircles.append(.init(x:Float(p.x),z:Float(p.z),radius:0.35))
         }
-        if capturesCheckpoint {checkpoint=capture(core:assets)}
+        if capturesCheckpoint {
+            // Never publish a new checkpoint from a rejected actor tick.
+            checkpoint=consecutiveActorRejects==0 ? capture(core:assets):nil
+        }
         revision &+= 1
         simulationMS=(ProcessInfo.processInfo.systemUptime-start)*1000
         peakSimulationMS=max(peakSimulationMS,simulationMS)
