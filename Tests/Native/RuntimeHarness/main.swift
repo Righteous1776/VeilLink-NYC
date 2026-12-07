@@ -637,6 +637,20 @@ while bootPersonReply==nil && ProcessInfo.processInfo.systemUptime<bootDeadline{
 precondition((try? bootPersonReply?.get())==3 && startupLedger.snapshot().allocationTickets==0)
 print("V14 first-frame liveness: 253 MiB buffered bootstrap releases before GPU admission PASS")
 
+let readyVehicleLedger=V12ResourceAuthority()
+let readyVehicleSlot=V14DynamicAssetSlot<Int>()
+readyVehicleSlot.select("sedan")
+precondition(readyVehicleSlot.poll(key:"sedan",now:1,mayStart:true,admit:{readyVehicleLedger.reserveAllocation(bytes:200*startupMiB,headroom:0)},load:{.success(4)})==nil)
+drainBootstrapLane()
+precondition(readyVehicleLedger.reserveAllocation(bytes:64*startupMiB,headroom:0)==nil)
+precondition(readyVehicleSlot.takeReady(key:"bicycle")==nil && readyVehicleLedger.snapshot().allocationTickets==1)
+precondition((try? readyVehicleSlot.takeReady(key:"sedan")?.get())==4)
+precondition(readyVehicleSlot.takeReady(key:"sedan")==nil && readyVehicleLedger.snapshot().allocationTickets==0)
+let afterVehicleDrain=readyVehicleLedger.reserveAllocation(bytes:64*startupMiB,headroom:0)
+precondition(afterVehicleDrain != nil);afterVehicleDrain?()
+print("V14 dynamic vehicle ready-only drain releases current ticket before frame admission PASS")
+
+
 
 // Legacy and candidate bootstrap jobs must share one bounded heavy-load lane.
 let bootstrapConcurrencyLock=NSLock()
