@@ -1,0 +1,35 @@
+name: V14 P0 Real World Engine Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-p0-engine-audit.yml'
+      - 'Tests/Native/V14WorldEngineAudit.cpp'
+      - 'Tests/Native/prepare-v14-world-engine-audit.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  world-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify immutable world artifact provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16022847506 > /tmp/source.json
+          python3 -c 'import json; a=json.load(open("/tmp/source.json")); assert not a["expired"] and a["workflow_run"]["id"]==47733843816 and a["workflow_run"]["head_sha"]=="e62d86fbabcdb5ed8c6246dd540e556d7c066913"'
+          gh api repos/${{ github.repository }}/actions/runs/47733843816 --jq '.conclusion' | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16022847506
+          run-id: 47733843816
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: Build/VerifiedWorld
+      - run: python3 Tests/Native/prepare-v14-world-engine-audit.py Build/VerifiedWorld /tmp/nyc-world-input.txt
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/V14WorldEngineAudit.cpp -o /tmp/nyc-world-audit
+          /tmp/nyc-world-audit /tmp/nyc-world-input.txt

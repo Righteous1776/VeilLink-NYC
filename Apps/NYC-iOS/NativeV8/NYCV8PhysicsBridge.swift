@@ -6,6 +6,8 @@ import simd
 /// explicitly empty cells). Retains no raw pointers into Swift arrays.
 final class V8PhysicsBridge {
     private(set) var installed = Set<V8CellID>()
+    // Native observer restore destroys all installed physical cells.
+    func resetAfterWorldRestore(){installed.removeAll(keepingCapacity:true)}
     private var landmarkCells:[V8CellID:[V14LandmarkBox]]=[:]
     private var landmarkError:String?
     func configureLandmarks(directory:URL)->String?{

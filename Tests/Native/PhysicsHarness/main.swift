@@ -72,9 +72,10 @@ for scope in ["manhattan","outer"]{
     defer{nyc_world_destroy(fixture)}
     let collisionBridge=V8PhysicsBridge()
     precondition(collisionBridge.configureLandmarks(directory:root)?.hasPrefix("landmarkCollision parts=")==true)
+    precondition(nyc_world_restore_observer(fixture,x,z) != 0)
+    collisionBridge.resetAfterWorldRestore()
     precondition(collisionBridge.reconcile(world:fixture,massing:emptyMass,ground:testGround)==nil)
     precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_COLLISION),scope+" ground")
-    precondition(nyc_world_restore_observer(fixture,x,z) != 0)
     var flight=NYCPlayerMotion();flight.mode=5;flight.altitude=min(300,Double(box.minY+box.maxY)*0.5)
     precondition(nyc_world_restore_motion(fixture,&flight,0)==UInt32(NYC_DRIVE_COLLISION),scope+" air")
     precondition(collisionBridge.reconcile(world:fixture,massing:[],ground:[])==nil)

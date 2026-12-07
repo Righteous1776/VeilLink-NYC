@@ -99,7 +99,11 @@ final class V12SimulationHost {
     func restore(x:Double,z:Double)->Bool{
         precondition(timer==nil)
         guard let world else{return false}
-        return nyc_world_restore_observer(world,x,z) != 0
+        guard nyc_world_restore_observer(world,x,z) != 0 else{return false}
+        physics.resetAfterWorldRestore()
+        control.lock();inbox.reset();control.unlock()
+        physicsError=nil
+        return true
     }
     func restoreContinuation(_ state:V12CheckpointState)->Bool{
         precondition(timer==nil)

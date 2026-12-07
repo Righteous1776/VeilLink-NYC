@@ -2012,6 +2012,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,signals:streetSignalSamples) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
+        let synchronizedSignals=furnitureRenderer?.synchronizedSignalCount ?? 0
         streetTriangles+=furnitureTriangles
         let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel,reserveGPU:reserveAllocation) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
@@ -2228,7 +2229,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V10_WALK_COMPLETED session=\(journal.session,privacy:.public) triangles=\(personTriangles,privacy:.public) distance=\(walk.distance,privacy:.public)")
                     self.logger.notice("V9_VEHICLES_COMPLETED session=\(journal.session,privacy:.public) actors=\(actors,privacy:.public) taxis=\(taxiCount,privacy:.public) brakes=\(brakeCount,privacy:.public)")
                     self.logger.notice("V9_TREES_COMPLETED session=\(journal.session,privacy:.public) instances=\(trees,privacy:.public) triangles=\(treeTriangles,privacy:.public)")
-                    self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public)")
+                    self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public)")
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
                 if self.libertyCapture && logMetrics && libertyReady && issue==nil {
