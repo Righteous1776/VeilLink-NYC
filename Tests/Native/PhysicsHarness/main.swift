@@ -88,6 +88,43 @@ for scope in ["manhattan","outer"]{
     print("V14_LANDMARK_GROUND_AIR \(scope) PASS")
 }
 
+// Same-source installed street colliders: test every actual entity center
+// through the Swift bridge into C++, not merely manifest intersection.
+let streetCollisionURL=root.appendingPathComponent("street-fixture-collision.json")
+if FileManager.default.fileExists(atPath:streetCollisionURL.path){
+    let pack=try JSONDecoder().decode(CollisionPack.self,from:Data(contentsOf:streetCollisionURL))
+    precondition(!pack.rows.isEmpty && pack.rows.allSatisfy{$0.valid && $0.blocksGround})
+    let cells=Dictionary(grouping:pack.rows){b in
+        V8CellID(x:Int32(floor(Double(b.minX+b.maxX)*0.5/64)),z:Int32(floor(Double(b.minZ+b.maxZ)*0.5/64)))
+    }
+    guard let fixture=nyc_world_create() else{fatalError("street fixture world")}
+    defer{nyc_world_destroy(fixture)}
+    let collisionBridge=V8PhysicsBridge()
+    precondition(collisionBridge.configureLandmarks(directory:root)?.hasPrefix("landmarkCollision parts=")==true)
+    let plane:[SIMD4<Float>]=[.init(0,0,0,0),.init(64,0,0,0),.init(64,0,64,0),.init(0,0,0,0),.init(64,0,64,0),.init(0,0,64,0)]
+    var checked=0
+    for (id,boxes) in cells{
+        let focusX=Double(id.x)*64+32,focusZ=Double(id.z)*64+32
+        precondition(nyc_world_restore_observer(fixture,focusX,focusZ) != 0)
+        collisionBridge.resetAfterWorldRestore()
+        var m=[V8LineChunk](),g=[V8LineChunk]()
+        for dx in Int32(-1)...1{for dz in Int32(-1)...1{
+            let near=V8CellID(x:id.x+dx,z:id.z+dz)
+            m.append(.init(id:near,vertices:[]));g.append(.init(id:near,vertices:plane))
+        }}
+        precondition(collisionBridge.reconcile(world:fixture,massing:m,ground:g)==nil)
+        for box in boxes{
+            let x=Double(box.minX+box.maxX)*0.5,z=Double(box.minZ+box.maxZ)*0.5
+            let p=nyc_world_probe_drive(fixture,x,z)
+            precondition(p.ready != 0 && p.blocked==UInt32(NYC_DRIVE_COLLISION),"standing fixture center not solid")
+            checked+=1
+        }
+        precondition(collisionBridge.reconcile(world:fixture,massing:[],ground:[])==nil)
+        precondition(nyc_world_probe_drive(fixture,focusX,focusZ).blocked==UInt32(NYC_DRIVE_WAITING))
+    }
+    precondition(checked==pack.rows.count)
+    print("V14_STANDING_PHYSICS PASS \(checked) centers in \(cells.count) cells")
+}
 let brokenRoot=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at:brokenRoot,withIntermediateDirectories:true)
 defer{try? FileManager.default.removeItem(at:brokenRoot)}
@@ -101,3 +138,16 @@ precondition(bridge.configureLandmarks(directory:brokenRoot)?.hasPrefix("Landmar
 precondition(bridge.reconcile(world:world,massing:masses,ground:ground) != nil && bridge.installed.isEmpty)
 precondition(nyc_world_probe_drive(world,sample.0,sample.1).blocked==UInt32(NYC_DRIVE_WAITING))
 print("V14_LANDMARK_CORRUPTION_REJECTED PASS")
+
+if FileManager.default.fileExists(atPath:streetCollisionURL.path){
+    try FileManager.default.removeItem(at:brokenURL)
+    try FileManager.default.copyItem(at:root.appendingPathComponent("landmark-collision-manhattan.json"),to:brokenURL)
+    for name in ["world-street.index.json","street-fixture-collision.json"]{
+        try FileManager.default.copyItem(at:root.appendingPathComponent(name),to:brokenRoot.appendingPathComponent(name))
+    }
+    let fixtureURL=brokenRoot.appendingPathComponent("street-fixture-collision.json")
+    var damaged=try Data(contentsOf:fixtureURL);damaged[damaged.count-1]^=1;try damaged.write(to:fixtureURL)
+    precondition(bridge.configureLandmarks(directory:brokenRoot)?.hasPrefix("Landmark collision pack missing or invalid")==true)
+    precondition(bridge.reconcile(world:world,massing:masses,ground:ground) != nil && bridge.installed.isEmpty)
+    print("V14_STANDING_COLLISION_CORRUPTION_REJECTED PASS")
+}

@@ -3,6 +3,8 @@ import {sourceTriangleLimit} from './static-chunks.mjs';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {verifyLandmarkAudit} from './landmark-audit.mjs';
 import {verifyLandmarkCollision} from './landmark-collision.mjs';
 import {buildSignalAdmission,signalSiteKey} from './signal-admission.mjs';
@@ -140,6 +142,12 @@ for(const t of furniture.types){
 }
 for(const g of furniture.groups){if(g.offset!==pc||g.count<=0||!furniture.types[g.type])throw Error('furniture instance span');pc+=g.count*80;expanded+=g.count*furniture.types[g.type].vertices/3;}
 if(mc!==fm.length||pc!==fp.length||expanded!==furniture.expandedTriangles)throw Error('furniture incomplete');
+if(!streetIndex.surfaceFixtures||streetIndex.surfaceFixtures.manholes<=0||streetIndex.surfaceFixtures.drains<=0||!streetIndex.streetFixtureCollision)throw Error('missing V14 surface or standing fixture inventory');
+const surfaceCounts={'V14-Road-Manhole':0,'V14-Road-Drain':0};
+for(const g of furniture.groups){const name=furniture.types[g.type].name;if(Object.hasOwn(surfaceCounts,name))surfaceCounts[name]+=g.count;}
+if(surfaceCounts['V14-Road-Manhole']!==streetIndex.surfaceFixtures.manholes||surfaceCounts['V14-Road-Drain']!==streetIndex.surfaceFixtures.drains)throw Error('surface fixture count mismatch');
+// Independently verify persisted transforms and exact ground collision rows.
+execFileSync(process.execPath,[fileURLToPath(new URL('./standing-fixtures.mjs',import.meta.url)),dir,'--verify'],{stdio:'inherit'});
 const signalActors=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const allowsSignal=buildSignalAdmission(signalActors.lanes,signalActors.curves);
 const admittedSignals=new Set();let admittedHeads=0;

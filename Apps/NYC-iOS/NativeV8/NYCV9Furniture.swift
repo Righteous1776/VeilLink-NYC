@@ -435,7 +435,10 @@ final class V9FurnitureRenderer {
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+surfaceProps.values.reduce(0){$0+$1.resources.reduce(0){$0+$1.bytes}}+(standingAsset?.residentBytes ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
+    var gpuBytes:Int {
+        let base=(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)
+        return base+trackedResources.reduce(0){$0+$1.bytes}
+    }
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
         self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()

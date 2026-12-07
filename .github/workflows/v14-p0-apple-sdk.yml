@@ -24,12 +24,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/actions/artifacts/16023927134 > /tmp/world.json
-          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47736324248 and a["workflow_run"]["head_sha"]=="f04b29852ca51fb5299b5f12d566a97ba58794cb"'
+          gh api repos/${{ github.repository }}/actions/artifacts/16031228079 > /tmp/world.json
+          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47755152346 and a["workflow_run"]["head_sha"]=="abc5aff67756c5b31e5f89592fcb210714d2cd33" and a["name"]=="NYC-V14-Standing-Fixture-World"'
+          gh api repos/${{ github.repository }}/actions/runs/47755152346 --jq .conclusion | grep -x success
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: 16023927134
-          run-id: 47736324248
+          artifact-ids: 16031228079
+          run-id: 47755152346
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld
@@ -41,6 +42,11 @@ jobs:
         run: |
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/NativeWorld
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check exact standing fixture world identity
+        run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
       - name: Actual Swift C++ bridge and real city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
