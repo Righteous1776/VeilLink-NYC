@@ -56,7 +56,7 @@ private final class V10PersonAssets{
                 guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...65536).contains(bytes) else{throw V8PackError.invalid("gait extent")}
                 let data=try Data(contentsOf:gaitURL,options:.mappedIfSafe)
                 let digest=try String(contentsOf:root.appendingPathComponent("GAIT.sha256"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)
-                guard data.count==bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==digest else{throw V8PackError.invalid("gait digest")}
+                guard data.count==bytes,digest==V14GaitCurves.dataSHA256,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==digest else{throw V8PackError.invalid("gait digest")}
                 let gait=try JSONDecoder().decode(V14GaitCurves.self,from:data)
                 guard gait.valid else{throw V8PackError.invalid("gait contract")}
                 authoredGait=gait;print("V14_AUTHORED_GAIT_LOADED",gait.curves.count)

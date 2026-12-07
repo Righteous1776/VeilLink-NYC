@@ -9,6 +9,7 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location("audit",HERE/"audit-v14-character-intake.py")
 audit=importlib.util.module_from_spec(spec);spec.loader.exec_module(audit)
 N=64
+GAIT_SHA256="9d6d9f69c59f67233059d6c341b8b1e37fec0e709b354682424a08bd58471b57"
 NAMES=["walk-slow-07_04.bvh","walk-normal-07_01.bvh","walk-brisk-07_12.bvh"]
 def need(x,m):
     if not x:raise ValueError(m)
@@ -79,10 +80,13 @@ def verify(root):
     lock=json.loads((HERE/"v14-character-intake-lock.json").read_text())
     pins={r["path"]:r for r in lock["files"]}
     data=(root/"GAIT.json").read_bytes();need(0<len(data)<=65536,"gait extent")
+    need(hashlib.sha256(data).hexdigest()==GAIT_SHA256,"pinned derived motion digest")
     d=json.loads(data);need(d["schema"]==1 and d["samplesPerCycle"]==N and len(d["curves"])==3,"gait schema")
     for name,c in zip(NAMES,d["curves"]):
         need(c["source"]=="animation/"+name and c["sourceSHA256"]==pins[c["source"]]["sha256"] and c["cycles"]>=1 and .55<=c["cycleSeconds"]<=1.9 and len(c["samples"])==N,"gait provenance")
-        for r in c["samples"]:
+        for i,r in enumerate(c["samples"]):
+            next_row=c["samples"][(i+1)%N]
+            need(len(r)==len(next_row)==4 and max(abs(x-y) for x,y in zip(r,next_row))<=.15,"gait cyclic continuity")
             need(len(r)==4 and all(type(x) in (float,int) and math.isfinite(x) for x in r) and -.65<=r[0]<=.65 and 0<=r[1]<=.95 and -.65<=r[2]<=.65 and 0<=r[3]<=.95,"gait samples")
     need(hashlib.sha256((root/"SOURCE-TERMS.txt").read_bytes()).hexdigest()==pins["animation/SOURCE-TERMS.txt"]["sha256"],"motion terms")
     need({p.name for p in root.iterdir()}=={"GAIT.json","SOURCE-TERMS.txt","GAIT.sha256"},"gait inventory")

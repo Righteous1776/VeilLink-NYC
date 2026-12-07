@@ -57,6 +57,10 @@ jobs:
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
           swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
+      - name: Real motion source blending with unchanged planted feet and world root
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13PlantedRig.swift Tests/Native/PlantedRigHarness/main.swift -o /tmp/v14-planted-gait
+          /tmp/v14-planted-gait Build/NativeWorld/V14Motion/GAIT.json
       - name: Metal texture ABI check
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats

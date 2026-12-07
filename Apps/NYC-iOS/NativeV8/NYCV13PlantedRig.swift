@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(simd)
 import simd
+#endif
 
 /// Source-derived, cyclic upper-body motion. No source root translation.
 struct V14GaitCurves:Decodable {
@@ -11,6 +13,7 @@ struct V14GaitCurves:Decodable {
     }
     let schema,samplesPerCycle:Int
     let curves:[Curve]
+    static let dataSHA256="9d6d9f69c59f67233059d6c341b8b1e37fec0e709b354682424a08bd58471b57"
     static let pins=[
         ("animation/walk-slow-07_04.bvh","214f247a78c37e65450d38bfd1c2bb63c0d69a39d76cf20db99d4ec18e9d9532"),
         ("animation/walk-normal-07_01.bvh","cdfa9eb68a9e5a684a401fd8776be6a477272f9174cb80dd14e5dad6b736d82b"),
@@ -29,6 +32,7 @@ struct V14GaitCurves:Decodable {
     func arm(side:Int,phase:Double,speed:Double)->(flex:Double,elbow:Double)?{
         guard (0...1).contains(side),phase.isFinite,speed.isFinite,curves.count==3 else{return nil}
         let p=(phase-floor(phase))*64,i=min(63,Int(p)),j=(i+1)%64,t=p-Double(i),k=side*2
+        guard curves.allSatisfy({$0.samples.count==64 && $0.samples[i].count==4 && $0.samples[j].count==4}) else{return nil}
         // Crossfade between slow/normal/brisk clips; these are presentation
         // speed bands, not a claim of source mocap translation speed.
         let band=min(2,max(0,(speed-0.7)/0.85)),lo=min(1,Int(band)),blend=band-Double(lo)
@@ -40,6 +44,7 @@ struct V14GaitCurves:Decodable {
         return (a+(value(lo+1,k)-a)*blend,b+(value(lo+1,k+1)-b)*blend)
     }
 }
+#if canImport(simd)
 /// Presentation-only original PersonRig gait on the authoritative walking
 /// ground plane. World-space contacts persist across ordinary turns/stops.
 /// No physics writes, no second actor controller, no per-vertex IK.
@@ -260,3 +265,4 @@ enum V13CrowdIKSelection {
         return ids
     }
 }
+#endif
