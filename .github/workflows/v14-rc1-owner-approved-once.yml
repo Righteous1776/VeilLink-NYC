@@ -15,7 +15,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gated-release:
-    if: ${{ github.event.before == '9fe8df7758c3a5e95fd661a2908b07604cf1b2f6' && github.event.head_commit.message == 'V14 RC1: owner authorized one gated unsigned test IPA' }}
+    if: >-
+      ${{ github.event.before == '68ab726cab5a0c8abd4a90bfca1f9c0b04d04549' && github.event.head_commit.message == 'V14 RC1 owner approved gated unsigned test IPA' }}
     uses: ./.github/workflows/v8-native-core.yml
     with:
       package_ipa: true
