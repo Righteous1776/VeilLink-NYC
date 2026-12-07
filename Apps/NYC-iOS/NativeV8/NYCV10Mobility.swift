@@ -198,6 +198,21 @@ struct V14GyroFilter{
     }
 }
 enum V14PadModeSelection {
+    // Only actual vehicles participate in quick switching.
+    static let rides:[V10MobilityMode]=[.sedan,.motorcycle,.bicycle,.helicopter]
+    static func rideStep(_ mode:V10MobilityMode,delta:Int)->V10MobilityMode{
+        guard let i=rides.firstIndex(of:mode) else{return delta<0 ? .sedan:.helicopter}
+        return rides[(i+(delta<0 ? 1:rides.count-1))%rides.count]
+    }
+    static func target(_ action:V14PadAction,active:V10MobilityMode,cursor:V10MobilityMode)->V10MobilityMode?{
+        switch action{
+        case .previousMode:return rideStep(cursor,delta:-1)
+        case .nextMode:return rideStep(cursor,delta:1)
+        case .confirmMode:return .orbit
+        case .walk,.exitVehicle:return .walk
+        default:return nil
+        }
+    }
     static func step(_ mode:V10MobilityMode,delta:Int)->V10MobilityMode{
         let modes=V10MobilityMode.allCases,i=modes.firstIndex(of:mode) ?? 0
         return modes[(i+(delta<0 ? modes.count-1:1))%modes.count]
