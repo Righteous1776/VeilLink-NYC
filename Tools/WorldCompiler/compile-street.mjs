@@ -5,12 +5,23 @@ import {bakeSteamCloud,validateSteamParticles} from './steam-source.mjs';
 import {buildCanyonShafts} from './source-light-effects.mjs';
 import {fromOldFrame} from '../../Engine/Scene/js/city-config.js';
 import {buildFurniture} from './furniture-pack.mjs';
+import {buildSurfaceFixtures} from './surface-fixtures.mjs';
 import {buildStaticPack} from './static-chunks.mjs';
 const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
 const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
 const capture=await read('street.json');
 const {binary,index}=buildStaticPack(capture,await read('street-provenance.json'),64,2_000_000,true);
+const actors=JSON.parse(await readFile(resolve(out,'actors.index.json'),'utf8'));
+const fixtures=await buildSurfaceFixtures(out,actors.lanes);
+for(const t of fixtures.templates){
+ capture.templates.push(t);
+ const count=t.placements.length/20;
+ capture.stats.furnitureMeshes++;capture.stats.furnitureInstances+=count;
+ capture.stats.furnitureTriangles+=count*t.vertices.length/12;
+}
 const furniture=buildFurniture(capture.templates);
+index.surfaceFixtures=fixtures.counts;
+console.log('V14_SURFACE_FIXTURES '+JSON.stringify(fixtures.counts));
 const signalTemplates=capture.templates.filter(t=>['V14-Avenue-Signal-Lens','V14-Street-Signal-Lens'].includes(t.name));
 if(signalTemplates.length!==2)throw Error('missing unified yellow signal heads');
 const junctions=new Set(),zones=new Set();

@@ -279,6 +279,100 @@ private final class V14SubwayEntrance {
     }
 }
 
+
+/// Flush-mounted road detail. Only verified compiler surface anchors can
+/// request this asset; ordinary road physics and fallback geometry are unchanged.
+private final class V14RoadSurfaceProp {
+    private struct Model:Decodable{
+        struct Geometry:Decodable{let path,sha256:String;let bytes,vertices,stride:Int}
+        struct Part:Decodable{let firstVertex,vertexCount,material:Int;let hasUV:Bool}
+        struct Image:Decodable{let index,bytes:Int;let path,sha256,mime:String}
+        let schema,lod:Int;let id:String;let geometry:Geometry;let parts:[Part];let images:[Image]
+    }
+    let mesh:MTLBuffer,maps:[[MTLTexture]],spans:[(Range<Int>,Int)]
+    var vertices:Int{spans.reduce(0){$0+$1.0.count}}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{
+        [.init(object:mesh as AnyObject,bytes:mesh.length)]+maps.flatMap{$0}.map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}
+    }
+    private static func hash(_ b:Data)->String{SHA256.hash(data:b).map{String(format:"%02x",$0)}.joined()}
+    private static func read(_ u:URL,cap:Int)throws->Data{
+        let v=try u.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+        guard let n=v.fileSize,n>0,n<=cap,v.isRegularFile==true,v.isSymbolicLink != true else{throw V8PackError.invalid("surface prop file")}
+        let b=try Data(contentsOf:u,options:.mappedIfSafe);guard b.count==n else{throw V8PackError.invalid("surface prop extent")};return b
+    }
+    init(device:MTLDevice,world:URL,drain:Bool)throws{
+        let id=drain ? "storm-drain":"manhole-cover"
+        let pin=drain ? "be753cedb9e5840eff573c663e23ff382f46a1fe8af4ac8cf002ab558808b05c":"afb6b540cf36f7ee4e2942cf4b274ad3791167449cfc5d3d56f5274133731dd1"
+        let folder=world.appendingPathComponent("V14Environment/"+id+"/lod0")
+        let info=try Self.read(folder.appendingPathComponent("MODEL.json"),cap:128*1024)
+        guard Self.hash(info)==pin else{throw V8PackError.invalid("surface prop manifest")}
+        let row=try JSONDecoder().decode(Model.self,from:info),g=row.geometry
+        guard row.id==id,row.schema==1,row.lod==0,g.path=="geometry.meshbin",g.stride==32,g.vertices==(drain ? 9774:45282),g.bytes==g.vertices*32,
+              row.parts.count==(drain ? 8:1),row.images.count==(drain ? 9:3) else{throw V8PackError.invalid("surface prop ABI")}
+        let raw=try Self.read(folder.appendingPathComponent(g.path),cap:2*1024*1024)
+        guard raw.count==g.bytes,Self.hash(raw)==g.sha256 else{throw V8PackError.invalid("surface prop mesh")}
+        let selected=drain ? Array(row.parts.prefix(4)):row.parts
+        var vertices=[SIMD4<Float>](),spans=[(Range<Int>,Int)](),cursor=0
+        try raw.withUnsafeBytes{b in
+            for p in selected{
+                guard p.firstVertex==cursor,p.vertexCount>0,p.vertexCount%3==0,p.hasUV,(0...(drain ? 1:0)).contains(p.material),cursor+p.vertexCount<=g.vertices else{throw V8PackError.invalid("surface prop parts")}
+                let start=vertices.count
+                for i in stride(from:p.firstVertex,to:p.firstVertex+p.vertexCount,by:3){
+                    var tri=[SIMD4<Float>]();var visible=false
+                    for j in i..<i+3{
+                        let v=(0..<8).map{b.loadUnaligned(fromByteOffset:j*32+$0*4,as:Float.self)}
+                        guard v.allSatisfy({$0.isFinite}),abs(v[0])<=(drain ? 0.251:0.401),abs(v[2])<=(drain ? 0.251:0.401),v[6]>=0,v[6]<=1,v[7]>=0,v[7]<=1 else{throw V8PackError.invalid("surface prop vertex")}
+                        if v[1]>=(-0.008){visible=true}
+                        let u=UInt32((v[6]*2047).rounded()),w=UInt32((v[7]*2047).rounded())
+                        // Thin visual relief above the actual flat ground.
+                        // Preserve the top atlas and dimensions; no raised obstacle.
+                        let y=drain ? max(-0.002,min(0.002,v[1]+0.002)):max(0,min(0.008,v[1]*0.16))
+                        tri.append(.init(v[0],y,v[2],Float(u+w*2048)))
+                    }
+                    if !drain || visible{vertices.append(contentsOf:tri)}
+                }
+                if vertices.count>start{spans.append((start..<vertices.count,p.material))}
+                cursor+=p.vertexCount
+            }
+        }
+        guard !vertices.isEmpty,let buffer=vertices.withUnsafeBufferPointer({b->MTLBuffer? in
+            guard let base=b.baseAddress else{return nil}
+            return device.makeBuffer(bytes:base,length:vertices.count*16,options:.storageModeShared)
+        }) else{throw V8PackError.invalid("surface prop allocation")}
+        // Pinned source glTF texture bindings: color=1, normal=0, ARM=2;
+        // worn drain color=3, normal=0, ARM=4.
+        let roles=drain ? [[1,0,2],[3,0,4]]:[[1,0,2]]
+        let loader=MTKTextureLoader(device:device)
+        var sets=[[MTLTexture]](),cache=[String:MTLTexture](),total=buffer.length
+        for indices in roles{
+            var textures=[MTLTexture]()
+            for (role,index) in indices.enumerated(){
+                guard let entry=row.images.first(where:{$0.index==index}),entry.path=="image-"+String(index)+".jpg",entry.mime=="image/jpeg" else{throw V8PackError.invalid("surface prop texture role")}
+                let cacheKey=entry.sha256+(role==0 ? "-srgb":"-linear")
+                if let existing=cache[cacheKey]{textures.append(existing);continue}
+                let data=try Self.read(folder.appendingPathComponent(entry.path),cap:4*1024*1024)
+                guard data.count==entry.bytes,Self.hash(data)==entry.sha256 else{throw V8PackError.invalid("surface prop texture hash")}
+                let texture=try loader.newTexture(data:data,options:[.SRGB:role==0,.generateMipmaps:true,.textureUsage:NSNumber(value:MTLTextureUsage.shaderRead.rawValue),.textureStorageMode:NSNumber(value:MTLStorageMode.private.rawValue)])
+                let side=drain ? 1024:2048
+                guard texture.width==side,texture.height==side,texture.mipmapLevelCount>1 else{throw V8PackError.invalid("surface prop texture extent")}
+                total+=V14StreetTextureAccounting.bytes(texture)
+                guard total<=(drain ? 36:72)*1024*1024 else{throw V8PackError.invalid("surface prop resident cap")}
+                textures.append(texture);cache[cacheKey]=texture
+            }
+            sets.append(textures)
+        }
+        mesh=buffer;maps=sets;self.spans=spans
+    }
+    func draw(_ encoder:MTLRenderCommandEncoder){
+        encoder.setVertexBuffer(mesh,offset:0,index:0)
+        var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
+        for (span,material) in spans{
+            for i in 0..<3{encoder.setFragmentTexture(maps[material][i],index:13+i)}
+            encoder.drawPrimitives(type:.triangle,vertexStart:span.lowerBound,vertexCount:span.count,instanceCount:1)
+        }
+    }
+}
+
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
     private let fallbackTexture:MTLTexture
@@ -296,6 +390,10 @@ final class V9FurnitureRenderer {
     private var makeSignalLoader:(()->V13BootstrapLoader<V14SignalLensGeometry>)?
     private var subwayLoader:V13BootstrapLoader<V14SubwayEntrance>?
     private var subway:V14SubwayEntrance?
+    private var surfaceProps=[String:V14RoadSurfaceProp]()
+    private var surfaceLoaders=[String:V13BootstrapLoader<V14RoadSurfaceProp>]()
+    private var makeSurfaceLoader:((Bool)->V13BootstrapLoader<V14RoadSurfaceProp>)?
+    private(set) var authoredSurfaceCount=0
     private var makeSubwayLoader:(()->V13BootstrapLoader<V14SubwayEntrance>)?
     private(set) var authoredSubwayCount=0
     private var failedAuthored=Set<String>()
@@ -312,13 +410,13 @@ final class V9FurnitureRenderer {
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(subway?.resources ?? [])+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
+        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(subway?.resources ?? [])+surfaceProps.values.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+surfaceProps.values.reduce(0){$0+$1.resources.reduce(0){$0+$1.bytes}}+V14StreetTextureAccounting.bytes(fallbackTexture)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
         self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()
@@ -355,6 +453,9 @@ final class V9FurnitureRenderer {
             makeSignalLoader={
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
             }
+            makeSurfaceLoader={drain in
+                V13BootstrapLoader(candidate:reserve != nil,estimate:{.success((drain ? 48:100)*1024*1024)},admit:reserveBootstrap,load:{Result{try V14RoadSurfaceProp(device:device,world:directory,drain:drain)}})
+            }
             makeSubwayLoader={
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(20*1024*1024)},admit:reserveBootstrap,load:{Result{try V14SubwayEntrance(device:device,directory:directory)}})
             }
@@ -363,7 +464,7 @@ final class V9FurnitureRenderer {
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0;authoredSurfaceCount=0
         guard let a=assets else{return 0}
         let now=ProcessInfo.processInfo.systemUptime
         if pressure>=1{
@@ -373,6 +474,8 @@ final class V9FurnitureRenderer {
             if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
             if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
             subway=nil;subwayLoader=nil
+            for asset in surfaceProps.values{retiredKeys.formUnion(asset.resources.map{$0.key})}
+            surfaceProps.removeAll();surfaceLoaders.removeAll()
             hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
             reloadAfter=now+5
         }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
@@ -483,6 +586,34 @@ final class V9FurnitureRenderer {
                 if subwaySites.count==4{break}
             }
         }
+        // Nearest-only detail, no additional authored allocations until
+        // a validated site is actually within the observer's local radius.
+        var selectedSurface=[String:Set<Int>]()
+        if pressure==0,mode.w<0.5,now>=reloadAfter,(canReload?(retiredKeys) ?? true){
+            for name in ["V14-Road-Manhole","V14-Road-Drain"]{
+                var nearest=[(Int,Float)]()
+                for g in a.index.groups where a.index.types[g.type].name==name && g.minX<=x+14 && g.maxX>=x-14 && g.minZ<=z+14 && g.maxZ>=z-14{
+                    let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                    for i in 0..<g.count{
+                        let q=records[i*5+3],dx=q.x-params.x,dz=q.z-params.y,d=dx*dx+dz*dz
+                        guard d<=196 else{continue};nearest.append((g.offset+i*80,d))
+                    }
+                }
+                nearest.sort{l,r in l.1==r.1 ? l.0<r.0:l.1<r.1}
+                if nearest.isEmpty{
+                    if let asset=surfaceProps.removeValue(forKey:name){retiredKeys.formUnion(asset.resources.map{$0.key})}
+                    surfaceLoaders.removeValue(forKey:name);continue
+                }
+                if surfaceProps[name]==nil && surfaceLoaders[name]==nil && !failedAuthored.contains(name){
+                    surfaceLoaders[name]=makeSurfaceLoader?(name=="V14-Road-Drain")
+                }
+                if let result=surfaceLoaders[name]?.poll(){
+                    surfaceLoaders.removeValue(forKey:name)
+                    switch result{case .success(let prop):surfaceProps[name]=prop;case .failure(let error):failedAuthored.insert(name);print("V14_SURFACE_ASSET_REJECTED",name,error)}
+                }
+                if surfaceProps[name] != nil{selectedSurface[name]=Set(nearest.prefix(2).map{$0.0})}
+            }
+        }
         var dark:UInt32=0
         func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
         bindOriginal()
@@ -500,7 +631,17 @@ final class V9FurnitureRenderer {
                 instanceCount+=count;triangles+=count*t.vertices/3
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
-            if let subway,!subwaySites.isEmpty,["V14-Subway-Entrance","V14-Subway-Post","V14-Subway-Globe"].contains(t.name){
+            if let prop=surfaceProps[t.name],let sites=selectedSurface[t.name],!sites.isEmpty{
+                var start=0
+                for i in 0..<g.count where sites.contains(g.offset+i*80){
+                    submit(start,i-start)
+                    encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                    prop.draw(encoder)
+                    bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                    triangles+=prop.vertices/3;instanceCount+=1;authoredSurfaceCount+=1;start=i+1
+                }
+                submit(start,g.count-start)
+            }else if let subway,!subwaySites.isEmpty,["V14-Subway-Entrance","V14-Subway-Post","V14-Subway-Globe"].contains(t.name){
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 let entrance=t.name=="V14-Subway-Entrance"
                 var start=0
