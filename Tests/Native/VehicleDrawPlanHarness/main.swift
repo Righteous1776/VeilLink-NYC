@@ -75,4 +75,10 @@ if args.count==3{
     precondition(turned.origin==a.origin && turned != a)
     do{_=try V14VehicleDrawPlan.sedanSteeringWheel(a,steering:.infinity);fatalError("invalid wheel input")}catch{}
     print("V14_SEDAN_STEERING_WHEEL PASS")
+    precondition(V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"OPAQUE",transmission:0))
+    precondition(!V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"OPAQUE",transmission:1))
+    precondition(!V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"BLEND",transmission:0))
+    precondition(!V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"MASK",transmission:0))
+    precondition(!V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"OPAQUE",transmission:.nan))
+    print("V14_OPAQUE_SHADOW_POLICY PASS")
 }

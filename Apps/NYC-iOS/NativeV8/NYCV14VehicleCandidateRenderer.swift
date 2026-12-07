@@ -11,7 +11,7 @@ final class V14VehicleCandidateRenderer {
         var model,normalMatrix:simd_float4x4
         var cameraParams,mode,baseColor,emissive,brdf,coat,glass,flags:SIMD4<Float>
     }
-    private let solid,blend:MTLRenderPipelineState
+    private let solid,blend,shadowPipeline:MTLRenderPipelineState
     private let writeDepth,readDepth:MTLDepthStencilState
     private let geometry:MTLBuffer
     private let dummyUV:MTLBuffer
@@ -73,6 +73,9 @@ final class V14VehicleCandidateRenderer {
         desc.vertexFunction=vs;desc.fragmentFunction=fs
         desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         solid=try device.makeRenderPipelineState(descriptor:desc)
+        guard let shadowVS=library.makeFunction(name:"nycV14VehicleShadowVertex") else{throw V14VehicleDrawPlan.Fault.invalid("candidate shadow shader")}
+        let sd=MTLRenderPipelineDescriptor();sd.vertexFunction=shadowVS;sd.depthAttachmentPixelFormat = .depth32Float
+        shadowPipeline=try device.makeRenderPipelineState(descriptor:sd)
         let a=desc.colorAttachments[0]!
         a.isBlendingEnabled=true;a.sourceRGBBlendFactor = .sourceAlpha;a.destinationRGBBlendFactor = .oneMinusSourceAlpha
         a.sourceAlphaBlendFactor = .one;a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
@@ -104,6 +107,26 @@ final class V14VehicleCandidateRenderer {
         let v=m.v
         func col(_ i:Int)->SIMD4<Float>{.init(Float(v[i]),Float(v[i+1]),Float(v[i+2]),Float(v[i+3]))}
         return simd_float4x4(columns:(col(0),col(4),col(8),col(12)))
+    }
+    /// Encode into the existing city depth-only shadow pass; no extra target.
+    /// Glass and alpha-cutout surfaces do not cast opaque shadows in this pilot.
+    func drawShadow(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,overrides:[Int:V14VehicleDrawPlan.Matrix])throws{
+        let matrices=try plan.worldMatrices(overrides:overrides)
+        var draws=[(V14VehicleDrawPlan.Draw,simd_float4x4)]()
+        for draw in plan.opaque where plan.materials[draw.material].castsOpaqueShadow{
+            guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("shadow node")}
+            let model=pose*matrix(local),det=simd_determinant(model)
+            guard det.isFinite && abs(det)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("shadow transform")}
+            draws.append((draw,model))
+        }
+        encoder.setRenderPipelineState(shadowPipeline)
+        encoder.setCullMode(.none)
+        for (draw,transform) in draws{
+            var model=transform
+            encoder.setVertexBytes(&model,length:MemoryLayout<simd_float4x4>.stride,index:5)
+            V14VehicleDrawPlan.encodeGeometry(draw,index:candidate.index,buffer:geometry,encoder:encoder)
+        }
+        encoder.setFrontFacing(.counterClockwise)
     }
     /// Encode each queue separately so a caller can schedule all opaque
     /// scene draws before transparent ones. Glass sorting is per vehicle.

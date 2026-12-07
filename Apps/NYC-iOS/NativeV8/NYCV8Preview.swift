@@ -1683,9 +1683,29 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.clearDepth=1
         let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation)
         if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
+        // The same simulation snapshot and authored joint overrides feed both
+        // the caster and the visible mesh; never publish a mismatched frame.
+        let pilot=driving && (!firstPerson || usePilotCockpit) && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 ? sedanPilot:nil
+        let pilotPose=V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
+        var pilotJoints=[Int:V14VehicleDrawPlan.Matrix]()
+        if let pilot{
+            do{
+                pilotJoints=try pilot.sedanOverrides(steering:Float(frame.driveDynamics.steering),wheel:Float(frame.driveDynamics.wheel),pitch:Double(frame.driveDynamics.pitch),roll:Double(frame.driveDynamics.roll),heave:Double(frame.driveDynamics.heave))
+            }catch{
+                sedanPilot=nil;model.journal.record("v14SedanPilot","joint fallback: "+String(describing:error));return
+            }
+        }
+        var pilotShadowError:String?
+        let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = pilot.map{renderer in
+            return {e in
+                do{try renderer.drawShadow(encoder:e,pose:pilotPose,overrides:pilotJoints);return true}
+                catch{pilotShadowError=String(describing:error);return false}
+            }
+        }
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize) else {
+            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize,additionalCaster:additionalCaster) else {
+            if let pilotShadowError{sedanPilot=nil;model.journal.record("v14SedanPilot","shadow fallback: "+pilotShadowError);return}
             if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
             fatal("Shadow depth target allocation or encoding failed");return
         }
@@ -1739,7 +1759,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
-        let pilot=driving && (!firstPerson || usePilotCockpit) && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 ? sedanPilot:nil
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:pilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation) ?? 0
         // Restore static-scene bindings, retaining the original long-period
@@ -1846,9 +1865,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         if let pilot{
             do{
-                let pose=V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
+                encoder.setFragmentTexture(shadow,index:0)
+                let pose=pilotPose,joints=pilotJoints
                 let eye=V14SedanPilot.eye(params:params,mode:cameraMode)
-                let joints=try pilot.sedanOverrides(steering:Float(frame.driveDynamics.steering),wheel:Float(frame.driveDynamics.wheel),pitch:Double(frame.driveDynamics.pitch),roll:Double(frame.driveDynamics.roll),heave:Double(frame.driveDynamics.heave))
                 streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:false,paint:paintSettings[.sedan].rawValue,night:environment.state.x,brake:actorRenderer?.playerBrakeIndicator ?? 0)
                 streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:true,paint:paintSettings[.sedan].rawValue,night:environment.state.x,brake:actorRenderer?.playerBrakeIndicator ?? 0)
                 encoder.setDepthStencilState(depth)

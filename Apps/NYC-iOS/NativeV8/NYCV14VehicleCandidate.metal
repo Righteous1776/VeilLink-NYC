@@ -31,9 +31,14 @@ vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
     out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
     return out;
 }
+vertex float4 nycV14VehicleShadowVertex(uint id [[vertex_id]],
+    const device packed_float3 *positions [[buffer(0)]],
+    constant float4x4 &model [[buffer(5)]],constant V9Environment &e [[buffer(6)]]){
+    return v9ShadowClip((model*float4(float3(positions[id]),1)).xyz,e);
+}
 fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[front_facing]],
     constant V14DrawUniform& d [[buffer(5)]],constant V9Environment& e [[buffer(6)]],
-    texture2d<float> baseMap [[texture(1)]],texture2d<float> mrMap [[texture(2)]],
+    depth2d<float> shadow [[texture(0)]],texture2d<float> baseMap [[texture(1)]],texture2d<float> mrMap [[texture(2)]],
     texture2d<float> normalMap [[texture(3)]],texture2d<float> aoMap [[texture(4)]],
     texture2d<float> emissiveMap [[texture(5)]]) {
     constexpr sampler smp(address::repeat,filter::linear,mip_filter::linear);
@@ -63,11 +68,12 @@ fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[fr
     float3 v=normalize(in.view),refl=reflect(-v,n);
     float nv=saturate(dot(n,v));
     float3 sky=v9Sky(saturate(refl.y),e);
-    float3 radiance=base.rgb*v9Lighting(n,in.world.y,1,e)*ao*(1-metalness*.65f);
-    radiance+=v9Specular(n,v,base.rgb,rough,metalness,1,e);
+    float visibility=v9ShadowVisibility(shadow,in.world,n,e);
+    float3 radiance=base.rgb*v9Lighting(n,in.world.y,visibility,e)*ao*(1-metalness*.65f);
+    radiance+=v9Specular(n,v,base.rgb,rough,metalness,visibility,e);
     float3 fresnel=mix(float3(.04f),base.rgb,metalness);
     radiance+=sky*(fresnel+(1-fresnel)*pow(1-nv,5.0f))*(1-rough*.7f)*ao*.48f;
-    radiance+=v9Specular(n,v,float3(.04f),max(.09f,d.coat.y),0,1,e)*d.coat.x;
+    radiance+=v9Specular(n,v,float3(.04f),max(.09f,d.coat.y),0,visibility,e)*d.coat.x;
     radiance+=emission;
     float alpha=d.flags.w>.5f?base.a:1.0f;
     if(d.glass.x>0){

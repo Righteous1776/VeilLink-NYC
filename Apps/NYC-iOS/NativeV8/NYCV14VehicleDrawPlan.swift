@@ -55,6 +55,7 @@ enum V14VehicleDrawPlan {
         let alphaMode:String
         let textures:[String:Binding]
         var transparent:Bool{alphaMode=="BLEND" || transmission>0}
+        var castsOpaqueShadow:Bool{V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:alphaMode,transmission:transmission)}
     }
     struct Node {
         let name:String
@@ -135,6 +136,7 @@ enum V14VehicleDrawPlan {
         default:return 1
         }
     }
+    static func castsOpaqueShadow(alphaMode:String,transmission:Double)->Bool{alphaMode == "OPAQUE" && transmission == 0}
     static func require(_ valid:Bool,_ message:String)throws{if !valid{throw Fault.invalid(message)}}
     private static func number(_ value:Any?,_ fallback:Double,_ range:ClosedRange<Double>)throws->Double{
         guard value != nil else{return fallback}

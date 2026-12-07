@@ -59,7 +59,7 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil,shadowSize:Int=2048)->MTLTexture? {
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil,shadowSize:Int=2048,additionalCaster:((MTLRenderCommandEncoder)->Bool)?=nil)->MTLTexture? {
         let size=legacy ? 1:([1024,2048].contains(shadowSize) ? shadowSize:2048)
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
@@ -101,6 +101,7 @@ final class V9ShadowRenderer {
                 }
             }
             submit(staticChunks,staticBuffers);submit(sceneryChunks,sceneryBuffers)
+            if let additionalCaster,!additionalCaster(e){e.endEncoding();return nil}
         }
         e.endEncoding();return target
     }
