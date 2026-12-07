@@ -1,0 +1,490 @@
+{
+  "batch": "15",
+  "status": "source_staging",
+  "author": "tevy",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "notes": [
+    "Apartment living room ships as an open-front room; add a wall and entry only after placement design.",
+    "Generic metro ticket hall and platform modules; signs, NYC station matching and connector dimensions require review.",
+    "Hotel lift-wall and corridor shell, generic mall shop front, room shell pieces and separate coffee counter. Interiors are unpacked source modules, pending scene assembly, collision and runtime admission."
+  ],
+  "files": [
+    {
+      "path": "residential/apartment-room/lod0.glb",
+      "id": "apartment-room",
+      "group": "residential",
+      "version": 2,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/apartment-room",
+      "source": "https://tevy.dev/models/apartment-room/v2/lod0.glb",
+      "bytes": 1464244,
+      "sha256": "e1e2d25701acf123dc38fb77757d6cf80a552053b4e4d8dd74a05a48254fafd1",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "residential/apartment-room/lod1.glb",
+      "id": "apartment-room",
+      "group": "residential",
+      "version": 2,
+      "lod": 1,
+      "source_page": "https://tevy.dev/models/apartment-room",
+      "source": "https://tevy.dev/models/apartment-room/v2/lod1.glb",
+      "bytes": 492212,
+      "sha256": "9ec29910191b333632c617f9cd64071ff2813fdc999a82000b98983858268cb1",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "residential/apartment-room/lod2.glb",
+      "id": "apartment-room",
+      "group": "residential",
+      "version": 2,
+      "lod": 2,
+      "source_page": "https://tevy.dev/models/apartment-room",
+      "source": "https://tevy.dev/models/apartment-room/v2/lod2.glb",
+      "bytes": 172524,
+      "sha256": "7a88e8d4da71497f1532f4367adf9c52d2c393d279025fd3f0365d599cc6ecfa",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/ticket-hall/lod0.glb",
+      "id": "ticket-hall",
+      "group": "subway",
+      "version": 2,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/ticket-hall",
+      "source": "https://tevy.dev/models/ticket-hall/v2/lod0.glb",
+      "bytes": 1338860,
+      "sha256": "6454defcf237421c237a411a693595bedc47443b5105cd5f6bb898b3b21b7d8a",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/ticket-hall/lod1.glb",
+      "id": "ticket-hall",
+      "group": "subway",
+      "version": 2,
+      "lod": 1,
+      "source_page": "https://tevy.dev/models/ticket-hall",
+      "source": "https://tevy.dev/models/ticket-hall/v2/lod1.glb",
+      "bytes": 503100,
+      "sha256": "40231bfdacba1326d90defd922e69e272815000e0dd8dba8f64ab28a697daeca",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/ticket-hall/lod2.glb",
+      "id": "ticket-hall",
+      "group": "subway",
+      "version": 2,
+      "lod": 2,
+      "source_page": "https://tevy.dev/models/ticket-hall",
+      "source": "https://tevy.dev/models/ticket-hall/v2/lod2.glb",
+      "bytes": 175616,
+      "sha256": "e57ecd9cc99ae53c9b490452fdf7bb562935a3dc958b372ee73686298f51409a",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-end-stairs/lod0.glb",
+      "id": "metro-platform-end-stairs",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-end-stairs",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs/v1/lod0.glb",
+      "bytes": 621512,
+      "sha256": "ac4dca6c008c837e3bb39cc0d614291f36c51979d78d20b126b7226d2feb89b5",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-end-stairs/lod1.glb",
+      "id": "metro-platform-end-stairs",
+      "group": "subway",
+      "version": 1,
+      "lod": 1,
+      "source_page": "https://tevy.dev/models/metro-platform-end-stairs",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs/v1/lod1.glb",
+      "bytes": 229632,
+      "sha256": "3ed0b173ed7bbfe6c7e9fd6dc5ff30e6d5f3d9988d9a7bd57d0c1a6522436882",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-end-stairs/lod2.glb",
+      "id": "metro-platform-end-stairs",
+      "group": "subway",
+      "version": 1,
+      "lod": 2,
+      "source_page": "https://tevy.dev/models/metro-platform-end-stairs",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs/v1/lod2.glb",
+      "bytes": 76616,
+      "sha256": "a1d1fe7eafe79933ee3258b8dcd81ca33bb57622988c242763468a2e62438b74",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-section/lod0.glb",
+      "id": "metro-platform-section",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-section",
+      "source": "https://tevy.dev/models/metro-platform-section/v1/lod0.glb",
+      "bytes": 655340,
+      "sha256": "ced59f5bb1e14803a00463384f3e1c3812f3aad59d4ab33ecf146500d1edb039",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-section/lod1.glb",
+      "id": "metro-platform-section",
+      "group": "subway",
+      "version": 1,
+      "lod": 1,
+      "source_page": "https://tevy.dev/models/metro-platform-section",
+      "source": "https://tevy.dev/models/metro-platform-section/v1/lod1.glb",
+      "bytes": 295196,
+      "sha256": "6d9b03e50c311a6880274f5e1005cb999c98064d1042c436421000b18963fc1d",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-section/lod2.glb",
+      "id": "metro-platform-section",
+      "group": "subway",
+      "version": 1,
+      "lod": 2,
+      "source_page": "https://tevy.dev/models/metro-platform-section",
+      "source": "https://tevy.dev/models/metro-platform-section/v1/lod2.glb",
+      "bytes": 97372,
+      "sha256": "2ec52e8be066cfaf06dc7b1fc706e031e052e71fb071ef77a377e462f8766f00",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-back-wall/lod0.glb",
+      "id": "metro-platform-back-wall",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-back-wall",
+      "source": "https://tevy.dev/models/metro-platform-back-wall/v1/lod0.glb",
+      "bytes": 407044,
+      "sha256": "3ca4cace53c52245688b770a941de908fe1e978af7d725a3c5b744c80261a943",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-column/lod0.glb",
+      "id": "metro-platform-column",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-column",
+      "source": "https://tevy.dev/models/metro-platform-column/v1/lod0.glb",
+      "bytes": 96836,
+      "sha256": "e90a70b9cfe25ed5f0a17f3396ab8ce7d04f74c6ba76dece7fdf32601abd01aa",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-vault/lod0.glb",
+      "id": "metro-platform-vault",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-vault",
+      "source": "https://tevy.dev/models/metro-platform-vault/v1/lod0.glb",
+      "bytes": 341080,
+      "sha256": "2ce6b7416dba17ad64efa4c95bdd01f5732b5d1a68a802e019a1a371d2627ce6",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "subway/metro-platform-lamp-run/lod0.glb",
+      "id": "metro-platform-lamp-run",
+      "group": "subway",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/metro-platform-lamp-run",
+      "source": "https://tevy.dev/models/metro-platform-lamp-run/v1/lod0.glb",
+      "bytes": 101976,
+      "sha256": "ceedc1bcab0aba35771679cc545e64286105bcee607d9d478200f9206fbad93a",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-lift-lobby/lod0.glb",
+      "id": "hotel-corridor-lift-lobby",
+      "group": "hotel",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby/v1/lod0.glb",
+      "bytes": 553136,
+      "sha256": "201552adebe43eb6ec2ac9baf70fffe02eb5520548f1bb5440e946a9dbbfa8d5",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-lift-lobby/lod1.glb",
+      "id": "hotel-corridor-lift-lobby",
+      "group": "hotel",
+      "version": 1,
+      "lod": 1,
+      "source_page": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby/v1/lod1.glb",
+      "bytes": 205888,
+      "sha256": "e052edb2abc0939419397f65cc880d36014cc21d289128cca37afda1a8e04879",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-lift-lobby/lod2.glb",
+      "id": "hotel-corridor-lift-lobby",
+      "group": "hotel",
+      "version": 1,
+      "lod": 2,
+      "source_page": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby/v1/lod2.glb",
+      "bytes": 75888,
+      "sha256": "2027ad1abcfd1bbdd140ca9296f9bb202aae98f77375d055dde95a7d310a6521",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-door-wall/lod0.glb",
+      "id": "hotel-corridor-door-wall",
+      "group": "hotel",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/hotel-corridor-door-wall",
+      "source": "https://tevy.dev/models/hotel-corridor-door-wall/v1/lod0.glb",
+      "bytes": 580680,
+      "sha256": "e5eefe64f0828cfc2e0a29d7149cc266a7a7b12b771f40da9baaa26eff5e6c27",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-floor/lod0.glb",
+      "id": "hotel-corridor-floor",
+      "group": "hotel",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/hotel-corridor-floor",
+      "source": "https://tevy.dev/models/hotel-corridor-floor/v1/lod0.glb",
+      "bytes": 275364,
+      "sha256": "5b628d85e7e0f10dc989d693e2d972f2be71bceef0d69903cad01201f2e99644",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-ceiling/lod0.glb",
+      "id": "hotel-corridor-ceiling",
+      "group": "hotel",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/hotel-corridor-ceiling",
+      "source": "https://tevy.dev/models/hotel-corridor-ceiling/v1/lod0.glb",
+      "bytes": 191724,
+      "sha256": "c5e5abea3d05cb73554a99fffeba3bfd75d101eae8ed0bf31fa2c12f1d2d6f85",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "hotel/hotel-corridor-wall/lod0.glb",
+      "id": "hotel-corridor-wall",
+      "group": "hotel",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/hotel-corridor-wall",
+      "source": "https://tevy.dev/models/hotel-corridor-wall/v1/lod0.glb",
+      "bytes": 278784,
+      "sha256": "71e13a8cb9a8be18cda6589bcc235c432226261f21fea78097f326151cef6259",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "commercial/empty-mall-shop-front/lod0.glb",
+      "id": "empty-mall-shop-front",
+      "group": "commercial",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/empty-mall-shop-front",
+      "source": "https://tevy.dev/models/empty-mall-shop-front/v1/lod0.glb",
+      "bytes": 570760,
+      "sha256": "ccdf76552dab4c0d8a08ce4eb89f22b4217b8c34d5333ceef542ee8a9ed45e3a",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "commercial/empty-mall-floor/lod0.glb",
+      "id": "empty-mall-floor",
+      "group": "commercial",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/empty-mall-floor",
+      "source": "https://tevy.dev/models/empty-mall-floor/v1/lod0.glb",
+      "bytes": 216864,
+      "sha256": "b795d1b872497e8ae8f4cf1dadc5c36ae1a4e385f9e1e946bc9521c473de87bc",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "commercial/empty-mall-wall/lod0.glb",
+      "id": "empty-mall-wall",
+      "group": "commercial",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/empty-mall-wall",
+      "source": "https://tevy.dev/models/empty-mall-wall/v1/lod0.glb",
+      "bytes": 258496,
+      "sha256": "d31ed9337ee00adabec924ffac576cf05df1ce1cebc34b67d40cee72a00fae7a",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "commercial/empty-mall-ceiling/lod0.glb",
+      "id": "empty-mall-ceiling",
+      "group": "commercial",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/empty-mall-ceiling",
+      "source": "https://tevy.dev/models/empty-mall-ceiling/v1/lod0.glb",
+      "bytes": 193756,
+      "sha256": "7b33e89694061857aaf27e82dce85faf3b75dd1810834bfbafca46ed322515e7",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    },
+    {
+      "path": "commercial/coffee-bar-counter/lod0.glb",
+      "id": "coffee-bar-counter",
+      "group": "commercial",
+      "version": 1,
+      "lod": 0,
+      "source_page": "https://tevy.dev/models/coffee-bar-counter",
+      "source": "https://tevy.dev/models/coffee-bar-counter/v1/lod0.glb",
+      "bytes": 1712356,
+      "sha256": "dc945cde3958e1c33fb920fcc61a260d6c755c31a8197a5666db0f8f42275f39",
+      "required_extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "animation_count": 0
+    }
+  ]
+}
