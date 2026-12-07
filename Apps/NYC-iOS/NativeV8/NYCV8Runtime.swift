@@ -536,10 +536,10 @@ final class V13BootstrapLoader<Asset> {
     }
     deinit{cancel()}
     private var isCancelled:Bool{lock.lock();defer{lock.unlock()};return cancelled}
-    func poll(now:Double=ProcessInfo.processInfo.systemUptime)->Result<Asset,Error>?{
+    func poll(now:Double=ProcessInfo.processInfo.systemUptime,allowStart:Bool=true)->Result<Asset,Error>?{
         lock.lock()
         if let result=reply{reply=nil;lock.unlock();result.1?();return result.0}
-        guard now.isFinite,!terminal,!running,now>=nextAttempt else{lock.unlock();return nil}
+        guard allowStart,now.isFinite,!terminal,!running,now>=nextAttempt else{lock.unlock();return nil}
         running=true;lock.unlock()
         worker.async{[weak self] in
             guard let self else{return}
