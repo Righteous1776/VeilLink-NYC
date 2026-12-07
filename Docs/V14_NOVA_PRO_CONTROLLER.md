@@ -1,0 +1,26 @@
+# Nova Pro / Super Nova controller adaptation
+Owner withdrew the previous V14 packaging authorization. Run 47769909378 was already failed with packaging skipped; retire its workflow. No IPA dispatch.
+
+Physical target: GameSir Nova Pro (Super Nova), Xbox-layout face buttons per supplied manual/screenshots. iOS Bluetooth uses the system exposed extended profile, often DS4 emulation; no vendor-name dependency. The game sees semantic A/B/X/Y, not firmware label colors. Physical verification remains necessary.
+
+| Control | Gameplay | Map / overlays |
+|---|---|---|
+| LS | movement/steer/flight planar motion | map pan |
+| RS X | yaw/look; helicopter yaw | photo composition |
+| RT/LT | analog acceleration/braking; flight climb/descent | neutralized |
+| X | sedan D/R when stopped; otherwise reset look | clear route / photo shutter |
+| A | walk interaction; orbit enters walk | confirm / pin |
+| B | exit powered mode to walk, subject to simulation guards | close |
+| Y | first/third person | map recenter |
+| D-pad left/right | choose any of six modes | menu selection |
+| D-pad up | confirm mode | previous menu item |
+| D-pad down | walk | next menu item |
+| LB/RB | horizontal look / helicopter yaw | zoom out/in |
+| LS click | candidate photo mode | no action |
+| RS click | recenter look | map center / photo recenter |
+| + / Menu | quick settings | close |
+| - / Options | map | close |
+
+Quick controller menu: resume, photo (candidate only), sound, haptics, time/weather, map. Advanced settings and landmark/mission lists remain touch-driven. Home, capture, M, trigger stops, lighting and back paddles are firmware/OS owned unless mapped to exposed standard controls. Right-stick vertical camera pitch not yet supported by existing camera rig. Use L4/R4 single-button firmware mapping if desired, no assumed distinct paddle events. No custom firmware or HID bypass.
+
+60 Hz main-runloop sampling, edge latch, neutral re-arm, stable controller identity, touch precedence and modal analog release. The motion engine retains physical/transition guards. Test source-level routing and actual native movement; hardware analog travel, Bluetooth, rumble and physical face-label mapping still require device QA.

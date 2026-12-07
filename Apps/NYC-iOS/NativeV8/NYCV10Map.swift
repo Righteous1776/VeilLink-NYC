@@ -285,13 +285,14 @@ struct V10FullMap:View{
     @ObservedObject var map:V10OfflineMap
     let pose:V10MapPose
     let close:()->Void
+    let controllerCommand:V14PadMapCommand
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
     private func tr(_ value:String)->String{language.text(value)}
-    init(map:V10OfflineMap,pose:V10MapPose,close:@escaping()->Void){self.map=map;self.pose=pose;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
+    init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
     var body:some View{
         GeometryReader{g in
             ZStack(alignment:.top){
@@ -344,5 +345,19 @@ struct V10FullMap:View{
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)
+        .onChange(of:controllerCommand){command in
+            if command.dx != 0 || command.dy != 0{
+                let next=center+SIMD2(command.dx,command.dy)*240/scale
+                center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)))
+            }
+            switch command.action{
+            case .mapPin:map.choose(center,pose:pose)
+            case .mapClear:map.clear()
+            case .mapCenter:center=SIMD2(pose.x,pose.z)
+            case .zoomIn:scale=min(2,scale*1.5)
+            case .zoomOut:scale=max(0.015,scale/1.5)
+            default:break
+            }
+        }
     }
 }

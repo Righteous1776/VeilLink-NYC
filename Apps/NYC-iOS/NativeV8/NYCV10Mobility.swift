@@ -83,6 +83,73 @@ struct V13ControllerSample {
     var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look))}
     var neutral:Bool {x==0 && z==0 && gas==0 && brake==0 && look==0}
 }
+// Standard extended-controller contract. Nova Pro can present itself as
+// a DS4-compatible device on iOS; never key input acceptance on vendor name.
+struct V14PadButtons:OptionSet {
+    let rawValue:UInt16
+    static let a=Self(rawValue:1<<0),b=Self(rawValue:1<<1),x=Self(rawValue:1<<2),y=Self(rawValue:1<<3)
+    static let lb=Self(rawValue:1<<4),rb=Self(rawValue:1<<5),up=Self(rawValue:1<<6),down=Self(rawValue:1<<7)
+    static let left=Self(rawValue:1<<8),right=Self(rawValue:1<<9),menu=Self(rawValue:1<<10),options=Self(rawValue:1<<11)
+    static let ls=Self(rawValue:1<<12),rs=Self(rawValue:1<<13)
+}
+struct V14PadEdges {
+    private var previous:V14PadButtons=[]
+    private var armed=false
+    mutating func reset(){previous=[];armed=false}
+    mutating func sample(_ held:V14PadButtons)->V14PadButtons{
+        defer{previous=held}
+        if !armed{if held.isEmpty{armed=true};return []}
+        return held.subtracting(previous)
+    }
+}
+enum V14PadContext {case gameplay,map,settings,environment,photo,blocked}
+enum V14PadAction:Equatable {
+    case settings,map,close,interact,exitVehicle,gear,perspective,recenter
+    case previousMode,nextMode,confirmMode,walk
+    case previousItem,nextItem,activateItem
+    case mapPin,mapClear,mapCenter,zoomIn,zoomOut,shutter,photo
+    static func select(_ e:V14PadButtons,context:V14PadContext,mode:V10MobilityMode)->Self?{
+        switch context{
+        case .blocked:return nil
+        case .map:
+            if !e.intersection([.b,.menu,.options]).isEmpty{return .close}
+            if e.contains(.a){return .mapPin};if e.contains(.x){return .mapClear}
+            if e.contains(.y)||e.contains(.rs){return .mapCenter}
+            if e.contains(.rb){return .zoomIn};if e.contains(.lb){return .zoomOut}
+        case .settings,.environment:
+            if !e.intersection([.b,.menu,.options]).isEmpty{return .close}
+            if e.contains(.up)||e.contains(.left){return .previousItem}
+            if e.contains(.down)||e.contains(.right){return .nextItem}
+            if e.contains(.a){return .activateItem}
+        case .photo:
+            if !e.intersection([.b,.menu,.options]).isEmpty{return .close}
+            if e.contains(.a)||e.contains(.x){return .shutter}
+            if e.contains(.rs){return .recenter}
+        case .gameplay:
+            if e.contains(.menu){return .settings};if e.contains(.options){return .map}
+            if e.contains(.b){return .exitVehicle}
+            if e.contains(.x){return mode == .sedan ? .gear:.recenter}
+            if e.contains(.y){return .perspective}
+            if e.contains(.rs){return .recenter}
+            if e.contains(.ls){return .photo}
+            if e.contains(.left){return .previousMode};if e.contains(.right){return .nextMode}
+            if e.contains(.up){return .confirmMode};if e.contains(.down){return .walk}
+            if e.contains(.a){return .interact}
+        }
+        return nil
+    }
+}
+struct V14PadMapCommand:Equatable {
+    var serial:UInt64=0
+    var dx=0.0,dy=0.0
+    var action:V14PadAction?
+}
+enum V14PadModeSelection {
+    static func step(_ mode:V10MobilityMode,delta:Int)->V10MobilityMode{
+        let modes=V10MobilityMode.allCases,i=modes.firstIndex(of:mode) ?? 0
+        return modes[(i+(delta<0 ? modes.count-1:1))%modes.count]
+    }
+}
 struct V13DriveCommand {
     var steer=0.0, gas=0.0, brake=0.0
     var reverse=false
@@ -445,6 +512,12 @@ enum V14Language:String,CaseIterable {
         "Open offline city map":"打开离线城市地图",
         "Change drive gear":"切换挡位",
         "Controller connected":"手柄已连接",
+        "Controller controls":"手柄操作",
+        "Controller quick menu":"手柄快捷菜单",
+        "Resume game":"继续游戏",
+        "Controller selection":"手柄选中载具",
+        "Controller: release sticks and triggers":"手柄：请松开摇杆和扳机",
+        "Time & weather":"时间与天气",
         "Export latest photo":"导出最新照片",
         "Take photograph":"拍照",
         "Vehicle type":"载具类型"
