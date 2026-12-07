@@ -1105,7 +1105,9 @@ private struct NYCV8SessionScreen: View {
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
         }
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()})
+        // Touch settings own their UIKit/SwiftUI controls. The gameplay
+        // zero-distance drag must not participate in their button/slider taps.
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:settingsOpen && !controllerModeActive ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -1365,9 +1367,24 @@ private struct NYCV8SessionScreen: View {
                     Spacer(minLength:4)
                     // Language is a fixed header control: it must remain reachable
                     // in a short landscape viewport, even at the end of the list.
-                    Picker(tr("Language"),selection:$languageRaw){
-                        ForEach(V14Language.allCases,id:\.rawValue){item in Text(item.label).tag(item.rawValue)}
-                    }.pickerStyle(.segmented).frame(width:158).accessibilityIdentifier("nyc.settings.language")
+                    HStack(spacing:2){
+                        ForEach(V14Language.allCases,id:\.rawValue){item in
+                            Button{
+                                preferTouch()
+                                languageRaw=item.rawValue
+                            }label:{
+                                Text(item.label).font(.system(size:12,weight:.semibold))
+                                    .lineLimit(1).frame(maxWidth:.infinity,minHeight:36)
+                                    .background(language == item ? Color.white.opacity(0.22):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            .accessibilityLabel(item.label)
+                            .accessibilityIdentifier("nyc.settings.language."+item.rawValue)
+                            .accessibilityAddTraits(language == item ? .isSelected:[])
+                        }
+                    }.padding(3).frame(width:158)
+                     .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                     .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.settings.language")
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
                         .accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                 }
