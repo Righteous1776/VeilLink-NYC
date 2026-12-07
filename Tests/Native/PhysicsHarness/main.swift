@@ -116,7 +116,10 @@ if FileManager.default.fileExists(atPath:streetCollisionURL.path){
         for box in boxes{
             let x=Double(box.minX+box.maxX)*0.5,z=Double(box.minZ+box.maxZ)*0.5
             let p=nyc_world_probe_drive(fixture,x,z)
-            precondition(p.ready != 0 && p.blocked==UInt32(NYC_DRIVE_COLLISION),"standing fixture center not solid")
+            // C API ready means DRIVE_CLEAR, not cell residency.
+            // COLLISION is distinct from WAITING / NO_GROUND and must set ready=0.
+            precondition(p.ready==0 && p.blocked==UInt32(NYC_DRIVE_COLLISION),
+                "standing fixture center not solid: x=\(x) z=\(z) state=\(p.blocked) ready=\(p.ready)")
             checked+=1
         }
         precondition(collisionBridge.reconcile(world:fixture,massing:[],ground:[])==nil)
