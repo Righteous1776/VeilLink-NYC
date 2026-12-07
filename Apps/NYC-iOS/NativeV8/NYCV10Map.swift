@@ -323,21 +323,23 @@ struct V10FullMap:View{
                         panStart=nil
                     })
                 if controllerConnected{
-                    VStack(spacing:5){
-                        Image(systemName:"plus").font(.system(size:22,weight:.semibold)).shadow(color:.black,radius:2)
-                        if let i=controllerLandmarkIndex,map.landmarks.indices.contains(i){Text(map.landmarks[i].title).font(.caption.bold()).padding(5).background(.black.opacity(0.75),in:Capsule())}
-                        Text(language == .simplifiedChinese ? "A 标记 · ← → 地标 · ↑ ↓ 任务":"A Pin · ← → Landmarks · ↑ ↓ Missions").font(.caption2).padding(4).background(.black.opacity(0.65),in:Capsule())
-                    }.position(x:g.size.width/2,y:g.size.height/2+18).allowsHitTesting(false)
+                    ZStack{
+                        Circle().strokeBorder(V14ConsoleTheme.accent,lineWidth:1).frame(width:26,height:26)
+                        Image(systemName:"plus").font(.system(size:18,weight:.medium)).foregroundColor(V14ConsoleTheme.accent)
+                    }.shadow(color:.black,radius:2).position(x:g.size.width/2,y:g.size.height/2).allowsHitTesting(false)
+                    if let i=controllerLandmarkIndex,map.landmarks.indices.contains(i){
+                        V14ConsolePanel{HStack(spacing:6){Image(systemName:"mappin.circle.fill").foregroundColor(V14ConsoleTheme.accent);Text(map.landmarks[i].title).font(.caption.bold()).lineLimit(1);V14ConsoleHint(key:"A",label:language == .simplifiedChinese ? "标记":"Pin")}}
+                            .position(x:g.size.width/2,y:g.size.height/2+34).allowsHitTesting(false)
+                    }
                 }
                 if controllerConnected,let selected=controllerMissionIndex{
                     VStack(alignment:.leading,spacing:6){
                         Text(tr("Explorer profile")).font(.headline)
                         ForEach(missionActions.indices,id:\.self){index in
-                            HStack{Image(systemName:index==selected ? "arrowtriangle.right.fill":"circle");Text(missionActions[index]);Spacer()}
-                                .padding(8).background(index==selected ? Color.yellow.opacity(0.26):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                            V14ConsoleFocusRow(title:missionActions[index],focused:index==selected,enabled:true)
                         }
-                        Text(language == .simplifiedChinese ? "A 确认 · 左摇杆返回地图 · B 关闭":"A Confirm · LS Return to map · B Close").font(.caption2)
-                    }.padding(12).frame(width:240).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
+                        HStack{V14ConsoleHint(key:"A",label:language == .simplifiedChinese ? "确认":"Confirm");V14ConsoleHint(key:"LS",label:language == .simplifiedChinese ? "地图":"Map")}
+                    }.padding(12).frame(width:230).background(V14ConsoleTheme.panel.opacity(0.94),in:RoundedRectangle(cornerRadius:12))
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing).padding(.trailing,18)
                         .accessibilityIdentifier("nyc.controller.missions").allowsHitTesting(false)
                 }
@@ -345,7 +347,9 @@ struct V10FullMap:View{
                     VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(controllerConnected ? (language == .simplifiedChinese ? "LS 平移 · RS 缩放 · B 关闭":"LS Pan · RS Zoom · B Close"):tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
                     if controllerConnected{
-                        Text("Y / R3").font(.caption.bold());Text("X").font(.caption.bold());Text("LB / RB").font(.caption.bold())
+                        V14ConsoleHint(key:"Y / R3",label:language == .simplifiedChinese ? "定位":"Center")
+                        V14ConsoleHint(key:"X",label:language == .simplifiedChinese ? "清除":"Clear")
+                        V14ConsoleHint(key:"B",label:language == .simplifiedChinese ? "返回":"Back")
                     }else{
                     Menu{
                         if map.landmarks.isEmpty{Text(tr("No source landmarks available"))}
@@ -377,6 +381,15 @@ struct V10FullMap:View{
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
+                    if controllerConnected{
+                        HStack(spacing:10){
+                            V14ConsoleHint(key:"LS",label:language == .simplifiedChinese ? "平移":"Pan")
+                            V14ConsoleHint(key:"RS / LB RB",label:language == .simplifiedChinese ? "缩放":"Zoom")
+                            V14ConsoleHint(key:"← / →",label:language == .simplifiedChinese ? "地标":"Landmarks")
+                            V14ConsoleHint(key:"↑ / ↓",label:language == .simplifiedChinese ? "任务":"Missions")
+                            V14ConsoleHint(key:"A",label:language == .simplifiedChinese ? "标记 / 确认":"Pin / Confirm")
+                        }
+                    }
                     HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(tr(map.navigationText));if let meters=map.remainingMeters{Text("\(meters) m")}}}
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
