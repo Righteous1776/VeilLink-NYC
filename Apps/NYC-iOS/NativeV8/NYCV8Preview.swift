@@ -1123,6 +1123,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var materialPipeline:MTLRenderPipelineState?
     private var harborPipeline:MTLRenderPipelineState?
     private var urbanEnvironment:V11UrbanEnvironment?
+    private var streetMaterials:V14StreetMaterials?
     private var sourceArtwork:V13SourceArtwork?
     private var waterWave:V13WaterWave?
     private var steamRenderer:V13SteamRenderer?
@@ -1135,7 +1136,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+(streetMaterials?.trackedResources ?? [])
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
@@ -1309,7 +1310,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
                     interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
                     model.journal.resources.updateTrackedGPUResident([])
-                    urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;steamRenderer=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
+                    streetMaterials?.close();streetMaterials=nil;urbanEnvironment=nil;sourceArtwork=nil;waterWave=nil;steamRenderer=nil;shadows=nil;hdr=nil;queue=nil;pipeline=nil;geoPipeline=nil;staticPipeline=nil;attributePipeline=nil;materialPipeline=nil;harborPipeline=nil;skyPipeline=nil;depth=nil;skyDepth=nil
                     _ = model.journal.acknowledgeRetirement(.render,epoch:epoch)
                 }
                 drawLock.unlock()
@@ -1406,6 +1407,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             depth = device.makeDepthStencilState(descriptor: dd)
             guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
             urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
+            streetMaterials=try V14StreetMaterials(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
             waterWave=try V13WaterWave(device:device,directory:directory)
             steamRenderer=try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:view.depthStencilPixelFormat)
@@ -1439,7 +1441,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let arguments=ProcessInfo.processInfo.arguments
             let policy=V14AuthoredVehiclePolicy.inspect(candidate:simulation.candidate,args:arguments,directory:directory)
             authoredPolicy=policy
-            model.journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:\",\"))")
+            model.journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:","))")
             if policy.traffic{
                 let trafficRoot=directory.appendingPathComponent("V14TrafficLOD2",isDirectory:true)
                 if policy.available.contains("taxi:2"){
@@ -1558,6 +1560,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             model.journal.record("cacheBudget","\(candidate ? "expanded 208 MiB":"standard 136 MiB") admissions=\(slots) reason=\(decision.reason)")
         }
         let trimmed=pressureLevel>=2
+        streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal)
         if trimmed && (trafficTaxi != nil || trafficBus != nil || trafficSedan != nil || trafficSUV != nil){trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;model.journal.record("v14Traffic","pressure eviction until restart")}
         if trimmed && dynamicVehicleRoot != nil{
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil
@@ -1855,6 +1858,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
         roadLights.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setFragmentBytes(base,length:p.count*16,index:13)}}
+        streetMaterials?.bind(encoder,enabled:!facadeComparison && !libertyCapture && pressureLevel==0)
         encoder.setFragmentTexture(sourceArtwork.billboards,index:3)
         encoder.setFragmentTexture(sourceArtwork.plates,index:4)
         encoder.setFragmentTexture(sourceArtwork.stores,index:5)
@@ -2119,7 +2123,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let sceneryGPU=sceneryBuffers.values.reduce(0){$0+$1.length}+sceneryAttributeBuffers.values.reduce(0){$0+$1.length}+sceneryMaterials.bytes
             let streetGPU=streetBuffers.values.reduce(0){$0+$1.length}
             let massGPU=(massBuffer?.length ?? 0)+(skylineBuffer?.length ?? 0)
-            nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
+            nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)+(streetMaterials?.bytes ?? 0)
             let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
             let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
             coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)+(sedanPilot?.residentBytes ?? 0)+(mobilityPilot?.renderer.residentBytes ?? 0)+(trafficTaxi?.residentBytes ?? 0)+(trafficBus?.residentBytes ?? 0)+(trafficSedan?.residentBytes ?? 0)+(trafficSUV?.residentBytes ?? 0)

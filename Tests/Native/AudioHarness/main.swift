@@ -94,3 +94,8 @@ check(!contacts.submitContact(gain:0.18,receipt:3,epoch:7,encodedAt:10.42,now:10
 check(contacts.setActive(false,epoch:8),"freeze contact scope")
 check(!contacts.submitContact(gain:0.18,receipt:4,epoch:7,encodedAt:10.44,now:10.45),"stale epoch rejected")
 print("V14 GPU-qualified foot contact mailbox, deduplication, expiry and perspective fallback PASS")
+
+precondition(V14AudioPreferences.authoredMusicIndex(zone:.outdoor,count:2)==0)
+precondition(V14AudioPreferences.authoredMusicIndex(zone:.cabin,count:2)==1)
+precondition(V14AudioPreferences.authoredMusicIndex(zone:.cabin,count:1)==0)
+print("V14_AUTHORED_MUSIC_SELECTION PASS")

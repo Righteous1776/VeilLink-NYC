@@ -198,6 +198,7 @@ struct V14AudioPreferences {
     static func bounded(_ x:Double)->Float{Float(x.isFinite ? max(0,min(1,x)):0)}
     static var effects:Float{bounded(UserDefaults.standard.object(forKey:effectsKey) as? Double ?? 0.70)}
     static var music:Float{UserDefaults.standard.bool(forKey:musicEnabledKey) ? bounded(UserDefaults.standard.object(forKey:musicKey) as? Double ?? 0.20):0}
+    static func authoredMusicIndex(zone:V13AcousticZone,count:Int)->Int{count>1 && zone == .cabin ? 1:0}
     static func stepLength(_ speed:Double)->Double{
         let t=Double(V12AudioMixer.unit((abs(speed)-1.9)/1.7))
         return 0.63+0.25*t*t*(3-2*t)

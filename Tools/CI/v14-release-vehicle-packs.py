@@ -11,6 +11,8 @@ PACKS=(
     ('V14TrafficLOD2','traffic-lod2',False),
     ('V14SUVLOD2','suv-lod2',True),
 )
+STREET='V14StreetAudio'
+ROOTS=tuple(x[0] for x in PACKS)+(STREET,)
 def require(ok,message):
     if not ok: raise ValueError(message)
 def digest(p):
@@ -34,11 +36,15 @@ def expected():
             else:
                 result[(prefix/'textures'/'GPU_TEXTURE_MANIFEST.json').as_posix()]=hashlib.sha256((json.dumps(r['textureManifest'],sort_keys=True,separators=(',',':'))+'\n').encode()).hexdigest()
                 result[(prefix/'PROVENANCE.json').as_posix()]=hashlib.sha256((json.dumps({k:v for k,v in r.items() if k!='textureManifest'},indent=2)+'\n').encode()).hexdigest()
+    source=HERE/'v14-street-audio-lock.json'
+    for row in json.loads(source.read_text())['files']:
+        result[STREET+'/'+row['path']]=row['sha256']
+    result[STREET+'/PROVENANCE.json']=digest(source)
     return result
 def verify(root):
     wanted=expected()
     actual={}
-    for name,_,_ in PACKS:
+    for name in ROOTS:
         folder=root/name
         require(folder.is_dir() and not folder.is_symlink(),str(folder))
         for p in sorted(folder.rglob('*')):
@@ -60,6 +66,7 @@ def build(staging,followup,out):
         target=Path(tmp)/'packs';target.mkdir()
         for name,stem,extra in PACKS:
             subprocess.run([sys.executable,str(HERE/('stage-v14-'+stem+'.py')),str(followup if extra else staging),str(target/name)],check=True)
+        subprocess.run([sys.executable,str(HERE/'stage-v14-street-audio.py'),str(followup.parent),str(target/STREET)],check=True)
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
         target.rename(out)
@@ -68,15 +75,15 @@ def install(src,dest):
     report=verify(src)
     require(report==json.loads((src/'V14VehiclePackReport.json').read_text()),'pack report mismatch')
     require(dest.is_dir() and not dest.is_symlink(),'invalid destination')
-    for name,_,_ in PACKS:require(not (dest/name).exists(),'pack already present: '+name)
+    for name in ROOTS:require(not (dest/name).exists(),'pack already present: '+name)
     # Stage all folders before installing, with cleanup on any failure.
     added=[]
     try:
         with tempfile.TemporaryDirectory(dir=dest) as tmp:
             temp=Path(tmp)
-            for name,_,_ in PACKS:shutil.copytree(src/name,temp/name)
+            for name in ROOTS:shutil.copytree(src/name,temp/name)
             require(verify(temp)==report,'copy mismatch')
-            for name,_,_ in PACKS:
+            for name in ROOTS:
                 (temp/name).rename(dest/name);added.append(dest/name)
         require(verify(dest)==report,'installed digest mismatch')
     except BaseException:

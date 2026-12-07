@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 
 /// One serial owner for AVAudioEngine; scoped coalesced state and transient mailbox.
 /// Audio failures never change game readiness. No mic, network, or background mode.
@@ -26,6 +27,11 @@ final class V12CityAudio {
     private var beds:[AVAudioPlayerNode]=[]
     private var foot:AVAudioPlayerNode?
     private var musicNode:AVAudioPlayerNode?
+    private var authoredMusic:[AVAudioPlayer]=[]
+    private var fieldAudio:[AVAudioPlayer]=[]
+    private var selectedMusic:Int?,activeField:Int?
+    private var lastZone:V13AcousticZone?
+    private var fieldVisit=0
     private var footBuffer:AVAudioPCMBuffer?
     private var tokens:[NSObjectProtocol]=[]
     private var failed=false
@@ -140,12 +146,73 @@ final class V12CityAudio {
         rotor?.node.volume=frame.playerKind==2 ? frame.playerGain*effects:0
         rotor?.pitch.rate=0.95+frame.playerRate*0.08
         if beds.count==4{beds[0].volume=frame.wind*effects;beds[1].volume=frame.rain*effects;beds[2].volume=frame.traffic*effects;beds[3].volume=frame.roomGain*effects}
-        musicNode?.volume=V14AudioPreferences.music*0.45
+        updateAuthoredBeds(frame:frame,effects:effects)
         if packet.step>0,let foot,let footBuffer {
             foot.volume=packet.step*effects
             foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
             if !foot.isPlaying {foot.play()}
         }
+    }
+    // Each recording stays compressed; AVAudioPlayer handles decode/looping
+    // independently of the 24 kHz mono spatial engine.
+    private func updateAuthoredBeds(frame:V12AudioFrame,effects:Float){
+        let musicGain=V14AudioPreferences.music*0.45
+        if authoredMusic.isEmpty{musicNode?.volume=musicGain}
+        else{
+            musicNode?.volume=0
+            let next=V14AudioPreferences.authoredMusicIndex(zone:frame.zone,count:authoredMusic.count)
+            if selectedMusic != next{for p in authoredMusic{p.stop();p.currentTime=0};selectedMusic=next}
+            let p=authoredMusic[next];p.volume=musicGain
+            if musicGain>0{if !p.isPlaying{p.play()}}
+            else if p.isPlaying{p.pause()}
+        }
+        // The existing simulated exhibit platform is not a real MTA route.
+        // Play a field recording on entry, not a synthetic train event.
+        if frame.zone != lastZone{
+            for p in fieldAudio{p.stop();p.currentTime=0}
+            activeField=nil
+            if frame.zone == .platform && !fieldAudio.isEmpty{
+                activeField=fieldVisit % fieldAudio.count;fieldVisit+=1
+                let p=fieldAudio[activeField!];p.volume=effects*0.22
+                if effects>0{p.play()}
+            }
+            lastZone=frame.zone
+        }
+        if let activeField{fieldAudio[activeField].volume=effects*0.22}
+    }
+    private static let authoredRoot=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V14StreetAudio/audio",isDirectory:true)
+    private func verified(_ path:String,bytes:Int,sha:String)throws->URL{
+        let url=Self.authoredRoot.appendingPathComponent(path)
+        let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard v.isRegularFile==true,v.isSymbolicLink != true,v.fileSize==bytes else{throw AudioError.format}
+        let data=try Data(contentsOf:url,options:.mappedIfSafe)
+        guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==sha else{throw AudioError.format}
+        return url
+    }
+    private func recording(_ path:String,bytes:Int,sha:String,loop:Bool)->AVAudioPlayer?{
+        do{
+            let p=try AVAudioPlayer(contentsOf:verified(path,bytes:bytes,sha:sha))
+            p.numberOfLoops=loop ? -1:0;p.volume=0
+            guard p.prepareToPlay() else{throw AudioError.format}
+            journal.record("v14AudioAsset","verified "+path);return p
+        }catch{journal.record("v14AudioAsset","fallback "+path);return nil}
+    }
+    private func rainBuffer(format:AVAudioFormat)->AVAudioPCMBuffer?{
+        do{
+            let url=try verified("rain-loop.pcm",bytes:4229376,sha:"a4592003e01748b3886f7690e02489e59f3fbdbb23bab17140fea07e7d576bf9")
+            let data=try Data(contentsOf:url,options:.mappedIfSafe)
+            let frames=data.count/2
+            guard let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(frames)),let channel=buffer.floatChannelData?[0] else{throw AudioError.format}
+            data.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+                for i in 0..<frames{
+                    let u=UInt16(raw[i*2]) | UInt16(raw[i*2+1])<<8
+                    channel[i]=Float(Int16(bitPattern:u))/32768
+                }
+            }
+            buffer.frameLength=AVAudioFrameCount(frames)
+            journal.record("v14AudioAsset","verified rain-loop.pcm")
+            return buffer
+        }catch{journal.record("v14AudioAsset","procedural rain fallback");return nil}
     }
     private func publishDeviceAudio(){
         let outputs=AVAudioSession.sharedInstance().currentRoute.outputs
@@ -158,6 +225,8 @@ final class V12CityAudio {
         journal.deviceTrace.audio(.init(epoch:journal.scope(),outputTypes:outputs.map{$0.portType.rawValue},routeSpatial:outputs.contains{$0.isSpatialAudioEnabled},headTrackingRequested:tracking,engineRunning:engine?.isRunning==true,wanted:isWanted,interrupted:interrupted))
     }
     private func teardown(){
+        for p in authoredMusic+fieldAudio{p.stop()}
+        authoredMusic=[];fieldAudio=[];selectedMusic=nil;activeField=nil;lastZone=nil
         engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil;musicNode=nil
         publishDeviceAudio()
     }
@@ -193,6 +262,9 @@ final class V12CityAudio {
                 samples.withUnsafeBufferPointer{if let p=$0.baseAddress{channel.update(from:p,count:$0.count)}}
                 buffers[kind]=buffer
             }
+            if let rain=rainBuffer(format:format){buffers[.rain]=rain}
+            authoredMusic=[recording("bgm/eat.m4a",bytes:3107381,sha:"b3e3f02fae299e987930924e63e4462382532fe8c32a7f0f37279a15136487dc",loop:true),recording("bgm/synth-wave.m4a",bytes:3144215,sha:"04b9eec501498fa766ae206a10da568269a3b2f6a6740cfa36a2de3a1fcceb8e",loop:true)].compactMap{$0}
+            fieldAudio=[recording("subway/r160-approach-and-stop.m4a",bytes:367534,sha:"83561a446d8881218dfa8beda6bf62c5990deadd248e5f0fc5ed93eea26256fe",loop:false),recording("subway/nyc-subway-field-recording.m4a",bytes:29103,sha:"251834068e75dc3a434002f7844c9bdb486b13fffd2f8bc89bcb1dc66b0eb7eb",loop:false)].compactMap{$0}
             graph.attach(env);graph.connect(env,to:graph.mainMixerNode,format:nil)
             env.distanceAttenuationParameters.distanceAttenuationModel = .inverse
             env.distanceAttenuationParameters.referenceDistance=5

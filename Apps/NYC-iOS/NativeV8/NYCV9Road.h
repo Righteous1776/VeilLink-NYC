@@ -21,7 +21,22 @@ inline float3 roadMasks(float field,float w){
                   smoothstep(level,level+.022,field)*smoothstep(.1,.22,w),
                   smoothstep(.2,.8,w));
 }
-inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight,constant V9Environment &e,float time,float rain){
+struct V14SurfaceSample {float3 color,normal,arm;float weight;};
+inline V14SurfaceSample v14SurfaceSample(float2 p,float3 view,float enabled,texture2d<float> color,texture2d<float> normal,texture2d<float> arm,float metres){
+    V14SurfaceSample s={float3(0),float3(0,0,1),float3(1,1,0),0};
+    if(enabled<.5f)return s;
+    constexpr sampler sam(address::repeat,filter::linear,mip_filter::linear);
+    float2 uv=p/metres;
+    s.color=color.sample(sam,uv).rgb;
+    s.normal=normal.sample(sam,uv).xyz*2-1;
+    s.arm=arm.sample(sam,uv).rgb;
+    s.weight=.55f*(1-smoothstep(22.0f,85.0f,length(view)));
+    return s;
+}
+inline float3 v14SurfaceNormal(float3 n,V14SurfaceSample s,float amount){
+    return normalize(n+float3(s.normal.x,0,-s.normal.y)*s.weight*amount);
+}
+inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float wetness,thread float &reflectionWeight,constant V9Environment &e,float time,float rain,V14SurfaceSample surface){
     float coverage=v13SpatialCoverage(p,time);
     if(rain>.002f){rain*=coverage;}
     float3 wet=roadMasks(roadField(p),wetness);
@@ -46,8 +61,11 @@ inline float3 roadRadiance(float2 p,float3 n,float3 viewVector,float vis,float w
     float2 cell=floor(p/14),center=(cell+float2(roadHash(cell+13.7),roadHash(cell+29.1))*.6+.2)*14;
     float md=length(p-center),mh=(1-smoothstep(.52,.60,md))*step(.66,roadHash(cell))*detail;
     base=mix(base,v9EnvRGB(0x4a433c)*(sin(md*36)*.15+.85),mh);
+    base=mix(base,surface.color,surface.weight)*mix(1.0f,surface.arm.r,surface.weight*.5f);
     base*=mix(mix(1.0,.72,damp),.60,puddle)*mix(1.0,.8,film);
-    float rough=mix(mix(.94,.38,max(film*.9,damp*.8)),.1,puddle);
+    float dryRough=mix(.94f,clamp(surface.arm.g,.25f,1.0f),surface.weight);
+    float rough=mix(mix(dryRough,.38,max(film*.9,damp*.8)),.1,puddle);
+    n=v14SurfaceNormal(n,surface,.7f*(1-puddle)*(1-film*.6f));
     float3 view=normalize(viewVector);
     float fresnel=pow(1-saturate(view.y),5.0f)*.98+.02;
     float metal=clamp(fresnel*1.6,0.0,.85)*max(puddle,film*.6);

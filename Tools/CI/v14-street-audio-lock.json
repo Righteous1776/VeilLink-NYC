@@ -1,0 +1,433 @@
+{
+  "schema": 1,
+  "stagingCommit": "0f6d24334c262ffb4f2e2db8df3977c9d0acc3ef",
+  "files": [
+    {
+      "path": "materials/road-patched/color.jpg",
+      "bytes": 988387,
+      "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+      "role": "color",
+      "colorSpace": "sRGB",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/road-patched/color.jpg",
+      "sourceGroup": "road-patched",
+      "source": [
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+          "bytes": 687416,
+          "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 789780,
+          "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/road-patched/normal.jpg",
+      "bytes": 1956636,
+      "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+      "role": "normal",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/road-patched/normal.jpg",
+      "sourceGroup": "road-patched",
+      "source": [
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+          "bytes": 687416,
+          "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 789780,
+          "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/road-patched/arm.png",
+      "bytes": 2006772,
+      "sha256": "0c2a7845a813ff2d935f6ef4be68e667221877a6d49ef465bdec00981cef4328",
+      "role": "ao-roughness-metalness",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "metalness": 0,
+      "aoDefault": null,
+      "sourcePath": "converted-v14-p0/materials/road-patched/arm.png",
+      "sourceGroup": "road-patched",
+      "source": [
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Color.jpg",
+          "bytes": 988387,
+          "sha256": "f08cb0c8a633af95e2fe9e6abdb41da89e518d4a56c63d63b4fd409a5cdc0a56",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_NormalGL.jpg",
+          "bytes": 1956636,
+          "sha256": "bf30656fcf6c5c0557232bbdec7d4994a459b809363d73b85c57e2cb3b84722f",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_Roughness.jpg",
+          "bytes": 687416,
+          "sha256": "44b6fc5337a255e14e090964f2ed5408a67ad4859a6705c9b06bb7a96d9a6daa",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/patched-asphalt/Road015C_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 789780,
+          "sha256": "9f829c5a60902fa8004712971c835d4e0ea6d3c21f6bdb024f182a2cf091f26d",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/sidewalk/color.jpg",
+      "bytes": 1052909,
+      "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+      "role": "color",
+      "colorSpace": "sRGB",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/sidewalk/color.jpg",
+      "sourceGroup": "sidewalk",
+      "source": [
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+          "bytes": 541803,
+          "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/sidewalk/normal.jpg",
+      "bytes": 1212387,
+      "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+      "role": "normal",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/sidewalk/normal.jpg",
+      "sourceGroup": "sidewalk",
+      "source": [
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+          "bytes": 541803,
+          "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/sidewalk/arm.png",
+      "bytes": 759432,
+      "sha256": "a3d96a561285a8849540c63a7ecceadb8c018ade5dcc6a8e1a3b1f4323102a14",
+      "role": "ao-roughness-metalness",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "metalness": 0,
+      "aoDefault": 255,
+      "sourcePath": "converted-v14-p0/materials/sidewalk/arm.png",
+      "sourceGroup": "sidewalk",
+      "source": [
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_diff_1k.jpg",
+          "bytes": 1052909,
+          "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_nor_gl_1k.jpg",
+          "bytes": 1212387,
+          "sha256": "26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "materials/concrete-sidewalk/concrete_pavement_02_rough_1k.jpg",
+          "bytes": 541803,
+          "sha256": "966ee3d1a6d343e5e72d5536fde7c04ecd32e6e95efc879a102effc527f5b679",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/Asphalt021/color.jpg",
+      "bytes": 1352932,
+      "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+      "role": "color",
+      "colorSpace": "sRGB",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/Asphalt021/color.jpg",
+      "sourceGroup": "Asphalt021",
+      "source": [
+        {
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/Asphalt021/normal.jpg",
+      "bytes": 2135214,
+      "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+      "role": "normal",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "sourcePath": "converted-v14-p0/materials/Asphalt021/normal.jpg",
+      "sourceGroup": "Asphalt021",
+      "source": [
+        {
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "materials/Asphalt021/arm.png",
+      "bytes": 2014747,
+      "sha256": "96d95093875f08d36d10da05102880267c2136014dbb7c74a5bad58ab3ca0a73",
+      "role": "ao-roughness-metalness",
+      "colorSpace": "linear",
+      "width": 1024,
+      "height": 1024,
+      "metalness": 0,
+      "aoDefault": null,
+      "sourcePath": "converted-v14-p0/materials/Asphalt021/arm.png",
+      "sourceGroup": "Asphalt021",
+      "source": [
+        {
+          "path": "Asphalt021_1K-JPG_Color.jpg",
+          "bytes": 1352932,
+          "sha256": "647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_NormalGL.jpg",
+          "bytes": 2135214,
+          "sha256": "07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_Roughness.jpg",
+          "bytes": 717506,
+          "sha256": "edb671e0ac9fb49e77a0bfdd9252b3826ca64aac526557d0f4501220c8051ec5",
+          "license": "CC0-1.0"
+        },
+        {
+          "path": "Asphalt021_1K-JPG_AmbientOcclusion.jpg",
+          "bytes": 833437,
+          "sha256": "044d294d0e1e1925b4ba5b3a73af2b32129529e700710d88eaebe7fe9ffc7867",
+          "license": "CC0-1.0"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "audio/rain-loop.pcm",
+      "bytes": 4229376,
+      "sha256": "a4592003e01748b3886f7690e02489e59f3fbdbb23bab17140fea07e7d576bf9",
+      "format": "pcm_s16le",
+      "sampleRate": 24000,
+      "channels": 1,
+      "frames": 2114688,
+      "loop": true,
+      "overlapFrames": 12000,
+      "seamDelta": 449,
+      "sourcePath": "converted-v14-p0/audio/rain-loop.pcm",
+      "sourceGroup": "rain-ambience",
+      "source": [
+        {
+          "path": "ambience/rain-loop.ogg",
+          "bytes": 1593741,
+          "sha256": "ae578791d46218d180a0e3aebefb5d621dbdd3f1627899c25210379f57d480b0",
+          "license": "CC0-1.0",
+          "author": "Kresiek The Furry",
+          "source": "https://opengameart.org/content/amb-rain-loop-1",
+          "durationSeconds": 88.61,
+          "codec": "vorbis"
+        }
+      ],
+      "archive": null
+    },
+    {
+      "path": "audio/bgm/synth-wave.m4a",
+      "sha256": "04b9eec501498fa766ae206a10da568269a3b2f6a6740cfa36a2de3a1fcceb8e",
+      "source_sha256": "d09b65f3cc1d5306c318bdf27622cc99feb3edb0b7483c463dc38b3432aa9827",
+      "bytes": 3144215,
+      "duration_seconds": 192.05,
+      "source": "https://opengameart.org/node/100180",
+      "author": "Pro Sensory",
+      "license": "CC0-1.0",
+      "changes": "Transcoded to AAC; no edits",
+      "use": "Night driving",
+      "codec_name": "aac",
+      "sample_rate": "44100",
+      "channels": 2,
+      "sourcePath": "bgm/synth-wave.m4a",
+      "archive": "V14_BATCH13_BGM_SFX.zip"
+    },
+    {
+      "path": "audio/bgm/eat.m4a",
+      "bytes": 3107381,
+      "sha256": "b3e3f02fae299e987930924e63e4462382532fe8c32a7f0f37279a15136487dc",
+      "source_sha256": "b48179151e77efc01b858bf564d5ec76f5d2f33475502c47b5c94627ec2e121c",
+      "source": "https://opengameart.org/content/funk-collection",
+      "author": "Holizna",
+      "license": "CC0-1.0",
+      "use": "Daytime driving / radio candidate",
+      "changes": "Full track transcoded to AAC",
+      "duration_seconds": 179.51,
+      "codec_name": "aac",
+      "sample_rate": "44100",
+      "channels": 2,
+      "archive_member": "Funk ( Collection )/01 HoliznaCC0 - Eat.mp3.ogg",
+      "archive_sha256": "215f063fb3d8ab561d50e6c43dceab05d9547ed670e5279d6fc0388943311117",
+      "sourcePath": "bgm/eat.m4a",
+      "archive": "V14_BATCH14_NYC_FIELD_AUDIO.zip"
+    },
+    {
+      "path": "audio/subway/r160-approach-and-stop.m4a",
+      "bytes": 367534,
+      "sha256": "83561a446d8881218dfa8beda6bf62c5990deadd248e5f0fc5ed93eea26256fe",
+      "source_sha256": "563e39a66cc58752c0ed5b8cc7a8fe787ea257675ef0e0cca8fc29441dd5904e",
+      "source": "https://commons.wikimedia.org/wiki/File:R160_NYC_Subway_Train_is_coming_to_stop.webm",
+      "author": "GK tramrunner RU",
+      "license": "CC-BY-SA-4.0",
+      "use": "NYC R160 train approach and stop field audio.",
+      "changes": "Audio extracted from original video and transcoded to AAC; full audio track.",
+      "duration_seconds": 22.59,
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "sourcePath": "subway/r160-approach-and-stop.m4a",
+      "archive": "V14_BATCH14_NYC_FIELD_AUDIO.zip"
+    },
+    {
+      "path": "audio/subway/nyc-subway-field-recording.m4a",
+      "bytes": 29103,
+      "sha256": "251834068e75dc3a434002f7844c9bdb486b13fffd2f8bc89bcb1dc66b0eb7eb",
+      "source_sha256": "17fb6bf9dc0533eb7084465870ccaa5a7ba1443150ea3777711c9431c9585fd2",
+      "source": "https://commons.wikimedia.org/wiki/File:Subway.webm",
+      "author": "Nitchafame",
+      "license": "CC-BY-SA-4.0",
+      "use": "General NYC subway field audio; line and station not verified.",
+      "changes": "Audio extracted from original video and transcoded to AAC; full audio track.",
+      "duration_seconds": 59.94,
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "sourcePath": "subway/nyc-subway-field-recording.m4a",
+      "archive": "V14_BATCH14_NYC_FIELD_AUDIO.zip"
+    }
+  ]
+}

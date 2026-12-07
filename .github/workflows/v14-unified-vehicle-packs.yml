@@ -31,6 +31,9 @@ jobs:
           path: followup
           sparse-checkout: |
             third_party/asset_staging/converted-v14-followup
+            third_party/asset_staging/converted-v14-p0
+            third_party/asset_staging/V14_BATCH13_BGM_SFX.zip
+            third_party/asset_staging/V14_BATCH14_NYC_FIELD_AUDIO.zip
       - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks
       - name: Verify real draw plans
         run: |
