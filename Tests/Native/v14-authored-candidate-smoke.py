@@ -38,9 +38,12 @@ try:
         evidence=dict(commit=plist["NYCBuildCommit"],session=session,frames=len(frames),firstFrame=first,failure=failure,observed=maxima,scope="candidate with full installed offline asset roots; unvisited props and vehicles remain unverified")
         evidence["pass"]=bool(session and first and not failure and len(frames)>=3 and maxima["synchronizedSignals"]>0 and maxima["roadMaps"]==1 and maxima["propReady"]==2 and maxima["traffic"]>0)
         evidence["faults"]=faults[-10:]
+        evidence["startupBlocks"]=[l for l in scoped if "V14_STARTUP_BLOCKED" in l or "V14_BOOTSTRAP_PENDING" in l][-20:]
         (out/"candidate-result.json").write_text(json.dumps(evidence,indent=2))
         sim("io",udid,"screenshot",str(out/"candidate-frame.png"),check=False)
         if evidence["pass"] or failure:break
+    if not evidence.get("pass"):
+        for line in evidence.get("startupBlocks",[]):print("V14_STARTUP_DIAGNOSTIC",line,flush=True)
     print("V14_AUTHORED_CANDIDATE",json.dumps(evidence),flush=True)
     assert evidence.get("pass"),"full asset candidate did not prove admission and authored traffic/road draw"
 finally:
