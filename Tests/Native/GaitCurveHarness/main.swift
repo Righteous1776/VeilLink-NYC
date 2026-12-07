@@ -56,3 +56,16 @@ precondition(reversed.index==3)
 for _ in 0..<90{reversed.update(speed:1.55,yawDelta:-0.01,headingError:-0.6,dt:1.0/60,curves:turns)}
 precondition(reversed.index==2 && reversed.weight>0)
 print("V14 four authored turns native selection, nonlooping interpolation and fade PASS",samples)
+
+for c in turns.turns{
+    var held=V14TurnPlayback()
+    let speed=c.mode=="walk" ? 1.55:0.0
+    for _ in 0..<600{
+        held.update(speed:speed,yawDelta:Double(c.direction)*0.04,headingError:Double(c.direction)*0.5,dt:1.0/60,curves:turns)
+    }
+    precondition(held.index==nil && held.weight==0,"completed transition retriggered during held turn")
+    held.update(speed:speed,yawDelta:0,headingError:0,dt:1.0/60,curves:turns)
+    held.update(speed:speed,yawDelta:Double(c.direction)*0.04,headingError:Double(c.direction)*0.5,dt:1.0/60,curves:turns)
+    precondition(held.index==turns.index(walking:c.mode=="walk",direction:c.direction))
+}
+print("V14 sustained turn single-shot completion and rearm PASS")

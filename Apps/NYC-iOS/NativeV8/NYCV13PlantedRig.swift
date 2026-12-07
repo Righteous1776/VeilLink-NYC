@@ -100,7 +100,7 @@ struct V14TurnCurves:Decodable {
 struct V14TurnPlayback {
     private(set) var index:Int?
     private(set) var progress=0.0,weight=0.0
-    private var direction=0
+    private var direction=0,completedDirection=0
     private var walking=false
     mutating func update(speed:Double,yawDelta:Double,headingError:Double,dt:Double,curves:V14TurnCurves?){
         guard let curves,[speed,yawDelta,headingError,dt].allSatisfy({$0.isFinite}),dt>0,dt<=0.1 else{self=Self();return}
@@ -110,13 +110,15 @@ struct V14TurnPlayback {
         // Hold the current source through the turn. Mode changes/reversals
         // retire its influence before selecting another transition.
         let moving=walking ? speed>=0.22:speed>=0.42
-        let desired=active ? curves.index(walking:moving,direction:sign):nil
+        if !active || completedDirection != sign{completedDirection=0}
+        let desired=active && completedDirection==0 ? curves.index(walking:moving,direction:sign):nil
         if index==nil,let desired{
             index=desired;direction=sign;walking=moving;progress=0
         }
-        let matches=active && desired==index
+        let matches=active && index != nil && desired==index
         if let i=index,curves.turns.indices.contains(i),matches{
             progress=min(1,progress+max(0,yawDelta*Double(direction))/curves.turns[i].angleRadians)
+            if progress>=1{completedDirection=direction}
         }
         let target=matches && progress<1 ? 0.60:0.0
         weight+=(target-weight)*(1-exp(-dt/(target>weight ? 0.14:0.10)))
