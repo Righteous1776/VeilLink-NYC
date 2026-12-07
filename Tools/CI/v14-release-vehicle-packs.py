@@ -12,12 +12,13 @@ PACKS=(
     ('V14SUVLOD2','suv-lod2',True),
 )
 STREET='V14StreetAudio'
-ROOTS=tuple(x[0] for x in PACKS)+(STREET,)
+INFRA='V14Infrastructure'
+ROOTS=tuple(x[0] for x in PACKS)+(STREET,INFRA)
 def require(ok,message):
     if not ok: raise ValueError(message)
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
-def expected():
+def expected(root):
     result={}
     for name,stem,followup in PACKS:
         lock=json.loads((HERE/('v14-'+stem+'-lock.json')).read_text())
@@ -40,9 +41,21 @@ def expected():
     for row in json.loads(source.read_text())['files']:
         result[STREET+'/'+row['path']]=row['sha256']
     result[STREET+'/PROVENANCE.json']=digest(source)
+    manifest=root/INFRA/'INFRASTRUCTURE.json'
+    j=json.loads(manifest.read_text())
+    require(j['schema']==1 and len(j['rows'])==1,'hydrant manifest')
+    row=j['rows'][0]
+    pin=json.loads((HERE/'v14-infrastructure-lock.json').read_text())
+    raw=next(f for g in pin['groups'] if g['id']=='fire-hydrant' for f in g['files'] if f['path'].endswith('.gltf'))
+    require(row['id']=='fire-hydrant' and row['path']=='fire-hydrant.meshbin' and row['sourceSHA256']==raw['sha256'],'hydrant source')
+    require(0<row['vertices']<=300000 and row['vertices']%3==0 and row['bytes']==row['vertices']*16 and row['triangles']==row['vertices']//3,'hydrant extent')
+    require(len(row['fitSize'])==3 and all(0<x<=y+1e-6 for x,y in zip(row['fitSize'],[.52,.85,.52])),'hydrant fit')
+    require((root/INFRA/row['path']).stat().st_size==row['bytes'],'hydrant length')
+    result[INFRA+'/'+row['path']]=row['sha256']
+    result[INFRA+'/INFRASTRUCTURE.json']=digest(manifest)
     return result
 def verify(root):
-    wanted=expected()
+    wanted=expected(root)
     actual={}
     for name in ROOTS:
         folder=root/name
@@ -59,7 +72,7 @@ def verify(root):
         require(wanted[rel] is None or wanted[rel]==h,'V14 pack digest mismatch: '+rel)
         rows.append(dict(name=rel,bytes=p.stat().st_size,sha256=h))
     return dict(schema=1,files=rows,bytes=sum(r['bytes'] for r in rows))
-def build(staging,followup,out):
+def build(staging,followup,out,infra):
     require(not out.exists(),'new output required')
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -67,6 +80,11 @@ def build(staging,followup,out):
         for name,stem,extra in PACKS:
             subprocess.run([sys.executable,str(HERE/('stage-v14-'+stem+'.py')),str(followup if extra else staging),str(target/name)],check=True)
         subprocess.run([sys.executable,str(HERE/'stage-v14-street-audio.py'),str(followup.parent),str(target/STREET)],check=True)
+        (target/INFRA).mkdir()
+        all_rows=json.loads((infra/'INFRASTRUCTURE.json').read_text())
+        row=next(x for x in all_rows['rows'] if x['id']=='fire-hydrant')
+        shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
+        (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=[row]),indent=2)+'\n')
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
         target.rename(out)
@@ -93,10 +111,10 @@ def install(src,dest):
 def main():
     parser=argparse.ArgumentParser()
     sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('build');p.add_argument('staging',type=Path);p.add_argument('followup',type=Path);p.add_argument('out',type=Path)
+    p=sub.add_parser('build');p.add_argument('staging',type=Path);p.add_argument('followup',type=Path);p.add_argument('out',type=Path);p.add_argument('infra',type=Path)
     p=sub.add_parser('install');p.add_argument('src',type=Path);p.add_argument('dest',type=Path)
     p=sub.add_parser('verify');p.add_argument('root',type=Path)
     a=parser.parse_args()
-    report=build(a.staging,a.followup,a.out) if a.cmd=='build' else install(a.src,a.dest) if a.cmd=='install' else verify(a.root)
+    report=build(a.staging,a.followup,a.out,a.infra) if a.cmd=='build' else install(a.src,a.dest) if a.cmd=='install' else verify(a.root)
     print('V14_RELEASE_VEHICLE_PACKS PASS',len(report['files']),'files',report['bytes'],'bytes')
 if __name__=='__main__':main()

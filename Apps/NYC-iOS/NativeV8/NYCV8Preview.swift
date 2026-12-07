@@ -1136,7 +1136,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+(streetMaterials?.trackedResources ?? [])
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()

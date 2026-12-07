@@ -9,6 +9,8 @@ on:
       - 'Tools/CI/v14-*-lock.json'
       - 'Tools/CI/stage-v14-*.py'
       - 'Tools/CI/v14-release-vehicle-packs.py'
+      - 'Tools/CI/prepare-v14-infrastructure.py'
+      - 'Tools/CI/convert-v14-infrastructure.mjs'
       - 'Tests/Native/VehicleDrawPlanHarness/main.swift'
 permissions:
   contents: read
@@ -27,14 +29,23 @@ jobs:
             third_party/asset_staging/converted-v14-textures
       - uses: actions/checkout@v4
         with:
-          ref: 0f6d24334c262ffb4f2e2db8df3977c9d0acc3ef
+          ref: 4a622a29ca0f80b38d70b62d4d24ac680252f77a
           path: followup
           sparse-checkout: |
             third_party/asset_staging/converted-v14-followup
             third_party/asset_staging/converted-v14-p0
             third_party/asset_staging/V14_BATCH13_BGM_SFX.zip
             third_party/asset_staging/V14_BATCH14_NYC_FIELD_AUDIO.zip
-      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks
+            third_party/asset_staging/V14_BATCH08_NYC_REALISTIC_ASSETS.zip
+            third_party/asset_staging/V14_BATCH10_STREET_INFRASTRUCTURE.zip
+            third_party/asset_staging/V14_BATCH12_NYC_SUBWAY_ALLEY.zip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 Tools/CI/prepare-v14-infrastructure.py followup/third_party/asset_staging Build/V14InfraSource
+      - run: node Tools/CI/convert-v14-infrastructure.mjs Build/V14InfraSource Build/V14Infrastructure
+      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure
       - name: Verify real draw plans
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-plans

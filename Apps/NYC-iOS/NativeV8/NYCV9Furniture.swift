@@ -55,15 +55,50 @@ private final class V9FurnitureAssets {
         index=idx
     }
 }
+private final class V14HydrantGeometry {
+    struct Manifest:Decodable {
+        struct Row:Decodable {let id,path,sha256,sourceSHA256:String;let bytes,vertices,triangles:Int;let fitSize:[Double]}
+        let schema:Int;let rows:[Row]
+    }
+    let mesh:MTLBuffer,vertices:Int
+    init(device:MTLDevice,directory:URL)throws{
+        let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
+        let manifestURL=root.appendingPathComponent("INFRASTRUCTURE.json")
+        guard let size=try manifestURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32768 else{throw V8PackError.invalid("hydrant manifest size")}
+        let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:manifestURL))
+        guard manifest.schema==1,manifest.rows.count==1,let row=manifest.rows.first,
+              row.id=="fire-hydrant",row.path=="fire-hydrant.meshbin",
+              row.sourceSHA256=="aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0",
+              row.vertices>0,row.vertices<=300000,row.vertices%3==0,row.bytes==row.vertices*16,row.triangles==row.vertices/3,
+              row.fitSize.count==3,zip(row.fitSize,[0.52,0.85,0.52]).allSatisfy({$0.0.isFinite && $0.0>0 && $0.0<=$0.1+0.000001})
+        else{throw V8PackError.invalid("hydrant metadata")}
+        let url=root.appendingPathComponent(row.path)
+        guard try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==row.bytes else{throw V8PackError.invalid("hydrant bytes")}
+        let data=try Data(contentsOf:url,options:.mappedIfSafe)
+        guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==row.sha256 else{throw V8PackError.invalid("hydrant digest")}
+        guard let buffer=data.withUnsafeBytes({p -> MTLBuffer? in
+            guard let base=p.baseAddress else{return nil}
+            return device.makeBuffer(bytes:base,length:data.count,options:.storageModeShared)
+        }) else{throw V8PackError.invalid("hydrant allocation")}
+        mesh=buffer;vertices=row.vertices
+    }
+}
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
     private let loader:V13BootstrapLoader<V9FurnitureAssets>
     private var assets:V9FurnitureAssets?
+    private var hydrantLoader:V13BootstrapLoader<V14HydrantGeometry>?
+    private var hydrant:V14HydrantGeometry?
+    private(set) var authoredHydrantCount=0
+    var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
+        guard let hydrant else{return []}
+        return [.init(object:hydrant.mesh as AnyObject,bytes:hydrant.mesh.length)]
+    }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.mesh.length ?? 0)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
@@ -86,12 +121,17 @@ final class V9FurnitureRenderer {
             }
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
+        if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
+            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(12*1024*1024)},admit:reserveBootstrap,load:{Result{try V14HydrantGeometry(device:device,directory:directory)}})
+        }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0
+        instanceCount=0;authoredHydrantCount=0
         guard let a=assets else{return 0}
+        if pressure>=1{hydrant=nil;hydrantLoader=nil}
+        else if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
         var u=params,m=mode,triangles=0
@@ -108,7 +148,24 @@ final class V9FurnitureRenderer {
                 instanceCount+=count;triangles+=count*t.vertices/3
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
-            if proxy || detail{
+            if t.name=="V14-Curb-Hydrant",let h=hydrant,mode.w<0.5,pressure==0,
+               g.minX<=x+12,g.maxX>=x-12,g.minZ<=z+12,g.maxZ>=z-12{
+                // Only replace exact, visible source instances; preserve all
+                // other original placements and never draw both LODs at once.
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                var start=0
+                for i in 0..<g.count{
+                    let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
+                    if authoredHydrantCount>=2 || dx*dx+dz*dz>144 || (authoredHydrantCount+1)*h.vertices/3>100000{continue}
+                    submit(start,i-start)
+                    encoder.setVertexBuffer(h.mesh,offset:0,index:0)
+                    encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:h.vertices,instanceCount:1)
+                    encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                    instanceCount+=1;triangles+=h.vertices/3;authoredHydrantCount+=1;start=i+1
+                }
+                submit(start,g.count-start)
+            }else if proxy || detail{
                 // Packed Float32 anchor is identical across both LODs.
                 // No discarded LOD vertices are submitted.
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)

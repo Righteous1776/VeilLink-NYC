@@ -1,0 +1,38 @@
+name: V14 Street Infrastructure Conversion
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-infrastructure.yml'
+      - 'Tools/CI/v14-infrastructure-lock.json'
+      - 'Tools/CI/prepare-v14-infrastructure.py'
+      - 'Tools/CI/convert-v14-infrastructure.mjs'
+permissions:
+  contents: read
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 4a622a29ca0f80b38d70b62d4d24ac680252f77a
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/V14_BATCH08_NYC_REALISTIC_ASSETS.zip
+            third_party/asset_staging/V14_BATCH10_STREET_INFRASTRUCTURE.zip
+            third_party/asset_staging/V14_BATCH12_NYC_SUBWAY_ALLEY.zip
+            third_party/asset_staging/converted-v14-p0/street
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 Tools/CI/prepare-v14-infrastructure.py staging/third_party/asset_staging Build/V14InfraSource
+      - run: node Tools/CI/convert-v14-infrastructure.mjs Build/V14InfraSource Build/V14Infrastructure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Infrastructure-Geometry
+          path: Build/V14Infrastructure/
+          if-no-files-found: error

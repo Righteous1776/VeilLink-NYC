@@ -1,0 +1,240 @@
+{
+  "schema": 1,
+  "stagingCommit": "4a622a29ca0f80b38d70b62d4d24ac680252f77a",
+  "groups": [
+    {
+      "id": "fire-hydrant",
+      "archive": "V14_BATCH08_NYC_REALISTIC_ASSETS.zip",
+      "source": "https://polyhaven.com/a/fire_hydrant",
+      "files": [
+        {
+          "path": "props/fire-hydrant/fire_hydrant_1k.gltf",
+          "bytes": 20926,
+          "sha256": "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "85c3205fe0cdb2b23390ee1205d035c3"
+        },
+        {
+          "path": "props/fire-hydrant/fire_hydrant.bin",
+          "bytes": 1928772,
+          "sha256": "a3c7ed023bc4aff190902764326e7f83ae1a108f6bac2a1b637c38a8e03eb516",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "636cd237cd1c9a793e3fc3edbf7f6a15"
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_nor_gl_1k.jpg",
+          "bytes": 490552,
+          "sha256": "f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "62f1bb906fddb58f26bf8b2513b972bc",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_diff_1k.jpg",
+          "bytes": 629331,
+          "sha256": "3198cabcaf5107e59109bd07dfe8e4c87b3f0533173d10fafdaf86f8024a291e",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "7a01bfe1ec2235c3ae280544b258d16c",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_arm_1k.jpg",
+          "bytes": 665642,
+          "sha256": "9c46b014735a4e8df5a80e4c030ddb321c9aeaa715ad4ea3eb60e6f0909c9d0a",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "4d593fa44c621a98079ed7c6261af8be",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_aged_nor_gl_1k.jpg",
+          "bytes": 543768,
+          "sha256": "6fadc78fd5d696bf594ff021aaf93a0c6aced761830f9aa6971c51b17c869c35",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "59aa175275e7e15709c586e144b4474c",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_diff_1k.jpg",
+          "bytes": 570746,
+          "sha256": "a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "ecd42c8726c77692c8ff2d5a236896b2",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "path": "props/fire-hydrant/textures/fire_hydrant_arm_1k.jpg",
+          "bytes": 671743,
+          "sha256": "d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d",
+          "source": "https://polyhaven.com/a/fire_hydrant",
+          "author": "Gonçalo Felício / Poly Haven",
+          "license": "CC0-1.0",
+          "upstream_md5": "22a64a6b558956476a5e1140a510704f",
+          "dimensions": [
+            1024,
+            1024
+          ]
+        }
+      ]
+    },
+    {
+      "id": "street_lamp_01",
+      "archive": "V14_BATCH10_STREET_INFRASTRUCTURE.zip",
+      "folder": "street_lamp_01",
+      "source": "https://polyhaven.com/a/street_lamp_01",
+      "author": "Josh Dean / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Freestanding heritage cast-iron lantern for historic blocks, plazas, or park paths.",
+      "files": [
+        {
+          "path": "street_lamp_01/street_lamp_01_1k.gltf",
+          "bytes": 6419,
+          "sha256": "5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8",
+          "upstream_md5": "d29d1fc30bbdad99a58371754f144e65"
+        },
+        {
+          "path": "street_lamp_01/street_lamp_01.bin",
+          "bytes": 748908,
+          "sha256": "c283db9b6d95835d9e8fc1692829acadcb21a0623b2daaa7231cec1440488401",
+          "upstream_md5": "324bc6295e3962322514ddcfc7037b23"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_arm_1k.jpg",
+          "bytes": 664324,
+          "sha256": "4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c",
+          "upstream_md5": "63d980174db10cf22a1b175743c465c9"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_diff_1k.jpg",
+          "bytes": 307889,
+          "sha256": "3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165",
+          "upstream_md5": "82efb7531a25cda3ef8af2aff8ecccf7"
+        },
+        {
+          "path": "street_lamp_01/textures/street_lamp_01_nor_gl_1k.jpg",
+          "bytes": 438623,
+          "sha256": "172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d",
+          "upstream_md5": "c27d8102c7e851a8f0f654bb959b9d67"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/street_lamp_01"
+    },
+    {
+      "id": "modular_fire_escape",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "folder": "modular_fire_escape",
+      "source": "https://polyhaven.com/a/modular_fire_escape",
+      "author": "Juniix / Poly Haven",
+      "license": "CC0-1.0",
+      "use": "Facade-mounted modular stair flights, ladder and grated landings for brick walk-ups.",
+      "files": [
+        {
+          "path": "modular_fire_escape/modular_fire_escape_1k.gltf",
+          "bytes": 13672,
+          "sha256": "3a28e24cf2b6fc32c86f4fd378a372f9c3babfb9c2206036c6276d5bb47df2fd",
+          "upstream_md5": "498464ece6337d8a5fad13b2c52b9a8f"
+        },
+        {
+          "path": "modular_fire_escape/modular_fire_escape.bin",
+          "bytes": 515356,
+          "sha256": "5173033f47b33cbfe47fb38fb18ad99e6d78070ab7e1faf6fcc5a002afe98728",
+          "upstream_md5": "2aec399d6248cb657cd26eaee303e778"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_arm_1k.jpg",
+          "bytes": 711858,
+          "sha256": "ca4ada942209b9b880b180f0646e1bf7c86f46b7599b12ff56b4ef6ad533c44d",
+          "upstream_md5": "db6c25c26dbbd9d1d3aa35b12cd13fe2"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_nor_gl_1k.jpg",
+          "bytes": 939689,
+          "sha256": "d9024407844f8baf514d005354ea4a729aff3659753e36cbab92fb09d0df3565",
+          "upstream_md5": "573666c02d0db273726be7d48b94d32c"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_arm_1k.jpg",
+          "bytes": 732941,
+          "sha256": "b4b65ebcd05e6c4502240a46eebd6535e9f83c0c65e0baaebaf25dae207c7c95",
+          "upstream_md5": "049d55eebf33b1070d189f35e4efaabd"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_02_diff_1k.jpg",
+          "bytes": 615280,
+          "sha256": "9e969f5912b61aee6a6aa6dac3d98a4be3a4c92bf3b8f71e80fedc068493aa18",
+          "upstream_md5": "41d01ed76f372f9671d4bee951c740f7"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_diff_1k.jpg",
+          "bytes": 591379,
+          "sha256": "50b15363269bee95c4c4aeb54a4a4df31a3e52680877fe286259c92885c17b74",
+          "upstream_md5": "b84d59c223b8eae20a322f45304b4096"
+        },
+        {
+          "path": "modular_fire_escape/textures/modular_fire_escape_01_nor_gl_1k.jpg",
+          "bytes": 685951,
+          "sha256": "2db2bfc1d9d487cec32f68a846883ded440a1d10a328d81d8dcc522be45e7734",
+          "upstream_md5": "84dc137a2781b2b3e8b6287e20cd70a6"
+        }
+      ],
+      "upstream_manifest": "https://api.polyhaven.com/files/modular_fire_escape"
+    },
+    {
+      "id": "traffic-signal-mast",
+      "archive": null,
+      "source": "https://tevy.dev/models/traffic-signal-mast",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "path": "converted-v14-p0/street/traffic-signal-mast/lod2.glb",
+          "bytes": 227188,
+          "sha256": "18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",
+          "format": "GLB",
+          "status": "verified_source_only",
+          "nodeNames": [
+            "lamp_1_amber",
+            "lamp_1_green",
+            "lamp_1_red",
+            "lamp_2_amber",
+            "lamp_2_green",
+            "lamp_2_red",
+            "traffic-signal-mast"
+          ],
+          "requiredExtensions": [
+            "EXT_meshopt_compression",
+            "KHR_mesh_quantization",
+            "KHR_texture_basisu"
+          ]
+        }
+      ]
+    }
+  ]
+}

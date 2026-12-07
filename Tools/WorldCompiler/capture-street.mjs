@@ -120,6 +120,9 @@ plugins:[{name:'original-street-capture',setup(b){
       new THREE.CylinderGeometry(.085,.085,.14,12).rotateZ(Math.PI/2).translate(-.18,.015,0),
       new THREE.CylinderGeometry(.065,.065,.045,6).translate(0,.402,0)
     ]), hydrantMat`);
+    // Preserve the original instance matrices; label only the exact source
+    // template so an optional native near-detail asset can replace it.
+    replace('  group.add(hydrantInst);',`  hydrantInst.name='V14-Curb-Hydrant';group.add(hydrantInst);`);
     replace('new THREE.BoxGeometry(0.65, 1.25, 0.65), uspsMat',`mergeGeometries([
       new THREE.BoxGeometry(.61,.81,.61).translate(0,-.11,0),
       new THREE.CylinderGeometry(.305,.305,.61,24,1,false,0,Math.PI).rotateZ(Math.PI/2).translate(0,.295,0),

@@ -1,0 +1,65 @@
+import {readFile,writeFile,mkdir,readdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import * as THREE from 'three';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+const [src,out]=process.argv.slice(2);
+const check=(v,msg)=>{if(!v)throw Error(msg)};
+const sha=b=>createHash('sha256').update(b).digest('hex');
+await MeshoptDecoder.ready;await mkdir(out,{recursive:true});
+const rows=[];
+for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-signal-mast']){
+ const folder=path.join(src,id),files=await readdir(folder);
+ const models=files.filter(n=>/\.(gltf|glb)$/.test(n));check(models.length===1,id+' model');
+ const raw=await readFile(path.join(folder,models[0]));let g,buffers;
+ if(models[0].endsWith('.glb')){
+  check(raw.toString('ascii',0,4)==='glTF'&&raw.readUInt32LE(4)===2&&raw.readUInt32LE(8)===raw.length,'GLB');
+  const n=raw.readUInt32LE(12);g=JSON.parse(raw.subarray(20,20+n));buffers=[raw.subarray(28+n)];
+ }else{
+  g=JSON.parse(raw);buffers=await Promise.all(g.buffers.map(async b=>{
+   check(/^[a-zA-Z0-9_.-]+\.bin$/.test(b.uri),'buffer URI');const data=await readFile(path.join(folder,b.uri));check(data.length===b.byteLength,'buffer length');return data;
+  }));
+ }
+ const decoded=g.bufferViews.map(v=>{
+  const e=v.extensions?.EXT_meshopt_compression;
+  if(e){const source=buffers[e.buffer],start=e.byteOffset??0,size=e.count*e.byteStride;check(size===v.byteLength&&size>0&&size<=64*1024*1024&&start+e.byteLength<=source.length,'meshopt bounds');const result=Buffer.alloc(size);MeshoptDecoder.decodeGltfBuffer(result,e.count,e.byteStride,source.subarray(start,start+e.byteLength),e.mode,e.filter??'NONE');return result;}
+  const b=buffers[v.buffer],off=v.byteOffset??0;check(b&&off>=0&&off+v.byteLength<=b.length,'view bounds');return b.subarray(off,off+v.byteLength);
+ });
+ const formats={5120:[1,'readInt8',127],5121:[1,'readUInt8',255],5122:[2,'readInt16LE',32767],5123:[2,'readUInt16LE',65535],5125:[4,'readUInt32LE',4294967295],5126:[4,'readFloatLE',1]};
+ function accessor(i,components){
+  const a=g.accessors[i],f=formats[a.componentType],v=g.bufferViews[a.bufferView],b=decoded[a.bufferView],offset=a.byteOffset??0,stride=v.byteStride??components*f[0];check(!a.sparse&&a.count>0&&a.count<=1000000&&f&&offset+(a.count-1)*stride+components*f[0]<=b.length,'accessor bounds');
+  return {count:a.count,get:(j,k)=>{check(j>=0&&j<a.count&&k<components,'index bounds');let x=b[f[1]](offset+j*stride+k*f[0]);if(a.normalized&&a.componentType!==5126)x=Math.max(-1,x/f[2]);check(Number.isFinite(x),'finite');return x;}};
+ }
+ const positions=[],names=[],box=new THREE.Box3();
+ const point=new THREE.Vector3();
+ function walk(i,parent,ancestors){
+  check(!ancestors.has(i),'node cycle');const n=g.nodes[i],next=new Set([...ancestors,i]);
+  const local=n.matrix?new THREE.Matrix4().fromArray(n.matrix):new THREE.Matrix4().compose(new THREE.Vector3(...(n.translation??[0,0,0])),new THREE.Quaternion(...(n.rotation??[0,0,0,1])),new THREE.Vector3(...(n.scale??[1,1,1])));
+  const world=parent.clone().multiply(local);if(n.name)names.push(n.name);
+  if(n.mesh!==undefined)for(const p of g.meshes[n.mesh].primitives){
+   check((p.mode??4)===4&&!p.targets,'triangles only');
+   const a=accessor(p.attributes.POSITION,3),idx=p.indices===undefined?null:accessor(p.indices,1),count=idx?.count??a.count;
+   check(count%3===0&&positions.length+count*3<=3000000,'triangle budget');
+   for(let j=0;j<count;j++){
+    const k=idx?idx.get(j,0):j;check(Number.isInteger(k)&&k<a.count,'index');
+    point.set(a.get(k,0),a.get(k,1),a.get(k,2)).applyMatrix4(world);check(point.toArray().every(Number.isFinite),'position');box.expandByPoint(point);positions.push(point.x,point.y,point.z);
+   }
+  }
+  for(const c of n.children??[])walk(c,world,next);
+ }
+ for(const i of g.scenes[g.scene??0].nodes)walk(i,new THREE.Matrix4(),new Set());
+ const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());check(size.toArray().every(x=>x>0&&x<100)&&positions.length>0,'extent');
+ // Hydrant: uniform fit in the existing sidewalk-clearance envelope.
+ // Other models retain source scale, pending per-site fit and material binding.
+ const scale=id==='fire-hydrant'?Math.min(.85/size.y,.52/size.x,.52/size.z):1;
+ const mesh=Buffer.alloc(positions.length/3*16);
+ for(let i=0;i<positions.length/3;i++){
+  const p=positions.slice(i*3,i*3+3);
+  if(id==='fire-hydrant'){p[0]=(p[0]-center.x)*scale;p[1]=(p[1]-box.min.y)*scale-.425;p[2]=(p[2]-center.z)*scale;}
+  for(let k=0;k<3;k++)mesh.writeFloatLE(p[k],i*16+k*4);
+ }
+ const name=id+'.meshbin';await writeFile(path.join(out,name),mesh);
+ rows.push({id,path:name,bytes:mesh.length,sha256:sha(mesh),vertices:mesh.length/16,triangles:mesh.length/48,sourceBounds:[box.min.toArray(),box.max.toArray()],fitScale:scale,fitSize:size.multiplyScalar(scale).toArray(),nodeNames:names,sourceSHA256:sha(raw),materialStatus:'geometry-only; original textures not bound'});
+}
+await writeFile(path.join(out,'INFRASTRUCTURE.json'),JSON.stringify({schema:1,rows},null,2)+'\n');
+console.log('V14_INFRASTRUCTURE_GEOMETRY PASS',JSON.stringify(rows.map(({id,triangles,fitSize})=>({id,triangles,fitSize}))));
