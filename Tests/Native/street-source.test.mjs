@@ -13,6 +13,12 @@ test('real street source transformation parses before expensive browser capture'
  assert.equal((patched.match(/rememberPole\(\{ x:/g)||[]).length,4);
  assert.ok(patched.includes('ALL_AVENUES.filter')&&patched.includes('source.runs.find')&&patched.includes('isOnCurbIsland(px, pz, 0.55)'));
  assert.ok(!patched.includes('b.cz < detailZMin'));
+ assert.ok(patched.includes('castShadow = true, nativeName = ""'));
+ assert.ok(patched.includes('subwayRailMatrices, true, "V14-Subway-Entrance"'));
+ assert.ok(patched.includes('subwayPostMatrices, true, "V14-Subway-Post"'));
+ assert.ok(patched.includes('subwayGlobeMatrices, false, "V14-Subway-Globe"'));
+ assert.ok(!patched.includes('matrices===subwayRailMatrices'));
+ assert.ok(patched.includes('if(nativeName)inst.name=nativeName;'));
  assert.throws(()=>patchNativeStreet(src.replace('  const placedPoles = [];','  const movedPoles = [];')),/anchor/);
 });
 

@@ -57,16 +57,19 @@ export function patchNativeStreet(src){
     ]);
     addMatrixArrayInstanced(nativeCartShell, cartSteelMat, cartBoxMatrices);`);
     replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions,nativeSteam:Array.from({length:totalSteamSprites},(_,i)=>[...smokeOriginArr.slice(i*3,i*3+3),0,...smokeWindArr.slice(i*3,i*3+3),0,...smokeParamsArr.slice(i*4,i*4+4)]),nativeLamps:{cobra:cobraLampSites,point:[...streetPointSites,...(parkLampSites||[]).map(s=>({x:s.x,y:s.y,z:s.z,color:0xffe4b4,intensity:32,dist:14}))]}};\n  const treeField = createTreeField(scene, treePositions);');
+    // Pass source names explicitly. Do not reference subway matrix arrays
+    // in the helper before their declaration (earlier street groups use it).
+    replace('function addMatrixArrayInstanced(geo, mat, matrices, castShadow = true) {','function addMatrixArrayInstanced(geo, mat, matrices, castShadow = true, nativeName = "") {');
+    replace('addMatrixArrayInstanced(unitBox, subwayRailingMat, subwayRailMatrices);','addMatrixArrayInstanced(unitBox, subwayRailingMat, subwayRailMatrices, true, "V14-Subway-Entrance");');
+    replace('addMatrixArrayInstanced(unitCyl, subwayRailingMat, subwayPostMatrices);','addMatrixArrayInstanced(unitCyl, subwayRailingMat, subwayPostMatrices, true, "V14-Subway-Post");');
+    replace('addMatrixArrayInstanced(new THREE.SphereGeometry(1, 10, 10), subwayGlobeMat, subwayGlobeMatrices, false);','addMatrixArrayInstanced(new THREE.SphereGeometry(1, 10, 10), subwayGlobeMat, subwayGlobeMatrices, false, "V14-Subway-Globe");');
     // Capture static signal housing and unlit lens color, not frozen live signals.
     replace('    group.add(inst);',`    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;
     else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;
     else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;
     else if(mat===pedGlobeGlow){inst.userData.nativeRGB=0xfefdf2;inst.name='V14-Pedestrian-Globe';}
     if(geo===pedLampPostGeo)inst.name='V14-Pedestrian-Post';
-    // The source subway entrance retains its original footprint and lamps.
-    if(matrices===subwayRailMatrices)inst.name='V14-Subway-Entrance';
-    if(matrices===subwayPostMatrices)inst.name='V14-Subway-Post';
-    if(matrices===subwayGlobeMatrices)inst.name='V14-Subway-Globe';
+    if(nativeName)inst.name=nativeName;
     if(mat===aveSignalLensMat){inst.name='V14-Avenue-Signal-Lens';inst.userData.nativeSignalJunctions=aveJunctions;}
     if(mat===streetSignalLensMat){inst.name='V14-Street-Signal-Lens';inst.userData.nativeSignalJunctions=streetJunctions;}
     group.add(inst);`);

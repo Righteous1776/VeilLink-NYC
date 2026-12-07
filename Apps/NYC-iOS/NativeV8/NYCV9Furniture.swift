@@ -228,24 +228,30 @@ private final class V14SubwayEntrance {
         }
         let raw=try Data(contentsOf:folder.appendingPathComponent(g.path),options:.mappedIfSafe)
         guard raw.count==g.bytes,Self.hash(raw)==g.sha256 else{throw V8PackError.invalid("subway mesh digest")}
-        // Pack to the existing Float4 furniture ABI; preserve every triangle,
-        // except the entirely subterranean ceiling fixture. Terrain covers
-        // below-grade stair surfaces; no collision holes are introduced.
+        // Pack to the existing Float4 furniture ABI; preserve every surface triangle,
+        // except wholly subterranean triangles and the ceiling fixture. Keep
+        // crossing triangles; the original terrain and collision remain intact.
         var packed=[SIMD4<Float>]();packed.reserveCapacity(g.vertices-36)
         var ranges=[Range<Int>]()
         try raw.withUnsafeBytes{b in
             for part in row.parts.dropFirst(){
                 let start=packed.count
-                for i in part.firstVertex..<part.firstVertex+part.vertexCount{
-                    let v=(0..<8).map{b.loadUnaligned(fromByteOffset:i*32+$0*4,as:Float.self)}
-                    guard v.allSatisfy({$0.isFinite}),abs(v[0])<=1.211,v[1]>=(-3.201),v[1]<=2.601,v[2]>=(-4.251),v[2]<=2.281 else{throw V8PackError.invalid("subway vertex")}
-                    let u=UInt32((max(0,min(1,v[6]))*2047).rounded()),w=UInt32((max(0,min(1,v[7]))*2047).rounded())
-                    packed.append(.init(v[0]/2.42,(v[1]-0.8)/1.15,(v[2]+0.985)/6.53,Float(u+w*2048)))
+                for i in stride(from:part.firstVertex,to:part.firstVertex+part.vertexCount,by:3){
+                    var triangle=[SIMD4<Float>](),below=true
+                    for j in i..<i+3{
+                        let v=(0..<8).map{b.loadUnaligned(fromByteOffset:j*32+$0*4,as:Float.self)}
+                        guard v.allSatisfy({$0.isFinite}),abs(v[0])<=1.211,v[1]>=(-3.201),v[1]<=2.601,v[2]>=(-4.251),v[2]<=2.281 else{throw V8PackError.invalid("subway vertex")}
+                        guard !part.hasUV || (v[6]>=0 && v[6]<=1 && v[7]>=0 && v[7]<=1) else{throw V8PackError.invalid("subway UV")}
+                        if v[1]>=0{below=false}
+                        let u=UInt32((max(0,min(1,v[6]))*2047).rounded()),w=UInt32((max(0,min(1,v[7]))*2047).rounded())
+                        triangle.append(.init(v[0]/2.42,(v[1]-0.8)/1.15,(v[2]+0.985)/6.53,Float(u+w*2048)))
+                    }
+                    if !below{packed.append(contentsOf:triangle)}
                 }
                 ranges.append(start..<packed.count)
             }
         }
-        guard packed.count==4476,let buffer=packed.withUnsafeBufferPointer({b->MTLBuffer? in
+        guard packed.count==2157,ranges.map({$0.count})==[234,234,36,1653],let buffer=packed.withUnsafeBufferPointer({b->MTLBuffer? in
             guard let base=b.baseAddress else{return nil}
             return device.makeBuffer(bytes:base,length:packed.count*16,options:.storageModeShared)
         }) else{throw V8PackError.invalid("subway buffer")}
