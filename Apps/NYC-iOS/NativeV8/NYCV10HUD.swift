@@ -94,3 +94,50 @@ struct V10TouchPedal:View {
         .accessibilityIdentifier("nyc.control."+title)
     }
 }
+
+
+// V14 console presentation: shared visual tokens; no runtime/physics dependency.
+enum V14ConsoleTheme {
+    static let accent=Color(red:0.96,green:0.81,blue:0.40)
+    static let panel=Color(red:0.055,green:0.075,blue:0.10)
+    static let muted=Color.white.opacity(0.64)
+}
+struct V14ConsolePanel<Content:View>:View{
+    let content:Content
+    init(@ViewBuilder content:()->Content){self.content=content()}
+    var body:some View{
+        content.padding(10)
+            .background(V14ConsoleTheme.panel.opacity(0.88),in:RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(.white.opacity(0.14),lineWidth:1).allowsHitTesting(false))
+    }
+}
+struct V14ConsoleHint:View{
+    let key:String
+    let label:String
+    var body:some View{
+        HStack(spacing:4){
+            Text(key).font(.system(size:10,weight:.bold,design:.monospaced))
+                .foregroundColor(V14ConsoleTheme.accent).padding(.horizontal,5).padding(.vertical,3)
+                .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:4))
+                .overlay(RoundedRectangle(cornerRadius:4).strokeBorder(.white.opacity(0.20),lineWidth:1))
+            Text(label).font(.system(size:10,weight:.medium)).foregroundColor(.white).lineLimit(1)
+        }.accessibilityElement(children:.combine)
+    }
+}
+struct V14ConsoleFocusRow:View{
+    let title:String
+    let focused:Bool
+    let enabled:Bool
+    var body:some View{
+        HStack(spacing:9){
+            RoundedRectangle(cornerRadius:2).fill(focused ? V14ConsoleTheme.accent:Color.clear).frame(width:3,height:23)
+            Text(title).font(.system(size:13,weight:focused ? .semibold:.regular)).lineLimit(2)
+                .foregroundColor(enabled ? .white:V14ConsoleTheme.muted)
+            Spacer(minLength:4)
+            if focused{Image(systemName:enabled ? "chevron.right":"lock.fill").font(.system(size:11,weight:.bold)).foregroundColor(V14ConsoleTheme.accent)}
+        }.padding(.horizontal,9).frame(minHeight:36)
+         .background(focused ? V14ConsoleTheme.accent.opacity(0.13):Color.white.opacity(0.035),in:RoundedRectangle(cornerRadius:7))
+         .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(focused ? V14ConsoleTheme.accent.opacity(0.8):Color.clear,lineWidth:1))
+         .accessibilityAddTraits(focused ? .isSelected:[])
+    }
+}
