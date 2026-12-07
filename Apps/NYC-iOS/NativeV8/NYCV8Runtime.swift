@@ -550,7 +550,8 @@ final class V13BootstrapLoader<Asset> {
                 case .success(let bytes):
                     let reservation:V13BootstrapReservation?
                     if let tracked=self.trackedAdmit{reservation=tracked(bytes)}
-                    else{reservation=self.admit?(bytes).map{V13BootstrapReservation(completed:{},release:$0)}}
+                    else if let release=self.admit?(bytes){reservation=V13BootstrapReservation(completed:{},release:release)}
+                    else{reservation=nil}
                     guard let reservation else{
                         self.lock.lock();self.running=false
                         self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
