@@ -605,6 +605,39 @@ precondition((try? trackedReply?.get())==17)
 precondition(trackedLedger.snapshot().allocationReservedBytes==0 && trackedLedger.oldestUnfinishedIO()==nil)
 print("V14 tracked bootstrap: I/O completion separated from decoded memory retirement PASS")
 
+// Exact-scale startup liveness: furniture + trees can leave no headroom
+// for an ordinary HDR request. A ready-only service must drain both tickets
+// without requiring a GPU frame, allowing a denied person loader to retry.
+let startupLedger=V12ResourceAuthority()
+let startupMiB=1024*1024
+func startupAsset(_ size:Int,_ value:Int)->V13BootstrapLoader<Int>{
+    V13BootstrapLoader(candidate:true,estimate:{.success(size)},admit:{startupLedger.reserveAllocation(bytes:$0,headroom:0)},load:{.success(value)})
+}
+let bootFurniture=startupAsset(124*startupMiB,1),bootTrees=startupAsset(129*startupMiB,2)
+let bootPerson=startupAsset(20*startupMiB,3)
+precondition(bootFurniture.poll(allowStart:false)==nil)
+drainBootstrapLane()
+precondition(startupLedger.snapshot().allocationTickets==0,"ready-only service never launches a loader")
+_ = bootFurniture.poll();_ = bootTrees.poll();drainBootstrapLane()
+precondition(startupLedger.snapshot().allocationReservedBytes==253*startupMiB)
+precondition(startupLedger.reserveAllocation(bytes:16*startupMiB,headroom:0)==nil,"reproduce old first-frame allocation cycle")
+_ = bootPerson.poll();drainBootstrapLane()
+precondition(startupLedger.snapshot().allocationTickets==2)
+precondition((try? bootFurniture.poll(allowStart:false)?.get())==1)
+precondition((try? bootTrees.poll(allowStart:false)?.get())==2)
+let firstFramePermit=startupLedger.reserveAllocation(bytes:16*startupMiB,headroom:0)
+precondition(firstFramePermit != nil,"pre-encoding service must unblock first-frame allocation")
+firstFramePermit?()
+var bootPersonReply:Result<Int,Error>?
+let bootDeadline=ProcessInfo.processInfo.systemUptime+5
+while bootPersonReply==nil && ProcessInfo.processInfo.systemUptime<bootDeadline{
+    bootPersonReply=bootPerson.poll()
+    if bootPersonReply==nil{Thread.sleep(forTimeInterval:0.005)}
+}
+precondition((try? bootPersonReply?.get())==3 && startupLedger.snapshot().allocationTickets==0)
+print("V14 first-frame liveness: 253 MiB buffered bootstrap releases before GPU admission PASS")
+
+
 // Legacy and candidate bootstrap jobs must share one bounded heavy-load lane.
 let bootstrapConcurrencyLock=NSLock()
 var bootstrapActive=0,bootstrapPeak=0
