@@ -1,0 +1,37 @@
+name: V14 Mobility Pilot Offline Pack
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-mobility-pilot-pack.yml'
+      - 'Tools/CI/stage-v14-mobility-pilot.py'
+      - 'Tools/CI/v14-mobility-pilot-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 807891007a3599de519142032b587abef2b620cd
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/converted-v14-vehicles/city-bicycle
+            third_party/asset_staging/converted-v14-vehicles/sport-motorcycle
+            third_party/asset_staging/converted-v14-vehicles/light-helicopter
+            third_party/asset_staging/converted-v14-textures
+      - run: python3 Tools/CI/stage-v14-mobility-pilot.py staging/third_party/asset_staging V14MobilityPilot
+      - name: Verify real material and animation plans
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-mobility-plan
+          /tmp/v14-mobility-plan --mobility V14MobilityPilot Tools/CI/v14-mobility-pilot-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V14MobilityPilot
+          path: V14MobilityPilot/
+          if-no-files-found: error
+          retention-days: 7

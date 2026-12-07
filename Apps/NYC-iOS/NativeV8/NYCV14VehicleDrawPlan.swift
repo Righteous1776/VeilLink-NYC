@@ -121,6 +121,41 @@ enum V14VehicleDrawPlan {
         let c=cos(angle),s=sin(angle)
         return local*Matrix(v:[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1])
     }
+    /// Local authored pivots, never rotate an entire quantized mesh around world origin.
+    enum MobilityAsset:String,CaseIterable{
+        case bicycle="city-bicycle",motorcycle="sport-motorcycle",helicopter="light-helicopter"
+    }
+    static func mobilityOverrides(asset:MobilityAsset,nodes:[Int:Node],wheel:Double=0,crank:Double=0,rotor:Double=0)throws->[Int:Matrix]{
+        try require([wheel,crank,rotor].allSatisfy{$0.isFinite},"nonfinite mobility animation")
+        func axis(_ a:Double,_ y:Bool=false)->Matrix{
+            let b=a.truncatingRemainder(dividingBy:2*Double.pi),c=cos(b),s=sin(b)
+            return y ? .init(v:[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]):.init(v:[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1])
+        }
+        let root=nodes.filter{$0.value.name==asset.rawValue && $0.value.parent==nil}
+        try require(root.count==1,"mobility root")
+        var out=[Int:Matrix]()
+        func bind(_ name:String,_ transform:Matrix,parent:String?=nil)throws{
+            let hits=nodes.filter{$0.value.name==name}
+            guard hits.count==1,let (id,node)=hits.first else{throw Fault.invalid("missing or duplicate joint "+name)}
+            if let parent{try require(node.parent.flatMap{nodes[$0]?.name}==parent,"mobility parent "+name)}
+            out[id]=node.local*transform
+        }
+        switch asset{
+        case .bicycle:
+            try bind("wheel_F",axis(wheel),parent:"handlebar")
+            try bind("wheel_R",axis(wheel),parent:asset.rawValue)
+            try bind("cranks",axis(crank),parent:asset.rawValue)
+            try bind("pedal_L",axis(-crank),parent:"cranks")
+            try bind("pedal_R",axis(-crank),parent:"cranks")
+        case .motorcycle:
+            try bind("wheel_F",axis(wheel),parent:"fork")
+            try bind("wheel_R",axis(wheel),parent:asset.rawValue)
+        case .helicopter:
+            try bind("main_rotor",axis(rotor,true),parent:asset.rawValue)
+            try bind("tail_rotor",axis(rotor.truncatingRemainder(dividingBy:2*Double.pi)*4),parent:asset.rawValue)
+        }
+        return out
+    }
     /// Authored sedan lamp emitters only. Inputs use the existing actor brake
     /// indication and V9 environment night factor; no synthetic turn signal.
     /// Coefficients are provisional HDR calibration, not measured photometry.
