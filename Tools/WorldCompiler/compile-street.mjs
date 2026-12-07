@@ -11,6 +11,17 @@ const read=async n=>JSON.parse(await readFile(resolve(input,n),'utf8'));
 const capture=await read('street.json');
 const {binary,index}=buildStaticPack(capture,await read('street-provenance.json'),64,2_000_000,true);
 const furniture=buildFurniture(capture.templates);
+const signalTemplates=capture.templates.filter(t=>['V14-Avenue-Signal-Lens','V14-Street-Signal-Lens'].includes(t.name));
+if(signalTemplates.length!==2)throw Error('missing unified yellow signal heads');
+const junctions=new Set(),zones=new Set();
+for(const t of signalTemplates)for(let i=0;i<t.placements.length;i+=20){
+ const p=t.placements.slice(i,i+20),x=p[18],z=p[19];
+ if(![x,z].every(Number.isFinite)||Math.hypot(p[12]-x,p[14]-z)>40)throw Error('invalid signal junction binding');
+ junctions.add(x+','+z);zones.add(Math.floor(x/256)+','+Math.floor(z/256));
+}
+if(junctions.size<=63||zones.size<12)throw Error('street signal distribution did not expand');
+index.signalCoverage={junctions:junctions.size,zones:zones.size,heads:signalTemplates.reduce((n,t)=>n+t.placements.length/20,0),authority:'native-lane-snapshot'};
+console.log('V14_SIGNAL_COVERAGE '+JSON.stringify(index.signalCoverage));
 if(furniture.index.instanceCount+capture.stats.nonInstancedMeshes!==capture.stats.furnitureInstances||furniture.index.expandedTriangles+capture.stats.nonInstancedTriangles!==capture.stats.furnitureTriangles||capture.triangles.length/11!==capture.stats.nonInstancedTriangles+capture.stats.paintStrips*2)throw Error('street geometry conservation failed');
 const sites=Buffer.from(JSON.stringify(capture.treeSites)+'\n');
 for(const t of capture.treeSites){

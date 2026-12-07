@@ -2,6 +2,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {buildStaticPack} from './static-chunks.mjs';
 import {attachLandmarkAudit} from './landmark-audit.mjs';
+import {buildLandmarkCollision} from './landmark-collision.mjs';
 import {compactSidecarDigests} from './sidecar-digests.mjs';
 import {buildLandUse} from './urban-environment.mjs';
 const input=resolve('Build/V8Capture'),out=resolve('Build/NativeWorld');
@@ -17,6 +18,9 @@ for(const rgb of [0x6b9e8c,0x9e9482]){
 }
 attachLandmarkAudit(index,capture,'terrain');
 await mkdir(out,{recursive:true});
+const collision=buildLandmarkCollision(capture.landmarkCollision,'outer');
+index.landmarkCollision=collision.index;
+await writeFile(resolve(out,'landmark-collision-outer.json'),collision.binary);
 const landUse=buildLandUse(await read('land-use.json'));
 await writeFile(resolve(out,'world-land-use.rgba'),landUse.binary);
 await writeFile(resolve(out,'world-land-use.index.json'),JSON.stringify(landUse.index)+'\n');

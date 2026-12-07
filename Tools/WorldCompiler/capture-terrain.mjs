@@ -61,7 +61,7 @@ globalThis.nycCaptureTerrain=()=>{
  for(const key of ['6b9e8c','9e9482']){
    if(!stats.landmarkSwatches[key])throw Error('original copper/granite swatch missing: '+key);
  }
- return {triangles,stats,sourceScopes:group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes,libertyEnhancement:group.userData.nativeLibertyEnhancement};
+ return {triangles,stats,landmarkCollision:group.userData.nativeSolidParts,sourceScopes:group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes,libertyEnhancement:group.userData.nativeLibertyEnhancement};
 };
 `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(out,'terrain.js'),
 plugins:[{name:'original-borough-list',setup(b){
@@ -71,10 +71,23 @@ plugins:[{name:'original-borough-list',setup(b){
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
  if(resolve(args.path)!==original)return;
- const source=injectLibertyHD(injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(injectUrbanBorough(await readFile(args.path,'utf8'))))))));
+ let source=injectLibertyHD(injectTerrainRestoration(injectBoroughAudit(injectBoroughUV(injectBoroughMaterialParameters(injectLandmarkSwatches(injectUrbanBorough(await readFile(args.path,'utf8'))))))));
+ const collisionAnchor='    if (matrix) g.applyMatrix4(matrix);';
+ if(source.split(collisionAnchor).length!==2)throw Error('outer collision part anchor');
+ source=source.replace('function createPartCollector() {','const nativeSolidParts=[];\nfunction createPartCollector() {');
+ source=source.replace(collisionAnchor,collisionAnchor+`
+    // Keep individual source solid pieces before the render material merge.
+    if(['statue-of-liberty','ellis-island','governors-island','ravenswood','newtown-creek','domino-sugar','yankee-stadium','hoboken-terminal'].includes(nativeAuditScope)){
+      g.computeBoundingBox();const b=g.boundingBox;
+      if(b){const s=b.getSize(new THREE.Vector3());
+        if(s.x>.15 && s.y>.15 && s.z>.15 && s.x<=1000 && s.y<=1000 && s.z<=1000){
+          nativeSolidParts.push({minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,scope:nativeAuditScope});
+        }
+      }
+    }`);
  if(source.split(anchor).length!==2)throw Error('borough capture anchor changed');
  patched++;
- return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; group.userData.nativeLibertyEnhancement=nativeLibertyEnhancement; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
+ return {contents:source.replace(anchor,'  parts.build(group); group.userData.nativeSourceAudit=nativeSourceAudit; group.userData.nativeSolidParts=nativeSolidParts; group.userData.nativeLibertyEnhancement=nativeLibertyEnhancement; scene.add(group); return {nativeTerrain:group};\n'+anchor),loader:'js',resolveDir:dirname(args.path)};
 });}}]});
 if(patched!==1)throw Error('borough hook count');
 const provenance={};

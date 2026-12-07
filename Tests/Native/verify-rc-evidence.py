@@ -37,6 +37,7 @@ with zipfile.ZipFile(ipa) as z:
     declared={a["name"] for a in manifest["nativeAssets"]}
     actual={n[len(prefix+"NativeWorld/"):] for n in names if n.startswith(prefix+"NativeWorld/") and not n.endswith("/")}
     assert len(declared)==len(manifest["nativeAssets"]) and actual==declared
+    assert {"landmark-collision-manhattan.json","landmark-collision-outer.json"}<=declared
     for required in ("audio/rain-loop.pcm","audio/bgm/synth-wave.m4a","audio/bgm/eat.m4a","audio/subway/r160-approach-and-stop.m4a","audio/subway/nyc-subway-field-recording.m4a","materials/road-patched/color.jpg","materials/sidewalk/color.jpg","PROVENANCE.json"):
         assert "V14StreetAudio/"+required in declared,required
     assert {"V14Infrastructure/INFRASTRUCTURE.json","V14Infrastructure/fire-hydrant.meshbin","V14Infrastructure/street_lamp_01.meshbin"}<=declared

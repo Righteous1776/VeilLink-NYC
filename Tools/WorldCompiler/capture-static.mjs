@@ -78,7 +78,7 @@ await build({
       landmarks.group.traverse(obj=>emit(obj,'landmark',null));
       signs.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
+      return {triangles:out,stats,landmarkCollision:landmarks.colliders.map(v=>({...v,minY:0})),sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'static.js'),
   plugins:[{name:'capture-original-ground',setup(b){

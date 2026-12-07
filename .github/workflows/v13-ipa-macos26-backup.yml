@@ -213,7 +213,7 @@ jobs:
           swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v9-time-test
           /tmp/v9-time-test
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
-          swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
+          swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
       - run: |
           export GITHUB_SHA="$NYC_FROZEN_SHA"

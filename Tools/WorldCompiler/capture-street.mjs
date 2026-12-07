@@ -50,7 +50,8 @@ globalThis.nycCaptureStreet=()=>{
        obj.getMatrixAt(inst,matrix);world.multiplyMatrices(obj.matrixWorld,matrix);
        const col=new THREE.Color(rgb);
        if(obj.instanceColor){const tint=new THREE.Color();obj.getColorAt(inst,tint);col.multiply(tint);}
-       placements.push(...world.elements,col.getHex(),0,0,0);
+       const junction=obj.userData.nativeSignalJunctions?.[inst];
+       placements.push(...world.elements,col.getHex(),0,junction?.[0]??0,junction?.[1]??0);
      }
      templates.push({name:obj.name||g.type,vertices,placements,bounds:[sphere.center.x,sphere.center.y,sphere.center.z,sphere.radius]});
      stats.furnitureTriangles+=count*n/3;return;
@@ -109,6 +110,30 @@ plugins:[{name:'original-street-capture',setup(b){
   function replace(a,b){if(src.split(a).length!==2)throw Error('capture anchor changed: '+a);src=src.replace(a,b);}
   if(path===resolve(root,'street-details.js')){
     hits.street++;
+    replace('  AVENUES,\n  STREETS,','  AVENUES,\n  STREETS,\n  ALL_AVENUES,\n  ALL_STREETS,');
+    replace('  const streetLensMatrices = [];','  const streetLensMatrices = [];\n  const aveJunctions=[],streetJunctions=[];');
+    replace('  for (let a = 0; a < AVENUES.length; a++) {\n    const ave = AVENUES[a];\n    for (let s = 0; s < STREETS.length; s++) {\n      const st = STREETS[s];',`  const signalAvenues=ALL_AVENUES.filter(a=>!a.isHighway && a.segs?.length);
+  const signalStreets=ALL_STREETS.filter(s=>s.runs?.length && !s.isTransverse);
+  for (const base of signalAvenues) {
+    for (const source of signalStreets) {
+      const segment=base.segs.find(v=>source.z>=v.z0-0.1 && source.z<=v.z1+0.1 && v.w>0);
+      const run=source.runs.find(v=>base.x>=v[0]-0.1 && base.x<=v[1]+0.1 && v[3]>0);
+      if(!segment||!run)continue;
+      const ave={...base,width:segment.w},st={...source,width:run[3]};`);
+    replace('          (armDist < 4.0 ? aveLensMatrices : streetLensMatrices).push(dummy.matrix.clone());','          (armDist < 4.0 ? aveLensMatrices : streetLensMatrices).push(dummy.matrix.clone());\n          (armDist < 4.0 ? aveJunctions : streetJunctions).push([ave.x,st.z]);');
+    replace('  const detailZMin = streetZ(61);\n  const detailZMax = streetZ(14);','  // Native coverage uses every validated non-park block, not a spawn-area crop.');
+    replace('    if (b.cz < detailZMin || b.cz > detailZMax || b.cx < -920 || b.cx > 920) continue;','    // Keep original curb checks for all source blocks.');
+    replace('  const placedPoles = [];','  const placedPoles = [];\n  const poleCells=new Map();\n  const poleKey=(x,z)=>Math.floor(x/16)+","+Math.floor(z/16);\n  const rememberPole=p=>{placedPoles.push(p);const k=poleKey(p.x,p.z);if(!poleCells.has(k))poleCells.set(k,[]);poleCells.get(k).push(p);};');
+    replace('    for (let i = 0; i < placedPoles.length; i++) {\n      const dx = placedPoles[i].x - x;\n      const dz = placedPoles[i].z - z;\n      if (dx * dx + dz * dz < md2) return false;\n    }',`    const ix=Math.floor(x/16),iz=Math.floor(z/16),range=Math.ceil(minDist/16);
+    for(let a=ix-range;a<=ix+range;a++)for(let b=iz-range;b<=iz+range;b++){
+      for(const p of poleCells.get(a+","+b)??[]){
+        const dx=p.x-x,dz=p.z-z;if(dx*dx+dz*dz<md2)return false;
+      }
+    }`);
+    // Existing placements use exactly four push sites. Do not rewrite helper recursion.
+    if((src.match(/placedPoles\.push\(\{ x:/g)??[]).length!==4)throw Error('pole placement anchors');
+    src=src.replaceAll('placedPoles.push({ x:','rememberPole({ x:');
+
     // Native-only shared templates. Preserve instance locations, count and
     // original bounding envelopes so sidewalk clearance is not reduced.
     replace('new THREE.CylinderGeometry(0.22, 0.26, 0.85, 8), hydrantMat',`mergeGeometries([
@@ -143,8 +168,8 @@ plugins:[{name:'original-street-capture',setup(b){
     // Capture static signal housing and unlit lens color, not frozen live signals.
     replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;\n    else if(mat===pedGlobeGlow){inst.userData.nativeRGB=0xfefdf2;inst.name='V14-Pedestrian-Globe';}
     if(geo===pedLampPostGeo)inst.name='V14-Pedestrian-Post';
-    if(mat===aveSignalLensMat)inst.name='V14-Avenue-Signal-Lens';
-    if(mat===streetSignalLensMat)inst.name='V14-Street-Signal-Lens';\n    group.add(inst);');
+    if(mat===aveSignalLensMat){inst.name='V14-Avenue-Signal-Lens';inst.userData.nativeSignalJunctions=aveJunctions;}
+    if(mat===streetSignalLensMat){inst.name='V14-Street-Signal-Lens';inst.userData.nativeSignalJunctions=streetJunctions;}\n    group.add(inst);');
     replace('    group.add(shaft);','    // Volumetric shafts are not opaque geometry.');
     replace('  group.add(steamInstancedSprites);','  // Steam sprites require their original transparent animation.');
   }else if(path===resolve(root,'city-grid.js')){

@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {verifyLandmarkAudit} from './landmark-audit.mjs';
+import {verifyLandmarkCollision} from './landmark-collision.mjs';
 import {verifyMaterialPack} from './material-protocol.mjs';
 import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
@@ -15,6 +16,13 @@ import {verifyWaterWaveMips} from './water-wave.mjs';
 import {buildWaterReflection} from './water-reflection.mjs';
 import * as waveGeo from '../../Engine/Scene/js/city-config.js';
 const dir=resolve(process.argv[2]||'Build/NativeWorld');
+for(const [name,scope] of [['static','manhattan'],['terrain','outer']]){
+ const index=JSON.parse(await readFile(resolve(dir,'world-'+name+'.index.json'),'utf8'));
+ const data=await readFile(resolve(dir,'landmark-collision-'+scope+'.json'));
+ console.log('V14_LANDMARK_COLLISION '+JSON.stringify(verifyLandmarkCollision(data,index.landmarkCollision,scope)));
+}
+const streetIndex=JSON.parse(await readFile(resolve(dir,'world-street.index.json'),'utf8'));
+if(streetIndex.signalCoverage?.authority!=='native-lane-snapshot'||streetIndex.signalCoverage.junctions<=63||streetIndex.signalCoverage.zones<12)throw Error('street signal coverage regression');
 const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
 if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates,stores'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,buildings.js,tsl-materials.js')throw Error('source artwork index');
 for(const [name,hash] of Object.entries(artwork.sources)){

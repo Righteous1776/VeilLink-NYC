@@ -6,6 +6,8 @@ let staticMesh=try V8LinePack(directory:root,kind:.staticMesh)
 guard let world=nyc_world_create() else { fatalError("World allocation failed") }
 defer { nyc_world_destroy(world) }
 let bridge=V8PhysicsBridge()
+let landmarkStatus=bridge.configureLandmarks(directory:root)
+precondition(landmarkStatus?.hasPrefix("landmarkCollision parts=")==true,landmarkStatus ?? "missing collision status")
 var masses=[V8LineChunk](),ground=[V8LineChunk]()
 for x in -2...2 {
     for z in -2...2 {
@@ -50,3 +52,32 @@ precondition(bridge.installed.count==25)
 inbox.reset()
 precondition(inbox.take(epoch:3)==nil)
 print("V12 collision inbox: coalescing, stale scope, duplicate rejection, real cell ingestion PASS")
+
+
+// Verify actual source boxes against the real C++ ground and flight API.
+// Blank massing and explicit test ground isolate the new collision sidecars.
+struct CollisionPack:Decodable{let rows:[V14LandmarkBox]}
+for scope in ["manhattan","outer"]{
+    let pack=try JSONDecoder().decode(CollisionPack.self,from:Data(contentsOf:root.appendingPathComponent("landmark-collision-"+scope+".json")))
+    guard let box=pack.rows.first(where:{$0.blocksGround && $0.maxY>5 && $0.maxY<1000 && $0.maxX-$0.minX>1 && $0.maxZ-$0.minZ>1}) else{fatalError("No solid source landmark "+scope)}
+    let x=Double(box.minX+box.maxX)*0.5,z=Double(box.minZ+box.maxZ)*0.5
+    let cx=Int32(floor(x/64)),cz=Int32(floor(z/64))
+    var emptyMass=[V8LineChunk](),testGround=[V8LineChunk]()
+    let plane:[SIMD4<Float>]=[.init(0,0,0,0),.init(64,0,0,0),.init(64,0,64,0),.init(0,0,0,0),.init(64,0,64,0),.init(0,0,64,0)]
+    for dx in Int32(-1)...1{for dz in Int32(-1)...1{
+        let id=V8CellID(x:cx+dx,z:cz+dz)
+        emptyMass.append(.init(id:id,vertices:[]));testGround.append(.init(id:id,vertices:plane))
+    }}
+    guard let fixture=nyc_world_create() else{fatalError("landmark world")}
+    defer{nyc_world_destroy(fixture)}
+    let collisionBridge=V8PhysicsBridge()
+    precondition(collisionBridge.configureLandmarks(directory:root)?.hasPrefix("landmarkCollision parts=")==true)
+    precondition(collisionBridge.reconcile(world:fixture,massing:emptyMass,ground:testGround)==nil)
+    precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_COLLISION),scope+" ground")
+    precondition(nyc_world_restore_observer(fixture,x,z) != 0)
+    var flight=NYCPlayerMotion();flight.mode=5;flight.altitude=min(300,Double(box.minY+box.maxY)*0.5)
+    precondition(nyc_world_restore_motion(fixture,&flight,0)==UInt32(NYC_DRIVE_COLLISION),scope+" air")
+    precondition(collisionBridge.reconcile(world:fixture,massing:[],ground:[])==nil)
+    precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_WAITING))
+    print("V14_LANDMARK_GROUND_AIR \(scope) PASS")
+}

@@ -271,18 +271,8 @@ final class V8ActorRenderer {
         }
         if showSignals {
             var lights=[SIMD4<Float>]()
-            // Signal phase remains lane-owned; merge only nearby same-phase,
-            // same-approach visual heads, never opposing or crossing traffic.
-            for p in presentation.signals {
-                let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
-                guard ready.contains(cell) else{continue}
-                let facing=atan2(-p.dx,-p.dz)
-                if lights.contains(where:{head in
-                    let dx=head.x-p.x,dz=head.y-p.z
-                    return dx*dx+dz*dz<=25 && abs(cos(head.z-facing)-1)<0.02 && head.w==Float(p.state)
-                }){continue}
-                lights.append(SIMD4(p.x,p.z,facing,Float(p.state)))
-            }
+            // All traffic lenses are rendered on curb-validated city furniture.
+            // Do not spawn duplicate lane-offset black posts in the roadway.
             // Distinct state 4 draws the simulated transit stop sign.
             // It never changes traffic signal state or participates in merging.
             for stop in assets.simulatedStops{

@@ -1352,11 +1352,32 @@ enum V14StreetSignalPhase {
             guard s.x.isFinite,s.z.isFinite,s.dx.isFinite,s.dz.isFinite,
                   (1...3).contains(s.state),abs(s.dx)+abs(s.dz)>0.5,
                   (avenue ? abs(s.dz)>abs(s.dx):abs(s.dx)>abs(s.dz)) else{continue}
-            let dx=s.x-x,dz=s.z-z
-            guard dx*dx+dz*dz<=196 else{continue}
+            // The C++ visual snapshot is offset laterally 3m and back 2.5m.
+            // Compare reconstructed lane endpoints to the actual intersection anchor.
+            let dx=s.x+2.5*s.dx+3*s.dz-x,dz=s.z+2.5*s.dz-3*s.dx-z
+            guard dx*dx+dz*dz<=900 else{continue}
             if state != 0 && state != s.state{return 0}
             state=s.state
         }
         return state
+    }
+}
+
+
+/// Source-aligned conservative solid envelopes. The same cell membership
+/// supplies ground and air collision; no decorative render triangles needed.
+struct V14LandmarkBox:Decodable,Equatable{
+    let minX,maxX,minY,maxY,minZ,maxZ:Float
+    var valid:Bool{
+        [minX,maxX,minY,maxY,minZ,maxZ].allSatisfy{$0.isFinite && abs($0)<=100000}
+        && maxX>minX && maxY>minY && maxZ>minZ
+        && maxX-minX<=1000 && maxY-minY<=1000 && maxZ-minZ<=1000
+    }
+    var blocksGround:Bool{minY<2 && maxY>0.35}
+    var cells:[SIMD2<Int32>]{
+        guard valid else{return []}
+        let x0=Int32(floor(Double(minX)/64)),x1=Int32(floor(Double(maxX)/64))
+        let z0=Int32(floor(Double(minZ)/64)),z1=Int32(floor(Double(maxZ)/64))
+        return (x0...x1).flatMap{x in (z0...z1).map{SIMD2(x,$0)}}
     }
 }

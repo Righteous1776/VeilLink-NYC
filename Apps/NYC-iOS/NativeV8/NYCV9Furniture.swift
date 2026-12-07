@@ -202,7 +202,8 @@ final class V9FurnitureRenderer {
                 }
                 for i in 0..<g.count{
                     let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
-                    let state=dx*dx+dz*dz<=14400 ? V14StreetSignalPhase.resolve(x:p.x,z:p.z,avenue:t.name=="V14-Avenue-Signal-Lens",samples:signals):0
+                    let junction=records[i*5+4]
+                    let state=dx*dx+dz*dz<=14400 ? V14StreetSignalPhase.resolve(x:junction.z,z:junction.w,avenue:t.name=="V14-Avenue-Signal-Lens",samples:signals):0
                     if state != current{submitPhase(start,i-start,current);start=i;current=state}
                 }
                 submitPhase(start,g.count-start,current);encoder.setFragmentBytes(&dark,length:4,index:15)

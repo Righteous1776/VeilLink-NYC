@@ -596,3 +596,12 @@ precondition(V14StreetSignalPhase.resolve(x:0,z:1,avenue:false,samples:signalSam
 precondition(V14StreetSignalPhase.resolve(x:99,z:99,avenue:true,samples:signalSamples)==0)
 precondition(V14StreetSignalPhase.resolve(x:0,z:1,avenue:true,samples:signalSamples+[.init(x:1,z:1,dx:0,dz:-1,state:1)])==0)
 print("V14_STREET_SIGNAL_AUTHORITY PASS")
+
+// Boundary-spanning landmark solids enter both ground and air cells.
+let landmark=V14LandmarkBox(minX:63,maxX:65,minY:0,maxY:120,minZ:-1,maxZ:1)
+precondition(landmark.valid && landmark.blocksGround)
+precondition(Set(landmark.cells)==Set([SIMD2<Int32>(0,-1),SIMD2<Int32>(0,0),SIMD2<Int32>(1,-1),SIMD2<Int32>(1,0)]))
+let elevated=V14LandmarkBox(minX:63,maxX:65,minY:8,maxY:120,minZ:-1,maxZ:1)
+precondition(elevated.valid && !elevated.blocksGround)
+precondition(!V14LandmarkBox(minX:0,maxX:0,minY:0,maxY:2,minZ:0,maxZ:1).valid)
+print("V14_LANDMARK_CELL_MEMBERSHIP PASS")

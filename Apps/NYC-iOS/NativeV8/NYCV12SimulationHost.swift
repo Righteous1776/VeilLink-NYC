@@ -113,6 +113,7 @@ final class V12SimulationHost {
     }
     func configure(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
+        if let status=physics.configureLandmarks(directory:directory){model.journal.record("landmarkCollision",status)}
         self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate,reserve:reserve)
     }
     // Retire on the owner queue after any current native step has returned.

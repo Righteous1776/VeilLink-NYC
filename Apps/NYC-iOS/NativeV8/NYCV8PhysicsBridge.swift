@@ -6,6 +6,33 @@ import simd
 /// explicitly empty cells). Retains no raw pointers into Swift arrays.
 final class V8PhysicsBridge {
     private(set) var installed = Set<V8CellID>()
+    private var landmarkCells:[V8CellID:[V14LandmarkBox]]=[:]
+    private var landmarkError:String?
+    func configureLandmarks(directory:URL)->String?{
+        struct Pack:Decodable{let schema:String;let rows:[V14LandmarkBox]}
+        var next=[V8CellID:[V14LandmarkBox]](),memberships=0,parts=0
+        do{
+            for scope in ["manhattan","outer"]{
+                let url=directory.appendingPathComponent("landmark-collision-"+scope+".json")
+                guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=8*1024*1024 else{throw V8PackError.invalid("landmark collision size")}
+                let pack=try JSONDecoder().decode(Pack.self,from:Data(contentsOf:url))
+                guard pack.schema=="nyc-landmark-collision.v1",!pack.rows.isEmpty,pack.rows.count<=40000,pack.rows.allSatisfy(\.valid) else{throw V8PackError.invalid("landmark collision records")}
+                for box in pack.rows{
+                    parts+=1
+                    for cell in box.cells{
+                        let key=V8CellID(x:cell.x,z:cell.y)
+                        next[key,default:[]].append(box);memberships+=1
+                        guard memberships<=250000,next[key]!.count<=8000 else{throw V8PackError.invalid("landmark collision cell budget")}
+                    }
+                }
+            }
+            landmarkCells=next;landmarkError=nil
+            return "landmarkCollision parts=\(parts) cells=\(next.count)"
+        }catch{
+            landmarkCells=[:];landmarkError="Landmark collision pack missing or invalid: "+String(describing:error)
+            return landmarkError
+        }
+    }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
         let m=Dictionary(uniqueKeysWithValues:massing.map{($0.id,$0)})
         let g=Dictionary(uniqueKeysWithValues:ground.map{($0.id,$0)})
@@ -14,7 +41,7 @@ final class V8PhysicsBridge {
             nyc_world_remove_physics_cell(world,id.x,id.z)
             installed.remove(id)
         }
-        var error:String?
+        var error:String?=landmarkError
         for id in ready.subtracting(installed).sorted(by:{ $0.x == $1.x ? $0.z < $1.z : $0.x < $1.x }) {
             guard let masses=m[id],let surface=g[id] else { continue }
             var boxes=[NYCObstacle]()
@@ -26,6 +53,11 @@ final class V8PhysicsBridge {
                 if p.w<6 && p.y-d.y*0.5<2 && p.y+d.y*0.5>0.35 {
                     boxes.append(NYCObstacle(x:p.x,z:p.z,halfX:d.x*0.5,halfZ:d.z*0.5,yaw:d.w))
                 }
+            }
+            for b in landmarkCells[id] ?? []{
+                let x=(b.minX+b.maxX)*0.5,z=(b.minZ+b.maxZ)*0.5,hx=(b.maxX-b.minX)*0.5,hz=(b.maxZ-b.minZ)*0.5
+                air.append(NYCAirObstacle(x:x,z:z,halfX:hx,halfZ:hz,yaw:0,minY:b.minY,maxY:b.maxY))
+                if b.blocksGround{boxes.append(NYCObstacle(x:x,z:z,halfX:hx,halfZ:hz,yaw:0))}
             }
             var tris=[NYCGroundTriangle]()
             let ox=Float(id.x)*64,oz=Float(id.z)*64
