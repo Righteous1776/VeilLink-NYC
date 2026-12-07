@@ -497,7 +497,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
 
 vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
  const device float4 *vertices [[buffer(0)]],constant float4 &u [[buffer(1)]],
- const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]]){
+ const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant uint &authored [[buffer(4)]]){
  const device float4 *m=poses+iid*5;
  float3x3 transform=float3x3(m[0].xyz,m[1].xyz,m[2].xyz);
  float3 p=transform*vertices[vid].xyz+m[3].xyz-float3(u.x,0,u.y);
@@ -511,7 +511,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(m[4].x);
  // Authored lamp geometry uses one reserved W tag; other ordinary meshes have W=0.
- if(m[4].y==0 && vertices[vid].w==1.0f)o.rgb=0xfefdf2u;
+ if(authored!=0u && (uint(vertices[vid].w)&4194304u)!=0u)o.rgb=0xfefdf2u;
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=34u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;
@@ -522,6 +522,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
     o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
  }
  // CPU selects exactly one LOD per source site before submission.
+ if(authored!=0u){o.materialID=36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;o.uvValid=1.0f;}
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
 
@@ -558,7 +559,7 @@ inline float v13EscapeProxyCoverage(StaticOut in){
     float part=floor(in.uvValid);
     return mix(mix(max(deck,guards)*step(0.0f,height),stairs,step(1.5f,part)),ladder,step(3.5f,part));
 }
-fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant uint &signalState [[buffer(15)]]){
+fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant uint &signalState [[buffer(15)]],texture2d<float> propColor [[texture(13)]],texture2d<float> propNormal [[texture(14)]],texture2d<float> propARM [[texture(15)]]){
     if(signalState>=1u && signalState<=3u && in.legacy<.5f){
         uint lens=in.worldPosition.y>.18f?1u:in.worldPosition.y<-.18f?2u:3u;
         float3 lit=lens==1u?float3(1,.035f,.015f):lens==2u?float3(.025f,1,.2f):float3(1,.57f,.035f);
@@ -600,7 +601,23 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
     float3 base=v9Decode(in.color);
     float rough=.76f,metal=0;
     float nearDetail=1-smoothstep(8.0f,26.0f,length(in.viewVector));
-    if(in.materialID==21u){
+    if(in.materialID==36u){
+        constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        base=propColor.sample(atlas,in.uv).rgb;
+        float3 arm=propARM.sample(atlas,in.uv).rgb;
+        base*=mix(.55f,1.0f,arm.r);rough=clamp(arm.g,.08f,1.0f);metal=arm.b;
+        float3 dx=dfdx(in.localPosition),dy=dfdy(in.localPosition);
+        float2 ux=dfdx(in.uv),uy=dfdy(in.uv);
+        float det=ux.x*uy.y-ux.y*uy.x;
+        if(abs(det)>1e-9f){
+            float3 t=(dx*uy.y-dy*ux.y)/det,b=(dy*ux.x-dx*uy.x)/det;
+            t=t-n*dot(n,t);b=b-n*dot(n,b);
+            if(length(t)>1e-6f&&length(b)>1e-6f){
+                float3 nm=propNormal.sample(atlas,in.uv).xyz*2-1;
+                n=normalize(normalize(t)*nm.x+normalize(b)*nm.y+n*nm.z);
+            }
+        }
+    }else if(in.materialID==21u){
         // Source cedar barrel: 28 stave bands, five steel hoops.
         float2 u=in.uv;
         float seam=1-smoothstep(0.0f,.08f,abs(fract(u.x*28.0f)-.5f));

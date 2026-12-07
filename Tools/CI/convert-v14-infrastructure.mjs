@@ -30,7 +30,8 @@ for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-
   const a=g.accessors[i],f=formats[a.componentType],v=g.bufferViews[a.bufferView],b=decoded[a.bufferView],offset=a.byteOffset??0,stride=v.byteStride??components*f[0];check(!a.sparse&&a.count>0&&a.count<=1000000&&f&&offset+(a.count-1)*stride+components*f[0]<=b.length,'accessor bounds');
   return {count:a.count,get:(j,k)=>{check(j>=0&&j<a.count&&k<components,'index bounds');let x=b[f[1]](offset+j*stride+k*f[0]);if(a.normalized&&a.componentType!==5126)x=Math.max(-1,x/f[2]);check(Number.isFinite(x),'finite');return x;}};
  }
- const positions=[],tags=[],names=[],box=new THREE.Box3();
+ const positions=[],tags=[],uvs=[],names=[],box=new THREE.Box3();
+ const textured=id==='fire-hydrant'||id==='street_lamp_01';
  const point=new THREE.Vector3();
  function walk(i,parent,ancestors){
   check(!ancestors.has(i),'node cycle');const n=g.nodes[i],next=new Set([...ancestors,i]);
@@ -40,10 +41,13 @@ for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-
    check((p.mode??4)===4&&!p.targets,'triangles only');
    const a=accessor(p.attributes.POSITION,3),idx=p.indices===undefined?null:accessor(p.indices,1),count=idx?.count??a.count;
    const material=g.materials?.[p.material],glass=id==='street_lamp_01'&&(/glass|bulb|lens/i.test(material?.name??'')||material?.emissiveFactor?.some(x=>x>0));
+   const uv=p.attributes.TEXCOORD_0===undefined?null:accessor(p.attributes.TEXCOORD_0,2);
+   if(textured&&!glass)check(uv&&uv.count===a.count,'source UV missing '+id);
    check(count%3===0&&positions.length+count*3<=3000000,'triangle budget');
    for(let j=0;j<count;j++){
     const k=idx?idx.get(j,0):j;check(Number.isInteger(k)&&k<a.count,'index');
     point.set(a.get(k,0),a.get(k,1),a.get(k,2)).applyMatrix4(world);check(point.toArray().every(Number.isFinite),'position');box.expandByPoint(point);positions.push(point.x,point.y,point.z);tags.push(glass?1:0);
+    if(textured){const u=uv?uv.get(k,0):0,v=uv?uv.get(k,1):0;check(u>=-.01&&u<=1.01&&v>=-.01&&v<=1.01,'UV outside atlas '+id);uvs.push(Math.round(Math.max(0,Math.min(1,u))*2047),Math.round(Math.max(0,Math.min(1,v))*2047));}
    }
   }
   for(const c of n.children??[])walk(c,world,next);
@@ -59,10 +63,19 @@ for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-
   if(id==='fire-hydrant'){p[0]=(p[0]-center.x)*scale;p[1]=(p[1]-box.min.y)*scale-.425;p[2]=(p[2]-center.z)*scale;}
   if(id==='street_lamp_01'){p[0]=(p[0]-center.x)*scale;p[1]=(p[1]-box.min.y)*scale;p[2]=(p[2]-center.z)*scale;}
   for(let k=0;k<3;k++)mesh.writeFloatLE(p[k],i*16+k*4);
-  mesh.writeFloatLE(tags[i],i*16+12);
+  mesh.writeFloatLE(textured?uvs[i*2]+uvs[i*2+1]*2048+tags[i]*4194304:tags[i],i*16+12);
  }
  const name=id+'.meshbin';await writeFile(path.join(out,name),mesh);
- rows.push({id,path:name,bytes:mesh.length,sha256:sha(mesh),vertices:mesh.length/16,triangles:mesh.length/48,sourceBounds:[box.min.toArray(),box.max.toArray()],fitScale:scale,fitSize:size.multiplyScalar(scale).toArray(),nodeNames:names,emissiveTriangles:tags.reduce((a,b)=>a+b,0)/3,sourceSHA256:sha(raw),materialStatus:'geometry-only; original textures not bound'});
+ const textureFiles=[];
+ if(textured){
+  const textureRoot=path.join(out,id);await mkdir(textureRoot,{recursive:true});
+  for(const role of ['diff','nor_gl','arm']){
+   const file=(await readdir(path.join(folder,'textures'))).find(n=>n.endsWith('_'+role+'_1k.jpg')&&!n.includes('_aged_'));check(file,'source texture '+role);
+   const data=await readFile(path.join(folder,'textures',file));await writeFile(path.join(textureRoot,file),data);
+   textureFiles.push({path:id+'/'+file,sha256:sha(data),bytes:data.length,role});
+  }
+ }
+ rows.push({id,path:name,bytes:mesh.length,sha256:sha(mesh),vertices:mesh.length/16,triangles:mesh.length/48,sourceBounds:[box.min.toArray(),box.max.toArray()],fitScale:scale,fitSize:size.multiplyScalar(scale).toArray(),nodeNames:names,emissiveTriangles:tags.reduce((a,b)=>a+b,0)/3,sourceSHA256:sha(raw),uvEncoding:textured?'uv11x2-emission-bit22':'none',textureFiles,materialStatus:textured?'source diffuse/normal/ARM atlas':'geometry-only; original textures not bound'});
 }
 await writeFile(path.join(out,'INFRASTRUCTURE.json'),JSON.stringify({schema:1,rows},null,2)+'\n');
 console.log('V14_INFRASTRUCTURE_GEOMETRY PASS',JSON.stringify(rows.map(({id,triangles,fitSize})=>({id,triangles,fitSize}))));

@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Metal
+import MetalKit
 import simd
 private struct V9FurnitureIndex:Decodable {
     struct Template:Decodable {let name:String;let offset,vertices:Int}
@@ -57,10 +58,18 @@ private final class V9FurnitureAssets {
 }
 private final class V14StreetPropGeometry {
     struct Manifest:Decodable {
-        struct Row:Decodable {let id,path,sha256,sourceSHA256:String;let bytes,vertices,triangles:Int;let fitSize:[Double]}
+        struct Texture:Decodable{let path,sha256,role:String;let bytes:Int}
+        struct Row:Decodable {let id,path,sha256,sourceSHA256,uvEncoding:String;let bytes,vertices,triangles:Int;let fitSize:[Double];let textureFiles:[Texture]}
         let schema:Int;let rows:[Row]
     }
     let mesh:MTLBuffer,vertices:Int
+    let textures:[MTLTexture]
+    var bytes:Int{mesh.length+textures.reduce(0){$0+$1.allocatedSize}}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{[.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}}
+    func bind(_ encoder:MTLRenderCommandEncoder){
+        var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
+        for (i,t) in textures.enumerated(){encoder.setFragmentTexture(t,index:13+i)}
+    }
     init(device:MTLDevice,directory:URL,id:String)throws{
         let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
         let pin=id=="fire-hydrant" ? "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0":"5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8"
@@ -81,11 +90,32 @@ private final class V14StreetPropGeometry {
             guard let base=p.baseAddress else{return nil}
             return device.makeBuffer(bytes:base,length:data.count,options:.storageModeShared)
         }) else{throw V8PackError.invalid("hydrant allocation")}
-        mesh=buffer;vertices=row.vertices
+        let expected:[String:[(String,Int,String)]]=[
+"fire-hydrant":[("fire-hydrant/fire_hydrant_diff_1k.jpg",570746,"a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45"),("fire-hydrant/fire_hydrant_nor_gl_1k.jpg",490552,"f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7"),("fire-hydrant/fire_hydrant_arm_1k.jpg",671743,"d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d")],
+"street_lamp_01":[("street_lamp_01/street_lamp_01_diff_1k.jpg",307889,"3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165"),("street_lamp_01/street_lamp_01_nor_gl_1k.jpg",438623,"172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d"),("street_lamp_01/street_lamp_01_arm_1k.jpg",664324,"4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c")]
+        ]
+        guard row.uvEncoding=="uv11x2-emission-bit22",let pins=expected[id],row.textureFiles.count==3 else{throw V8PackError.invalid("street prop UV")}
+        let loader=MTKTextureLoader(device:device)
+        var maps=[MTLTexture]()
+        for i in 0..<3{
+            let t=row.textureFiles[i],p=pins[i]
+            guard t.path==p.0,t.bytes==p.1,t.sha256==p.2,t.role==["diff","nor_gl","arm"][i] else{throw V8PackError.invalid("street prop texture manifest")}
+            let url=root.appendingPathComponent(t.path)
+            let v=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+            guard v.fileSize==p.1,v.isRegularFile==true,v.isSymbolicLink != true else{throw V8PackError.invalid("street prop texture file")}
+            let data=try Data(contentsOf:url,options:.mappedIfSafe)
+            guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==p.2 else{throw V8PackError.invalid("street prop texture hash")}
+            let tex=try loader.newTexture(data:data,options:[.SRGB:i==0,.generateMipmaps:true,.textureUsage:NSNumber(value:MTLTextureUsage.shaderRead.rawValue),.textureStorageMode:NSNumber(value:MTLStorageMode.private.rawValue)])
+            guard tex.width==1024,tex.height==1024,tex.mipmapLevelCount>1 else{throw V8PackError.invalid("street prop texture extent")}
+            maps.append(tex)
+        }
+        guard buffer.length+maps.reduce(0,{$0+$1.allocatedSize})<=24*1024*1024 else{throw V8PackError.invalid("street prop GPU budget")}
+        mesh=buffer;vertices=row.vertices;textures=maps
     }
 }
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
+    private let fallbackTexture:MTLTexture
     private let loader:V13BootstrapLoader<V9FurnitureAssets>
     private var assets:V9FurnitureAssets?
     private var hydrantLoader:V13BootstrapLoader<V14StreetPropGeometry>?
@@ -95,19 +125,26 @@ final class V9FurnitureRenderer {
     private(set) var authoredLampCount=0
     private(set) var synchronizedSignalCount=0
     private(set) var authoredHydrantCount=0
+    var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp].compactMap{$0}.map{.init(object:$0.mesh as AnyObject,bytes:$0.mesh.length)}
+        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+[.init(object:fallbackTexture as AnyObject,bytes:fallbackTexture.allocatedSize)]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.mesh.length ?? 0)+(lamp?.mesh.length ?? 0)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+fallbackTexture.allocatedSize}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
+        let td=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
+        td.storageMode = .shared;td.usage = .shaderRead
+        guard let fallback=device.makeTexture(descriptor:td) else{throw V8PackError.invalid("furniture texture fallback")}
+        let pixel:[UInt8]=[128,128,255,255]
+        pixel.withUnsafeBytes{fallback.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:4)}
+        fallbackTexture=fallback
         let admission:((Int)->(() -> Void)?)?
         if let reserve,let reserveBootstrap{
             admission={bytes in
@@ -126,8 +163,8 @@ final class V9FurnitureRenderer {
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
-            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(12*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
-            lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(6*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
+            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
+            lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
         }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
@@ -165,6 +202,8 @@ final class V9FurnitureRenderer {
             selectedLamps=Set(nearest.prefix(min(2,62000/max(1,lamp.vertices/3))))
         }
         var dark:UInt32=0
+        func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
+        bindOriginal()
         encoder.setFragmentBytes(&dark,length:4,index:15)
         encoder.setRenderPipelineState(pipeline);encoder.setCullMode(.none)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
@@ -185,10 +224,11 @@ final class V9FurnitureRenderer {
                 for i in 0..<g.count where selectedLamps.contains(records[i*5+3]){
                     submit(start,i-start)
                     if t.name=="V14-Pedestrian-Post"{
+                        lamp.bind(encoder)
                         encoder.setVertexBuffer(lamp.mesh,offset:0,index:0)
                         encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
                         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:lamp.vertices,instanceCount:1)
-                        encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                        bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
                         triangles+=lamp.vertices/3;instanceCount+=1;authoredLampCount+=1
                     }
                     start=i+1
@@ -218,10 +258,11 @@ final class V9FurnitureRenderer {
                     let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
                     if authoredHydrantCount>=2 || dx*dx+dz*dz>144 || (authoredHydrantCount+1)*h.vertices/3>100000{continue}
                     submit(start,i-start)
+                    h.bind(encoder)
                     encoder.setVertexBuffer(h.mesh,offset:0,index:0)
                     encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:h.vertices,instanceCount:1)
-                    encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                    bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
                     instanceCount+=1;triangles+=h.vertices/3;authoredHydrantCount+=1;start=i+1
                 }
                 submit(start,g.count-start)

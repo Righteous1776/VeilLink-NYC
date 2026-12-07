@@ -2013,6 +2013,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,signals:streetSignalSamples) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
         let synchronizedSignals=furnitureRenderer?.synchronizedSignalCount ?? 0
+        let authoredHydrants=furnitureRenderer?.authoredHydrantCount ?? 0,authoredLamps=furnitureRenderer?.authoredLampCount ?? 0
+        let authoredPropReady=furnitureRenderer?.authoredReady ?? 0
+        let authoredTraffic=trafficBatches.reduce(0){$0+$1.1.count}
+        let authoredPlayer=pilot != nil ? 1:0
+        let authoredRoads=streetMaterials?.authoredReady==true && !facadeComparison && !libertyCapture && pressureLevel==0 ? 1:0
         streetTriangles+=furnitureTriangles
         let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel,reserveGPU:reserveAllocation) ?? 0
         let treeTriangles=treeRenderer?.triangleCount ?? 0
@@ -2233,7 +2238,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
                 if logMetrics && resourcesReady && issue==nil && !facadeComparison{
-                    self.logger.notice("V14_STREET_GPU_COMPLETED session=\(journal.session,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public) furniture=\(furnitureInstances,privacy:.public)")
+                    self.logger.notice("V14_STREET_GPU_COMPLETED session=\(journal.session,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public) furniture=\(furnitureInstances,privacy:.public) traffic=\(authoredTraffic,privacy:.public) player=\(authoredPlayer,privacy:.public) hydrants=\(authoredHydrants,privacy:.public) lamps=\(authoredLamps,privacy:.public) propReady=\(authoredPropReady,privacy:.public) roadMaps=\(authoredRoads,privacy:.public)")
                 }
                 if self.libertyCapture && logMetrics && libertyReady && issue==nil {
                     self.logger.notice("V11_LIBERTY_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) terrain=\(terrainTriangles,privacy:.public) liberty=\(libertyTriangles,privacy:.public) io=\(libertyPending,privacy:.public) pressure=\(pressureLevel,privacy:.public)")

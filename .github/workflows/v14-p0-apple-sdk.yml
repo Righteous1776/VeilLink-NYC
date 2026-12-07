@@ -12,7 +12,10 @@ concurrency:
   group: v14-p0-apple-sdk
   cancel-in-progress: false
 jobs:
+  complete-model-packs:
+    uses: ./.github/workflows/v14-unified-vehicle-packs.yml
   apple-source:
+    needs: complete-model-packs
     runs-on: macos-26
     timeout-minutes: 35
     steps:
@@ -30,6 +33,14 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks
+      - name: Mandatory offline third-party asset install
+        run: |
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
+          python3 Tools/CI/v14-release-vehicle-packs.py verify Build/NativeWorld
       - name: Actual Swift C++ bridge and real city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
@@ -54,10 +65,15 @@ jobs:
           /tmp/nyc-visual/bin/pip install Pillow
           mkdir -p Build/V8Simulator Build/V8Visual
           ditto Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app Build/V8Simulator/VeilLinkNYC.app
+          python3 Tools/CI/v14-release-vehicle-packs.py verify Build/V8Simulator/VeilLinkNYC.app/NativeWorld
           /tmp/nyc-visual/bin/python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals
+          mv Build/V8Visual Build/V8VisualLegacy
+          /tmp/nyc-visual/bin/python Tests/Native/v14-authored-candidate-smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: NYC-V14-P0-Simulator-Street-Evidence
-          path: Build/V8Visual/
+          path: |
+            Build/V8Visual/
+            Build/V8VisualLegacy/
           if-no-files-found: warn

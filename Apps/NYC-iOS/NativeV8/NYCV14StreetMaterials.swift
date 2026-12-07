@@ -20,6 +20,7 @@ final class V14StreetMaterials {
     private var textures:[MTLTexture]=[]
     private var disabled=false
     var bytes:Int{fallback.allocatedSize+textures.reduce(0){$0+$1.allocatedSize}}
+    var authoredReady:Bool{textures.count==6}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
         ([fallback]+textures).map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}
     }

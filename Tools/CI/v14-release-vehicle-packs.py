@@ -54,6 +54,13 @@ def expected(root):
         require(len(row['fitSize'])==3 and all(0<x<=y+1e-6 for x,y in zip(row['fitSize'],limits[id])),'infrastructure fit')
         require((root/INFRA/row['path']).stat().st_size==row['bytes'],'infrastructure length')
         require(0<=row['emissiveTriangles']<=row['triangles'],'emission coverage')
+        require(row['uvEncoding']=='uv11x2-emission-bit22','street UV encoding')
+        require([x['role'] for x in row['textureFiles']]==['diff','nor_gl','arm'],'street material roles')
+        source_files=next(g['files'] for g in pin['groups'] if g['id']==id)
+        for tex in row['textureFiles']:
+            matches=[f for f in source_files if f['path'].endswith('/'+Path(tex['path']).name) and '_aged_' not in f['path']]
+            require(len(matches)==1 and tex['path']==id+'/'+Path(matches[0]['path']).name and tex['sha256']==matches[0]['sha256'] and tex['bytes']==matches[0]['bytes'],'street source texture')
+            result[INFRA+'/'+tex['path']]=tex['sha256']
         result[INFRA+'/'+row['path']]=row['sha256']
     result[INFRA+'/INFRASTRUCTURE.json']=digest(manifest)
     return result
@@ -86,7 +93,9 @@ def build(staging,followup,out,infra):
         (target/INFRA).mkdir()
         all_rows=json.loads((infra/'INFRASTRUCTURE.json').read_text())
         rows=[x for x in all_rows['rows'] if x['id'] in ('fire-hydrant','street_lamp_01')]
-        for row in rows:shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
+        for row in rows:
+            shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
+            shutil.copytree(infra/row['id'],target/INFRA/row['id'])
         (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=rows),indent=2)+'\n')
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
