@@ -16,7 +16,7 @@ concurrency:
 jobs:
   gated-release:
     if: >-
-      ${{ github.event.before == '68ab726cab5a0c8abd4a90bfca1f9c0b04d04549' && github.event.head_commit.message == 'V14 RC1 owner approved gated unsigned test IPA' }}
+      ${{ github.event.before == '9afbe5f2ae331ef18db9c225f9bb103a3f0b6668' && github.event.head_commit.message == 'V14 RC1 startup liveness repaired gated retry' }}
     uses: ./.github/workflows/v8-native-core.yml
     with:
       package_ipa: true
