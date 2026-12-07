@@ -1134,14 +1134,19 @@ private struct NYCV8SessionScreen: View {
                     }
                     Rectangle().fill(.white.opacity(0.13)).frame(height:1)
                     HStack(alignment:.top,spacing:12){
+                        ScrollViewReader{categoryReader in
+                        ScrollView{
                         VStack(alignment:.leading,spacing:5){
                             ForEach(consoleGroups.indices,id:\.self){index in
                                 Text(consoleGroups[index].0).font(.system(size:13,weight:index==group ? .bold:.medium))
                                     .foregroundColor(index==group ? V14ConsoleTheme.accent:.white.opacity(0.65))
                                     .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,9).padding(.vertical,7)
                                     .background(index==group ? V14ConsoleTheme.accent.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                                    .id(index)
                             }
-                            Spacer(minLength:0)
+                        }
+                        }.onChange(of:group){value in categoryReader.scrollTo(value,anchor:.center)}
+                         .onAppear{categoryReader.scrollTo(group,anchor:.center)}
                         }.frame(width:g.size.width>720 ? 144:106)
                         ScrollViewReader{reader in
                             ScrollView{
@@ -1152,11 +1157,6 @@ private struct NYCV8SessionScreen: View {
                                     }
                                     if group==7{
                                         VStack(alignment:.leading,spacing:8){
-                                            if let target=novaButtonAudit.target{
-                                                Text((language == .simplifiedChinese ? "松开全部按键，再按 ":"Release all keys, then press ")+target)
-                                                    .font(.headline).foregroundColor(V14ConsoleTheme.accent)
-                                                Text(language == .simplifiedChinese ? "8 秒内检测；此时不执行游戏或菜单指令。":"8-second audit; game and menu commands suspended.").font(.caption2)
-                                            }
                                             Text(language == .simplifiedChinese ? "系统暴露的按键":"System-exposed buttons").font(.caption.bold())
                                             Text(novaPhysicalKeys.isEmpty ? "—":novaPhysicalKeys).font(.caption2)
                                             Text(language == .simplifiedChinese ? "L4/R4 可能表现为固件映射的标准键；截图键可能由 iOS 接管。":"L4/R4 may report mapped standard buttons; capture may be owned by iOS.").font(.caption2).foregroundColor(.secondary)
@@ -1172,6 +1172,15 @@ private struct NYCV8SessionScreen: View {
                             .onAppear{reader.scrollTo(controllerMenuItem,anchor:.center)}
                         }.frame(maxWidth:.infinity)
                     }.frame(maxHeight:.infinity)
+                    if let target=novaButtonAudit.target,group==7{
+                        HStack(spacing:8){
+                            Image(systemName:"gamecontroller.fill").foregroundColor(V14ConsoleTheme.accent)
+                            Text((language == .simplifiedChinese ? "松开全部按键，再按 ":"Release all keys, then press ")+target)
+                                .font(.caption.bold()).foregroundColor(V14ConsoleTheme.accent)
+                            Spacer(minLength:0)
+                            Text(language == .simplifiedChinese ? "8秒检测":"8s audit").font(.caption2)
+                        }.accessibilityIdentifier("nyc.controller.audit.active")
+                    }
                     Rectangle().fill(.white.opacity(0.13)).frame(height:1)
                     HStack(spacing:12){
                         padHint("← / →",language == .simplifiedChinese ? "分类":"Category")
@@ -1542,7 +1551,8 @@ private struct NYCV8SessionScreen: View {
             if let battery=controller.battery,battery.batteryLevel.isFinite,battery.batteryLevel>=0{
                 controllerBatteryText=novaPercent(Double(battery.batteryLevel))
             }else{controllerBatteryText="—"}
-            controllerCapabilities="\(controller.productCategory) · \(controller.haptics != nil ? "Haptics":"No haptics") · \(controller.motion?.hasRotationRate == true ? "Gyro":"No gyro")"
+            let profileName=pad is GCDualShockGamepad ? "DS4 compatible":controller.productCategory
+            controllerCapabilities="\(profileName) · \(controller.haptics != nil ? "Haptics":"No haptics") · \(controller.motion?.hasRotationRate == true ? "Gyro":"No gyro")"
         }
         let input=novaTuning.condition(raw)
         if settingsOpen && (controllerDiagnostics || consoleGroupIndex>=6){
