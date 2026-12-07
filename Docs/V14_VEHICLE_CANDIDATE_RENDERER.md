@@ -1,0 +1,3 @@
+# V14 isolated candidate renderer
+
+Fix Swift type-check timeout in draw-plan math. Add independent Metal pipeline, camera convention, PBR material binding (base/normal/MR/AO/emissive), inverse-transpose normal transform, opaque and depth-read-only blended passes, per-vehicle glass sort. Transmission is tinted alpha approximation, not refractive rendering. No shadow sampling or local lamp integration yet. Existing gameplay renderer remains unchanged; caller integration, geometry fit, texture residency, actual Apple SDK and visual validation are mandatory before activation. No world or IPA build.

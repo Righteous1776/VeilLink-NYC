@@ -17,7 +17,12 @@ enum V14VehicleDrawPlan {
         }
         var origin:[Double]{Array(v[12..<15])}
         func transform(_ p:[Double])->[Double]{
-            (0..<3).map{r in v[r]*p[0]+v[4+r]*p[1]+v[8+r]*p[2]+v[12+r]}
+            var result=[Double]()
+            for r in 0..<3{
+                let x=v[r]*p[0],y=v[4+r]*p[1],z=v[8+r]*p[2]
+                result.append((x+y)+(z+v[12+r]))
+            }
+            return result
         }
         static func local(_ n:V14IndexedVehicle.Index.Node)throws->Self{
             if let m=n.matrix{
@@ -29,11 +34,12 @@ enum V14VehicleDrawPlan {
             let length=sqrt(q.reduce(0){$0+$1*$1})
             try require(length.isFinite && length>0.99 && length<1.01,"quaternion")
             let x=q[0]/length,y=q[1]/length,z=q[2]/length,w=q[3]/length
-            return .init(v:[
-                (1-2*y*y-2*z*z)*s[0],(2*x*y+2*z*w)*s[0],(2*x*z-2*y*w)*s[0],0,
-                (2*x*y-2*z*w)*s[1],(1-2*x*x-2*z*z)*s[1],(2*y*z+2*x*w)*s[1],0,
-                (2*x*z+2*y*w)*s[2],(2*y*z-2*x*w)*s[2],(1-2*x*x-2*y*y)*s[2],0,
-                t[0],t[1],t[2],1])
+            let xx=x*x,yy=y*y,zz=z*z,xy=x*y,xz=x*z,yz=y*z
+            let wx=w*x,wy=w*y,wz=w*z
+            let a:[Double]=[(1-2*(yy+zz))*s[0],2*(xy+wz)*s[0],2*(xz-wy)*s[0],0]
+            let b:[Double]=[2*(xy-wz)*s[1],(1-2*(xx+zz))*s[1],2*(yz+wx)*s[1],0]
+            let c:[Double]=[2*(xz+wy)*s[2],2*(yz-wx)*s[2],(1-2*(xx+yy))*s[2],0]
+            return .init(v:a+b+c+[t[0],t[1],t[2],1])
         }
     }
     struct Binding:Hashable{

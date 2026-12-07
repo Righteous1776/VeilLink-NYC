@@ -1,0 +1,81 @@
+#include "NYCV9Environment.h"
+#include "NYCV10Camera.h"
+using namespace metal;
+// Isolated candidate pipeline. Same camera and environment convention as V8.
+// UV derivatives produce a tangent basis without discarding quantized normals.
+struct V14DrawUniform {
+    float4x4 model;
+    float4x4 normalMatrix;
+    float4 cameraParams,mode;
+    float4 baseColor,emissive,brdf,coat,glass,flags;
+};
+struct V14DrawOut {
+    float4 position [[position]];
+    float3 world,normal,view;
+    float2 uv;
+};
+vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
+    const device packed_float3 *positions [[buffer(0)]],
+    const device packed_float3 *normals [[buffer(1)]],
+    const device packed_float2 *uv [[buffer(2)]],
+    constant V14DrawUniform& d [[buffer(5)]]) {
+    V14DrawOut out;
+    float3 p=(d.model*float4(float3(positions[id]),1)).xyz;
+    float3 n=normalize((d.normalMatrix*float4(float3(normals[id]),0)).xyz);
+    float3 camera=v10CameraEye(d.cameraParams.w,d.mode);
+    float3 target=v10CameraTarget(d.cameraParams.w,d.mode);
+    float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+    float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    out.world=p;out.normal=n;out.view=camera-p;
+    out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
+    return out;
+}
+fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[front_facing]],
+    constant V14DrawUniform& d [[buffer(5)]],constant V9Environment& e [[buffer(6)]],
+    texture2d<float> baseMap [[texture(1)]],texture2d<float> mrMap [[texture(2)]],
+    texture2d<float> normalMap [[texture(3)]],texture2d<float> aoMap [[texture(4)]],
+    texture2d<float> emissiveMap [[texture(5)]]) {
+    constexpr sampler smp(address::repeat,filter::linear,mip_filter::linear);
+    uint flags=uint(d.flags.y);
+    float4 base=d.baseColor;
+    if(flags&1u)base*=baseMap.sample(smp,in.uv);
+    if(d.flags.z>.5f && base.a<d.glass.w)discard_fragment();
+    float rough=d.brdf.y,metalness=d.brdf.x;
+    if(flags&2u){float4 mr=mrMap.sample(smp,in.uv);rough*=mr.g;metalness*=mr.b;}
+    float3 n=normalize(in.normal)*(front?1.0f:-1.0f);
+    if(flags&4u){
+        float3 dx=dfdx(in.world),dy=dfdy(in.world);float2 ux=dfdx(in.uv),uy=dfdy(in.uv);
+        float det=ux.x*uy.y-ux.y*uy.x;
+        if(abs(det)>1e-8f){
+            float3 t=(dx*uy.y-dy*ux.y)/det;t-=n*dot(t,n);
+            if(length(t)>1e-5f){
+                t=normalize(t);
+                float3 b=normalize(cross(n,t))*sign(det);
+                float3 nm=normalMap.sample(smp,in.uv).xyz*2-1;nm.xy*=d.brdf.z;
+                n=normalize(t*nm.x+b*nm.y+n*nm.z);
+            }
+        }
+    }
+    float ao=(flags&8u)?mix(1.0f,aoMap.sample(smp,in.uv).r,d.brdf.w):1.0f;
+    float3 emission=d.emissive.xyz*d.emissive.w;
+    if(flags&16u)emission*=emissiveMap.sample(smp,in.uv).rgb;
+    float3 v=normalize(in.view),refl=reflect(-v,n);
+    float nv=saturate(dot(n,v));
+    float3 sky=v9Sky(saturate(refl.y),e);
+    float3 radiance=base.rgb*v9Lighting(n,in.world.y,1,e)*ao*(1-metalness*.65f);
+    radiance+=v9Specular(n,v,base.rgb,rough,metalness,1,e);
+    float3 fresnel=mix(float3(.04f),base.rgb,metalness);
+    radiance+=sky*(fresnel+(1-fresnel)*pow(1-nv,5.0f))*(1-rough*.7f)*ao*.48f;
+    radiance+=v9Specular(n,v,float3(.04f),max(.09f,d.coat.y),0,1,e)*d.coat.x;
+    radiance+=emission;
+    float alpha=d.flags.w>.5f?base.a:1.0f;
+    if(d.glass.x>0){
+        float f0=pow((d.glass.y-1)/(d.glass.y+1),2.0f);
+        float f=f0+(1-f0)*pow(1-nv,5.0f);
+        // Approximate tinted transmission, not screen-space refraction.
+        radiance=mix(base.rgb*.24f,sky,f);
+        alpha=clamp((1-d.glass.x)+d.glass.x*(.13f+.67f*f),.08f,1.0f);
+    }
+    return float4(v9Fog(radiance,in.view,e),alpha);
+}
