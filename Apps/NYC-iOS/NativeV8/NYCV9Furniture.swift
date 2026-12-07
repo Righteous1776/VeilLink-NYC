@@ -520,12 +520,23 @@ final class V9FurnitureRenderer {
     }
     // Drain already-started optional loaders independently of render admission.
     // This does not enqueue new work or alter spatial selection.
-    func serviceAuthoredReplies(){
-        if let result=hydrantLoader?.poll(){hydrantLoader=nil;switch result{case .success(let h):hydrant=h;case .failure:failedAuthored.insert("fire-hydrant")}}
-        if let result=lampLoader?.poll(){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
-        if let result=signalLensLoader?.poll(){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
-        if let result=escapeLoader?.poll(){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
-        if let result=subwayLoader?.poll(){subwayLoader=nil;switch result{case .success(let h):subway=h;case .failure(let error):failedAuthored.insert("subway-entrance");print("V14_SUBWAY_ASSET_REJECTED",error)}}
+    func serviceAuthoredReplies(start:Bool=true){
+        if let result=hydrantLoader?.poll(allowStart:start){hydrantLoader=nil;switch result{case .success(let h):hydrant=h;case .failure:failedAuthored.insert("fire-hydrant")}}
+        if let result=lampLoader?.poll(allowStart:start){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
+        if let result=signalLensLoader?.poll(allowStart:start){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
+        if let result=escapeLoader?.poll(allowStart:start){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
+        if let result=subwayLoader?.poll(allowStart:start){subwayLoader=nil;switch result{case .success(let h):subway=h;case .failure(let error):failedAuthored.insert("subway-entrance");print("V14_SUBWAY_ASSET_REJECTED",error)}}
+        // Spatial loaders are started only by the normal spatial policy.
+        for name in Array(surfaceLoaders.keys){
+            if let result=surfaceLoaders[name]?.poll(allowStart:false){
+                surfaceLoaders.removeValue(forKey:name)
+                switch result{case .success(let prop):surfaceProps[name]=prop;case .failure(let error):failedAuthored.insert(name);print("V14_SURFACE_ASSET_REJECTED",name,error)}
+            }
+        }
+        if let name=standingName,let result=standingLoader?.poll(allowStart:false){
+            standingLoader=nil
+            switch result{case .success(let asset):standingAsset=asset;case .failure(let error):failedAuthored.insert(name);print("V14_STANDING_ASSET_REJECTED",name,error)}
+        }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         serviceBootstrap()
