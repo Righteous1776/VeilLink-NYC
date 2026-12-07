@@ -634,21 +634,29 @@ final class V14DynamicAssetSlot<Asset> {
     private var reply:(Result<Asset,Error>,()->Void)?
     private var retryAt:Double=0
     func select(_ key:String?){
-        lock.lock();defer{lock.unlock()}
-        guard !closed,desired != key else{return}
+        lock.lock()
+        guard !closed,desired != key else{lock.unlock();return}
         desired=key;generation &+= 1;failed=false;retryAt=0
-        let finish=reply?.1;reply=nil;finish?()
+        let finish=reply?.1;reply=nil;lock.unlock()
+        finish?()
     }
     func failCurrent(){
-        lock.lock();defer{lock.unlock()}
+        lock.lock()
+        guard !closed else{lock.unlock();return}
         generation &+= 1;failed=true
-        let finish=reply?.1;reply=nil;finish?()
+        let finish=reply?.1;reply=nil;lock.unlock()
+        finish?()
     }
     func close(){
-        lock.lock();defer{lock.unlock()}
+        lock.lock()
+        guard !closed else{lock.unlock();return}
         closed=true;desired=nil;generation &+= 1
-        let finish=reply?.1;reply=nil;finish?()
+        let finish=reply?.1;reply=nil;lock.unlock()
+        finish?()
     }
+    // A ready reply can outlive the external owner until the serial
+    // worker releases its capture. Destruction must retire that ticket.
+    deinit{close()}
     /// Reservation is acquired before scheduling and held until the reply is
     /// consumed or discarded; retirement therefore sees queued/running work.
     func poll(key:String,now:Double,mayStart:Bool,admit:()->(()->Void)?,load:@escaping()->Result<Asset,Error>)->Result<Asset,Error>?{
@@ -665,7 +673,7 @@ final class V14DynamicAssetSlot<Asset> {
             // A mode changed while queued: do not decode a stale model.
             lock.lock()
             let current = !closed && generation==token && desired==key
-            if !current{finish();running=false;lock.unlock();return}
+            if !current{running=false;lock.unlock();finish();return}
             lock.unlock()
             #if canImport(ObjectiveC)
             var result:Result<Asset,Error>?=autoreleasepool{load()}
@@ -674,9 +682,11 @@ final class V14DynamicAssetSlot<Asset> {
             #endif
             lock.lock()
             running=false
-            if !closed && generation==token && desired==key,let value=result{reply=(value,finish)}
-            else{result=nil;finish()}
-            lock.unlock()
+            if !closed && generation==token && desired==key,let value=result{
+                reply=(value,finish);lock.unlock()
+            }else{
+                result=nil;lock.unlock();finish()
+            }
         }
         return nil
     }

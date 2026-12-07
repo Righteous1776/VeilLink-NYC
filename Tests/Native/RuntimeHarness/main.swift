@@ -757,3 +757,36 @@ precondition(barrier.wait(timeout:.now()+5) == .success)
 buffered.select("new")
 precondition(bufferedFinished.wait(timeout:.now()+5) == .success)
 print("V14_ASSET_STALE_LIFETIME PASS")
+// Destruction of an owner with a completed, unclaimed reply must
+// release the resource and its exact reservation once, in that order.
+let abandonedDynamicLedger=V12ResourceAuthority()
+let dynamicRetired=DispatchSemaphore(value:0),dynamicFinished=DispatchSemaphore(value:0)
+var abandonedDynamic:V14DynamicAssetSlot<V14LifetimeProbe>?=V14DynamicAssetSlot()
+abandonedDynamic?.select("road")
+_ = abandonedDynamic?.poll(key:"road",now:1,mayStart:true,admit:{
+    guard let finish=abandonedDynamicLedger.reserveAllocation(bytes:8192,headroom:0) else{return nil}
+    return {
+        precondition(dynamicRetired.wait(timeout:.now()) == .success)
+        finish();dynamicFinished.signal()
+    }
+},load:{.success(V14LifetimeProbe(dynamicRetired))})
+let dynamicBarrier=DispatchSemaphore(value:0)
+V13AssetLoadQueue.shared.async{dynamicBarrier.signal()}
+precondition(dynamicBarrier.wait(timeout:.now()+5) == .success)
+precondition(abandonedDynamicLedger.snapshot().allocationReservedBytes==8192)
+abandonedDynamic=nil
+precondition(dynamicFinished.wait(timeout:.now()+5) == .success)
+precondition(abandonedDynamicLedger.snapshot().allocationTickets==0)
+// Completion callbacks may query/close the slot. Never invoke under its lock.
+let reentrant=V14DynamicAssetSlot<Int>(),reentrantFinished=DispatchSemaphore(value:0)
+reentrant.select("a")
+_ = reentrant.poll(key:"a",now:1,mayStart:true,admit:{
+    {reentrant.close();reentrantFinished.signal()}
+},load:{.success(42)})
+let reentrantBarrier=DispatchSemaphore(value:0)
+V13AssetLoadQueue.shared.async{reentrantBarrier.signal()}
+precondition(reentrantBarrier.wait(timeout:.now()+5) == .success)
+reentrant.select("b")
+precondition(reentrantFinished.wait(timeout:.now()+5) == .success)
+precondition(reentrant.poll(key:"b",now:2,mayStart:true,admit:{fatalError("closed slot admitted")},load:{.success(1)})==nil)
+print("V14_DYNAMIC_ASSET_OWNER_DESTRUCTION_AND_UNLOCKED_RETIREMENT PASS")
