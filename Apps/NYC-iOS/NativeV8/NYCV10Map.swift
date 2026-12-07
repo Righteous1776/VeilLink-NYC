@@ -288,6 +288,17 @@ struct V10FullMap:View{
     let controllerCommand:V14PadMapCommand
     let controllerConnected:Bool
     @State private var controllerLandmarkIndex:Int?
+    @State private var controllerMissionIndex:Int?
+    private var missionActions:[String]{
+        map.missionTitle != nil ? [tr("Navigate to current stop"),tr("Cancel mission")] : [tr("Start taxi service"),tr("Start city tour")]
+    }
+    private func activateMissionAction(_ index:Int){
+        guard missionActions.indices.contains(index) else{return}
+        if map.missionTitle != nil{
+            if index==0{map.resumeMission(pose:pose)}else{map.cancelMission()}
+        }else{map.beginMission(index==0 ? .taxi:.tour,pose:pose)}
+        controllerMissionIndex=nil
+    }
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var panStart:SIMD2<Double>?
@@ -315,12 +326,27 @@ struct V10FullMap:View{
                     VStack(spacing:5){
                         Image(systemName:"plus").font(.system(size:22,weight:.semibold)).shadow(color:.black,radius:2)
                         if let i=controllerLandmarkIndex,map.landmarks.indices.contains(i){Text(map.landmarks[i].title).font(.caption.bold()).padding(5).background(.black.opacity(0.75),in:Capsule())}
-                        Text(language == .simplifiedChinese ? "A 标记 · ← → 地标":"A Pin · ← → Landmarks").font(.caption2).padding(4).background(.black.opacity(0.65),in:Capsule())
+                        Text(language == .simplifiedChinese ? "A 标记 · ← → 地标 · ↑ ↓ 任务":"A Pin · ← → Landmarks · ↑ ↓ Missions").font(.caption2).padding(4).background(.black.opacity(0.65),in:Capsule())
                     }.position(x:g.size.width/2,y:g.size.height/2+18).allowsHitTesting(false)
                 }
+                if controllerConnected,let selected=controllerMissionIndex{
+                    VStack(alignment:.leading,spacing:6){
+                        Text(tr("Explorer profile")).font(.headline)
+                        ForEach(missionActions.indices,id:\.self){index in
+                            HStack{Image(systemName:index==selected ? "arrowtriangle.right.fill":"circle");Text(missionActions[index]);Spacer()}
+                                .padding(8).background(index==selected ? Color.yellow.opacity(0.26):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                        }
+                        Text(language == .simplifiedChinese ? "A 确认 · 左摇杆返回地图 · B 关闭":"A Confirm · LS Return to map · B Close").font(.caption2)
+                    }.padding(12).frame(width:240).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing).padding(.trailing,18)
+                        .accessibilityIdentifier("nyc.controller.missions").allowsHitTesting(false)
+                }
                 HStack{
-                    VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(tr("Offline · tap waypoint · drag map")).font(.caption2)}
+                    VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(controllerConnected ? (language == .simplifiedChinese ? "LS 平移 · RS 缩放 · B 关闭":"LS Pan · RS Zoom · B Close"):tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
+                    if controllerConnected{
+                        Text("Y / R3").font(.caption.bold());Text("X").font(.caption.bold());Text("LB / RB").font(.caption.bold())
+                    }else{
                     Menu{
                         if map.landmarks.isEmpty{Text(tr("No source landmarks available"))}
                         ForEach(map.landmarks){landmark in
@@ -346,6 +372,7 @@ struct V10FullMap:View{
                     Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel(tr("Center on player")).accessibilityIdentifier("nyc.map.center")
                     Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel(tr("Clear route")).accessibilityIdentifier("nyc.map.clear")
                     Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel(tr("Close map")).accessibilityIdentifier("nyc.map.close")
+                    }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
@@ -354,17 +381,24 @@ struct V10FullMap:View{
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
         }.foregroundColor(.white).preferredColorScheme(.dark)
+        .onChange(of:controllerConnected){active in if !active{controllerMissionIndex=nil;controllerLandmarkIndex=nil}}
         .onChange(of:controllerCommand){command in
             if command.dx != 0 || command.dy != 0{
                 let next=center+SIMD2(command.dx,command.dy)*240/scale
-                center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)));controllerLandmarkIndex=nil
+                center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)));controllerLandmarkIndex=nil;controllerMissionIndex=nil
             }
             if command.zoom != 0{scale=max(0.015,min(2,scale*exp(command.zoom*1.8)))}
             switch command.action{
-            case .mapPin:map.choose(center,pose:pose)
+            case .mapPin:
+                if let selected=controllerMissionIndex{activateMissionAction(selected)}
+                else{map.choose(center,pose:pose)}
+            case .previousItem,.nextItem:
+                let n=missionActions.count,delta=command.action == .previousItem ? -1:1
+                controllerMissionIndex=((controllerMissionIndex ?? (delta<0 ? 0:n-1))+delta+n)%n
             case .mapClear:map.clear()
             case .mapCenter:center=SIMD2(pose.x,pose.z);controllerLandmarkIndex=nil
             case .previousLandmark,.nextLandmark:
+                controllerMissionIndex=nil
                 if !map.landmarks.isEmpty{
                     let n=map.landmarks.count,delta=command.action == .previousLandmark ? -1:1
                     let i=((controllerLandmarkIndex ?? (delta<0 ? 0:n-1))+delta+n)%n
