@@ -23,8 +23,15 @@ def digest(p):
     with p.open("rb") as f:
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
-expected={p.name:p for p in source.iterdir() if p.is_file()}
-bundled={p.name:p for p in (app/"NativeWorld").iterdir() if p.is_file()}
+def inventory(root):
+    files={}
+    for p in root.rglob("*"):
+        assert not p.is_symlink(),p
+        if p.is_file():files[p.relative_to(root).as_posix()]=p
+    return files
+subprocess.run([sys.executable,"Tools/CI/v14-release-vehicle-packs.py","verify",str(app/"NativeWorld")],check=True)
+expected=inventory(source)
+bundled=inventory(app/"NativeWorld")
 assert expected.keys()==bundled.keys() and len(expected)>=14,"missing or extra native assets"
 assets=[]
 for name,p in sorted(expected.items()):

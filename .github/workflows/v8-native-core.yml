@@ -5,6 +5,8 @@ permissions:
   contents: read
   actions: read
 jobs:
+  v14-vehicle-packs:
+    uses: ./.github/workflows/v14-unified-vehicle-packs.yml
   perf10-swift-check:
     runs-on: ubuntu-24.04
     container: swift:6.2
@@ -103,7 +105,7 @@ jobs:
           path: Build/V14Audit.json
           if-no-files-found: error
   ios-build:
-    needs: [world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
+    needs: [v14-vehicle-packs, world-compiler, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -115,6 +117,10 @@ jobs:
         with:
           name: NYC-V8-native-geographic-lines
           path: Build/NativeWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks
       - run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v8-line-test
           /tmp/v8-line-test Build/NativeWorld
@@ -199,6 +205,7 @@ jobs:
           cmp Build/NativeWorld/world-terrain.bin "$APP/NativeWorld/world-terrain.bin"
           cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
           python3 Tools/CI/stage-packed-world-v14.py Build/NativeWorld Build/V14Packed Build/V14PackReport.json "$APP/NativeWorld"
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks "$APP/NativeWorld"
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-Verified-Packed-World
@@ -243,7 +250,7 @@ jobs:
           path: Build/V8Visual/
           if-no-files-found: warn
   ios-device-rc:
-    needs: [world-compiler, cpp, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
+    needs: [v14-vehicle-packs, world-compiler, cpp, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -252,6 +259,10 @@ jobs:
         with:
           name: NYC-V8-native-geographic-lines
           path: Build/NativeWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks
       - uses: actions/download-artifact@v4
         with:
           name: NYC-V14-Verified-Packed-World
@@ -274,6 +285,8 @@ jobs:
           # Packaging verifies the actual stored bytes; keep the raw input separately.
           mv Build/NativeWorld Build/V14RawWorld
           mv Build/V14Candidate/V14Packed Build/NativeWorld
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks "$APP/NativeWorld"
           python3 Tools/WorldCompiler/package-native-rc.py "$APP" Build/V8RC
           cp Build/V14Candidate/V14PackReport.json Build/V8RC/asset-compression.json
           python3 Tools/CI/audit-app-storage.py "$APP" Build/V8RC/storage-audit.json
@@ -283,7 +296,7 @@ jobs:
           path: Build/V8RC/
           if-no-files-found: error
   ios-ui-smoke:
-    needs: [world-compiler, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
+    needs: [v14-vehicle-packs, world-compiler, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -294,6 +307,10 @@ jobs:
           path: Build/NativeWorld
       - uses: actions/download-artifact@v4
         with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks
+      - uses: actions/download-artifact@v4
+        with:
           name: NYC-V14-Verified-Packed-World
           path: Build/V14Candidate
       - run: |
@@ -301,6 +318,7 @@ jobs:
           python3 Tools/CI/stage-packed-world-v14.py Build/NativeWorld Build/V14Candidate/V14Packed Build/V14Candidate/V14PackReport.json
           mv Build/NativeWorld Build/V14RawWorld
           mv Build/V14Candidate/V14Packed Build/NativeWorld
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
       - run: brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml

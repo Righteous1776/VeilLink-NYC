@@ -2,7 +2,20 @@ import Foundation
 // Real-pack mode uses preverified file hashes from the independent Python
 // verifier and checks every authored material, hierarchy and residency plan.
 let args=CommandLine.arguments
-if args.count==4 && (args[1]=="--traffic" || args[1]=="--suv"){
+if args.count==4 && args[1]=="--sedan"{
+    let root=URL(fileURLWithPath:args[2],isDirectory:true)
+    let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
+    let data=try Data(contentsOf:root.appendingPathComponent("geometry/family-sedan/lod1.meshbin"))
+    let json=try Data(contentsOf:root.appendingPathComponent("geometry/family-sedan/lod1.json"))
+    let ih=lock["indexSHA256"] as! String,gh=lock["geometrySHA256"] as! String
+    let textureData=try JSONSerialization.data(withJSONObject:lock["textureManifest"]!)
+    let tex=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:textureData)
+    let candidate=try V14IndexedVehicle.validate(indexData:json,geometry:data,expectedIndexHash:ih,digest:{$0==json ? ih:gh})
+    let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:tex,budget:8*1024*1024-data.count)
+    let animated=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:plan.nodes,pitch:0.05,roll:0.06,heave:0.02)
+    precondition(!animated.isEmpty && !plan.transparent.isEmpty)
+    print("V14_SEDAN_PACK_REAL_PLAN PASS",candidate.index.triangles,plan.residentBytes)
+}else if args.count==4 && (args[1]=="--traffic" || args[1]=="--suv"){
     let root=URL(fileURLWithPath:args[2],isDirectory:true)
     let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
     let records=lock["records"] as! [[String:Any]]

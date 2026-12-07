@@ -33,6 +33,12 @@ with zipfile.ZipFile(ipa) as z:
     assert info["CFBundleDisplayName"]=="NYC V14 RC"
     assert prefix+info["CFBundleExecutable"] in names
     assert any(n.startswith(prefix) and n.endswith(".metallib") for n in names)
+    # Verify exact recursive inventory, including all five authored packs.
+    declared={a["name"] for a in manifest["nativeAssets"]}
+    actual={n[len(prefix+"NativeWorld/"):] for n in names if n.startswith(prefix+"NativeWorld/") and not n.endswith("/")}
+    assert len(declared)==len(manifest["nativeAssets"]) and actual==declared
+    for pack in ("V14SedanPilot","V14MobilityPilot","V14VehicleLOD2","V14TrafficLOD2","V14SUVLOD2"):
+        assert any(n.startswith(pack+"/") and n.endswith(".meshbin") for n in declared),pack
     for a in manifest["nativeAssets"]:
         entry=prefix+"NativeWorld/"+a["name"]
         assert z.getinfo(entry).file_size==a["bytes"]

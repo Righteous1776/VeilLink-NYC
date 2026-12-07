@@ -1,0 +1,55 @@
+name: V14 Unified Offline Vehicle Packs
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-unified-vehicle-packs.yml'
+      - 'Tools/CI/v14-*-lock.json'
+      - 'Tools/CI/stage-v14-*.py'
+      - 'Tools/CI/v14-release-vehicle-packs.py'
+      - 'Tests/Native/VehicleDrawPlanHarness/main.swift'
+permissions:
+  contents: read
+jobs:
+  packs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 807891007a3599de519142032b587abef2b620cd
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/converted-v14-vehicles
+            third_party/asset_staging/converted-v14-textures
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f6d24334c262ffb4f2e2db8df3977c9d0acc3ef
+          path: followup
+          sparse-checkout: |
+            third_party/asset_staging/converted-v14-followup
+      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks
+      - name: Verify real draw plans
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-plans
+          /tmp/v14-plans --sedan Build/V14VehiclePacks/V14SedanPilot Tools/CI/v14-sedan-pilot-lock.json
+          /tmp/v14-plans --mobility Build/V14VehiclePacks/V14MobilityPilot Tools/CI/v14-mobility-pilot-lock.json
+          /tmp/v14-plans --lod2 Build/V14VehiclePacks/V14VehicleLOD2 Tools/CI/v14-vehicle-lod2-lock.json
+          /tmp/v14-plans --traffic Build/V14VehiclePacks/V14TrafficLOD2 Tools/CI/v14-traffic-lod2-lock.json
+          /tmp/v14-plans --suv Build/V14VehiclePacks/V14SUVLOD2 Tools/CI/v14-suv-lod2-lock.json
+      - name: Test installation and reject damaged payload
+        run: |
+          mkdir -p /tmp/v14-world
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks /tmp/v14-world
+          python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
+          printf x >> /tmp/v14-world/V14SUVLOD2/suv/geometry/suv/lod2.meshbin
+          if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks/
+          if-no-files-found: error
+          retention-days: 7
