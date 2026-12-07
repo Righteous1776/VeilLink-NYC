@@ -1140,13 +1140,14 @@ enum V14InteriorNavigation {
         let width:Int
         let rows:[[UInt8]]
         let entry,exit,amenity:SIMD2<Double>
-        init(_ x:Double,_ z:Double,_ width:Int,_ hex:[String],_ entry:SIMD2<Double>,_ exit:SIMD2<Double>,_ amenity:SIMD2<Double>){
+        let closeFront:Bool
+        init(_ x:Double,_ z:Double,_ width:Int,_ hex:[String],_ entry:SIMD2<Double>,_ exit:SIMD2<Double>,_ amenity:SIMD2<Double>,closeFront:Bool=false){
             minX=x;minZ=z;self.width=width
             rows=hex.map{line in stride(from:0,to:line.count,by:2).map{i in
                 let a=line.index(line.startIndex,offsetBy:i),b=line.index(a,offsetBy:2)
                 return UInt8(line[a..<b],radix:16)!
             }}
-            self.entry=entry;self.exit=exit;self.amenity=amenity
+            self.entry=entry;self.exit=exit;self.amenity=amenity;self.closeFront=closeFront
         }
         func open(_ col:Int,_ row:Int)->Bool{
             guard row>=0,row<rows.count,col>=0,col<width else{return false}
@@ -1187,6 +1188,16 @@ enum V14InteriorNavigation {
                     }
                 }
             }
+            if sourceReady && closeFront{
+                // The original apartment is open-front. Close only that
+                // presentation edge, outside the admitted navigation cells.
+                let z=2.035
+                for (a,b) in [(-3.04,-0.53),(0.53,3.04)]{
+                    quad(p(a,0,z),p(b,0,z),p(b,2.60,z),p(a,2.60,z),0xc7c1b3)
+                }
+                quad(p(-0.53,2.12,z),p(0.53,2.12,z),p(0.53,2.60,z),p(-0.53,2.60,z),0xc7c1b3)
+                quad(p(-0.53,0,z-0.01),p(0.53,0,z-0.01),p(0.53,2.12,z-0.01),p(-0.53,2.12,z-0.01),0x53646b)
+            }
             // Explicit fictional domain portals; not claims of real station connectivity.
             for (v,color) in [(entry,UInt32(0x315c69)),(exit,UInt32(0xd5a64b)),(amenity,UInt32(0x9b8d77))]{
                 let x=v.x,z=v.y
@@ -1195,7 +1206,7 @@ enum V14InteriorNavigation {
             return out
         }
     }
-    static let apartment=Grid(-3.25,-2.25,26,["00000000","00000000","00000000","00000000","00000e00","00001e00","03003e00","03807e00","0f807c00","0f807c00","0ffffc00","0ffffc00","0ffffe00","1ffffe00","1ffffe00","1ffffe00","1ffffe00","00000000"],.init(0,1.7),.init(2.125,1.125),.init(0,0.75))
+    static let apartment=Grid(-3.25,-2.25,26,["00000000","00000000","00000000","00000000","00000e00","00001e00","03003e00","03807e00","0f807c00","0f807c00","0ffffc00","0ffffc00","0ffffe00","1ffffe00","1ffffe00","1ffffe00","1ffffe00","00000000"],.init(0,1.7),.init(2.125,1.125),.init(0,0.75),closeFront:true)
     static let hall=Grid(-10.25,-6.25,82,["0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","1ffffff0000003fffffe00","1ffffff0000003fffffe00","1ffffff0000043fffffe00","1ffffffffffffffffffe00","1fffff0ffffffc3ffffe00","1ffffe0ffffffc1ffffe00","1ffffe0ffffffc1ffffc00","1ffffe0ffffffc1ffff800","1fffff1ffffffe3ffff800","1ffffffffffffffffff800","1ffffffffffffffffff800","1feffffffffffffffff800","0000fffffffffffffff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","00007ffffffffffffff800","00007ffffffffffffff800","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00000000ffffc000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","0000000000000000000000"],.init(0,7.3),.init(9.125,0.125),.init(0,2))
     static func grid(_ room:V13InteriorRoom)->Grid?{
         switch room{case .gallery:return apartment;case .concourse:return hall;default:return nil}

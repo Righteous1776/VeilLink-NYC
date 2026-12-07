@@ -345,7 +345,7 @@ for (room,expected) in [(V13InteriorRoom.gallery,178),(.concourse,1720)]{
     state.x=grid.amenity.x;state.z=grid.amenity.y;precondition(state.interact() == .amenity)
     state.x=grid.exit.x;state.z=grid.exit.y;precondition(state.interact() == .door(V13InteriorRoom(rawValue:room.rawValue+1)!) && state.valid)
     precondition(grid.mesh(floorY:room.floor,sourceReady:false).count/3>100)
-    precondition(grid.mesh(floorY:room.floor,sourceReady:true).count==18)
+    precondition(grid.mesh(floorY:room.floor,sourceReady:true).count==(room == .gallery ? 42:18))
 }
 precondition(!V14InteriorNavigation.hall.clear(0,-1.5))
 print("V14 authored interior navigation, original checkpoint compatibility, portal transitions PASS")
