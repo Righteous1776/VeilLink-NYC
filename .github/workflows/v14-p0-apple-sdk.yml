@@ -59,6 +59,7 @@ jobs:
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14SourceCheck build
           python3 Tests/Native/check-rc-plist.py Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
 
+      # Revalidate the complete installed candidate after the street texture ledger fix.
       - name: Run simulator street GPU evidence (no IPA)
         run: |
           python3 -m venv /tmp/nyc-visual

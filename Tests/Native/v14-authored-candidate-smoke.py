@@ -23,7 +23,7 @@ try:
     sim("install",udid,str(app))
     old=set(sessions(logs()))
     sim("launch","--terminate-running-process",udid,bundle,"--nyc-v8-native-preview","--nyc-v12-simulation-candidate")
-    fields=["synchronizedSignals","traffic","player","hydrants","lamps","propReady","roadMaps"]
+    fields=["synchronizedSignals","traffic","player","hydrants","lamps","propReady","roadMaps","sourceSignalHeads"]
     evidence={}
     for i in range(24):
         time.sleep(5)
@@ -33,9 +33,11 @@ try:
         frames=[l for l in scoped if "V14_STREET_GPU_COMPLETED" in l]
         maxima={k:max((int(m.group(1)) for l in frames if (m:=re.search(r"\b"+k+r"=(\d+)",l))),default=0) for k in fields}
         first=any("V8_RUNTIME_FIRST_FRAME" in l for l in scoped)
-        failure=any("V8_RUNTIME_FAILURE" in l for l in scoped)
+        faults=[l for l in scoped if "V8_RUNTIME_FAILURE" in l or "V14_GPU_ADMISSION_REJECTED" in l]
+        failure=any("V8_RUNTIME_FAILURE" in l for l in faults)
         evidence=dict(commit=plist["NYCBuildCommit"],session=session,frames=len(frames),firstFrame=first,failure=failure,observed=maxima,scope="candidate with full installed offline asset roots; unvisited props and vehicles remain unverified")
         evidence["pass"]=bool(session and first and not failure and len(frames)>=3 and maxima["synchronizedSignals"]>0 and maxima["roadMaps"]==1 and maxima["propReady"]==2 and maxima["traffic"]>0)
+        evidence["faults"]=faults[-10:]
         (out/"candidate-result.json").write_text(json.dumps(evidence,indent=2))
         sim("io",udid,"screenshot",str(out/"candidate-frame.png"),check=False)
         if evidence["pass"] or failure:break
