@@ -669,6 +669,14 @@ final class V14DynamicAssetSlot<Asset> {
     // A ready reply can outlive the external owner until the serial
     // worker releases its capture. Destruction must retire that ticket.
     deinit{close()}
+    // Render owner can consume a finished result before attempting any
+    // further GPU allocation. Never schedules work on this path.
+    func takeReady(key:String)->Result<Asset,Error>?{
+        lock.lock()
+        guard !closed,desired==key,let ready=reply else{lock.unlock();return nil}
+        reply=nil;if case .failure=ready.0{failed=true}
+        lock.unlock();ready.1();return ready.0
+    }
     /// Reservation is acquired before scheduling and held until the reply is
     /// consumed or discarded; retirement therefore sees queued/running work.
     func poll(key:String,now:Double,mayStart:Bool,admit:()->(()->Void)?,load:@escaping()->Result<Asset,Error>)->Result<Asset,Error>?{
