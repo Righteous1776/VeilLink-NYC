@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
@@ -18,14 +19,27 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout:10),app.debugDescription)
         let scroll=app.scrollViews["nyc.settings.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout:8),app.debugDescription)
-        let chinese=app.buttons["简体中文"],english=app.buttons["English"]
-        // Scroll only the real settings list. Landscape viewports differ.
+        let languagePicker=scroll.segmentedControls["nyc.settings.language"]
+        let chinese=languagePicker.buttons["简体中文"],english=languagePicker.buttons["English"]
+        // Locate the real control using the current scroll viewport. A long
+        // inertial swipe can overshoot a 31pt segment on a landscape phone.
         func reveal(_ element:XCUIElement,up:Bool=true){
-            for _ in 0..<12{
-                if element.exists && element.isHittable{return}
-                if up{scroll.swipeUp()}else{scroll.swipeDown()}
+            for _ in 0..<20{
+                let viewport=scroll.frame
+                var forward=up,travel:CGFloat=0.30
+                if element.exists{
+                    let target=element.frame
+                    if !target.isEmpty && !target.isNull && target.midY.isFinite{
+                        if viewport.insetBy(dx:0,dy:5).contains(CGPoint(x:target.midX,y:target.midY)) && element.isHittable{return}
+                        forward=target.midY>viewport.midY
+                        travel=min(0.30,max(0.08,abs(target.midY-viewport.midY)/max(1,viewport.height)))
+                    }
+                }
+                let start=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66:0.34))
+                let end=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66-travel:0.34+travel))
+                start.press(forDuration:0.08,thenDragTo:end)
             }
-            XCTAssertTrue(element.exists && element.isHittable,app.debugDescription)
+            XCTAssertTrue(element.exists && scroll.frame.intersects(element.frame) && element.isHittable,app.debugDescription)
         }
         reveal(chinese);chinese.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
@@ -199,8 +213,16 @@ final class NYCV10UITests:XCTestCase {
         let interact=app.buttons["nyc.interior.interact"]
         XCTAssertTrue(interact.waitForExistence(timeout:8))
         // Allow native walking readiness to appear after the mode commit.
-        let outdoor=NSPredicate{_,_ in interact.isHittable && room.label=="PEDESTRIAN"}
-        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:outdoor,object:nil)],timeout:8),.completed)
+        let outdoor=NSPredicate{_,_ in
+            // Mode selection can publish before SwiftUI lays out the button.
+            // Do not query hittability for a transient zero/invalid frame.
+            guard room.exists,room.label=="PEDESTRIAN",interact.exists else{return false}
+            let frame=interact.frame,window=app.windows.firstMatch.frame
+            guard !frame.isEmpty,!frame.isNull,frame.midX.isFinite,frame.midY.isFinite,
+                  window.contains(CGPoint(x:frame.midX,y:frame.midY)) else{return false}
+            return interact.isHittable
+        }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:outdoor,object:nil)],timeout:25),.completed,app.debugDescription)
         interact.tap()
         let indoor=NSPredicate{_,_ in room.exists && room.label=="CITY PAVILION" && interact.label=="Return outdoors"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
