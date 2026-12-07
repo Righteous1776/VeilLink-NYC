@@ -389,6 +389,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var vehicleHapticsEnabled=UserDefaults.standard.object(forKey:"NYC.V13.vehicleHaptics") as? Bool ?? true
     private var vehicleHapticPaused=false
     private var vehicleHapticGate=V13VehicleHapticGate()
+    private var novaRoadFeel=V14NovaRoadFeel()
+    fileprivate var novaTiming=V14NovaTiming()
     private var vehicleHapticEngine:CHHapticEngine?
     private weak var vehicleHapticController:GCController?
     private var controllerHapticEngine:CHHapticEngine?
@@ -436,7 +438,7 @@ final class NYCV8PreviewModel: ObservableObject {
         vehicleHapticController=controller
     }
     private func stopVehicleHaptics(){
-        vehicleHapticGate.reset()
+        vehicleHapticGate.reset();novaRoadFeel.reset()
         try? controllerHapticPlayer?.stop(atTime:CHHapticTimeImmediate)
         try? deviceHapticPlayer?.stop(atTime:CHHapticTimeImmediate)
         controllerHapticPlayer=nil;deviceHapticPlayer=nil
@@ -447,8 +449,8 @@ final class NYCV8PreviewModel: ObservableObject {
     // Called only from the main-queue render receipt, at most four times/sec.
     func sampleVehicleHaptics(mode:V10MobilityMode,now:Double,speed:Double,blocked:UInt32,slip:Double,heave:Double){
         guard vehicleHapticsEnabled,!vehicleHapticPaused,!retiring,requestedMode==nil,activeMode==mode,
-              mode.powered,UIApplication.shared.applicationState == .active else{vehicleHapticGate.reset();return}
-        guard let event=vehicleHapticGate.sample(now:now,speed:speed,blocked:blocked,slip:slip,heave:heave) else{return}
+              mode.powered,UIApplication.shared.applicationState == .active else{vehicleHapticGate.reset();novaRoadFeel.reset();return}
+        let event=vehicleHapticGate.sample(now:now,speed:speed,blocked:blocked,slip:slip,heave:heave)
         // Controller capabilities are independent of the phone Taptic Engine.
         let connected=vehicleHapticController.flatMap{selected in
             GCController.controllers().first{$0 === selected}
@@ -456,9 +458,20 @@ final class NYCV8PreviewModel: ObservableObject {
         let haptics=connected?.haptics
         let controllerSupported=haptics?.supportedLocalities.contains(.default) ?? false
         let deviceSupported=CHHapticEngine.capabilitiesForHardware().supportsHaptics
-        let events=event.pulses.map{p in CHHapticEvent(eventType:.hapticTransient,parameters:[
+        let defaults=UserDefaults.standard
+        let roadEnabled=defaults.object(forKey:"NYC.V14.nova.roadFeel") as? Bool ?? true
+        let strength=defaults.object(forKey:"NYC.V14.nova.rumbleStrength") as? Double ?? 0.7
+        let pulse:[V13VehicleHaptic.Pulse]
+        if controllerSupported{
+            pulse=novaRoadFeel.pulses(mode:mode,now:now,speed:speed,impact:event,strength:strength)
+            if event==nil && !roadEnabled{return}
+        }else{pulse=event?.pulses ?? []}
+        guard !pulse.isEmpty else{return}
+        let events=pulse.map{p in CHHapticEvent(eventType:.hapticTransient,parameters:[
             .init(parameterID:.hapticIntensity,value:p.intensity),.init(parameterID:.hapticSharpness,value:p.sharpness)],relativeTime:p.time)}
-        for output in V13HapticOutput.candidates(controller:controllerSupported,device:deviceSupported){
+        // Synthetic road texture never falls back to the phone.
+        let outputs=event==nil ? (controllerSupported ? [V13HapticOutput.controller]:[]) : V13HapticOutput.candidates(controller:controllerSupported,device:deviceSupported)
+        for output in outputs{
             do{
                 let engine:CHHapticEngine
                 switch output{
@@ -765,7 +778,25 @@ private struct NYCV8SessionScreen: View {
     @AppStorage("NYC.V14.nova.rtLimit") private var novaRTLimit=1.0
     @AppStorage("NYC.V14.nova.ltShort") private var novaLTShort=0
     @AppStorage("NYC.V14.nova.rtShort") private var novaRTShort=0
+    @AppStorage("NYC.V14.nova.mapping") private var novaMappingStored=""
+    @AppStorage("NYC.V14.nova.calibration") private var novaCalibrationStored=""
+    @AppStorage("NYC.V14.nova.roadFeel") private var novaRoadEnabled=true
+    @AppStorage("NYC.V14.nova.rumbleStrength") private var novaRumbleStrength=0.7
+    @State private var novaCalibration=V14NovaCalibration()
+    @State private var novaCalibrationActive=false
+    @State private var novaCalibrationRun=V14NovaCalibrationRun()
+    @State private var novaTimingText="—"
     @State private var novaButtonAudit=V14NovaButtonAudit()
+    private var novaMapping:V14NovaMapping{V14NovaMapping(novaMappingStored)}
+    private func loadNovaCalibration(){
+        if let data=novaCalibrationStored.data(using:.utf8),let value=try? JSONDecoder().decode(V14NovaCalibration.self,from:data){
+            novaCalibration=value;novaCalibrationActive=true
+        }else{novaCalibration=V14NovaCalibration();novaCalibrationActive=false}
+    }
+    private func saveNovaCalibration(_ value:V14NovaCalibration){
+        guard let data=try? JSONEncoder().encode(value),let encoded=String(data:data,encoding:.utf8) else{return}
+        novaCalibrationStored=encoded;novaCalibration=value;novaCalibrationActive=true
+    }
     @State private var novaPhysicalKeys=""
     @State private var controllerBatteryText="—"
     @State private var controllerCapabilities=""
@@ -882,7 +913,7 @@ private struct NYCV8SessionScreen: View {
                 if controllerModeActive && walking && (model.indoorTitle != nil || model.indoorNotice != nil){
                     VStack(spacing:3){
                         if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
-                        padHint("A",tr(model.indoorPrompt))
+                        padHint(novaMapping.physicalLabel(for:0),tr(model.indoorPrompt))
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }.shadow(color:.black.opacity(0.95),radius:2,x:0,y:1)
                      .accessibilityIdentifier("nyc.controller.contextualInteraction")
@@ -939,7 +970,7 @@ private struct NYCV8SessionScreen: View {
         }
         }
         .background(Color.black)
-        .onAppear{map.load();model.sampleQAEvidence()}
+        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration()}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:model.qualifiedVisit){sample in
@@ -1100,7 +1131,7 @@ private struct NYCV8SessionScreen: View {
     // Stable category ranges match the canonical controller action table.
     private var consoleGroups:[(String,Range<Int>)]{
         let zh=language == .simplifiedChinese
-        return [(zh ? "游戏":"Game",0..<6),(zh ? "手柄":"Controller",6..<11),(zh ? "个性化":"Personalize",11..<14),(zh ? "音频":"Audio",14..<17),(zh ? "性能":"Performance",17..<28),(zh ? "维护":"Maintenance",28..<32),(zh ? "输入调校":"Input tuning",32..<45),(zh ? "实体键检测":"Physical keys",45..<49)]
+        return [(zh ? "游戏":"Game",0..<6),(zh ? "手柄":"Controller",6..<11),(zh ? "个性化":"Personalize",11..<14),(zh ? "音频":"Audio",14..<17),(zh ? "性能":"Performance",17..<28),(zh ? "维护":"Maintenance",28..<32),(zh ? "输入调校":"Input tuning",32..<45),(zh ? "实体键检测":"Physical keys",45..<49),(zh ? "键位配置":"Mapping",49..<56),(zh ? "高级调校":"Advanced",56..<61)]
     }
     private var consoleGroupIndex:Int{consoleGroups.firstIndex(where:{$0.1.contains(controllerMenuItem)}) ?? 0}
     private func stepConsoleGroup(_ delta:Int){
@@ -1162,6 +1193,14 @@ private struct NYCV8SessionScreen: View {
                                             Text(language == .simplifiedChinese ? "L4/R4 可能表现为固件映射的标准键；截图键可能由 iOS 接管。":"L4/R4 may report mapped standard buttons; capture may be owned by iOS.").font(.caption2).foregroundColor(.secondary)
                                         }.padding(8)
                                     }
+                                    if group==8{
+                                        Text(language == .simplifiedChinese ? "互换键位自动解决冲突；设置、地图和摄影内按键不变。背键如映射为标准键，继承其游戏动作。":"Assignments swap to avoid conflicts; menus, map and photo retain canonical controls. Mapped rear buttons inherit the standard gameplay action.").font(.caption2).foregroundColor(.secondary)
+                                    }
+                                    if group==9{
+                                        Text(novaCalibrationRun.message).font(.caption2).foregroundColor(V14ConsoleTheme.accent)
+                                        Text(novaTimingText).font(.caption2.monospacedDigit())
+                                        Text(language == .simplifiedChinese ? "采样间隔不是蓝牙延迟。":"Poll interval is not Bluetooth latency.").font(.caption2).foregroundColor(.secondary)
+                                    }
                                     if group==1 || group==6{
                                         if !controllerHapticResult.isEmpty{Text(controllerHapticResult).font(.caption2).foregroundColor(V14ConsoleTheme.accent).accessibilityIdentifier("nyc.controller.hapticTest")}
                                         if controllerDiagnostics || group==6{controllerDiagnosticsPanel}
@@ -1172,6 +1211,10 @@ private struct NYCV8SessionScreen: View {
                             .onAppear{reader.scrollTo(controllerMenuItem,anchor:.center)}
                         }.frame(maxWidth:.infinity)
                     }.frame(maxHeight:.infinity)
+                    if novaCalibrationRun.stage != 0 && group==9{
+                        Text(novaCalibrationRun.stage==1 ? (language == .simplifiedChinese ? "松开两个摇杆，保持静止":"Release both sticks and hold still"):(language == .simplifiedChinese ? "将两个摇杆推向所有方向至边缘":"Rotate both sticks through all edges"))
+                            .font(.caption.bold()).foregroundColor(V14ConsoleTheme.accent)
+                    }
                     if let target=novaButtonAudit.target,group==7{
                         HStack(spacing:8){
                             Image(systemName:"gamecontroller.fill").foregroundColor(V14ConsoleTheme.accent)
@@ -1379,7 +1422,18 @@ private struct NYCV8SessionScreen: View {
         "L4 · "+(novaButtonAudit.observations["L4"] ?? "—"),
         "R4 · "+(novaButtonAudit.observations["R4"] ?? "—"),
         (language == .simplifiedChinese ? "截图键":"Capture key")+" · "+(novaButtonAudit.observations["Capture"] ?? "—"),
-        (language == .simplifiedChinese ? "清除检测记录":"Clear audit")]}
+        (language == .simplifiedChinese ? "清除检测记录":"Clear audit")]+novaMappingTitles+novaAdvancedTitles}
+    private var novaMappingTitles:[String]{
+        let actions=language == .simplifiedChinese ? ["互动","下车","换挡/回正","视角","摄影","回正"]:["Interact","Exit","Gear/Center","View","Photo","Center"]
+        return V14NovaMapping.labels.indices.map{i in V14NovaMapping.labels[i]+" → "+actions[novaMapping.order[i]]}+[language == .simplifiedChinese ? "恢复默认键位":"Reset mapping"]
+    }
+    private var novaAdvancedTitles:[String]{
+        [language == .simplifiedChinese ? "摇杆中心与圆周校准":"Stick center & sweep calibration",
+         (language == .simplifiedChinese ? "清除校准":"Clear calibration")+(novaCalibrationActive ? " · ✓":""),
+         language == .simplifiedChinese ? "重置采样统计":"Reset poll statistics",
+         (language == .simplifiedChinese ? "载具路感":"Road feel")+" · "+(novaRoadEnabled ? "ON":"OFF"),
+         (language == .simplifiedChinese ? "震动强度":"Rumble strength")+" · "+novaPercent(novaRumbleStrength)]
+    }
     private func stopControllerMotion(){
         if let old=gyroMotion,old.sensorsRequireManualActivation{old.sensorsActive=false}
         gyroMotion=nil;gyroFilter.reset()
@@ -1466,6 +1520,11 @@ private struct NYCV8SessionScreen: View {
         case 42:novaRTShort=controllerCycle([0,1,2],current:novaRTShort,delta:delta);resetNovaInput()
         case 43:novaLTLimit=max(0.35,min(1,V14NovaTuning.bounded(novaLTLimit,1,0.35,1)+Double(delta)*0.05));resetNovaInput()
         case 44:novaRTLimit=max(0.35,min(1,V14NovaTuning.bounded(novaRTLimit,1,0.35,1)+Double(delta)*0.05));resetNovaInput()
+        case 49...54:
+            var mapping=novaMapping;let physical=item-49
+            mapping.assign(physical:physical,logical:(mapping.order[physical]+delta+6)%6)
+            novaMappingStored=mapping.stored;resetNovaInput()
+        case 60:novaRumbleStrength=max(0,min(1,V14NovaTuning.bounded(novaRumbleStrength,0.7,0,1)+Double(delta)*0.1))
         default:break
         }
     }
@@ -1500,6 +1559,12 @@ private struct NYCV8SessionScreen: View {
             resetNovaInput()
             novaButtonAudit.begin(["L4","R4","Capture"][item-45],now:ProcessInfo.processInfo.systemUptime)
         case 48:novaButtonAudit=V14NovaButtonAudit()
+        case 49...54,60:adjustControllerQuick(item,delta:1)
+        case 55:novaMappingStored="";resetNovaInput()
+        case 56:resetNovaInput();novaCalibrationRun.begin(now:ProcessInfo.processInfo.systemUptime)
+        case 57:novaCalibrationStored="";loadNovaCalibration();resetNovaInput()
+        case 58:model.novaTiming=V14NovaTiming();novaTimingText="—"
+        case 59:novaRoadEnabled.toggle()
         case 22:if performanceSettings.profile == .custom{performanceSettings.customExpansion.toggle();applyPerformanceSettings()}
         case 25:performanceSettings=V13PerformanceSettings();applyPerformanceSettings()
         case 26:model.requestTrim();settingsOpen=false
@@ -1530,6 +1595,8 @@ private struct NYCV8SessionScreen: View {
             if controllerBatteryText != "—"{controllerBatteryText="—"}
             if !controllerCapabilities.isEmpty{controllerCapabilities=""}
             if novaButtonAudit.target != nil{novaButtonAudit.cancel()}
+            if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
+            model.novaTiming=V14NovaTiming()
             controllerEdges.reset();controllerAnalogGate.reset();controllerReadout=V14PadReadout();model.setVehicleHapticController(nil)
             if controllerConnected{controllerConnected=false;controllerName=""}
             stopControllerMotion();gyroAvailable=false
@@ -1539,6 +1606,10 @@ private struct NYCV8SessionScreen: View {
         if controllerIdentity != identity{
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;controllerCapabilityTime=0;controllerPeakLT=0;controllerPeakRT=0;novaButtonAudit=V14NovaButtonAudit();novaPhysicalKeys="";stopControllerMotion()
+        }
+        let interrupted=model.novaTiming.sample(now)
+        if interrupted{
+            model.releaseController();controllerEdges.reset();controllerAnalogGate.reset();stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
         if !controllerConnected || controllerName != name{controllerConnected=true;controllerName=name}
@@ -1553,8 +1624,19 @@ private struct NYCV8SessionScreen: View {
             }else{controllerBatteryText="—"}
             let profileName=pad is GCDualShockGamepad ? "DS4 compatible":controller.productCategory
             controllerCapabilities="\(profileName) · \(controller.haptics != nil ? "Haptics":"No haptics") · \(controller.motion?.hasRotationRate == true ? "Gyro":"No gyro")"
+            if settingsOpen{
+                let stats=model.novaTiming
+                novaTimingText=String(format:"Mean %.1f ms · Peak %.1f ms · Gaps %d · N %d",stats.mean*1000,stats.peak*1000,stats.gaps,stats.samples)
+            }
         }
-        let input=novaTuning.condition(raw)
+        if settingsOpen && consoleGroupIndex==9 && novaCalibrationRun.stage != 0{
+            novaCalibrationRun.sample(raw,now:now)
+            if novaCalibrationRun.stage==0,let result=novaCalibrationRun.result{saveNovaCalibration(result)}
+            controllerEdges.reset();controllerAnalogGate.reset();model.releaseController()
+            return
+        }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
+        if interrupted{return}
+        let input=novaTuning.condition(novaCalibrationActive ? novaCalibration.correct(raw):raw)
         if settingsOpen && (controllerDiagnostics || consoleGroupIndex>=6){
             if controllerReadout != raw{controllerReadout=raw}
             if raw.lt>controllerPeakLT{controllerPeakLT=raw.lt}
@@ -1583,7 +1665,8 @@ private struct NYCV8SessionScreen: View {
             else{stopControllerMotion();return}
         }
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
-        let baseAction=V14PadAction.select(edges,context:context,mode:mode)
+        let routedEdges=context == .gameplay ? novaMapping.map(edges):edges
+        let baseAction=V14PadAction.select(routedEdges,context:context,mode:mode)
         let action:V14PadAction? = baseAction == .close ? .close : context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : baseAction
         let analog=controllerAnalogGate.admit(input,context:context)
         let gyro=controllerGyro(controller,active:(analog && (context == .gameplay || context == .photo)) || (context == .settings && controllerDiagnostics),dt:dt)
