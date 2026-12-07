@@ -394,6 +394,32 @@ final class NYCV8PreviewModel: ObservableObject {
     private var controllerHapticEngine:CHHapticEngine?
     private var controllerHapticPlayer:CHHapticPatternPlayer?
     private var deviceHapticPlayer:CHHapticPatternPlayer?
+    private var controllerTestEngine:CHHapticEngine?
+    private var controllerTestPlayer:CHHapticPatternPlayer?
+    func stopControllerTest(){
+        try? controllerTestPlayer?.stop(atTime:CHHapticTimeImmediate)
+        controllerTestPlayer=nil
+        controllerTestEngine?.stop(completionHandler:nil);controllerTestEngine=nil
+    }
+    // Explicit diagnostic: never falls back to the phone's motor.
+    func testControllerHaptics(_ controller:GCController)->String{
+        stopControllerTest()
+        guard vehicleHapticsEnabled,!retiring,UIApplication.shared.applicationState == .active else{return "Disabled"}
+        guard GCController.controllers().contains(where:{$0 === controller}),
+              let haptics=controller.haptics,haptics.supportedLocalities.contains(.default),
+              let engine=haptics.createEngine(withLocality:.default) else{return "Controller actuator unavailable"}
+        do{
+            engine.isAutoShutdownEnabled=true
+            controllerTestEngine=engine
+            try engine.start()
+            let events=[CHHapticEvent(eventType:.hapticTransient,parameters:[
+                .init(parameterID:.hapticIntensity,value:0.55),.init(parameterID:.hapticSharpness,value:0.45)],relativeTime:0)]
+            let player=try engine.makePlayer(with:CHHapticPattern(events:events,parameters:[]))
+            controllerTestPlayer=player
+            try player.start(atTime:CHHapticTimeImmediate)
+            return "Pulse submitted; confirm on controller"
+        }catch{stopControllerTest();return "Controller haptic request failed"}
+    }
     func toggleVehicleHaptics(){
         vehicleHapticsEnabled.toggle()
         UserDefaults.standard.set(vehicleHapticsEnabled,forKey:"NYC.V13.vehicleHaptics")
@@ -651,6 +677,7 @@ private struct NYCV8SessionScreen: View {
     @State private var controllerEdges=V14PadEdges()
     @State private var controllerMode:V10MobilityMode = .orbit
     @State private var controllerMenuItem=0
+    @State private var controllerHapticResult=""
     @State private var controllerWeatherItem=0
     @State private var controllerMapCommand=V14PadMapCommand()
     @State private var controllerName=""
@@ -804,7 +831,7 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{resetInput(cancel:true);stopControllerMotion();model.stopDeviceRecording();model.lifecycle(active:false)}
+        .onDisappear{resetInput(cancel:true);stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerConnected){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}
@@ -817,6 +844,7 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
         .onChange(of:paused){value in model.setVehicleHapticPaused(value || environmentOpen)}
+        .onChange(of:settingsOpen){value in if !value{model.stopControllerTest();controllerHapticResult=""}}
         .onChange(of:environmentOpen){value in
             resetInput(cancel:true)
             model.setVehicleHapticPaused(value || paused)
@@ -915,6 +943,7 @@ private struct NYCV8SessionScreen: View {
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
                         .accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                 }
+                ScrollViewReader{reader in
                 ScrollView{
                     VStack(alignment:.leading,spacing:6){
                         if controllerConnected{
@@ -922,8 +951,12 @@ private struct NYCV8SessionScreen: View {
                             ForEach(controllerQuickTitles.indices,id:\.self){i in
                                 settingsAction(controllerQuickTitles[i],icon:controllerMenuItem==i ? "arrowtriangle.right.fill":"circle"){performControllerQuick(i)}
                                     .background(controllerMenuItem==i ? Color.yellow.opacity(0.20):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                                    .id("controller-menu-\(i)")
+                                    .accessibilityIdentifier("nyc.controller.menu.\(i)")
+                                    .accessibilityAddTraits(controllerMenuItem==i ? .isSelected:[])
                             }
-                            Text("LS / RS · RT / LT · X: D/R · Y: 1P/3P · ←/→ + ↑ · B").font(.caption2).foregroundColor(.secondary)
+                            Text(language == .simplifiedChinese ? "方向键选择 · A 确认/切换 · LB/RB 调整数值 · B 返回":"D-pad select · A confirm/cycle · LB/RB adjust values · B back").font(.caption2).foregroundColor(.secondary)
+                            if !controllerHapticResult.isEmpty{Text(controllerHapticResult).font(.caption2).accessibilityIdentifier("nyc.controller.hapticTest")}
                             if controllerDiagnostics{controllerDiagnosticsPanel}
                         }
                         if V12RuntimeComposition.optInAvailable {
@@ -1007,6 +1040,10 @@ private struct NYCV8SessionScreen: View {
                         }
                     }
                 }
+                .onChange(of:controllerMenuItem){index in
+                    if controllerConnected{reader.scrollTo("controller-menu-\(index)",anchor:.center)}
+                }
+                }
             }.padding(12).frame(maxWidth:440).background(.black.opacity(0.94),in:RoundedRectangle(cornerRadius:18))
              .padding(12).foregroundColor(.white).accessibilityIdentifier("nyc.settings.panel")
         }
@@ -1036,7 +1073,17 @@ private struct NYCV8SessionScreen: View {
     }
     private var controllerQuickTitles:[String]{["Resume game","Photo mode",model.soundLabel,model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off","Time & weather","Open map","Controller diagnostics",
         tr("Gyro camera")+" · "+(novaGyro ? "ON":"OFF"),tr("Camera sensitivity")+" · "+String(format:"%.1f×",novaCameraGain),
-        tr("Invert vertical look")+" · "+(novaInvertY ? "ON":"OFF")]}
+        tr("Invert vertical look")+" · "+(novaInvertY ? "ON":"OFF"),
+        language == .simplifiedChinese ? "手柄震动测试":"Controller vibration test",
+        tr("Language")+" · "+language.label,
+        tr("Vehicle type")+" · "+tr(paintVehicle.label),
+        tr("Vehicle paint")+" · "+tr(model.vehiclePaints[paintVehicle].label),
+        tr("Music")+" · "+(musicEnabled ? "ON":"OFF"),
+        tr("Effects volume")+" · "+String(Int((effectsVolume.isFinite ? max(0,min(1,effectsVolume)):0)*100))+"%",
+        tr("Music volume")+" · "+String(Int((musicVolume.isFinite ? max(0,min(1,musicVolume)):0)*100))+"%",
+        tr("Performance · applies on resume")+" · "+tr(performanceSettings.profile.label),
+        tr("World cache preference · restart to apply")+" · "+tr(profile.label),
+        diagnostics ? tr("Hide diagnostics"):tr("Show diagnostics")]}
     private func stopControllerMotion(){
         if let old=gyroMotion,old.sensorsRequireManualActivation{old.sensorsActive=false}
         gyroMotion=nil;gyroFilter.reset()
@@ -1091,6 +1138,24 @@ private struct NYCV8SessionScreen: View {
             ProgressView(value:signed ? (value+1)*0.5:value).tint(.yellow)
         }.frame(maxWidth:.infinity)
     }
+    private func controllerCycle<T:Equatable>(_ values:[T],current:T,delta:Int)->T{
+        guard !values.isEmpty else{return current}
+        let index=values.firstIndex(of:current) ?? 0
+        return values[(index+delta+values.count)%values.count]
+    }
+    private func adjustControllerQuick(_ item:Int,delta:Int){
+        guard delta == 1 || delta == -1 else{return}
+        switch item{
+        case 11:languageRaw=controllerCycle(V14Language.allCases,current:language,delta:delta).rawValue
+        case 12:paintVehicle=controllerCycle(V14PaintVehicle.allCases,current:paintVehicle,delta:delta)
+        case 13:model.setVehiclePaint(controllerCycle(V14VehiclePaint.allCases,current:model.vehiclePaints[paintVehicle],delta:delta),mode:paintVehicle)
+        case 15:effectsVolume=max(0,min(1,(effectsVolume.isFinite ? effectsVolume:0)+Double(delta)*0.1))
+        case 16:musicVolume=max(0,min(1,(musicVolume.isFinite ? musicVolume:0)+Double(delta)*0.1))
+        case 17:performanceSettings.profile=controllerCycle(V13PerformanceProfile.allCases,current:performanceSettings.profile,delta:delta);applyPerformanceSettings()
+        case 18:profile=controllerCycle(V10CacheProfile.allCases,current:profile,delta:delta);UserDefaults.standard.set(profile.rawValue,forKey:V10CacheProfile.key)
+        default:break
+        }
+    }
     private func performControllerQuick(_ item:Int){
         switch item{
         case 0:settingsOpen=false
@@ -1103,6 +1168,13 @@ private struct NYCV8SessionScreen: View {
         case 7:novaGyro.toggle();stopControllerMotion()
         case 8:novaCameraGain=novaCameraGain<0.8 ? 1.0:novaCameraGain<1.2 ? 1.4:0.6
         case 9:novaInvertY.toggle()
+        case 10:
+            if let controller=GCController.controllers().first(where:{ObjectIdentifier($0)==controllerIdentity}){
+                controllerHapticResult=model.testControllerHaptics(controller)
+            }else{controllerHapticResult="Controller disconnected"}
+        case 11,12,13,15,16,17,18:adjustControllerQuick(item,delta:1)
+        case 14:musicEnabled.toggle()
+        case 19:diagnostics.toggle();settingsOpen=false
         default:break
         }
     }
@@ -1113,7 +1185,7 @@ private struct NYCV8SessionScreen: View {
         // Keep the same connected input owner if another controller joins.
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
-            if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
+            if controllerIdentity != nil{model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             controllerEdges.reset();controllerAnalogGate.reset();controllerReadout=V14PadReadout();model.setVehicleHapticController(nil)
             if controllerConnected{controllerConnected=false;controllerName=""}
             stopControllerMotion();gyroAvailable=false
@@ -1121,7 +1193,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
-            model.releaseController();controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
+            model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
@@ -1157,6 +1229,8 @@ private struct NYCV8SessionScreen: View {
             else if action == .previousItem{controllerMenuItem=(controllerMenuItem+controllerQuickTitles.count-1)%controllerQuickTitles.count}
             else if action == .nextItem{controllerMenuItem=(controllerMenuItem+1)%controllerQuickTitles.count}
             else if action == .activateItem{performControllerQuick(controllerMenuItem)}
+            else if edges.contains(.lb){adjustControllerQuick(controllerMenuItem,delta:-1)}
+            else if edges.contains(.rb){adjustControllerQuick(controllerMenuItem,delta:1)}
             return
         case .environment:
             let times=V9TimeMode.allCases,weathers=V12WeatherMode.allCases,n=times.count+weathers.count
