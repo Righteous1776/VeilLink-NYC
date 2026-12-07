@@ -19,7 +19,7 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout:10),app.debugDescription)
         let scroll=app.scrollViews["nyc.settings.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout:8),app.debugDescription)
-        let languagePicker=scroll.segmentedControls["nyc.settings.language"]
+        let languagePicker=app.segmentedControls["nyc.settings.language"]
         let chinese=languagePicker.buttons["简体中文"],english=languagePicker.buttons["English"]
         // Locate the real control using the current scroll viewport. A long
         // inertial swipe can overshoot a 31pt segment on a landscape phone.
@@ -41,19 +41,20 @@ final class NYCV10UITests:XCTestCase {
             }
             XCTAssertTrue(element.exists && scroll.frame.intersects(element.frame) && element.isHittable,app.debugDescription)
         }
-        reveal(chinese);chinese.tap()
+        XCTAssertTrue(chinese.waitForExistence(timeout:8) && chinese.isHittable,app.debugDescription)
+        chinese.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
         // Verify real persistent language/audio controls, not a mock screen.
         let music=app.switches["nyc.settings.music"]
         reveal(music)
         let initial=music.value as? String
-        XCTAssertNotNil(initial);music.tap()
+        XCTAssertNotNil(initial);music.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) != initial},object:nil)],timeout:8),.completed)
-        music.tap()
+        music.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) == initial},object:nil)],timeout:8),.completed)
         let effects=app.sliders["nyc.settings.effectsVolume"],volume=app.sliders["nyc.settings.musicVolume"]
         reveal(effects);reveal(volume)
-        reveal(english,up:false)
+        XCTAssertTrue(english.exists && english.isHittable,app.debugDescription)
         XCTAssertTrue(app.descendants(matching:.any)["nyc.settings.paint"].exists)
         english.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@","NYC SETTINGS"),object:title)],timeout:8),.completed)
