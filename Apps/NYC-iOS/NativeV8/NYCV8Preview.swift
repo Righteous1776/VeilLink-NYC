@@ -1119,10 +1119,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var environmentInteriorPipeline:MTLRenderPipelineState?
     private var environmentGlassPipeline:MTLRenderPipelineState?
     private var environmentGlassDepth:MTLDepthStencilState?
-    private var cafeCounter:V14InteriorAsset?
-    private var cafeLoader:V13BootstrapLoader<V14InteriorAsset>?
-    private var requestedInterior:V14InteriorAsset.Kind?
-    private var failedInterior=Set<V14InteriorAsset.Kind>()
+    private var cafeCounter:V14InteriorScene?
+    private var cafeLoader:V13BootstrapLoader<V14InteriorScene>?
+    private var requestedInterior:V14InteriorScene.Key?
+    private var failedInterior=[V14InteriorScene.Key]()
     private var interiorAuthored=false
     private var cafeRetired=Set<ObjectIdentifier>()
     private var cafeReloadAfter:Double=0
@@ -2371,7 +2371,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard model.journal.accepts(epoch) else{return nil}
             return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
-        let desired=V14InteriorAsset.Kind.choose(indoor.room,layout:indoor.sourceLayout)
+        let key=V14InteriorScene.Key(room:indoor.room,layout:indoor.sourceLayout)
+        let desired=key.active ? key:nil
         if pressure>0 || desired != requestedInterior{releaseCafe()}
         if let desired,pressure==0,environmentInteriorPipeline != nil,environmentGlassPipeline != nil,environmentGlassDepth != nil,
            !failedInterior.contains(desired),cafeCounter==nil,
@@ -2382,21 +2383,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if FileManager.default.fileExists(atPath:world.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json").path){
                     let journal=model.journal,candidate=simulation.candidate
                     requestedInterior=desired
-                    cafeLoader=V13BootstrapLoader(candidate:candidate,estimate:{.success(40*1024*1024)},admit:{bytes in
+                    cafeLoader=V13BootstrapLoader(candidate:candidate,estimate:{.success(64*1024*1024)},admit:{bytes in
                         guard candidate else{return {}}
                         guard journal.accepts(epoch) else{return nil}
                         return journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
-                    },load:{Result{try V14InteriorAsset(device:device,world:world,kind:desired)}})
-                }else{failedInterior.insert(desired)}
+                    },load:{Result{try V14InteriorScene(device:device,world:world,key:desired)}})
+                }else{failedInterior.append(desired)}
             }
             if let result=cafeLoader?.poll(){cafeLoader=nil;switch result{
                 case .success(let counter):cafeCounter=counter
-                case .failure(let error):failedInterior.insert(desired);logger.error("V14_INTERIOR_ASSET_REJECTED \(String(describing:error),privacy:.public)")
+                case .failure(let error):failedInterior.append(desired);logger.error("V14_INTERIOR_ASSET_REJECTED \(String(describing:error),privacy:.public)")
             }}
         }
-        let authored=pressure==0 && desired != nil && cafeCounter?.kind==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
+        let authored=pressure==0 && desired != nil && cafeCounter?.key==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
         if interiorRoom != indoor.room || interiorBuffer==nil || interiorAuthored != authored{
-            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && desired == .coffee,sourceLayout:indoor.sourceLayout,sourceReady:authored)
+            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
             guard vertices.count%3==0,vertices.count/3>0,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}

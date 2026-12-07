@@ -349,6 +349,32 @@ for (room,expected) in [(V13InteriorRoom.gallery,178),(.concourse,1720)]{
 }
 precondition(!V14InteriorNavigation.hall.clear(0,-1.5))
 print("V14 authored interior navigation, original checkpoint compatibility, portal transitions PASS")
+for (room,count) in [(V13InteriorRoom.lobby,264),(.cafe,840),(.platform,753)]{
+    let grid=V14InteriorNavigation.grid(room,layout:15)!
+    precondition(grid.count==count)
+    for pos in [grid.entry,grid.exit,grid.amenity]{precondition(grid.clear(pos.x,pos.y))}
+    precondition(grid.mesh(floorY:room.floor,sourceReady:false).count/3>100)
+    precondition(grid.mesh(floorY:room.floor,sourceReady:true).count==18)
+}
+var authoredTour=V13InteriorState(x:V14InteriorNavigation.hotel.entry.x,z:V14InteriorNavigation.hotel.entry.y,sourceLayout:15)
+precondition(authoredTour.valid && authoredTour.interaction == .exit)
+for room in V13InteriorRoom.allCases{
+    precondition(authoredTour.valid && authoredTour.room==room)
+    let grid=authoredTour.navigation!
+    authoredTour.x=grid.amenity.x;authoredTour.z=grid.amenity.y
+    precondition(authoredTour.interact() == .amenity)
+    authoredTour.x=grid.exit.x;authoredTour.z=grid.exit.y
+    if let next=V13InteriorRoom(rawValue:room.rawValue+1){precondition(authoredTour.interact() == .door(next))}
+    else{precondition(authoredTour.interact() == .none)}
+}
+precondition(authoredTour.visited==31 && authoredTour.used==31)
+for room in V13InteriorRoom.allCases.reversed().dropLast(){
+    let grid=authoredTour.navigation!
+    authoredTour.x=grid.entry.x;authoredTour.z=grid.entry.y
+    precondition(authoredTour.interact() == .door(V13InteriorRoom(rawValue:room.rawValue-1)!))
+}
+precondition(authoredTour.valid && authoredTour.room == .lobby)
+print("V15 all five authored layout rooms and last-room portal safety PASS")
 
 
 var domainGate=V13DomainReceiptGate()

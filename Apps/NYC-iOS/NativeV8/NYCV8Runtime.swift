@@ -1208,8 +1208,18 @@ enum V14InteriorNavigation {
     }
     static let apartment=Grid(-3.25,-2.25,26,["00000000","00000000","00000000","00000000","00000e00","00001e00","03003e00","03807e00","0f807c00","0f807c00","0ffffc00","0ffffc00","0ffffe00","1ffffe00","1ffffe00","1ffffe00","1ffffe00","00000000"],.init(0,1.7),.init(2.125,1.125),.init(0,0.75),closeFront:true)
     static let hall=Grid(-10.25,-6.25,82,["0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","1ffffff0000003fffffe00","1ffffff0000003fffffe00","1ffffff0000043fffffe00","1ffffffffffffffffffe00","1fffff0ffffffc3ffffe00","1ffffe0ffffffc1ffffe00","1ffffe0ffffffc1ffffc00","1ffffe0ffffffc1ffff800","1fffff1ffffffe3ffff800","1ffffffffffffffffff800","1ffffffffffffffffff800","1feffffffffffffffff800","0000fffffffffffffff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","00007ffffffffffffff800","00007ffffffffffffff800","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00000000ffffc000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","0000000000000000000000"],.init(0,7.3),.init(9.125,0.125),.init(0,2))
-    static func grid(_ room:V13InteriorRoom)->Grid?{
-        switch room{case .gallery:return apartment;case .concourse:return hall;default:return nil}
+    static let platform=Grid(-9,-4,72,["000000000000000000","000000000000000000","3f81f87f81f87f81f8","3f81ffff81ffff81fc","3f81ffff81ffff81fc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","3ffffffffffffffffc","000000000000000000","000000000000000000"],.init(-8.125,-1.375),.init(7.875,-1.375),.init(0.125,-1.375))
+    static let hotel=Grid(-1.25,-6,10,["0000","0000","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","3f00","0000","0000"],.init(-0.125,5.125),.init(0.125,-5.125),.init(-0.125,-0.125))
+    static let mall=Grid(-3,-6,24,["000000","000000","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","00fffc","007ffc","007ffc","007ffc","007ffc","00fffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","3ffffc","000000","000000"],.init(0.125,5.125),.init(-0.125,-5.125),.init(-0.125,-0.125))
+    static func grid(_ room:V13InteriorRoom,layout:Int?=14)->Grid?{
+        guard layout==14 || layout==15 else{return nil}
+        switch room{
+        case .gallery:return apartment
+        case .concourse:return hall
+        case .lobby:return layout==15 ? hotel:nil
+        case .cafe:return layout==15 ? mall:nil
+        case .platform:return layout==15 ? platform:nil
+        }
     }
 }
 
@@ -1220,9 +1230,9 @@ struct V13InteriorState:Codable,Equatable{
     var visited:UInt32=1
     var used:UInt32=0
     var sourceLayout:Int?=nil
-    var navigation:V14InteriorNavigation.Grid?{sourceLayout==14 ? V14InteriorNavigation.grid(room):nil}
+    var navigation:V14InteriorNavigation.Grid?{V14InteriorNavigation.grid(room,layout:sourceLayout)}
     var valid:Bool{
-        (sourceLayout==nil || sourceLayout==14) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
+        (sourceLayout==nil || sourceLayout==14 || sourceLayout==15) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
@@ -1231,8 +1241,8 @@ struct V13InteriorState:Codable,Equatable{
     }
     var interaction:Interaction{
         if let g=navigation{
-            if g.near(x,z,g.entry,radius:0.4){return .door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
-            if g.near(x,z,g.exit,radius:0.55){return .door(V13InteriorRoom(rawValue:room.rawValue+1)!)}
+            if g.near(x,z,g.entry,radius:0.4){return room == .lobby ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
+            if g.near(x,z,g.exit,radius:0.55),let next=V13InteriorRoom(rawValue:room.rawValue+1){return .door(next)}
             if g.near(x,z,g.amenity,radius:0.45){return .amenity}
             return .none
         }
@@ -1280,7 +1290,7 @@ struct V13InteriorState:Codable,Equatable{
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
     static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false)->[SIMD4<Float>]{
-        if sourceLayout==14,let g=V14InteriorNavigation.grid(room){return g.mesh(floorY:room.floor,sourceReady:sourceReady)}
+        if let g=V14InteriorNavigation.grid(room,layout:sourceLayout){return g.mesh(floorY:room.floor,sourceReady:sourceReady)}
         func replaceCafe(_ b:V13InteriorBox)->Bool{authoredCafe && room == .cafe && b.x == -2.7 && b.z == -2.0}
         var out=[SIMD4<Float>]()
         func box(_ b:V13InteriorBox){
