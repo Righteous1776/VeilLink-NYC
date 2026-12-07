@@ -301,3 +301,25 @@ check(flightGyro.look<0 && flightGyro.viewPitch>0,"gyro camera only")
 check(V14PadAction.select(.left,context:.map,mode:.walk) == .previousLandmark,"controller landmark back")
 check(V14PadAction.select(.right,context:.map,mode:.walk) == .nextLandmark,"controller landmark next")
 print("V14 Nova Pro sensor calibration, camera-only gyro, sensitivity and atlas landmark selection PASS")
+
+
+// Nova tuning preserves the legacy default transfer function and never
+// double-applies the old dead zone when the core consumes encoded input.
+let novaDefault=V14NovaTuning()
+for v in stride(from:-1.0,through:1.0,by:0.025){
+    let conditioned=novaDefault.condition(.init(lx:v,ly:v,rx:v,ry:v,lt:max(0,v),rt:max(0,v)))
+    check(abs(V13ControllerSample.axis(conditioned.lx)-V13ControllerSample.axis(v))<1e-9,"default axis parity")
+    check(abs(V13ControllerSample.trigger(conditioned.rt)-V13ControllerSample.trigger(max(0,v)))<1e-9,"default trigger parity")
+}
+var novaCustom=V14NovaTuning(leftDead:0.20,rightDead:0.04,triggerDead:0.10,steerPower:1.6,lookPower:0.7,triggerPower:1.6,shortTravel:true)
+let conditioned=novaCustom.condition(.init(lx:0.15,rx:0.15,lt:0.08,rt:0.55))
+check(conditioned.lx==0 && conditioned.rx>0 && conditioned.lt==0,"independent axis and trigger dead zones")
+check(abs(conditioned.rt-1)<1e-9,"short travel reaches full range")
+check(V14NovaTuning.axis(0.5,dead:0.12,power:1.6)<V14NovaTuning.axis(0.5,dead:0.12,power:1),"precision response")
+check(V14NovaTuning.axis(0.5,dead:0.12,power:0.7)>V14NovaTuning.axis(0.5,dead:0.12,power:1),"fast response")
+check(novaCustom.condition(.init(lx:.nan,ly:.infinity,lt:.nan,rt:-1)).analogNeutral,"invalid hardware samples neutral")
+var novaTuningGate=V14PadAnalogGate()
+check(!novaTuningGate.admit(conditioned,context:.gameplay),"held short trigger cannot arm")
+_ = novaTuningGate.admit(novaCustom.condition(.init()),context:.gameplay)
+check(novaTuningGate.admit(conditioned,context:.gameplay),"neutral then intentional trigger accepted")
+print("V14 Nova Pro independent input tuning, default parity, response curve, short travel and rearm PASS")
