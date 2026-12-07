@@ -2005,7 +2005,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         encoder.setRenderPipelineState(staticPipeline)
-        let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel) ?? 0
+        let streetSignalSamples:[V14StreetSignalSample]=facadeComparison ? []:frame.actors.signals.compactMap{p in
+            guard p.x.isFinite,p.z.isFinite,readyActorCells.contains(V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))) else{return nil}
+            return .init(x:p.x,z:p.z,dx:p.dx,dz:p.dz,state:p.state)
+        }
+        let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,signals:streetSignalSamples) ?? 0
         let furnitureInstances=furnitureRenderer?.instanceCount ?? 0
         streetTriangles+=furnitureTriangles
         let trees=treeRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,time:facadeComparison ? 0:Float(frame.seconds.truncatingRemainder(dividingBy:3600)),pressure:pressureLevel,reserveGPU:reserveAllocation) ?? 0

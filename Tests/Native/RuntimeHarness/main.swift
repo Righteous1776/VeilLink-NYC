@@ -588,3 +588,11 @@ precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-d
 precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-sedan-pilot"],directory:policyRoot).dynamic)
 try FileManager.default.removeItem(at:policyRoot)
 print("V14_CANDIDATE_ASSET_DISCOVERY PASS")
+
+// Opposite-axis samples never drive a fixture; ambiguous and absent are dark.
+let signalSamples=[V14StreetSignalSample(x:0,z:0,dx:0,dz:1,state:2),V14StreetSignalSample(x:1,z:0,dx:1,dz:0,state:1)]
+precondition(V14StreetSignalPhase.resolve(x:0,z:1,avenue:true,samples:signalSamples)==2)
+precondition(V14StreetSignalPhase.resolve(x:0,z:1,avenue:false,samples:signalSamples)==1)
+precondition(V14StreetSignalPhase.resolve(x:99,z:99,avenue:true,samples:signalSamples)==0)
+precondition(V14StreetSignalPhase.resolve(x:0,z:1,avenue:true,samples:signalSamples+[.init(x:1,z:1,dx:0,dz:-1,state:1)])==0)
+print("V14_STREET_SIGNAL_AUTHORITY PASS")

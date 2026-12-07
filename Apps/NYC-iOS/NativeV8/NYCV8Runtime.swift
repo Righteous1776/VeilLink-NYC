@@ -1336,3 +1336,27 @@ struct V13DomainReceiptGate {
         return true
     }
 }
+
+
+// Original fixtures may only light from the immutable native lane snapshot.
+// No independent clock and no inferred phase for unmatched/ambiguous heads.
+struct V14StreetSignalSample {
+    let x,z,dx,dz:Float
+    let state:UInt32
+}
+enum V14StreetSignalPhase {
+    static func resolve(x:Float,z:Float,avenue:Bool,samples:[V14StreetSignalSample])->UInt32{
+        guard x.isFinite,z.isFinite else{return 0}
+        var state:UInt32=0
+        for s in samples{
+            guard s.x.isFinite,s.z.isFinite,s.dx.isFinite,s.dz.isFinite,
+                  (1...3).contains(s.state),abs(s.dx)+abs(s.dz)>0.5,
+                  (avenue ? abs(s.dz)>abs(s.dx):abs(s.dx)>abs(s.dz)) else{continue}
+            let dx=s.x-x,dz=s.z-z
+            guard dx*dx+dz*dz<=196 else{continue}
+            if state != 0 && state != s.state{return 0}
+            state=s.state
+        }
+        return state
+    }
+}

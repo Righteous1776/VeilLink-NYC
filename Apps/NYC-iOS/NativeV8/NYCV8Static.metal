@@ -510,6 +510,8 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  float z=dot(rel,f),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(m[4].x);
+ // Authored lamp geometry uses one reserved W tag; other ordinary meshes have W=0.
+ if(m[4].y==0 && vertices[vid].w==1.0f)o.rgb=0xfefdf2u;
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=34u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;
@@ -556,7 +558,13 @@ inline float v13EscapeProxyCoverage(StaticOut in){
     float part=floor(in.uvValid);
     return mix(mix(max(deck,guards)*step(0.0f,height),stairs,step(1.5f,part)),ladder,step(3.5f,part));
 }
-fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]){
+fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant uint &signalState [[buffer(15)]]){
+    if(signalState>=1u && signalState<=3u && in.legacy<.5f){
+        uint lens=in.worldPosition.y>.18f?1u:in.worldPosition.y<-.18f?2u:3u;
+        float3 lit=lens==1u?float3(1,.035f,.015f):lens==2u?float3(.025f,1,.2f):float3(1,.57f,.035f);
+        float3 color=v9Decode(lens==signalState?lit:float3(.025f,.028f,.025f))*(lens==signalState?3.5f:.65f);
+        return float4(v9Fog(color,in.viewVector,e),1);
+    }
     bool lens=in.rgb>=0xfefdf1u&&in.rgb<=0xfefdf3u;
     if(in.legacy>.5f&&in.materialID!=34u&&in.materialID!=35u)return float4(lens?float3(.83f,.82f,.78f):in.color,1);
     if(lens){

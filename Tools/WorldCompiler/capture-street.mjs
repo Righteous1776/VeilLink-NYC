@@ -141,7 +141,10 @@ plugins:[{name:'original-street-capture',setup(b){
     addMatrixArrayInstanced(nativeCartShell, cartSteelMat, cartBoxMatrices);`);
     replace('  const treeField = createTreeField(scene, treePositions);','  scene.add(group); return {group,footprints,nativeTrees:treePositions,nativeSteam:Array.from({length:totalSteamSprites},(_,i)=>[...smokeOriginArr.slice(i*3,i*3+3),0,...smokeWindArr.slice(i*3,i*3+3),0,...smokeParamsArr.slice(i*4,i*4+4)]),nativeLamps:{cobra:cobraLampSites,point:[...streetPointSites,...(parkLampSites||[]).map(s=>({x:s.x,y:s.y,z:s.z,color:0xffe4b4,intensity:32,dist:14}))]}};\n  const treeField = createTreeField(scene, treePositions);');
     // Capture static signal housing and unlit lens color, not frozen live signals.
-    replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;\n    else if(mat===pedGlobeGlow)inst.userData.nativeRGB=0xfefdf2;\n    group.add(inst);');
+    replace('    group.add(inst);','    if(mat===aveSignalLensMat||mat===streetSignalLensMat||mat===walkSignalGlow)inst.userData.nativeRGB=0x14181e;\n    else if(mat===streetBladeMat)inst.userData.nativeRGB=0x0d6b3f;\n    else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;\n    else if(mat===pedGlobeGlow){inst.userData.nativeRGB=0xfefdf2;inst.name='V14-Pedestrian-Globe';}
+    if(geo===pedLampPostGeo)inst.name='V14-Pedestrian-Post';
+    if(mat===aveSignalLensMat)inst.name='V14-Avenue-Signal-Lens';
+    if(mat===streetSignalLensMat)inst.name='V14-Street-Signal-Lens';\n    group.add(inst);');
     replace('    group.add(shaft);','    // Volumetric shafts are not opaque geometry.');
     replace('  group.add(steamInstancedSprites);','  // Steam sprites require their original transparent animation.');
   }else if(path===resolve(root,'city-grid.js')){

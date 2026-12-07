@@ -43,15 +43,18 @@ def expected(root):
     result[STREET+'/PROVENANCE.json']=digest(source)
     manifest=root/INFRA/'INFRASTRUCTURE.json'
     j=json.loads(manifest.read_text())
-    require(j['schema']==1 and len(j['rows'])==1,'hydrant manifest')
-    row=j['rows'][0]
+    limits={'fire-hydrant':(.52,.85,.52),'street_lamp_01':(.8,3.84,.8)}
+    require(j['schema']==1 and len(j['rows'])==len(limits) and {r['id'] for r in j['rows']}==set(limits),'infrastructure manifest')
     pin=json.loads((HERE/'v14-infrastructure-lock.json').read_text())
-    raw=next(f for g in pin['groups'] if g['id']=='fire-hydrant' for f in g['files'] if f['path'].endswith('.gltf'))
-    require(row['id']=='fire-hydrant' and row['path']=='fire-hydrant.meshbin' and row['sourceSHA256']==raw['sha256'],'hydrant source')
-    require(0<row['vertices']<=300000 and row['vertices']%3==0 and row['bytes']==row['vertices']*16 and row['triangles']==row['vertices']//3,'hydrant extent')
-    require(len(row['fitSize'])==3 and all(0<x<=y+1e-6 for x,y in zip(row['fitSize'],[.52,.85,.52])),'hydrant fit')
-    require((root/INFRA/row['path']).stat().st_size==row['bytes'],'hydrant length')
-    result[INFRA+'/'+row['path']]=row['sha256']
+    for row in j['rows']:
+        id=row['id']
+        raw=next(f for g in pin['groups'] if g['id']==id for f in g['files'] if f['path'].endswith('.gltf'))
+        require(row['path']==id+'.meshbin' and row['sourceSHA256']==raw['sha256'],'infrastructure source')
+        require(0<row['vertices']<=300000 and row['vertices']%3==0 and row['bytes']==row['vertices']*16 and row['triangles']==row['vertices']//3,'infrastructure extent')
+        require(len(row['fitSize'])==3 and all(0<x<=y+1e-6 for x,y in zip(row['fitSize'],limits[id])),'infrastructure fit')
+        require((root/INFRA/row['path']).stat().st_size==row['bytes'],'infrastructure length')
+        require(0<=row['emissiveTriangles']<=row['triangles'],'emission coverage')
+        result[INFRA+'/'+row['path']]=row['sha256']
     result[INFRA+'/INFRASTRUCTURE.json']=digest(manifest)
     return result
 def verify(root):
@@ -82,9 +85,9 @@ def build(staging,followup,out,infra):
         subprocess.run([sys.executable,str(HERE/'stage-v14-street-audio.py'),str(followup.parent),str(target/STREET)],check=True)
         (target/INFRA).mkdir()
         all_rows=json.loads((infra/'INFRASTRUCTURE.json').read_text())
-        row=next(x for x in all_rows['rows'] if x['id']=='fire-hydrant')
-        shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
-        (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=[row]),indent=2)+'\n')
+        rows=[x for x in all_rows['rows'] if x['id'] in ('fire-hydrant','street_lamp_01')]
+        for row in rows:shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
+        (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=rows),indent=2)+'\n')
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
         target.rename(out)

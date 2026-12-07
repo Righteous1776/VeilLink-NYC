@@ -55,22 +55,23 @@ private final class V9FurnitureAssets {
         index=idx
     }
 }
-private final class V14HydrantGeometry {
+private final class V14StreetPropGeometry {
     struct Manifest:Decodable {
         struct Row:Decodable {let id,path,sha256,sourceSHA256:String;let bytes,vertices,triangles:Int;let fitSize:[Double]}
         let schema:Int;let rows:[Row]
     }
     let mesh:MTLBuffer,vertices:Int
-    init(device:MTLDevice,directory:URL)throws{
+    init(device:MTLDevice,directory:URL,id:String)throws{
         let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
+        let pin=id=="fire-hydrant" ? "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0":"5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8"
+        let limits:[Double]=id=="fire-hydrant" ? [0.52,0.85,0.52]:[0.8,3.84,0.8]
         let manifestURL=root.appendingPathComponent("INFRASTRUCTURE.json")
         guard let size=try manifestURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32768 else{throw V8PackError.invalid("hydrant manifest size")}
         let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:manifestURL))
-        guard manifest.schema==1,manifest.rows.count==1,let row=manifest.rows.first,
-              row.id=="fire-hydrant",row.path=="fire-hydrant.meshbin",
-              row.sourceSHA256=="aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0",
+        guard manifest.schema==1,manifest.rows.count==2,let row=manifest.rows.first(where:{$0.id==id}),
+              row.path==id+".meshbin",row.sourceSHA256==pin,
               row.vertices>0,row.vertices<=300000,row.vertices%3==0,row.bytes==row.vertices*16,row.triangles==row.vertices/3,
-              row.fitSize.count==3,zip(row.fitSize,[0.52,0.85,0.52]).allSatisfy({$0.0.isFinite && $0.0>0 && $0.0<=$0.1+0.000001})
+              row.fitSize.count==3,zip(row.fitSize,limits).allSatisfy({$0.0.isFinite && $0.0>0 && $0.0<=$0.1+0.000001})
         else{throw V8PackError.invalid("hydrant metadata")}
         let url=root.appendingPathComponent(row.path)
         guard try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==row.bytes else{throw V8PackError.invalid("hydrant bytes")}
@@ -87,18 +88,21 @@ final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
     private let loader:V13BootstrapLoader<V9FurnitureAssets>
     private var assets:V9FurnitureAssets?
-    private var hydrantLoader:V13BootstrapLoader<V14HydrantGeometry>?
-    private var hydrant:V14HydrantGeometry?
+    private var hydrantLoader:V13BootstrapLoader<V14StreetPropGeometry>?
+    private var hydrant:V14StreetPropGeometry?
+    private var lampLoader:V13BootstrapLoader<V14StreetPropGeometry>?
+    private var lamp:V14StreetPropGeometry?
+    private(set) var authoredLampCount=0
+    private(set) var synchronizedSignalCount=0
     private(set) var authoredHydrantCount=0
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        guard let hydrant else{return []}
-        return [.init(object:hydrant.mesh as AnyObject,bytes:hydrant.mesh.length)]
+        [hydrant,lamp].compactMap{$0}.map{.init(object:$0.mesh as AnyObject,bytes:$0.mesh.length)}
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.mesh.length ?? 0)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.mesh.length ?? 0)+(lamp?.mesh.length ?? 0)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
@@ -122,19 +126,45 @@ final class V9FurnitureRenderer {
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
-            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(12*1024*1024)},admit:reserveBootstrap,load:{Result{try V14HydrantGeometry(device:device,directory:directory)}})
+            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(12*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
+            lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(6*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
         }
     }
-    func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32)->Int{
+    func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0
         guard let a=assets else{return 0}
-        if pressure>=1{hydrant=nil;hydrantLoader=nil}
-        else if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
+        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil}
+        else{
+            if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
+            if let result=lampLoader?.poll(){lampLoader=nil;if case .success(let h)=result{lamp=h}}
+        }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
         var u=params,m=mode,triangles=0
+        var selectedLamps=Set<SIMD4<Float>>()
+        if let lamp,mode.w<0.5,pressure==0{
+            var posts=Set<SIMD4<Float>>(),globes=Set<SIMD4<Float>>()
+            for g in a.index.groups where g.minX<=x+20 && g.maxX>=x-20 && g.minZ<=z+20 && g.maxZ>=z-20{
+                let name=a.index.types[g.type].name
+                guard name=="V14-Pedestrian-Post" || name=="V14-Pedestrian-Globe" else{continue}
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                for i in 0..<g.count{
+                    let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
+                    guard dx*dx+dz*dz<=400 else{continue}
+                    if name=="V14-Pedestrian-Post"{posts.insert(p)}else{globes.insert(p)}
+                }
+            }
+            func distance(_ p:SIMD4<Float>)->Float{let dx=p.x-params.x,dz=p.z-params.y;return dx*dx+dz*dz}
+            let nearest=posts.intersection(globes).sorted{a,b in
+                let da=distance(a),db=distance(b)
+                if da != db{return da<db};if a.x != b.x{return a.x<b.x};return a.z<b.z
+            }
+            selectedLamps=Set(nearest.prefix(min(2,62000/max(1,lamp.vertices/3))))
+        }
+        var dark:UInt32=0
+        encoder.setFragmentBytes(&dark,length:4,index:15)
         encoder.setRenderPipelineState(pipeline);encoder.setCullMode(.none)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
         for g in a.index.groups{
@@ -148,7 +178,35 @@ final class V9FurnitureRenderer {
                 instanceCount+=count;triangles+=count*t.vertices/3
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
-            if t.name=="V14-Curb-Hydrant",let h=hydrant,mode.w<0.5,pressure==0,
+            if (t.name=="V14-Pedestrian-Post" || t.name=="V14-Pedestrian-Globe"),let lamp,!selectedLamps.isEmpty{
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                var start=0
+                for i in 0..<g.count where selectedLamps.contains(records[i*5+3]){
+                    submit(start,i-start)
+                    if t.name=="V14-Pedestrian-Post"{
+                        encoder.setVertexBuffer(lamp.mesh,offset:0,index:0)
+                        encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:lamp.vertices,instanceCount:1)
+                        encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                        triangles+=lamp.vertices/3;instanceCount+=1;authoredLampCount+=1
+                    }
+                    start=i+1
+                }
+                submit(start,g.count-start)
+            }else if (t.name=="V14-Avenue-Signal-Lens" || t.name=="V14-Street-Signal-Lens"),mode.w<0.5,!signals.isEmpty,g.minX<=x+120,g.maxX>=x-120,g.minZ<=z+120,g.maxZ>=z-120{
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                var start=0,current:UInt32=0
+                func submitPhase(_ from:Int,_ count:Int,_ phase:UInt32){
+                    var value=phase;encoder.setFragmentBytes(&value,length:4,index:15);submit(from,count)
+                    if phase != 0{synchronizedSignalCount+=count}
+                }
+                for i in 0..<g.count{
+                    let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
+                    let state=dx*dx+dz*dz<=14400 ? V14StreetSignalPhase.resolve(x:p.x,z:p.z,avenue:t.name=="V14-Avenue-Signal-Lens",samples:signals):0
+                    if state != current{submitPhase(start,i-start,current);start=i;current=state}
+                }
+                submitPhase(start,g.count-start,current);encoder.setFragmentBytes(&dark,length:4,index:15)
+            }else if t.name=="V14-Curb-Hydrant",let h=hydrant,mode.w<0.5,pressure==0,
                g.minX<=x+12,g.maxX>=x-12,g.minZ<=z+12,g.maxZ>=z-12{
                 // Only replace exact, visible source instances; preserve all
                 // other original placements and never draw both LODs at once.
