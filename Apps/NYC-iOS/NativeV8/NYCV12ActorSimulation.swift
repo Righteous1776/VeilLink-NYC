@@ -352,7 +352,7 @@ final class V12ActorSimulation {
             // Single simulation owner: restore active crossing leases, advance
             // pedestrians (which may acquire more), then advance the vehicles.
             // An active conflicting lease fails closed before either population moves.
-            if accepted != 0 {
+            if accepted != 0 && (assets.pedestrians?.crossingCount ?? 0)>0 {
                 preLeaseRetirements &+= UInt64(assets.pedestrians?.retireOutsideObserver(x:stats.x,z:stats.z) ?? 0)
             }
             nyc_traffic_clear_crossings(assets.traffic)

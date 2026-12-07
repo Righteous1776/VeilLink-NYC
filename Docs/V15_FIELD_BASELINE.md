@@ -22,3 +22,8 @@ V15 50% target comprises full simulation reliability + Metal optimization + part
 ## Third engineering increment
 - Existing 176 m pedestrian retirement executes before active-crossing lease renewal, not only inside the gated actor step; nearby entities and all active nearby reservations remain protected. Adds deterministic Swift regression for near preservation, far retirement, zero stale renewal requests, idempotence. Rejected ticks stop advancing presentation elapsed and cannot publish new actor checkpoints. Separate rejection streak/recovery/retirement Blackbox counters. Near inconsistent saved leases still fail closed; no forced actor reset or unsafe bypass.
 - Conservative camera-frustum sphere from actual mesh AABBs for scenery and street opaque color queues only; 1 m padding, finite fail-open, unchanged static ground/physics proof and independent shadow casters. A/B override --nyc-v15-no-mesh-frustum. Logs culled chunks and triangles. No claimed occlusion culling or GPU timing benefit until device evidence.
+
+
+## Fourth engineering increment
+- Saturating submission debt detects recurring alternating GPU submission misses at 60 Hz; isolated misses decay on successful measured completions. Preserves 30 Hz floor, thermal/memory guardrails and existing promotion hysteresis. Adds intermittent-backpressure regression.
+- Run Foundation-only pedestrian and crossing regressions on Ubuntu Native Development Checks, not only optional macOS gates. Skip pre-lease retirement sweep when no active crossing exists; ordinary tick retirement remains unchanged.

@@ -57,25 +57,31 @@ struct V13LoadPolicy {
 // Cadence requests, not measured FPS guarantees. No resolution or shader changes.
 struct V10FramePolicy {
     private(set) var fps=30
-    private var good=0,bad=0,consecutiveSkips=0
+    private var good=0,bad=0,consecutiveSkips=0,submissionDebt=0
     // A missed submission is not evidence of a continuous headroom window.
     // Bounded repeated skips also demote an already promoted cadence.
     mutating func noteBackpressure(){
         good=0
         consecutiveSkips=min(4,consecutiveSkips+1)
-        if fps==60 && consecutiveSkips>=4{fps=30;bad=0}
+        if fps==60{
+            // Saturating debt catches alternating skip/completion patterns
+            // which would otherwise reset the consecutive-skip detector.
+            submissionDebt=min(12,submissionDebt+3)
+            if consecutiveSkips>=4 || submissionDebt>=12{fps=30;bad=0;submissionDebt=0}
+        }
     }
     mutating func observe(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool,promotionFrames:Int=120) {
         consecutiveSkips=0
-        if thermal>=2 || pressure>0 || !canPromote {fps=30;good=0;bad=0;return}
+        if thermal>=2 || pressure>0 || !canPromote {fps=30;good=0;bad=0;submissionDebt=0;return}
         // Missing GPU timings must not count toward a continuous promotion window.
         guard cpu.isFinite,gpu.isFinite,cpu>=0,gpu>=0 else{good=0;return}
         if fps==30 {
             good = max(cpu,gpu)<=12 ? good+1:0
             if good>=max(90,min(180,promotionFrames)) {fps=60;good=0;bad=0}
         } else {
+            submissionDebt=max(0,submissionDebt-1)
             bad = max(cpu,gpu)>17 ? bad+1:0
-            if bad>=12 {fps=30;good=0;bad=0}
+            if bad>=12 {fps=30;good=0;bad=0;submissionDebt=0}
         }
     }
     mutating func reset(){self=Self()}

@@ -103,3 +103,17 @@ check(skipped.fps==60,"transient backpressure tolerated")
 skipped.noteBackpressure()
 check(skipped.fps==30,"repeated submission skips demote")
 print("V15 backpressure cadence regression PASS")
+
+var alternating=V10FramePolicy()
+for _ in 0..<120{alternating.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+for _ in 0..<20{
+    alternating.noteBackpressure()
+    for _ in 0..<5{alternating.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+}
+check(alternating.fps==60,"isolated skips with recovery do not oscillate")
+for _ in 0..<6{
+    alternating.noteBackpressure()
+    alternating.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)
+}
+check(alternating.fps==30,"alternating sustained backpressure demotes")
+print("V15 intermittent backpressure debt PASS")

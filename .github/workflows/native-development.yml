@@ -40,6 +40,9 @@ jobs:
           swiftc --version
           swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/perf10-governor
           /tmp/perf10-governor
+          # Actor/crossing regression uses Foundation only; no macOS runner needed.
+          swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift Tests/Native/PedestrianHarness/main.swift -o /tmp/v15-pedestrian-test
+          /tmp/v15-pedestrian-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
