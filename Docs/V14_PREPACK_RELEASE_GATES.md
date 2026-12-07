@@ -1,0 +1,35 @@
+# V14 pre-pack release gates
+
+Owner direction, 2026-12-07: before producing the V14 IPA, append three independent engineering batches for storage compression, runtime memory optimization, and maintenance. This is a planning/evidence contract, not completed implementation or release certification.
+
+Baseline: 458e2b011e534489f59de59e85ae04e2cf64835f. Native Development Checks 47749166231 passed. Apple SDK 47748661435 is for prior 8f8576f; source compilation passed, simulator evidence still pending at baseline capture. Do not transfer earlier evidence to a newer revision. No IPA dispatch in this change.
+
+## Entry gate: finish functional integration
+- Complete remaining selected street assets and actor/animation integration; audit staged assets against actual runtime use.
+- Validate five authored interior layouts, model placements, transitions, collisions and original material roles with actual GPU receipts and screenshots.
+- Revisit V13 road/signal/landmark defects on same-commit native runtime; do not claim authentic MTA geography for fictional stations.
+- Keep source-pinned world reuse; rebuild only when generation inputs change.
+
+## PREPACK-A — storage / lossless packaging
+- Capture measured logical world bytes, each resource root, duplicate hashes, compressed distribution estimate and installed bytes; compare like-for-like.
+- Keep archival original inputs and provenance in repository/build staging; ship only required runtime assets. Remove redundant source KTX2 copies only after verifying all native texture references, digests, fallback and offline reinstall.
+- Deduplicate byte-identical textures/meshes, share indexed geometry, evaluate reversible block compression with random access. Never relabel ETC2 transcode or mesh quantization as mathematically lossless.
+- Keep full-resolution intended assets and LOD variants unless proven unused; no visual or geographic scope reduction. Existing 256 KiB block ABI, corruption checks, resume performance, raw mapped index stability are mandatory regression constraints.
+- Prior storage generation 3 had runtime regression; do not revive it solely for size reduction. Report measured before/after bytes and percentage, decompression costs and equal-content verification. Target proposal: >=20% reduction of eligible duplicated/runtime data where achievable without regression; measured total IPA savings unknown until actual single final build.
+- Gate: independently verified inventory, byte-exact retained decoded assets, offline install, corruption rejection, cold start/resume and same-commit visual regression; no unexplained missing content.
+
+## PREPACK-B — runtime memory
+- Measure process physical footprint, CPU/GPU resident resources, transient allocation peaks and memory pressure on A15/iPhone 13 Pro; use same route, settings and workloads before/after. Simulator is not physical A15 certification.
+- Trace 8 resource roots, outdoor/interior/vehicle transitions, texture and mesh loads, mapped pages, allocator reservations, HDR/depth and command-buffer lifetimes. Distinguish storage from memory and logical GPU bytes from measured resident bytes.
+- Share identical material textures across room modules, retain one active room, evict obsolete resources after in-flight receipts retire, budget async decode/upload staging, add stable LOD selection, throttle/predict city streaming, preserve valid fallback and pressure recovery.
+- Proposed measurement goals: reduce comparable peak footprint by >=15% where feasible; no FPS/frame-time/visual regression, no monotonic growth in repeated transitions. Report P50/P95/P99 frame times and peak memory rather than unsupported FPS promises.
+- Gate: no ledger admission mismatch, no missing assets, no memory-related crashes, repeated entry/exit and background/resume regression; physical A15 evidence required for release acceptance.
+
+## PREPACK-C — maintenance / reliability
+- Audit concurrency, stale tasks, resource ownership, checkpoint/save migration, error recovery, startup/retirement, asset/license manifests and build reproducibility.
+- Consolidate duplicated code and obsolete paths only after call-site/behavior audit; remove temporary diagnostics only if evidence and black-box usability retained; document intentional fallback.
+- Audit all open P0/P1 issues and regressions; no unresolved blocking defect. Keep source tests and targeted integration evidence; record dependencies, known nonblocking limitations and exact commits.
+- Validate same-commit Swift/C++/Metal, offline pack, physics, runtime, UI, checkpoint, simulator and physical A15 tests. Retain one reproducible release candidate and rollback baseline.
+
+## Final packaging order
+Functional closeout -> PREPACK-A -> PREPACK-B -> PREPACK-C -> same-commit final acceptance -> one V14 IPA build and installed-package verification. No automatic IPA dispatch in any prepack batch. The final build itself is required to measure actual archive size and confirm its inventory. If a gate fails, repair and rerun only relevant checks before release. No waiver of existing release gates. Owner decides whether to freeze after evidence is reported.
