@@ -12,3 +12,8 @@ V14 device commit: f7fb5984248eb0ace1e04d99e412520984a21861. Owner device: iPhon
 These are source changes; C++ and Swift regression harnesses must execute, Apple SDK and GPU visual parity must be checked. Original field freeze may also have other causes (including invalid obstacles or persisted conflicts); do not claim device root-cause closure. Verify legacy and candidate paths, resume, parking, crossings, rainy streets, indoor transitions, and frame pacing with fresh Blackbox. No IPA authorized; no change to assets, default version or quality.
 
 V15 50% target comprises full simulation reliability + Metal optimization + partial scheduling. This increment is not a 50% completion receipt. Remaining: live reproduction and recovery, per-pass GPU profiling, broader batching/culling/overdraw, power and queue analysis, device acceptance.
+
+## Second engineering increment
+- Exterior color: cache the three mesh pipeline state kinds within the consecutive static/scenery/street loops, bind unchanged camera constants once, preserve exact draw order, material IDs and original triangles. No visibility/quality gate changed.
+- Label directional shadow, exterior color and HDR composite encoders for GPU capture. Capture CPU encoding timings separately from actual command-buffer GPU execution and report shadow considered/culled/drawn mesh counts and color pipeline switches once per second in Blackbox v15RenderPass. This is not per-pass GPU timing; Apple GPU counter captures remain open.
+- Existing native CI was automatically queued by first source push; no manual IPA workflow dispatch. New source evidence must pass CI before acceptance.

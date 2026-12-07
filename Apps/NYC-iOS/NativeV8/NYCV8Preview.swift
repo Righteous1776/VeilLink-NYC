@@ -2520,6 +2520,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer() else {startupBlocked("drawable or command unavailable");return}
+        command.label="NYC.world-frame"
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 0
         lastTime = now
@@ -2839,15 +2840,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return true
             }catch{trafficShadowError=String(describing:error);return false}
         }
+        let shadowEncodeStart=CACurrentMediaTime()
+        var shadowSubmission=V9ShadowRenderer.SubmissionStats()
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
-            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize,additionalCaster:additionalCaster) else {
+            legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize,additionalCaster:additionalCaster,report:{shadowSubmission=$0}) else {
             if let pilotShadowError{disablePilot("shadow fallback: "+pilotShadowError);return}
             if let trafficShadowError{trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;model.journal.record("v14Traffic","shadow fallback: "+trafficShadowError);return}
             if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
             fatal("Shadow depth target allocation or encoding failed");return
         }
+        let shadowEncodeMS=(CACurrentMediaTime()-shadowEncodeStart)*1000
+        let sceneEncodeStart=CACurrentMediaTime()
         guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else {startupBlocked("render encoder unavailable");return}
+        encoder.label="NYC.exterior-color"
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
@@ -2932,7 +2938,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetMaterials?.bind(encoder,enabled:!facadeComparison && !libertyCapture && pressureLevel==0)
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
-        encoder.setRenderPipelineState(staticPipeline)
+        // Static/scenery/street share camera constants. Preserve geometry
+        // order and per-cell bindings; suppress only redundant state changes.
+        var meshPipelineKind = -1,meshPipelineChanges=0,meshDraws=0
+        func selectMeshPipeline(_ kind:Int){
+            guard meshPipelineKind != kind else{return}
+            meshPipelineKind=kind;meshPipelineChanges+=1
+            encoder.setRenderPipelineState(kind==2 ? materialPipeline:kind==1 ? attributePipeline:staticPipeline)
+        }
+        selectMeshPipeline(0)
+        encoder.setVertexBytes(&params,length:16,index:1)
         var staticTriangles = 0
         for chunk in staticSnapshot.chunks {
             guard let buffer=staticBuffers[chunk.id] else { continue }
@@ -2940,15 +2955,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let attributes=staticAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
                     guard staticMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
-                    encoder.setRenderPipelineState(materialPipeline)
-                }else{encoder.setRenderPipelineState(attributePipeline)}
+                    selectMeshPipeline(2)
+                }else{selectMeshPipeline(1)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)
-            }else{encoder.setRenderPipelineState(staticPipeline)}
+            }else{selectMeshPipeline(0)}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
-            encoder.setVertexBytes(&params,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
             encoder.setVertexBytes(&origin,length:MemoryLayout<SIMD2<Float>>.stride,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count);meshDraws+=1
             staticTriangles += chunk.vertices.count/3
         }
         var sceneryTriangles=0
@@ -2958,26 +2972,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let attributes=sceneryAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
                     guard sceneryMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
-                    encoder.setRenderPipelineState(materialPipeline)
-                }else{encoder.setRenderPipelineState(attributePipeline)}
+                    selectMeshPipeline(2)
+                }else{selectMeshPipeline(1)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)
-            }else{encoder.setRenderPipelineState(staticPipeline)}
+            }else{selectMeshPipeline(0)}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
-            encoder.setVertexBytes(&params,length:16,index:1)
             encoder.setVertexBytes(&origin,length:8,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count);meshDraws+=1
             sceneryTriangles += chunk.vertices.count/3
         }
-        encoder.setRenderPipelineState(staticPipeline)
+        selectMeshPipeline(0)
         var streetTriangles=0
         for chunk in street.chunks {
             guard let buffer=streetBuffers[chunk.id] else{continue}
             var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
             encoder.setVertexBuffer(buffer,offset:0,index:0)
-            encoder.setVertexBytes(&params,length:16,index:1)
             encoder.setVertexBytes(&origin,length:8,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count);meshDraws+=1
             streetTriangles += chunk.vertices.count/3
         }
         let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation) ?? 0
@@ -3089,7 +3101,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if allocationDeferred || (simulation.candidate && allocationError){
             deferResourceFrame(now:now,urgent:!allocationDeferred);return
         }
+        let sceneEncodeMS=(CACurrentMediaTime()-sceneEncodeStart)*1000
+        let compositeStart=CACurrentMediaTime()
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:cameraMode.w>0.5,params:params,mode:cameraMode,pressure:pressureLevel,weather:weatherUniform,roofCovered:frame.roofCovered) else {fatal("HDR composite encoding failed");return}
+        let compositeEncodeMS=(CACurrentMediaTime()-compositeStart)*1000
         let shouldReport = now-lastReport >= (cadence.fps==30 && (lowPower || decision.reason=="thermal" || preferences.profile == .endurance) ? 0.5:0.25)
         if shouldReport {
             lastReport = now
@@ -3192,6 +3207,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let reportedGPUBytes=gpuBytes
+        // Capture immutable evidence before the asynchronous completion.
+        // The three CPU timings are encoder costs, NOT individual GPU times.
+        let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges)"
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             // Read indirect GPU counts before releasing this frame slot.
@@ -3237,6 +3255,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let pacing=self.model.frameGovernor.snapshot()
                     self.logger.notice("V10_A15_RUNTIME session=\(journal.session,privacy:.public) target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")
                     journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated) headroom=\(headroom) nearMiB=\(cacheLimit)")
+                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) "+passEvidence)
                 }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")

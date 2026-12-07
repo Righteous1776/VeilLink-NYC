@@ -6,6 +6,10 @@ final class V9ShadowRenderer {
     private let mass,mesh:MTLRenderPipelineState
     private let depth:MTLDepthStencilState
     private let probe:MTLRenderPipelineState
+    struct SubmissionStats {
+        var meshConsidered=0,meshCulled=0,meshDraws=0,meshTriangles=0
+        var massInstances=0
+    }
     private var targets:[MTLTexture?]=[nil,nil]
     var allocatedBytes:Int {targets.compactMap{$0}.reduce(0){$0+$1.width*$1.height*4}}
     init(device:MTLDevice,library:MTLLibrary)throws {
@@ -59,7 +63,8 @@ final class V9ShadowRenderer {
     }
     func encode(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,
                 buildings:MTLBuffer?,count:Int,staticChunks:[V8LineChunk],staticBuffers:[V8CellID:MTLBuffer],
-                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil,shadowSize:Int=2048,additionalCaster:((MTLRenderCommandEncoder)->Bool)?=nil)->MTLTexture? {
+                sceneryChunks:[V8LineChunk],sceneryBuffers:[V8CellID:MTLBuffer],legacy:Bool,environment:V9Environment,frameSlot:Int?=nil,reserve:((Int)->(() -> Void)?)?=nil,shadowSize:Int=2048,additionalCaster:((MTLRenderCommandEncoder)->Bool)?=nil,
+                report:((SubmissionStats)->Void)?=nil)->MTLTexture? {
         let size=legacy ? 1:([1024,2048].contains(shadowSize) ? shadowSize:2048)
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
         desc.storageMode = .private;desc.usage=[.renderTarget,.shaderRead]
@@ -82,6 +87,8 @@ final class V9ShadowRenderer {
         pass.depthAttachment.texture=target;pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store;pass.depthAttachment.clearDepth=1
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else{return nil}
+        e.label="NYC.directional-shadow"
+        var submission=SubmissionStats()
         if !legacy {
             e.setDepthStencilState(depth);e.setCullMode(.none)
             var u=params,env=environment
@@ -90,6 +97,7 @@ final class V9ShadowRenderer {
             if let buildings,count>0 {
                 e.setRenderPipelineState(mass);e.setVertexBuffer(buildings,offset:0,index:0)
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count)
+                submission.massInstances=count
             }
             e.setRenderPipelineState(mesh)
             // Orthographic light frustum matches v9ShadowClip exactly.
@@ -114,7 +122,10 @@ final class V9ShadowRenderer {
             }
             func submit(_ chunks:[V8LineChunk],_ buffers:[V8CellID:MTLBuffer]){
                 for chunk in chunks {
-                    guard let buffer=buffers[chunk.id],!chunk.vertices.isEmpty,!outside(chunk) else{continue}
+                    guard let buffer=buffers[chunk.id],!chunk.vertices.isEmpty else{continue}
+                    submission.meshConsidered+=1
+                    if outside(chunk){submission.meshCulled+=1;continue}
+                    submission.meshDraws+=1;submission.meshTriangles+=chunk.vertices.count/3
                     var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
                     e.setVertexBuffer(buffer,offset:0,index:0);e.setVertexBytes(&origin,length:8,index:2)
                     e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
@@ -123,6 +134,6 @@ final class V9ShadowRenderer {
             submit(staticChunks,staticBuffers);submit(sceneryChunks,sceneryBuffers)
             if let additionalCaster,!additionalCaster(e){e.endEncoding();return nil}
         }
-        e.endEncoding();return target
+        e.endEncoding();report?(submission);return target
     }
 }

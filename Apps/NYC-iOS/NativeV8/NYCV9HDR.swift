@@ -129,6 +129,7 @@ final class V9HDRRenderer {
         p.colorAttachments[0].texture=drawable;p.colorAttachments[0].loadAction = .dontCare
         p.colorAttachments[0].storeAction = .store
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else{return false}
+        e.label="NYC.hdr-composite"
         var flag:UInt32=legacy ? 1:0
         e.setRenderPipelineState(pipeline);e.setFragmentTexture(scene,index:0);e.setFragmentBytes(&flag,length:4,index:0)
         var screen=Screen(camera:params,mode:mode,flags:SIMD4(pressure<2 ? 1:0,pressure==0 ? 24:pressure==1 ? 12:0,(V13SedanCamera.isSeat(mode) || roofCovered) ? 1:0,0))
