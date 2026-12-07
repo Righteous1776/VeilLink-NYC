@@ -399,3 +399,10 @@ check(roadFeel.pulses(mode:.motorcycle,now:0.1,speed:10,impact:nil,strength:1).i
 check(!roadFeel.pulses(mode:.motorcycle,now:0.2,speed:5,impact:.impact,strength:1).isEmpty,"collision event preempts texture cadence")
 check(roadFeel.pulses(mode:.motorcycle,now:1,speed:5,impact:nil,strength:0).isEmpty,"zero rumble strength")
 print("V14 P0 mapping, Hall calibration, timing watchdog and road-feel regression PASS")
+
+let radial=V14NovaTuning.radial(0.10,0.10,dead:0.12,power:1)
+check(radial.x>0 && radial.y>0 && abs(radial.x-radial.y)<1e-9,"circular rather than square dead zone")
+check(V14NovaTuning.radial(0.05,0.05,dead:0.12,power:1) == .zero,"inside radial dead zone")
+let radialEdge=V14NovaTuning.radial(1,1,dead:0.12,power:1)
+check(abs(hypot(radialEdge.x,radialEdge.y)-1)<1e-9,"radial diagonal stays unit length")
+print("V14 calibrated circular dead zone PASS")
