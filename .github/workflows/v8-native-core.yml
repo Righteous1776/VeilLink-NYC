@@ -264,9 +264,12 @@ jobs:
           tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
           python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals --facade-ab
           mv Build/V8Visual Build/V8VisualLegacy
-          python Tests/Native/v14-authored-candidate-smoke.py
-          mv Build/V8Visual Build/V14AuthoredVisual
+          # Preserve both evidence roots on failure as well as on success.
+          status=0
+          python Tests/Native/v14-authored-candidate-smoke.py || status=$?
+          if [ -d Build/V8Visual ]; then mv Build/V8Visual Build/V14AuthoredVisual; fi
           mv Build/V8VisualLegacy Build/V8Visual
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
