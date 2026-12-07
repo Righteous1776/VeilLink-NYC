@@ -2130,6 +2130,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         retiredVehicleKeys.formUnion(resources.map{$0.key})
         sedanPilot=nil;mobilityPilot=nil
     }
+    private func acceptDynamicVehicleReply(_ result:Result<V14VehicleCandidateRenderer,Error>,key:String,mode:V10MobilityMode){
+        let asset:V14MobilityPilot.Asset? = mode == .bicycle ? .bicycle:mode == .motorcycle ? .motorcycle:mode == .helicopter ? .helicopter:nil
+        switch result{
+        case .success(let renderer):
+            if let asset{mobilityPilot=(asset,renderer)}else{sedanPilot=renderer}
+            model.journal.record("v14DynamicVehicle","loaded "+key)
+        case .failure(let error):model.journal.record("v14DynamicVehicle","fallback "+key+": "+String(describing:error))
+        }
+    }
+    private func serviceDynamicVehicleReply(){
+        guard let key=dynamicVehicleKey,let mode=dynamicLODMode,let result=dynamicVehicleSlot.takeReady(key:key) else{return}
+        acceptDynamicVehicleReply(result,key:key,mode:mode)
+    }
     private func reconcileDynamicVehicle(active:V10MobilityMode,distance:Float,firstPerson:Bool,pressure:UInt32,now:Double,device:MTLDevice,depthFormat:MTLPixelFormat){
         guard let root=dynamicVehicleRoot,let library=dynamicVehicleLibrary,let policy=authoredPolicy else{return}
         let ledger=model.journal.resources
@@ -2167,14 +2180,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return try V14SedanPilot.open(root:root.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserved)
             }
         })
-        if let result{
-            switch result{
-            case .success(let renderer):
-                if let asset{mobilityPilot=(asset,renderer)}else{sedanPilot=renderer}
-                model.journal.record("v14DynamicVehicle","loaded "+key)
-            case .failure(let error):model.journal.record("v14DynamicVehicle","fallback "+key+": "+String(describing:error))
-            }
-        }
+        if let result{acceptDynamicVehicleReply(result,key:key,mode:active)}
     }
     private var treeRenderer:V9TreeRenderer?
     private let frames = DispatchSemaphore(value: 2)
@@ -2477,6 +2483,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         treeRenderer?.serviceBootstrap()
         personRenderer?.serviceBootstrap()
         furnitureRenderer?.serviceAuthoredReplies(start:false)
+        serviceDynamicVehicleReply()
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         if simulation.candidate && CACurrentMediaTime()<retryRenderAt{model.frameGovernor.skipRetryTick();return}
         guard frames.wait(timeout:.now()) == .success else {startupBlocked("frame slots busy");model.frameGovernor.skip();return}
