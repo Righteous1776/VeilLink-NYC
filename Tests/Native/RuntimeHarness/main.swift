@@ -562,3 +562,29 @@ slot.close()
 slot.select("helicopter")
 precondition(slot.poll(key:"helicopter",now:3,mayStart:true,admit:{starts+=1;return {}},load:{.success(1)})==nil && starts==0)
 print("V14_DYNAMIC_VEHICLE_POLICY PASS")
+
+// Auto-discovery is candidate-only, missing data cannot force a switch.
+// A developer override remains available even after complete packaging.
+let policyRoot=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at:policyRoot,withIntermediateDirectories:true)
+func fakePack(_ mode:String,_ lod:Int)throws{
+    let (folder,id)=V14AuthoredVehiclePolicy.root(mode,lod:lod)
+    let g=policyRoot.appendingPathComponent(folder+"/geometry/"+id)
+    try FileManager.default.createDirectory(at:g,withIntermediateDirectories:true)
+    for ext in ["json","meshbin"]{try Data([1]).write(to:g.appendingPathComponent("lod"+String(lod)+"."+ext))}
+}
+try fakePack("sedan",1);try fakePack("sedan",2);try fakePack("bicycle",1)
+let autoPolicy=V14AuthoredVehiclePolicy.inspect(candidate:true,args:[],directory:policyRoot)
+precondition(autoPolicy.dynamic && autoPolicy.traffic && autoPolicy.automatic && autoPolicy.lod)
+precondition(autoPolicy.preferred(mode:"sedan",wanted:2,firstPerson:false,pressure:0)==2)
+precondition(autoPolicy.preferred(mode:"sedan",wanted:2,firstPerson:true,pressure:0)==1)
+precondition(autoPolicy.preferred(mode:"bicycle",wanted:2,firstPerson:false,pressure:0)==1)
+precondition(autoPolicy.preferred(mode:"bicycle",wanted:2,firstPerson:false,pressure:1)==nil)
+precondition(autoPolicy.preferred(mode:"sedan",wanted:2,firstPerson:true,pressure:1)==nil)
+precondition(autoPolicy.preferred(mode:"sedan",wanted:1,firstPerson:false,pressure:2)==nil)
+precondition(autoPolicy.preferred(mode:"helicopter",wanted:1,firstPerson:false,pressure:0)==nil)
+precondition(!V14AuthoredVehiclePolicy.inspect(candidate:false,args:["--nyc-v14-dynamic-vehicles"],directory:policyRoot).dynamic)
+precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-disable-authored-vehicles","--nyc-v14-dynamic-vehicles"],directory:policyRoot).dynamic)
+precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-sedan-pilot"],directory:policyRoot).dynamic)
+try FileManager.default.removeItem(at:policyRoot)
+print("V14_CANDIDATE_ASSET_DISCOVERY PASS")

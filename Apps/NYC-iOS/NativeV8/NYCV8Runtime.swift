@@ -552,6 +552,52 @@ final class V13BootstrapLoader<Asset> {
 }
 /// Single asynchronous candidate slot. Render owner supplies desired key and
 /// takes replies; all worker publication and cancellation is serialized.
+/// Presence is a cheap discovery gate, not integrity admission. The pinned
+/// loaders still check exact index, geometry, texture hashes before use.
+struct V14AuthoredVehiclePolicy {
+    let available:Set<String>,dynamic:Bool,traffic:Bool,automatic:Bool,lod:Bool
+    static let players=["sedan","bicycle","motorcycle","helicopter"]
+    static func root(_ mode:String,lod:Int)->(String,String){
+        let id=mode=="sedan" ? "family-sedan":mode=="bicycle" ? "city-bicycle":mode=="motorcycle" ? "sport-motorcycle":"light-helicopter"
+        if lod==2{return ("V14VehicleLOD2/"+id,id)}
+        return (mode=="sedan" ? "V14SedanPilot":"V14MobilityPilot/"+id,id)
+    }
+    static func inspect(candidate:Bool,args:[String],directory:URL)->Self{
+        let off=args.contains("--nyc-v14-disable-authored-vehicles")
+        guard candidate,!off else{return .init(available:[],dynamic:false,traffic:false,automatic:false,lod:false)}
+        let fixed=args.contains("--nyc-v14-sedan-pilot") || args.contains{ $0.hasPrefix("--nyc-v14-mobility-pilot=") }
+        let explicit=args.contains("--nyc-v14-dynamic-vehicles")
+        let auto = !fixed && !explicit
+        func exists(_ path:String)->Bool{
+            let u=directory.appendingPathComponent(path)
+            guard let v=try? u.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]) else{return false}
+            return v.isRegularFile==true && v.isSymbolicLink != true && (v.fileSize ?? 0)>0
+        }
+        var ready=Set<String>()
+        for mode in players{
+            for lod in [1,2]{
+                let (folder,id)=root(mode,lod:lod),base=folder+"/geometry/"+id+"/lod"+String(lod)
+                if exists(base+".json") && exists(base+".meshbin"){ready.insert(mode+":"+String(lod))}
+            }
+        }
+        for (id,folder) in [("taxi","V14TrafficLOD2/yellow-taxi/geometry/yellow-taxi"),("bus","V14TrafficLOD2/city-bus/geometry/city-bus"),("suv","V14SUVLOD2/suv/geometry/suv")]{
+            if exists(folder+"/lod2.json") && exists(folder+"/lod2.meshbin"){ready.insert(id+":2")}
+        }
+        let hasPlayer=players.contains{ready.contains($0+":1")}
+        let hasTraffic=["taxi:2","bus:2","suv:2","sedan:2"].contains{ready.contains($0)}
+        return .init(available:ready,dynamic:explicit || (auto && hasPlayer),traffic:args.contains("--nyc-v14-traffic-pilot") || (auto && hasTraffic),automatic:auto,lod:args.contains("--nyc-v14-dynamic-lod") || auto)
+    }
+    func preferred(mode:String,wanted:Int,firstPerson:Bool,pressure:UInt32)->Int?{
+        guard dynamic,Self.players.contains(mode),pressure<2 else{return nil}
+        // Do not admit LOD1 at moderate pressure, or simplified cabins.
+        if firstPerson{return pressure==0 && available.contains(mode+":1") ? 1:nil}
+        if wanted==2 || pressure==1{
+            if available.contains(mode+":2"){return 2}
+            if pressure==1{return nil}
+        }
+        return available.contains(mode+":1") ? 1:nil
+    }
+}
 final class V14DynamicAssetSlot<Asset> {
     private let lock=NSLock()
     private var desired:String?,running=false,closed=false,failed=false
@@ -587,6 +633,11 @@ final class V14DynamicAssetSlot<Asset> {
         guard let finish=admit() else{retryAt=now+0.5;lock.unlock();return nil}
         let token=generation;running=true;lock.unlock()
         V13AssetLoadQueue.shared.async{[self] in
+            // A mode changed while queued: do not decode a stale model.
+            lock.lock()
+            let current = !closed && generation==token && desired==key
+            if !current{finish();running=false;lock.unlock();return}
+            lock.unlock()
             #if canImport(ObjectiveC)
             let result=autoreleasepool{load()}
             #else

@@ -1184,7 +1184,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var dynamicLOD=1
     private var dynamicLODMode:V10MobilityMode?
     private var dynamicLODChangedAt:Double = -100
-    private let dynamicLODEnabled=ProcessInfo.processInfo.arguments.contains("--nyc-v14-dynamic-lod")
+    private var authoredPolicy:V14AuthoredVehiclePolicy?
     private var retiredVehicleKeys=Set<ObjectIdentifier>()
     private var vehicleCooldown:Double=0
     private func dropDynamicVehicle(){
@@ -1193,14 +1193,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         sedanPilot=nil;mobilityPilot=nil
     }
     private func reconcileDynamicVehicle(active:V10MobilityMode,distance:Float,firstPerson:Bool,pressure:UInt32,now:Double,device:MTLDevice,depthFormat:MTLPixelFormat){
-        guard let root=dynamicVehicleRoot,let library=dynamicVehicleLibrary else{return}
+        guard let root=dynamicVehicleRoot,let library=dynamicVehicleLibrary,let policy=authoredPolicy else{return}
         let ledger=model.journal.resources
         let modeChanged=dynamicLODMode != active
         if modeChanged{dynamicLOD=1;dynamicLODMode=active;dynamicLODChangedAt=now-1}
-        let wanted=dynamicLODEnabled ? V14VehicleDrawPlan.selectLOD(distance:distance,chase:active.chaseDistance,previous:dynamicLOD,pressure:pressure,firstPerson:firstPerson):1
+        // In automatic mode retain LOD1 at ordinary chase distance; explicit
+        // developer LOD experiment retains original thresholds.
+        let chase=active.chaseDistance*(policy.automatic ? 1.5:1)
+        let wanted=policy.lod ? V14VehicleDrawPlan.selectLOD(distance:distance,chase:chase,previous:dynamicLOD,pressure:pressure,firstPerson:firstPerson):1
         if wanted != dynamicLOD && (firstPerson || pressure>=1 || now-dynamicLODChangedAt>=1){dynamicLOD=wanted;dynamicLODChangedAt=now}
-        let lod=dynamicLOD
-        let key=active.powered ? active.rawValue+":"+String(lod):nil
+        let selectedLOD=policy.preferred(mode:active.rawValue,wanted:dynamicLOD,firstPerson:firstPerson,pressure:pressure)
+        let lod=selectedLOD ?? 1
+        let key=selectedLOD.map{active.rawValue+":"+String($0)}
         if pressure>=2{
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil;return
         }
@@ -1432,26 +1436,38 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
-            if simulation.candidate && ProcessInfo.processInfo.arguments.contains("--nyc-v14-traffic-pilot"){
+            let arguments=ProcessInfo.processInfo.arguments
+            let policy=V14AuthoredVehiclePolicy.inspect(candidate:simulation.candidate,args:arguments,directory:directory)
+            authoredPolicy=policy
+            model.journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:\",\"))")
+            if policy.traffic{
                 let trafficRoot=directory.appendingPathComponent("V14TrafficLOD2",isDirectory:true)
-                do{trafficTaxi=try V14MobilityPilot.openLOD2(vehicle:"yellow-taxi",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                catch{model.journal.record("v14Traffic","taxi fallback: "+String(describing:error))}
-                do{trafficBus=try V14MobilityPilot.openLOD2(vehicle:"city-bus",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                catch{model.journal.record("v14Traffic","bus fallback: "+String(describing:error))}
-                do{trafficSedan=try V14MobilityPilot.openLOD2(vehicle:"family-sedan",root:directory.appendingPathComponent("V14VehicleLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                catch{model.journal.record("v14Traffic","sedan fallback: "+String(describing:error))}
-                do{trafficSUV=try V14MobilityPilot.openLOD2(vehicle:"suv",root:directory.appendingPathComponent("V14SUVLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                catch{model.journal.record("v14Traffic","SUV fallback: "+String(describing:error))}
+                if policy.available.contains("taxi:2"){
+                    do{trafficTaxi=try V14MobilityPilot.openLOD2(vehicle:"yellow-taxi",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                    catch{model.journal.record("v14Traffic","taxi fallback: "+String(describing:error))}
+                }
+                if policy.available.contains("bus:2"){
+                    do{trafficBus=try V14MobilityPilot.openLOD2(vehicle:"city-bus",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                    catch{model.journal.record("v14Traffic","bus fallback: "+String(describing:error))}
+                }
+                if policy.available.contains("sedan:2"){
+                    do{trafficSedan=try V14MobilityPilot.openLOD2(vehicle:"family-sedan",root:directory.appendingPathComponent("V14VehicleLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                    catch{model.journal.record("v14Traffic","sedan fallback: "+String(describing:error))}
+                }
+                if policy.available.contains("suv:2"){
+                    do{trafficSUV=try V14MobilityPilot.openLOD2(vehicle:"suv",root:directory.appendingPathComponent("V14SUVLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                    catch{model.journal.record("v14Traffic","SUV fallback: "+String(describing:error))}
+                }
             }
-            if simulation.candidate && ProcessInfo.processInfo.arguments.contains("--nyc-v14-dynamic-vehicles"){
+            if policy.dynamic{
                 dynamicVehicleRoot=directory;dynamicVehicleLibrary=library
                 model.journal.record("v14DynamicVehicle","enabled; load on active mode")
-            }else if simulation.candidate,let asset=V14MobilityPilot.selection(ProcessInfo.processInfo.arguments){
+            }else if simulation.candidate,!arguments.contains("--nyc-v14-disable-authored-vehicles"),let asset=V14MobilityPilot.selection(arguments){
                 do{
                     let renderer=try V14MobilityPilot.open(asset:asset,root:directory.appendingPathComponent("V14MobilityPilot",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)
                     mobilityPilot=(asset,renderer);model.journal.record("v14MobilityPilot","loaded "+asset.rawValue)
                 }catch{mobilityPilot=nil;model.journal.record("v14MobilityPilot","fallback: "+String(describing:error))}
-            }else if simulation.candidate && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.argument){
+            }else if simulation.candidate && !arguments.contains("--nyc-v14-disable-authored-vehicles") && arguments.contains(V14SedanPilot.argument){
                 do{
                     sedanPilot=try V14SedanPilot.open(root:directory.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)
                     model.journal.record("v14SedanPilot","loaded")
@@ -1814,7 +1830,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if driving && drive.ready != 0 && pilotAllowed{
             roadLightCandidates.append((SIMD4(0,Float(drive.groundY),0,Float.pi-Float(drive.heading)),2.4))
         }
-        let roadLights=V14VehicleDrawPlan.roadLights(roadLightCandidates,enabled:ProcessInfo.processInfo.arguments.contains("--nyc-v14-traffic-pilot") && pilotAllowed && pressureLevel==0 && environment.state.x>0.35)
+        let roadLights=V14VehicleDrawPlan.roadLights(roadLightCandidates,enabled:authoredPolicy?.traffic==true && pilotAllowed && pressureLevel==0 && environment.state.x>0.35)
         var pilotShadowError:String?,trafficShadowError:String?
         let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = {e in
             if let pilot{
