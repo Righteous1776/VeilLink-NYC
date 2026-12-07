@@ -12,12 +12,20 @@ final class V8PhysicsBridge {
     private var landmarkError:String?
     func configureLandmarks(directory:URL)->String?{
         struct Pack:Decodable{let schema:String;let rows:[V14LandmarkBox]}
+        struct SourceIndex:Decodable{
+            struct Collision:Decodable{let file,sha256:String;let bytes,rows:Int}
+            let landmarkCollision:Collision
+        }
         var next=[V8CellID:[V14LandmarkBox]](),memberships=0,parts=0
         do{
             for scope in ["manhattan","outer"]{
-                let url=directory.appendingPathComponent("landmark-collision-"+scope+".json")
-                guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=8*1024*1024 else{throw V8PackError.invalid("landmark collision size")}
-                let pack=try JSONDecoder().decode(Pack.self,from:Data(contentsOf:url))
+                let name="landmark-collision-"+scope+".json"
+                let indexName=scope=="manhattan" ? "world-static.index.json":"world-terrain.index.json"
+                let index=try JSONDecoder().decode(SourceIndex.self,from:V14BlockFile.indexData(url:directory.appendingPathComponent(indexName),maximum:64*1024*1024)).landmarkCollision
+                guard index.file==name,index.rows>0,index.rows<=40000 else{throw V8PackError.invalid("landmark collision manifest")}
+                let data=try V14BlockFile.verifiedData(url:directory.appendingPathComponent(name),expected:index.bytes,maximum:8*1024*1024,sha256:index.sha256)
+                let pack=try JSONDecoder().decode(Pack.self,from:data)
+                guard pack.rows.count==index.rows else{throw V8PackError.invalid("landmark collision row count")}
                 guard pack.schema=="nyc-landmark-collision.v1",!pack.rows.isEmpty,pack.rows.count<=40000,pack.rows.allSatisfy(\.valid) else{throw V8PackError.invalid("landmark collision records")}
                 for box in pack.rows{
                     parts+=1
@@ -36,6 +44,12 @@ final class V8PhysicsBridge {
         }
     }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
+        // Reject a city with missing required collision data.
+        if let landmarkError{
+            for id in installed{nyc_world_remove_physics_cell(world,id.x,id.z)}
+            installed.removeAll(keepingCapacity:true);return landmarkError
+        }
+        guard Set(massing.map(\.id)).count==massing.count,Set(ground.map(\.id)).count==ground.count,massing.allSatisfy({$0.vertices.count%3==0}),ground.allSatisfy({$0.vertices.count%3==0}) else{return "Invalid physics demand"}
         let m=Dictionary(uniqueKeysWithValues:massing.map{($0.id,$0)})
         let g=Dictionary(uniqueKeysWithValues:ground.map{($0.id,$0)})
         let ready=Set(m.keys).intersection(g.keys)

@@ -118,7 +118,7 @@ uint32_t nyc_traffic_capture_trips(const NYCTraffic *traffic,uint32_t *out,uint3
 int nyc_traffic_restore_trips(NYCTraffic *traffic,const uint32_t *words,uint32_t count);
 uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
 // Copied synthetic controlled approach endpoints and states, nearest first, no internal pointers escape.
-enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };
+enum { NYC_TRAFFIC_SIGNAL_CAPACITY=256 };
 typedef struct { float x,z,dx,dz; uint32_t lane,state; } NYCTrafficSignalPose;
 uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NYCTrafficSignalPose *out,uint32_t capacity);
 // Player and parked vehicle only. Replaced atomically by simulation owner.

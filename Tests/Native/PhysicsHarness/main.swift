@@ -78,7 +78,26 @@ for scope in ["manhattan","outer"]{
     precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_COLLISION),scope+" ground")
     var flight=NYCPlayerMotion();flight.mode=5;flight.altitude=min(300,Double(box.minY+box.maxY)*0.5)
     precondition(nyc_world_restore_motion(fixture,&flight,0)==UInt32(NYC_DRIVE_COLLISION),scope+" air")
+    precondition(nyc_world_restore_observer(fixture,x,z) != 0)
+    collisionBridge.resetAfterWorldRestore()
+    precondition(collisionBridge.installed.isEmpty)
+    precondition(collisionBridge.reconcile(world:fixture,massing:emptyMass,ground:testGround)==nil)
+    precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_COLLISION),scope+" restored ground")
     precondition(collisionBridge.reconcile(world:fixture,massing:[],ground:[])==nil)
     precondition(nyc_world_probe_drive(fixture,x,z).blocked==UInt32(NYC_DRIVE_WAITING))
     print("V14_LANDMARK_GROUND_AIR \(scope) PASS")
 }
+
+let brokenRoot=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at:brokenRoot,withIntermediateDirectories:true)
+defer{try? FileManager.default.removeItem(at:brokenRoot)}
+for name in ["world-static.index.json","world-terrain.index.json","landmark-collision-manhattan.json","landmark-collision-outer.json"]{
+    try FileManager.default.copyItem(at:root.appendingPathComponent(name),to:brokenRoot.appendingPathComponent(name))
+}
+let brokenURL=brokenRoot.appendingPathComponent("landmark-collision-manhattan.json")
+var bad=try Data(contentsOf:brokenURL);bad[bad.count-1]^=1;try bad.write(to:brokenURL)
+precondition(!bridge.installed.isEmpty)
+precondition(bridge.configureLandmarks(directory:brokenRoot)?.hasPrefix("Landmark collision pack missing or invalid")==true)
+precondition(bridge.reconcile(world:world,massing:masses,ground:ground) != nil && bridge.installed.isEmpty)
+precondition(nyc_world_probe_drive(world,sample.0,sample.1).blocked==UInt32(NYC_DRIVE_WAITING))
+print("V14_LANDMARK_CORRUPTION_REJECTED PASS")

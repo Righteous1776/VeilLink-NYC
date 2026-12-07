@@ -1344,6 +1344,24 @@ struct V14StreetSignalSample {
     let x,z,dx,dz:Float
     let state:UInt32
 }
+/// Frame-local bounded index. The scalar resolver remains the authority.
+struct V14StreetSignalIndex {
+    private var bins:[SIMD2<Int32>:[V14StreetSignalSample]]=[:]
+    init(_ samples:[V14StreetSignalSample]){
+        for s in samples where s.x.isFinite && s.z.isFinite && abs(s.x)<=1000000 && abs(s.z)<=1000000{
+            bins[SIMD2(Int32(floor(s.x/32)),Int32(floor(s.z/32))),default:[]].append(s)
+        }
+    }
+    func resolve(x:Float,z:Float,avenue:Bool)->UInt32{
+        guard x.isFinite,z.isFinite,abs(x)<=1000000,abs(z)<=1000000 else{return 0}
+        let cx=Int32(floor(x/32)),cz=Int32(floor(z/32))
+        var nearby=[V14StreetSignalSample]()
+        for dx in Int32(-1)...1{for dz in Int32(-1)...1{
+            nearby.append(contentsOf:bins[SIMD2(cx+dx,cz+dz)] ?? [])
+        }}
+        return V14StreetSignalPhase.resolve(x:x,z:z,avenue:avenue,samples:nearby)
+    }
+}
 enum V14StreetSignalPhase {
     static func resolve(x:Float,z:Float,avenue:Bool,samples:[V14StreetSignalSample])->UInt32{
         guard x.isFinite,z.isFinite else{return 0}

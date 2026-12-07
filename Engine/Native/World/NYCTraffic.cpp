@@ -680,13 +680,13 @@ extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double 
     std::array<std::pair<double,uint32_t>,NYC_TRAFFIC_SIGNAL_CAPACITY> nearest{};
     uint32_t n=0;
     const auto[cx,cz]=key(x,z);
-    for(int dx=-3;dx<=3;++dx)for(int dz=-3;dz<=3;++dz){
+    for(int dx=-5;dx<=5;++dx)for(int dz=-5;dz<=5;++dz){
         auto it=t->signalIndex.find({cx+dx,cz+dz});if(it==t->signalIndex.end())continue;
         for(uint32_t lane:it->second){
             const auto&l=t->lanes[lane];
             const double px=l.x+double(l.dx)*l.length,pz=l.z+double(l.dz)*l.length;
             const double distance=std::hypot(px-x,pz-z);
-            if(distance>175)continue;
+            if(distance>250)continue;
             const auto value=std::make_pair(distance,lane);
             uint32_t i=n;
             if(n==capacity){if(!(value<nearest[n-1]))continue;i=n-1;}

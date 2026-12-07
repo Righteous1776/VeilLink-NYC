@@ -143,6 +143,7 @@ final class V9FurnitureRenderer {
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
         var u=params,m=mode,triangles=0
+        let signalIndex=V14StreetSignalIndex(signals)
         var selectedLamps=Set<SIMD4<Float>>()
         if let lamp,mode.w<0.5,pressure==0{
             var posts=Set<SIMD4<Float>>(),globes=Set<SIMD4<Float>>()
@@ -193,7 +194,7 @@ final class V9FurnitureRenderer {
                     start=i+1
                 }
                 submit(start,g.count-start)
-            }else if (t.name=="V14-Avenue-Signal-Lens" || t.name=="V14-Street-Signal-Lens"),mode.w<0.5,!signals.isEmpty,g.minX<=x+120,g.maxX>=x-120,g.minZ<=z+120,g.maxZ>=z-120{
+            }else if (t.name=="V14-Avenue-Signal-Lens" || t.name=="V14-Street-Signal-Lens"),mode.w<0.5,!signals.isEmpty,g.minX<=x+180,g.maxX>=x-180,g.minZ<=z+180,g.maxZ>=z-180{
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 var start=0,current:UInt32=0
                 func submitPhase(_ from:Int,_ count:Int,_ phase:UInt32){
@@ -203,7 +204,7 @@ final class V9FurnitureRenderer {
                 for i in 0..<g.count{
                     let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
                     let junction=records[i*5+4]
-                    let state=dx*dx+dz*dz<=14400 ? V14StreetSignalPhase.resolve(x:junction.z,z:junction.w,avenue:t.name=="V14-Avenue-Signal-Lens",samples:signals):0
+                    let state=dx*dx+dz*dz<=32400 ? signalIndex.resolve(x:junction.z,z:junction.w,avenue:t.name=="V14-Avenue-Signal-Lens"):0
                     if state != current{submitPhase(start,i-start,current);start=i;current=state}
                 }
                 submitPhase(start,g.count-start,current);encoder.setFragmentBytes(&dark,length:4,index:15)

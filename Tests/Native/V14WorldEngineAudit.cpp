@@ -45,6 +45,12 @@ int main(int argc,char**argv){
             auto n=nyc_traffic_copy_signals(t,s.x,s.z,p.data(),p.size());
             auto x=resolve(s,0,p.data(),n),z=resolve(s,1,p.data(),n);
             assert(!(x==NYC_SIGNAL_GREEN&&z==NYC_SIGNAL_GREEN));
+            if(strict && x && z){
+                for(const float offset:{-120.f,120.f}){
+                    auto count=nyc_traffic_copy_signals(t,s.x+offset,s.z,p.data(),p.size());
+                    assert(resolve(s,0,p.data(),count)==x && resolve(s,1,p.data(),count)==z);
+                }
+            }
             both+=x&&z;partial+=bool(x)!=bool(z);none+=!x&&!z;
             if(phase==0 && (!x||!z)){
                 // Diagnose the source graph without inventing a green phase.

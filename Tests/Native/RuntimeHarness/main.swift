@@ -605,3 +605,10 @@ let elevated=V14LandmarkBox(minX:63,maxX:65,minY:8,maxY:120,minZ:-1,maxZ:1)
 precondition(elevated.valid && !elevated.blocksGround)
 precondition(!V14LandmarkBox(minX:0,maxX:0,minY:0,maxY:2,minZ:0,maxZ:1).valid)
 print("V14_LANDMARK_CELL_MEMBERSHIP PASS")
+
+let indexSamples=signalSamples+[.init(x:-32.1,z:0,dx:1,dz:0,state:2),.init(x:32.1,z:0,dx:0,dz:1,state:3),.init(x:.nan,z:0,dx:1,dz:0,state:1)]
+let indexedSignals=V14StreetSignalIndex(indexSamples)
+for x in stride(from:Float(-96),through:96,by:3.5){for z in stride(from:Float(-48),through:48,by:4.5){for avenue in [true,false]{
+    precondition(indexedSignals.resolve(x:x,z:z,avenue:avenue)==V14StreetSignalPhase.resolve(x:x,z:z,avenue:avenue,samples:indexSamples))
+}}}
+print("V14_SIGNAL_SPATIAL_PARITY PASS")

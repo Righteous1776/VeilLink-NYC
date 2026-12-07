@@ -20,13 +20,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/actions/artifacts/16022847506 > /tmp/source.json
-          python3 -c 'import json; a=json.load(open("/tmp/source.json")); assert not a["expired"] and a["workflow_run"]["id"]==47733843816 and a["workflow_run"]["head_sha"]=="e62d86fbabcdb5ed8c6246dd540e556d7c066913"'
-          gh api repos/${{ github.repository }}/actions/runs/47733843816 --jq '.conclusion' | grep -x success
+          gh api repos/${{ github.repository }}/actions/artifacts/16023927134 > /tmp/source.json
+          python3 -c 'import json; a=json.load(open("/tmp/source.json")); assert not a["expired"] and a["workflow_run"]["id"]==47736324248 and a["workflow_run"]["head_sha"]=="f04b29852ca51fb5299b5f12d566a97ba58794cb"'
+          gh api repos/${{ github.repository }}/actions/runs/47736324248 --jq '.conclusion' | grep -x success
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: 16022847506
-          run-id: 47733843816
+          artifact-ids: 16023927134
+          run-id: 47736324248
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: Build/VerifiedWorld
           merge-multiple: true
@@ -34,4 +34,4 @@ jobs:
         run: python3 Tests/Native/prepare-v14-world-engine-audit.py Build/VerifiedWorld /tmp/nyc-world-input.txt
       - run: |
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/V14WorldEngineAudit.cpp -o /tmp/nyc-world-audit
-          /tmp/nyc-world-audit /tmp/nyc-world-input.txt
+          /tmp/nyc-world-audit /tmp/nyc-world-input.txt --strict
