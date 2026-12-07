@@ -63,6 +63,10 @@ export function patchNativeStreet(src){
     else if(mat===lampBulbGlow)inst.userData.nativeRGB=0xfefdf1;
     else if(mat===pedGlobeGlow){inst.userData.nativeRGB=0xfefdf2;inst.name='V14-Pedestrian-Globe';}
     if(geo===pedLampPostGeo)inst.name='V14-Pedestrian-Post';
+    // The source subway entrance retains its original footprint and lamps.
+    if(matrices===subwayRailMatrices)inst.name='V14-Subway-Entrance';
+    if(matrices===subwayPostMatrices)inst.name='V14-Subway-Post';
+    if(matrices===subwayGlobeMatrices)inst.name='V14-Subway-Globe';
     if(mat===aveSignalLensMat){inst.name='V14-Avenue-Signal-Lens';inst.userData.nativeSignalJunctions=aveJunctions;}
     if(mat===streetSignalLensMat){inst.name='V14-Street-Signal-Lens';inst.userData.nativeSignalJunctions=streetJunctions;}
     group.add(inst);`);

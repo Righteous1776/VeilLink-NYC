@@ -200,6 +200,79 @@ private final class V14StreetPropGeometry {
         mesh=buffer;vertices=row.vertices;textures=maps
     }
 }
+
+/// Source LOD2 street entrance, fitted to the original rail instance's
+/// 2.1 x 6.2 m footprint. Existing solid collision stays authoritative.
+/// This is a street facade, not a newly connected underground station.
+private final class V14SubwayEntrance {
+    private struct Model:Decodable {
+        struct Geometry:Decodable{let path,sha256:String;let stride,vertices,bytes:Int}
+        struct Part:Decodable{let name:String;let firstVertex,vertexCount:Int;let material:Int;let hasUV:Bool}
+        let id:String;let schema,lod:Int;let geometry:Geometry;let parts:[Part]
+    }
+    let mesh:MTLBuffer, maps:[MTLTexture], sizes:[Int], spans:[Range<Int>]
+    var vertices:Int{spans.reduce(0){$0+$1.count}}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{
+        [.init(object:mesh as AnyObject,bytes:mesh.length)]+zip(maps,sizes).map{.init(object:$0.0 as AnyObject,bytes:max($0.0.allocatedSize,$0.1))}
+    }
+    private static func hash(_ data:Data)->String{SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
+    init(device:MTLDevice,directory:URL)throws{
+        let root=directory.appendingPathComponent("V14Environment"),folder=root.appendingPathComponent("subway-entrance/lod2")
+        let info=try Data(contentsOf:folder.appendingPathComponent("MODEL.json"),options:.mappedIfSafe)
+        guard info.count<=128*1024,Self.hash(info)=="e3f80a320118178fccf6f3946cd3fea7ac0a942e4c8934f3f4e31b109e9c4b34" else{throw V8PackError.invalid("subway manifest")}
+        let row=try JSONDecoder().decode(Model.self,from:info),g=row.geometry
+        let expected=[("ceiling_light",0,36,0),("globe_L",36,234,1),("globe_R",270,234,1),("sign_plate",504,36,2),("subway-entrance",540,3972,3)]
+        guard row.schema==1,row.id=="subway-entrance",row.lod==2,g.path=="geometry.meshbin",g.stride==32,g.vertices==4512,g.bytes==144384,row.parts.count==expected.count else{throw V8PackError.invalid("subway ABI")}
+        for (part,pin) in zip(row.parts,expected){
+            guard part.name==pin.0,part.firstVertex==pin.1,part.vertexCount==pin.2,part.material==pin.3,part.hasUV==(pin.3==3) else{throw V8PackError.invalid("subway span")}
+        }
+        let raw=try Data(contentsOf:folder.appendingPathComponent(g.path),options:.mappedIfSafe)
+        guard raw.count==g.bytes,Self.hash(raw)==g.sha256 else{throw V8PackError.invalid("subway mesh digest")}
+        // Pack to the existing Float4 furniture ABI; preserve every triangle,
+        // except the entirely subterranean ceiling fixture. Terrain covers
+        // below-grade stair surfaces; no collision holes are introduced.
+        var packed=[SIMD4<Float>]();packed.reserveCapacity(g.vertices-36)
+        var ranges=[Range<Int>]()
+        try raw.withUnsafeBytes{b in
+            for part in row.parts.dropFirst(){
+                let start=packed.count
+                for i in part.firstVertex..<part.firstVertex+part.vertexCount{
+                    let v=(0..<8).map{b.loadUnaligned(fromByteOffset:i*32+$0*4,as:Float.self)}
+                    guard v.allSatisfy({$0.isFinite}),abs(v[0])<=1.211,v[1]>=(-3.201),v[1]<=2.601,v[2]>=(-4.251),v[2]<=2.281 else{throw V8PackError.invalid("subway vertex")}
+                    let u=UInt32((max(0,min(1,v[6]))*2047).rounded()),w=UInt32((max(0,min(1,v[7]))*2047).rounded())
+                    packed.append(.init(v[0]/2.42,(v[1]-0.8)/1.15,(v[2]+0.985)/6.53,Float(u+w*2048)))
+                }
+                ranges.append(start..<packed.count)
+            }
+        }
+        guard packed.count==4476,let buffer=packed.withUnsafeBufferPointer({b->MTLBuffer? in
+            guard let base=b.baseAddress else{return nil}
+            return device.makeBuffer(bytes:base,length:packed.count*16,options:.storageModeShared)
+        }) else{throw V8PackError.invalid("subway buffer")}
+        let gpu=root.appendingPathComponent("GPU"),catalogue=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:gpu.appendingPathComponent("GPU_TEXTURE_MANIFEST.json"),options:.mappedIfSafe))
+        try V14GPUTexture.validate(catalogue)
+        let pins=["41425ef18aedfda75abe476d986dc7b262e525cb0b9b314a4df3953447ea1183","cfc05d88934762364db6f911df88ff301e37763aa34816496ef989a690bf4821","a660e1ed3fc8e728749c2db6895f3f019619ffbaf8f93aa99b4c09368a70e351"]
+        var textures=[MTLTexture](),sizes=[Int](),total=buffer.length
+        for (i,pin) in pins.enumerated(){
+            guard let entry=catalogue.textures.first(where:{$0.sourceSHA256==pin}) else{throw V8PackError.invalid("subway texture")}
+            let t=try V14GPUTexture.makeTexture(root:gpu,entry:entry,device:device,sRGB:i==0,byteBudget:12*1024*1024-total)
+            total+=max(t.allocatedSize,entry.bytes)
+            guard total<=12*1024*1024 else{throw V8PackError.invalid("subway resident cap")}
+            textures.append(t);sizes.append(entry.bytes)
+        }
+        mesh=buffer;maps=textures;self.sizes=sizes;spans=ranges
+    }
+    func draw(_ encoder:MTLRenderCommandEncoder){
+        encoder.setVertexBuffer(mesh,offset:0,index:0)
+        for i in 0..<3{encoder.setFragmentTexture(maps[i],index:13+i)}
+        for (i,span) in spans.enumerated(){
+            var authored:UInt32=i<2 ? 8:i==2 ? 9:7
+            encoder.setVertexBytes(&authored,length:4,index:4)
+            encoder.drawPrimitives(type:.triangle,vertexStart:span.lowerBound,vertexCount:span.count,instanceCount:1)
+        }
+    }
+}
+
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
     private let fallbackTexture:MTLTexture
@@ -215,6 +288,10 @@ final class V9FurnitureRenderer {
     private var escapeGuard:V14StreetPropGeometry?
     private var makePropLoader:((String,Int)->V13BootstrapLoader<V14StreetPropGeometry>)?
     private var makeSignalLoader:(()->V13BootstrapLoader<V14SignalLensGeometry>)?
+    private var subwayLoader:V13BootstrapLoader<V14SubwayEntrance>?
+    private var subway:V14SubwayEntrance?
+    private var makeSubwayLoader:(()->V13BootstrapLoader<V14SubwayEntrance>)?
+    private(set) var authoredSubwayCount=0
     private var failedAuthored=Set<String>()
     private var reloadAfter:Double=0
     private var retiredKeys=Set<ObjectIdentifier>()
@@ -229,13 +306,13 @@ final class V9FurnitureRenderer {
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
+        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(subway?.resources ?? [])+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
         self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()
@@ -272,12 +349,15 @@ final class V9FurnitureRenderer {
             makeSignalLoader={
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
             }
+            makeSubwayLoader={
+                V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(20*1024*1024)},admit:reserveBootstrap,load:{Result{try V14SubwayEntrance(device:device,directory:directory)}})
+            }
         }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0
         guard let a=assets else{return 0}
         let now=ProcessInfo.processInfo.systemUptime
         if pressure>=1{
@@ -285,6 +365,8 @@ final class V9FurnitureRenderer {
                 retiredKeys.formUnion(asset.resources.map{$0.key})
             }
             if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
+            if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
+            subway=nil;subwayLoader=nil
             hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
             reloadAfter=now+5
         }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
@@ -297,6 +379,10 @@ final class V9FurnitureRenderer {
             if let result=lampLoader?.poll(){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
             if let result=signalLensLoader?.poll(){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
             if let result=escapeLoader?.poll(){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
+            if subway==nil && subwayLoader==nil && !failedAuthored.contains("subway-entrance") && a.index.types.contains(where:{$0.name=="V14-Subway-Entrance"}){
+                subwayLoader=makeSubwayLoader?()
+            }
+            if let result=subwayLoader?.poll(){subwayLoader=nil;switch result{case .success(let h):subway=h;case .failure(let error):failedAuthored.insert("subway-entrance");print("V14_SUBWAY_ASSET_REJECTED",error)}}
         }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
@@ -367,6 +453,30 @@ final class V9FurnitureRenderer {
             selectedEscapes=Set(nearest.map{$0.offset})
             selectedFlights=Set(nearest.filter{$0.flight}.prefix(4).map{$0.offset})
         }
+        // Match the three original groups to one exact site; never remove
+        // an orphan fixture or replace a distant entrance.
+        var subwaySites=[SIMD2<Float>]()
+        if subway != nil,mode.w<0.5,pressure==0{
+            var candidates=[SIMD2<Float>](),posts=[SIMD2<Float>](),globes=[SIMD2<Float>]()
+            for g in a.index.groups where g.minX<=x+40 && g.maxX>=x-40 && g.minZ<=z+40 && g.maxZ>=z-40{
+                let name=a.index.types[g.type].name
+                guard name=="V14-Subway-Entrance" || name=="V14-Subway-Post" || name=="V14-Subway-Globe" else{continue}
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                for i in 0..<g.count{
+                    let q=records[i*5+3],v=SIMD2(q.x,q.z)
+                    if name=="V14-Subway-Entrance"{candidates.append(v)}
+                    else if name=="V14-Subway-Post"{posts.append(v)}
+                    else{globes.append(v)}
+                }
+            }
+            func distance(_ q:SIMD2<Float>)->Float{let dx=q.x-params.x,dz=q.y-params.y;return dx*dx+dz*dz}
+            func same(_ a:SIMD2<Float>,_ b:SIMD2<Float>)->Bool{abs(a.x-b.x)<0.01 && abs(a.y-b.y)<0.01}
+            for q in candidates.sorted(by:{distance($0)<distance($1)}) where distance(q)<=900{
+                let pair=[q+SIMD2<Float>(-0.85,2.9),q+SIMD2<Float>(0.85,2.9)]
+                if pair.allSatisfy({v in posts.filter{same($0,v)}.count==1 && globes.filter{same($0,v)}.count==1}){subwaySites.append(q)}
+                if subwaySites.count==4{break}
+            }
+        }
         var dark:UInt32=0
         func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
         bindOriginal()
@@ -384,7 +494,28 @@ final class V9FurnitureRenderer {
                 instanceCount+=count;triangles+=count*t.vertices/3
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
-            if (t.name=="V14-Pedestrian-Post" || t.name=="V14-Pedestrian-Globe"),let lamp,!selectedLamps.isEmpty{
+            if let subway,!subwaySites.isEmpty,["V14-Subway-Entrance","V14-Subway-Post","V14-Subway-Globe"].contains(t.name){
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                let entrance=t.name=="V14-Subway-Entrance"
+                var start=0
+                for i in 0..<g.count{
+                    let p=records[i*5+3]
+                    let matched=subwaySites.contains{q in
+                        entrance ? abs(q.x-p.x)<0.01 && abs(q.y-p.z)<0.01 :
+                        abs(abs(q.x-p.x)-0.85)<0.01 && abs(q.y+2.9-p.z)<0.01
+                    }
+                    guard matched else{continue}
+                    submit(start,i-start)
+                    if entrance{
+                        encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                        subway.draw(encoder)
+                        bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                        triangles+=subway.vertices/3;instanceCount+=1;authoredSubwayCount+=1
+                    }
+                    start=i+1
+                }
+                submit(start,g.count-start)
+            }else if (t.name=="V14-Pedestrian-Post" || t.name=="V14-Pedestrian-Globe"),let lamp,!selectedLamps.isEmpty{
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 var start=0
                 for i in 0..<g.count where selectedLamps.contains(records[i*5+3]){
