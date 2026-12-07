@@ -17,7 +17,7 @@ records=list(walk(json.loads(tests)))
 required=["testHUDMapRoundTripAndModeRequest","testCandidateHUDMapRoundTripAndModeRequest","testCandidateSimulationDuringRenderAdmissionHold","testRuntimeOptInColdLaunchAndRollback","testCandidateMapBackgroundAndCheckpointRestart","testV14SettingsLanguageAndAudioControls","testV14WeatherSelectionReachesRenderedFrame","testCandidatePhotoAndExplorerAtlas","testV14AllAuthoredInteriorGPU","testCandidatePavilionEntryAndReturn"]
 for name in required:
     assert any(name in str(n.get("nodeIdentifier","")) and n.get("result")=="Passed" for n in records),f"Missing passing test: {name}"
-app=Path("Build/V10UITestDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app")
+app=Path(os.environ.get("NYC_UI_DERIVED","Build/V10UITestDerived"))/"Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app"
 info=plistlib.loads((app/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.zeostudio.VeilLinkNYC.nativeRC"
 assert info["CFBundleShortVersionString"]=="0.14.0" and info["NYCReleaseCandidate"]=="V14-RC1"

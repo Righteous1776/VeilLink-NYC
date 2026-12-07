@@ -135,9 +135,15 @@ final class NYCV10UITests:XCTestCase {
                 evidence.exists && evidence.label.hasPrefix("room=\(room) source=\(triangles) frame=")
             }
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:receipt,object:nil)],timeout:100),.completed,"Source GPU room \(room) expected \(triangles); last: "+evidence.label)
-            let capture=XCTAttachment(screenshot:app.screenshot())
-            capture.name="V14 authored room \(room) — \(triangles) source triangles"
+            // The previous app-level XCUI capture was rotated/cropped with
+            // a large black area despite a valid GPU receipt. Preserve both
+            // capture paths for independent review; do not crop out defects.
+            let capture=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            capture.name="V14 full screen room \(room) — \(triangles) source triangles"
             capture.lifetime = .keepAlways;add(capture)
+            let appCapture=XCTAttachment(screenshot:app.screenshot())
+            appCapture.name="V14 app capture room \(room)"
+            appCapture.lifetime = .keepAlways;add(appCapture)
             if room<4{XCTAssertTrue(next.isHittable);next.tap()}
         }
     }

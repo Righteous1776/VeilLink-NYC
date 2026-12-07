@@ -17,7 +17,7 @@ jobs:
   apple-source:
     needs: complete-model-packs
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Verify source artifact
@@ -43,6 +43,8 @@ jobs:
           node-version: '22'
       - name: Check exact complete world identity before lossless staging
         run: node Tools/WorldCompiler/verify-native-packs.mjs Build/NativeWorld
+      - name: Targeted road repair and raw world evidence
+        run: python3 Tools/CI/audit-world-v14.py Build/NativeWorld Build/V14Audit.json --require-targeted-repair
       - name: Verify and stage the release-equivalent Gen2 compressed world
         run: |
           mv Build/NativeWorld Build/NativeWorldRaw
@@ -52,6 +54,12 @@ jobs:
         run: |
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/NativeWorld
+      - name: Latest runtime resource lifecycle regression
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime
+          /tmp/v14-runtime
+          python3 Tests/Native/test-v14-device-trace-comparison.py
+          python3 Tests/Native/test-v14-prepack.py
       - name: Actual Swift C++ bridge and real compressed city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
@@ -83,14 +91,22 @@ jobs:
           ditto Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app Build/V8Simulator/VeilLinkNYC.app
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/V8Simulator/VeilLinkNYC.app/NativeWorld
           python3 -c 'import hashlib,json,pathlib; a=pathlib.Path("Build/NativeWorld"); b=pathlib.Path("Build/V8Simulator/VeilLinkNYC.app/NativeWorld"); rows=json.load(open("Build/V14WorldCompression.json"))["files"]; assert all((b/r["name"]).stat().st_size==r["stored"] and hashlib.file_digest((a/r["name"]).open("rb"),"sha256").digest()==hashlib.file_digest((b/r["name"]).open("rb"),"sha256").digest() for r in rows)'
-          /tmp/nyc-visual/bin/python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals
+          /tmp/nyc-visual/bin/python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals --facade-ab
           mv Build/V8Visual Build/V8VisualLegacy
           /tmp/nyc-visual/bin/python Tests/Native/v14-authored-candidate-smoke.py
-      - name: Actual five-room authored source GPU acceptance (full-mip simulator blit)
+      - name: All ten simulator UI cases including five-room authored GPU acceptance
         run: |
           DEVICE="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k,v in d.items() if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")][-1])')"
           set -o pipefail
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14SourceCheck -resultBundlePath Build/V8Visual/InteriorGPU.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testV14AllAuthoredInteriorGPU test
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14SourceCheck -resultBundlePath Build/V8Visual/InteriorGPU.xcresult -parallel-testing-enabled NO test
+          mkdir -p Build/V10UIEvidence
+          xcrun xcresulttool get test-results summary --path Build/V8Visual/InteriorGPU.xcresult > Build/V10UIEvidence/summary.json
+          xcrun xcresulttool get test-results tests --path Build/V8Visual/InteriorGPU.xcresult > Build/V10UIEvidence/tests.json
+          NYC_UI_DERIVED=Build/V14SourceCheck python3 Tests/Native/write-ui-evidence.py
+          xcrun xcresulttool export attachments --path Build/V8Visual/InteriorGPU.xcresult --output-path Build/V10UIEvidence/attachments
+      - name: Same-commit automated prepack gate (no IPA)
+        run: |
+          python3 Tools/CI/verify-v14-prepack.py "$GITHUB_SHA" Build/V8VisualLegacy Build/V8Visual Build/V10UIEvidence Build/V14Audit.json Build/V14Prepack.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -99,4 +115,7 @@ jobs:
             Build/V8Visual/
             Build/V8VisualLegacy/
             Build/V14WorldCompression.json
+            Build/V14Audit.json
+            Build/V10UIEvidence/
+            Build/V14Prepack.json
           if-no-files-found: warn
