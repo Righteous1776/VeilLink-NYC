@@ -12,27 +12,42 @@ final class NYCV10UITests:XCTestCase {
         expectation(for:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),evaluatedWith:phase)
         waitForExpectations(timeout:100)
         let settings=app.buttons["nyc.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout:10));settings.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout:10))
+        XCTAssertTrue(settings.isHittable,app.debugDescription);settings.tap()
         let title=app.staticTexts["nyc.settings.title"]
-        XCTAssertTrue(title.waitForExistence(timeout:10))
-        let scroll=app.scrollViews.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout:10),app.debugDescription)
+        let scroll=app.scrollViews["nyc.settings.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout:8),app.debugDescription)
         let chinese=app.buttons["简体中文"],english=app.buttons["English"]
-        // Scroll within the actual modal, not the world camera gesture.
-        for _ in 0..<8{if chinese.exists && chinese.isHittable{break};scroll.swipeUp()}
-        XCTAssertTrue(chinese.exists && chinese.isHittable,app.debugDescription)
-        chinese.tap()
-        XCTAssertTrue(title.label.contains("设置"))
-        // Verify the preference updates the existing settings rather than a
-        // separate mock screen, then restore English for the other UI tests.
+        // Scroll only the real settings list. Landscape viewports differ.
+        func reveal(_ element:XCUIElement,up:Bool=true){
+            for _ in 0..<12{
+                if element.exists && element.isHittable{return}
+                if up{scroll.swipeUp()}else{scroll.swipeDown()}
+            }
+            XCTAssertTrue(element.exists && element.isHittable,app.debugDescription)
+        }
+        reveal(chinese);chinese.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
+        // Verify real persistent language/audio controls, not a mock screen.
         let music=app.switches["nyc.settings.music"]
-        XCTAssertTrue(music.waitForExistence(timeout:8))
-        XCTAssertTrue(app.sliders["nyc.settings.effectsVolume"].exists)
-        XCTAssertTrue(app.sliders["nyc.settings.musicVolume"].exists)
-        XCTAssertTrue(app.descendants(matching:.any)["nyc.settings.paint"].exists)
-        XCTAssertTrue(english.exists && english.isHittable)
-        english.tap()
-        XCTAssertEqual(title.label,"NYC SETTINGS")
-        app.buttons["nyc.settings.close"].tap()
+        reveal(music)
+        let initial=music.value as? String
+        XCTAssertNotNil(initial);music.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) != initial},object:nil)],timeout:8),.completed)
+        music.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) == initial},object:nil)],timeout:8),.completed)
+        let effects=app.sliders["nyc.settings.effectsVolume"],volume=app.sliders["nyc.settings.musicVolume"]
+        reveal(effects);reveal(volume)
+        reveal(app.descendants(matching:.any)["nyc.settings.paint"].firstMatch,up:false)
+        reveal(english,up:false);english.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@","NYC SETTINGS"),object:title)],timeout:8),.completed)
+        let close=app.buttons["nyc.settings.close"]
+        XCTAssertTrue(close.isHittable);close.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout:8))
+        settings.tap()
+        XCTAssertTrue(title.waitForExistence(timeout:8),app.debugDescription)
+        close.tap()
     }
 
     func testV14WeatherSelectionReachesRenderedFrame(){
