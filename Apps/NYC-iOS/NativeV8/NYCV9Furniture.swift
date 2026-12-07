@@ -515,9 +515,20 @@ final class V9FurnitureRenderer {
         hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
         reloadAfter=max(reloadAfter,now+5)
     }
+    func serviceBootstrap(){
+        if let r=loader.poll(){pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
+    }
+    // Drain already-started optional loaders independently of render admission.
+    // This does not enqueue new work or alter spatial selection.
+    func serviceAuthoredReplies(){
+        if let result=hydrantLoader?.poll(){hydrantLoader=nil;switch result{case .success(let h):hydrant=h;case .failure:failedAuthored.insert("fire-hydrant")}}
+        if let result=lampLoader?.poll(){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
+        if let result=signalLensLoader?.poll(){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
+        if let result=escapeLoader?.poll(){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
+        if let result=subwayLoader?.poll(){subwayLoader=nil;switch result{case .success(let h):subway=h;case .failure(let error):failedAuthored.insert("subway-entrance");print("V14_SUBWAY_ASSET_REJECTED",error)}}
+    }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
-        let r=loader.poll()
-        if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
+        serviceBootstrap()
         instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0;authoredSurfaceCount=0;authoredStandingCount=0
         guard let a=assets else{return 0}
         let now=ProcessInfo.processInfo.systemUptime
@@ -529,14 +540,10 @@ final class V9FurnitureRenderer {
             if lamp==nil && lampLoader==nil && !failedAuthored.contains("street_lamp_01"){lampLoader=makePropLoader?("street_lamp_01",40*1024*1024)}
             if signalLens==nil && signalLensLoader==nil && !failedAuthored.contains("traffic-signal-lenses"){signalLensLoader=makeSignalLoader?()}
             if escapeGuard==nil && escapeLoader==nil && !failedAuthored.contains("modular_fire_escape"){escapeLoader=makePropLoader?("modular_fire_escape",64*1024*1024)}
-            if let result=hydrantLoader?.poll(){hydrantLoader=nil;switch result{case .success(let h):hydrant=h;case .failure:failedAuthored.insert("fire-hydrant")}}
-            if let result=lampLoader?.poll(){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
-            if let result=signalLensLoader?.poll(){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
-            if let result=escapeLoader?.poll(){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
             if subway==nil && subwayLoader==nil && !failedAuthored.contains("subway-entrance") && a.index.types.contains(where:{$0.name=="V14-Subway-Entrance"}){
                 subwayLoader=makeSubwayLoader?()
             }
-            if let result=subwayLoader?.poll(){subwayLoader=nil;switch result{case .success(let h):subway=h;case .failure(let error):failedAuthored.insert("subway-entrance");print("V14_SUBWAY_ASSET_REJECTED",error)}}
+            serviceAuthoredReplies()
         }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
