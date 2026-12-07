@@ -13,7 +13,7 @@ import zipfile
 
 WORKFLOW = ".github/workflows/v8-native-core.yml"
 NAME = "NYC-V8-native-geographic-lines"
-SEED_ID = 15982214439
+SEED_ID = 16053184270
 # Conservative closure: full scene/assets, compiler/support tooling, lockfiles
 # and data-bearing configuration. Runtime-only Swift/Metal/C++ and test harness
 # changes cannot alter these source factories. The world recipe is hashed too.
@@ -131,17 +131,29 @@ def validate_origin(repo, a, wanted):
     run = api(f"repos/{repo}/actions/runs/{run_id}")
     if (run.get("head_sha") != sha or run.get("head_branch") != "main"
             or run.get("event") not in ("push", "workflow_dispatch")
-            or run.get("path", "").split("@")[0] != WORKFLOW
             or run.get("head_repository", {}).get("full_name") != repo):
         raise ValueError("untrusted producer")
-    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
-    if not any(j["name"] == "world-compiler" and j["status"] == "completed"
-               and j["conclusion"] == "success" for j in jobs):
-        raise ValueError("producer world gate did not pass")
     try:
         command("git", "cat-file", "-e", sha + "^{commit}")
     except subprocess.CalledProcessError:
         command("git", "fetch", "--no-tags", "--depth=1", "origin", sha)
+    producer_path = run.get("path", "").split("@")[0]
+    if producer_path == WORKFLOW:
+        producer_job = "world-compiler"
+    elif re.fullmatch(r"\.github/workflows/v[0-9]+-rc[0-9]+-owner-approved-once\.yml", producer_path):
+        # The approved caller executes the same local reusable workflow at
+        # its own immutable SHA. Do not trust an arbitrary similar job name.
+        caller = command("git", "show", sha + ":" + producer_path).decode()
+        if not re.search(r"(?m)^  gated-release:\s*$", caller) or not re.search(
+                r"(?m)^    uses: \./\.github/workflows/v8-native-core\.yml\s*$", caller):
+            raise ValueError("release caller does not invoke canonical workflow")
+        producer_job = "gated-release / world-compiler"
+    else:
+        raise ValueError("untrusted producer workflow")
+    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+    if not any(j["name"] == producer_job and j["status"] == "completed"
+               and j["conclusion"] == "success" for j in jobs):
+        raise ValueError("producer world gate did not pass")
     if fingerprint(sha) != wanted:
         raise ValueError("asset dependency fingerprint differs")
     digest = a.get("digest", "")
@@ -197,7 +209,7 @@ def main():
             sha, digest = validate_origin(repo, a, wanted)
             restore(repo, a, digest)
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as e:
-            print(f"Reject artifact {a.get('id')}: {type(e).__name__}", flush=True)
+            print(f"Reject artifact {a.get('id')}: {type(e).__name__}: {str(e) if isinstance(e, ValueError) else 'validation or transport failure'}", flush=True)
             continue
         print(f"ASSET CACHE HIT: artifact {a['id']} producer {sha}; generation skipped", flush=True)
         output(True, wanted, a["id"])
