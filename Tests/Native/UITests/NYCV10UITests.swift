@@ -19,8 +19,7 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout:10),app.debugDescription)
         let scroll=app.scrollViews["nyc.settings.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout:8),app.debugDescription)
-        let languagePicker=app.segmentedControls["nyc.settings.language"]
-        let chinese=languagePicker.buttons["简体中文"],english=languagePicker.buttons["English"]
+        let chinese=app.buttons["nyc.settings.language.simplifiedChinese"],english=app.buttons["nyc.settings.language.english"]
         // Locate the real control using the current scroll viewport. A long
         // inertial swipe can overshoot a 31pt segment on a landscape phone.
         func reveal(_ element:XCUIElement,up:Bool=true){
