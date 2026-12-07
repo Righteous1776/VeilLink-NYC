@@ -1,0 +1,51 @@
+name: V14 Standing Street Fixtures
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-standing-fixtures.yml'
+      - 'Tools/WorldCompiler/standing-fixtures.mjs'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: v14-standing-fixtures
+  cancel-in-progress: true
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm exact verified world producer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16031292081 > /tmp/world.json
+          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47753145719 and a["workflow_run"]["head_sha"]=="d0c50ed8a500a0180fc07efaa88d596215324a9c"'
+          gh api repos/${{ github.repository }}/actions/runs/47753145719 --jq .conclusion | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16031292081
+          run-id: 47753145719
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld
+      - run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld
+      - run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
+      - name: Reject corrupted collision supplement
+        run: |
+          cp Build/NativeWorld/street-fixture-collision.json /tmp/collision.json
+          printf x >> Build/NativeWorld/street-fixture-collision.json
+          if node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify; then exit 1; fi
+          mv /tmp/collision.json Build/NativeWorld/street-fixture-collision.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Standing-Fixture-World
+          path: Build/NativeWorld/
+          if-no-files-found: error
+          retention-days: 7

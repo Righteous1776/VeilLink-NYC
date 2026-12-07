@@ -14,14 +14,15 @@ final class V8PhysicsBridge {
         struct Pack:Decodable{let schema:String;let rows:[V14LandmarkBox]}
         struct SourceIndex:Decodable{
             struct Collision:Decodable{let file,sha256:String;let bytes,rows:Int}
-            let landmarkCollision:Collision
+            let landmarkCollision:Collision?
+            let streetFixtureCollision:Collision?
         }
         var next=[V8CellID:[V14LandmarkBox]](),memberships=0,parts=0
         do{
             for scope in ["manhattan","outer"]{
                 let name="landmark-collision-"+scope+".json"
                 let indexName=scope=="manhattan" ? "world-static.index.json":"world-terrain.index.json"
-                let index=try JSONDecoder().decode(SourceIndex.self,from:V14BlockFile.indexData(url:directory.appendingPathComponent(indexName),maximum:64*1024*1024)).landmarkCollision
+                guard let index=try JSONDecoder().decode(SourceIndex.self,from:V14BlockFile.indexData(url:directory.appendingPathComponent(indexName),maximum:64*1024*1024)).landmarkCollision else{throw V8PackError.invalid("missing landmark collision descriptor")}
                 guard index.file==name,index.rows>0,index.rows<=40000 else{throw V8PackError.invalid("landmark collision manifest")}
                 let data=try V14BlockFile.verifiedData(url:directory.appendingPathComponent(name),expected:index.bytes,maximum:8*1024*1024,sha256:index.sha256)
                 let pack=try JSONDecoder().decode(Pack.self,from:data)
@@ -36,6 +37,28 @@ final class V8PhysicsBridge {
                     }
                 }
             }
+            // The supplemental standing props use the same verified
+            // placement records as their render fallback. Old world packs
+            // have neither descriptor nor file and retain compatibility.
+            let streetURL=directory.appendingPathComponent("world-street.index.json")
+            let collisionURL=directory.appendingPathComponent("street-fixture-collision.json")
+            if FileManager.default.fileExists(atPath:streetURL.path){
+                let street=try JSONDecoder().decode(SourceIndex.self,from:V14BlockFile.indexData(url:streetURL,maximum:64*1024*1024))
+                if let index=street.streetFixtureCollision{
+                    guard index.file=="street-fixture-collision.json",index.rows>0,index.rows<=40000 else{throw V8PackError.invalid("street collision descriptor")}
+                    let bytes=try V14BlockFile.verifiedData(url:collisionURL,expected:index.bytes,maximum:8*1024*1024,sha256:index.sha256)
+                    let pack=try JSONDecoder().decode(Pack.self,from:bytes)
+                    guard pack.schema=="nyc-street-fixture-collision.v1",pack.rows.count==index.rows,pack.rows.allSatisfy({$0.valid && $0.blocksGround}) else{throw V8PackError.invalid("street collision rows")}
+                    for box in pack.rows{
+                        parts+=1
+                        for cell in box.cells{
+                            let key=V8CellID(x:cell.x,z:cell.y)
+                            next[key,default:[]].append(box);memberships+=1
+                            guard memberships<=250000,next[key]!.count<=8000 else{throw V8PackError.invalid("street collision cell budget")}
+                        }
+                    }
+                }else if FileManager.default.fileExists(atPath:collisionURL.path){throw V8PackError.invalid("orphan street collision file")}
+            }else if FileManager.default.fileExists(atPath:collisionURL.path){throw V8PackError.invalid("orphan street collision index")}
             landmarkCells=next;landmarkError=nil
             return "landmarkCollision parts=\(parts) cells=\(next.count)"
         }catch{

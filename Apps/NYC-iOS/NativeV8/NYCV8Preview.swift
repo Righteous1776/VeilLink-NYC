@@ -2052,6 +2052,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let authoredEscapeLadders=furnitureRenderer?.authoredEscapeLadders ?? 0
         let authoredSubway=furnitureRenderer?.authoredSubwayCount ?? 0
         let authoredSurface=furnitureRenderer?.authoredSurfaceCount ?? 0
+        let authoredStanding=furnitureRenderer?.authoredStandingCount ?? 0
         let authoredTraffic=trafficBatches.reduce(0){$0+$1.1.count}
         let authoredPlayer=pilot != nil ? 1:0
         let authoredRoads=streetMaterials?.authoredReady==true && !facadeComparison && !libertyCapture && pressureLevel==0 ? 1:0
@@ -2280,7 +2281,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
                 if logMetrics && resourcesReady && issue==nil && !facadeComparison{
-                    self.logger.notice("V14_STREET_GPU_COMPLETED session=\(journal.session,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public) furniture=\(furnitureInstances,privacy:.public) traffic=\(authoredTraffic,privacy:.public) player=\(authoredPlayer,privacy:.public) hydrants=\(authoredHydrants,privacy:.public) lamps=\(authoredLamps,privacy:.public) propReady=\(authoredPropReady,privacy:.public) sourceSignalHeads=\(authoredSignalHeads,privacy:.public) escapeGuards=\(authoredEscapeGuards,privacy:.public) escapePlatforms=\(authoredEscapePlatforms,privacy:.public) escapeFlights=\(authoredEscapeFlights,privacy:.public) escapeLadders=\(authoredEscapeLadders,privacy:.public) subwayEntrances=\(authoredSubway,privacy:.public) surfaceProps=\(authoredSurface,privacy:.public) roadMaps=\(authoredRoads,privacy:.public)")
+                    self.logger.notice("V14_STREET_GPU_COMPLETED session=\(journal.session,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public) furniture=\(furnitureInstances,privacy:.public) traffic=\(authoredTraffic,privacy:.public) player=\(authoredPlayer,privacy:.public) hydrants=\(authoredHydrants,privacy:.public) lamps=\(authoredLamps,privacy:.public) propReady=\(authoredPropReady,privacy:.public) sourceSignalHeads=\(authoredSignalHeads,privacy:.public) escapeGuards=\(authoredEscapeGuards,privacy:.public) escapePlatforms=\(authoredEscapePlatforms,privacy:.public) escapeFlights=\(authoredEscapeFlights,privacy:.public) escapeLadders=\(authoredEscapeLadders,privacy:.public) subwayEntrances=\(authoredSubway,privacy:.public) surfaceProps=\(authoredSurface,privacy:.public) standingProps=\(authoredStanding,privacy:.public) roadMaps=\(authoredRoads,privacy:.public)")
                 }
                 if self.libertyCapture && logMetrics && libertyReady && issue==nil {
                     self.logger.notice("V11_LIBERTY_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) terrain=\(terrainTriangles,privacy:.public) liberty=\(libertyTriangles,privacy:.public) io=\(libertyPending,privacy:.public) pressure=\(pressureLevel,privacy:.public)")

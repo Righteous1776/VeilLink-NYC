@@ -399,6 +399,20 @@ final class V9FurnitureRenderer {
     private var surfaceLoaders=[String:V13BootstrapLoader<V14RoadSurfaceProp>]()
     private var makeSurfaceLoader:((Bool)->V13BootstrapLoader<V14RoadSurfaceProp>)?
     private(set) var authoredSurfaceCount=0
+    private var standingAsset:V14StandingPropGPU?
+    private var standingLoader:V13BootstrapLoader<V14StandingPropGPU>?
+    private var standingName:String?
+    private var standingReloadAfter:Double=0
+    private var makeStandingLoader:((String)->V13BootstrapLoader<V14StandingPropGPU>?)?
+    private(set) var authoredStandingCount=0
+    private static let standingKinds:[String:(V14StandingPropPlan.Kind,Int)]=[
+        "V14-Standing-Bollard":(.bollard,0),"V14-Standing-Utility":(.utility,0),"V14-Standing-Trash":(.trash,0),
+        "V14-Standing-TrashAged":(.trash,1),"V14-Standing-Barrier":(.barrier,0)
+    ]
+    private func releaseStanding(){
+        if let standingAsset{retiredKeys.formUnion(standingAsset.resources.map{$0.key});standingReloadAfter=ProcessInfo.processInfo.systemUptime+2}
+        standingAsset=nil;standingLoader=nil;standingName=nil
+    }
     private var makeSubwayLoader:(()->V13BootstrapLoader<V14SubwayEntrance>)?
     private(set) var authoredSubwayCount=0
     private var failedAuthored=Set<String>()
@@ -415,13 +429,13 @@ final class V9FurnitureRenderer {
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(subway?.resources ?? [])+surfaceProps.values.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
+        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(subway?.resources ?? [])+surfaceProps.values.flatMap{$0.resources}+(standingAsset?.resources ?? [])+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+surfaceProps.values.reduce(0){$0+$1.resources.reduce(0){$0+$1.bytes}}+V14StreetTextureAccounting.bytes(fallbackTexture)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+(subway?.resources.reduce(0){$0+$1.bytes} ?? 0)+surfaceProps.values.reduce(0){$0+$1.resources.reduce(0){$0+$1.bytes}}+(standingAsset?.residentBytes ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
         self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()
@@ -458,6 +472,12 @@ final class V9FurnitureRenderer {
             makeSignalLoader={
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
             }
+            makeStandingLoader={name in
+                guard let (kind,variant)=Self.standingKinds[name] else{return nil}
+                return V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{
+                    try V14StandingPropGPU(device:device,root:directory.appendingPathComponent("V14Environment"),kind:kind,variant:variant,budget:24*1024*1024)
+                }})
+            }
             makeSurfaceLoader={drain in
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success((drain ? 48:100)*1024*1024)},admit:reserveBootstrap,load:{Result{try V14RoadSurfaceProp(device:device,world:directory,drain:drain)}})
             }
@@ -469,7 +489,7 @@ final class V9FurnitureRenderer {
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0;authoredSurfaceCount=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0;authoredSubwayCount=0;authoredSurfaceCount=0;authoredStandingCount=0
         guard let a=assets else{return 0}
         let now=ProcessInfo.processInfo.systemUptime
         if pressure>=1{
@@ -480,7 +500,7 @@ final class V9FurnitureRenderer {
             if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
             subway=nil;subwayLoader=nil
             for asset in surfaceProps.values{retiredKeys.formUnion(asset.resources.map{$0.key})}
-            surfaceProps.removeAll();surfaceLoaders.removeAll()
+            surfaceProps.removeAll();surfaceLoaders.removeAll();releaseStanding()
             hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
             reloadAfter=now+5
         }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
@@ -619,6 +639,34 @@ final class V9FurnitureRenderer {
                 if surfaceProps[name] != nil{selectedSurface[name]=Set(nearest.prefix(2).map{$0.0})}
             }
         }
+        // Only one standing material set resident, with hysteresis.
+        // Distant and pressure LODs retain the same collider-sized fallback.
+        var standingSites=Set<Int>()
+        if pressure==0 && mode.w<0.5 && now>=reloadAfter{
+            var candidates=[(String,Int,Float)]()
+            for g in a.index.groups where g.minX<=x+22 && g.maxX>=x-22 && g.minZ<=z+22 && g.maxZ>=z-22{
+                let name=a.index.types[g.type].name
+                guard Self.standingKinds[name] != nil,!failedAuthored.contains(name) else{continue}
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                for i in 0..<g.count{
+                    let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y,d=dx*dx+dz*dz
+                    if d<=484{candidates.append((name,g.offset+i*80,d))}
+                }
+            }
+            candidates.sort{$0.2==$1.2 ? $0.1<$1.1:$0.2<$1.2}
+            let desired=candidates.first(where:{$0.0==standingName && $0.2<=484})?.0 ?? candidates.first?.0
+            if desired != standingName{releaseStanding()}
+            if let desired,now>=standingReloadAfter,(canReload?(retiredKeys) ?? true){
+                if standingAsset==nil && standingLoader==nil{
+                    standingName=desired;standingLoader=makeStandingLoader?(desired)
+                }
+                if let result=standingLoader?.poll(){
+                    standingLoader=nil
+                    switch result{case .success(let asset):standingAsset=asset;case .failure(let error):failedAuthored.insert(desired);print("V14_STANDING_ASSET_REJECTED",desired,error)}
+                }
+                if standingAsset != nil{standingSites=Set(candidates.filter{$0.0==desired && $0.2<=256}.prefix(2).map{$0.1})}
+            }
+        }
         var dark:UInt32=0
         func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
         bindOriginal()
@@ -636,7 +684,17 @@ final class V9FurnitureRenderer {
                 instanceCount+=count;triangles+=count*t.vertices/3
             }
             let proxy=t.name=="Architecture-EscapeProxy",detail=t.name.hasPrefix("Architecture-Escape-")
-            if let prop=surfaceProps[t.name],let sites=selectedSurface[t.name],!sites.isEmpty{
+            if let prop=standingAsset,t.name==standingName,!standingSites.isEmpty{
+                var start=0
+                for i in 0..<g.count where standingSites.contains(g.offset+i*80){
+                    submit(start,i-start)
+                    encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                    prop.draw(encoder)
+                    bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                    triangles+=prop.plan.triangles;instanceCount+=1;authoredStandingCount+=1;start=i+1
+                }
+                submit(start,g.count-start)
+            }else if let prop=surfaceProps[t.name],let sites=selectedSurface[t.name],!sites.isEmpty{
                 var start=0
                 for i in 0..<g.count where sites.contains(g.offset+i*80){
                     submit(start,i-start)
