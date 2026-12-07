@@ -123,10 +123,11 @@ final class V10PersonRenderer{
         },admit:nil,trackedAdmit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
         _=loader.poll()
     }
+    func serviceBootstrap(){
+        if let r=loader.poll(){switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait,authoredTurns:a.authoredTurns);case .failure(let e):error=e.localizedDescription}}
+    }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
-        landedGain=0
-        let r=loader.poll()
-        if let r{switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait,authoredTurns:a.authoredTurns);case .failure(let e):error=e.localizedDescription}}
+        landedGain=0;serviceBootstrap()
         guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
         let t=max(0,min(1,(walk.speed-1.9)/1.1))
         let target=t*t*(3-2*t)
