@@ -24,13 +24,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/actions/artifacts/16031228079 > /tmp/world.json
-          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47755152346 and a["workflow_run"]["head_sha"]=="abc5aff67756c5b31e5f89592fcb210714d2cd33" and a["name"]=="NYC-V14-Standing-Fixture-World"'
-          gh api repos/${{ github.repository }}/actions/runs/47755152346 --jq .conclusion | grep -x success
+          gh api repos/${{ github.repository }}/actions/artifacts/16033320797 > /tmp/world.json
+          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47757755937 and a["workflow_run"]["head_sha"]=="a1ab52419666b3c5e324bbfa5f48a802c1a073a6" and a["name"]=="NYC-V14-Wall-Fixture-World"'
+          gh api repos/${{ github.repository }}/actions/runs/47757755937 --jq .conclusion | grep -x success
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: 16031228079
-          run-id: 47755152346
+          artifact-ids: 16033320797
+          run-id: 47757755937
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld
@@ -45,8 +45,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check exact standing fixture world identity
-        run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
+      - name: Check exact ground and elevated fixture world identity
+        run: |
+          node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
+          node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld --verify
       - name: Actual Swift C++ bridge and real city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
