@@ -11,6 +11,7 @@ on:
       - 'Tools/CI/v14-release-vehicle-packs.py'
       - 'Tools/CI/prepare-v14-infrastructure.py'
       - 'Tools/CI/convert-v14-infrastructure.mjs'
+      - 'Tools/CI/*v14-environment*'
       - 'Tests/Native/VehicleDrawPlanHarness/main.swift'
 permissions:
   contents: read
@@ -39,13 +40,17 @@ jobs:
             third_party/asset_staging/V14_BATCH08_NYC_REALISTIC_ASSETS.zip
             third_party/asset_staging/V14_BATCH10_STREET_INFRASTRUCTURE.zip
             third_party/asset_staging/V14_BATCH12_NYC_SUBWAY_ALLEY.zip
+            third_party/asset_staging/V14_BATCH15_INTERIORS.zip
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: python3 Tools/CI/prepare-v14-infrastructure.py followup/third_party/asset_staging Build/V14InfraSource
       - run: node Tools/CI/convert-v14-infrastructure.mjs Build/V14InfraSource Build/V14Infrastructure
-      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure
+      - run: python3 Tools/CI/prepare-v14-environment.py followup/third_party/asset_staging Build/V14EnvironmentSource
+      - run: node Tools/CI/convert-v14-environment.mjs Build/V14EnvironmentSource Build/V14Environment
+      - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment
+      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure Build/V14Environment
       - name: Verify real draw plans
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-plans
@@ -59,6 +64,10 @@ jobs:
           mkdir -p /tmp/v14-world
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks /tmp/v14-world
           python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
+          cp /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin /tmp/v14-bollard.meshbin
+          printf x >> /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin
+          if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
+          mv /tmp/v14-bollard.meshbin /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin
           printf x >> /tmp/v14-world/V14SUVLOD2/suv/geometry/suv/lod2.meshbin
           if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
       - uses: actions/upload-artifact@v4

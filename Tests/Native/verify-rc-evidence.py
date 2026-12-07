@@ -41,6 +41,8 @@ with zipfile.ZipFile(ipa) as z:
     for required in ("audio/rain-loop.pcm","audio/bgm/synth-wave.m4a","audio/bgm/eat.m4a","audio/subway/r160-approach-and-stop.m4a","audio/subway/nyc-subway-field-recording.m4a","materials/road-patched/color.jpg","materials/sidewalk/color.jpg","PROVENANCE.json"):
         assert "V14StreetAudio/"+required in declared,required
     assert {"V14Infrastructure/INFRASTRUCTURE.json","V14Infrastructure/fire-hydrant.meshbin","V14Infrastructure/street_lamp_01.meshbin"}<=declared
+    assert {"V14Environment/CATALOG.json","V14Environment/bollard/lod0/geometry.meshbin","V14Environment/coffee-bar-counter/lod0/MODEL.json"}<=declared
+    assert sum(n.startswith("V14Environment/") and n.endswith("/MODEL.json") for n in declared)==38
     for pack in ("V14SedanPilot","V14MobilityPilot","V14VehicleLOD2","V14TrafficLOD2","V14SUVLOD2"):
         assert any(n.startswith(pack+"/") and n.endswith(".meshbin") for n in declared),pack
     for a in manifest["nativeAssets"]:

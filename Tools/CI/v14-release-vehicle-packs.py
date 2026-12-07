@@ -13,7 +13,8 @@ PACKS=(
 )
 STREET='V14StreetAudio'
 INFRA='V14Infrastructure'
-ROOTS=tuple(x[0] for x in PACKS)+(STREET,INFRA)
+ENV='V14Environment'
+ROOTS=tuple(x[0] for x in PACKS)+(STREET,INFRA,ENV)
 def require(ok,message):
     if not ok: raise ValueError(message)
 def digest(p):
@@ -73,6 +74,12 @@ def expected(root):
             result[INFRA+'/'+tex['path']]=tex['sha256']
         result[INFRA+'/'+row['path']]=row['sha256']
     result[INFRA+'/INFRASTRUCTURE.json']=digest(manifest)
+    # The environment converter is source-pinned and verified independently.
+    environment=root/ENV
+    subprocess.run([sys.executable,str(HERE/'verify-v14-environment.py'),str(environment)],check=True,stdout=subprocess.DEVNULL)
+    for f in sorted(environment.rglob('*')):
+        require(not f.is_symlink(),'environment symlink')
+        if f.is_file():result[ENV+'/'+f.relative_to(environment).as_posix()]=digest(f)
     return result
 def verify(root):
     wanted=expected(root)
@@ -92,7 +99,7 @@ def verify(root):
         require(wanted[rel] is None or wanted[rel]==h,'V14 pack digest mismatch: '+rel)
         rows.append(dict(name=rel,bytes=p.stat().st_size,sha256=h))
     return dict(schema=1,files=rows,bytes=sum(r['bytes'] for r in rows))
-def build(staging,followup,out,infra):
+def build(staging,followup,out,infra,environment):
     require(not out.exists(),'new output required')
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -107,6 +114,7 @@ def build(staging,followup,out,infra):
             shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
             if row['textureFiles']:shutil.copytree(infra/row['id'],target/INFRA/row['id'])
         (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=rows),indent=2)+'\n')
+        shutil.copytree(environment,target/ENV)
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
         target.rename(out)
@@ -133,10 +141,10 @@ def install(src,dest):
 def main():
     parser=argparse.ArgumentParser()
     sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('build');p.add_argument('staging',type=Path);p.add_argument('followup',type=Path);p.add_argument('out',type=Path);p.add_argument('infra',type=Path)
+    p=sub.add_parser('build');p.add_argument('staging',type=Path);p.add_argument('followup',type=Path);p.add_argument('out',type=Path);p.add_argument('infra',type=Path);p.add_argument('environment',type=Path)
     p=sub.add_parser('install');p.add_argument('src',type=Path);p.add_argument('dest',type=Path)
     p=sub.add_parser('verify');p.add_argument('root',type=Path)
     a=parser.parse_args()
-    report=build(a.staging,a.followup,a.out,a.infra) if a.cmd=='build' else install(a.src,a.dest) if a.cmd=='install' else verify(a.root)
+    report=build(a.staging,a.followup,a.out,a.infra,a.environment) if a.cmd=='build' else install(a.src,a.dest) if a.cmd=='install' else verify(a.root)
     print('V14_RELEASE_VEHICLE_PACKS PASS',len(report['files']),'files',report['bytes'],'bytes')
 if __name__=='__main__':main()
