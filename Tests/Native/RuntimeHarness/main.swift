@@ -537,3 +537,28 @@ while serialReplies.count<serialBootstraps.count && ProcessInfo.processInfo.syst
 }
 precondition(serialReplies.count==3 && bootstrapPeak==1 && bootstrapActive==0)
 print("V14 bounded bootstrap concurrency across runtime modes PASS")
+
+// Dynamic candidate lease selection uses exact resource identities, not global
+// city frame count. A retired candidate must remain charged until completion.
+let vehicleLedger=V12ResourceAuthority()
+let vehicleObject=NSObject(),otherObject=NSObject()
+let vehicleResource=V12ResourceAuthority.TrackedGPUResource(object:vehicleObject,bytes:4096)
+let otherResource=V12ResourceAuthority.TrackedGPUResource(object:otherObject,bytes:4096)
+precondition(vehicleLedger.admit(id:1,epoch:1,bytes:4096,tracked:[vehicleResource]))
+precondition(vehicleLedger.hasTrackedInFlight([vehicleResource.key]))
+precondition(!vehicleLedger.hasTrackedInFlight([otherResource.key]))
+let slot=V14DynamicAssetSlot<Int>()
+slot.select("sedan")
+var starts=0
+let blocked=slot.poll(key:"sedan",now:1,mayStart:false,admit:{starts+=1;return {}},load:{.success(1)})
+precondition(blocked==nil && starts==0)
+slot.select("bicycle")
+let stale=slot.poll(key:"sedan",now:2,mayStart:true,admit:{starts+=1;return {}},load:{.success(1)})
+precondition(stale==nil && starts==0)
+slot.failCurrent()
+let failed=slot.poll(key:"bicycle",now:2,mayStart:true,admit:{starts+=1;return {}},load:{.success(1)})
+precondition(failed==nil && starts==0)
+slot.close()
+slot.select("helicopter")
+precondition(slot.poll(key:"helicopter",now:3,mayStart:true,admit:{starts+=1;return {}},load:{.success(1)})==nil && starts==0)
+print("V14_DYNAMIC_VEHICLE_POLICY PASS")

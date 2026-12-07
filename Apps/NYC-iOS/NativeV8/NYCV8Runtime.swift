@@ -550,6 +550,57 @@ final class V13BootstrapLoader<Asset> {
         reply=result;terminal=true;running=false
     }
 }
+/// Single asynchronous candidate slot. Render owner supplies desired key and
+/// takes replies; all worker publication and cancellation is serialized.
+final class V14DynamicAssetSlot<Asset> {
+    private let lock=NSLock()
+    private var desired:String?,running=false,closed=false,failed=false
+    private var generation:UInt64=0
+    private var reply:(Result<Asset,Error>,()->Void)?
+    private var retryAt:Double=0
+    func select(_ key:String?){
+        lock.lock();defer{lock.unlock()}
+        guard !closed,desired != key else{return}
+        desired=key;generation &+= 1;failed=false;retryAt=0
+        if let old=reply{reply=nil;old.1()}
+    }
+    func failCurrent(){
+        lock.lock();defer{lock.unlock()}
+        generation &+= 1;failed=true
+        if let old=reply{reply=nil;old.1()}
+    }
+    func close(){
+        lock.lock();defer{lock.unlock()}
+        closed=true;desired=nil;generation &+= 1
+        if let old=reply{reply=nil;old.1()}
+    }
+    /// Reservation is acquired before scheduling and held until the reply is
+    /// consumed or discarded; retirement therefore sees queued/running work.
+    func poll(key:String,now:Double,mayStart:Bool,admit:()->(()->Void)?,load:@escaping()->Result<Asset,Error>)->Result<Asset,Error>?{
+        lock.lock()
+        guard !closed,desired==key else{lock.unlock();return nil}
+        if let ready=reply{
+            reply=nil;if case .failure=ready.0{failed=true}
+            lock.unlock();ready.1();return ready.0
+        }
+        guard mayStart,!failed,!running,now.isFinite,now>=retryAt else{lock.unlock();return nil}
+        guard let finish=admit() else{retryAt=now+0.5;lock.unlock();return nil}
+        let token=generation;running=true;lock.unlock()
+        V13AssetLoadQueue.shared.async{[self] in
+            #if canImport(ObjectiveC)
+            let result=autoreleasepool{load()}
+            #else
+            let result=load()
+            #endif
+            lock.lock()
+            running=false
+            if !closed && generation==token && desired==key{reply=(result,finish)}
+            else{finish()}
+            lock.unlock()
+        }
+        return nil
+    }
+}
 final class V12ResourceAuthority {
     struct Sample:Codable,Equatable {
         let nearCPU,coarseCPU,nearGPU,coarseGPU,hdr,shadow,metalAllocated,headroom,nearBudget,pendingIO:Int
@@ -590,6 +641,12 @@ final class V12ResourceAuthority {
     }
     private func trackedRetiredLocked(_ inFlight:[ObjectIdentifier:Int])->Int{
         inFlight.reduce(0){$0+(trackedResident[$1.key]==nil ? $1.value:0)}
+    }
+    /// Exact previous candidate buffers must leave all GPU frame leases before
+    /// admitting another candidate, without waiting for unrelated city frames.
+    func hasTrackedInFlight(_ keys:Set<ObjectIdentifier>)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return leases.values.contains{lease in lease.tracked.keys.contains{keys.contains($0)}}
     }
     func updateTrackedGPUResident(_ resources:[TrackedGPUResource]){
         lock.lock();defer{lock.unlock()}
