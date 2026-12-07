@@ -971,7 +971,7 @@ private struct NYCV8SessionScreen: View {
                             Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel(tr("Center camera"))
                             Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel(tr("Toggle camera perspective")).accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
                             Button{
-                                resetInput(cancel:true);settingsOpen=true
+                                preferTouch();resetInput(cancel:true);settingsOpen=true
                             }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
                             .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
                         }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
@@ -1261,11 +1261,13 @@ private struct NYCV8SessionScreen: View {
                     HStack{
                         VStack(alignment:.leading,spacing:4){
                             Text("NYC / V14").font(.system(size:9,weight:.bold)).tracking(2).foregroundColor(V14ConsoleTheme.accent)
-                            Text(language == .simplifiedChinese ? "游戏设置":"SETTINGS").font(.system(size:22,weight:.bold))
+                            Text(tr("NYC SETTINGS")).font(.system(size:22,weight:.bold))
+                                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("nyc.settings.title")
                         }
                         Spacer()
                         Label(controllerName,systemImage:"gamecontroller.fill").font(.caption).foregroundColor(V14ConsoleTheme.muted).lineLimit(1)
-                        padHint("B",language == .simplifiedChinese ? "返回":"Back")
+                        Button{settingsOpen=false}label:{padHint("B",language == .simplifiedChinese ? "返回":"Back")}
+                            .buttonStyle(.plain).accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                     }
                     Rectangle().fill(.white.opacity(0.13)).frame(height:1)
                     HStack(alignment:.top,spacing:12){
@@ -1348,7 +1350,7 @@ private struct NYCV8SessionScreen: View {
                  .background(V14ConsoleTheme.panel.opacity(0.98),in:RoundedRectangle(cornerRadius:14))
                  .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.15),lineWidth:1))
             }
-        }.foregroundColor(.white).accessibilityIdentifier("nyc.controller.settings")
+        }.foregroundColor(.white).accessibilityElement(children:.contain).accessibilityIdentifier("nyc.controller.settings")
     }
     private var settingsPanel:some View {
         ZStack {
@@ -1356,7 +1358,8 @@ private struct NYCV8SessionScreen: View {
             VStack(alignment:.leading,spacing:8) {
                 HStack {
                     VStack(alignment:.leading,spacing:2){
-                        Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold)).accessibilityIdentifier("nyc.settings.title")
+                        Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold))
+                            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("nyc.settings.title")
                         Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer()
@@ -1462,13 +1465,15 @@ private struct NYCV8SessionScreen: View {
                         }
                     }
                 }
+                .accessibilityIdentifier("nyc.settings.scroll")
                 .onChange(of:controllerMenuItem){index in
                     controllerRestartConfirm=nil
                     if controllerModeActive{reader.scrollTo("controller-menu-\(index)",anchor:.center)}
                 }
                 }
             }.padding(12).frame(maxWidth:440).background(.black.opacity(0.94),in:RoundedRectangle(cornerRadius:18))
-             .padding(12).foregroundColor(.white).accessibilityIdentifier("nyc.settings.panel")
+             .padding(12).foregroundColor(.white)
+             .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.settings.panel")
         }
     }
     private func applyPerformanceSettings(){
