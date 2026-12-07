@@ -780,6 +780,8 @@ private struct NYCV8SessionScreen: View {
     @AppStorage("NYC.V14.nova.rtShort") private var novaRTShort=0
     @AppStorage("NYC.V14.nova.mapping") private var novaMappingStored=""
     @AppStorage("NYC.V14.nova.calibration") private var novaCalibrationStored=""
+    @AppStorage("NYC.V14.nova.calibrationProfile") private var novaCalibrationProfile=""
+    @State private var novaActiveProfile=""
     @AppStorage("NYC.V14.nova.roadFeel") private var novaRoadEnabled=true
     @AppStorage("NYC.V14.nova.rumbleStrength") private var novaRumbleStrength=0.7
     @State private var novaCalibration=V14NovaCalibration()
@@ -789,13 +791,13 @@ private struct NYCV8SessionScreen: View {
     @State private var novaButtonAudit=V14NovaButtonAudit()
     private var novaMapping:V14NovaMapping{V14NovaMapping(novaMappingStored)}
     private func loadNovaCalibration(){
-        if let data=novaCalibrationStored.data(using:.utf8),let value=try? JSONDecoder().decode(V14NovaCalibration.self,from:data){
+        if !novaActiveProfile.isEmpty,novaCalibrationProfile==novaActiveProfile,let data=novaCalibrationStored.data(using:.utf8),let value=try? JSONDecoder().decode(V14NovaCalibration.self,from:data){
             novaCalibration=value;novaCalibrationActive=true
         }else{novaCalibration=V14NovaCalibration();novaCalibrationActive=false}
     }
     private func saveNovaCalibration(_ value:V14NovaCalibration){
         guard let data=try? JSONEncoder().encode(value),let encoded=String(data:data,encoding:.utf8) else{return}
-        novaCalibrationStored=encoded;novaCalibration=value;novaCalibrationActive=true
+        novaCalibrationStored=encoded;novaCalibrationProfile=novaActiveProfile;novaCalibration=value;novaCalibrationActive=true
     }
     @State private var novaPhysicalKeys=""
     @State private var controllerBatteryText="—"
@@ -1562,7 +1564,7 @@ private struct NYCV8SessionScreen: View {
         case 49...54,60:adjustControllerQuick(item,delta:1)
         case 55:novaMappingStored="";resetNovaInput()
         case 56:resetNovaInput();novaCalibrationRun.begin(now:ProcessInfo.processInfo.systemUptime)
-        case 57:novaCalibrationStored="";loadNovaCalibration();resetNovaInput()
+        case 57:novaCalibrationStored="";novaCalibrationProfile="";loadNovaCalibration();resetNovaInput()
         case 58:model.novaTiming=V14NovaTiming();novaTimingText="—"
         case 59:novaRoadEnabled.toggle()
         case 22:if performanceSettings.profile == .custom{performanceSettings.customExpansion.toggle();applyPerformanceSettings()}
@@ -1597,6 +1599,7 @@ private struct NYCV8SessionScreen: View {
             if novaButtonAudit.target != nil{novaButtonAudit.cancel()}
             if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
             model.novaTiming=V14NovaTiming()
+            if !novaActiveProfile.isEmpty{novaActiveProfile="";loadNovaCalibration()}
             controllerEdges.reset();controllerAnalogGate.reset();controllerReadout=V14PadReadout();model.setVehicleHapticController(nil)
             if controllerConnected{controllerConnected=false;controllerName=""}
             stopControllerMotion();gyroAvailable=false
@@ -1606,6 +1609,8 @@ private struct NYCV8SessionScreen: View {
         if controllerIdentity != identity{
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;controllerCapabilityTime=0;controllerPeakLT=0;controllerPeakRT=0;novaButtonAudit=V14NovaButtonAudit();novaPhysicalKeys="";stopControllerMotion()
+            model.novaTiming=V14NovaTiming();novaTimingText="—";novaCalibrationRun=V14NovaCalibrationRun()
+            novaActiveProfile=(controller.vendorName ?? "Gamepad")+"|"+controller.productCategory;loadNovaCalibration()
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
@@ -1636,7 +1641,7 @@ private struct NYCV8SessionScreen: View {
             return
         }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
         if interrupted{return}
-        let input=novaTuning.condition(novaCalibrationActive ? novaCalibration.correct(raw):raw)
+        let input=novaTuning.condition(novaCalibrationActive ? novaCalibration.correct(raw):raw,radial:novaCalibrationActive)
         if settingsOpen && (controllerDiagnostics || consoleGroupIndex>=6){
             if controllerReadout != raw{controllerReadout=raw}
             if raw.lt>controllerPeakLT{controllerPeakLT=raw.lt}
