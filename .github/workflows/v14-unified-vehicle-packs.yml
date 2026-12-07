@@ -83,13 +83,18 @@ jobs:
           printf x >> /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin
           if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
           mv /tmp/v14-bollard.meshbin /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin
-          printf x >> /tmp/v14-world/V14SUVLOD2/suv/geometry/suv/lod2.meshbin
+          SUV=/tmp/v14-world/V14SUVLOD2/suv/geometry/suv/lod2.meshbin
+          cp "$SUV" /tmp/v14-suv.meshbin
+          printf x >> "$SUV"
           if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
+          mv /tmp/v14-suv.meshbin "$SUV"
+          python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
           GPU="$(find /tmp/v14-world/V14Environment/GPU -name '*.gpu' -print -quit)"
           cp "$GPU" /tmp/v14-gpu-original
           printf x >> "$GPU"
           if python3 Tools/CI/verify-v14-environment.py /tmp/v14-world/V14Environment --require-gpu; then exit 1; fi
           mv /tmp/v14-gpu-original "$GPU"
+          python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-Environment-Compression-Evidence

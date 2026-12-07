@@ -17,20 +17,20 @@ jobs:
   apple-source:
     needs: complete-model-packs
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Verify source artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/actions/artifacts/16033320797 > /tmp/world.json
-          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47757755937 and a["workflow_run"]["head_sha"]=="a1ab52419666b3c5e324bbfa5f48a802c1a073a6" and a["name"]=="NYC-V14-Wall-Fixture-World"'
-          gh api repos/${{ github.repository }}/actions/runs/47757755937 --jq .conclusion | grep -x success
+          gh api repos/${{ github.repository }}/actions/artifacts/16033288530 > /tmp/world.json
+          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47757755917 and a["workflow_run"]["head_sha"]=="a1ab52419666b3c5e324bbfa5f48a802c1a073a6" and a["name"]=="NYC-V8-native-geographic-lines"'
+          gh api repos/${{ github.repository }}/actions/runs/47757755917 --jq .conclusion | grep -x success
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: 16033320797
-          run-id: 47757755937
+          artifact-ids: 16033288530
+          run-id: 47757755917
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld
@@ -38,18 +38,21 @@ jobs:
         with:
           name: NYC-V14-Unified-Vehicle-Packs
           path: Build/V14VehiclePacks
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check exact complete world identity before lossless staging
+        run: node Tools/WorldCompiler/verify-native-packs.mjs Build/NativeWorld
+      - name: Verify and stage the release-equivalent Gen2 compressed world
+        run: |
+          mv Build/NativeWorld Build/NativeWorldRaw
+          python3 Tools/CI/pack-world-v14.py Build/NativeWorldRaw Build/NativeWorld Build/V14WorldCompression.json
+          python3 Tools/CI/stage-packed-world-v14.py Build/NativeWorldRaw Build/NativeWorld Build/V14WorldCompression.json
       - name: Mandatory offline third-party asset install
         run: |
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/NativeWorld
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Check exact ground and elevated fixture world identity
-        run: |
-          node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
-          node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld --verify
-      - name: Actual Swift C++ bridge and real city data
+      - name: Actual Swift C++ bridge and real compressed city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
           swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
@@ -75,6 +78,7 @@ jobs:
           mkdir -p Build/V8Simulator Build/V8Visual
           ditto Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app Build/V8Simulator/VeilLinkNYC.app
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/V8Simulator/VeilLinkNYC.app/NativeWorld
+          python3 -c 'import hashlib,json,pathlib; a=pathlib.Path("Build/NativeWorld"); b=pathlib.Path("Build/V8Simulator/VeilLinkNYC.app/NativeWorld"); rows=json.load(open("Build/V14WorldCompression.json"))["files"]; assert all((b/r["name"]).stat().st_size==r["stored"] and hashlib.file_digest((a/r["name"]).open("rb"),"sha256").digest()==hashlib.file_digest((b/r["name"]).open("rb"),"sha256").digest() for r in rows)'
           /tmp/nyc-visual/bin/python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals
           mv Build/V8Visual Build/V8VisualLegacy
           /tmp/nyc-visual/bin/python Tests/Native/v14-authored-candidate-smoke.py
@@ -90,4 +94,5 @@ jobs:
           path: |
             Build/V8Visual/
             Build/V8VisualLegacy/
+            Build/V14WorldCompression.json
           if-no-files-found: warn
