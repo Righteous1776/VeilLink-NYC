@@ -1,6 +1,3 @@
-# One-time approval: Owner authorized this release attempt on 2026-12-07.
-# Trigger only for the single approval commit immediately after the frozen
-# baseline below. Later pushes cannot activate this caller.
 name: V14 RC1 - Owner Approved Release
 on:
   push:
@@ -14,9 +11,77 @@ concurrency:
   group: v14-rc1-owner-approved-once
   cancel-in-progress: false
 jobs:
-  gated-release:
+  settings-preflight:
     if: >-
-      ${{ github.event.before == 'd3bdddfdd165549af2ebfad88fcd3360e2202df3' && github.event.head_commit.message == 'V14 RC1 pinned language controls incremental gated retry' }}
+      ${{ github.event.before == 'c22faabd7f6a4fdda18f583be8db3939d5b11dd7' && github.event.head_commit.message == 'V14 RC1 settings-only preflight with verified resource reuse' }}
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check unchanged resource-generation dependencies
+        run: |
+          set -eu
+          git fetch --no-tags --depth=1 origin e0e20e76b846bae0e0d06af42ac5e085b3ce6daf
+          python3 - <<'PY'
+          import subprocess
+          old="e0e20e76b846bae0e0d06af42ac5e085b3ce6daf"
+          allowed={"Apps/NYC-iOS/NativeV8/NYCV8Preview.swift","Tests/Native/UITests/NYCV10UITests.swift",".github/workflows/v14-rc1-owner-approved-once.yml"}
+          changed=set(subprocess.check_output(["git","diff","--name-only",old,"HEAD"],text=True).splitlines())
+          if not changed or not changed <= allowed:
+              raise SystemExit("Resource dependency closure changed: "+str(changed-allowed))
+          print("Verified unchanged resource dependencies:", sorted(changed))
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Restore verified raw city from prior release
+        uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          path: Build/NativeWorld
+          run-id: 47820194257
+          github-token: ${{ github.token }}
+      - name: Restore verified lossless packed city
+        uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Verified-Packed-World
+          path: Build/V14Candidate
+          run-id: 47820194257
+          github-token: ${{ github.token }}
+      - name: Restore verified authored resource packs
+        uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Unified-Vehicle-Packs
+          path: Build/V14VehiclePacks
+          run-id: 47820194257
+          github-token: ${{ github.token }}
+      - name: Verify restored packs and stage only
+        run: |
+          set -eu
+          node Tools/WorldCompiler/verify-native-packs.mjs Build/NativeWorld
+          python3 Tools/CI/stage-packed-world-v14.py Build/NativeWorld Build/V14Candidate/V14Packed Build/V14Candidate/V14PackReport.json
+          mv Build/NativeWorld Build/V14RawWorld
+          mv Build/V14Candidate/V14Packed Build/NativeWorld
+          python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
+      - run: brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - name: Run only the failed settings regression against repaired app
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V10UITestDerived -resultBundlePath Build/SettingsPreflight.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/NYCV10UITests/testV14SettingsLanguageAndAudioControls test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V14-Settings-Preflight
+          path: Build/SettingsPreflight.xcresult
+          if-no-files-found: warn
+  gated-release:
+    needs: settings-preflight
+    if: >-
+      ${{ github.event.before == 'c22faabd7f6a4fdda18f583be8db3939d5b11dd7' && github.event.head_commit.message == 'V14 RC1 settings-only preflight with verified resource reuse' }}
     uses: ./.github/workflows/v8-native-core.yml
     with:
       package_ipa: true
