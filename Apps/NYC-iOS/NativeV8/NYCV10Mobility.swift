@@ -92,6 +92,7 @@ struct V14PadButtons:OptionSet {
     static let lb=Self(rawValue:1<<4),rb=Self(rawValue:1<<5),up=Self(rawValue:1<<6),down=Self(rawValue:1<<7)
     static let left=Self(rawValue:1<<8),right=Self(rawValue:1<<9),menu=Self(rawValue:1<<10),options=Self(rawValue:1<<11)
     static let ls=Self(rawValue:1<<12),rs=Self(rawValue:1<<13)
+    static let l4=Self(rawValue:1<<14),r4=Self(rawValue:1<<15)
 }
 // Event latch: one action per logical key per poll, with neutral rearm.
 // No queued actions survive context, owner or lifecycle boundaries.
@@ -274,6 +275,14 @@ struct V14NovaMapping:Equatable{
         var result=keys
         for slot in Self.slots{result.remove(slot)}
         for i in Self.slots.indices where keys.contains(Self.slots[i]){result.insert(Self.slots[order[i]])}
+        return result
+    }
+    // Rear shortcuts are explicitly optional aliases; standard bindings remain reachable.
+    static func rear(_ keys:V14PadButtons,left:Int,right:Int)->V14PadButtons{
+        var result=keys
+        result.remove([.l4,.r4])
+        if keys.contains(.l4),(1...6).contains(left){result.insert(slots[left-1])}
+        if keys.contains(.r4),(1...6).contains(right){result.insert(slots[right-1])}
         return result
     }
     func physicalLabel(for logical:Int)->String{
@@ -578,11 +587,13 @@ enum V13VehicleHaptic:Equatable {
 struct V14NovaRoadFeel{
     private var last = -Double.infinity
     private var speed:Double?
+    private var smoothedSpeed:Double?
     mutating func reset(){self=Self()}
     mutating func pulses(mode:V10MobilityMode,now:Double,speed next:Double,impact:V13VehicleHaptic?,strength:Double)->[V13VehicleHaptic.Pulse]{
         guard now.isFinite,next.isFinite,next>=0 else{reset();return []}
         let gain=Float(V14NovaTuning.bounded(strength,0.7,0,1))
         let old=speed;speed=next
+        let smooth=(smoothedSpeed ?? next)*0.65+next*0.35;smoothedSpeed=smooth
         guard gain>0 else{return []}
         if let impact{last=now;return impact.pulses.map{.init(time:$0.time,intensity:$0.intensity*gain,sharpness:$0.sharpness)}}
         guard mode.powered,now-last>=0.5 else{return []}
@@ -590,7 +601,7 @@ struct V14NovaRoadFeel{
         if brake>2.5{last=now;return [.init(time:0,intensity:0.44*gain,sharpness:0.32)]}
         guard next>1.2 else{return []}
         last=now
-        let scale=Float(min(1,next/18))
+        let scale=Float(min(1,smooth/18))
         switch mode{
         case .sedan:return [.init(time:0,intensity:(0.10+0.13*scale)*gain,sharpness:0.19)]
         case .motorcycle:return [.init(time:0,intensity:(0.17+0.19*scale)*gain,sharpness:0.65),.init(time:0.065,intensity:0.12*gain,sharpness:0.58)]
