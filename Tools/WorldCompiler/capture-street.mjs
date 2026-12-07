@@ -1,5 +1,7 @@
 import {build} from 'esbuild';
 import {patchNativeStreet} from './street-source.mjs';
+import {buildSignalAdmission,signalSiteKey} from './signal-admission.mjs';
+import {ALL_AVENUES,ALL_STREETS} from '../../Engine/Scene/js/city-config.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
@@ -7,6 +9,11 @@ import {extractTowerGeometry,extractEscapeGeometry,extractEscapeProxy,buildBuild
 const root=resolve('Engine/Scene/js'),out=resolve('Build/V8Capture');
 await mkdir(out,{recursive:true});
 const hits={street:0,grid:0,paint:0};
+const actors=JSON.parse(await readFile(resolve('Build/NativeWorld/actors.index.json'),'utf8'));
+const allowed=buildSignalAdmission(actors.lanes,actors.curves);
+const validSignalSites=[];
+for(const a of ALL_AVENUES)for(const s of ALL_STREETS)if(allowed(a.x,s.z))validSignalSites.push(signalSiteKey(a.x,s.z));
+if(validSignalSites.length<=63)throw Error('insufficient controlled source sites');
 const buildingBlocks=JSON.parse(await readFile(resolve(out,'building-details.json'),'utf8'));
 const towerSource=extractTowerGeometry(await readFile(resolve(root,'buildings.js'),'utf8'));
 const escapeText=await readFile(resolve(root,'fire-escapes.js'),'utf8');
@@ -23,7 +30,8 @@ import {buildRoadPaint} from './road-paint.js';
 globalThis.nycCaptureStreet=()=>{
  const scene=new THREE.Scene(),grid=buildCityGrid(scene),landmarks=buildLandmarks(scene);
  console.log('street: base grid and landmarks built');
- const street=buildStreetDetails(scene);
+ const signalSites=new Set(${JSON.stringify(validSignalSites)});
+ const street=buildStreetDetails(scene,(x,z)=>signalSites.has(Math.fround(x)+','+Math.fround(z)));
  console.log('street: original furniture built');
  const graph=buildRoadNetwork(grid.sidewalks,[...grid.footprints,...landmarks.colliders,...street.footprints]);
  console.log('street: road graph built');

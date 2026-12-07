@@ -1,6 +1,7 @@
 // Build-only street source transformation, independently tested before full capture.
 export function patchNativeStreet(src){
     function replace(a,b){if(src.split(a).length!==2)throw Error('capture anchor changed: '+a);src=src.replace(a,b);}
+    replace('function buildStreetDetails(scene) {','function buildStreetDetails(scene, signalAllowed) {');
     replace('  AVENUES,\n  STREETS,','  AVENUES,\n  STREETS,\n  ALL_AVENUES,\n  ALL_STREETS,');
     replace('  const streetLensMatrices = [];','  const streetLensMatrices = [];\n  const aveJunctions=[],streetJunctions=[];');
     replace('  for (let a = 0; a < AVENUES.length; a++) {\n    const ave = AVENUES[a];\n    for (let s = 0; s < STREETS.length; s++) {\n      const st = STREETS[s];',`  const signalAvenues=ALL_AVENUES.filter(a=>!a.isHighway && a.segs?.length);
@@ -9,7 +10,7 @@ export function patchNativeStreet(src){
     for (const source of signalStreets) {
       const segment=base.segs.find(v=>source.z>=v.z0-0.1 && source.z<=v.z1+0.1 && v.w>0);
       const run=source.runs.find(v=>base.x>=v[0]-0.1 && base.x<=v[1]+0.1 && v[3]>0);
-      if(!segment||!run)continue;
+      if(!segment||!run||!signalAllowed(base.x,source.z))continue;
       const ave={...base,width:segment.w},st={...source,width:run[3]};`);
     replace('          (armDist < 4.0 ? aveLensMatrices : streetLensMatrices).push(dummy.matrix.clone());','          (armDist < 4.0 ? aveLensMatrices : streetLensMatrices).push(dummy.matrix.clone());\n          (armDist < 4.0 ? aveJunctions : streetJunctions).push([ave.x,st.z]);');
     replace('  const detailZMin = streetZ(61);\n  const detailZMax = streetZ(14);','  // Native coverage uses every validated non-park block, not a spawn-area crop.');

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <string_view>
 #include <vector>
 
 struct Site {float x,z; unsigned heads[2];};
@@ -23,7 +24,9 @@ static unsigned resolve(const Site&s,unsigned axis,const NYCTrafficSignalPose*po
     return result;
 }
 int main(int argc,char**argv){
-    assert(argc==2);std::ifstream in(argv[1]);unsigned nl,nc,ns,nb;
+    assert(argc==2||(argc==3&&std::string_view(argv[2])=="--strict"));
+    const bool strict=argc==3;
+    std::ifstream in(argv[1]);unsigned nl,nc,ns,nb;
     assert(in>>nl>>nc>>ns>>nb);assert(nl&&nc&&ns>63&&nb>20);
     std::vector<NYCLane> lanes(nl);std::vector<NYCLaneLink> links(nc);
     std::vector<Site> sites(ns);std::vector<Box> boxes(nb);
@@ -63,6 +66,7 @@ int main(int argc,char**argv){
         std::cout<<"V14_SIGNAL_REAL tick="<<nyc_traffic_stats(t).tick<<" both="<<both<<" partial="<<partial<<" unmatched="<<none<<" litHeads="<<lit<<"/"<<total<<std::endl;
         if(phase==0)std::cout<<"V14_SIGNAL_GAP_SUMMARY noApproach="<<noApproach<<" oneAxis="<<oneAxis<<" uncontrolled="<<uncontrolled<<" ambiguous="<<outsideRadius<<std::endl;
         assert(both>63);
+        if(strict)assert(both==ns&&lit==total&&none==0&&partial==0);
     }
     nyc_traffic_destroy(t);
     unsigned ground=0,air=0,openGround=0,above=0;

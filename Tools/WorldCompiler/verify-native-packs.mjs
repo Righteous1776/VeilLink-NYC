@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {verifyLandmarkAudit} from './landmark-audit.mjs';
 import {verifyLandmarkCollision} from './landmark-collision.mjs';
+import {buildSignalAdmission,signalSiteKey} from './signal-admission.mjs';
 import {verifyMaterialPack} from './material-protocol.mjs';
 import {verifyAttributePack} from './geometry-attributes.mjs';
 import {verifyLandmarkCoverage} from './landmark-restoration.mjs';
@@ -22,7 +23,7 @@ for(const [name,scope] of [['static','manhattan'],['terrain','outer']]){
  console.log('V14_LANDMARK_COLLISION '+JSON.stringify(verifyLandmarkCollision(data,index.landmarkCollision,scope)));
 }
 const streetIndex=JSON.parse(await readFile(resolve(dir,'world-street.index.json'),'utf8'));
-if(streetIndex.signalCoverage?.authority!=='native-lane-snapshot'||streetIndex.signalCoverage.junctions<=63||streetIndex.signalCoverage.zones<12)throw Error('street signal coverage regression');
+if(streetIndex.signalCoverage?.authority!=='native-lane-snapshot'||streetIndex.signalCoverage?.admission!=='linked-dual-axis-v1'||streetIndex.signalCoverage.junctions<=63||streetIndex.signalCoverage.zones<12)throw Error('street signal coverage regression');
 const artwork=JSON.parse(await readFile(resolve(dir,'source-artwork.index.json'),'utf8'));
 if(artwork.schema!=='nyc-source-artwork.v1'||Object.keys(artwork.entries??{}).sort().join(',')!=='billboards,plates,stores'||Object.keys(artwork.sources??{}).sort().join(',')!=='actor-models.js,buildings.js,tsl-materials.js')throw Error('source artwork index');
 for(const [name,hash] of Object.entries(artwork.sources)){
@@ -139,6 +140,20 @@ for(const t of furniture.types){
 }
 for(const g of furniture.groups){if(g.offset!==pc||g.count<=0||!furniture.types[g.type])throw Error('furniture instance span');pc+=g.count*80;expanded+=g.count*furniture.types[g.type].vertices/3;}
 if(mc!==fm.length||pc!==fp.length||expanded!==furniture.expandedTriangles)throw Error('furniture incomplete');
+const signalActors=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
+const allowsSignal=buildSignalAdmission(signalActors.lanes,signalActors.curves);
+const admittedSignals=new Set();let admittedHeads=0;
+for(const g of furniture.groups){
+ const n=furniture.types[g.type].name;
+ if(n!=='V14-Avenue-Signal-Lens'&&n!=='V14-Street-Signal-Lens')continue;
+ for(let j=g.offset;j<g.offset+g.count*80;j+=80){
+  const x=fp.readFloatLE(j+72),z=fp.readFloatLE(j+76);
+  if(!allowsSignal(x,z))throw Error('uncontrolled fixture '+x+','+z);
+  admittedSignals.add(signalSiteKey(x,z));admittedHeads++;
+ }
+}
+if(admittedSignals.size!==streetIndex.signalCoverage.junctions||admittedHeads!==streetIndex.signalCoverage.heads)throw Error('signal count mismatch');
+console.log('V14_SIGNAL_ADMISSION PASS '+admittedSignals.size+' sites '+admittedHeads+' heads');
 const architectureCounts=JSON.parse(await readFile(resolve(dir,'world-street.index.json'),'utf8')).captureStats.buildingDetails;
 const expectedArchitecture={
  'Architecture-Cornice':[architectureCounts?.cornices,24],

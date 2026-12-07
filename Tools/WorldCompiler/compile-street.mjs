@@ -20,7 +20,7 @@ for(const t of signalTemplates)for(let i=0;i<t.placements.length;i+=20){
  junctions.add(x+','+z);zones.add(Math.floor(x/256)+','+Math.floor(z/256));
 }
 if(junctions.size<=63||zones.size<12)throw Error('street signal distribution did not expand');
-index.signalCoverage={junctions:junctions.size,zones:zones.size,heads:signalTemplates.reduce((n,t)=>n+t.placements.length/20,0),authority:'native-lane-snapshot'};
+index.signalCoverage={junctions:junctions.size,zones:zones.size,heads:signalTemplates.reduce((n,t)=>n+t.placements.length/20,0),authority:'native-lane-snapshot',admission:'linked-dual-axis-v1'};
 console.log('V14_SIGNAL_COVERAGE '+JSON.stringify(index.signalCoverage));
 if(furniture.index.instanceCount+capture.stats.nonInstancedMeshes!==capture.stats.furnitureInstances||furniture.index.expandedTriangles+capture.stats.nonInstancedTriangles!==capture.stats.furnitureTriangles||capture.triangles.length/11!==capture.stats.nonInstancedTriangles+capture.stats.paintStrips*2)throw Error('street geometry conservation failed');
 const sites=Buffer.from(JSON.stringify(capture.treeSites)+'\n');

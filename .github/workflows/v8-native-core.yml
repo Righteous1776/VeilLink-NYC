@@ -449,6 +449,11 @@ jobs:
       - if: steps.reuse.outputs.hit != 'true'
         run: python Tools/WorldCompiler/capture-trees.py
       - run: node Tools/WorldCompiler/verify-native-packs.mjs
+      - name: Strict real-world engine acceptance (no IPA)
+        run: |
+          python3 Tests/Native/prepare-v14-world-engine-audit.py Build/NativeWorld /tmp/nyc-world-input.txt
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/V14WorldEngineAudit.cpp -o /tmp/nyc-world-audit
+          /tmp/nyc-world-audit /tmp/nyc-world-input.txt --strict
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-native-geographic-lines
