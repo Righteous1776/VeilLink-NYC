@@ -1,5 +1,15 @@
 name: V8 Native Core
 on:
+  workflow_call:
+    inputs:
+      package_ipa:
+        description: "Explicitly authorize one unsigned V14 test IPA after automated prepack gates"
+        type: boolean
+        default: false
+      approved_commit:
+        description: "Exact approved source commit (required only for IPA)"
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       package_ipa:
@@ -215,6 +225,7 @@ jobs:
           cmp Build/NativeWorld/world-terrain.index.json "$APP/NativeWorld/world-terrain.index.json"
           python3 Tools/CI/stage-packed-world-v14.py Build/NativeWorld Build/V14Packed Build/V14PackReport.json "$APP/NativeWorld"
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks "$APP/NativeWorld"
+          python3 Tools/CI/v14-release-vehicle-packs.py verify "$APP/NativeWorld"
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-Verified-Packed-World
@@ -251,7 +262,7 @@ jobs:
       - run: |
           mkdir -p Build/V8Simulator Build/V8Visual
           tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
-          python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --facade-ab
+          python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals --facade-ab
           mv Build/V8Visual Build/V8VisualLegacy
           python Tests/Native/v14-authored-candidate-smoke.py
           mv Build/V8Visual Build/V14AuthoredVisual
@@ -289,7 +300,10 @@ jobs:
         with:
           name: NYC-V14-World-Audit
           path: Build
-      - run: python3 Tools/CI/verify-v14-prepack.py "$GITHUB_SHA" Build/V8Visual Build/V14AuthoredVisual Build/V10UIEvidence Build/V14Audit.json Build/V14Prepack.json
+      - run: |
+          python3 Tests/Native/test-v14-prepack.py
+          python3 Tests/Native/test-v14-device-trace-comparison.py
+          python3 Tools/CI/verify-v14-prepack.py "$GITHUB_SHA" Build/V8Visual Build/V14AuthoredVisual Build/V10UIEvidence Build/V14Audit.json Build/V14Prepack.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
