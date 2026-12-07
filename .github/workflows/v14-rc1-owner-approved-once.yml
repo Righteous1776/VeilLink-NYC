@@ -1,0 +1,22 @@
+# One-time approval: Owner authorized this release attempt on 2026-12-07.
+# Trigger only for the single approval commit immediately after the frozen
+# baseline below. Later pushes cannot activate this caller.
+name: V14 RC1 - Owner Approved Release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-rc1-owner-approved-once.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: v14-rc1-owner-approved-once
+  cancel-in-progress: false
+jobs:
+  gated-release:
+    if: ${{ github.event.before == '9fe8df7758c3a5e95fd661a2908b07604cf1b2f6' && github.event.head_commit.message == 'V14 RC1: owner authorized one gated unsigned test IPA' }}
+    uses: ./.github/workflows/v8-native-core.yml
+    with:
+      package_ipa: true
+      approved_commit: ${{ github.sha }}
