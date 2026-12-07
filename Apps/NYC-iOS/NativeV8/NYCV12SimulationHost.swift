@@ -354,7 +354,8 @@ final class V12SimulationHost {
             }else if clearAnchor(){
                 if model.commitInteriorAction(generation:intent.generation,occupied:true){
                     guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior entry commit mismatch");return nil}
-                    interior=V13InteriorState();interiorNotice="Fictional city pavilion";changedInterior=true
+                    let source=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V14Environment/CATALOG.json")
+                    interior=V13InteriorState(sourceLayout:FileManager.default.fileExists(atPath:source.path) ? 14:nil);interiorNotice="Fictional city pavilion";changedInterior=true
                     model.journal.record("interior","fictional pavilion entered from verified walking anchor")
                 }
             }else{interiorNotice="Clear walkway required · retry"}

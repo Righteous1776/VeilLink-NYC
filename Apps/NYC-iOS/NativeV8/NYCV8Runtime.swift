@@ -1130,20 +1130,101 @@ struct V13InteriorBox{
         abs(px-x)<hx+radius && abs(pz-z)<hz+radius
     }
 }
+// V14: source-derived conservative flat-floor navigation. 25cm cells;
+// each accepted center is >=46cm from projected source geometry in the
+// 0.12...1.8m body band. Only the component connected to the entrance is
+// retained. Source meshes: verified BATCH15 lod0 MODEL manifests.
+enum V14InteriorNavigation {
+    struct Grid{
+        let minX,minZ:Double
+        let width:Int
+        let rows:[[UInt8]]
+        let entry,exit,amenity:SIMD2<Double>
+        init(_ x:Double,_ z:Double,_ width:Int,_ hex:[String],_ entry:SIMD2<Double>,_ exit:SIMD2<Double>,_ amenity:SIMD2<Double>){
+            minX=x;minZ=z;self.width=width
+            rows=hex.map{line in stride(from:0,to:line.count,by:2).map{i in
+                let a=line.index(line.startIndex,offsetBy:i),b=line.index(a,offsetBy:2)
+                return UInt8(line[a..<b],radix:16)!
+            }}
+            self.entry=entry;self.exit=exit;self.amenity=amenity
+        }
+        func open(_ col:Int,_ row:Int)->Bool{
+            guard row>=0,row<rows.count,col>=0,col<width else{return false}
+            return (rows[row][col/8] & (UInt8(128) >> (col%8))) != 0
+        }
+        func clear(_ x:Double,_ z:Double)->Bool{
+            guard x.isFinite,z.isFinite,abs(x)<100,abs(z)<100 else{return false}
+            return open(Int(floor((x-minX)*4)),Int(floor((z-minZ)*4)))
+        }
+        func near(_ x:Double,_ z:Double,_ target:SIMD2<Double>,radius:Double)->Bool{
+            hypot(x-target.x,z-target.y)<=radius
+        }
+        var count:Int{rows.indices.reduce(0){n,y in n+(0..<width).filter{open($0,y)}.count}}
+        // Simple matched collision fallback: actual walkable strips and
+        // boundary planes rather than an unrelated procedural room.
+        func mesh(floorY:Float,sourceReady:Bool)->[SIMD4<Float>]{
+            var out=[SIMD4<Float>]()
+            func quad(_ a:SIMD3<Float>,_ b:SIMD3<Float>,_ c:SIMD3<Float>,_ d:SIMD3<Float>,_ color:UInt32){
+                for p in [a,b,c,a,c,d]{out.append(.init(p.x,p.y,p.z,Float(color)))}
+            }
+            func p(_ x:Double,_ y:Float,_ z:Double)->SIMD3<Float>{.init(Float(x),floorY+y,Float(z))}
+            if !sourceReady{
+                for row in rows.indices{
+                    var col=0
+                    while col<width{
+                        if !open(col,row){col+=1;continue}
+                        let start=col;while col<width && open(col,row){col+=1}
+                        let a=minX+Double(start)*0.25,b=minX+Double(col)*0.25,z=minZ+Double(row)*0.25
+                        quad(p(a,0,z),p(b,0,z),p(b,0,z+0.25),p(a,0,z+0.25),0x747c80)
+                        quad(p(a,2.85,z),p(a,2.85,z+0.25),p(b,2.85,z+0.25),p(b,2.85,z),0xabb1ae)
+                    }
+                    for col in 0..<width where open(col,row){
+                        let a=minX+Double(col)*0.25,b=a+0.25,z=minZ+Double(row)*0.25,w=z+0.25
+                        if !open(col-1,row){quad(p(a,0,z),p(a,0,w),p(a,2.8,w),p(a,2.8,z),0x81919a)}
+                        if !open(col+1,row){quad(p(b,0,w),p(b,0,z),p(b,2.8,z),p(b,2.8,w),0x81919a)}
+                        if !open(col,row-1){quad(p(b,0,z),p(a,0,z),p(a,2.8,z),p(b,2.8,z),0x81919a)}
+                        if !open(col,row+1){quad(p(a,0,w),p(b,0,w),p(b,2.8,w),p(a,2.8,w),0x81919a)}
+                    }
+                }
+            }
+            // Explicit fictional domain portals; not claims of real station connectivity.
+            for (v,color) in [(entry,UInt32(0x315c69)),(exit,UInt32(0xd5a64b)),(amenity,UInt32(0x9b8d77))]{
+                let x=v.x,z=v.y
+                quad(p(x-0.20,0.018,z-0.20),p(x+0.20,0.018,z-0.20),p(x+0.20,0.018,z+0.20),p(x-0.20,0.018,z+0.20),color)
+            }
+            return out
+        }
+    }
+    static let apartment=Grid(-3.25,-2.25,26,["00000000","00000000","00000000","00000000","00000e00","00001e00","03003e00","03807e00","0f807c00","0f807c00","0ffffc00","0ffffc00","0ffffe00","1ffffe00","1ffffe00","1ffffe00","1ffffe00","00000000"],.init(0,1.7),.init(2.125,1.125),.init(0,0.75))
+    static let hall=Grid(-10.25,-6.25,82,["0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","0000000000000000000000","1ffffff0000003fffffe00","1ffffff0000003fffffe00","1ffffff0000043fffffe00","1ffffffffffffffffffe00","1fffff0ffffffc3ffffe00","1ffffe0ffffffc1ffffe00","1ffffe0ffffffc1ffffc00","1ffffe0ffffffc1ffff800","1fffff1ffffffe3ffff800","1ffffffffffffffffff800","1ffffffffffffffffff800","1feffffffffffffffff800","0000fffffffffffffff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","000040ffffffffc0fff800","00007ffffffffffffff800","00007ffffffffffffff800","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00007ffffffffffffffe00","00000000ffffc000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","000000007fff8000000000","0000000000000000000000"],.init(0,7.3),.init(9.125,0.125),.init(0,2))
+    static func grid(_ room:V13InteriorRoom)->Grid?{
+        switch room{case .gallery:return apartment;case .concourse:return hall;default:return nil}
+    }
+}
+
 struct V13InteriorState:Codable,Equatable{
     enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,none}
     var room:V13InteriorRoom = .lobby
     var x:Double=0,z:Double=4.8
     var visited:UInt32=1
     var used:UInt32=0
+    var sourceLayout:Int?=nil
+    var navigation:V14InteriorNavigation.Grid?{sourceLayout==14 ? V14InteriorNavigation.grid(room):nil}
     var valid:Bool{
-        x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
+        (sourceLayout==nil || sourceLayout==14) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
-        abs(px)<=4.53 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
+        if let navigation{return navigation.clear(px,pz)}
+        return abs(px)<=4.53 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
     }
     var interaction:Interaction{
+        if let g=navigation{
+            if g.near(x,z,g.entry,radius:0.4){return .door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
+            if g.near(x,z,g.exit,radius:0.55){return .door(V13InteriorRoom(rawValue:room.rawValue+1)!)}
+            if g.near(x,z,g.amenity,radius:0.45){return .amenity}
+            return .none
+        }
         if abs(x)<=1.0 && z>=4.25{
             return room == .lobby ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)
         }
@@ -1164,7 +1245,9 @@ struct V13InteriorState:Codable,Equatable{
         switch action{
         case .door(let target):
             let forward=target.rawValue>room.rawValue
-            room=target;x=0;z=forward ? 4.8:-4.8
+            room=target
+            if let g=navigation{let p=forward ? g.entry:g.exit;x=p.x;z=p.y}
+            else{x=0;z=forward ? 4.8:-4.8}
             visited |= 1<<UInt32(target.rawValue)
         case .amenity:used |= 1<<UInt32(room.rawValue)
         case .exit,.none:break
@@ -1185,7 +1268,8 @@ struct V13InteriorState:Codable,Equatable{
     }
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
-    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false)->[SIMD4<Float>]{
+    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false)->[SIMD4<Float>]{
+        if sourceLayout==14,let g=V14InteriorNavigation.grid(room){return g.mesh(floorY:room.floor,sourceReady:sourceReady)}
         func replaceCafe(_ b:V13InteriorBox)->Bool{authoredCafe && room == .cafe && b.x == -2.7 && b.z == -2.0}
         var out=[SIMD4<Float>]()
         func box(_ b:V13InteriorBox){
