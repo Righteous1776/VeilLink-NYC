@@ -214,6 +214,90 @@ struct V14NovaButtonAudit{
         return false
     }
 }
+// Gameplay remapping is a permutation; modal controls remain canonical.
+struct V14NovaMapping:Equatable{
+    static let slots:[V14PadButtons]=[.a,.b,.x,.y,.ls,.rs]
+    static let labels=["A","B","X","Y","L3","R3"]
+    private(set) var order:[Int]
+    init(_ stored:String=""){
+        let parsed=stored.split(separator:",").compactMap{Int($0)}
+        order=parsed.count==6 && Set(parsed)==Set(0..<6) ? parsed:Array(0..<6)
+    }
+    var stored:String{order.map(String.init).joined(separator:",")}
+    mutating func assign(physical:Int,logical:Int){
+        guard order.indices.contains(physical),let other=order.firstIndex(of:logical) else{return}
+        order.swapAt(physical,other)
+    }
+    func map(_ keys:V14PadButtons)->V14PadButtons{
+        var result=keys
+        for slot in Self.slots{result.remove(slot)}
+        for i in Self.slots.indices where keys.contains(Self.slots[i]){result.insert(Self.slots[order[i]])}
+        return result
+    }
+    func physicalLabel(for logical:Int)->String{
+        guard let i=order.firstIndex(of:logical) else{return "—"}
+        return Self.labels[i]
+    }
+}
+// Two-stage calibration: stable released baseline, then all four directions
+// on each stick. Reject incomplete/unstable samples rather than amplifying noise.
+struct V14NovaCalibration:Codable,Equatable{
+    var lx=0.0,ly=0.0,rx=0.0,ry=0.0
+    var leftRange=1.0,rightRange=1.0
+    func correct(_ input:V14PadReadout)->V14PadReadout{
+        func pair(_ x:Double,_ y:Double,_ cx:Double,_ cy:Double,_ range:Double)->SIMD2<Double>{
+            let c=SIMD2(V14NovaTuning.bounded(cx,0,-0.12,0.12),V14NovaTuning.bounded(cy,0,-0.12,0.12))
+            let v=(SIMD2(x,y)-c)/V14NovaTuning.bounded(range,1,0.70,1.15)
+            let radius=hypot(v.x,v.y)
+            return radius>1 ? v/radius:v
+        }
+        let l=pair(input.lx,input.ly,lx,ly,leftRange),r=pair(input.rx,input.ry,rx,ry,rightRange)
+        return .init(lx:l.x,ly:l.y,rx:r.x,ry:r.y,lt:input.lt,rt:input.rt,buttons:input.buttons)
+    }
+}
+struct V14NovaCalibrationRun{
+    private(set) var stage=0
+    private(set) var result:V14NovaCalibration?
+    private(set) var message=""
+    private var start=0.0,count=0
+    private var sum=SIMD4<Double>.zero
+    private var low=SIMD4<Double>(repeating:1),high=SIMD4<Double>(repeating:-1)
+    private var center=SIMD4<Double>.zero
+    private var reach=SIMD4<Double>.zero,negative=SIMD4<Double>.zero
+    mutating func begin(now:Double){self=Self();stage=1;start=now;message="Release both sticks"}
+    mutating func sample(_ raw:V14PadReadout,now:Double){
+        guard stage != 0 else{return}
+        let v=SIMD4(raw.lx,raw.ly,raw.rx,raw.ry)
+        if stage==1{
+            for i in 0..<4{low[i]=min(low[i],v[i]);high[i]=max(high[i],v[i])}
+            sum+=v;count+=1
+            guard now-start>=1 else{return}
+            guard count>=20,(0..<4).allSatisfy({high[$0]-low[$0]<0.05 && abs(sum[$0]/Double(count))<=0.12}) else{stage=0;message="Unstable center; retry";return}
+            center=sum/Double(count);stage=2;start=now;message="Rotate both sticks to all edges"
+        }else{
+            let d=v-center
+            for i in 0..<4{reach[i]=max(reach[i],d[i]);negative[i]=max(negative[i],-d[i])}
+            guard now-start>=6 else{return}
+            guard (0..<4).allSatisfy({reach[$0]>=0.7 && negative[$0]>=0.7}) else{stage=0;message="Incomplete sweep; retry";return}
+            result = .init(lx:center.x,ly:center.y,rx:center.z,ry:center.w,leftRange:min(reach.x,reach.y,negative.x,negative.y),rightRange:min(reach.z,reach.w,negative.z,negative.w))
+            stage=0;message="Calibration saved"
+        }
+    }
+}
+// Measured application poll intervals, not Bluetooth transport latency.
+struct V14NovaTiming{
+    private(set) var samples=0,gaps=0
+    private(set) var mean=0.0,peak=0.0
+    private var last:Double?
+    mutating func sample(_ now:Double)->Bool{
+        defer{last=now}
+        guard let last,now.isFinite,now>last else{return false}
+        let dt=now-last
+        samples+=1;mean+=(dt-mean)/Double(samples);peak=max(peak,dt)
+        if dt>0.12{gaps+=1;return true}
+        return false
+    }
+}
 struct V14PadAnalogGate{
     private var context:V14PadContext?
     private var armed=false
@@ -448,6 +532,32 @@ enum V13VehicleHaptic:Equatable {
     }
 }
 // Output fallback order is deterministic and never duplicates a successful event.
+// Controller-only road feel layers over the existing high-priority event gate.
+struct V14NovaRoadFeel{
+    private var last = -Double.infinity
+    private var speed:Double?
+    mutating func reset(){self=Self()}
+    mutating func pulses(mode:V10MobilityMode,now:Double,speed next:Double,impact:V13VehicleHaptic?,strength:Double)->[V13VehicleHaptic.Pulse]{
+        guard now.isFinite,next.isFinite,next>=0 else{reset();return []}
+        let gain=Float(V14NovaTuning.bounded(strength,0.7,0,1))
+        let old=speed;speed=next
+        guard gain>0 else{return []}
+        if let impact{last=now;return impact.pulses.map{.init(time:$0.time,intensity:$0.intensity*gain,sharpness:$0.sharpness)}}
+        guard mode.powered,now-last>=0.5 else{return []}
+        let brake=(old ?? next)-next
+        if brake>2.5{last=now;return [.init(time:0,intensity:0.44*gain,sharpness:0.32)]}
+        guard next>1.2 else{return []}
+        last=now
+        let scale=Float(min(1,next/18))
+        switch mode{
+        case .sedan:return [.init(time:0,intensity:(0.10+0.13*scale)*gain,sharpness:0.19)]
+        case .motorcycle:return [.init(time:0,intensity:(0.17+0.19*scale)*gain,sharpness:0.65),.init(time:0.065,intensity:0.12*gain,sharpness:0.58)]
+        case .bicycle:return [.init(time:0,intensity:0.10*gain,sharpness:0.78)]
+        case .helicopter:return [.init(time:0,intensity:0.18*gain,sharpness:0.42),.init(time:0.09,intensity:0.14*gain,sharpness:0.38)]
+        default:return []
+        }
+    }
+}
 enum V13HapticOutput:Equatable {
     case controller,device,uiKit
     static func candidates(controller:Bool,device:Bool)->[Self]{
