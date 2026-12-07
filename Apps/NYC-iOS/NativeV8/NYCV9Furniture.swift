@@ -60,7 +60,7 @@ private final class V9FurnitureAssets {
         var cached=[Int:[Range<Int>]](),flights=[Int:[Range<Int>]](),ladderTypes=Set<Int>()
         for (type,t) in idx.types.enumerated() where t.name.hasPrefix("Architecture-Escape-"){
             let source=meshBuffer.contents().advanced(by:t.offset).assumingMemoryBound(to:SIMD4<Float>.self)
-            var retained:[Range<Int>]=[],flightRetained:[Range<Int>]=[],begin:Int?=nil,flightBegin:Int?=nil,guardCount=0,flightCount=0
+            var retained:[Range<Int>]=[],begin:Int?=nil,guardCount=0,flightCount=0
             for j in stride(from:0,to:t.vertices,by:3){
                 let tags=(0..<3).map{source[j+$0].w}
                 guard tags.allSatisfy({$0.isFinite && $0>=0 && $0<16777216 && $0.rounded()==$0}) else{throw V8PackError.invalid("escape packed tag")}
@@ -71,12 +71,10 @@ private final class V9FurnitureAssets {
                 // Keep native flight only when the separate flight budget denies replacement.
                 if parts[0]==2 || parts[0]==3{if begin==nil{begin=j};flightCount+=3}
                 else{if parts[0]==0 || parts[0]==1{guardCount+=3};if let start=begin{retained.append(start..<j);begin=nil}}
-                if let start=flightBegin{flightRetained.append(start..<j);flightBegin=nil}
             }
             if let start=begin{retained.append(start..<t.vertices)}
-            if let start=flightBegin{flightRetained.append(start..<t.vertices)}
             if guardCount>0{cached[type]=retained}
-            if guardCount>0 && flightCount>0{flights[type]=flightRetained}
+            if guardCount>0 && flightCount>0{flights[type]=[]}
         }
         escapeRetained=cached
         escapeRetainedWithFlight=flights
@@ -215,6 +213,12 @@ final class V9FurnitureRenderer {
     private var signalLens:V14SignalLensGeometry?
     private var escapeLoader:V13BootstrapLoader<V14StreetPropGeometry>?
     private var escapeGuard:V14StreetPropGeometry?
+    private var makePropLoader:((String,Int)->V13BootstrapLoader<V14StreetPropGeometry>)?
+    private var makeSignalLoader:(()->V13BootstrapLoader<V14SignalLensGeometry>)?
+    private var failedAuthored=Set<String>()
+    private var reloadAfter:Double=0
+    private var retiredKeys=Set<ObjectIdentifier>()
+    private let canReload:((Set<ObjectIdentifier>)->Bool)?
     private(set) var authoredEscapeCount=0
     private(set) var authoredEscapePlatforms=0
     private(set) var authoredEscapeFlights=0
@@ -232,7 +236,8 @@ final class V9FurnitureRenderer {
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
     var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
+        self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
@@ -261,10 +266,12 @@ final class V9FurnitureRenderer {
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
-            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(64*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
-            lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
-            signalLensLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
-            escapeLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(64*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"modular_fire_escape")}})
+            makePropLoader={id,bytes in
+                V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(bytes)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:id)}})
+            }
+            makeSignalLoader={
+                V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
+            }
         }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
@@ -272,12 +279,24 @@ final class V9FurnitureRenderer {
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
         instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0;authoredEscapePlatforms=0;authoredEscapeFlights=0;authoredEscapeLadders=0
         guard let a=assets else{return 0}
-        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil}
-        else{
-            if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
-            if let result=lampLoader?.poll(){lampLoader=nil;if case .success(let h)=result{lamp=h}}
-            if let result=signalLensLoader?.poll(){signalLensLoader=nil;if case .success(let h)=result{signalLens=h}}
-            if let result=escapeLoader?.poll(){escapeLoader=nil;if case .success(let h)=result{escapeGuard=h}}
+        let now=ProcessInfo.processInfo.systemUptime
+        if pressure>=1{
+            for asset in [hydrant,lamp,escapeGuard].compactMap({$0}){
+                retiredKeys.formUnion(asset.resources.map{$0.key})
+            }
+            if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
+            hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
+            reloadAfter=now+5
+        }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
+            retiredKeys.removeAll(keepingCapacity:true)
+            if hydrant==nil && hydrantLoader==nil && !failedAuthored.contains("fire-hydrant"){hydrantLoader=makePropLoader?("fire-hydrant",64*1024*1024)}
+            if lamp==nil && lampLoader==nil && !failedAuthored.contains("street_lamp_01"){lampLoader=makePropLoader?("street_lamp_01",40*1024*1024)}
+            if signalLens==nil && signalLensLoader==nil && !failedAuthored.contains("traffic-signal-lenses"){signalLensLoader=makeSignalLoader?()}
+            if escapeGuard==nil && escapeLoader==nil && !failedAuthored.contains("modular_fire_escape"){escapeLoader=makePropLoader?("modular_fire_escape",64*1024*1024)}
+            if let result=hydrantLoader?.poll(){hydrantLoader=nil;switch result{case .success(let h):hydrant=h;case .failure:failedAuthored.insert("fire-hydrant")}}
+            if let result=lampLoader?.poll(){lampLoader=nil;switch result{case .success(let h):lamp=h;case .failure:failedAuthored.insert("street_lamp_01")}}
+            if let result=signalLensLoader?.poll(){signalLensLoader=nil;switch result{case .success(let h):signalLens=h;case .failure:failedAuthored.insert("traffic-signal-lenses")}}
+            if let result=escapeLoader?.poll(){escapeLoader=nil;switch result{case .success(let h):escapeGuard=h;case .failure:failedAuthored.insert("modular_fire_escape")}}
         }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)

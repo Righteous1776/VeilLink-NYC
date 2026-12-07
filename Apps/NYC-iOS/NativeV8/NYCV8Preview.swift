@@ -1429,7 +1429,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
-            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
+            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap,canReload:{[weak model] keys in guard let model else{return false};return !model.journal.resources.hasTrackedInFlight(keys)})
             streetLights=V9StreetLights(directory:directory,reserve:reserve)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street,reserve:reserve)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline,reserve:reserve)
