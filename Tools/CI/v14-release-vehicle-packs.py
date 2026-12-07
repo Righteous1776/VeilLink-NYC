@@ -43,21 +43,30 @@ def expected(root):
     result[STREET+'/PROVENANCE.json']=digest(source)
     manifest=root/INFRA/'INFRASTRUCTURE.json'
     j=json.loads(manifest.read_text())
-    limits={'fire-hydrant':(.52,.85,.52),'street_lamp_01':(.8,3.84,.8)}
+    limits={'fire-hydrant':(.52,.85,.52),'street_lamp_01':(.8,3.84,.8),'traffic-signal-lenses':(.29,1.01,.306),'modular_fire_escape':(6.67,9.77,1.43)}
     require(j['schema']==1 and len(j['rows'])==len(limits) and {r['id'] for r in j['rows']}==set(limits),'infrastructure manifest')
     pin=json.loads((HERE/'v14-infrastructure-lock.json').read_text())
     for row in j['rows']:
         id=row['id']
-        raw=next(f for g in pin['groups'] if g['id']==id for f in g['files'] if f['path'].endswith('.gltf'))
+        source_id='traffic-signal-mast' if id=='traffic-signal-lenses' else id
+        raw=next(f for g in pin['groups'] if g['id']==source_id for f in g['files'] if f['path'].endswith(('.gltf','.glb')))
         require(row['path']==id+'.meshbin' and row['sourceSHA256']==raw['sha256'],'infrastructure source')
         require(0<row['vertices']<=300000 and row['vertices']%3==0 and row['bytes']==row['vertices']*16 and row['triangles']==row['vertices']//3,'infrastructure extent')
         require(len(row['fitSize'])==3 and all(0<x<=y+1e-6 for x,y in zip(row['fitSize'],limits[id])),'infrastructure fit')
         require((root/INFRA/row['path']).stat().st_size==row['bytes'],'infrastructure length')
         require(0<=row['emissiveTriangles']<=row['triangles'],'emission coverage')
-        require(row['uvEncoding']=='uv11x2-emission-bit22','street UV encoding')
+        require(row['uvEncoding']==('none' if id=='traffic-signal-lenses' else 'uv11x2-emission-bit22'),'street UV encoding')
         roles=['diff','nor_gl','arm']+(['aged_diff','aged_nor_gl','aged_arm'] if id=='fire-hydrant' else [])
+        if id=='traffic-signal-lenses':
+            require(row['vertices']==684 and row['emissiveTriangles']==0,'signal lens geometry');roles=[]
+        if id=='modular_fire_escape':
+            roles=[s+'_'+r for s in ('01','02') for r in ('diff','nor_gl','arm')]
+            covered=0
+            for part in row['parts']:
+                require(part['firstVertex']==covered and part['vertexCount']>0 and part['vertexCount']%3==0 and part['hasUV'],'escape component span');covered+=part['vertexCount']
+            require(len(row['parts'])==7 and covered==row['vertices'],'escape component coverage')
         require([x['role'] for x in row['textureFiles']]==roles,'street material roles')
-        source_files=next(g['files'] for g in pin['groups'] if g['id']==id)
+        source_files=next(g['files'] for g in pin['groups'] if g['id']==source_id)
         for tex in row['textureFiles']:
             matches=[f for f in source_files if f['path'].endswith('/'+Path(tex['path']).name) and ('_aged_' in f['path'])==tex['role'].startswith('aged_')]
             require(len(matches)==1 and tex['path']==id+'/'+Path(matches[0]['path']).name and tex['sha256']==matches[0]['sha256'] and tex['bytes']==matches[0]['bytes'],'street source texture')
@@ -93,10 +102,10 @@ def build(staging,followup,out,infra):
         subprocess.run([sys.executable,str(HERE/'stage-v14-street-audio.py'),str(followup.parent),str(target/STREET)],check=True)
         (target/INFRA).mkdir()
         all_rows=json.loads((infra/'INFRASTRUCTURE.json').read_text())
-        rows=[x for x in all_rows['rows'] if x['id'] in ('fire-hydrant','street_lamp_01')]
+        rows=[x for x in all_rows['rows'] if x['id'] in ('fire-hydrant','street_lamp_01','traffic-signal-lenses','modular_fire_escape')]
         for row in rows:
             shutil.copyfile(infra/row['path'],target/INFRA/row['path'])
-            shutil.copytree(infra/row['id'],target/INFRA/row['id'])
+            if row['textureFiles']:shutil.copytree(infra/row['id'],target/INFRA/row['id'])
         (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=rows),indent=2)+'\n')
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')

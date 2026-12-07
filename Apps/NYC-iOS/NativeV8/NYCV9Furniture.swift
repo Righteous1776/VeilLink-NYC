@@ -56,6 +56,40 @@ private final class V9FurnitureAssets {
         index=idx
     }
 }
+private final class V14SignalLensGeometry {
+    private struct Index:Decodable {
+        struct Row:Decodable{let id,path,sha256,sourceSHA256:String;let bytes,vertices:Int}
+        let schema:Int;let rows:[Row]
+    }
+    let mesh:MTLBuffer
+    let vertices:Int
+    init(device:MTLDevice,directory:URL)throws{
+        let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
+        let manifest=root.appendingPathComponent("INFRASTRUCTURE.json")
+        guard let size=try manifest.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=65536 else{throw V8PackError.invalid("signal lens manifest")}
+        let index=try JSONDecoder().decode(Index.self,from:Data(contentsOf:manifest))
+        guard index.schema==1,let row=index.rows.first(where:{$0.id=="traffic-signal-lenses"}),row.path=="traffic-signal-lenses.meshbin",row.sourceSHA256=="18dd751d007f29e577ace71a77146e739d1c220a3f3341cdfdfb375b5f2460b9",row.vertices==684,row.bytes==684*16 else{throw V8PackError.invalid("signal lens index")}
+        let url=root.appendingPathComponent(row.path)
+        let v=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard v.fileSize==row.bytes,v.isRegularFile==true,v.isSymbolicLink != true else{throw V8PackError.invalid("signal lens file")}
+        let data=try Data(contentsOf:url)
+        guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==row.sha256 else{throw V8PackError.invalid("signal lens hash")}
+        let valid=data.withUnsafeBytes{raw -> Bool in
+            for i in 0..<row.vertices{
+                let x=raw.loadUnaligned(fromByteOffset:i*16,as:Float.self)
+                let y=raw.loadUnaligned(fromByteOffset:i*16+4,as:Float.self)
+                let z=raw.loadUnaligned(fromByteOffset:i*16+8,as:Float.self)
+                guard x.isFinite,y.isFinite,z.isFinite,abs(x)<=0.146,abs(y)<=0.506,abs(z)>=0.13,abs(z)<=0.154 else{return false}
+            }
+            return true
+        }
+        guard valid,let b=data.withUnsafeBytes({raw -> MTLBuffer? in
+            guard let p=raw.baseAddress else{return nil}
+            return device.makeBuffer(bytes:p,length:data.count,options:.storageModeShared)
+        }) else{throw V8PackError.invalid("signal lens allocation")}
+        mesh=b;vertices=row.vertices
+    }
+}
 private final class V14StreetPropGeometry {
     struct Manifest:Decodable {
         struct Texture:Decodable{let path,sha256,role:String;let bytes:Int}
@@ -82,9 +116,9 @@ private final class V14StreetPropGeometry {
         let pin=id=="fire-hydrant" ? "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0":"5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8"
         let limits:[Double]=id=="fire-hydrant" ? [0.52,0.85,0.52]:[0.8,3.84,0.8]
         let manifestURL=root.appendingPathComponent("INFRASTRUCTURE.json")
-        guard let size=try manifestURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32768 else{throw V8PackError.invalid("hydrant manifest size")}
+        guard let size=try manifestURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=65536 else{throw V8PackError.invalid("hydrant manifest size")}
         let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:manifestURL))
-        guard manifest.schema==1,manifest.rows.count==2,let row=manifest.rows.first(where:{$0.id==id}),
+        guard manifest.schema==1,(2...4).contains(manifest.rows.count),let row=manifest.rows.first(where:{$0.id==id}),
               row.path==id+".meshbin",row.sourceSHA256==pin,
               row.vertices>0,row.vertices<=300000,row.vertices%3==0,row.bytes==row.vertices*16,row.triangles==row.vertices/3,
               row.fitSize.count==3,zip(row.fitSize,limits).allSatisfy({$0.0.isFinite && $0.0>0 && $0.0<=$0.1+0.000001})
@@ -131,18 +165,21 @@ final class V9FurnitureRenderer {
     private var hydrant:V14StreetPropGeometry?
     private var lampLoader:V13BootstrapLoader<V14StreetPropGeometry>?
     private var lamp:V14StreetPropGeometry?
+    private var signalLensLoader:V13BootstrapLoader<V14SignalLensGeometry>?
+    private var signalLens:V14SignalLensGeometry?
+    private(set) var authoredSignalCount=0
     private(set) var authoredLampCount=0
     private(set) var synchronizedSignalCount=0
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+[.init(object:fallbackTexture as AnyObject,bytes:fallbackTexture.allocatedSize)]
+        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:fallbackTexture.allocatedSize)]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+fallbackTexture.allocatedSize}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+fallbackTexture.allocatedSize}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
@@ -174,17 +211,19 @@ final class V9FurnitureRenderer {
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
             hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(64*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
             lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
+            signalLensLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
         }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0
         guard let a=assets else{return 0}
-        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil}
+        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil}
         else{
             if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
             if let result=lampLoader?.poll(){lampLoader=nil;if case .success(let h)=result{lamp=h}}
+            if let result=signalLensLoader?.poll(){signalLensLoader=nil;if case .success(let h)=result{signalLens=h}}
         }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
@@ -269,17 +308,27 @@ final class V9FurnitureRenderer {
             }else if (t.name=="V14-Avenue-Signal-Lens" || t.name=="V14-Street-Signal-Lens"),mode.w<0.5,!signals.isEmpty,g.minX<=x+180,g.maxX>=x-180,g.minZ<=z+180,g.maxZ>=z-180{
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 var start=0,current:UInt32=0
-                func submitPhase(_ from:Int,_ count:Int,_ phase:UInt32){
-                    var value=phase;encoder.setFragmentBytes(&value,length:4,index:15);submit(from,count)
+                var authored=false
+                func submitPhase(_ from:Int,_ count:Int,_ phase:UInt32,_ useSource:Bool){
+                    guard count>0 else{return}
+                    var value=phase;encoder.setFragmentBytes(&value,length:4,index:15)
+                    if useSource,let lens=signalLens{
+                        encoder.setVertexBuffer(lens.mesh,offset:0,index:0)
+                        encoder.setVertexBuffer(a.poses,offset:g.offset+from*80,index:2)
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:lens.vertices,instanceCount:count)
+                        encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                        instanceCount+=count;triangles+=count*lens.vertices/3;authoredSignalCount+=count
+                    }else{submit(from,count)}
                     if phase != 0{synchronizedSignalCount+=count}
                 }
                 for i in 0..<g.count{
                     let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
                     let junction=records[i*5+4]
                     let state=dx*dx+dz*dz<=32400 ? signalIndex.resolve(x:junction.z,z:junction.w,avenue:t.name=="V14-Avenue-Signal-Lens"):0
-                    if state != current{submitPhase(start,i-start,current);start=i;current=state}
+                    let useSource=signalLens != nil && pressure==0 && state != 0 && dx*dx+dz*dz<=1600
+                    if state != current || useSource != authored{submitPhase(start,i-start,current,authored);start=i;current=state;authored=useSource}
                 }
-                submitPhase(start,g.count-start,current);encoder.setFragmentBytes(&dark,length:4,index:15)
+                submitPhase(start,g.count-start,current,authored);encoder.setFragmentBytes(&dark,length:4,index:15)
             }else if t.name=="V14-Curb-Hydrant",let h=hydrant,mode.w<0.5,pressure==0,
                g.minX<=x+12,g.maxX>=x-12,g.minZ<=z+12,g.maxZ>=z-12{
                 // Only replace exact, visible source instances; preserve all

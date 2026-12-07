@@ -96,6 +96,27 @@ for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-
   check(covered===mesh.length/16,'primitive coverage');
   console.log('V14_INFRASTRUCTURE_COMPONENTS',JSON.stringify({id,parts}));
  }
+ if(id==='traffic-signal-mast'){
+  // Fit one real source head's three independently named lenses to the
+  // existing double-sided 12-inch fixture, preserving every junction pose.
+  const lens=[];
+  for(const [label,y] of [['red',.36],['amber',0],['green',-.36]]){
+   const part=parts.find(p=>p.nodeName==='lamp_1_'+label);
+   check(part&&part.vertexCount===114,'source signal lens '+label);
+   const [lo,hi]=part.bounds,c=lo.map((v,i)=>(v+hi[i])/2);
+   const scale=.29/Math.max(hi[0]-lo[0],hi[1]-lo[1]);
+   check(Number.isFinite(scale)&&scale>0&&hi[2]-lo[2]<.05,'source lens extent');
+   for(const side of [1,-1])for(let j=part.firstVertex;j<part.firstVertex+part.vertexCount;j++){
+    const x=(positions[j*3]-c[0])*scale,dy=(positions[j*3+1]-c[1])*scale;
+    const z=.153+(positions[j*3+2]-hi[2])*scale;
+    check(Math.abs(x)<=.146&&Math.abs(dy)<=.146&&z>=.13&&z<=.154,'fitted signal lens');
+    lens.push(side*x,dy+y,side*z,0);
+   }
+  }
+  const bin=Buffer.alloc(lens.length*4);lens.forEach((v,i)=>bin.writeFloatLE(v,i*4));
+  await writeFile(path.join(out,'traffic-signal-lenses.meshbin'),bin);
+  rows.push({id:'traffic-signal-lenses',path:'traffic-signal-lenses.meshbin',bytes:bin.length,sha256:sha(bin),vertices:bin.length/16,triangles:bin.length/48,fitSize:[.29,1.01,.306],sourceSHA256:sha(raw),uvEncoding:'none',textureFiles:[],emissiveTriangles:0,materialStatus:'source lens geometry; existing authoritative traffic phase'});
+ }
  rows.push({id,path:name,bytes:mesh.length,sha256:sha(mesh),vertices:mesh.length/16,triangles:mesh.length/48,sourceBounds:[box.min.toArray(),box.max.toArray()],fitScale:scale,fitSize:size.multiplyScalar(scale).toArray(),nodeNames:names,emissiveTriangles:tags.reduce((a,b)=>a+b,0)/3,sourceSHA256:sha(raw),uvEncoding:textured||escape?'uv11x2-emission-bit22':'none',textureFiles,parts,materialStatus:textured?'source diffuse/normal/ARM atlas':escape?'two source PBR sets and primitive ranges; pending site mapping':'geometry and primitive ranges; pending site mapping'});
 }
 await writeFile(path.join(out,'INFRASTRUCTURE.json'),JSON.stringify({schema:1,rows},null,2)+'\n');
