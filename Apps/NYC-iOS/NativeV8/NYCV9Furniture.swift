@@ -93,15 +93,16 @@ private final class V14SignalLensGeometry {
 private final class V14StreetPropGeometry {
     struct Manifest:Decodable {
         struct Texture:Decodable{let path,sha256,role:String;let bytes:Int}
-        struct Row:Decodable {let id,path,sha256,sourceSHA256,uvEncoding:String;let bytes,vertices,triangles:Int;let fitSize:[Double];let textureFiles:[Texture]}
+        struct Part:Decodable {let nodeName:String?;let firstVertex,vertexCount:Int;let bounds:[[Double]];let hasUV:Bool}
+        struct Row:Decodable {let id,path,sha256,sourceSHA256,uvEncoding:String;let bytes,vertices,triangles:Int;let fitSize:[Double];let textureFiles:[Texture];let parts:[Part]?}
         let schema:Int;let rows:[Row]
     }
     let mesh:MTLBuffer,vertices:Int
     let textures:[MTLTexture]
     var bytes:Int{mesh.length+textures.reduce(0){$0+V14StreetTextureAccounting.bytes($1)}}
     var resources:[V12ResourceAuthority.TrackedGPUResource]{[.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}}
-    func bind(_ encoder:MTLRenderCommandEncoder,aged:Bool=false){
-        var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
+    func bind(_ encoder:MTLRenderCommandEncoder,aged:Bool=false,escapeGuard:Bool=false){
+        var authored:UInt32=escapeGuard ? 2:1;encoder.setVertexBytes(&authored,length:4,index:4)
         let offset=aged && textures.count==6 ? 3:0
         for i in 0..<3{encoder.setFragmentTexture(textures[offset+i],index:13+i)}
     }
@@ -113,8 +114,9 @@ private final class V14StreetPropGeometry {
     }
     init(device:MTLDevice,directory:URL,id:String)throws{
         let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
-        let pin=id=="fire-hydrant" ? "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0":"5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8"
-        let limits:[Double]=id=="fire-hydrant" ? [0.52,0.85,0.52]:[0.8,3.84,0.8]
+        let escape=id=="modular_fire_escape"
+        let pin=escape ? "3a28e24cf2b6fc32c86f4fd378a372f9c3babfb9c2206036c6276d5bb47df2fd":id=="fire-hydrant" ? "aaca81b2904e6e5f1fb10a854c7b9a921232624387d1f8757b5c6bdaedcd9eb0":"5d0358ede168b5e04547780b99d8e6d651cbe644e468e67cb505019047cbd5c8"
+        let limits:[Double]=escape ? [6.67,9.77,1.43]:id=="fire-hydrant" ? [0.52,0.85,0.52]:[0.8,3.84,0.8]
         let manifestURL=root.appendingPathComponent("INFRASTRUCTURE.json")
         guard let size=try manifestURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=65536 else{throw V8PackError.invalid("hydrant manifest size")}
         let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:manifestURL))
@@ -123,6 +125,12 @@ private final class V14StreetPropGeometry {
               row.vertices>0,row.vertices<=300000,row.vertices%3==0,row.bytes==row.vertices*16,row.triangles==row.vertices/3,
               row.fitSize.count==3,zip(row.fitSize,limits).allSatisfy({$0.0.isFinite && $0.0>0 && $0.0<=$0.1+0.000001})
         else{throw V8PackError.invalid("hydrant metadata")}
+        if escape{
+            guard let part=row.parts?.first,part.nodeName=="modular_fire_escape_railing_middle",part.firstVertex==0,part.vertexCount==2796,part.hasUV,part.bounds.count==2,
+                part.bounds[0].count==3,part.bounds[1].count==3,
+                zip(part.bounds[0],[-2.359984,5.123857,-0.784862]).allSatisfy({abs($0.0-$0.1)<0.00001}),
+                zip(part.bounds[1],[2.351318,6.107989,0.601813]).allSatisfy({abs($0.0-$0.1)<0.00001}) else{throw V8PackError.invalid("escape guard span")}
+        }
         let url=root.appendingPathComponent(row.path)
         guard try url.resourceValues(forKeys:[.fileSizeKey]).fileSize==row.bytes else{throw V8PackError.invalid("hydrant bytes")}
         let data=try Data(contentsOf:url,options:.mappedIfSafe)
@@ -132,16 +140,17 @@ private final class V14StreetPropGeometry {
             return device.makeBuffer(bytes:base,length:data.count,options:.storageModeShared)
         }) else{throw V8PackError.invalid("hydrant allocation")}
         let expected:[String:[(String,Int,String)]]=[
+"modular_fire_escape":[("modular_fire_escape/modular_fire_escape_01_diff_1k.jpg",591379,"50b15363269bee95c4c4aeb54a4a4df31a3e52680877fe286259c92885c17b74"),("modular_fire_escape/modular_fire_escape_01_nor_gl_1k.jpg",685951,"2db2bfc1d9d487cec32f68a846883ded440a1d10a328d81d8dcc522be45e7734"),("modular_fire_escape/modular_fire_escape_01_arm_1k.jpg",711858,"ca4ada942209b9b880b180f0646e1bf7c86f46b7599b12ff56b4ef6ad533c44d")],
 "fire-hydrant":[("fire-hydrant/fire_hydrant_diff_1k.jpg",570746,"a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45"),("fire-hydrant/fire_hydrant_nor_gl_1k.jpg",490552,"f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7"),("fire-hydrant/fire_hydrant_arm_1k.jpg",671743,"d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d"),("fire-hydrant/fire_hydrant_aged_diff_1k.jpg",629331,"3198cabcaf5107e59109bd07dfe8e4c87b3f0533173d10fafdaf86f8024a291e"),("fire-hydrant/fire_hydrant_aged_nor_gl_1k.jpg",543768,"6fadc78fd5d696bf594ff021aaf93a0c6aced761830f9aa6971c51b17c869c35"),("fire-hydrant/fire_hydrant_aged_arm_1k.jpg",665642,"9c46b014735a4e8df5a80e4c030ddb321c9aeaa715ad4ea3eb60e6f0909c9d0a")],
 "street_lamp_01":[("street_lamp_01/street_lamp_01_diff_1k.jpg",307889,"3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165"),("street_lamp_01/street_lamp_01_nor_gl_1k.jpg",438623,"172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d"),("street_lamp_01/street_lamp_01_arm_1k.jpg",664324,"4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c")]
         ]
-        guard row.uvEncoding=="uv11x2-emission-bit22",let pins=expected[id],row.textureFiles.count==pins.count else{throw V8PackError.invalid("street prop UV")}
+        guard row.uvEncoding=="uv11x2-emission-bit22",let pins=expected[id],row.textureFiles.count==(escape ? 6:pins.count) else{throw V8PackError.invalid("street prop UV")}
         let loader=MTKTextureLoader(device:device)
         var maps=[MTLTexture]()
         let roles=["diff","nor_gl","arm","aged_diff","aged_nor_gl","aged_arm"]
         for i in pins.indices{
             let t=row.textureFiles[i],p=pins[i]
-            guard t.path==p.0,t.bytes==p.1,t.sha256==p.2,t.role==roles[i] else{throw V8PackError.invalid("street prop texture manifest")}
+            guard t.path==p.0,t.bytes==p.1,t.sha256==p.2,t.role==(escape ? "01_"+roles[i]:roles[i]) else{throw V8PackError.invalid("street prop texture manifest")}
             let url=root.appendingPathComponent(t.path)
             let v=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
             guard v.fileSize==p.1,v.isRegularFile==true,v.isSymbolicLink != true else{throw V8PackError.invalid("street prop texture file")}
@@ -153,7 +162,7 @@ private final class V14StreetPropGeometry {
         }
         let cap=(id=="fire-hydrant" ? 44:24)*1024*1024
         guard buffer.length+maps.reduce(0,{$0+V14StreetTextureAccounting.bytes($1)})<=cap else{throw V8PackError.invalid("street prop GPU budget")}
-        mesh=buffer;vertices=row.vertices;textures=maps
+        mesh=buffer;vertices=escape ? 2796:row.vertices;textures=maps
     }
 }
 final class V9FurnitureRenderer {
@@ -167,19 +176,22 @@ final class V9FurnitureRenderer {
     private var lamp:V14StreetPropGeometry?
     private var signalLensLoader:V13BootstrapLoader<V14SignalLensGeometry>?
     private var signalLens:V14SignalLensGeometry?
+    private var escapeLoader:V13BootstrapLoader<V14StreetPropGeometry>?
+    private var escapeGuard:V14StreetPropGeometry?
+    private(set) var authoredEscapeCount=0
     private(set) var authoredSignalCount=0
     private(set) var authoredLampCount=0
     private(set) var synchronizedSignalCount=0
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
+        [hydrant,lamp,escapeGuard].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+(escapeGuard?.bytes ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
@@ -212,18 +224,20 @@ final class V9FurnitureRenderer {
             hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(64*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
             lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
             signalLensLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(256*1024)},admit:reserveBootstrap,load:{Result{try V14SignalLensGeometry(device:device,directory:directory)}})
+            escapeLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"modular_fire_escape")}})
         }
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
-        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0
+        instanceCount=0;authoredHydrantCount=0;authoredLampCount=0;synchronizedSignalCount=0;authoredSignalCount=0;authoredEscapeCount=0
         guard let a=assets else{return 0}
-        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil}
+        if pressure>=1{hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil}
         else{
             if let result=hydrantLoader?.poll(){hydrantLoader=nil;if case .success(let h)=result{hydrant=h}}
             if let result=lampLoader?.poll(){lampLoader=nil;if case .success(let h)=result{lamp=h}}
             if let result=signalLensLoader?.poll(){signalLensLoader=nil;if case .success(let h)=result{signalLens=h}}
+            if let result=escapeLoader?.poll(){escapeLoader=nil;if case .success(let h)=result{escapeGuard=h}}
         }
         let radius:Double=pressure>=2 ? 192:pressure==1 ? 320:576
         let x=Double(params.x),z=Double(params.y)
@@ -350,7 +364,39 @@ final class V9FurnitureRenderer {
                 // Packed Float32 anchor is identical across both LODs.
                 // No discarded LOD vertices are submitted.
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
-                V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:detail,origin:{records[$0*5+3]},submit:submit)
+                if detail,let guardMesh=escapeGuard,mode.w<0.5,pressure==0{
+                    // Replace only the original guard triangles (part 1).
+                    // Deck, flight, flight guards and drop ladder stay intact.
+                    let source=a.mesh.contents().advanced(by:t.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                    var retained:[Range<Int>]=[],begin:Int?=nil
+                    for j in stride(from:0,to:t.vertices,by:3){
+                        let isGuard=UInt32(source[j].w)>>21==1
+                        if !isGuard{if begin==nil{begin=j}}
+                        else if let start=begin{retained.append(start..<j);begin=nil}
+                    }
+                    if let start=begin{retained.append(start..<t.vertices)}
+                    let kept=retained.reduce(0){$0+$1.count}
+                    V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:true,origin:{records[$0*5+3]}){from,count in
+                        var start=from
+                        for i in from..<from+count{
+                            let q=records[i*5+3],dx=q.x-params.x,dz=q.z-params.y
+                            guard dx*dx+dz*dz<=400,authoredEscapeCount<12,kept>0,kept<t.vertices else{continue}
+                            submit(start,i-start)
+                            encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
+                            for range in retained{
+                                encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count,instanceCount:1)
+                            }
+                            guardMesh.bind(encoder,escapeGuard:true)
+                            encoder.setVertexBuffer(guardMesh.mesh,offset:0,index:0)
+                            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:guardMesh.vertices,instanceCount:1)
+                            bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
+                            triangles+=(kept+guardMesh.vertices)/3;instanceCount+=1;authoredEscapeCount+=1;start=i+1
+                        }
+                        submit(start,from+count-start)
+                    }
+                }else{
+                    V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:detail,origin:{records[$0*5+3]},submit:submit)
+                }
             }else{submit(0,g.count)}
         }
         return triangles

@@ -495,14 +495,20 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
     return float4(v9Fog(color,in.viewVector,e),1);
 }
 
+// Source railing is fitted only to the pre-existing 3.4m x 1m x 1.1m guard envelope.
+inline float3 v14FurnitureLocal(float3 p,uint authored){
+    if(authored==2u)return (p-float3(-.004333f,5.123857f,-.091525f))*float3(3.4f/4.711302f,1.0f/.984132f,1.1f/1.386675f);
+    return p;
+}
 vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
  const device float4 *vertices [[buffer(0)]],constant float4 &u [[buffer(1)]],
  const device float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant uint &authored [[buffer(4)]]){
  const device float4 *m=poses+iid*5;
  float3x3 transform=float3x3(m[0].xyz,m[1].xyz,m[2].xyz);
- float3 p=transform*vertices[vid].xyz+m[3].xyz-float3(u.x,0,u.y);
+ float3 p=transform*v14FurnitureLocal(vertices[vid].xyz,authored)+m[3].xyz-float3(u.x,0,u.y);
  uint first=vid/3*3;
- float3 raw=cross(transform*(vertices[first+1].xyz-vertices[first].xyz),transform*(vertices[first+2].xyz-vertices[first].xyz));
+ float3 a=v14FurnitureLocal(vertices[first].xyz,authored);
+ float3 raw=cross(transform*(v14FurnitureLocal(vertices[first+1].xyz,authored)-a),transform*(v14FurnitureLocal(vertices[first+2].xyz,authored)-a));
  float3 n=raw/max(length(raw),1e-8f);
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
