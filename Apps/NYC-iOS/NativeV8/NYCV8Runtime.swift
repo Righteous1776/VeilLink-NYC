@@ -968,6 +968,9 @@ final class V12DeviceTrace {
         let active,continuous:Bool
         let epoch:UInt64
         let phase,mode:String
+        // Additive field: old schema-1 recordings still decode. This is
+        // the published scene domain, not independent GPU image proof.
+        let sceneDomain:String?
         let tick:UInt64?
         let completed,submitted,backpressure:UInt64
         let completedFPS,cpuP50,cpuP95,cpuP99,gpuP50,gpuP95,gpuP99:Double?
@@ -1084,7 +1087,7 @@ final class V12DeviceTrace {
         motion=(epoch,tick,mode,x,z)
     }
     func audio(_ state:Audio){lock.lock();defer{lock.unlock()};latestAudio=state}
-    func sample(now:Double,active:Bool,epoch:UInt64,phase:String,mode:String,completed:UInt64,submitted:UInt64,backpressure:UInt64,headroom:UInt64?,footprint:UInt64?,metalAllocated:Int?,cacheBytes:Int?,thermal:Int,perf10:Perf10?=nil){
+    func sample(now:Double,active:Bool,epoch:UInt64,phase:String,mode:String,completed:UInt64,submitted:UInt64,backpressure:UInt64,headroom:UInt64?,footprint:UInt64?,metalAllocated:Int?,cacheBytes:Int?,thermal:Int,perf10:Perf10?=nil,sceneDomain:String?=nil){
         lock.lock();defer{lock.unlock()}
         guard recording,let began,now.isFinite,now>=began else{return}
         if let last,now<=last{return}
@@ -1095,7 +1098,7 @@ final class V12DeviceTrace {
         let validatedPerf10=perf10.flatMap{p in
             p.valid && (p.resource.map{$0.epoch==epoch && now >= $0.timestamp && abs((now-$0.timestamp)-(p.resourceAgeSeconds ?? -1))<0.001} ?? true) ? p : nil
         }
-        intervals.append(.init(perf10:validatedPerf10,presentation:presentationWindow,elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,
+        intervals.append(.init(perf10:validatedPerf10,presentation:presentationWindow,elapsed:now-began,duration:duration,active:active,continuous:continuous,epoch:epoch,phase:phase,mode:mode,sceneDomain:sceneDomain.flatMap{["outdoor","indoor"].contains($0) ? $0:nil},
             tick:motion?.epoch==epoch ? motion?.tick:nil,completed:completed,submitted:submitted,backpressure:backpressure,
             completedFPS:fps,cpuP50:cpu.percentile(0.5),cpuP95:cpu.percentile(0.95),cpuP99:cpu.percentile(0.99),
             gpuP50:gpu.percentile(0.5),gpuP95:gpu.percentile(0.95),gpuP99:gpu.percentile(0.99),cpuCount:cpu.count,gpuCount:gpu.count,

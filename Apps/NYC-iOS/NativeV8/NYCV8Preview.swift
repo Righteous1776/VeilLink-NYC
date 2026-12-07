@@ -203,7 +203,7 @@ final class NYCV8PreviewModel: ObservableObject {
         perf.tuning=tuning
         journal.deviceTrace.sample(now:now,active:active,epoch:epoch,phase:state.phase.rawValue,mode:activeMode.rawValue,
             completed:pacing.completed,submitted:pacing.submitted,backpressure:pacing.backpressure,headroom:available>0 ? available:nil,footprint:processFootprint(),
-            metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf)
+            metalAllocated:resource?.metalAllocated,cacheBytes:resource.map{$0.nearCPU+$0.coarseCPU},thermal:ProcessInfo.processInfo.thermalState.rawValue,perf10:perf,sceneDomain:indoorTitle==nil ? "outdoor":"indoor")
     }
     func sampleQAEvidence(){
         guard qaEvidenceEnabled else{return}
