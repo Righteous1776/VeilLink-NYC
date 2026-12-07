@@ -15,10 +15,50 @@ final class V14VehicleCandidateRenderer {
     private let writeDepth,readDepth:MTLDepthStencilState
     private let geometry:MTLBuffer
     private let dummyUV:MTLBuffer
+    private let dummyTexture:MTLTexture
     private let textures:[V14VehicleDrawPlan.Binding:MTLTexture]
     private let candidate:V14IndexedVehicle.Candidate
     private let plan:V14VehicleDrawPlan.Plan
-    var residentBytes:Int{plan.residentBytes}
+    var residentBytes:Int{plan.residentBytes+12}
+    var cpuBytes:Int{candidate.geometry.count+candidate.indexData.count}
+    var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
+        var result:[V12ResourceAuthority.TrackedGPUResource]=[
+            .init(object:geometry as AnyObject,bytes:geometry.length),
+            .init(object:dummyUV as AnyObject,bytes:dummyUV.length),
+            .init(object:dummyTexture as AnyObject,bytes:4)]
+        for (binding,texture) in textures{
+            // Exact native block extent, not the padded device allocation.
+            let bytes=(texture.width+3)/4*((texture.height+3)/4)*16
+            var total=0
+            for level in 0..<texture.mipmapLevelCount{
+                total+=((max(1,texture.width>>level)+3)/4)*((max(1,texture.height>>level)+3)/4)*16
+            }
+            result.append(.init(object:texture as AnyObject,bytes:max(bytes,total)))
+            _=binding
+        }
+        return result
+    }
+    func sedanOverrides(steering:Float,wheel:Float)throws->[Int:V14VehicleDrawPlan.Matrix]{
+        guard steering.isFinite && wheel.isFinite else{throw V14VehicleDrawPlan.Fault.invalid("nonfinite drive state")}
+        typealias M=V14VehicleDrawPlan.Matrix
+        func rotateX(_ a:Double)->M{let c=cos(a),s=sin(a);return .init(v:[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1])}
+        func rotateY(_ a:Double)->M{let c=cos(a),s=sin(a);return .init(v:[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1])}
+        var result=[Int:M]()
+        for (id,node) in plan.nodes{
+            switch node.name{
+            case "steer_FL","steer_FR":
+                let x=node.name=="steer_FL" ? 0.795 : -0.795
+                let a = -Double(steering)
+                let angle=atan2(2.83*sin(a),2.83*cos(a)-x*sin(a))
+                result[id]=node.local*rotateY(angle)
+            case "wheel_FL","wheel_RL":result[id]=node.local*rotateX(Double(wheel))
+            case "wheel_FR","wheel_RR":result[id]=node.local*rotateX(-Double(wheel))
+            default:break
+            }
+        }
+        guard result.count==6 else{throw V14VehicleDrawPlan.Fault.invalid("sedan joint bindings")}
+        return result
+    }
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat,
          candidate:V14IndexedVehicle.Candidate,textureRoot:URL,textureManifest:V14GPUTexture.Manifest,budget:Int)throws{
         let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:textureManifest,budget:budget)
@@ -41,6 +81,12 @@ final class V14VehicleCandidateRenderer {
         geometry=try V14VehicleDrawPlan.makeGeometry(candidate,device:device,budget:plan.geometryBytes)
         guard let dummy=device.makeBuffer(length:8,options:.storageModeShared) else{throw V14VehicleDrawPlan.Fault.invalid("UV fallback")}
         dummy.contents().initializeMemory(as:UInt8.self,repeating:0,count:8);dummyUV=dummy
+        let fallback=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
+        fallback.storageMode = .shared;fallback.usage = .shaderRead
+        guard let white=device.makeTexture(descriptor:fallback) else{throw V14VehicleDrawPlan.Fault.invalid("fallback texture")}
+        var pixel:UInt32=0xffffffff
+        withUnsafeBytes(of:&pixel){if let base=$0.baseAddress{white.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:base,bytesPerRow:4)}}
+        dummyTexture=white
         let catalogue=Dictionary(uniqueKeysWithValues:textureManifest.textures.map{($0.sourceSHA256,$0)})
         var loaded=[V14VehicleDrawPlan.Binding:MTLTexture]()
         for binding in plan.bindings{
@@ -57,7 +103,7 @@ final class V14VehicleCandidateRenderer {
     /// Encode each queue separately so a caller can schedule all opaque
     /// scene draws before transparent ones. Glass sorting is per vehicle.
     /// The caller provides fragment buffer 6 (V9Environment).
-    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool)throws->Int{
+    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil)throws->Int{
         let matrices=try plan.worldMatrices(overrides:overrides)
         var draws=transparent ? plan.transparent:plan.opaque
         if transparent{
@@ -67,6 +113,12 @@ final class V14VehicleCandidateRenderer {
                 return simd_length_squared(SIMD3<Float>(p.x,p.y,p.z)-camera)
             }
             draws.sort{distance($0)>distance($1)}
+        }
+        // Reject every invalid transform before any draw is submitted.
+        for draw in draws{
+            guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("draw node")}
+            let determinant=simd_determinant(pose*matrix(local))
+            guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
         }
         encoder.setRenderPipelineState(transparent ? blend:solid)
         encoder.setDepthStencilState(transparent ? readDepth:writeDepth)
@@ -82,12 +134,20 @@ final class V14VehicleCandidateRenderer {
             for (i,key) in keys.enumerated(){
                 let texture=m.textures[key].flatMap{textures[$0]}
                 if texture != nil{flags |= 1 << UInt32(i)}
-                encoder.setFragmentTexture(texture,index:i+1)
+                encoder.setFragmentTexture(texture ?? dummyTexture,index:i+1)
             }
             func vec(_ x:[Double],_ w:Float)->SIMD4<Float>{.init(Float(x[0]),Float(x[1]),Float(x[2]),w)}
             let hasUV=draw.primitive.attributes["TEXCOORD_0"] != nil
+            var baseColor=vec(m.baseColor,Float(m.baseColor[3]))
+            if let paint,["paint","paint_body"].contains(m.name){
+                let colors:[SIMD3<Float>]=[.init(0.80,0.77,0.72),.init(0.12,0.19,0.25),.init(0.47,0.13,0.10),.init(0.24,0.28,0.30),.init(0.75,0.65,0.19),.init(0.17,0.37,0.69),.init(0.17,0.34,0.25),.init(0.91,0.90,0.85),.init(0.58,0.31,0.19),.init(0.35,0.20,0.38),.init(0.35,0.45,0.53),.init(0.055,0.065,0.075)]
+                let c=colors[max(0,min(11,paint))]
+                baseColor=SIMD4(c.x,c.y,c.z,baseColor.w)
+                // Original paint texture is preserved as a modulation; verify
+                // palette fidelity visually before general release.
+            }
             var u=Uniform(model:model,normalMatrix:simd_transpose(simd_inverse(model)),cameraParams:params,mode:mode,
-                baseColor:vec(m.baseColor,Float(m.baseColor[3])),emissive:vec(m.emissive,Float(m.emissiveStrength)),
+                baseColor:baseColor,emissive:vec(m.emissive,Float(m.emissiveStrength)),
                 brdf:.init(Float(m.metallic),Float(m.roughness),Float(m.normalScale),Float(m.occlusionStrength)),
                 coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),0,0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),

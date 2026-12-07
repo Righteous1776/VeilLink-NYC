@@ -82,7 +82,7 @@ final class V8ActorRenderer {
         cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -177,7 +177,9 @@ final class V8ActorRenderer {
         }
         if driving && drive.ready != 0 {
             let b=brake(UInt32.max,Float(drive.speed))
-            sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(Float(max(0,min(11,playerPaint))),b,Float(dynamics.steering),1.125)])
+            if !externalPlayerSedan{
+                sedans.append(contentsOf:[SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)),SIMD4(Float(max(0,min(11,playerPaint))),b,Float(dynamics.steering),1.125)])
+            }
             if b>0{brakeCount+=1}
         }
         // Reuse exactly the accepted opaque vehicle poses; no separate traffic simulation.
@@ -190,7 +192,7 @@ final class V8ActorRenderer {
             }
             contact(sedans,2.22,5.05);contact(taxis,2.22,5.05);contact(suvs,2.22,5.05)
             contact(buses,2.92,12.1);contact(nearBuses,2.92,12.1)
-            if firstPersonSedan && !driving && drive.ready != 0{
+            if (firstPersonSedan && !driving || externalPlayerSedan && driving) && drive.ready != 0{
                 contactInstances.append(SIMD4(Float(stats.x),Float(drive.groundY),Float(stats.z),Float.pi-Float(drive.heading)))
                 contactInstances.append(SIMD4(2.22,5.05,0,0))
             }
@@ -263,7 +265,7 @@ final class V8ActorRenderer {
             encoder.setVertexBytes(&suspension,length:16,index:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+47*36)
         }
-        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2
+        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2+(externalPlayerSedan && driving && drive.ready != 0 ? 1:0)
     }
     /// Draw only after all opaque world geometry. The source shadow plane
     /// is depth tested against roads, vehicles and foreground geometry.

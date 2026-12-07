@@ -1,0 +1,320 @@
+{
+  "schema": 1,
+  "stagingCommit": "807891007a3599de519142032b587abef2b620cd",
+  "source": "Tevy Family Sedan, CC0-1.0",
+  "indexSHA256": "f7d39ac134957e03adadb0b75c6b8bcf55a8699c5299b52d403e2aa55454deed",
+  "geometrySHA256": "94e39e151a9dbaab35470201966a0983aca5dce8b2bf022a37687f10f493d557",
+  "geometryBytes": 1741548,
+  "textureManifest": {
+    "schema": "nyc-gpu-textures.v1",
+    "status": "offline_transcoded_not_device_uploaded",
+    "textures": [
+      {
+        "sourceSHA256": "65e0cfaa679fef381d9a191e6a3662ef1d26304790402b971a14a5ef8fc12c18",
+        "sourceBytes": 12259,
+        "path": "65e0cfaa679fef381d9a191e6a3662ef1d26304790402b971a14a5ef8fc12c18.gpu",
+        "sha256": "2dab605c03c90039b0afca92ac5b8942b8b0ec0dc7c3ed28a38af629c6121c7e",
+        "bytes": 349584,
+        "format": "astc4x4",
+        "transfer": "linear",
+        "width": 256,
+        "height": 1024,
+        "hasAlpha": false,
+        "mips": [
+          {
+            "level": 0,
+            "width": 256,
+            "height": 1024,
+            "offset": 0,
+            "bytes": 262144,
+            "bytesPerRow": 1024
+          },
+          {
+            "level": 1,
+            "width": 128,
+            "height": 512,
+            "offset": 262144,
+            "bytes": 65536,
+            "bytesPerRow": 512
+          },
+          {
+            "level": 2,
+            "width": 64,
+            "height": 256,
+            "offset": 327680,
+            "bytes": 16384,
+            "bytesPerRow": 256
+          },
+          {
+            "level": 3,
+            "width": 32,
+            "height": 128,
+            "offset": 344064,
+            "bytes": 4096,
+            "bytesPerRow": 128
+          },
+          {
+            "level": 4,
+            "width": 16,
+            "height": 64,
+            "offset": 348160,
+            "bytes": 1024,
+            "bytesPerRow": 64
+          },
+          {
+            "level": 5,
+            "width": 8,
+            "height": 32,
+            "offset": 349184,
+            "bytes": 256,
+            "bytesPerRow": 32
+          },
+          {
+            "level": 6,
+            "width": 4,
+            "height": 16,
+            "offset": 349440,
+            "bytes": 64,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 7,
+            "width": 2,
+            "height": 8,
+            "offset": 349504,
+            "bytes": 32,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 8,
+            "width": 1,
+            "height": 4,
+            "offset": 349536,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 9,
+            "width": 1,
+            "height": 2,
+            "offset": 349552,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 10,
+            "width": 1,
+            "height": 1,
+            "offset": 349568,
+            "bytes": 16,
+            "bytesPerRow": 16
+          }
+        ]
+      },
+      {
+        "sourceSHA256": "0d2234860fec640bd923369583edaa226afbe475c471a8853733e33b1cb4854c",
+        "sourceBytes": 319718,
+        "path": "0d2234860fec640bd923369583edaa226afbe475c471a8853733e33b1cb4854c.gpu",
+        "sha256": "0aa0f9b4fe82f04bc5f41ea1108edb2a2d98a848bac075d6afdf1ef3e3028b4a",
+        "bytes": 1398128,
+        "format": "astc4x4",
+        "transfer": "linear",
+        "width": 1024,
+        "height": 1024,
+        "hasAlpha": false,
+        "mips": [
+          {
+            "level": 0,
+            "width": 1024,
+            "height": 1024,
+            "offset": 0,
+            "bytes": 1048576,
+            "bytesPerRow": 4096
+          },
+          {
+            "level": 1,
+            "width": 512,
+            "height": 512,
+            "offset": 1048576,
+            "bytes": 262144,
+            "bytesPerRow": 2048
+          },
+          {
+            "level": 2,
+            "width": 256,
+            "height": 256,
+            "offset": 1310720,
+            "bytes": 65536,
+            "bytesPerRow": 1024
+          },
+          {
+            "level": 3,
+            "width": 128,
+            "height": 128,
+            "offset": 1376256,
+            "bytes": 16384,
+            "bytesPerRow": 512
+          },
+          {
+            "level": 4,
+            "width": 64,
+            "height": 64,
+            "offset": 1392640,
+            "bytes": 4096,
+            "bytesPerRow": 256
+          },
+          {
+            "level": 5,
+            "width": 32,
+            "height": 32,
+            "offset": 1396736,
+            "bytes": 1024,
+            "bytesPerRow": 128
+          },
+          {
+            "level": 6,
+            "width": 16,
+            "height": 16,
+            "offset": 1397760,
+            "bytes": 256,
+            "bytesPerRow": 64
+          },
+          {
+            "level": 7,
+            "width": 8,
+            "height": 8,
+            "offset": 1398016,
+            "bytes": 64,
+            "bytesPerRow": 32
+          },
+          {
+            "level": 8,
+            "width": 4,
+            "height": 4,
+            "offset": 1398080,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 9,
+            "width": 2,
+            "height": 2,
+            "offset": 1398096,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 10,
+            "width": 1,
+            "height": 1,
+            "offset": 1398112,
+            "bytes": 16,
+            "bytesPerRow": 16
+          }
+        ]
+      },
+      {
+        "sourceSHA256": "bc3b272c8ba0cd621e26ae10610ea2cc990f41d0c96a9cef7446ef847a5b7937",
+        "sourceBytes": 159797,
+        "path": "bc3b272c8ba0cd621e26ae10610ea2cc990f41d0c96a9cef7446ef847a5b7937.gpu",
+        "sha256": "fdb78077f9b886bb786cd7bde30fd2b718eb04fddc917d651639a94f507f217e",
+        "bytes": 1398128,
+        "format": "astc4x4",
+        "transfer": "sRGB",
+        "width": 1024,
+        "height": 1024,
+        "hasAlpha": false,
+        "mips": [
+          {
+            "level": 0,
+            "width": 1024,
+            "height": 1024,
+            "offset": 0,
+            "bytes": 1048576,
+            "bytesPerRow": 4096
+          },
+          {
+            "level": 1,
+            "width": 512,
+            "height": 512,
+            "offset": 1048576,
+            "bytes": 262144,
+            "bytesPerRow": 2048
+          },
+          {
+            "level": 2,
+            "width": 256,
+            "height": 256,
+            "offset": 1310720,
+            "bytes": 65536,
+            "bytesPerRow": 1024
+          },
+          {
+            "level": 3,
+            "width": 128,
+            "height": 128,
+            "offset": 1376256,
+            "bytes": 16384,
+            "bytesPerRow": 512
+          },
+          {
+            "level": 4,
+            "width": 64,
+            "height": 64,
+            "offset": 1392640,
+            "bytes": 4096,
+            "bytesPerRow": 256
+          },
+          {
+            "level": 5,
+            "width": 32,
+            "height": 32,
+            "offset": 1396736,
+            "bytes": 1024,
+            "bytesPerRow": 128
+          },
+          {
+            "level": 6,
+            "width": 16,
+            "height": 16,
+            "offset": 1397760,
+            "bytes": 256,
+            "bytesPerRow": 64
+          },
+          {
+            "level": 7,
+            "width": 8,
+            "height": 8,
+            "offset": 1398016,
+            "bytes": 64,
+            "bytesPerRow": 32
+          },
+          {
+            "level": 8,
+            "width": 4,
+            "height": 4,
+            "offset": 1398080,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 9,
+            "width": 2,
+            "height": 2,
+            "offset": 1398096,
+            "bytes": 16,
+            "bytesPerRow": 16
+          },
+          {
+            "level": 10,
+            "width": 1,
+            "height": 1,
+            "offset": 1398112,
+            "bytes": 16,
+            "bytesPerRow": 16
+          }
+        ]
+      }
+    ]
+  }
+}

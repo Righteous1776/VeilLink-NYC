@@ -1135,7 +1135,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
@@ -1171,6 +1171,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     }
     private var personRenderer:V10PersonRenderer?
     private var actorRenderer:V8ActorRenderer?
+    private var sedanPilot:V14VehicleCandidateRenderer?
     private var treeRenderer:V9TreeRenderer?
     private let frames = DispatchSemaphore(value: 2)
     private let drawLock = NSLock()
@@ -1236,7 +1237,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if !model.journal.retirementStatus().acknowledged.contains(.render){
                     simulationPaused=true
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
-                    terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;furnitureRenderer=nil;streetLights=nil
+                    terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
                     interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0
@@ -1368,6 +1369,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            if simulation.candidate && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.argument){
+                do{
+                    sedanPilot=try V14SedanPilot.open(root:directory.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)
+                    model.journal.record("v14SedanPilot","loaded")
+                }catch{
+                    sedanPilot=nil;model.journal.record("v14SedanPilot","fallback: "+String(describing:error))
+                }
+            }
             simulation.configure(directory:directory,reserve:reserve){[weak self] message in self?.fatal(message)}
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
@@ -1451,6 +1460,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             model.journal.record("cacheBudget","\(candidate ? "expanded 208 MiB":"standard 136 MiB") admissions=\(slots) reason=\(decision.reason)")
         }
         let trimmed=pressureLevel>=2
+        if trimmed && sedanPilot != nil{
+            sedanPilot=nil;model.journal.record("v14SedanPilot","evicted under pressure; legacy fallback until restart")
+        }
         let separateSimulation=simulation.candidate
         let frame:V12SimulationFrame?
         if separateSimulation {
@@ -1725,7 +1737,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && !firstPerson,firstPersonSedan:driving && firstPerson,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
+        let pilot=driving && !firstPerson && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 ? sedanPilot:nil
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && !firstPerson,firstPersonSedan:driving && firstPerson,externalPlayerSedan:pilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation) ?? 0
         // Restore static-scene bindings, retaining the original long-period
         // harbor clock rather than imposing the shorter precipitation clock.
@@ -1829,6 +1842,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let heliTriangles=personRenderer?.drawFlight(encoder:encoder,params:params,mode:cameraMode,flight:flight,visible:flying,paint:paintSettings[.helicopter].rawValue) ?? 0
         streetTriangles+=personRenderer?.drawParked(encoder:encoder,params:params,mode:cameraMode,vehicles:facadeComparison ? []:frame.parkedVehicles,ready:readyActorCells,paints:paintSettings) ?? 0
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+        if let pilot{
+            do{
+                let pose=V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
+                let eye=V14SedanPilot.eye(params:params,mode:cameraMode)
+                let joints=try pilot.sedanOverrides(steering:Float(frame.driveDynamics.steering),wheel:Float(frame.driveDynamics.wheel))
+                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:false,paint:paintSettings[.sedan].rawValue)
+                streetTriangles+=try pilot.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:eye,overrides:joints,transparent:true,paint:paintSettings[.sedan].rawValue)
+                encoder.setDepthStencilState(depth)
+            }catch{
+                // Do not commit a partially encoded replacement frame.
+                encoder.endEncoding();sedanPilot=nil
+                model.journal.record("v14SedanPilot","draw fallback: "+String(describing:error))
+                return
+            }
+        }
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
@@ -1881,7 +1909,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
-        let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)
+        let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)
         let cpuBytes=nearCPU+coarseCPU
         // These totals only feed the periodic report/ledger. Avoid scanning
         // all cache dictionaries on every 60 Hz frame.
@@ -1894,7 +1922,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
             let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
             let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
-            coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)
+            coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)+(sedanPilot?.residentBytes ?? 0)
             hdrBytes=hdr.allocatedBytes();gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
         }
         let metalAllocated=logMetrics ? Int(device.currentAllocatedSize):0
