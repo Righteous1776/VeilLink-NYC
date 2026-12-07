@@ -95,7 +95,7 @@ final class V8RuntimeJournal {
             guard counts.allSatisfy({$0>=0 && $0<=100_000_000}),encodedMassing==expectedMassing,encodedStatic==expectedStatic,
                   encodedTerrain==expectedTerrain else{return nil}
             if let room=interiorRoom{
-                guard V13InteriorRoom(rawValue:room) != nil,let count=interiorTriangles,count>100,count<=4096,
+                guard V13InteriorRoom(rawValue:room) != nil,let count=interiorTriangles,count>100,count<=32768,
                       count==expectedInteriorTriangles,encodedMassing==0,encodedStatic==0,encodedTerrain==0,boroughVisible==0 else{return nil}
                 return "interior"
             }

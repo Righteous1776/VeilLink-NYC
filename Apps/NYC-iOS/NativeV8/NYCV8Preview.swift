@@ -1117,14 +1117,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var staticPipeline: MTLRenderPipelineState?
     private var interiorPipeline:MTLRenderPipelineState?
     private var environmentInteriorPipeline:MTLRenderPipelineState?
-    private var cafeCounter:V14CafeCounter?
-    private var cafeLoader:V13BootstrapLoader<V14CafeCounter>?
-    private var cafeFailed=false,interiorAuthored=false
+    private var environmentGlassPipeline:MTLRenderPipelineState?
+    private var environmentGlassDepth:MTLDepthStencilState?
+    private var cafeCounter:V14InteriorAsset?
+    private var cafeLoader:V13BootstrapLoader<V14InteriorAsset>?
+    private var requestedInterior:V14InteriorAsset.Kind?
+    private var failedInterior=Set<V14InteriorAsset.Kind>()
+    private var interiorAuthored=false
     private var cafeRetired=Set<ObjectIdentifier>()
     private var cafeReloadAfter:Double=0
     private func releaseCafe(){
         if let cafeCounter{cafeRetired.formUnion(cafeCounter.resources.map{$0.key});cafeReloadAfter=ProcessInfo.processInfo.systemUptime+5}
-        cafeCounter=nil;cafeLoader=nil
+        cafeCounter=nil;cafeLoader=nil;requestedInterior=nil
     }
     private var interiorBuffer:MTLBuffer?
     private var interiorRoom:V13InteriorRoom?
@@ -1404,6 +1408,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if let vs=library.makeFunction(name:"nycV14EnvironmentInteriorVertex"),let fs=library.makeFunction(name:"nycV14EnvironmentInteriorFragment"){
                 desc.vertexFunction=vs;desc.fragmentFunction=fs
                 environmentInteriorPipeline=try? device.makeRenderPipelineState(descriptor:desc)
+                if let attachment=desc.colorAttachments[0]{
+                    attachment.isBlendingEnabled=true
+                    attachment.sourceRGBBlendFactor = .sourceAlpha;attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    attachment.sourceAlphaBlendFactor = .one;attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                    environmentGlassPipeline=try? device.makeRenderPipelineState(descriptor:desc)
+                    attachment.isBlendingEnabled=false
+                }
+                let glassDepth=MTLDepthStencilDescriptor();glassDepth.depthCompareFunction = .less;glassDepth.isDepthWriteEnabled=false
+                environmentGlassDepth=device.makeDepthStencilState(descriptor:glassDepth)
             }
             desc.fragmentFunction=staticFS
             desc.vertexFunction=attributeVS
@@ -2358,31 +2371,34 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard model.journal.accepts(epoch) else{return nil}
             return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
-        if pressure>0{releaseCafe()}
-        if indoor.room == .cafe && pressure==0 && environmentInteriorPipeline != nil && !cafeFailed && cafeCounter==nil,
+        let desired=V14InteriorAsset.Kind.choose(indoor.room,layout:indoor.sourceLayout)
+        if pressure>0 || desired != requestedInterior{releaseCafe()}
+        if let desired,pressure==0,environmentInteriorPipeline != nil,environmentGlassPipeline != nil,environmentGlassDepth != nil,
+           !failedInterior.contains(desired),cafeCounter==nil,
            ProcessInfo.processInfo.systemUptime>=cafeReloadAfter && !model.journal.resources.hasTrackedInFlight(cafeRetired){
             cafeRetired.removeAll(keepingCapacity:true)
             if cafeLoader==nil{
                 let world=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
                 if FileManager.default.fileExists(atPath:world.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json").path){
                     let journal=model.journal,candidate=simulation.candidate
+                    requestedInterior=desired
                     cafeLoader=V13BootstrapLoader(candidate:candidate,estimate:{.success(40*1024*1024)},admit:{bytes in
                         guard candidate else{return {}}
                         guard journal.accepts(epoch) else{return nil}
                         return journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
-                    },load:{Result{try V14CafeCounter(device:device,world:world)}})
-                }else{cafeFailed=true}
+                    },load:{Result{try V14InteriorAsset(device:device,world:world,kind:desired)}})
+                }else{failedInterior.insert(desired)}
             }
             if let result=cafeLoader?.poll(){cafeLoader=nil;switch result{
                 case .success(let counter):cafeCounter=counter
-                case .failure(let error):cafeFailed=true;logger.error("V14_CAFE_ASSET_REJECTED \(String(describing:error),privacy:.public)")
+                case .failure(let error):failedInterior.insert(desired);logger.error("V14_INTERIOR_ASSET_REJECTED \(String(describing:error),privacy:.public)")
             }}
         }
-        let authored=indoor.room == .cafe && pressure==0 && cafeCounter != nil && environmentInteriorPipeline != nil
+        let authored=pressure==0 && desired != nil && cafeCounter?.kind==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
         if interiorRoom != indoor.room || interiorBuffer==nil || interiorAuthored != authored{
-            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored)
+            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && desired == .coffee,sourceLayout:indoor.sourceLayout,sourceReady:authored)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
-            guard vertices.count%3==0,vertices.count/3>100,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
+            guard vertices.count%3==0,vertices.count/3>0,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}
             guard let buffer=vertices.withUnsafeBufferPointer({p->MTLBuffer? in
                 guard let base=p.baseAddress else{return nil}
@@ -2409,9 +2425,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let extra=authored ? (cafeCounter?.vertices ?? 0)/3:0
         let expected=interiorVertexCount/3+extra
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:interiorVertexCount)
-        if authored,let counter=cafeCounter,let p=environmentInteriorPipeline{counter.draw(encoder:encoder,pipeline:p,params:params,mode:mode)}
+        var submittedSource=0
+        if authored,let counter=cafeCounter,let p=environmentInteriorPipeline,let glass=environmentGlassPipeline,let glassDepth=environmentGlassDepth{
+            submittedSource=counter.draw(encoder:encoder,pipeline:p,glass:glass,depth:depth,glassDepth:glassDepth,params:params,mode:mode)
+        }
         encoder.endEncoding()
-        let encoded=interiorVertexCount/3+extra
+        let encoded=interiorVertexCount/3+submittedSource
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true) else{fatal("Indoor HDR composite failed");return false}
         let journal=model.journal,semaphore=frames
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
@@ -2457,7 +2476,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
             if sample || newEpoch{
                 journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) exteriorDraws=0")
-                self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(extra,privacy:.public)")
+                self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     model.persist(checkpoint:observer,scope:epoch)
