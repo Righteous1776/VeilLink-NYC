@@ -142,9 +142,9 @@ final class V9TreeRenderer {
         },admit:nil,trackedAdmit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
         _=loader.poll()
     }
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int{
-        let r=loader.poll()
-        if let r {
+    // Consume completed bootstrap work even if no render command can be admitted.
+    func serviceBootstrap(){
+        if let r=loader.poll(){
             pending=0
             switch r {
             case .success(let a):assets=a;levels=Array(repeating:255,count:a.sites.count)
@@ -152,6 +152,9 @@ final class V9TreeRenderer {
             case .failure(let e):error=e.localizedDescription
             }
         }
+    }
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int{
+        serviceBootstrap()
         guard let a=assets else{return 0}
         let frustum=V8ViewFrustum(params:params,mode:mode)
         let eye=frustum.eye,forward=frustum.forward,right=frustum.right
