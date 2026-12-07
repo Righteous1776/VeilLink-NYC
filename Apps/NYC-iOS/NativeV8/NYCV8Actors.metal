@@ -63,7 +63,7 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
     float3 target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
-    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+    float z=dot(rel,forward),f=1.7320508,nearZ=v10NearPlane(mode),farZ=1600;
     ActorOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     const float3 parts[9]={float3(.7,.7,.7),float3(.11,.20,.25),float3(.035,.035,.035),float3(.62,.65,.68),float3(.09,.09,.09),float3(.45,.48,.5),float3(.8,.72,.3),float3(.93,.93,.8),float3(.8,.05,.03)};
@@ -444,7 +444,7 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
      float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
      float3 rel=p-camera;
-     float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+     float z=dot(rel,forward),f=1.7320508,nearZ=v10NearPlane(mode),farZ=1600;
      SignalOut out;
      out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
      out.viewVector=camera-p;
@@ -611,7 +611,7 @@ vertex V13CockpitOut nycV13CockpitVertex(uint vid [[vertex_id]],
     n=float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c);
     float3 eye=v10CameraEye(u.w,mode),forward=normalize(v10CameraTarget(u.w,mode)-eye);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
-    float3 rel=p-eye;float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float3 rel=p-eye;float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13CockpitOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     out.color=color;out.normal=n;out.glow=glow;out.viewVector=eye-p;return out;
@@ -663,7 +663,7 @@ vertex V13CockpitOut nycV14FlightCockpitVertex(uint vid [[vertex_id]],
     n=float3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c);
     float3 eye=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-eye),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-eye;
-    float z=dot(rel,forward),nearZ=.5f,farZ=1600.f;
+    float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600.f;
     V13CockpitOut out;
     out.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     out.color=(part==9u||part==10u)?float3(.08,.38,.46):part==2u?float3(.26,.28,.29):part>=12u&&part<18u?float3(.28,.30,.32):part>=22u?float3(.34,.36,.38):float3(.15,.17,.19);

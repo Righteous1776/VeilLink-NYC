@@ -6,6 +6,7 @@ import simd
 /// Opt-in, one-vehicle pilot; the default world continues to use legacy assets.
 enum V14SedanPilot {
     static let argument="--nyc-v14-sedan-pilot"
+    static let cockpitArgument="--nyc-v14-sedan-cockpit-pilot"
     static let budget=8*1024*1024
     static let expectedIndexHash="f7d39ac134957e03adadb0b75c6b8bcf55a8699c5299b52d403e2aa55454deed"
     private static let textureJSON="""
@@ -23,6 +24,10 @@ enum V14SedanPilot {
         return .init(columns:(SIMD4(c,0,-s,0),SIMD4(0,1,0,0),SIMD4(s,0,c,0),SIMD4(0,Float(groundY),0,1)))
     }
     static func eye(params:SIMD4<Float>,mode:SIMD4<Float>)->SIMD3<Float>{
+        if V13SedanCamera.isSeat(mode){
+            let seat=V13SedanCamera.offset(encoded:mode.x)
+            return .init(seat.x,mode.y-mode.z,seat.y)
+        }
         let d=max(2.5,mode.z)
         return .init(sin(params.w)*d,mode.y+max(2.8,d*0.5),cos(params.w)*d)
     }

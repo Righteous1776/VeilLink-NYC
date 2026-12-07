@@ -16,7 +16,7 @@ vertex V13SteamOut nycV13SteamVertex(uint vid [[vertex_id]],uint iid [[instance_
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float2 q=corners[vid];
     float3 p=a.xyz+(right*q.x+up*q.y)*a.w,rel=p-camera;
-    float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13SteamOut o;
     o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     float c=cos(b.y),s=sin(b.y);
@@ -61,7 +61,7 @@ vertex V13ShaftOut nycV13ShaftVertex(uint vid [[vertex_id]],uint iid [[instance_
     float3 eye=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-eye),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-eye;
-    float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13ShaftOut o;
     o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     o.uv=q+.5f;o.normal=v13ShaftRotate(float3(0,0,1),angles.xyz);o.viewVector=eye-p;return o;

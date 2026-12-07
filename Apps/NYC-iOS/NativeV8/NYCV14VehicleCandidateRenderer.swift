@@ -59,6 +59,9 @@ final class V14VehicleCandidateRenderer {
         guard result.count==6 else{throw V14VehicleDrawPlan.Fault.invalid("sedan joint bindings")}
         let body=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:plan.nodes,pitch:pitch,roll:roll,heave:heave)
         for (id,transform) in body{guard result[id]==nil else{throw V14VehicleDrawPlan.Fault.invalid("overlapping suspension joint")};result[id]=transform}
+        let steeringWheels=plan.nodes.filter{$0.value.name=="steering_wheel"}
+        guard steeringWheels.count==1,let id=steeringWheels.first?.key,let local=result[id] else{throw V14VehicleDrawPlan.Fault.invalid("sedan steering wheel")}
+        result[id]=try V14VehicleDrawPlan.sedanSteeringWheel(local,steering:Double(steering))
         return result
     }
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat,

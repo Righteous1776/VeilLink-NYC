@@ -6,7 +6,7 @@ import simd
 /// CPU frustum rejection is conservative; original instance records never change.
 struct V8ViewFrustum {
     let eye,forward,right,up:SIMD3<Float>
-    let aspect:Float
+    let aspect,nearPlane:Float
     init(params:SIMD4<Float>,mode:SIMD4<Float>) {
         let driving=mode.x>0.5,dist=driving ? max(mode.x>1.5 ? 1.5:2.5,mode.z):110
         let s=sin(params.w),c=cos(params.w)
@@ -15,12 +15,12 @@ struct V8ViewFrustum {
         let e=first ? SIMD3<Float>(seat.x,mode.y-mode.z,seat.y):SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
         let target=first ? e+SIMD3<Float>(-s*10,0,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
-        eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z)
+        eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z);nearPlane=V13SedanCamera.nearPlane(mode)
     }
     func intersects(center:SIMD3<Float>,radius:Float)->Bool {
         let rel=center-eye,z=simd_dot(rel,forward),x=simd_dot(rel,right),y=simd_dot(rel,up)
         let h=aspect/1.7320508,v:Float=1/1.7320508
-        return z+radius>=0.5 && z-radius<=1600 &&
+        return z+radius>=nearPlane && z-radius<=1600 &&
           abs(x)-z*h<=radius*sqrt(1+h*h) && abs(y)-z*v<=radius*sqrt(1+v*v)
     }
 }

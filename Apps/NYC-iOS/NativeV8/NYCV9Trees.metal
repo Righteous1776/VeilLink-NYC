@@ -24,7 +24,7 @@ vertex TreeOut nycV9TreeVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),f=1.7320508,nearZ=v10NearPlane(mode),farZ=1600;
  TreeOut o;o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.normal=normal;o.local=p;o.view=-rel;o.tint=i[4].xyz;o.species=floor(i[4].w);
  o.rest=g.xyz;o.uv=uv.xy;o.attr=float4(g.w,n.w,uv.z,uv.w);o.legacy=mode.w;return o;

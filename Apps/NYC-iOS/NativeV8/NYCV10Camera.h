@@ -10,6 +10,10 @@ inline float2 v13SedanSeat(float encoded){
     float a=M_PI_F-(encoded-1.0f)*8.0f;
     return float2(.38f*cos(a)-.12f*sin(a),-.38f*sin(a)-.12f*cos(a));
 }
+// Distinct opt-in V14 seat height code; legacy projection stays unchanged.
+inline float v10NearPlane(float4 mode){
+    return mode.x>.5f && mode.x<1.5f && abs(mode.z+1.20f)<.0001f && mode.w<.5f ? .08f:.5f;
+}
 inline float3 v10CameraEye(float yaw,float4 mode){
     if(mode.x<.5f)return float3(sin(yaw)*110,75,cos(yaw)*110);
     if(mode.z<0){

@@ -3,12 +3,12 @@
 #include "NYCV9Environment.h"
 #include "NYCV10Camera.h"
 struct V9ScreenParams {float4 camera;float4 mode;uint4 flags;};
-inline float v9ViewDepth(float depth){
-    constexpr float n=.5f,f=1600.0f;
+inline float v9ViewDepth(float depth,float n){
+    constexpr float f=1600.0f;
     return f*n/max(f-depth*(f-n),.0001f);
 }
-inline float3 v9ViewPoint(float2 uv,float depth,float aspect){
-    float z=v9ViewDepth(depth);float2 ndc=uv*float2(2,-2)+float2(-1,1);
+inline float3 v9ViewPoint(float2 uv,float depth,float aspect,float nearPlane){
+    float z=v9ViewDepth(depth,nearPlane);float2 ndc=uv*float2(2,-2)+float2(-1,1);
     return float3(ndc.x*z*aspect/1.7320508,ndc.y*z/1.7320508,z);
 }
 inline float2 v9Project(float3 p,float aspect){
@@ -40,29 +40,29 @@ inline float3 v9CameraUp(V9ScreenParams p){
 }
 // Search an actual depth intersection along the reflected ray; sky and
 // offscreen misses preserve the material's existing analytic fallback.
-inline float3 v9TraceReflection(depth2d<float> depth,float3 start,float3 ray,float aspect,uint steps){
+inline float3 v9TraceReflection(depth2d<float> depth,float3 start,float3 ray,float aspect,uint steps,float nearPlane){
     constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
     float prevT=.35f,prevGap=-1e5f;
     bool hadFront=false;
     for(uint i=0;i<steps;i++){
         float t=.55f+float(i)*.46f+float(i*i)*.095f;
         float3 p=start+ray*t;
-        if(p.z<=.5f)return float3(0);
+        if(p.z<=nearPlane)return float3(0);
         float2 uv=v9Project(p,aspect);if(!v9Inside(uv))return float3(0);
         float raw=depth.sample(nearestS,uv);
         if(raw>=.999999f){hadFront=true;prevT=t;prevGap=-1e5f;continue;}
-        float gap=p.z-v9ViewDepth(raw);
+        float gap=p.z-v9ViewDepth(raw,nearPlane);
         if(gap<0){hadFront=true;prevT=t;prevGap=gap;continue;}
         if(hadFront && prevGap<0 && gap<=max(1.5f,t*.18f)){
             float lo=prevT,hi=t;
             for(uint j=0;j<4;j++){
                 float mid=(lo+hi)*.5f;float3 q=start+ray*mid;
                 float raw2=depth.sample(nearestS,v9Project(q,aspect));
-                if(q.z>v9ViewDepth(raw2))hi=mid;else lo=mid;
+                if(q.z>v9ViewDepth(raw2,nearPlane))hi=mid;else lo=mid;
             }
             float3 q=start+ray*hi;float2 hit=v9Project(q,aspect);
             float raw2=depth.sample(nearestS,hit);
-            float error=q.z-v9ViewDepth(raw2);
+            float error=q.z-v9ViewDepth(raw2,nearPlane);
             if(raw2<.999999f&&error>=-.05f&&error<max(.35f,t*.035f)){
                 float edge=smoothstep(0.0f,.10f,min(min(hit.x,hit.y),min(1-hit.x,1-hit.y)));
                 return float3(hit,edge*(1-smoothstep(40.0f,90.0f,hi)));
@@ -72,7 +72,7 @@ inline float3 v9TraceReflection(depth2d<float> depth,float3 start,float3 ray,flo
     }
     return float3(0);
 }
-inline float v9ContactAO(depth2d<float> depth,float2 uv,float3 center,float aspect){
+inline float v9ContactAO(depth2d<float> depth,float2 uv,float3 center,float aspect,float nearPlane){
     constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
     float2 pixel=1.0/float2(depth.get_width(),depth.get_height());
     float2 dirs[4]={float2(1,0),float2(0,1),float2(-1,0),float2(0,-1)};
@@ -82,7 +82,7 @@ inline float v9ContactAO(depth2d<float> depth,float2 uv,float3 center,float aspe
     for(uint i=0;i<4;i++){
         float2 q=uv+dirs[i]*pixel*radius;if(!v9Inside(q))continue;
         float raw=depth.sample(nearestS,q);if(raw>=.999999f)continue;
-        float3 p=v9ViewPoint(q,raw,aspect);float delta=center.z-p.z;
+        float3 p=v9ViewPoint(q,raw,aspect,nearPlane);float delta=center.z-p.z;
         float range=length(p-center);
         sum+=smoothstep(.025f,.18f,delta)*(1-smoothstep(.45f,1.4f,range));
     }

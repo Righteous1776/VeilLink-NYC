@@ -176,3 +176,8 @@ precondition(V14PaintSettings.load(paintDefaults)==independentPaint)
 precondition(V14Language.simplifiedChinese.text("Bear right in 42 m")=="42 米后右转")
 precondition(V14Language.simplifiedChinese.text("Continue straight")=="继续直行")
 print("V14 independent paint migration, persisted round-trip and dynamic navigation PASS")
+
+check(V13SedanCamera.nearPlane(SIMD4(1,0,-1.20,0)) == 0.08,"pilot seat near plane")
+check(V13SedanCamera.nearPlane(SIMD4(1,0,-1.35,0)) == 0.5,"legacy seat near plane")
+check(V13SedanCamera.nearPlane(SIMD4(1,0,4,0)) == 0.5,"chase near plane")
+check(V13SedanCamera.nearPlane(SIMD4(2,0,-1.20,0)) == 0.5,"non sedan near plane")

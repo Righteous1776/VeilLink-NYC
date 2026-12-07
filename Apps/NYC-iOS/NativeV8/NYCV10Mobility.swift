@@ -272,6 +272,8 @@ enum V13SedanCamera {
         return SIMD2(0.38*cos(a)-0.12*sin(a),-0.38*sin(a)-0.12*cos(a))
     }
     static func isSeat(_ mode:SIMD4<Float>)->Bool{mode.z<0 && mode.x>0.5 && mode.x<1.5}
+    static let pilotEyeHeight:Float=1.20
+    static func nearPlane(_ mode:SIMD4<Float>)->Float{isSeat(mode) && abs(mode.z+pilotEyeHeight)<0.0001 && mode.w<0.5 ? 0.08:0.5}
 }
 
 

@@ -69,4 +69,10 @@ if args.count==3{
     precondition(lamp("headlamp_lens_L","lens",2,1)==1)
     precondition(lamp("other","light_front",2,1)==1)
     print("V14_SEDAN_LAMP_EMISSION PASS")
+    let wheel=try V14VehicleDrawPlan.sedanSteeringWheel(a,steering:0)
+    precondition(wheel==a)
+    let turned=try V14VehicleDrawPlan.sedanSteeringWheel(a,steering:0.2)
+    precondition(turned.origin==a.origin && turned != a)
+    do{_=try V14VehicleDrawPlan.sedanSteeringWheel(a,steering:.infinity);fatalError("invalid wheel input")}catch{}
+    print("V14_SEDAN_STEERING_WHEEL PASS")
 }

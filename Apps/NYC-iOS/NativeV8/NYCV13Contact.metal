@@ -13,7 +13,7 @@ vertex V13ContactOut nycV13ContactVertex(uint vid [[vertex_id]],uint iid [[insta
     float3 eye=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-eye),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-eye;
-    float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13ContactOut o;
     o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     o.uv=q+.5f;return o;
@@ -55,7 +55,7 @@ vertex V13FlareOut nycV13FlareVertex(uint vid [[vertex_id]],uint iid [[instance_
     float2 q=corners[vid%6u];
     float3 center=origin+float3(lx*c+lz*s,ly,-lx*s+lz*c);
     float3 rel=center-eye+(right*q.x+up*q.y)*size;
-    float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13FlareOut o;
     o.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     o.uv=q+.5f;

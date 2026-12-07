@@ -17,7 +17,7 @@ inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
     float3 forward=normalize(target-camera);
     float3 right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;
-    float z=dot(rel,forward),f=1.7320508,nearZ=.5,farZ=1600;
+    float z=dot(rel,forward),f=1.7320508,nearZ=v10NearPlane(mode),farZ=1600;
     StaticOut out;
     out.position=float4(dot(rel,right)*f/max(u.z,.1f),dot(rel,up)*f,
         z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
@@ -500,7 +500,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
- float z=dot(rel,f),nearZ=.5,farZ=1600;
+ float z=dot(rel,f),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(m[4].x);
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
@@ -707,7 +707,7 @@ vertex StaticOut nycV10PersonVertex(uint vid [[vertex_id]],const device float4 *
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=v13PersonPalette(min(uint(a.w),7u),42u);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
@@ -749,7 +749,7 @@ vertex StaticOut nycV12CrowdVertex(uint vid [[vertex_id]],uint iid [[instance_id
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=v13PersonPalette(min(uint(a.w),7u),identities[iid]);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
@@ -768,7 +768,7 @@ vertex StaticOut nycV13CrowdIKVertex(uint vid [[vertex_id]],uint iid [[instance_
  p+=origins[iid].xyz-float3(u.x,0,u.y);
  float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=v13PersonPalette(min(uint(a.w),7u),identities[iid]);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;o.uv=float2(0);o.uvValid=0;o.worldPosition=a.xyz;o.materialID=100u+min(uint(a.w),7u);return o;
@@ -800,7 +800,7 @@ vertex StaticOut nycV10RideVertex(uint vid [[vertex_id]],const device float4 *me
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(a.w);o.color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  // Exact authored paint IDs from capture-actors.mjs/controllers.js.
@@ -837,7 +837,7 @@ vertex StaticOut nycV10FlightVertex(uint vid [[vertex_id]],const device float4 *
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward),rel=p-camera;
- float z=dot(rel,forward),nearZ=.5,farZ=1600;
+ float z=dot(rel,forward),nearZ=v10NearPlane(mode),farZ=1600;
  StaticOut o;o.position=float4(dot(rel,right)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  // This field is unused as a source RGB for the helicopter-specific fragment.
  // Carry only the bounded livery selection; keep the original surface IDs.

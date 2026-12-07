@@ -46,13 +46,14 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
     float3 c=scene.sample(linearSampler,in.uv).rgb;
     if(legacy!=0)return float4(saturate(c),1);
     constexpr sampler nearestS(filter::nearest,address::clamp_to_edge);
+    float nearPlane=v10NearPlane(screen.mode);
     float raw=1;
     if(screen.flags.x!=0||weather.y>.002f)raw=depth.sample(nearestS,in.uv);
     if(screen.flags.x!=0){
         if(raw<.999999f){
             float aspect=max(screen.camera.z,.1f);
-            float3 point=v9ViewPoint(in.uv,raw,aspect);
-            c*=v9ContactAO(depth,in.uv,point,aspect);
+            float3 point=v9ViewPoint(in.uv,raw,aspect,nearPlane);
+            c*=v9ContactAO(depth,in.uv,point,aspect,nearPlane);
             float weight=1-scene.sample(nearestS,in.uv).a;
             if(weight>.004f && screen.flags.y!=0){
                 float3 normal=normalize(v9CameraUp(screen));
@@ -63,7 +64,7 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
                     normal=normalize(normal+v13WorldDirectionToView(float3(slope.x,0,slope.y),screen));
                 }
                 float3 ray=reflect(normalize(point),normal);
-                float3 hit=v9TraceReflection(depth,point+normal*.08f,ray,aspect,screen.flags.y);
+                float3 hit=v9TraceReflection(depth,point+normal*.08f,ray,aspect,screen.flags.y,nearPlane);
                 if(hit.z>0){
                     float3 reflected=scene.sample(linearSampler,hit.xy).rgb;
                     c=mix(c,reflected,saturate(weight*hit.z*.85f));
@@ -84,7 +85,7 @@ fragment float4 nycV9PostFragment(V9PostOut in [[stage_in]],texture2d<float> sce
     // Clear and diagnostic paths preserve the existing composite exactly.
     if(weather.y>.002f){
         float aspect=max(screen.camera.z,.1f);
-        float sceneZ=raw>=.999999f?1600.0f:v9ViewDepth(raw);
+        float sceneZ=raw>=.999999f?1600.0f:v9ViewDepth(raw,nearPlane);
         float2 ndc=in.uv*float2(2,-2)+float2(-1,1);
         float3 ray=float3(ndc.x*aspect/1.7320508f,ndc.y/1.7320508f,1);
         const float distances[3]={4.0f,13.0f,35.0f};
@@ -122,10 +123,10 @@ fragment float4 nycV9ScreenFixture(float4 pixel [[position]],depth2d<float> dept
     // Real depth target cleared to a plane at camera-space z=10.
     // Central ray hits; lateral ray leaves the viewport and must miss.
     float3 ray=pixel.x<1?float3(0,0,1):float3(1,0,0);
-    float3 hit=v9TraceReflection(depth,float3(0,0,2),ray,1.0f,24u);
+    float3 hit=v9TraceReflection(depth,float3(0,0,2),ray,1.0f,24u,.5f);
     constexpr sampler ns(filter::nearest,address::clamp_to_edge);
-    float z=v9ViewDepth(depth.sample(ns,float2(.5)));
-    float3 point=v9ViewPoint(float2(.25,.75),depth.sample(ns,float2(.5)),1.0f);
+    float z=v9ViewDepth(depth.sample(ns,float2(.5)),.5f);
+    float3 point=v9ViewPoint(float2(.25,.75),depth.sample(ns,float2(.5)),1.0f,.5f);
     bool projection=abs(z-10)<.01f&&length(v9Project(point,1)-float2(.25,.75))<.0001f;
     bool valid=pixel.x<1?hit.z>.9f&&length(hit.xy-float2(.5))<.01f:hit.z==0;
     bool rainDepth=v13RainVisibility(z,4)>.99f&&v13RainVisibility(z,13)==0&&

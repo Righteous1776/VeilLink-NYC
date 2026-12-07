@@ -1642,7 +1642,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,camera.yaw)
         let cameraDistance=camera.distance
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        let usePilotCockpit=driving && firstPerson && cameraDistance<0 && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 && sedanPilot != nil && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.cockpitArgument)
         if driving && firstPerson{cameraMode.x=V13SedanCamera.encode(heading:drive.heading)}
+        if usePilotCockpit{cameraMode.z = -V13SedanCamera.pilotEyeHeight}
         if libertyCapture {
             params.w=1.291
             cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
@@ -1737,8 +1739,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
-        let pilot=driving && !firstPerson && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 ? sedanPilot:nil
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && !firstPerson,firstPersonSedan:driving && firstPerson,externalPlayerSedan:pilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
+        let pilot=driving && (!firstPerson || usePilotCockpit) && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 ? sedanPilot:nil
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:pilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation) ?? 0
         // Restore static-scene bindings, retaining the original long-period
         // harbor clock rather than imposing the shorter precipitation clock.
@@ -1860,7 +1862,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
-        if driving && firstPerson && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
+        if driving && firstPerson && !usePilotCockpit && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
         if !facadeComparison{streetTriangles+=actorRenderer?.drawLampFlares(encoder:encoder,params:params,mode:cameraMode,height:scene.texture.height,night:environment.state.x) ?? 0}
         let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
         streetTriangles+=steamPuffs*2

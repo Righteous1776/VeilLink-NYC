@@ -112,6 +112,14 @@ enum V14VehicleDrawPlan {
         try require(!out.isEmpty,"sedan body nodes")
         return out
     }
+    /// The authored steering wheel disk lies in local XZ; rotate about local Y
+    /// before the original column tilt. Apply after body movement.
+    static func sedanSteeringWheel(_ local:Matrix,steering:Double)throws->Matrix{
+        try require(steering.isFinite,"nonfinite steering wheel")
+        let angle=max(-1.5*Double.pi,min(1.5*Double.pi,-steering*12))
+        let c=cos(angle),s=sin(angle)
+        return local*Matrix(v:[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1])
+    }
     /// Authored sedan lamp emitters only. Inputs use the existing actor brake
     /// indication and V9 environment night factor; no synthetic turn signal.
     /// Coefficients are provisional HDR calibration, not measured photometry.

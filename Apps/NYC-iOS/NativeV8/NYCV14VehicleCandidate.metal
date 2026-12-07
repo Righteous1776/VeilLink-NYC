@@ -25,7 +25,7 @@ vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
     float3 camera=v10CameraEye(d.cameraParams.w,d.mode);
     float3 target=v10CameraTarget(d.cameraParams.w,d.mode);
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
-    float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=.5f,farZ=1600.0f;
+    float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(d.mode),farZ=1600.0f;
     out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     out.world=p;out.normal=n;out.view=camera-p;
     out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
