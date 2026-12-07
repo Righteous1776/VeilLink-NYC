@@ -55,10 +55,11 @@ def expected(root):
         require((root/INFRA/row['path']).stat().st_size==row['bytes'],'infrastructure length')
         require(0<=row['emissiveTriangles']<=row['triangles'],'emission coverage')
         require(row['uvEncoding']=='uv11x2-emission-bit22','street UV encoding')
-        require([x['role'] for x in row['textureFiles']]==['diff','nor_gl','arm'],'street material roles')
+        roles=['diff','nor_gl','arm']+(['aged_diff','aged_nor_gl','aged_arm'] if id=='fire-hydrant' else [])
+        require([x['role'] for x in row['textureFiles']]==roles,'street material roles')
         source_files=next(g['files'] for g in pin['groups'] if g['id']==id)
         for tex in row['textureFiles']:
-            matches=[f for f in source_files if f['path'].endswith('/'+Path(tex['path']).name) and '_aged_' not in f['path']]
+            matches=[f for f in source_files if f['path'].endswith('/'+Path(tex['path']).name) and ('_aged_' in f['path'])==tex['role'].startswith('aged_')]
             require(len(matches)==1 and tex['path']==id+'/'+Path(matches[0]['path']).name and tex['sha256']==matches[0]['sha256'] and tex['bytes']==matches[0]['bytes'],'street source texture')
             result[INFRA+'/'+tex['path']]=tex['sha256']
         result[INFRA+'/'+row['path']]=row['sha256']

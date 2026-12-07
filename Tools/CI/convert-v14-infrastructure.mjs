@@ -69,8 +69,10 @@ for(const id of ['fire-hydrant','street_lamp_01','modular_fire_escape','traffic-
  const textureFiles=[];
  if(textured){
   const textureRoot=path.join(out,id);await mkdir(textureRoot,{recursive:true});
-  for(const role of ['diff','nor_gl','arm']){
-   const file=(await readdir(path.join(folder,'textures'))).find(n=>n.endsWith('_'+role+'_1k.jpg')&&!n.includes('_aged_'));check(file,'source texture '+role);
+  const roles=id==='fire-hydrant'?['diff','nor_gl','arm','aged_diff','aged_nor_gl','aged_arm']:['diff','nor_gl','arm'];
+  for(const role of roles){
+   const aged=role.startsWith('aged_');
+   const file=(await readdir(path.join(folder,'textures'))).find(n=>n.endsWith('_'+role+'_1k.jpg')&&n.includes('_aged_')===aged);check(file,'source texture '+role);
    const data=await readFile(path.join(folder,'textures',file));await writeFile(path.join(textureRoot,file),data);
    textureFiles.push({path:id+'/'+file,sha256:sha(data),bytes:data.length,role});
   }

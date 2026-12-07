@@ -66,9 +66,16 @@ private final class V14StreetPropGeometry {
     let textures:[MTLTexture]
     var bytes:Int{mesh.length+textures.reduce(0){$0+$1.allocatedSize}}
     var resources:[V12ResourceAuthority.TrackedGPUResource]{[.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}}
-    func bind(_ encoder:MTLRenderCommandEncoder){
+    func bind(_ encoder:MTLRenderCommandEncoder,aged:Bool=false){
         var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
-        for (i,t) in textures.enumerated(){encoder.setFragmentTexture(t,index:13+i)}
+        let offset=aged && textures.count==6 ? 3:0
+        for i in 0..<3{encoder.setFragmentTexture(textures[offset+i],index:13+i)}
+    }
+    // Stable site selection, independent of camera movement and draw order.
+    static func agedSite(_ p:SIMD4<Float>)->Bool{
+        let x=UInt32(truncatingIfNeeded:Int64((Double(p.x)*10).rounded()))
+        let z=UInt32(truncatingIfNeeded:Int64((Double(p.z)*10).rounded()))
+        return ((x &* 0x9E3779B1) ^ (z &* 0x85EBCA77)).nonzeroBitCount % 2 == 0
     }
     init(device:MTLDevice,directory:URL,id:String)throws{
         let root=directory.appendingPathComponent("V14Infrastructure",isDirectory:true)
@@ -91,25 +98,27 @@ private final class V14StreetPropGeometry {
             return device.makeBuffer(bytes:base,length:data.count,options:.storageModeShared)
         }) else{throw V8PackError.invalid("hydrant allocation")}
         let expected:[String:[(String,Int,String)]]=[
-"fire-hydrant":[("fire-hydrant/fire_hydrant_diff_1k.jpg",570746,"a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45"),("fire-hydrant/fire_hydrant_nor_gl_1k.jpg",490552,"f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7"),("fire-hydrant/fire_hydrant_arm_1k.jpg",671743,"d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d")],
+"fire-hydrant":[("fire-hydrant/fire_hydrant_diff_1k.jpg",570746,"a3d0b8b6fcd8a39c8d5067f8ef95e3290053131887398f89baf57c1f8d24ab45"),("fire-hydrant/fire_hydrant_nor_gl_1k.jpg",490552,"f6786775276c7b48f0582fdd7c43984b63b15b7a8e0ea0e2f2af8cdab98c06d7"),("fire-hydrant/fire_hydrant_arm_1k.jpg",671743,"d15bf8fc6389ae48a1060a38057c2093469e62f585c8033d300b80af81d40f9d"),("fire-hydrant/fire_hydrant_aged_diff_1k.jpg",629331,"3198cabcaf5107e59109bd07dfe8e4c87b3f0533173d10fafdaf86f8024a291e"),("fire-hydrant/fire_hydrant_aged_nor_gl_1k.jpg",543768,"6fadc78fd5d696bf594ff021aaf93a0c6aced761830f9aa6971c51b17c869c35"),("fire-hydrant/fire_hydrant_aged_arm_1k.jpg",665642,"9c46b014735a4e8df5a80e4c030ddb321c9aeaa715ad4ea3eb60e6f0909c9d0a")],
 "street_lamp_01":[("street_lamp_01/street_lamp_01_diff_1k.jpg",307889,"3e9d3471b33eb1f8075ed741c2b1932103598626d057ca12ef38005ea5fcb165"),("street_lamp_01/street_lamp_01_nor_gl_1k.jpg",438623,"172af0fd7ed4999e9f520b9f56e1f357a6dba87adbd7b8aa87e0a0b95840c63d"),("street_lamp_01/street_lamp_01_arm_1k.jpg",664324,"4b5487a6c7ee300c3cf5449629e01c35409e5c7ac1695edb9fe69d4821853c7c")]
         ]
-        guard row.uvEncoding=="uv11x2-emission-bit22",let pins=expected[id],row.textureFiles.count==3 else{throw V8PackError.invalid("street prop UV")}
+        guard row.uvEncoding=="uv11x2-emission-bit22",let pins=expected[id],row.textureFiles.count==pins.count else{throw V8PackError.invalid("street prop UV")}
         let loader=MTKTextureLoader(device:device)
         var maps=[MTLTexture]()
-        for i in 0..<3{
+        let roles=["diff","nor_gl","arm","aged_diff","aged_nor_gl","aged_arm"]
+        for i in pins.indices{
             let t=row.textureFiles[i],p=pins[i]
-            guard t.path==p.0,t.bytes==p.1,t.sha256==p.2,t.role==["diff","nor_gl","arm"][i] else{throw V8PackError.invalid("street prop texture manifest")}
+            guard t.path==p.0,t.bytes==p.1,t.sha256==p.2,t.role==roles[i] else{throw V8PackError.invalid("street prop texture manifest")}
             let url=root.appendingPathComponent(t.path)
             let v=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
             guard v.fileSize==p.1,v.isRegularFile==true,v.isSymbolicLink != true else{throw V8PackError.invalid("street prop texture file")}
             let data=try Data(contentsOf:url,options:.mappedIfSafe)
             guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==p.2 else{throw V8PackError.invalid("street prop texture hash")}
-            let tex=try loader.newTexture(data:data,options:[.SRGB:i==0,.generateMipmaps:true,.textureUsage:NSNumber(value:MTLTextureUsage.shaderRead.rawValue),.textureStorageMode:NSNumber(value:MTLStorageMode.private.rawValue)])
+            let tex=try loader.newTexture(data:data,options:[.SRGB:i%3==0,.generateMipmaps:true,.textureUsage:NSNumber(value:MTLTextureUsage.shaderRead.rawValue),.textureStorageMode:NSNumber(value:MTLStorageMode.private.rawValue)])
             guard tex.width==1024,tex.height==1024,tex.mipmapLevelCount>1 else{throw V8PackError.invalid("street prop texture extent")}
             maps.append(tex)
         }
-        guard buffer.length+maps.reduce(0,{$0+$1.allocatedSize})<=24*1024*1024 else{throw V8PackError.invalid("street prop GPU budget")}
+        let cap=(id=="fire-hydrant" ? 44:24)*1024*1024
+        guard buffer.length+maps.reduce(0,{$0+$1.allocatedSize})<=cap else{throw V8PackError.invalid("street prop GPU budget")}
         mesh=buffer;vertices=row.vertices;textures=maps
     }
 }
@@ -163,7 +172,7 @@ final class V9FurnitureRenderer {
         },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
-            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
+            hydrantLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(64*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"fire-hydrant")}})
             lampLoader=V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(40*1024*1024)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:"street_lamp_01")}})
         }
     }
@@ -275,11 +284,12 @@ final class V9FurnitureRenderer {
                g.minX<=x+12,g.maxX>=x-12,g.minZ<=z+12,g.maxZ>=z-12{
                 // Only replace exact, visible source instances; preserve all
                 // other original placements and never draw both LODs at once.
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 var start=0
                 for i in 0..<g.count{
                     guard selectedHydrants.contains(g.offset+i*80) else{continue}
                     submit(start,i-start)
-                    h.bind(encoder)
+                    h.bind(encoder,aged:V14StreetPropGeometry.agedSite(records[i*5+3]))
                     encoder.setVertexBuffer(h.mesh,offset:0,index:0)
                     encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:h.vertices,instanceCount:1)
