@@ -54,7 +54,7 @@ jobs:
           /tmp/v8-physics-test Build/NativeWorld
       - name: Metal texture ABI check
         run: |
-          swiftc Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats
           /tmp/v14-metal-formats
       - run: brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py

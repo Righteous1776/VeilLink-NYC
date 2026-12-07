@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent validation of exact converted geometry, materials and payload inventory."""
-import json,hashlib,sys,struct,math
+import json,hashlib,sys,struct,math,zlib
 from pathlib import Path
 root=Path(sys.argv[1]);lock=json.loads(Path(__file__).with_name("v14-environment-lock.json").read_text())
 catalog=json.loads((root/"CATALOG.json").read_text())
@@ -10,6 +10,34 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def file(folder,row):
     name=row["path"];check(Path(name).name==name and name not in (".",".."),name)
     p=folder/name;check(p.is_file() and not p.is_symlink() and p.stat().st_size==row["bytes"] and digest(p)==row["sha256"],name)
+    return p
+# GPU payloads alone may use the existing lossless world block ABI.
+# Validate decoded bytes against the unchanged source-transcode manifest;
+# reject malformed headers, trailing bytes, bombs and wrong logical hashes.
+def gpu_file(folder,row):
+    name=row["path"];check(Path(name).name==name and name not in (".",".."),"GPU path")
+    p=folder/name;check(p.is_file() and not p.is_symlink(),"GPU file")
+    n=row["bytes"];size=p.stat().st_size
+    check(0<size<=n<=32*1024*1024,"GPU stored extent")
+    if size==n:
+        return file(folder,row)
+    block=256*1024;count=(n+block-1)//block
+    h=hashlib.sha256()
+    with p.open("rb") as f:
+        check(f.read(24)==struct.pack("<8sQII",b"NYCBLK01",n,block,count),"GPU block header")
+        table=f.read(count*16);check(len(table)==count*16,"GPU block table")
+        cursor=24+count*16
+        for i,(off,stored,plain) in enumerate(struct.iter_unpack("<QII",table)):
+            check(off==cursor and plain==min(block,n-i*block) and 0<stored<=plain and cursor+stored<=size,"GPU block extent")
+            b=f.read(stored);check(len(b)==stored,"GPU block read")
+            if stored==plain:data=b
+            else:
+                d=zlib.decompressobj(-15);data=d.decompress(b,plain+1)
+                check(d.eof and not d.unused_data and not d.unconsumed_tail,"GPU deflate stream")
+            check(len(data)==plain,"GPU decoded length")
+            h.update(data);cursor+=stored
+        check(cursor==size and not f.read(1),"GPU trailing bytes")
+    check(h.hexdigest()==row["sha256"],"GPU logical digest")
     return p
 expected={(x["id"],x["lod"]):x for x in lock["entries"]}
 check(catalog["schema"]==1 and len(catalog["models"])==len(expected),"catalog")
@@ -49,7 +77,7 @@ if (root/"GPU").exists():
             w=max(1,width>>i);h=max(1,height>>i);row=((w+3)//4)*16;n=row*((h+3)//4)
             check(m==dict(level=i,width=w,height=h,offset=offset,bytes=n,bytesPerRow=row),"GPU mip extent")
             offset+=n
-        check(offset==t["bytes"],"GPU byte count");file(folder,t);wanted.add("GPU/"+t["path"]);total+=offset
+        check(offset==t["bytes"],"GPU byte count");gpu_file(folder,t);wanted.add("GPU/"+t["path"]);total+=offset
     check(sources==set(ktx) and len(sources)==93 and total<=128*1024*1024,"GPU coverage")
     print("V14_ENVIRONMENT_GPU_VERIFY PASS",len(sources),total)
 elif "--require-gpu" in sys.argv:raise ValueError("missing GPU blocks")

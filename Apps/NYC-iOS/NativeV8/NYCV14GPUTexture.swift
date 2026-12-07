@@ -81,10 +81,17 @@ enum V14GPUTexture {
         try validate(entry)
         try require(entry.bytes<=byteBudget,"texture admission budget")
         let url=root.appendingPathComponent(entry.path)
-        let info=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
-        try require(info.isRegularFile==true && info.fileSize==entry.bytes,"texture file extent")
-        let data=try Data(contentsOf:url,options:.mappedIfSafe)
-        try require(data.count==entry.bytes && digest(data)==entry.sha256,"texture SHA256")
+        let info=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,let stored=info.fileSize,stored>0,stored<=entry.bytes else{throw Fault.invalid("texture file extent")}
+        // Preserve mapped raw reads. Compact environment assets use the
+        // already-audited lossless block codec; admission is by logical bytes.
+        let data:Data
+        if stored==entry.bytes{
+            data=try Data(contentsOf:url,options:.mappedIfSafe)
+            try require(data.count==entry.bytes && digest(data)==entry.sha256,"texture SHA256")
+        }else{
+            data=try V14BlockFile.verifiedData(url:url,expected:entry.bytes,maximum:32*1024*1024,sha256:entry.sha256)
+        }
         let format=try metalFormat(entry.format,sRGB:sRGB)
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:entry.width,height:entry.height,mipmapped:entry.mips.count>1)
         d.mipmapLevelCount=entry.mips.count

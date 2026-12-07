@@ -12,6 +12,8 @@ on:
       - 'Tools/CI/prepare-v14-infrastructure.py'
       - 'Tools/CI/convert-v14-infrastructure.mjs'
       - 'Tools/CI/*v14-environment*'
+      - 'Tools/CI/pack-world-v14.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift'
       - 'Tests/Native/VehicleDrawPlanHarness/main.swift'
       - 'Tests/Native/StandingPropHarness/main.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV14StandingProp.swift'
@@ -53,7 +55,9 @@ jobs:
       - run: node Tools/CI/convert-v14-environment.mjs Build/V14EnvironmentSource Build/V14Environment
       - run: node Tools/CI/transcode-v14-environment.mjs Build/V14Environment
       - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment --require-gpu
-      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure Build/V14Environment
+      - name: PREPACK-A lossless GPU candidate
+        run: python3 Tools/CI/pack-v14-environment-gpu.py Build/V14Environment Build/V14EnvironmentCompact Build/V14EnvironmentCompression.json
+      - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure Build/V14EnvironmentCompact
       - name: Verify real draw plans
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-plans
@@ -77,6 +81,16 @@ jobs:
           mv /tmp/v14-bollard.meshbin /tmp/v14-world/V14Environment/bollard/lod0/geometry.meshbin
           printf x >> /tmp/v14-world/V14SUVLOD2/suv/geometry/suv/lod2.meshbin
           if python3 Tools/CI/v14-release-vehicle-packs.py verify /tmp/v14-world; then exit 1; fi
+          GPU="$(find /tmp/v14-world/V14Environment/GPU -name '*.gpu' -print -quit)"
+          cp "$GPU" /tmp/v14-gpu-original
+          printf x >> "$GPU"
+          if python3 Tools/CI/verify-v14-environment.py /tmp/v14-world/V14Environment --require-gpu; then exit 1; fi
+          mv /tmp/v14-gpu-original "$GPU"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Environment-Compression-Evidence
+          path: Build/V14EnvironmentCompression.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-Unified-Vehicle-Packs
