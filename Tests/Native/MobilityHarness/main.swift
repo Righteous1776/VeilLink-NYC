@@ -323,3 +323,32 @@ check(!novaTuningGate.admit(conditioned,context:.gameplay),"held short trigger c
 _ = novaTuningGate.admit(novaCustom.condition(.init()),context:.gameplay)
 check(novaTuningGate.admit(conditioned,context:.gameplay),"neutral then intentional trigger accepted")
 print("V14 Nova Pro independent input tuning, default parity, response curve, short travel and rearm PASS")
+
+
+// NOVA PRO manual specifies independent left/right trigger stops.
+var asymmetricNova=V14NovaTuning(leftTriggerLimit:0.60,rightTriggerLimit:1,leftShortOverride:true,rightShortOverride:false)
+let asym=asymmetricNova.condition(.init(lt:0.55,rt:0.55))
+check(abs(asym.lt-1)<1e-9 && asym.rt<0.60,"independent LT short and RT full travel")
+asymmetricNova.leftShortOverride=false
+let calibrated=asymmetricNova.condition(.init(lt:0.60,rt:0.60))
+check(abs(calibrated.lt-1)<1e-9 && calibrated.rt<1,"independent physical max calibration")
+asymmetricNova.leftTriggerLimit = .nan
+check(asymmetricNova.condition(.init(lt:0.5)).lt.isFinite,"invalid calibration bounded")
+var buttonAudit=V14NovaButtonAudit()
+buttonAudit.begin("L4",now:10)
+check(!buttonAudit.sample(["A"],now:10.1),"menu activation press ignored")
+check(!buttonAudit.sample([],now:10.2),"audit arms after release")
+check(buttonAudit.sample(["Button A"],now:10.3),"reports system mapping")
+check(buttonAudit.observations["L4"]=="Button A" && buttonAudit.target==nil,"audit result not inferred hardware identity")
+buttonAudit.begin("R4",now:20)
+_ = buttonAudit.sample([],now:20.1)
+check(buttonAudit.sample(["Button B","Button B","Button X"],now:20.2),"duplicate aliases removed")
+check(buttonAudit.observations["R4"]=="Button B + Button X","reports actual multi-key output")
+buttonAudit.begin("Capture",now:30)
+_ = buttonAudit.sample([],now:30.1)
+check(buttonAudit.sample([],now:38),"reserved screenshot timeout")
+check(buttonAudit.observations["Capture"]=="No input reported","no claim of absent hardware")
+buttonAudit.begin("L4",now:40)
+buttonAudit.cancel()
+check(!buttonAudit.sample(["Button Y"],now:41),"cancel does not record or route")
+print("V14 NOVA PRO independent trigger and physical button audit PASS")
