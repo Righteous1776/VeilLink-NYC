@@ -33,6 +33,21 @@ inline V14SurfaceSample v14SurfaceSample(float2 p,float3 view,float enabled,text
     s.weight=.55f*(1-smoothstep(22.0f,85.0f,length(view)));
     return s;
 }
+// Smooth world-space variation, shared by coarse and full road geometry.
+// No screen-space noise or abrupt material boundaries during cell streaming.
+inline V14SurfaceSample v14RoadSurface(float2 p,float3 view,float enabled,
+    texture2d<float> patchedColor,texture2d<float> patchedNormal,texture2d<float> patchedARM,
+    texture2d<float> asphaltColor,texture2d<float> asphaltNormal,texture2d<float> asphaltARM){
+    V14SurfaceSample s=v14SurfaceSample(p,view,enabled,patchedColor,patchedNormal,patchedARM,4.0f);
+    if(s.weight<=0.0f)return s;
+    float region=smoothstep(.25f,.75f,roadNoise(p*.028f));
+    if(region<=.001f)return s;
+    V14SurfaceSample a=v14SurfaceSample(p,view,enabled,asphaltColor,asphaltNormal,asphaltARM,4.0f);
+    s.color=mix(s.color,a.color,region);
+    s.normal=normalize(mix(s.normal,a.normal,region)+float3(0,0,1e-5f));
+    s.arm=mix(s.arm,a.arm,region);
+    return s;
+}
 inline float3 v14SurfaceNormal(float3 n,V14SurfaceSample s,float amount){
     return normalize(n+float3(s.normal.x,0,-s.normal.y)*s.weight*amount);
 }

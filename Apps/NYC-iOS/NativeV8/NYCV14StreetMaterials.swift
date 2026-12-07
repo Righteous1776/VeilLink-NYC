@@ -12,7 +12,10 @@ final class V14StreetMaterials {
         ("materials/road-patched/arm.png",2006772,"0c2a7845a813ff2d935f6ef4be68e667221877a6d49ef465bdec00981cef4328",false),
         ("materials/sidewalk/color.jpg",1052909,"e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",true),
         ("materials/sidewalk/normal.jpg",1212387,"26c09320b3373da7f55edb8165562f16d36c07161c9c715787a09daf5910450c",false),
-        ("materials/sidewalk/arm.png",759432,"a3d96a561285a8849540c63a7ecceadb8c018ade5dcc6a8e1a3b1f4323102a14",false)
+        ("materials/sidewalk/arm.png",759432,"a3d96a561285a8849540c63a7ecceadb8c018ade5dcc6a8e1a3b1f4323102a14",false),
+        ("materials/Asphalt021/color.jpg",1352932,"647e31a384276f0410e1d569a233598cfcb5542f441be10a68f38126e33b2058",true),
+        ("materials/Asphalt021/normal.jpg",2135214,"07414fdb68cbf7977f3e24da03e5e7bc25a681b70946b9c94eede787692c4ebc",false),
+        ("materials/Asphalt021/arm.png",2014747,"96d95093875f08d36d10da05102880267c2136014dbb7c74a5bad58ab3ca0a73",false)
     ]
     private let fallback:MTLTexture
     private let slot=V14DynamicAssetSlot<[MTLTexture]>()
@@ -20,7 +23,7 @@ final class V14StreetMaterials {
     private var textures:[MTLTexture]=[]
     private var disabled=false
     var bytes:Int{fallback.allocatedSize+textures.reduce(0){$0+$1.allocatedSize}}
-    var authoredReady:Bool{textures.count==6}
+    var authoredReady:Bool{textures.count==Self.specs.count}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
         ([fallback]+textures).map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}
     }
@@ -43,8 +46,8 @@ final class V14StreetMaterials {
         guard !disabled,textures.isEmpty else{return}
         let device=self.device,root=self.root
         let result=slot.poll(key:"street",now:now,mayStart:pressure==0,admit:{
-            // Six full-size RGBA mip chains, image decode and upload scratch.
-            ledger.reserveAllocation(bytes:64*1024*1024,headroom:UInt64(os_proc_available_memory()))
+            // Nine full-size RGBA mip chains, image decode and upload scratch.
+            ledger.reserveAllocation(bytes:88*1024*1024,headroom:UInt64(os_proc_available_memory()))
         },load:{
             Result{
                 let loader=MTKTextureLoader(device:device)
@@ -59,20 +62,21 @@ final class V14StreetMaterials {
                     guard t.width==1024,t.height==1024,t.mipmapLevelCount>1 else{throw V8PackError.invalid("street texture extent "+name)}
                     result.append(t)
                 }
-                guard result.reduce(0,{$0+$1.allocatedSize})<=48*1024*1024 else{throw V8PackError.invalid("street GPU budget")}
+                guard result.reduce(0,{$0+$1.allocatedSize})<=64*1024*1024 else{throw V8PackError.invalid("street GPU budget")}
                 return result
             }
         })
         if let result{
             switch result{
-            case .success(let values):textures=values;journal.record("v14StreetMaterials","verified six material maps")
+            case .success(let values):textures=values;journal.record("v14StreetMaterials","verified nine material maps")
             case .failure(let error):disabled=true;slot.close();journal.record("v14StreetMaterials","procedural fallback "+String(describing:error))
             }
         }
     }
     func bind(_ encoder:MTLRenderCommandEncoder,enabled:Bool){
-        let active=enabled && textures.count==6
+        let active=enabled && textures.count==Self.specs.count
         for i in 0..<6{encoder.setFragmentTexture(active ? textures[i]:fallback,index:7+i)}
+        for i in 0..<3{encoder.setFragmentTexture(active ? textures[6+i]:fallback,index:16+i)}
         var state=SIMD4<Float>(active ? 1:0,0,0,0)
         encoder.setFragmentBytes(&state,length:16,index:14)
     }

@@ -210,7 +210,7 @@ inline float3 v13SurfaceNormal(float3 position,float3 normal,float height){
 }
 fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d<float> landUse [[texture(1)]],texture2d_array<float> posters [[texture(3)]],texture2d<float> wave [[texture(6)]],
     constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],
-    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]],constant float4 *reflectionGeo [[buffer(12)]],constant float4 *roadLights [[buffer(13)]],constant float4 &surfaceState [[buffer(14)]],texture2d<float> roadColor [[texture(7)]],texture2d<float> roadNormal [[texture(8)]],texture2d<float> roadARM [[texture(9)]],texture2d<float> sidewalkColor [[texture(10)]],texture2d<float> sidewalkNormal [[texture(11)]],texture2d<float> sidewalkARM [[texture(12)]]) {
+    const device float4 *materials [[buffer(8)]],constant float4 &urban [[buffer(9)]],constant float4 &atmosphere [[buffer(10)]],constant float *surfaceWater [[buffer(11)]],constant float4 *reflectionGeo [[buffer(12)]],constant float4 *roadLights [[buffer(13)]],constant float4 &surfaceState [[buffer(14)]],texture2d<float> roadColor [[texture(7)]],texture2d<float> roadNormal [[texture(8)]],texture2d<float> roadARM [[texture(9)]],texture2d<float> sidewalkColor [[texture(10)]],texture2d<float> sidewalkNormal [[texture(11)]],texture2d<float> sidewalkARM [[texture(12)]],texture2d<float> asphaltColor [[texture(16)]],texture2d<float> asphaltNormal [[texture(17)]],texture2d<float> asphaltARM [[texture(18)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
     if(in.legacy>.5f)return float4(lens?float3(.83,.82,.78):in.color,1);
     if(lens){
@@ -355,7 +355,7 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
         if(n.y>.85f){
             float reflectionWeight=0;
             float wetness=v14RoadWetness(p.xz,surfaceWater,e,atmosphere.z>.5f);
-            V14SurfaceSample surface=v14SurfaceSample(p.xz,in.viewVector,surfaceState.x,roadColor,roadNormal,roadARM,4.0f);
+            V14SurfaceSample surface=v14RoadSurface(p.xz,in.viewVector,surfaceState.x,roadColor,roadNormal,roadARM,asphaltColor,asphaltNormal,asphaltARM);
             float3 road=roadRadiance(p.xz,n,in.viewVector,vis,wetness,reflectionWeight,e,urban.x,urban.w,surface);
             road+=base*(v9LocalLights(in.localPosition,n,lamps)+v14RoadHeadlights(in.localPosition,n,roadLights,e));
             return float4(v9Fog(road,in.viewVector,e),1-reflectionWeight);
