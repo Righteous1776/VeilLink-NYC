@@ -1362,7 +1362,12 @@ private struct NYCV8SessionScreen: View {
                             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("nyc.settings.title")
                         Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength:4)
+                    // Language is a fixed header control: it must remain reachable
+                    // in a short landscape viewport, even at the end of the list.
+                    Picker(tr("Language"),selection:$languageRaw){
+                        ForEach(V14Language.allCases,id:\.rawValue){item in Text(item.label).tag(item.rawValue)}
+                    }.pickerStyle(.segmented).frame(width:158).accessibilityIdentifier("nyc.settings.language")
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
                         .accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                 }
@@ -1409,9 +1414,6 @@ private struct NYCV8SessionScreen: View {
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
-                        Picker(tr("Language"),selection:$languageRaw){
-                            ForEach(V14Language.allCases,id:\.rawValue){item in Text(item.label).tag(item.rawValue)}
-                        }.pickerStyle(.segmented).accessibilityIdentifier("nyc.settings.language")
                         Picker(tr("Vehicle type"),selection:$paintVehicle){
                             ForEach(V14PaintVehicle.allCases,id:\.rawValue){item in Text(tr(item.label)).tag(item)}
                         }.pickerStyle(.segmented).accessibilityIdentifier("nyc.settings.paintMode")
