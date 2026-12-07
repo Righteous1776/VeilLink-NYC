@@ -2080,7 +2080,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var loadPolicy=V13LoadPolicy()
     private var lastAdmissions=4
     private var retryRenderAt:Double=0
+    private var lastStartupBlockLog:Double = -100
+    // Rate-limited, session-scoped diagnostics before a command exists.
+    // Never fake a GPU receipt or change the startup timeout.
+    private func startupBlocked(_ reason:String){
+        let phase=model.journal.currentPhase()
+        guard phase != .firstFrame && phase != .running && phase != .failed && phase != .suspended else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        guard now-lastStartupBlockLog>=1 else{return};lastStartupBlockLog=now
+        let ledger=model.journal.resources.snapshot()
+        let headroom=UInt64(os_proc_available_memory())
+        logger.notice("V14_STARTUP_BLOCKED session=\(self.model.journal.session,privacy:.public) reason=\(reason,privacy:.public) headroom=\(headroom,privacy:.public) allocationTickets=\(ledger.allocationTickets ?? 0,privacy:.public) reserved=\(ledger.allocationReservedBytes ?? 0,privacy:.public) unfinishedIO=\(ledger.unfinishedIO,privacy:.public) furniture=\(self.furnitureRenderer?.ready == true,privacy:.public) trees=\(self.treeRenderer?.ready == true,privacy:.public) person=\(self.personRenderer?.ready == true,privacy:.public)")
+    }
     private func deferResourceFrame(now:Double,urgent:Bool){
+        startupBlocked(urgent ? "GPU allocation failed":"GPU allocation deferred")
         if simulation.candidate{
             model.frameGovernor.deferFrame()
             retryRenderAt=max(retryRenderAt,now+0.08)
@@ -2456,9 +2469,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
+        // Asset results own allocation reservations until the render owner
+        // consumes them. Service that mailbox BEFORE drawable, frame-slot,
+        // simulation-snapshot, backoff or allocation gates. Otherwise a full
+        // ledger can prevent the frame which would release its own tickets.
+        furnitureRenderer?.serviceBootstrap()
+        treeRenderer?.serviceBootstrap()
+        personRenderer?.serviceBootstrap()
+        furnitureRenderer?.serviceAuthoredReplies(start:false)
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         if simulation.candidate && CACurrentMediaTime()<retryRenderAt{model.frameGovernor.skipRetryTick();return}
-        guard frames.wait(timeout:.now()) == .success else {model.frameGovernor.skip();return}
+        guard frames.wait(timeout:.now()) == .success else {startupBlocked("frame slots busy");model.frameGovernor.skip();return}
         var submitted = false
         defer {
             if !submitted {
@@ -2467,7 +2488,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = queue.makeCommandBuffer() else { return }
+              let command = queue.makeCommandBuffer() else {startupBlocked("drawable or command unavailable");return}
         let now = CACurrentMediaTime()
         let dt = lastTime.map { now-$0 } ?? 0
         lastTime = now
@@ -2515,6 +2536,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 pressureLevel:pressureLevel,facadeComparison:facadeComparison)
         }
         guard let frame else{
+            startupBlocked("waiting simulation snapshot")
             let cadence=model.frameGovernor.applyConstraints(canPromote:false,thermal:thermal,pressure:pressureLevel,lowPower:lowPower,reason:"waitingSimulation",admissions:slots)
             if view.preferredFramesPerSecond != cadence.fps{view.preferredFramesPerSecond=cadence.fps}
             return
@@ -2586,7 +2608,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         func reserveAllocation(_ bytes:Int)->(() -> Void)?{
             guard simulation.candidate else{return {}}
             guard model.journal.accepts(frameEpoch),let finish=model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{
-                allocationDeferred=true;return nil
+                allocationDeferred=true;startupBlocked("allocation denied bytes=\(bytes)");return nil
             }
             return finish
         }
@@ -2685,7 +2707,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Never synchronously dispatch a native query from the render thread.
         let camera:V12CameraSnapshot
         if separateSimulation {
-            guard let sampled=frame.camera else{return}
+            guard let sampled=frame.camera else{startupBlocked("waiting candidate camera");return}
             camera=sampled
         }else{camera=simulation.legacyCamera(frame,dt:timestep)}
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,camera.yaw)
@@ -2794,7 +2816,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
             fatal("Shadow depth target allocation or encoding failed");return
         }
-        guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        guard let encoder = command.makeRenderCommandEncoder(descriptor:pass) else {startupBlocked("render encoder unavailable");return}
         encoder.setFragmentTexture(shadow,index:0)
         encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setFragmentTexture(urbanEnvironment.landUse,index:1)
@@ -3120,7 +3142,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let proofBuild=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""
         let hasLines = count3D > 0
         let semaphore = frames
-        guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{return}
+        guard let receipt=model.journal.beginGPUFrame(epoch:frameEpoch) else{startupBlocked("GPU journal admission denied");return}
         let journal=model.journal
         let photo=separateSimulation && !libertyCapture && !facadeComparison && resourcesReady && issue==nil ?
             encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:cameraMode.w>0.5,
