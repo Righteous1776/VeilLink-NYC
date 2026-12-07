@@ -352,3 +352,50 @@ buttonAudit.begin("L4",now:40)
 buttonAudit.cancel()
 check(!buttonAudit.sample(["Button Y"],now:41),"cancel does not record or route")
 print("V14 NOVA PRO independent trigger and physical button audit PASS")
+
+
+// P0: one-to-one gameplay mapping and corruption recovery.
+var customMap=V14NovaMapping()
+customMap.assign(physical:4,logical:0)
+check(customMap.map(.ls) == .a && customMap.map(.a) == .ls,"swap prevents conflicts")
+check(customMap.map([.ls,.menu,.left]) == [.a,.menu,.left],"reserved keys unchanged")
+check(V14NovaMapping(customMap.stored)==customMap,"mapping round trip")
+check(V14NovaMapping("0:0:2:3:4:5")==V14NovaMapping(),"invalid duplicate mapping reset")
+check(customMap.physicalLabel(for:0)=="L3","mapped prompt")
+var calibrationRun=V14NovaCalibrationRun()
+calibrationRun.begin(now:0)
+for i in 0...60{calibrationRun.sample(.init(lx:0.04,ly:-0.03,rx:0.02,ry:0.01),now:Double(i)/60)}
+check(calibrationRun.stage==2,"stable baseline accepted")
+for i in 1...360{
+    let a=Double(i)*2*Double.pi/60
+    calibrationRun.sample(.init(lx:0.04+0.90*cos(a),ly:-0.03+0.90*sin(a),rx:0.02+0.85*cos(a),ry:0.01+0.85*sin(a)),now:1+Double(i)/60)
+}
+check(calibrationRun.stage==0 && calibrationRun.result != nil,"complete sweep accepted")
+if let c=calibrationRun.result{
+    check(c.correct(.init(lx:0.04,ly:-0.03,rx:0.02,ry:0.01)).analogNeutral,"calibrated drift neutral")
+    let v=c.correct(.init(lx:1,ly:1))
+    check(hypot(v.lx,v.ly)<=1.000001,"radial saturation")
+}
+var badCalibration=V14NovaCalibrationRun()
+badCalibration.begin(now:0)
+for i in 0...60{badCalibration.sample(.init(lx:i%2==0 ? 0:0.3),now:Double(i)/60)}
+check(badCalibration.stage==0 && badCalibration.result==nil,"unstable center rejected")
+var incompleteCalibration=V14NovaCalibrationRun()
+incompleteCalibration.begin(now:0)
+for i in 0...60{incompleteCalibration.sample(.init(),now:Double(i)/60)}
+for i in 1...360{incompleteCalibration.sample(.init(lx:1),now:1+Double(i)/60)}
+check(incompleteCalibration.result==nil && incompleteCalibration.stage==0,"incomplete sweep rejected")
+var novaTiming=V14NovaTiming()
+check(!novaTiming.sample(1),"first interval excluded")
+check(!novaTiming.sample(1.016),"ordinary poll")
+check(novaTiming.sample(1.2) && novaTiming.gaps==1 && novaTiming.samples==2,"gap forces rearm")
+check(abs(novaTiming.mean-0.1)<1e-9,"poll mean")
+var roadFeel=V14NovaRoadFeel()
+let sedanPulse=roadFeel.pulses(mode:.sedan,now:0,speed:10,impact:nil,strength:1)
+roadFeel.reset()
+let bikePulse=roadFeel.pulses(mode:.motorcycle,now:0,speed:10,impact:nil,strength:1)
+check(!sedanPulse.isEmpty && bikePulse.count==2 && sedanPulse != bikePulse,"distinct mobility road textures")
+check(roadFeel.pulses(mode:.motorcycle,now:0.1,speed:10,impact:nil,strength:1).isEmpty,"road texture rate limited")
+check(!roadFeel.pulses(mode:.motorcycle,now:0.2,speed:5,impact:.impact,strength:1).isEmpty,"collision event preempts texture cadence")
+check(roadFeel.pulses(mode:.motorcycle,now:1,speed:5,impact:nil,strength:0).isEmpty,"zero rumble strength")
+print("V14 P0 mapping, Hall calibration, timing watchdog and road-feel regression PASS")
