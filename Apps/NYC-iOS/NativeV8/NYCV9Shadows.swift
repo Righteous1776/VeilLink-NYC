@@ -92,9 +92,29 @@ final class V9ShadowRenderer {
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:count)
             }
             e.setRenderPipelineState(mesh)
+            // Orthographic light frustum matches v9ShadowClip exactly.
+            // Conservative AABB projection: reject only boxes wholly beyond
+            // a clip plane. Unavailable/degenerate bounds keep original draws.
+            let sun=SIMD3<Float>(env.sun.x,env.sun.y,env.sun.z)
+            let cross=simd_cross(SIMD3<Float>(0,1,0),sun)
+            let basisValid=simd_length_squared(cross)>1e-8 && simd_length_squared(sun).isFinite
+            let right=basisValid ? simd_normalize(cross):.zero
+            let up=simd_cross(sun,right)
+            func outside(_ chunk:V8LineChunk)->Bool{
+                guard basisValid,let b=chunk.shadowBounds else{return false}
+                let offset=SIMD3<Float>(Float(chunk.id.x)*64-u.x,-60,Float(chunk.id.z)*64-u.y)
+                let center=(b.lo+b.hi)*0.5+offset
+                let half=(b.hi-b.lo)*0.5
+                func excludes(_ axis:SIMD3<Float>,_ bound:Float)->Bool{
+                    let c=simd_dot(center,axis)
+                    let r=simd_dot(half,SIMD3(abs(axis.x),abs(axis.y),abs(axis.z)))
+                    return c.isFinite && r.isFinite && abs(c)-r>bound+0.25
+                }
+                return excludes(right,220) || excludes(up,220) || excludes(sun,500)
+            }
             func submit(_ chunks:[V8LineChunk],_ buffers:[V8CellID:MTLBuffer]){
                 for chunk in chunks {
-                    guard let buffer=buffers[chunk.id],!chunk.vertices.isEmpty else{continue}
+                    guard let buffer=buffers[chunk.id],!chunk.vertices.isEmpty,!outside(chunk) else{continue}
                     var origin=SIMD2<Float>(Float(chunk.id.x)*64,Float(chunk.id.z)*64)
                     e.setVertexBuffer(buffer,offset:0,index:0);e.setVertexBytes(&origin,length:8,index:2)
                     e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)

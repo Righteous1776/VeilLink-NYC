@@ -355,13 +355,20 @@ final class V12ActorSimulation {
             let entry:(V12PedestrianRoute)->Bool = {r in
                 nyc_traffic_try_crossing_entry(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
             }
-            if accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true) {
+            let crossingsAccepted=accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true)
+            if crossingsAccepted {
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
                 let parkedObstacles=obstacles.dropFirst(playerRadius>0 ? 1:0).map{V13PedestrianObstacle(x:Double($0.x),z:Double($0.z),radius:Double($0.radius))}
                 assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,parkedObstacles:parkedObstacles,reserveCrossing:entry)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 stepped=true
-            }else{error="Traffic obstacle or active crossing snapshot rejected"}
+                if error?.hasPrefix("Traffic snapshot rejected:")==true {error=nil}
+            }else{
+                // Distinguish input validation from lease conflicts; do not
+                // silently discard active crossings or advance either population.
+                error=accepted == 0 ? "Traffic snapshot rejected: obstacles count=\(obstacles.count)" :
+                    "Traffic snapshot rejected: active crossing conflict tick=\(nyc_traffic_stats(assets.traffic).tick) active=\(assets.pedestrians?.crossingCount ?? 0)"
+            }
         }
         trafficStats=nyc_traffic_stats(assets.traffic)
         let signalCount=signalBuffer.withUnsafeMutableBufferPointer{Int(nyc_traffic_copy_signals(assets.traffic,stats.x,stats.z,$0.baseAddress,UInt32($0.count)))}

@@ -159,6 +159,14 @@ struct NYCTraffic {
     struct Crossing {double minX,maxX,minZ,maxZ;};
     std::array<Crossing,96> crossings{};
     size_t crossingCount=0;
+    // The same conservative hull rule governs both crossing lease renewal
+    // and connector admission. Otherwise a new connector can invalidate a
+    // previously admitted pedestrian lease and freeze the owner on its next tick.
+    static bool crossingConflicts(const Crossing&r,const Curve&v,double radius){
+        const double extra=std::max(0.0,radius-2.2);
+        return r.minX-extra<=v.maxX&&r.maxX+extra>=v.minX&&
+               r.minZ-extra<=v.maxZ&&r.maxZ+extra>=v.minZ;
+    }
     static bool contains(const Crossing&r,double x,double z){
         return x>=r.minX&&x<=r.maxX&&z>=r.minZ&&z<=r.maxZ;
     }
@@ -332,6 +340,10 @@ struct NYCTraffic {
                 for(const auto& choice:ranked){
                     const uint32_t k=choice.second;
                     const auto&curve=curves[k];bool clear=true;
+                    for(size_t lease=0;lease<crossingCount;++lease){
+                        if(crossingConflicts(crossings[lease],curve,radius(c.id))){clear=false;break;}
+                    }
+                    if(!clear)continue;
                     // Check each sampled swept segment against player/parked
                     // footprints before acquiring the existing junction reservation.
                     for(int a=1;a<=16;++a){
@@ -643,7 +655,7 @@ extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double 
         if(NYCTraffic::contains(expanded,p.x,p.z))return 0;
         if(c.link>=0){
             const auto&v=t->curves[size_t(c.link)];
-            if(expanded.minX<=v.maxX&&expanded.maxX>=v.minX&&expanded.minZ<=v.maxZ&&expanded.maxZ>=v.minZ)return 0;
+            if(NYCTraffic::crossingConflicts(r,v,t->radius(c.id)))return 0;
         }
     }
     t->crossings[t->crossingCount++]=r;return 1;

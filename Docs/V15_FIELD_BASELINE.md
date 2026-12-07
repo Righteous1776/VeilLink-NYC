@@ -1,0 +1,14 @@
+# V15 first engineering increment — 2026-12-08
+
+V14 device commit: f7fb5984248eb0ace1e04d99e412520984a21861. Owner device: iPhone14,2 / iOS 26.0.1. Three exports, two unique current session IDs. Requested 60, adaptive 30, render scale 100, shadow 2048. Long-session repeated traffic snapshot rejection; traffic tick 7565 stalls while world tick advances. 
+
+## Changes in this candidate
+- Native traffic: connector admission and crossing renewal share conservative hull conflict rule. Regression reproduces previously mismatched hull/centerline case and checks tick continuity and clearance after release.
+- Actor owner: distinguish obstacle validation and active crossing conflict; clear transient error after successful simulation step. No bypass of conflict checks, no actor reset.
+- Metal: cache decoded chunk AABBs and conservatively skip shadow mesh chunks wholly outside the existing light clip volume. Same shadow resolution, projection, material and receiver; no change to main color pass. Missing/invalid bounds fall back to original submission.
+- Frame governor: submission backpressure interrupts promotion window; repeated consecutive skips demote 60 Hz. Existing thermal/memory gates and explicit quality settings unchanged. Regression added to A15 harness.
+
+## Evidence and gates
+These are source changes; C++ and Swift regression harnesses must execute, Apple SDK and GPU visual parity must be checked. Original field freeze may also have other causes (including invalid obstacles or persisted conflicts); do not claim device root-cause closure. Verify legacy and candidate paths, resume, parking, crossings, rainy streets, indoor transitions, and frame pacing with fresh Blackbox. No IPA authorized; no change to assets, default version or quality.
+
+V15 50% target comprises full simulation reliability + Metal optimization + partial scheduling. This increment is not a 50% completion receipt. Remaining: live reproduction and recovery, per-pass GPU profiling, broader batching/culling/overdraw, power and queue analysis, device acceptance.

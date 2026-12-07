@@ -172,6 +172,24 @@ int main(){
     for(int i=0;i<100;++i)nyc_traffic_step(crossingLease,0,0,.1);
     assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
     nyc_traffic_destroy(crossingLease);
+    // Regression: the corner of a conservative connector hull can overlap
+    // an active crossing even when every sampled centerline segment misses it.
+    // New connector admission must not invalidate the renewed lease.
+    auto* symmetric=nyc_traffic_create(connected,2);assert(symmetric);
+    assert(nyc_traffic_set_links(symmetric,&link,1));
+    NYCTrafficCheckpointCar atEnd{0,1,0,0,-1,100,0,0};
+    assert(nyc_traffic_restore(symmetric,&bm,&atEnd,1));
+    for(int i=0;i<120;++i){
+        nyc_traffic_clear_crossings(symmetric);
+        assert(nyc_traffic_try_crossing(symmetric,0,7,0,8));
+        nyc_traffic_step(symmetric,0,0,.1);
+        assert(nyc_traffic_completed_turns(symmetric)==0);
+    }
+    assert(nyc_traffic_stats(symmetric).tick==120);
+    nyc_traffic_clear_crossings(symmetric);
+    for(int i=0;i<150;++i)nyc_traffic_step(symmetric,0,0,.1);
+    assert(nyc_traffic_completed_turns(symmetric)>0);
+    nyc_traffic_destroy(symmetric);
     auto* fleet=nyc_traffic_create(lanes,3);assert(fleet);
     nyc_traffic_enable_fleet(fleet,1);
     assert(nyc_traffic_vehicle_kind(12,1)==3&&nyc_traffic_vehicle_kind(7,1)==2&&nyc_traffic_vehicle_kind(5,1)==1);

@@ -57,8 +57,16 @@ struct V13LoadPolicy {
 // Cadence requests, not measured FPS guarantees. No resolution or shader changes.
 struct V10FramePolicy {
     private(set) var fps=30
-    private var good=0,bad=0
+    private var good=0,bad=0,consecutiveSkips=0
+    // A missed submission is not evidence of a continuous headroom window.
+    // Bounded repeated skips also demote an already promoted cadence.
+    mutating func noteBackpressure(){
+        good=0
+        consecutiveSkips=min(4,consecutiveSkips+1)
+        if fps==60 && consecutiveSkips>=4{fps=30;bad=0}
+    }
     mutating func observe(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool,promotionFrames:Int=120) {
+        consecutiveSkips=0
         if thermal>=2 || pressure>0 || !canPromote {fps=30;good=0;bad=0;return}
         // Missing GPU timings must not count toward a continuous promotion window.
         guard cpu.isFinite,gpu.isFinite,cpu>=0,gpu>=0 else{good=0;return}
@@ -121,7 +129,7 @@ final class V10FrameGovernor {
         return .init(fps:effectiveFPS,generation:generation)
     }
     func submit(){lock.lock();submitted &+= 1;lock.unlock()}
-    func skip(){lock.lock();backpressure &+= 1;lock.unlock()}
+    func skip(){lock.lock();backpressure &+= 1;policy.noteBackpressure();lock.unlock()}
     func complete(cpu:Double,gpu:Double,thermal:Int,pressure:UInt32,canPromote:Bool,generation evidence:UInt64?=nil){
         lock.lock();defer{lock.unlock()}
         completed &+= 1

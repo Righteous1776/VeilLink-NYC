@@ -52,8 +52,19 @@ struct V8LineChunk {
     let materialIDs:[UInt16]
     let materialTable:[V11MaterialDescriptor]
     let attributes:Data
+    // Immutable local bounds are built once with the decoded chunk, never
+    // by scanning mesh vertices on the render thread for each shadow pass.
+    let shadowBounds:(lo:SIMD3<Float>,hi:SIMD3<Float>)?
     init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data()){
         self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable;self.attributes=attributes
+        var lo=SIMD3<Float>(repeating:.infinity),hi=SIMD3<Float>(repeating:-.infinity)
+        var finite = !vertices.isEmpty
+        for v in vertices {
+            if !v.x.isFinite || !v.y.isFinite || !v.z.isFinite {finite=false;break}
+            lo=SIMD3(min(lo.x,v.x),min(lo.y,v.y),min(lo.z,v.z))
+            hi=SIMD3(max(hi.x,v.x),max(hi.y,v.y),max(hi.z,v.z))
+        }
+        shadowBounds=finite ? (lo,hi):nil
     }
     // GPU callers still use geometry bytes. Streaming accounts for the sidecar separately.
     var bytes: Int { vertices.count * MemoryLayout<SIMD4<Float>>.stride }

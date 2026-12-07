@@ -90,3 +90,16 @@ deferred.deferFrame();deferred.skipRetryTick()
 for _ in 0..<130{deferred.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:old.generation)}
 check(deferred.snapshot().adaptiveFPS==30 && deferred.snapshot().deferredFrames==1 && deferred.snapshot().retrySkippedTicks==1,"deferred frame invalidates evidence")
 print("V13 PERF10 quality opt-in, profile differentiation and render deferral PASS")
+
+var skipped=V10FramePolicy()
+for _ in 0..<119{skipped.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+skipped.noteBackpressure()
+skipped.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)
+check(skipped.fps==30,"skipped submission breaks promotion streak")
+for _ in 0..<119{skipped.observe(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true)}
+check(skipped.fps==60,"fresh uninterrupted promotion")
+for _ in 0..<3{skipped.noteBackpressure()}
+check(skipped.fps==60,"transient backpressure tolerated")
+skipped.noteBackpressure()
+check(skipped.fps==30,"repeated submission skips demote")
+print("V15 backpressure cadence regression PASS")
