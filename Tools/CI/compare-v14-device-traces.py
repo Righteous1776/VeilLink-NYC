@@ -22,8 +22,11 @@ def percentile(hist,p):
 def transition_report(active):
     # An outdoor plateau is qualified only after ten seconds of continuous
     # outdoor residency; use a five-second tail, not immediate unload spikes.
-    groups=[]
+    groups=[];prior=None
     for s in active:
+        if prior is not None and (s["epoch"]!=prior["epoch"] or abs(s["elapsed"]-s["duration"]-prior["elapsed"])>=.001):
+            return dict(passGate=False,reason="interrupted transition recording")
+        prior=s
         d=s.get("sceneDomain")
         if d not in ("indoor","outdoor"):
             return dict(passGate=False,reason="missing published scene domain")

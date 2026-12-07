@@ -538,7 +538,7 @@ let memoryDecoded=try JSONDecoder().decode(V12DeviceTrace.MemoryLedger.self,from
 precondition(memoryDecoded.valid && memoryDecoded.peakTrackedGPURetiredBytes==400)
 print("V13 PERF10 memory ledger sample: reservation and retired resource Codable evidence PASS")
 
-// Completion is publish-after-release, not merely an eventual deallocation.
+// Completion releases its reservation at consumption, not while a ready reply is unclaimed.
 let bootstrapLedger=V12ResourceAuthority()
 let bootstrapLoader=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:{bytes in
     bootstrapLedger.reserveAllocation(bytes:bytes,headroom:0)
@@ -556,7 +556,34 @@ precondition(bootstrapReply != nil,"bootstrap worker did not complete")
 let bootstrapValue=try bootstrapReply!.get()
 precondition(bootstrapValue==42 && bootstrapLedger.snapshot().allocationTickets==0)
 precondition(bootstrapLoader.poll()==nil,"terminal reply must be consumed exactly once")
-print("V13 PERF10 bootstrap publish-after-release regression PASS")
+print("V14 bootstrap consumption releases reservation PASS")
+let heldLedger=V12ResourceAuthority()
+func heldLoader()->V13BootstrapLoader<Int>{
+    V13BootstrapLoader(candidate:true,estimate:{.success(4096)},admit:{heldLedger.reserveAllocation(bytes:$0,headroom:0)},load:{.success(7)})
+}
+func drainBootstrapLane(){
+    let marker=V13BootstrapLoader<Int>(candidate:false,estimate:{.success(1)},admit:nil,load:{.success(99)})
+    var value:Result<Int,Error>?
+    let deadline=ProcessInfo.processInfo.systemUptime+5
+    while value==nil && ProcessInfo.processInfo.systemUptime<deadline{
+        value=marker.poll()
+        if value==nil{Thread.sleep(forTimeInterval:0.005)}
+    }
+    precondition((try? value?.get())==99)
+}
+let held=heldLoader()
+precondition(held.poll()==nil)
+drainBootstrapLane()
+precondition(heldLedger.snapshot().allocationReservedBytes==4096)
+held.cancel();held.cancel()
+precondition(heldLedger.snapshot().allocationTickets==0 && held.poll()==nil)
+var abandoned:V13BootstrapLoader<Int>?=heldLoader()
+precondition(abandoned?.poll()==nil)
+drainBootstrapLane()
+precondition(heldLedger.snapshot().allocationReservedBytes==4096)
+abandoned=nil
+precondition(heldLedger.snapshot().allocationTickets==0)
+print("V14 ready-but-unclaimed bootstrap reservation, cancellation and destruction PASS")
 
 // Legacy and candidate bootstrap jobs must share one bounded heavy-load lane.
 let bootstrapConcurrencyLock=NSLock()

@@ -497,7 +497,7 @@ final class V13BootstrapLoader<Asset> {
     private let lock=NSLock()
     private var running=false,terminal=false,cancelled=false
     private var nextAttempt:Double=0
-    private var reply:Result<Asset,Error>?
+    private var reply:(Result<Asset,Error>,(() -> Void)?)?
     private let worker:DispatchQueue
     private let estimate:()->IntResult
     private let admit:((Int)->(() -> Void)?)?
@@ -523,12 +523,15 @@ final class V13BootstrapLoader<Asset> {
     // A running synchronous decoder is allowed to finish, but must release
     // its reservation and can never publish to an obsolete consumer.
     func cancel(){
-        lock.lock();cancelled=true;terminal=true;reply=nil;lock.unlock()
+        lock.lock();cancelled=true;terminal=true
+        let finish=reply?.1;reply=nil;lock.unlock()
+        finish?()
     }
+    deinit{cancel()}
     private var isCancelled:Bool{lock.lock();defer{lock.unlock()};return cancelled}
     func poll(now:Double=ProcessInfo.processInfo.systemUptime)->Result<Asset,Error>?{
         lock.lock()
-        if let result=reply{reply=nil;lock.unlock();return result}
+        if let result=reply{reply=nil;lock.unlock();result.1?();return result.0}
         guard now.isFinite,!terminal,!running,now>=nextAttempt else{lock.unlock();return nil}
         running=true;lock.unlock()
         worker.async{[weak self] in
@@ -543,12 +546,11 @@ final class V13BootstrapLoader<Asset> {
                         self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
                         self.lock.unlock();return
                     }
-                    // Publish the result only after the creation reservation
-                    // has been released; the reply is already resident now.
+                    // A completed but unclaimed asset still consumes memory.
+                    // Keep its reservation until poll, cancel or destruction.
                     guard !self.isCancelled else{finish();self.finishCancelled();return}
                     let result=self.loadBounded()
-                    finish()
-                    self.complete(result)
+                    self.complete(result,finish:finish)
                 }
             }else if !self.isCancelled{self.complete(self.loadBounded())}
             else{self.finishCancelled()}
@@ -556,9 +558,12 @@ final class V13BootstrapLoader<Asset> {
         return nil
     }
     private func finishCancelled(){lock.lock();running=false;lock.unlock()}
-    private func complete(_ result:Result<Asset,Error>){
-        lock.lock();defer{lock.unlock()}
-        if !cancelled{reply=result};terminal=true;running=false
+    private func complete(_ result:Result<Asset,Error>,finish:(()->Void)?=nil){
+        lock.lock()
+        let discard=cancelled
+        if !discard{reply=(result,finish)}
+        terminal=true;running=false;lock.unlock()
+        if discard{finish?()}
     }
 }
 /// Single asynchronous candidate slot. Render owner supplies desired key and

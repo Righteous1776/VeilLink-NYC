@@ -48,6 +48,12 @@ class Comparison(unittest.TestCase):
         r=m.compare(a,b,policy);self.assertTrue(r["comparisonPass"]);self.assertEqual(r["candidate"]["transitionEvidence"]["cycles"],3)
         for s in b["deviceTrace"]["samples"][100:]:s["metalAllocated"]=50*1024*1024
         self.assertFalse(m.compare(a,b,policy)["comparisonPass"])
+    def test_transition_discontinuity_rejected(self):
+        rows=fixture("b",800)["deviceTrace"]["samples"][1:]
+        for i,s in enumerate(rows):
+            s["sceneDomain"]="indoor" if any(lo<=i<hi for lo,hi in [(20,25),(45,50),(70,75)]) else "outdoor"
+        self.assertTrue(m.transition_report(rows)["passGate"])
+        self.assertFalse(m.transition_report(rows[:40]+rows[41:])["passGate"])
     def test_missing_transition_evidence_is_not_pass(self):
         a,b=fixture("a",1000),fixture("b",800)
         self.assertFalse(m.compare(a,b,{**meta,"requireTransitionEvidence":True})["comparisonPass"])
