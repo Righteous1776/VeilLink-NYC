@@ -110,17 +110,17 @@ final class V10PersonRenderer{
         guard let cockpitVS=library.makeFunction(name:"nycV14FlightCockpitVertex"),let cockpitFS=library.makeFunction(name:"nycV13CockpitFragment") else{throw V8PackError.invalid("Flight cockpit shader")}
         d.vertexFunction=cockpitVS;d.fragmentFunction=cockpitFS
         flightCockpitPipeline=try device.makeRenderPipelineState(descriptor:d)
-        let admission:((Int)->(() -> Void)?)?
+        let admission:((Int)->V13BootstrapReservation?)?
         if let reserve,let reserveBootstrap{
             admission={bytes in
                 guard let permit=reserve(0) else{return nil}
                 guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
-                return {finish();permit.finish()}
+                return .init(completed:{permit.finish()},release:{finish();withExtendedLifetime(permit){}})
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
             Result{try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])}
-        },admit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
+        },admit:nil,trackedAdmit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
         _=loader.poll()
     }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
