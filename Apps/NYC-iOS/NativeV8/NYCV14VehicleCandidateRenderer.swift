@@ -38,6 +38,9 @@ final class V14VehicleCandidateRenderer {
         }
         return result
     }
+    func mobilityOverrides(asset:V14VehicleDrawPlan.MobilityAsset,wheel:Double,crank:Double,rotor:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
+        try V14VehicleDrawPlan.mobilityOverrides(asset:asset,nodes:plan.nodes,wheel:wheel,crank:crank,rotor:rotor)
+    }
     func sedanOverrides(steering:Float,wheel:Float,pitch:Double,roll:Double,heave:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
         guard steering.isFinite && wheel.isFinite else{throw V14VehicleDrawPlan.Fault.invalid("nonfinite drive state")}
         typealias M=V14VehicleDrawPlan.Matrix

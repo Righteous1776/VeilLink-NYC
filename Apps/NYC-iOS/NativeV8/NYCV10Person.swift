@@ -219,18 +219,18 @@ final class V10PersonRenderer{
         }
         return a.index.vertices/3*(instances.count/2+liveIDs.count)
     }
-    func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool,paint:Int=5)->Int{
+    func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool,paint:Int=5,externalVehicle:Bool=false)->Int{
         guard let a=assets,visible else{return 0}
         var u=params,m=mode,h=SIMD4<Float>(Float.pi-Float(ride.heading),-Float(ride.lean),Float(ride.wheel),Float(ride.crank))
         var type:UInt32=motor ? 1:0
-        let count=motor ? a.rideIndex.motorcycle.vertices:a.rideIndex.bike.vertices
+        let count=externalVehicle ? 0:(motor ? a.rideIndex.motorcycle.vertices:a.rideIndex.bike.vertices)
         encoder.setRenderPipelineState(ridePipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(motor ? a.motorcycle:a.bike,offset:0,index:0)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
         var offset=SIMD4<Float>(0,mode.y,0,Float(max(0,min(11,paint))))
         encoder.setVertexBytes(&offset,length:16,index:6)
         encoder.setVertexBytes(&h,length:16,index:5);encoder.setVertexBytes(&type,length:4,index:4)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        if count>0{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)}
         // First-person rider sees the original bike/motorcycle mesh, never
         // the rider's own head or torso clipping through the eye.
         if mode.z<0{return count/3}

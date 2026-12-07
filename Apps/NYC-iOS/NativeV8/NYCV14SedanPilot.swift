@@ -28,8 +28,8 @@ enum V14SedanPilot {
             let seat=V13SedanCamera.offset(encoded:mode.x)
             return .init(seat.x,mode.y-mode.z,seat.y)
         }
-        let d=max(2.5,mode.z)
-        return .init(sin(params.w)*d,mode.y+max(2.8,d*0.5),cos(params.w)*d)
+        let d=max(mode.x>1.5 ? 1.5:2.5,mode.z)
+        return .init(sin(params.w)*d,mode.y+(mode.x>1.5 ? max(1.8,d*0.4):max(2.8,d*0.5)),cos(params.w)*d)
     }
 }
 #endif
