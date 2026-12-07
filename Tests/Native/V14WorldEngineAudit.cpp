@@ -37,14 +37,31 @@ int main(int argc,char**argv){
         if(phase)for(unsigned k=0;k<(phase==2?40u:200u);++k)nyc_traffic_step(t,0,0,.1);
         std::array<NYCTrafficSignalPose,NYC_TRAFFIC_SIGNAL_CAPACITY> p{};
         unsigned both=0,partial=0,none=0,lit=0,total=0;
+        unsigned noApproach=0,oneAxis=0,uncontrolled=0,outsideRadius=0;
         for(const auto&s:sites){
             auto n=nyc_traffic_copy_signals(t,s.x,s.z,p.data(),p.size());
             auto x=resolve(s,0,p.data(),n),z=resolve(s,1,p.data(),n);
             assert(!(x==NYC_SIGNAL_GREEN&&z==NYC_SIGNAL_GREEN));
             both+=x&&z;partial+=bool(x)!=bool(z);none+=!x&&!z;
+            if(phase==0 && (!x||!z)){
+                // Diagnose the source graph without inventing a green phase.
+                bool linked[2]={false,false},controlled[2]={false,false},nearby[2]={false,false};
+                for(unsigned i=0;i<nl;++i){
+                    const auto&l=lanes[i];unsigned axis=std::abs(l.dz)>std::abs(l.dx)?1:0;
+                    double d=std::hypot(l.x+l.dx*l.length-s.x,l.z+l.dz*l.length-s.z);
+                    if(d<=30&&std::any_of(links.begin(),links.end(),[&](const auto&k){return k.from==i;}))linked[axis]=true;
+                    if(nyc_traffic_signal(t,i)!=NYC_SIGNAL_UNCONTROLLED){if(d<=30)controlled[axis]=true;if(d<=50)nearby[axis]=true;}
+                }
+                if(!linked[0]&&!linked[1])++noApproach;
+                else if(!linked[0]||!linked[1])++oneAxis;
+                else if(!controlled[0]||!controlled[1])++uncontrolled;
+                else ++outsideRadius;
+                std::cout<<"V14_SIGNAL_GAP "<<s.x<<","<<s.z<<" linked="<<linked[0]<<linked[1]<<" controlled="<<controlled[0]<<controlled[1]<<" nearby50="<<nearby[0]<<nearby[1]<<"\n";
+            }
             lit+=(x?s.heads[0]:0)+(z?s.heads[1]:0);total+=s.heads[0]+s.heads[1];
         }
         std::cout<<"V14_SIGNAL_REAL tick="<<nyc_traffic_stats(t).tick<<" both="<<both<<" partial="<<partial<<" unmatched="<<none<<" litHeads="<<lit<<"/"<<total<<std::endl;
+        if(phase==0)std::cout<<"V14_SIGNAL_GAP_SUMMARY noApproach="<<noApproach<<" oneAxis="<<oneAxis<<" uncontrolled="<<uncontrolled<<" ambiguous="<<outsideRadius<<std::endl;
         assert(both>63);
     }
     nyc_traffic_destroy(t);
@@ -72,7 +89,9 @@ int main(int argc,char**argv){
             if(status!=NYC_DRIVE_COLLISION)std::cerr<<"air mismatch at "<<x<<","<<z<<" altitude="<<m.altitude<<" status="<<status<<std::endl;
             assert(status==NYC_DRIVE_COLLISION);++air;
         }else ++above;
-        nyc_world_remove_physics_cell(w,cx,cz);
+        // A surviving adjacent cell can report collision before the missing
+        // centre cell is visited. Remove the complete fixture to test eviction.
+        for(int ix=cx-1;ix<=cx+1;++ix)for(int iz=cz-1;iz<=cz+1;++iz)nyc_world_remove_physics_cell(w,ix,iz);
         assert(nyc_world_probe_drive(w,x,z).blocked==NYC_DRIVE_WAITING);
         nyc_world_destroy(w);
     }
