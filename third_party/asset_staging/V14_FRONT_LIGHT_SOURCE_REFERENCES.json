@@ -1,0 +1,61 @@
+{
+  "status": "source_references_staged",
+  "scope": "Front-light material and mesh references. Preserve the family-sedan body and use fit-matched lamp primitives during conversion.",
+  "files": [
+    {
+      "path": "city-taxi/lod2.glb",
+      "source": "https://tevy.dev/models/city-taxi/v1/lod2.glb",
+      "author": "tevy",
+      "license": "CC0-1.0",
+      "bytes": 113492,
+      "sha256": "468fd8c6b6c7356345f7db2f25f04cf06e9cfa2e8ab715c7f4d1d0ef416f8d39",
+      "material": "light_front",
+      "emissiveFactor": [
+        1,
+        0.9700000286102295,
+        0.9200000166893005
+      ],
+      "primitives": [
+        [
+          0,
+          5
+        ]
+      ],
+      "extensions_required": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ]
+    },
+    {
+      "path": "hatchback/lod2.glb",
+      "source": "https://tevy.dev/models/hatchback/v1/lod2.glb",
+      "author": "tevy",
+      "license": "CC0-1.0",
+      "bytes": 77432,
+      "sha256": "a313acc6600f7b0085875695ee477c39bbf8fa78c9c2d5127759a5ffc3252600",
+      "material": "light_front",
+      "emissiveFactor": [
+        1,
+        0.9700000286102295,
+        0.9200000166893005
+      ],
+      "primitives": [
+        [
+          0,
+          3
+        ]
+      ],
+      "extensions_required": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ]
+    }
+  ],
+  "road_projection": {
+    "status": "implementation_pending",
+    "reference": "https://threejs.org/docs/pages/SpotLight.html",
+    "note": "SpotLight projects onto receiver surfaces. Its map can shape the beam. The included GLBs provide material emission only. No measured headlight cookie is included."
+  }
+}
