@@ -110,6 +110,37 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(app.buttons["nyc.photo.export"].exists)
         app.buttons["nyc.photo.exit"].tap()
     }
+    func testV14AllAuthoredInteriorGPU(){
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v8-native-preview","--nyc-v12-simulation-candidate","--nyc-v14-interior-gpu-probe"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        let phase=app.staticTexts["nyc.runtime.phase"]
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),object:phase)],timeout:120),.completed)
+        let walk=app.buttons["nyc.mode.walk"]
+        XCTAssertTrue(walk.isHittable);walk.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in walk.value as? String == "Selected"},object:nil)],timeout:30),.completed)
+        let interact=app.buttons["nyc.interior.interact"]
+        XCTAssertTrue(interact.waitForExistence(timeout:10))
+        interact.tap()
+        let evidence=app.staticTexts["nyc.qa.interiorGPU"]
+        XCTAssertTrue(evidence.waitForExistence(timeout:30))
+        let next=app.buttons["nyc.qa.interiorDoor"]
+        // Compute exact source triangle totals from scene assembly, not
+        // fallback room mesh counts. All five require completed GPU receipts.
+        let expected=[14812,17484,5118,9108,7512]
+        for (room,triangles) in expected.enumerated(){
+            let receipt=NSPredicate{_,_ in
+                evidence.exists && evidence.label.hasPrefix("room=\(room) source=\(triangles) frame=")
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:receipt,object:nil)],timeout:100),.completed,"Source GPU room \(room) expected \(triangles); last: "+evidence.label)
+            let capture=XCTAttachment(screenshot:app.screenshot())
+            capture.name="V14 authored room \(room) — \(triangles) source triangles"
+            capture.lifetime = .keepAlways;add(capture)
+            if room<4{XCTAssertTrue(next.isHittable);next.tap()}
+        }
+    }
     func testCandidatePavilionEntryAndReturn(){
         continueAfterFailure=false
         let app=XCUIApplication()

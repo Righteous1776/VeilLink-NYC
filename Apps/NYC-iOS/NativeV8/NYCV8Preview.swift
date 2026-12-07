@@ -284,6 +284,31 @@ final class NYCV8PreviewModel: ObservableObject {
     private var mobility = V10MobilityState()
     private var interiorOccupied=false
     private var interiorRequest:UInt64?
+    #if targetEnvironment(simulator)
+    let interiorGPUProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v14-interior-gpu-probe")
+    #else
+    let interiorGPUProbeEnabled=false
+    #endif
+    private var interiorProbeRequest:UInt64?
+    @Published private(set) var interiorGPUProbe="waiting"
+    func requestInteriorProbeDoor(){
+        guard interiorGPUProbeEnabled else{return}
+        lock.lock();defer{lock.unlock()}
+        guard interiorOccupied,mobility.active == .walk,mobility.pending==nil else{return}
+        interiorProbeRequest=mobility.generation;mobility.release()
+    }
+    func takeInteriorProbeDoor(generation:UInt64)->Bool{
+        guard interiorGPUProbeEnabled else{return false}
+        lock.lock();defer{lock.unlock()}
+        guard let request=interiorProbeRequest else{return false}
+        interiorProbeRequest=nil
+        return request==generation && mobility.generation==generation && interiorOccupied && mobility.active == .walk && mobility.pending==nil
+    }
+    func publishInteriorGPUProbe(room:Int,sourceTriangles:Int,receipt:V8RuntimeJournal.GPUReceipt){
+        guard interiorGPUProbeEnabled,journal.accepts(receipt.epoch) else{return}
+        let value="room=\(room) source=\(sourceTriangles) frame=\(receipt.id)"
+        if interiorGPUProbe != value{interiorGPUProbe=value}
+    }
     @Published private(set) var indoorTitle:String?
     @Published private(set) var indoorPrompt="Enter city pavilion"
     @Published private(set) var indoorVisited=0
@@ -675,6 +700,10 @@ private struct NYCV8SessionScreen: View {
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
+                        if model.interiorGPUProbeEnabled,model.indoorTitle != nil{
+                            Text(model.interiorGPUProbe).font(.system(size:8)).accessibilityIdentifier("nyc.qa.interiorGPU")
+                            Button{resetInput();model.requestInteriorProbeDoor()}label:{Text("QA next door").font(.caption2)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.qa.interiorDoor")
+                        }
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
                     if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};if controllerConnected{Image(systemName:"gamecontroller.fill").font(.caption2).accessibilityLabel(tr("Controller connected"))};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
@@ -2491,7 +2520,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
-                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit){model.speedKPH=0}
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit){
+                        model.speedKPH=0
+                        model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)
+                    }
                 }
                 self.report("GPU completed interior · \(indoor.room.title) · \(encoded) triangles",scope:epoch)
             }

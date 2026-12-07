@@ -364,6 +364,19 @@ final class V12SimulationHost {
                 }
             }else{interiorNotice="Clear walkway required · retry"}
         }
+        #if targetEnvironment(simulator)
+        // Test-only: place the observer at an already admitted forward
+        // portal, then execute the same domain interaction as gameplay.
+        // This is source-render qualification, not continuous walk QA.
+        if canMove,!changedInterior,active == .walk,pendingPlayerRestore==nil,
+           var space=interior,space.sourceLayout==15,let g=space.navigation,
+           space.room != .platform,model.takeInteriorProbeDoor(generation:intent.generation){
+            space.x=g.exit.x;space.z=g.exit.y
+            if case .door=space.interact(),space.valid,model.commitInteriorAction(generation:intent.generation,occupied:true){
+                interior=space;changedInterior=true;interiorNotice="Simulator source-render probe"
+            }
+        }
+        #endif
         var enteredParkedVehicle=false
         var modeChanged=false
         if canMove,!resumedMotion,pendingPlayerRestore==nil,interior==nil,let target=intent.pending {
