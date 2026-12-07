@@ -16,7 +16,7 @@ concurrency:
 jobs:
   gated-release:
     if: >-
-      ${{ github.event.before == '2a1faa2daf22ee001e5bdf7545bb21ce7c812aa6' && github.event.head_commit.message == 'V14 RC1 settings accessibility repaired gated retry' }}
+      ${{ github.event.before == 'd3bdddfdd165549af2ebfad88fcd3360e2202df3' && github.event.head_commit.message == 'V14 RC1 pinned language controls incremental gated retry' }}
     uses: ./.github/workflows/v8-native-core.yml
     with:
       package_ipa: true
