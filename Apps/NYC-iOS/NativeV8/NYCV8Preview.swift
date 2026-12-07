@@ -673,6 +673,57 @@ private struct NYCV8SessionScreen: View {
     @State private var controlEpoch=0
     @State private var controllerIdentity:ObjectIdentifier?
     @State private var controllerConnected=false
+    @State private var controllerModeActive=false
+    @State private var controllerWakeArmed=false
+    private func preferTouch(){
+        guard controllerModeActive || controllerWakeArmed else{return}
+        controllerModeActive=false;controllerWakeArmed=false
+        model.releaseController();model.setVehicleHapticController(nil)
+        controllerEdges.reset();controllerAnalogGate.reset();stopControllerMotion()
+    }
+    private func enterControllerMode(){
+        guard !controllerModeActive else{return}
+        model.releaseControls();controlEpoch &+= 1
+        lastLookTranslation=0;lastPitchTranslation=0
+        controllerMode=mode;controllerModeActive=true
+        if !paused && !environmentOpen && !photoMode && model.requestedMode==nil{
+            model.sampleController(.init(),dt:0,mode:mode)
+        }
+    }
+    private func padHint(_ key:String,_ label:String)->some View{
+        HStack(spacing:4){
+            Text(key).font(.system(size:10,weight:.heavy,design:.rounded)).padding(.horizontal,6).padding(.vertical,4)
+                .background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:5))
+            Text(label).font(.caption2).lineLimit(1)
+        }
+    }
+    private var controllerHUD:some View{
+        V10Glass{
+            VStack(spacing:7){
+                HStack(spacing:8){
+                    ForEach(V10MobilityMode.allCases,id:\.rawValue){candidate in
+                        VStack(spacing:3){
+                            Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold))
+                            Text(tr(candidate.label)).font(.system(size:9)).lineLimit(1)
+                        }.padding(6).frame(minWidth:42)
+                         .foregroundColor(controllerMode==candidate ? .black:.white)
+                         .background(controllerMode==candidate ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:8))
+                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(mode==candidate ? Color.white.opacity(0.7):Color.clear,lineWidth:1))
+                    }
+                }
+                HStack(spacing:7){
+                    padHint("← →",language == .simplifiedChinese ? "选载具":"Select ride")
+                    padHint("↑",language == .simplifiedChinese ? "确认":"Confirm")
+                    padHint("B",language == .simplifiedChinese ? "下车":"Exit")
+                    padHint("LS",language == .simplifiedChinese ? "移动":"Move")
+                    padHint("RS",language == .simplifiedChinese ? "视角":"Look")
+                    if poweredControls{padHint("LT / RT",rideMode==3 ? "↓ / ↑":"Brake / Gas")}
+                    if driving{padHint("X","D / R")}
+                    if walking{padHint("A",language == .simplifiedChinese ? "互动":"Interact")}
+                }
+            }
+        }.accessibilityIdentifier("nyc.controller.hud").allowsHitTesting(false)
+    }
     @State private var lastControllerTime:Double?
     @State private var controllerEdges=V14PadEdges()
     @State private var controllerMode:V10MobilityMode = .orbit
@@ -715,6 +766,11 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     V10Glass{
+                        if controllerModeActive{
+                            HStack(spacing:8){
+                                padHint("+",tr("Settings"));padHint("−",tr("Open map"));padHint("Y",model.firstPerson ? "1P":"3P");padHint("R3",tr("Center camera"))
+                            }.padding(5).allowsHitTesting(false)
+                        }else{
                         HStack(spacing:2){
                             Button{
                                 resetInput(cancel:true)
@@ -731,6 +787,7 @@ private struct NYCV8SessionScreen: View {
                             }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
                             .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
                         }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
+                        }
                     }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
@@ -745,7 +802,7 @@ private struct NYCV8SessionScreen: View {
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
-                        Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")
+                        if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
                         if model.interiorGPUProbeEnabled,model.indoorTitle != nil{
                             Text(model.interiorGPUProbe).font(.system(size:8)).accessibilityIdentifier("nyc.qa.interiorGPU")
@@ -753,17 +810,17 @@ private struct NYCV8SessionScreen: View {
                         }
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
-                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
+                    if poweredControls{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving && controllerModeActive{padHint("X",tr(model.reverseSelected ? "R · Reverse":"D · Drive"))};if driving && !controllerModeActive {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
-                                HStack(spacing:4){
+                                if !controllerModeActive{HStack(spacing:4){
                                     V10TouchPedal(title:"YAW L",icon:"arrow.counterclockwise",width:44,height:44){model.flightYaw(right:false,held:$0)}
                                     V10TouchPedal(title:"YAW R",icon:"arrow.clockwise",width:44,height:44){model.flightYaw(right:true,held:$0)}
-                                }.disabled(model.requestedMode != nil || paused)
+                                }.disabled(model.requestedMode != nil || paused)}
                             }
                         }}}
                 }
                 Spacer(minLength:0)
-                if controllerConnected && controllerMode != mode && !photoMode{
+                if controllerModeActive && controllerMode != mode && !photoMode{
                     Text(tr("Controller selection")+": "+tr(controllerMode.label)+" · ↑").font(.caption.bold()).padding(6).background(.black.opacity(0.75),in:Capsule()).accessibilityIdentifier("nyc.controller.selection")
                 }
                 if !model.mobilityStatus.isEmpty {
@@ -781,6 +838,7 @@ private struct NYCV8SessionScreen: View {
                 if diagnostics || model.status.hasPrefix("FAIL:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
+                if controllerModeActive{controllerHUD}else{
                 HStack(alignment:.bottom,spacing:layout.spacing){
                     V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     Spacer(minLength:0)
@@ -796,6 +854,7 @@ private struct NYCV8SessionScreen: View {
                         V10TouchPedal(title:rideMode==3 ? "DOWN":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                         V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id("gas-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
+                }
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
              .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || photoMode || environmentOpen)
@@ -833,10 +892,11 @@ private struct NYCV8SessionScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
         .onDisappear{resetInput(cancel:true);stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
-            if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerConnected){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
+            if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
         }
+        .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in preferTouch()})
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -946,7 +1006,7 @@ private struct NYCV8SessionScreen: View {
                 ScrollViewReader{reader in
                 ScrollView{
                     VStack(alignment:.leading,spacing:6){
-                        if controllerConnected{
+                        if controllerModeActive{
                             Text(tr("Controller quick menu")).font(.caption.bold())
                             ForEach(controllerQuickTitles.indices,id:\.self){i in
                                 settingsAction(controllerQuickTitles[i],icon:controllerMenuItem==i ? "arrowtriangle.right.fill":"circle"){performControllerQuick(i)}
@@ -1186,6 +1246,7 @@ private struct NYCV8SessionScreen: View {
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
             if controllerIdentity != nil{model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
+            controllerModeActive=false;controllerWakeArmed=false
             controllerEdges.reset();controllerAnalogGate.reset();controllerReadout=V14PadReadout();model.setVehicleHapticController(nil)
             if controllerConnected{controllerConnected=false;controllerName=""}
             stopControllerMotion();gyroAvailable=false
@@ -1194,7 +1255,7 @@ private struct NYCV8SessionScreen: View {
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
-            controllerMode=mode;stopControllerMotion()
+            controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
         if !controllerConnected || controllerName != name{controllerConnected=true;controllerName=name}
@@ -1204,8 +1265,14 @@ private struct NYCV8SessionScreen: View {
         let raw=V14PadReadout(lx:Double(pad.leftThumbstick.xAxis.value),ly:Double(pad.leftThumbstick.yAxis.value),rx:Double(pad.rightThumbstick.xAxis.value),ry:Double(pad.rightThumbstick.yAxis.value),lt:Double(pad.leftTrigger.value),rt:Double(pad.rightTrigger.value),buttons:held).safe
         if controllerDiagnostics && settingsOpen && controllerReadout != raw{controllerReadout=raw}
         let edges=controllerEdges.sample(held)
+        let neutral=held.isEmpty && raw.analogNeutral
+        if neutral{controllerWakeArmed=true}
+        if !controllerModeActive{
+            if controllerWakeArmed && (!edges.isEmpty || !raw.analogNeutral){enterControllerMode()}
+            else{stopControllerMotion();return}
+        }
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
-        let action=V14PadAction.select(edges,context:context,mode:mode)
+        let action:V14PadAction? = context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : V14PadAction.select(edges,context:context,mode:mode)
         let analog=controllerAnalogGate.admit(raw,context:context)
         let gyro=controllerGyro(controller,active:(analog && (context == .gameplay || context == .photo)) || (context == .settings && controllerDiagnostics),dt:dt)
         let gain=novaCameraGain.isFinite ? max(0.6,min(1.4,novaCameraGain)):1
