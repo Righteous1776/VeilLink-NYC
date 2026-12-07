@@ -462,12 +462,12 @@ final class V9FurnitureRenderer {
         let pixel:[UInt8]=[128,128,255,255]
         pixel.withUnsafeBytes{fallback.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:4)}
         fallbackTexture=fallback
-        let admission:((Int)->(() -> Void)?)?
+        let admission:((Int)->V13BootstrapReservation?)?
         if let reserve,let reserveBootstrap{
             admission={bytes in
                 guard let permit=reserve(0) else{return nil}
                 guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
-                return {finish();permit.finish()}
+                return .init(completed:{permit.finish()},release:{finish();withExtendedLifetime(permit){}})
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
@@ -477,7 +477,7 @@ final class V9FurnitureRenderer {
                 let poseBytes=try V14BlockFile.logicalSize(url:directory.appendingPathComponent("furniture-poses.bin"),maximum:128*1024*1024)
                 return try V13BootstrapBudget.estimate([(bytes:indexBytes,multiplier:4),(bytes:meshBytes,multiplier:2),(bytes:poseBytes,multiplier:2),(bytes:3*V14BlockFile.blockBytes+1,multiplier:1)])
             }
-        },admit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
+        },admit:nil,trackedAdmit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
         _=loader.poll()
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
             makePropLoader={id,bytes in
