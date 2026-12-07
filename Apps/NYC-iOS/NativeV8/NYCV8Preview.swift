@@ -1933,6 +1933,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         lamps.withUnsafeBufferPointer{ptr in
             if let p=ptr.baseAddress{encoder.setFragmentBytes(p,length:ptr.count*16,index:7)}
         }
+        // Vehicle materials can change fragment bindings on the same encoder.
+        // Restore the full road/sidewalk PBR state before the static draw.
+        streetMaterials?.bind(encoder,enabled:!facadeComparison && !libertyCapture && pressureLevel==0)
         // Restore shared camera buffers after actor bindings.
         encoder.setVertexBytes(&cameraMode,length:16,index:3)
         encoder.setRenderPipelineState(staticPipeline)

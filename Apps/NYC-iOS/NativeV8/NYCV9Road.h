@@ -24,7 +24,7 @@ inline float3 roadMasks(float field,float w){
 struct V14SurfaceSample {float3 color,normal,arm;float weight;};
 inline V14SurfaceSample v14SurfaceSample(float2 p,float3 view,float enabled,texture2d<float> color,texture2d<float> normal,texture2d<float> arm,float metres){
     V14SurfaceSample s={float3(0),float3(0,0,1),float3(1,1,0),0};
-    if(enabled<.5f)return s;
+    if(enabled<.5f||length(view)>=85.0f)return s;
     constexpr sampler sam(address::repeat,filter::linear,mip_filter::linear);
     float2 uv=p/metres;
     s.color=color.sample(sam,uv).rgb;

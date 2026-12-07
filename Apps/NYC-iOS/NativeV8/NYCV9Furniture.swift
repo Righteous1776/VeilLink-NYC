@@ -201,6 +201,29 @@ final class V9FurnitureRenderer {
             }
             selectedLamps=Set(nearest.prefix(min(2,62000/max(1,lamp.vertices/3))))
         }
+        // Select by observer distance, not compiler/group iteration order.
+        // Keep the existing authored-triangle budget and all fallback sites.
+        var selectedHydrants=Set<Int>()
+        if let h=hydrant,mode.w<0.5,pressure==0{
+            var nearest:[(offset:Int,distance:Float)]=[]
+            let limit=min(2,100000/max(1,h.vertices/3))
+            if limit>0{
+                for g in a.index.groups where g.minX<=x+12 && g.maxX>=x-12 && g.minZ<=z+12 && g.maxZ>=z-12{
+                    guard a.index.types[g.type].name=="V14-Curb-Hydrant" else{continue}
+                    let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                    for i in 0..<g.count{
+                        let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
+                        let d=dx*dx+dz*dz
+                        guard d<=144 else{continue}
+                        let offset=g.offset+i*80
+                        nearest.append((offset:offset,distance:d))
+                        nearest.sort{a,b in a.distance==b.distance ? a.offset<b.offset:a.distance<b.distance}
+                        if nearest.count>limit{nearest.removeLast()}
+                    }
+                }
+                selectedHydrants=Set(nearest.map{$0.offset})
+            }
+        }
         var dark:UInt32=0
         func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
         bindOriginal()
@@ -252,11 +275,9 @@ final class V9FurnitureRenderer {
                g.minX<=x+12,g.maxX>=x-12,g.minZ<=z+12,g.maxZ>=z-12{
                 // Only replace exact, visible source instances; preserve all
                 // other original placements and never draw both LODs at once.
-                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
                 var start=0
                 for i in 0..<g.count{
-                    let p=records[i*5+3],dx=p.x-params.x,dz=p.z-params.y
-                    if authoredHydrantCount>=2 || dx*dx+dz*dz>144 || (authoredHydrantCount+1)*h.vertices/3>100000{continue}
+                    guard selectedHydrants.contains(g.offset+i*80) else{continue}
                     submit(start,i-start)
                     h.bind(encoder)
                     encoder.setVertexBuffer(h.mesh,offset:0,index:0)
