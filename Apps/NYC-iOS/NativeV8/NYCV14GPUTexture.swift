@@ -17,6 +17,31 @@ enum V14GPUTexture {
         let hasAlpha:Bool
         let mips:[Level]
     }
+    struct UploadSlice:Equatable {
+        let level,width,y,height,offset,bytes,bytesPerRow:Int
+    }
+    static let uploadSliceBudget=256*1024
+    // Preserve the GPU block order while bounding each decoded staging
+    // allocation. Every non-final stripe ends on a four-texel row.
+    static func uploadSlices(_ entry:Entry)throws->[UploadSlice]{
+        try validate(entry)
+        var slices=[UploadSlice](),cursor=0
+        for m in entry.mips{
+            let blockRows=(m.height+3)/4
+            let maxRows=max(1,uploadSliceBudget/m.bytesPerRow)
+            var row=0
+            while row<blockRows{
+                let rows=min(maxRows,blockRows-row),y=row*4
+                let height=min(m.height-y,rows*4),bytes=rows*m.bytesPerRow
+                let offset=m.offset+row*m.bytesPerRow
+                try require(offset==cursor && bytes<=uploadSliceBudget && height>0,"GPU stripe extent")
+                slices.append(.init(level:m.level,width:m.width,y:y,height:height,offset:offset,bytes:bytes,bytesPerRow:m.bytesPerRow))
+                row+=rows;cursor+=bytes
+            }
+        }
+        try require(cursor==entry.bytes,"GPU stripe coverage")
+        return slices
+    }
     struct Manifest: Decodable {
         let schema,status:String
         let textures:[Entry]
@@ -83,26 +108,44 @@ enum V14GPUTexture {
         let url=root.appendingPathComponent(entry.path)
         let info=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
         guard info.isRegularFile==true,info.isSymbolicLink != true,let stored=info.fileSize,stored>0,stored<=entry.bytes else{throw Fault.invalid("texture file extent")}
-        // Preserve mapped raw reads. Compact environment assets use the
-        // already-audited lossless block codec; admission is by logical bytes.
-        let data:Data
+        // Keep the existing raw-mapped fast path. Compact assets instead
+        // decode bounded block rows directly into an unpublished texture.
+        // The complete logical SHA is checked before returning any object.
+        let rawData:Data?
         if stored==entry.bytes{
-            data=try Data(contentsOf:url,options:.mappedIfSafe)
+            let data=try Data(contentsOf:url,options:.mappedIfSafe)
             try require(data.count==entry.bytes && digest(data)==entry.sha256,"texture SHA256")
-        }else{
-            data=try V14BlockFile.verifiedData(url:url,expected:entry.bytes,maximum:32*1024*1024,sha256:entry.sha256)
-        }
+            rawData=data
+        }else{rawData=nil}
         let format=try metalFormat(entry.format,sRGB:sRGB)
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:entry.width,height:entry.height,mipmapped:entry.mips.count>1)
         d.mipmapLevelCount=entry.mips.count
         d.storageMode = .shared
         d.usage = .shaderRead
         guard let texture=device.makeTexture(descriptor:d) else{throw Fault.invalid("GPU texture unavailable")}
-        try data.withUnsafeBytes{raw in
-            guard let base=raw.baseAddress else{throw Fault.invalid("empty texture")}
-            for m in entry.mips{
-                texture.replace(region:MTLRegionMake2D(0,0,m.width,m.height),mipmapLevel:m.level,withBytes:base.advanced(by:m.offset),bytesPerRow:m.bytesPerRow)
+        if let data=rawData{
+            try data.withUnsafeBytes{raw in
+                guard let base=raw.baseAddress else{throw Fault.invalid("empty texture")}
+                for m in entry.mips{
+                    texture.replace(region:MTLRegionMake2D(0,0,m.width,m.height),mipmapLevel:m.level,withBytes:base.advanced(by:m.offset),bytesPerRow:m.bytesPerRow)
+                }
             }
+        }else{
+            let file=try V14BlockFile(url:url,expected:entry.bytes)
+            var hash=SHA256()
+            for slice in try uploadSlices(entry){
+                try autoreleasepool{
+                    let data=try file.read(offset:slice.offset,count:slice.bytes)
+                    try require(data.count==slice.bytes,"GPU stripe read")
+                    hash.update(data:data)
+                    try data.withUnsafeBytes{raw in
+                        guard let base=raw.baseAddress else{throw Fault.invalid("empty GPU stripe")}
+                        texture.replace(region:MTLRegionMake2D(0,slice.y,slice.width,slice.height),mipmapLevel:slice.level,withBytes:base,bytesPerRow:slice.bytesPerRow)
+                    }
+                }
+            }
+            let actual=hash.finalize().map{String(format:"%02x",$0)}.joined()
+            try require(actual==entry.sha256,"packed texture SHA256")
         }
         texture.label="V14 "+entry.sourceSHA256.prefix(12)
         return texture

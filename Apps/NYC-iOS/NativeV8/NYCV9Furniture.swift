@@ -694,7 +694,7 @@ final class V9FurnitureRenderer {
                     encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
                     prop.draw(encoder)
                     bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
-                    triangles+=prop.plan.triangles;instanceCount+=1;authoredStandingCount+=1;start=i+1
+                    triangles+=prop.triangles;instanceCount+=1;authoredStandingCount+=1;start=i+1
                 }
                 submit(start,g.count-start)
             }else if let prop=surfaceProps[t.name],let sites=selectedSurface[t.name],!sites.isEmpty{

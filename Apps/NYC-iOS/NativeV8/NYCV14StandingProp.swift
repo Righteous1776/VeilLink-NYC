@@ -115,7 +115,8 @@ enum V14StandingPropPlan {
 /// Render resources can be admitted from the existing async furniture
 /// loader. This class is deliberately not scheduled at unchecked sites.
 final class V14StandingPropGPU {
-    let plan:V14StandingPropPlan.Plan,mesh:MTLBuffer
+    let mesh:MTLBuffer,triangles:Int
+    private let draws:[V14StandingPropPlan.Draw]
     let textureSets:[[MTLTexture]]
     let uniqueTextures:[MTLTexture]
     let residentBytes:Int
@@ -156,12 +157,14 @@ final class V14StandingPropGPU {
             }
             sets.append(maps)
         }
-        plan=result;mesh=buffer;textureSets=sets;uniqueTextures=Array(cache.values);residentBytes=total
+        // Drop the CPU vertex array as soon as upload completes. Keep only
+        // material spans, the GPU buffer and shared textures.
+        triangles=result.triangles;draws=result.draws;mesh=buffer;textureSets=sets;uniqueTextures=Array(cache.values);residentBytes=total
     }
     func draw(_ encoder:MTLRenderCommandEncoder){
         encoder.setVertexBuffer(mesh,offset:0,index:0)
         var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
-        for (i,part) in plan.draws.enumerated(){
+        for (i,part) in draws.enumerated(){
             for j in 0..<3{encoder.setFragmentTexture(textureSets[i][j],index:13+j)}
             encoder.drawPrimitives(type:.triangle,vertexStart:part.vertices.lowerBound,vertexCount:part.vertices.count,instanceCount:1)
         }
