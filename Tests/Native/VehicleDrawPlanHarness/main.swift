@@ -2,7 +2,36 @@ import Foundation
 // Real-pack mode uses preverified file hashes from the independent Python
 // verifier and checks every authored material, hierarchy and residency plan.
 let args=CommandLine.arguments
-if args.count==4 && args[1]=="--mobility"{
+if args.count==4 && args[1]=="--lod2"{
+    let root=URL(fileURLWithPath:args[2],isDirectory:true)
+    let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
+    let records=lock["records"] as! [[String:Any]]
+    precondition(records.count==4)
+    for r in records{
+        let id=r["id"] as! String,folder=root.appendingPathComponent(id,isDirectory:true)
+        let data=try Data(contentsOf:folder.appendingPathComponent("geometry/"+id+"/lod2.meshbin"))
+        let json=try Data(contentsOf:folder.appendingPathComponent("geometry/"+id+"/lod2.json"))
+        let ih=r["indexSHA256"] as! String,gh=r["geometrySHA256"] as! String
+        let tex=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:folder.appendingPathComponent("textures/GPU_TEXTURE_MANIFEST.json")))
+        let candidate=try V14IndexedVehicle.validate(indexData:json,geometry:data,expectedIndexHash:ih,digest:{$0==json ? ih:gh})
+        let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:tex,budget:8*1024*1024-data.count)
+        precondition(plan.residentBytes<2*1024*1024)
+        var animated:[Int:V14VehicleDrawPlan.Matrix]
+        if id=="family-sedan"{
+            animated=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:plan.nodes,pitch:0.05,roll:0.06,heave:0.02,lod2:true)
+            precondition(plan.nodes.values.filter{["steer_FL","steer_FR","wheel_FL","wheel_FR","wheel_RL","wheel_RR"].contains($0.name)}.count==6)
+            let steering=plan.nodes.first{$0.value.name=="steering_wheel"}!
+            animated[steering.key]=try V14VehicleDrawPlan.sedanSteeringWheel(animated[steering.key]!,steering:0.1)
+        }else{
+            animated=try V14VehicleDrawPlan.mobilityOverrides(asset:V14VehicleDrawPlan.MobilityAsset(rawValue:id)!,nodes:plan.nodes,wheel:0.7,crank:0.8,rotor:0.4)
+        }
+        precondition(!animated.isEmpty)
+        let world=try plan.worldMatrices(overrides:animated)
+        precondition(world.count==plan.nodes.count)
+        print("V14_LOD2_PLAN",id,"triangles",candidate.index.triangles,"resident",plan.residentBytes)
+    }
+    print("V14_LOD2_REAL_PLANS PASS")
+}else if args.count==4 && args[1]=="--mobility"{
     let root=URL(fileURLWithPath:args[2],isDirectory:true)
     let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
     let records=lock["records"] as! [[String:Any]]
@@ -106,3 +135,12 @@ if args.count==4 && args[1]=="--mobility"{
     precondition(!V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:"OPAQUE",transmission:.nan))
     print("V14_OPAQUE_SHADOW_POLICY PASS")
 }
+
+precondition(V14VehicleDrawPlan.selectLOD(distance:9,chase:10,previous:1,pressure:0,firstPerson:false)==1)
+precondition(V14VehicleDrawPlan.selectLOD(distance:9.3,chase:10,previous:1,pressure:0,firstPerson:false)==2)
+precondition(V14VehicleDrawPlan.selectLOD(distance:8,chase:10,previous:2,pressure:0,firstPerson:false)==2)
+precondition(V14VehicleDrawPlan.selectLOD(distance:6,chase:10,previous:2,pressure:0,firstPerson:false)==1)
+precondition(V14VehicleDrawPlan.selectLOD(distance:3,chase:10,previous:1,pressure:1,firstPerson:false)==2)
+precondition(V14VehicleDrawPlan.selectLOD(distance:-1.2,chase:10,previous:2,pressure:1,firstPerson:true)==1)
+precondition(V14VehicleDrawPlan.selectLOD(distance:.nan,chase:10,previous:2,pressure:0,firstPerson:false)==1)
+print("V14_LOD_HYSTERESIS PASS")

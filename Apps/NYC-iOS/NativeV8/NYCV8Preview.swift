@@ -1177,6 +1177,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var dynamicVehicleLibrary:MTLLibrary?
     private let dynamicVehicleSlot=V14DynamicAssetSlot<V14VehicleCandidateRenderer>()
     private var dynamicVehicleKey:String?
+    private var dynamicLOD=1
+    private var dynamicLODMode:V10MobilityMode?
+    private var dynamicLODChangedAt:Double = -100
+    private let dynamicLODEnabled=ProcessInfo.processInfo.arguments.contains("--nyc-v14-dynamic-lod")
     private var retiredVehicleKeys=Set<ObjectIdentifier>()
     private var vehicleCooldown:Double=0
     private func dropDynamicVehicle(){
@@ -1184,10 +1188,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         retiredVehicleKeys.formUnion(resources.map{$0.key})
         sedanPilot=nil;mobilityPilot=nil
     }
-    private func reconcileDynamicVehicle(active:V10MobilityMode,pressure:UInt32,now:Double,device:MTLDevice,depthFormat:MTLPixelFormat){
+    private func reconcileDynamicVehicle(active:V10MobilityMode,distance:Float,firstPerson:Bool,pressure:UInt32,now:Double,device:MTLDevice,depthFormat:MTLPixelFormat){
         guard let root=dynamicVehicleRoot,let library=dynamicVehicleLibrary else{return}
         let ledger=model.journal.resources
-        let key=active.powered ? active.rawValue:nil
+        let modeChanged=dynamicLODMode != active
+        if modeChanged{dynamicLOD=1;dynamicLODMode=active;dynamicLODChangedAt=now-1}
+        let wanted=dynamicLODEnabled ? V14VehicleDrawPlan.selectLOD(distance:distance,chase:active.chaseDistance,previous:dynamicLOD,pressure:pressure,firstPerson:firstPerson):1
+        if wanted != dynamicLOD && (firstPerson || pressure>=1 || now-dynamicLODChangedAt>=1){dynamicLOD=wanted;dynamicLODChangedAt=now}
+        let lod=dynamicLOD
+        let key=active.powered ? active.rawValue+":"+String(lod):nil
         if pressure>=2{
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil;return
         }
@@ -1198,14 +1207,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let key,sedanPilot==nil,mobilityPilot==nil else{return}
         let drained = !ledger.hasTrackedInFlight(retiredVehicleKeys)
         if drained{retiredVehicleKeys.removeAll()}
-        let asset:V14MobilityPilot.Asset? = key=="bicycle" ? .bicycle:key=="motorcycle" ? .motorcycle:key=="helicopter" ? .helicopter:nil
-        let result=dynamicVehicleSlot.poll(key:key,now:now,mayStart:drained && pressure==0,admit:{
+        let asset:V14MobilityPilot.Asset? = active == .bicycle ? .bicycle:active == .motorcycle ? .motorcycle:active == .helicopter ? .helicopter:nil
+        let vehicle=asset?.rawValue ?? "family-sedan"
+        let result=dynamicVehicleSlot.poll(key:key,now:now,mayStart:drained && (pressure==0 || (pressure==1 && lod==2)),admit:{
             ledger.reserveAllocation(bytes:V14SedanPilot.budget,headroom:UInt64(os_proc_available_memory()))
         },load:{
             Result{
                 // Outer ticket covers the full worker lifecycle, including
                 // decoding and reply handoff; inner loaders reuse that permit.
                 let reserved:((Int)->(()->Void)?)? = {_ in {}}
+                if lod==2{return try V14MobilityPilot.openLOD2(vehicle:vehicle,root:root.appendingPathComponent("V14VehicleLOD2",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserved)}
                 if let asset{return try V14MobilityPilot.open(asset:asset,root:root.appendingPathComponent("V14MobilityPilot",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserved)}
                 return try V14SedanPilot.open(root:root.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserved)
             }
@@ -1544,7 +1555,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !separateSimulation{model.journal.deviceTrace.simulation(epoch:frameEpoch,tick:frame.tick,mode:frame.active.rawValue,x:frame.stats.x,z:frame.stats.z)}
         if let meshes=simulation.takeMeshes(){actorRenderer?.install(meshes)}
         let active=frame.active,yaw=frame.yaw
-        reconcileDynamicVehicle(active:active,pressure:pressureLevel,now:now,device:device,depthFormat:view.depthStencilPixelFormat)
+        // Release on non-vehicle modes even if interior rendering returns early.
+        if !active.powered{reconcileDynamicVehicle(active:active,distance:0,firstPerson:false,pressure:pressureLevel,now:now,device:device,depthFormat:view.depthStencilPixelFormat)}
         let driving=active == .sedan,walking=active == .walk
         let riding=active == .bicycle || active == .motorcycle,flying=active == .helicopter
         let rideMode=active.rideCode
@@ -1702,6 +1714,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }else{camera=simulation.legacyCamera(frame,dt:timestep)}
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,camera.yaw)
         let cameraDistance=camera.distance
+        if active.powered{reconcileDynamicVehicle(active:active,distance:cameraDistance,firstPerson:firstPerson,pressure:pressureLevel,now:now,device:device,depthFormat:view.depthStencilPixelFormat)}
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
         let usePilotCockpit=driving && firstPerson && cameraDistance<0 && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 && sedanPilot != nil && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.cockpitArgument)
         if driving && firstPerson{cameraMode.x=V13SedanCamera.encode(heading:drive.heading)}

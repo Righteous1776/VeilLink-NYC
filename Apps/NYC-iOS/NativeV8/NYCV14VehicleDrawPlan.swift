@@ -94,13 +94,13 @@ enum V14VehicleDrawPlan {
     /// Match the legacy sedan body's reduced-order suspension convention:
     /// pitch about local X (negative angle), then roll about Z, pivot 0.5m.
     /// Keep all wheel/steering/caliper roots on the independent axle path.
-    static func sedanBodyOverrides(nodes:[Int:Node],pitch:Double,roll:Double,heave:Double)throws->[Int:Matrix]{
+    static func sedanBodyOverrides(nodes:[Int:Node],pitch:Double,roll:Double,heave:Double,lod2:Bool=false)throws->[Int:Matrix]{
         try require([pitch,roll,heave].allSatisfy{$0.isFinite},"nonfinite suspension")
         let roots=nodes.filter{$0.value.name=="family-sedan" && $0.value.parent==nil}
         try require(roots.count==1,"sedan body root")
         let root=roots.first!.key
         try require(roots.first!.value.local == .identity,"sedan root frame")
-        let axle:Set<String>=["steer_FL","steer_FR","wheel_RL","wheel_RR","caliper_RL","caliper_RR"]
+        let axle:Set<String>=lod2 ? ["steer_FL","steer_FR","wheel_RL","wheel_RR"]:["steer_FL","steer_FR","wheel_RL","wheel_RR","caliper_RL","caliper_RR"]
         let children=nodes.filter{$0.value.parent==root}
         try require(Set(children.values.map{$0.name}).intersection(axle)==axle,"sedan axle roots")
         func translate(_ y:Double)->Matrix{.init(v:[1,0,0,0,0,1,0,0,0,0,1,0,0,y,0,1])}
@@ -155,6 +155,16 @@ enum V14VehicleDrawPlan {
             try bind("tail_rotor",axis(rotor.truncatingRemainder(dividingBy:2*Double.pi)*4),parent:asset.rawValue)
         }
         return out
+    }
+    /// Explicit LOD experiment only. Use camera distance relative to the
+    /// mode's normal chase distance, with separate enter/exit thresholds.
+    /// Near/cockpit retains LOD1; pressure 1 selects LOD2 outside cockpit.
+    static func selectLOD(distance:Float,chase:Float,previous:Int,pressure:UInt32,firstPerson:Bool)->Int{
+        guard distance.isFinite,chase.isFinite,chase>0 else{return 1}
+        if firstPerson || distance<0{return 1}
+        if pressure>=1{return 2}
+        let ratio=max(0,distance)/chase
+        return previous==2 ? (ratio<0.65 ? 1:2):(ratio>=0.92 ? 2:1)
     }
     /// Authored sedan lamp emitters only. Inputs use the existing actor brake
     /// indication and V9 environment night factor; no synthetic turn signal.
