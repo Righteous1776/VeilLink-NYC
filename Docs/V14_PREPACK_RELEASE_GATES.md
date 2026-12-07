@@ -33,3 +33,9 @@ Baseline: 458e2b011e534489f59de59e85ae04e2cf64835f. Native Development Checks 47
 
 ## Final packaging order
 Functional closeout -> PREPACK-A -> PREPACK-B -> PREPACK-C -> same-commit final acceptance -> one V14 IPA build and installed-package verification. No automatic IPA dispatch in any prepack batch. The final build itself is required to measure actual archive size and confirm its inventory. If a gate fails, repair and rerun only relevant checks before release. No waiver of existing release gates. Owner decides whether to freeze after evidence is reported.
+
+## PREPACK-B physical-device comparison contract
+Export stopped device QA JSON before and after on iPhone 13 Pro (iPhone14,2), same OS, route, settings, power mode, and at least 120 continuous seconds per run. Retain exact commit IDs. Run:
+`python3 Tools/CI/compare-v14-device-traces.py baseline.json candidate.json protocol.json comparison.json`
+Protocol JSON: {"baseline":{"route":"declared-route-id","settings":"declared-settings-id"},"candidate":{"route":"declared-route-id","settings":"declared-settings-id"}}.
+The comparison reports sampled physical footprint, Metal bytes, reservations, retired bytes, CPU/GPU/presented frame P50/P95/P99, FPS, pressure and thermal behavior. A passing comparison is not full release certification. Identical route identifiers are tester declarations. Missing physical data, insufficient samples, mismatched quality/cadence or route metrics cannot pass. Preserve source visual, lifecycle and final package tests.
