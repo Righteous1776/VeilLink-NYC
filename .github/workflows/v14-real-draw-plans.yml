@@ -18,7 +18,7 @@ jobs:
           path: staging
       - uses: actions/checkout@v4
         with:
-          ref: cc7a494cf9854ddb125f1add04c47870ad35e758
+          ref: 64c22e95e75717afd1ed465a37851e5c3e1e04a8
           path: engine
           sparse-checkout: |
             Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift
