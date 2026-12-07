@@ -585,6 +585,26 @@ abandoned=nil
 precondition(heldLedger.snapshot().allocationTickets==0)
 print("V14 ready-but-unclaimed bootstrap reservation, cancellation and destruction PASS")
 
+// Release blocker: completed bootstrap IO must not trip the 45s watchdog
+// while the renderer has not yet consumed its decoded payload.
+let trackedLedger=V12ResourceAuthority()
+let trackedLoader=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:nil,trackedAdmit:{bytes in
+    guard let io=trackedLedger.reserveIO(bytes:0,now:1) else{return nil}
+    guard let release=trackedLedger.reserveAllocation(bytes:bytes,headroom:0) else{trackedLedger.releaseIO(io);return nil}
+    return .init(completed:{trackedLedger.finishIO(io)},release:{release();trackedLedger.releaseIO(io)})
+},load:{
+    precondition(trackedLedger.oldestUnfinishedIO()==1)
+    return .success(17)
+})
+precondition(trackedLoader.poll()==nil)
+drainBootstrapLane()
+precondition(trackedLedger.oldestUnfinishedIO()==nil,"ready reply is not stalled I/O")
+precondition(trackedLedger.snapshot().allocationReservedBytes==4096,"unclaimed bytes remain charged")
+let trackedReply=trackedLoader.poll()
+precondition((try? trackedReply?.get())==17)
+precondition(trackedLedger.snapshot().allocationReservedBytes==0 && trackedLedger.oldestUnfinishedIO()==nil)
+print("V14 tracked bootstrap: I/O completion separated from decoded memory retirement PASS")
+
 // Legacy and candidate bootstrap jobs must share one bounded heavy-load lane.
 let bootstrapConcurrencyLock=NSLock()
 var bootstrapActive=0,bootstrapPeak=0
