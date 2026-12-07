@@ -938,25 +938,44 @@ private struct NYCV8SessionScreen: View {
     private var photoControls:some View{
         VStack{
             HStack{
-                Button{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}label:{Label("Exit photo",systemImage:"xmark.circle")}.accessibilityIdentifier("nyc.photo.exit")
+                if controllerModeActive{
+                    V14ConsolePanel{
+                        HStack(spacing:7){Image(systemName:"camera.aperture").foregroundColor(V14ConsoleTheme.accent);Text(language == .simplifiedChinese ? "摄影模式":"PHOTO MODE").font(.caption.bold());padHint("B",language == .simplifiedChinese ? "退出":"Exit")}
+                    }
+                }else{
+                    Button{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}label:{Label("Exit photo",systemImage:"xmark.circle")}.accessibilityIdentifier("nyc.photo.exit")
+                }
                 Spacer()
                 Text(model.photoStatus).font(.caption2).accessibilityIdentifier("nyc.photo.status")
                 if let url=model.lastPhotoURL{
-                    Button{
+                    if controllerModeActive{padHint("Y",language == .simplifiedChinese ? "导出":"Export")}
+                    else{Button{
                         do{photoDocument=V13PNGDocument(data:try Data(contentsOf:url));photoExportError=nil;exportingPhoto=true}
                         catch{photoExportError=error.localizedDescription}
-                    }label:{Image(systemName:"square.and.arrow.up")}.accessibilityLabel(tr("Export latest photo")).accessibilityIdentifier("nyc.photo.export")
-                    .fileExporter(isPresented:$exportingPhoto,document:photoDocument,contentType:.png,defaultFilename:"NYC-Photo"){result in
-                        if case .failure(let error)=result{photoExportError=error.localizedDescription}
-                    }
+                    }label:{Image(systemName:"square.and.arrow.up")}.accessibilityLabel(tr("Export latest photo")).accessibilityIdentifier("nyc.photo.export")}
                 }
             }.padding(10).background(.black.opacity(0.68),in:Capsule())
             Spacer()
             if let error=photoExportError{Text(error).font(.caption2).foregroundColor(.orange)}
-            Button{model.requestPhoto()}label:{Image(systemName:"camera.circle.fill").font(.system(size:44))}
-                .disabled(model.photoBusy || !model.journal.hasCurrentRenderProof() || paused).accessibilityLabel(tr("Take photograph")).accessibilityIdentifier("nyc.photo.shutter")
-            Text(controllerModeActive ? "RS · A / X · Y Export · R3 · B" : "\(map.profile.photos) photos · swipe to compose").font(.caption2).accessibilityIdentifier("nyc.photo.count")
+            if controllerModeActive{
+                V14ConsolePanel{
+                    HStack(spacing:12){
+                        padHint("RS",language == .simplifiedChinese ? "构图":"Compose")
+                        padHint("R3",language == .simplifiedChinese ? "重置":"Reset")
+                        padHint("A / X",language == .simplifiedChinese ? "拍摄":"Capture")
+                        Text("\(map.profile.photos)").font(.caption.monospacedDigit()).foregroundColor(V14ConsoleTheme.muted)
+                        if model.photoBusy{ProgressView().tint(V14ConsoleTheme.accent)}
+                    }
+                }.accessibilityIdentifier("nyc.controller.photo")
+            }else{
+                Button{model.requestPhoto()}label:{Image(systemName:"camera.circle.fill").font(.system(size:44))}
+                    .disabled(model.photoBusy || !model.journal.hasCurrentRenderProof() || paused).accessibilityLabel(tr("Take photograph")).accessibilityIdentifier("nyc.photo.shutter")
+                Text("\(map.profile.photos) photos · swipe to compose").font(.caption2).accessibilityIdentifier("nyc.photo.count")
+            }
         }.padding(14).foregroundColor(.white).buttonStyle(.plain)
+        .fileExporter(isPresented:$exportingPhoto,document:photoDocument,contentType:.png,defaultFilename:"NYC-Photo"){result in
+            if case .failure(let error)=result{photoExportError=error.localizedDescription}
+        }
     }
     // Dedicated modal, not a nested SwiftUI Menu. Keep critical actions at
     // the top of a scrollable panel; the underlying world/input is suspended.
@@ -972,32 +991,43 @@ private struct NYCV8SessionScreen: View {
                             .accessibilityIdentifier("nyc.weather.applied")
                     }
                     Spacer()
-                    Button{environmentOpen=false}label:{
+                    if controllerModeActive{padHint("B",language == .simplifiedChinese ? "返回":"Back")}
+                    else{Button{environmentOpen=false}label:{
                         Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(tr("Close environment")).accessibilityIdentifier("nyc.environment.close")
+                    }.buttonStyle(.plain).accessibilityLabel(tr("Close environment")).accessibilityIdentifier("nyc.environment.close")}
                 }
+                ScrollViewReader{reader in
                 ScrollView{
                     HStack(alignment:.top,spacing:12){
                         VStack(alignment:.leading,spacing:5){
                             Text(tr("Time")).font(.caption.bold()).foregroundColor(.secondary)
                             ForEach(V9TimeMode.allCases,id:\.rawValue){item in
-                                settingsAction(item.label,icon:controllerConnected && controllerWeatherItem==V9TimeMode.allCases.firstIndex(of:item) ? "arrowtriangle.right.fill":model.timeLabel==item.label ? "checkmark.circle.fill":"clock"){
+                                if controllerModeActive{
+                                    V14ConsoleFocusRow(title:tr(item.label)+(model.timeLabel==item.label ? " ✓":""),focused:controllerWeatherItem==V9TimeMode.allCases.firstIndex(of:item),enabled:true)
+                                        .id(V9TimeMode.allCases.firstIndex(of:item) ?? 0)
+                                }else{settingsAction(item.label,icon:model.timeLabel==item.label ? "checkmark.circle.fill":"clock"){
                                     model.setTime(item);environmentOpen=false
-                                }.accessibilityIdentifier("nyc.environment.time."+item.rawValue)
+                                }.accessibilityIdentifier("nyc.environment.time."+item.rawValue)}
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading)
                         VStack(alignment:.leading,spacing:5){
                             Text(tr("Weather")).font(.caption.bold()).foregroundColor(.secondary)
                             ForEach(V12WeatherMode.allCases,id:\.rawValue){item in
-                                settingsAction(item.label,icon:controllerConnected && controllerWeatherItem-V9TimeMode.allCases.count==V12WeatherMode.allCases.firstIndex(of:item) ? "arrowtriangle.right.fill":model.weatherLabel==item.label ? "checkmark.circle.fill":"cloud"){
+                                if controllerModeActive{
+                                    V14ConsoleFocusRow(title:tr(item.label)+(model.weatherLabel==item.label ? " ✓":""),focused:controllerWeatherItem-V9TimeMode.allCases.count==V12WeatherMode.allCases.firstIndex(of:item),enabled:true)
+                                        .id(V9TimeMode.allCases.count+(V12WeatherMode.allCases.firstIndex(of:item) ?? 0))
+                                }else{settingsAction(item.label,icon:model.weatherLabel==item.label ? "checkmark.circle.fill":"cloud"){
                                     model.setWeather(item);environmentOpen=false
-                                }.accessibilityIdentifier("nyc.weather."+item.rawValue)
+                                }.accessibilityIdentifier("nyc.weather."+item.rawValue)}
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }
+                .onChange(of:controllerWeatherItem){i in if controllerModeActive{reader.scrollTo(i,anchor:.center)}}
+                }
+                if controllerModeActive{HStack{padHint("↑ / ↓",language == .simplifiedChinese ? "选择":"Navigate");padHint("A",language == .simplifiedChinese ? "应用":"Apply");Spacer();padHint("B",language == .simplifiedChinese ? "返回":"Back")}}
             }.padding(14).frame(maxWidth:540,maxHeight:320)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:18))
+                .background(V14ConsoleTheme.panel.opacity(0.96),in:RoundedRectangle(cornerRadius:14))
                 .padding(12).foregroundColor(.white)
                 .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.environment.panel")
         }
