@@ -23,7 +23,7 @@ try:
     sim("install",udid,str(app))
     old=set(sessions(logs()))
     sim("launch","--terminate-running-process",udid,bundle,"--nyc-v8-native-preview","--nyc-v12-simulation-candidate")
-    fields=["synchronizedSignals","traffic","player","hydrants","lamps","propReady","roadMaps","sourceSignalHeads"]
+    fields=["synchronizedSignals","traffic","player","hydrants","lamps","propReady","roadMaps","sourceSignalHeads","escapeGuards"]
     evidence={}
     for i in range(24):
         time.sleep(5)

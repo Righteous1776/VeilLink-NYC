@@ -12,6 +12,7 @@ private struct V9FurnitureIndex:Decodable {
 }
 private final class V9FurnitureAssets {
     let index:V9FurnitureIndex;let mesh,poses:MTLBuffer
+    let escapeRetained:[Int:[Range<Int>]]
     init(device:MTLDevice,directory:URL)throws {
         func read(_ name:String,_ cap:Int)throws->Data{
             let url=directory.appendingPathComponent(name)
@@ -51,8 +52,25 @@ private final class V9FurnitureAssets {
             pc+=g.count*80;triangles+=g.count*idx.types[g.type].vertices/3
         }
         guard mc==idx.meshBytes,pc==idx.poseBytes,triangles==idx.expandedTriangles else{throw V8PackError.invalid("Furniture coverage")}
-        mesh=try buffer("furniture-mesh.bin",mc,idx.meshSHA256,64*1024*1024)
+        let meshBuffer=try buffer("furniture-mesh.bin",mc,idx.meshSHA256,64*1024*1024)
+        mesh=meshBuffer
         poses=try buffer("furniture-poses.bin",pc,idx.poseSHA256,128*1024*1024)
+        var cached=[Int:[Range<Int>]]()
+        for (type,t) in idx.types.enumerated() where t.name.hasPrefix("Architecture-Escape-"){
+            let source=meshBuffer.contents().advanced(by:t.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+            var retained:[Range<Int>]=[],begin:Int?=nil,guardCount=0
+            for j in stride(from:0,to:t.vertices,by:3){
+                let tags=(0..<3).map{source[j+$0].w}
+                guard tags.allSatisfy({$0.isFinite && $0>=0 && $0<16777216 && $0.rounded()==$0}) else{throw V8PackError.invalid("escape packed tag")}
+                let parts=tags.map{UInt32($0)>>21}
+                guard parts[0]<=4,parts.allSatisfy({$0==parts[0]}) else{throw V8PackError.invalid("escape part mismatch")}
+                if parts[0] != 1{if begin==nil{begin=j}}
+                else{guardCount+=3;if let start=begin{retained.append(start..<j);begin=nil}}
+            }
+            if let start=begin{retained.append(start..<t.vertices)}
+            if guardCount>0 && guardCount<t.vertices{cached[type]=retained}
+        }
+        escapeRetained=cached
         index=idx
     }
 }
@@ -286,6 +304,27 @@ final class V9FurnitureRenderer {
                 selectedHydrants=Set(nearest.map{$0.offset})
             }
         }
+        // Select nearest complete floor instances once; no per-draw mesh scan.
+        var selectedEscapes=Set<Int>()
+        if escapeGuard != nil,mode.w<0.5,pressure==0{
+            var nearest:[(offset:Int,distance:Float,height:Float)]=[]
+            for g in a.index.groups where g.minX<=x+20 && g.maxX>=x-20 && g.minZ<=z+20 && g.maxZ>=z-20{
+                guard a.escapeRetained[g.type] != nil else{continue}
+                let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
+                for i in 0..<g.count{
+                    let q=records[i*5+3],dx=q.x-params.x,dz=q.z-params.y,d=dx*dx+dz*dz
+                    guard d.isFinite,d<=400,q.y.isFinite else{continue}
+                    nearest.append((g.offset+i*80,d,q.y))
+                    nearest.sort{l,r in
+                        if l.distance != r.distance{return l.distance<r.distance}
+                        if l.height != r.height{return l.height<r.height}
+                        return l.offset<r.offset
+                    }
+                    if nearest.count>12{nearest.removeLast()}
+                }
+            }
+            selectedEscapes=Set(nearest.map{$0.offset})
+        }
         var dark:UInt32=0
         func bindOriginal(){var original:UInt32=0;encoder.setVertexBytes(&original,length:4,index:4);for i in 13...15{encoder.setFragmentTexture(fallbackTexture,index:i)}}
         bindOriginal()
@@ -364,23 +403,13 @@ final class V9FurnitureRenderer {
                 // Packed Float32 anchor is identical across both LODs.
                 // No discarded LOD vertices are submitted.
                 let records=a.poses.contents().advanced(by:g.offset).assumingMemoryBound(to:SIMD4<Float>.self)
-                if detail,let guardMesh=escapeGuard,mode.w<0.5,pressure==0{
-                    // Replace only the original guard triangles (part 1).
-                    // Deck, flight, flight guards and drop ladder stay intact.
-                    let source=a.mesh.contents().advanced(by:t.offset).assumingMemoryBound(to:SIMD4<Float>.self)
-                    var retained:[Range<Int>]=[],begin:Int?=nil
-                    for j in stride(from:0,to:t.vertices,by:3){
-                        let isGuard=UInt32(source[j].w)>>21==1
-                        if !isGuard{if begin==nil{begin=j}}
-                        else if let start=begin{retained.append(start..<j);begin=nil}
-                    }
-                    if let start=begin{retained.append(start..<t.vertices)}
+                if detail,let guardMesh=escapeGuard,let retained=a.escapeRetained[g.type],!selectedEscapes.isEmpty{
+                    // Cached, validated source spans exclude only part 1.
                     let kept=retained.reduce(0){$0+$1.count}
                     V13EscapeLOD.forEachRun(count:g.count,focus:SIMD2(params.x,params.y),detail:true,origin:{records[$0*5+3]}){from,count in
                         var start=from
                         for i in from..<from+count{
-                            let q=records[i*5+3],dx=q.x-params.x,dz=q.z-params.y
-                            guard dx*dx+dz*dz<=400,authoredEscapeCount<12,kept>0,kept<t.vertices else{continue}
+                            guard selectedEscapes.contains(g.offset+i*80) else{continue}
                             submit(start,i-start)
                             encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
                             for range in retained{
