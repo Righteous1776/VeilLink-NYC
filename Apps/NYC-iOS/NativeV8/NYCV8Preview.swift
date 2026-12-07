@@ -821,7 +821,7 @@ private struct NYCV8SessionScreen: View {
                     }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
-                    if walking{V10Glass{VStack(alignment:.trailing,spacing:3){
+                    if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
                         if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
@@ -841,6 +841,15 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
+                if controllerModeActive && walking && (model.indoorTitle != nil || model.indoorNotice != nil){
+                    VStack(spacing:3){
+                        if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
+                        padHint("A",tr(model.indoorPrompt))
+                        if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
+                    }.shadow(color:.black.opacity(0.95),radius:2,x:0,y:1)
+                     .accessibilityIdentifier("nyc.controller.contextualInteraction")
+                     .allowsHitTesting(false)
+                }
                 if !model.mobilityStatus.isEmpty && (!controllerModeActive || model.requestedMode==nil) {
                     HStack(spacing:6){
                         if model.requestedMode != nil {ProgressView().tint(.yellow).scaleEffect(0.7)}
@@ -877,16 +886,16 @@ private struct NYCV8SessionScreen: View {
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
              .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || photoMode || environmentOpen)
             if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !environmentOpen{
-                // Reserve the right edge only; no full-width background or hit targets.
-                controllerRideRail(height:geometry.size.height)
-                    .padding(.trailing,layout.padding+2)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
-                    .allowsHitTesting(false)
-                if poweredControls{
-                    controllerDriveReadout.padding(.trailing,layout.padding+3).padding(.bottom,layout.spacing+4)
-                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
-                        .allowsHitTesting(false)
-                }
+                // One right-edge layout reserves distinct vertical space for
+                // the ride rail and readout, including short phone landscapes.
+                VStack(alignment:.trailing,spacing:4){
+                    Spacer(minLength:0)
+                    controllerRideRail(height:geometry.size.height)
+                    Spacer(minLength:4)
+                    if poweredControls{controllerDriveReadout}
+                }.padding(.top,36).padding(.bottom,layout.spacing+4).padding(.trailing,layout.padding+3)
+                 .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
+                 .allowsHitTesting(false)
             }
             if photoMode{photoControls}
         }
