@@ -122,12 +122,12 @@ final class V9TreeRenderer {
         d.fragmentFunction=library.makeFunction(name:"nycV9TreeFragment")
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        let admission:((Int)->(() -> Void)?)?
+        let admission:((Int)->V13BootstrapReservation?)?
         if let reserve,let reserveBootstrap{
             admission={bytes in
                 guard let permit=reserve(0) else{return nil}
                 guard let finish=reserveBootstrap(bytes) else{permit.finish();return nil}
-                return {finish();permit.finish()}
+                return .init(completed:{permit.finish()},release:{finish();withExtendedLifetime(permit){}})
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
@@ -139,7 +139,7 @@ final class V9TreeRenderer {
                 files.append((bytes:3*V14BlockFile.blockBytes+1,multiplier:1))
                 return try V13BootstrapBudget.estimate(files)
             }
-        },admit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
+        },admit:nil,trackedAdmit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
         _=loader.poll()
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,time:Float,pressure:UInt32,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int{
