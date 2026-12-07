@@ -207,6 +207,25 @@ check(V14PadAction.select([.menu,.x],context:.gameplay,mode:.sedan) == .settings
 for mode in V10MobilityMode.allCases{
     check(V14PadModeSelection.step(V14PadModeSelection.step(mode,delta:1),delta:-1)==mode,"six modes circular")
 }
+// One edge is a direct request; walking and orbit are dedicated shortcuts.
+check(V14PadModeSelection.rides == [.sedan,.motorcycle,.bicycle,.helicopter],"four vehicle slots only")
+for (active,next) in [(V10MobilityMode.sedan,V10MobilityMode.motorcycle),(.motorcycle,.bicycle),(.bicycle,.helicopter),(.helicopter,.sedan),(.walk,.sedan),(.orbit,.sedan)]{
+    check(V14PadModeSelection.target(.previousMode,active:active,cursor:active)==next,"left direct vehicle cycle")
+}
+for ride in V14PadModeSelection.rides{
+    check(V14PadModeSelection.rideStep(V14PadModeSelection.rideStep(ride,delta:-1),delta:1)==ride,"right reverses vehicle cycle")
+    check(V14PadModeSelection.target(.walk,active:ride,cursor:ride) == .walk,"direct walk")
+    check(V14PadModeSelection.target(.confirmMode,active:ride,cursor:ride) == .orbit,"direct orbit")
+}
+check(V14PadModeSelection.target(.previousMode,active:.bicycle,cursor:.helicopter) == .sedan,"rejected helicopter does not trap cycling")
+check(V14PadModeSelection.target(.gear,active:.sedan,cursor:.sedan)==nil,"gear remains separate")
+var cycleEdge=V14PadEdges()
+_ = cycleEdge.sample([])
+check(cycleEdge.sample(.left) == .left,"first press cycles")
+check(cycleEdge.sample(.left).isEmpty,"hold does not repeatedly cycle")
+_ = cycleEdge.sample([])
+check(cycleEdge.sample(.left) == .left,"second press cycles once")
+print("V14 direct vehicle cycle and dedicated shortcuts PASS")
 var novaDrive=V10MobilityState()
 check(novaDrive.restoreMode(.sedan,token:0,yaw:0,look:0,firstPerson:false),"Nova sedan")
 novaDrive.sampleController(.init(),mode:.sedan,dt:0.016)
