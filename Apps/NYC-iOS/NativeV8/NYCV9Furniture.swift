@@ -500,6 +500,21 @@ final class V9FurnitureRenderer {
             }
         }
     }
+    // Keep the city furniture base pack and collider-sized fallback.
+    // Only high-detail optional assets are retired during indoor residence.
+    func suspendAuthored(now:Double){
+        for asset in [hydrant,lamp,escapeGuard].compactMap({$0}){
+            retiredKeys.formUnion(asset.resources.map{$0.key})
+        }
+        if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
+        if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
+        subwayLoader?.cancel();subway=nil;subwayLoader=nil
+        for asset in surfaceProps.values{retiredKeys.formUnion(asset.resources.map{$0.key})}
+        surfaceLoaders.values.forEach{$0.cancel()};surfaceProps.removeAll();surfaceLoaders.removeAll();releaseStanding()
+        hydrantLoader?.cancel();lampLoader?.cancel();signalLensLoader?.cancel();escapeLoader?.cancel()
+        hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
+        reloadAfter=max(reloadAfter,now+5)
+    }
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,signals:[V14StreetSignalSample]=[])->Int{
         let r=loader.poll()
         if let r{pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
@@ -507,17 +522,7 @@ final class V9FurnitureRenderer {
         guard let a=assets else{return 0}
         let now=ProcessInfo.processInfo.systemUptime
         if pressure>=1{
-            for asset in [hydrant,lamp,escapeGuard].compactMap({$0}){
-                retiredKeys.formUnion(asset.resources.map{$0.key})
-            }
-            if let signalLens{retiredKeys.insert(ObjectIdentifier(signalLens.mesh as AnyObject))}
-            if let subway{retiredKeys.formUnion(subway.resources.map{$0.key})}
-            subwayLoader?.cancel();subway=nil;subwayLoader=nil
-            for asset in surfaceProps.values{retiredKeys.formUnion(asset.resources.map{$0.key})}
-            surfaceLoaders.values.forEach{$0.cancel()};surfaceProps.removeAll();surfaceLoaders.removeAll();releaseStanding()
-            hydrantLoader?.cancel();lampLoader?.cancel();signalLensLoader?.cancel();escapeLoader?.cancel()
-            hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
-            reloadAfter=now+5
+            suspendAuthored(now:now)
         }else if now>=reloadAfter && (canReload?(retiredKeys) ?? true){
             retiredKeys.removeAll(keepingCapacity:true)
             if hydrant==nil && hydrantLoader==nil && !failedAuthored.contains("fire-hydrant"){hydrantLoader=makePropLoader?("fire-hydrant",64*1024*1024)}

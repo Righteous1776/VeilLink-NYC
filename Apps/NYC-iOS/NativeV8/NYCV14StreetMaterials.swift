@@ -36,6 +36,8 @@ final class V14StreetMaterials {
     private let root:URL,device:MTLDevice
     private var textures:[MTLTexture]=[]
     private var disabled=false
+    private var policy=V14OptionalResidencyPolicy()
+    private var retired=Set<ObjectIdentifier>()
     var bytes:Int{V14StreetTextureAccounting.bytes(fallback)+textures.reduce(0){$0+V14StreetTextureAccounting.bytes($1)}}
     var authoredReady:Bool{textures.count==Self.specs.count}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
@@ -52,12 +54,21 @@ final class V14StreetMaterials {
         if ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-materials") || !FileManager.default.fileExists(atPath:root.path){disabled=true}
         else{slot.select("street")}
     }
-    func reconcile(pressure:UInt32,now:Double,ledger:V12ResourceAuthority,journal:V8RuntimeJournal){
-        if pressure>=1 && !disabled{
-            disabled=true;slot.close();textures=[]
-            journal.record("v14StreetMaterials","pressure fallback until restart")
+    func reconcile(pressure:UInt32,now:Double,ledger:V12ResourceAuthority,journal:V8RuntimeJournal,active:Bool=true){
+        guard !disabled else{return}
+        if pressure>=1 || !active{
+            if !textures.isEmpty{
+                retired.formUnion(textures.map{ObjectIdentifier($0 as AnyObject)})
+                let released=textures.reduce(0){$0+V14StreetTextureAccounting.bytes($1)}
+                journal.record("v14StreetMaterials","reversible eviction bytes=\(released) reason=\(active ? "pressure":"indoor")")
+            }
+            slot.select(nil);textures=[]
+            policy.suspend(now:now)
+            return
         }
-        guard !disabled,textures.isEmpty else{return}
+        guard textures.isEmpty,policy.mayLoad(now:now,active:active,pressure:pressure,inFlight:ledger.hasTrackedInFlight(retired)) else{return}
+        retired.removeAll(keepingCapacity:true)
+        slot.select("street")
         let device=self.device,root=self.root
         let result=slot.poll(key:"street",now:now,mayStart:pressure==0,admit:{
             // Nine full-size RGBA mip chains, image decode and upload scratch.
@@ -82,7 +93,7 @@ final class V14StreetMaterials {
         })
         if let result{
             switch result{
-            case .success(let values):textures=values;journal.record("v14StreetMaterials","verified nine material maps")
+            case .success(let values):textures=values;journal.record("v14StreetMaterials","verified nine material maps resident=\(bytes)")
             case .failure(let error):disabled=true;slot.close();journal.record("v14StreetMaterials","procedural fallback "+String(describing:error))
             }
         }

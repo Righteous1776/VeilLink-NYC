@@ -1616,7 +1616,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             model.journal.record("cacheBudget","\(candidate ? "expanded 208 MiB":"standard 136 MiB") admissions=\(slots) reason=\(decision.reason)")
         }
         let trimmed=pressureLevel>=2
-        streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal)
         if trimmed && (trafficTaxi != nil || trafficBus != nil || trafficSedan != nil || trafficSUV != nil){trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;model.journal.record("v14Traffic","pressure eviction until restart")}
         if trimmed && dynamicVehicleRoot != nil{
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil
@@ -1685,7 +1684,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }else{
             (physicsError,installed)=simulation.legacyReconcile(massing:physicalMass,ground:physicalGround)
         }
+        // Indoor GPU frames cannot use exterior PBR assets. Release their
+        // ownership before interior admission; the ledger retains in-flight
+        // GPU references until the corresponding completion receipts.
+        streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal,active:frame.interior==nil)
         if let indoor=frame.interior{
+            furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
             return
         }

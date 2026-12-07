@@ -602,6 +602,18 @@ while sentinelReply==nil && ProcessInfo.processInfo.systemUptime<cancelDeadline{
 precondition((try? sentinelReply?.get())==99)
 precondition(queuedJob.poll()==nil && activeJob.poll()==nil && cancelLedger.snapshot().allocationTickets==0)
 print("V14 cancelled queued/running bootstrap and reservation retirement PASS")
+var residency=V14OptionalResidencyPolicy()
+precondition(residency.mayLoad(now:0,active:true,pressure:0,inFlight:false))
+residency.suspend(now:10)
+precondition(!residency.mayLoad(now:14.99,active:true,pressure:0,inFlight:false))
+precondition(!residency.mayLoad(now:16,active:false,pressure:0,inFlight:false))
+precondition(!residency.mayLoad(now:16,active:true,pressure:1,inFlight:false))
+precondition(!residency.mayLoad(now:16,active:true,pressure:0,inFlight:true))
+precondition(residency.mayLoad(now:16,active:true,pressure:0,inFlight:false))
+residency.suspend(now:20);residency.suspend(now:22)
+precondition(!residency.mayLoad(now:26,active:true,pressure:0,inFlight:false))
+precondition(residency.mayLoad(now:27,active:true,pressure:0,inFlight:false))
+print("V14 reversible outdoor residency cooldown, pressure and GPU fence gate PASS")
 
 // Dynamic candidate lease selection uses exact resource identities, not global
 // city frame count. A retired candidate must remain charged until completion.

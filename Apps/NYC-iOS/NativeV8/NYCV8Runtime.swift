@@ -609,6 +609,19 @@ struct V14AuthoredVehiclePolicy {
         return available.contains(mode+":1") ? 1:nil
     }
 }
+/// Reversible eviction policy for optional GPU resources. Render-owner
+/// confined. Pressure or an inactive domain resets the cooldown; failure
+/// remains a separate terminal state until a new runtime owner starts.
+struct V14OptionalResidencyPolicy {
+    private(set) var resumeAfter:Double=0
+    mutating func suspend(now:Double,cooldown:Double=5){
+        guard now.isFinite,now>=0,cooldown.isFinite,cooldown>=0 else{return}
+        resumeAfter=max(resumeAfter,now+cooldown)
+    }
+    func mayLoad(now:Double,active:Bool,pressure:UInt32,inFlight:Bool)->Bool{
+        active && pressure==0 && !inFlight && now.isFinite && now>=resumeAfter
+    }
+}
 final class V14DynamicAssetSlot<Asset> {
     private let lock=NSLock()
     private var desired:String?,running=false,closed=false,failed=false
