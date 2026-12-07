@@ -12,31 +12,49 @@ export function triangleHeight(x,z,t){
  const y=a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);
  return y>=-.1&&y<=.4?y:null;
 }
-export function candidateSites(lanes){
- const out=[],used=new Set();
+// Keep a deterministic representative near each cell center rather
+// than multiplying every lane segment by every curb offset. Process all
+// occupied tiles; never truncate the city to a global candidate prefix.
+export function candidateTiles(lanes){
+ const anchors=new Map(),drains=new Map(),tiles=new Map();
+ function select(map,cell,p){
+  const cx=Math.floor(p.x/cell),cz=Math.floor(p.z/cell),k=cx+','+cz;
+  const distance=(p.x-(cx+.5)*cell)**2+(p.z-(cz+.5)*cell)**2;
+  const old=map.get(k);
+  if(!old||distance<old.distance)map.set(k,{...p,distance});
+ }
  for(const l of [...lanes].sort((a,b)=>a.id-b.id)){
-  if(![l.x,l.z,l.dx,l.dz,l.length].every(Number.isFinite)||l.length<22||Math.abs(Math.hypot(l.dx,l.dz)-1)>.02)continue;
+  if(![l.x,l.z,l.dx,l.dz,l.length].every(Number.isFinite)||l.length<22||l.length>100000||Math.abs(Math.hypot(l.dx,l.dz)-1)>.02)continue;
   for(let s=11;s<=l.length-11;s+=28){
-   const x=l.x+l.dx*s,z=l.z+l.dz*s;
-   const cell=key(x,z,14);
-   if(!used.has('manhole/'+cell)){
-    used.add('manhole/'+cell);out.push({id:'manhole',x,z,dx:l.dx,dz:l.dz,radius:.4});
-   }
-   // Search both sides, then accept only a road patch adjacent to a curb or
-   // sidewalk. No assumed lane width or surveyed drain inventory.
-   for(const sign of [-1,1]){
-    for(const offset of [2,3,4,5,6,7,8,9]){
-     const qx=x-l.dz*sign*offset,qz=z+l.dx*sign*offset;
-     const edge=[qx-l.dz*sign*1.0,qz+l.dx*sign*1.0];
-     const k='drain/'+Math.round(qx*2)+','+Math.round(qz*2)+'/'+Math.round((edge[0]-qx)*10)+','+Math.round((edge[1]-qz)*10);
-     if(!used.has(k)){used.add(k);out.push({id:'drain',x:qx,z:qz,dx:l.dx,dz:l.dz,radius:.25,edge});}
-    }
-   }
-   if(out.length>500000)throw Error('surface candidate cap');
+   const p={x:l.x+l.dx*s,z:l.z+l.dz*s,dx:l.dx,dz:l.dz};
+   if(Math.abs(p.x)>100000||Math.abs(p.z)>100000)continue;
+   select(anchors,32,p);select(drains,64,p);
   }
  }
+ function add(p,drain){
+  const k=key(p.x,p.z,256);
+  if(!tiles.has(k))tiles.set(k,{manholes:[],drains:[]});
+  tiles.get(k)[drain?'drains':'manholes'].push(p);
+ }
+ for(const p of anchors.values())add(p,false);
+ for(const p of drains.values())add(p,true);
+ return [...tiles.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([key,tile])=>({key,...tile}));
+}
+export function expandTile(tile){
+ const out=[];
+ if(tile.manholes.length>64||tile.drains.length>16)throw Error('surface tile anchor invariant');
+ for(const {x,z,dx,dz} of tile.manholes)out.push({id:'manhole',x,z,dx,dz,radius:.4});
+ for(const {x,z,dx,dz} of tile.drains)for(const sign of [-1,1]){
+  for(const offset of [2,3,4,5,6,7,8,9]){
+   const qx=x-dz*sign*offset,qz=z+dx*sign*offset;
+   out.push({id:'drain',x:qx,z:qz,dx,dz,radius:.25,edge:[qx-dz*sign,qz+dx*sign]});
+  }
+ }
+ if(out.length>320)throw Error('surface tile candidate invariant');
  return out;
 }
+// Convenience for small tests only; production processes one tile at a time.
+export function candidateSites(lanes){return candidateTiles(lanes).flatMap(expandTile);}
 export function probesFor(c){
  const r=c.radius;
  return [[c.x,c.z],[c.x-r,c.z-r],[c.x-r,c.z+r],[c.x+r,c.z-r],[c.x+r,c.z+r],...(c.edge?[c.edge]:[])].map(([x,z])=>({x,z,surface:null}));
@@ -64,40 +82,64 @@ export function chooseSites(candidates){
  return chosen;
 }
 export async function buildSurfaceFixtures(root,lanes){
- const candidates=candidateSites(lanes),probeRows=candidates.map(probesFor),all=probeRows.flat();
- for(const stem of ['world-static','world-scenery','world-terrain']){
-  const meta=JSON.parse(await readFile(resolve(root,stem+'.index.json'),'utf8')),cell=meta.cellMeters,materials=meta.materialProtocol.materials;
-  if(meta.recordBytes!==48||![64,256].includes(cell))throw Error('surface pack ABI');
-  const buckets=new Map();
-  for(const p of all){const k=key(p.x,p.z,cell);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(p);}
-  const geom=await open(resolve(root,stem+'.bin'),'r'),mats=await open(resolve(root,stem+'.materials.bin'),'r');
-  try{
+ const tiles=candidateTiles(lanes),packs=[],admitted=[];
+ let candidateCount=0,peakTileCandidates=0,peakTileProbes=0;
+ try{
+  // Index the verified pack metadata once. Files stay open; each tile
+  // reads only nearby cells. No global array of millions of probe objects.
+  for(const stem of ['world-static','world-scenery','world-terrain']){
+   const meta=JSON.parse(await readFile(resolve(root,stem+'.index.json'),'utf8')),cell=meta.cellMeters,materials=meta.materialProtocol.materials;
+   if(meta.recordBytes!==48||![64,256].includes(cell))throw Error('surface pack ABI');
+   const chunks=new Map();
    for(const chunk of meta.chunks){
-    const bucket=buckets.get(chunk.x+','+chunk.z);if(!bucket)continue;
-    const g=Buffer.alloc(chunk.bytes),m=Buffer.alloc(chunk.count*2);
-    if((await geom.read(g,0,g.length,chunk.offset)).bytesRead!==g.length||(await mats.read(m,0,m.length,chunk.offset/48*2)).bytesRead!==m.length)throw Error('surface pack extent');
-    const ox=chunk.x*cell,oz=chunk.z*cell;
-    // 4m sub-bins avoid all-probe/all-triangle cross products.
-    const sub=new Map();for(const p of bucket){const k=key(p.x,p.z,4);if(!sub.has(k))sub.set(k,[]);sub.get(k).push(p);}
-    for(let i=0;i<chunk.count;i++){
-     const family=materials[m.readUInt16LE(i*2)]?.family;
-     if(!families.has(family))continue;
-     const tri=[0,16,32].map(j=>[g.readFloatLE(i*48+j)+ox,g.readFloatLE(i*48+j+4),g.readFloatLE(i*48+j+8)+oz]);
-     if(Math.min(...tri.map(p=>p[1]))>.4||Math.max(...tri.map(p=>p[1]))<-.1)continue;
-     const x0=Math.min(...tri.map(p=>p[0])),x1=Math.max(...tri.map(p=>p[0])),z0=Math.min(...tri.map(p=>p[2])),z1=Math.max(...tri.map(p=>p[2]));
-     for(let x=Math.floor(x0/4);x<=Math.floor(x1/4);x++)for(let z=Math.floor(z0/4);z<=Math.floor(z1/4);z++){
-      for(const p of sub.get(x+','+z)??[]){
-       if(p.x<x0-1e-6||p.x>x1+1e-6||p.z<z0-1e-6||p.z>z1+1e-6)continue;
-       const y=triangleHeight(p.x,p.z,tri);if(y===null)continue;
-       if(!p.surface||y>p.surface.y+1e-5)p.surface={y,family,conflict:false};
-       else if(Math.abs(y-p.surface.y)<=1e-5&&family!==p.surface.family)p.surface.conflict=true;
+    const k=chunk.x+','+chunk.z;
+    if(!chunks.has(k))chunks.set(k,[]);chunks.get(k).push(chunk);
+   }
+   const geom=await open(resolve(root,stem+'.bin'),'r');
+   let mats;try{mats=await open(resolve(root,stem+'.materials.bin'),'r');}catch(e){await geom.close();throw e;}
+   packs.push({cell,materials,chunks,geom,mats});
+  }
+  for(const tile of tiles){
+   const candidates=expandTile(tile),probeRows=candidates.map(probesFor),all=probeRows.flat();
+   candidateCount+=candidates.length;peakTileCandidates=Math.max(peakTileCandidates,candidates.length);peakTileProbes=Math.max(peakTileProbes,all.length);
+   for(const {cell,materials,chunks,geom,mats} of packs){
+    const buckets=new Map();
+    for(const p of all){const k=key(p.x,p.z,cell);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(p);}
+    for(const [k,bucket] of buckets){
+     const records=chunks.get(k);if(!records)continue;
+     const sub=new Map();for(const p of bucket){const k=key(p.x,p.z,4);if(!sub.has(k))sub.set(k,[]);sub.get(k).push(p);}
+     for(const chunk of records){
+      const g=Buffer.alloc(chunk.bytes),m=Buffer.alloc(chunk.count*2);
+      if((await geom.read(g,0,g.length,chunk.offset)).bytesRead!==g.length||(await mats.read(m,0,m.length,chunk.offset/48*2)).bytesRead!==m.length)throw Error('surface pack extent');
+      const ox=chunk.x*cell,oz=chunk.z*cell;
+      for(let i=0;i<chunk.count;i++){
+       const family=materials[m.readUInt16LE(i*2)]?.family;
+       if(!families.has(family))continue;
+       const tri=[0,16,32].map(j=>[g.readFloatLE(i*48+j)+ox,g.readFloatLE(i*48+j+4),g.readFloatLE(i*48+j+8)+oz]);
+       if(Math.min(...tri.map(p=>p[1]))>.4||Math.max(...tri.map(p=>p[1]))<-.1)continue;
+       const x0=Math.min(...tri.map(p=>p[0])),x1=Math.max(...tri.map(p=>p[0])),z0=Math.min(...tri.map(p=>p[2])),z1=Math.max(...tri.map(p=>p[2]));
+       function sample(rows){
+        for(const p of rows){
+         if(p.x<x0-1e-6||p.x>x1+1e-6||p.z<z0-1e-6||p.z>z1+1e-6)continue;
+         const y=triangleHeight(p.x,p.z,tri);if(y===null)continue;
+         if(!p.surface||y>p.surface.y+1e-5)p.surface={y,family,conflict:false};
+         else if(Math.abs(y-p.surface.y)<=1e-5&&family!==p.surface.family)p.surface.conflict=true;
+        }
+       }
+       const ax=Math.floor(x0/4),bx=Math.floor(x1/4),az=Math.floor(z0/4),bz=Math.floor(z1/4);
+       if((bx-ax+1)*(bz-az+1)>sub.size){
+        for(const rows of sub.values())sample(rows);
+       }else for(let x=ax;x<=bx;x++)for(let z=az;z<=bz;z++){
+        const rows=sub.get(x+','+z);if(rows)sample(rows);
+       }
       }
      }
     }
    }
-  }finally{await geom.close();await mats.close();}
- }
- const sites=chooseSites(candidates.map((c,i)=>admit(c,probeRows[i])));
+   for(let i=0;i<candidates.length;i++){const site=admit(candidates[i],probeRows[i]);if(site)admitted.push(site);}
+  }
+ }finally{for(const {geom,mats} of packs){await geom.close();await mats.close();}}
+ const sites=chooseSites(admitted);
  // Flat, matching-size fallback mesh, no added collision. Close-detail
  // authored geometry is substituted only after native texture admission.
  const templates=[];
@@ -111,5 +153,5 @@ export async function buildSurfaceFixtures(root,lanes){
   const placements=points.flatMap(p=>[1,0,0,0,0,1,0,0,0,0,1,0,p.x,p.y,p.z,1,0x303236,0,0,0]);
   templates.push({name:id==='manhole'?'V14-Road-Manhole':'V14-Road-Drain',vertices,placements,bounds:[0,0,0,Math.SQRT2*r]});
  }
- return {templates,counts:{manholes:sites.filter(x=>x.id==='manhole').length,drains:sites.filter(x=>x.id==='drain').length,candidates:candidates.length}};
+ return {templates,counts:{manholes:sites.filter(x=>x.id==='manhole').length,drains:sites.filter(x=>x.id==='drain').length,candidates:candidateCount,tiles:tiles.length,peakTileCandidates,peakTileProbes}};
 }
