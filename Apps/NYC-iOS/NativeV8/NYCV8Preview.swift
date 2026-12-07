@@ -692,39 +692,43 @@ private struct NYCV8SessionScreen: View {
             model.sampleController(.init(),dt:0,mode:mode)
         }
     }
-    private func padHint(_ key:String,_ label:String)->some View{
-        HStack(spacing:4){
-            Text(key).font(.system(size:10,weight:.heavy,design:.rounded)).padding(.horizontal,6).padding(.vertical,4)
-                .background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:5))
-            Text(label).font(.caption2).lineLimit(1)
-        }
-    }
+    private func padHint(_ key:String,_ label:String)->some View{V14ConsoleHint(key:key,label:label)}
     private var controllerHUD:some View{
-        V10Glass{
-            VStack(spacing:7){
-                HStack(spacing:8){
-                    padHint("←",language == .simplifiedChinese ? "下一载具":"Next")
-                    ForEach(V14PadModeSelection.rides,id:\.rawValue){candidate in
-                        VStack(spacing:3){
-                            if model.requestedMode==candidate{ProgressView().tint(.yellow).frame(width:20,height:20)}
-                            else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold))}
-                            Text(tr(candidate.label)).font(.system(size:9)).lineLimit(1)
-                        }.padding(6).frame(minWidth:42)
-                         .foregroundColor(mode==candidate ? .black:model.rejectedMode==candidate ? .orange:.white)
-                         .background(mode==candidate ? Color.yellow:Color.clear,in:RoundedRectangle(cornerRadius:8))
-                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(model.requestedMode==candidate ? Color.yellow:model.rejectedMode==candidate ? Color.orange:Color.clear,lineWidth:1))
-                         .accessibilityValue(mode==candidate ? "Active":model.requestedMode==candidate ? "Pending":model.rejectedMode==candidate ? "Unavailable":"Available")
+        HStack(alignment:.bottom,spacing:8){
+            V14ConsolePanel{
+                VStack(alignment:.leading,spacing:5){
+                    HStack(spacing:7){
+                        Image(systemName:mode.icon).foregroundColor(V14ConsoleTheme.accent)
+                        Text(tr(mode.label).uppercased()).font(.system(size:12,weight:.bold)).lineLimit(1)
                     }
-                    padHint("→",language == .simplifiedChinese ? "上一载具":"Previous")
+                    HStack(spacing:8){padHint("LS",walking ? tr("Walk"):mode.groundVehicle ? (language == .simplifiedChinese ? "转向":"Steer"):(language == .simplifiedChinese ? "移动":"Move"));padHint("RS",language == .simplifiedChinese ? "视角":"Look")}
+                    if poweredControls{
+                        HStack(spacing:8){padHint("LT",rideMode==3 ? (language == .simplifiedChinese ? "下降":"Descend"):tr("BRAKE"));padHint("RT",rideMode==3 ? (language == .simplifiedChinese ? "上升":"Climb"):tr("GAS"))}
+                    }else if walking{padHint("A",language == .simplifiedChinese ? "互动":"Interact")}
+                    HStack(spacing:8){padHint("↑",language == .simplifiedChinese ? "观察":"Orbit");padHint("↓ / B",language == .simplifiedChinese ? "步行":"Walk")}
                 }
-                HStack(spacing:7){
-                    padHint("↑",language == .simplifiedChinese ? "观察":"Orbit")
-                    padHint("↓ / B",language == .simplifiedChinese ? "步行":"Walk")
-                    padHint("LS",language == .simplifiedChinese ? "移动":"Move")
-                    padHint("RS",language == .simplifiedChinese ? "视角":"Look")
-                    if poweredControls{padHint("LT / RT",rideMode==3 ? "↓ / ↑":"Brake / Gas")}
-                    if driving{padHint("X","D / R")}
-                    if walking{padHint("A",language == .simplifiedChinese ? "互动":"Interact")}
+            }
+            Spacer(minLength:4)
+            V14ConsolePanel{
+                VStack(alignment:.trailing,spacing:5){
+                    HStack(spacing:5){
+                        Text(language == .simplifiedChinese ? "载具":"VEHICLES").font(.system(size:9,weight:.bold)).tracking(1.2).foregroundColor(V14ConsoleTheme.muted)
+                        Spacer(minLength:4)
+                        padHint("← / →",language == .simplifiedChinese ? "轮换":"Cycle")
+                    }
+                    HStack(spacing:5){
+                        ForEach(V14PadModeSelection.rides,id:\.rawValue){candidate in
+                            VStack(spacing:3){
+                                if model.requestedMode==candidate{ProgressView().tint(V14ConsoleTheme.accent).frame(width:18,height:18)}
+                                else{Image(systemName:candidate.icon).font(.system(size:17,weight:.semibold)).frame(height:18)}
+                                Text(tr(candidate.label)).font(.system(size:8,weight:.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                            }.frame(width:45,height:37)
+                             .foregroundColor(mode==candidate ? V14ConsoleTheme.panel:model.rejectedMode==candidate ? .orange:.white)
+                             .background(mode==candidate ? V14ConsoleTheme.accent:Color.white.opacity(0.065),in:RoundedRectangle(cornerRadius:6))
+                             .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(model.requestedMode==candidate ? V14ConsoleTheme.accent:model.rejectedMode==candidate ? Color.orange:Color.clear,lineWidth:1))
+                             .accessibilityValue(mode==candidate ? "Active":model.requestedMode==candidate ? "Pending":model.rejectedMode==candidate ? "Unavailable":"Available")
+                        }
+                    }
                 }
             }
         }.accessibilityIdentifier("nyc.controller.hud").allowsHitTesting(false)
@@ -798,7 +802,10 @@ private struct NYCV8SessionScreen: View {
                 HStack(alignment:.top){
                     Button{openMap()}label:{
                         VStack(alignment:.leading,spacing:4){
+                            HStack(spacing:5){
+                            if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
                             Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
+                        }
                             V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
                                 .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                         }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
@@ -898,7 +905,7 @@ private struct NYCV8SessionScreen: View {
         .onDisappear{resetInput(cancel:true);stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
-            if settingsOpen {settingsPanel.zIndex(2)}
+            if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
         }
         .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()})
@@ -994,6 +1001,84 @@ private struct NYCV8SessionScreen: View {
                 .padding(12).foregroundColor(.white)
                 .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.environment.panel")
         }
+    }
+    // Stable category ranges match the canonical controller action table.
+    private var consoleGroups:[(String,Range<Int>)]{
+        let zh=language == .simplifiedChinese
+        return [(zh ? "游戏":"Game",0..<6),(zh ? "手柄":"Controller",6..<11),(zh ? "个性化":"Personalize",11..<14),(zh ? "音频":"Audio",14..<17),(zh ? "性能":"Performance",17..<28),(zh ? "维护":"Maintenance",28..<32)]
+    }
+    private var consoleGroupIndex:Int{consoleGroups.firstIndex(where:{$0.1.contains(controllerMenuItem)}) ?? 0}
+    private func stepConsoleGroup(_ delta:Int){
+        let groups=consoleGroups
+        controllerMenuItem=groups[(consoleGroupIndex+groups.count+delta)%groups.count].1.lowerBound
+    }
+    private func consoleItemEnabled(_ item:Int)->Bool{
+        switch item{
+        case 1:return V12RuntimeComposition.candidateEnabled
+        case 20...24:return performanceSettings.profile == .custom
+        case 27:return V12RuntimeComposition.optInAvailable
+        case 28:return !model.retiring && NYCV8PreviewModel.hasSavedObserver()
+        case 29:return !model.retiring
+        default:return true
+        }
+    }
+    private var controllerSettingsPanel:some View{
+        GeometryReader{g in
+            let group=consoleGroupIndex
+            ZStack{
+                Color.black.opacity(0.74).ignoresSafeArea()
+                VStack(alignment:.leading,spacing:10){
+                    HStack{
+                        VStack(alignment:.leading,spacing:4){
+                            Text("NYC / V14").font(.system(size:9,weight:.bold)).tracking(2).foregroundColor(V14ConsoleTheme.accent)
+                            Text(language == .simplifiedChinese ? "游戏设置":"SETTINGS").font(.system(size:22,weight:.bold))
+                        }
+                        Spacer()
+                        Label(controllerName,systemImage:"gamecontroller.fill").font(.caption).foregroundColor(V14ConsoleTheme.muted).lineLimit(1)
+                        padHint("B",language == .simplifiedChinese ? "返回":"Back")
+                    }
+                    Rectangle().fill(.white.opacity(0.13)).frame(height:1)
+                    HStack(alignment:.top,spacing:12){
+                        VStack(alignment:.leading,spacing:5){
+                            ForEach(consoleGroups.indices,id:\.self){index in
+                                Text(consoleGroups[index].0).font(.system(size:13,weight:index==group ? .bold:.medium))
+                                    .foregroundColor(index==group ? V14ConsoleTheme.accent:.white.opacity(0.65))
+                                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,9).padding(.vertical,7)
+                                    .background(index==group ? V14ConsoleTheme.accent.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                            }
+                            Spacer(minLength:0)
+                        }.frame(width:g.size.width>720 ? 144:106)
+                        ScrollViewReader{reader in
+                            ScrollView{
+                                VStack(alignment:.leading,spacing:5){
+                                    ForEach(Array(consoleGroups[group].1),id:\.self){i in
+                                        V14ConsoleFocusRow(title:controllerQuickTitles[i],focused:controllerMenuItem==i,enabled:consoleItemEnabled(i))
+                                            .id(i).accessibilityIdentifier("nyc.controller.menu.\(i)")
+                                    }
+                                    if group==1{
+                                        if !controllerHapticResult.isEmpty{Text(controllerHapticResult).font(.caption2).foregroundColor(V14ConsoleTheme.accent).accessibilityIdentifier("nyc.controller.hapticTest")}
+                                        if controllerDiagnostics{controllerDiagnosticsPanel}
+                                    }
+                                }
+                            }
+                            .onChange(of:controllerMenuItem){i in reader.scrollTo(i,anchor:.center)}
+                            .onAppear{reader.scrollTo(controllerMenuItem,anchor:.center)}
+                        }.frame(maxWidth:.infinity)
+                    }.frame(maxHeight:.infinity)
+                    Rectangle().fill(.white.opacity(0.13)).frame(height:1)
+                    HStack(spacing:12){
+                        padHint("← / →",language == .simplifiedChinese ? "分类":"Category")
+                        padHint("↑ / ↓",language == .simplifiedChinese ? "选择":"Navigate")
+                        padHint("A",language == .simplifiedChinese ? "确认":"Select")
+                        padHint("LB / RB",language == .simplifiedChinese ? "调整":"Adjust")
+                        Spacer(minLength:0)
+                        Text("\(controllerMenuItem+1)/\(controllerQuickTitles.count)").font(.caption.monospacedDigit()).foregroundColor(V14ConsoleTheme.muted)
+                    }
+                }.padding(16).frame(width:min(g.size.width-24,740),height:min(g.size.height-20,510))
+                 .background(V14ConsoleTheme.panel.opacity(0.98),in:RoundedRectangle(cornerRadius:14))
+                 .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.15),lineWidth:1))
+            }
+        }.foregroundColor(.white).accessibilityIdentifier("nyc.controller.settings")
     }
     private var settingsPanel:some View {
         ZStack {
@@ -1336,9 +1421,11 @@ private struct NYCV8SessionScreen: View {
             return
         case .settings:
             if action == .close{settingsOpen=false}
-            else if action == .previousItem{controllerMenuItem=(controllerMenuItem+controllerQuickTitles.count-1)%controllerQuickTitles.count}
-            else if action == .nextItem{controllerMenuItem=(controllerMenuItem+1)%controllerQuickTitles.count}
-            else if action == .activateItem{performControllerQuick(controllerMenuItem)}
+            else if edges.contains(.left){stepConsoleGroup(-1);controllerRestartConfirm=nil}
+            else if edges.contains(.right){stepConsoleGroup(1);controllerRestartConfirm=nil}
+            else if action == .previousItem{controllerMenuItem=(controllerMenuItem+controllerQuickTitles.count-1)%controllerQuickTitles.count;controllerRestartConfirm=nil}
+            else if action == .nextItem{controllerMenuItem=(controllerMenuItem+1)%controllerQuickTitles.count;controllerRestartConfirm=nil}
+            else if action == .activateItem && consoleItemEnabled(controllerMenuItem){performControllerQuick(controllerMenuItem)}
             else if edges.contains(.lb){adjustControllerQuick(controllerMenuItem,delta:-1)}
             else if edges.contains(.rb){adjustControllerQuick(controllerMenuItem,delta:1)}
             return
