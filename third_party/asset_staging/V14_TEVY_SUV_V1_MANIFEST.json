@@ -1,0 +1,88 @@
+{
+  "status": "source_staged_conversion_pending",
+  "author": "tevy",
+  "source": "https://tevy.dev/models/suv",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "files": [
+    {
+      "path": "suv/lod0.glb",
+      "bytes": 735264,
+      "sha256": "f18997c19ba8220f0870456eda66c788b48db29b221113ee75fc57dc56771e41",
+      "source": "https://tevy.dev/models/suv/v1/lod0.glb",
+      "extensions_required": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "moving_nodes": [
+        "steering_wheel",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "steering_wheel_mesh",
+        "wheel_FL_mesh",
+        "wheel_FR_mesh",
+        "wheel_RL_mesh",
+        "wheel_RR_mesh"
+      ],
+      "emissive_materials": [
+        "light_front_body",
+        "light_rear_body",
+        "light_rear"
+      ]
+    },
+    {
+      "path": "suv/lod1.glb",
+      "bytes": 223020,
+      "sha256": "25b58b42925eb7b97cfdd6189b364573c6b951d35caed5ed925c7c02979ccbbc",
+      "source": "https://tevy.dev/models/suv/v1/lod1.glb",
+      "extensions_required": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "moving_nodes": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "wheel_FL_mesh",
+        "wheel_FR_mesh",
+        "wheel_RL_mesh",
+        "wheel_RR_mesh"
+      ],
+      "emissive_materials": [
+        "light_front_body",
+        "light_rear_body",
+        "light_rear"
+      ]
+    },
+    {
+      "path": "suv/lod2.glb",
+      "bytes": 73424,
+      "sha256": "58e1dd78021bd9d10c21980ae447b686d8a79cf9b01a0735bac79a8354b395e4",
+      "source": "https://tevy.dev/models/suv/v1/lod2.glb",
+      "extensions_required": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization",
+        "KHR_texture_basisu"
+      ],
+      "moving_nodes": [
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR",
+        "wheel_FL_mesh",
+        "wheel_FR_mesh",
+        "wheel_RL_mesh",
+        "wheel_RR_mesh"
+      ],
+      "emissive_materials": [
+        "light_front",
+        "light_rear"
+      ]
+    }
+  ]
+}
