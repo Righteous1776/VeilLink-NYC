@@ -13,6 +13,7 @@ struct V14DrawOut {
     float4 position [[position]];
     float3 world,normal,view;
     float2 uv;
+    float4 traffic [[flat]];
 };
 vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
     const device packed_float3 *positions [[buffer(0)]],
@@ -28,7 +29,7 @@ vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
     float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(d.mode),farZ=1600.0f;
     out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
     out.world=p;out.normal=n;out.view=camera-p;
-    out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
+    out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);out.traffic=float4(0);
     return out;
 }
 // One immutable indexed primitive per draw; observer-relative transforms
@@ -44,7 +45,7 @@ vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_
     const device packed_float3 *normals [[buffer(1)]],
     const device packed_float2 *uv [[buffer(2)]],
     constant V14DrawUniform& d [[buffer(5)]],
-    constant float4 *instances [[buffer(8)]],constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]]){
+    constant float4 *instances [[buffer(8)]],constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]],constant float4 *states [[buffer(11)]]){
     V14DrawOut out;
     float3 local=(d.model*float4(float3(positions[id]),1)).xyz;
     float3 normal=normalize((d.normalMatrix*float4(float3(normals[id]),0)).xyz);
@@ -56,7 +57,7 @@ vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_
     float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(d.mode),farZ=1600.0f;
     out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
-    out.world=p;out.normal=n;out.view=camera-p;out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
+    out.world=p;out.normal=n;out.view=camera-p;out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);out.traffic=states[iid];
     return out;
 }
 vertex float4 nycV14TrafficShadowVertex(uint id [[vertex_id]],uint iid [[instance_id]],
@@ -80,6 +81,7 @@ fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[fr
     constexpr sampler smp(address::repeat,filter::linear,mip_filter::linear);
     uint flags=uint(d.flags.y);
     float4 base=d.baseColor;
+    if(d.coat.w>.5f)base.rgb=in.traffic.rgb;
     if(flags&1u)base*=baseMap.sample(smp,in.uv);
     if(d.flags.z>.5f && base.a<d.glass.w)discard_fragment();
     float rough=d.brdf.y,metalness=d.brdf.x;
@@ -100,6 +102,10 @@ fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[fr
     }
     float ao=(flags&8u)?mix(1.0f,aoMap.sample(smp,in.uv).r,d.brdf.w):1.0f;
     float3 emission=d.emissive.xyz*d.emissive.w;
+    float darkness=smoothstep(.35f,1.15f,e.state.x);
+    if(d.coat.z==1)emission*=.035f+.165f*darkness;
+    else if(d.coat.z==2)emission*=.025f+.075f*darkness+.30f*clamp(in.traffic.w,0.0f,1.0f);
+    else if(d.coat.z==3)emission*=.04f+.20f*darkness;
     if(flags&16u)emission*=emissiveMap.sample(smp,in.uv).rgb;
     float3 v=normalize(in.view),refl=reflect(-v,n);
     float nv=saturate(dot(n,v));

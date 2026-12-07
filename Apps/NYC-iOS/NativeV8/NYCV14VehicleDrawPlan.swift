@@ -160,7 +160,23 @@ enum V14VehicleDrawPlan {
     /// mode's normal chase distance, with separate enter/exit thresholds.
     /// Near/cockpit retains LOD1; pressure 1 selects LOD2 outside cockpit.
     struct TrafficInstance{
-        let id:UInt32,pose:SIMD4<Float>,phase:Float
+        let id:UInt32,pose:SIMD4<Float>,phase:Float,brake:Float,paint:Int
+    }
+    static func trafficBrake(previousSpeed:Float?,speed:Float,elapsed:Double,previousBrake:Float)->Float{
+        guard speed.isFinite,elapsed.isFinite else{return 0}
+        if previousSpeed != nil && elapsed>=0 && elapsed<0.15{return previousBrake}
+        let deceleration=previousSpeed.flatMap{$0.isFinite && elapsed>=0 ? (abs(speed)-abs($0))/Float(max(0.15,elapsed)):nil} ?? 0
+        return abs(speed)<0.3 || deceleration < -0.8 ? 1:0
+    }
+    // The simplified sedan has no authored emissive front lamp. Never
+    // classify its non-emissive housing as a functioning light.
+    static func trafficLampKind(_ material:String)->Float{
+        switch material{
+        case "light_front":return 1
+        case "light_rear":return 2
+        case "sign_glow":return 3
+        default:return 0
+        }
     }
     static func trafficWheelPhase(previous:Float,speed:Float,elapsed:Double,radius:Float)->Float{
         guard previous.isFinite,speed.isFinite,elapsed.isFinite,radius.isFinite,radius>0 else{return 0}

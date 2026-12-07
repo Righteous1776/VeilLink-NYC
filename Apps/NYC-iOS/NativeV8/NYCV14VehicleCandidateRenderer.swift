@@ -135,11 +135,17 @@ final class V14VehicleCandidateRenderer {
         }
         encoder.setFrontFacing(.counterClockwise)
     }
+    private static let paints:[SIMD3<Float>]=[.init(0.80,0.77,0.72),.init(0.12,0.19,0.25),.init(0.47,0.13,0.10),.init(0.24,0.28,0.30),.init(0.75,0.65,0.19),.init(0.17,0.37,0.69),.init(0.17,0.34,0.25),.init(0.91,0.90,0.85),.init(0.58,0.31,0.19),.init(0.35,0.20,0.38),.init(0.35,0.45,0.53),.init(0.055,0.065,0.075)]
     private func bindTraffic(_ instances:[V14VehicleDrawPlan.TrafficInstance],encoder:MTLRenderCommandEncoder)throws{
-        guard !instances.isEmpty,instances.count<=V14VehicleDrawPlan.trafficBatchLimit,instances.allSatisfy({$0.pose.x.isFinite && $0.pose.y.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.phase.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic motion extent")}
+        guard !instances.isEmpty,instances.count<=V14VehicleDrawPlan.trafficBatchLimit,instances.allSatisfy({$0.pose.x.isFinite && $0.pose.y.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.phase.isFinite && $0.brake.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic motion extent")}
         let poses=instances.map{$0.pose},phases=instances.map{$0.phase}
         poses.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:8)}}
         phases.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*4,index:9)}}
+        let states=instances.map{item -> SIMD4<Float> in
+            let color=Self.paints[max(0,min(11,item.paint))]
+            return SIMD4(color.x,color.y,color.z,max(0,min(1,item.brake)))
+        }
+        states.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:11)}}
     }
     func drawTrafficShadow(encoder:MTLRenderCommandEncoder,instances:[V14VehicleDrawPlan.TrafficInstance])throws{
         guard !instances.isEmpty else{return}
@@ -197,17 +203,16 @@ final class V14VehicleCandidateRenderer {
             let hasUV=draw.primitive.attributes["TEXCOORD_0"] != nil
             var baseColor=vec(m.baseColor,Float(m.baseColor[3]))
             if let paint,["paint","paint_body"].contains(m.name){
-                let colors:[SIMD3<Float>]=[.init(0.80,0.77,0.72),.init(0.12,0.19,0.25),.init(0.47,0.13,0.10),.init(0.24,0.28,0.30),.init(0.75,0.65,0.19),.init(0.17,0.37,0.69),.init(0.17,0.34,0.25),.init(0.91,0.90,0.85),.init(0.58,0.31,0.19),.init(0.35,0.20,0.38),.init(0.35,0.45,0.53),.init(0.055,0.065,0.075)]
-                let c=colors[max(0,min(11,paint))]
+                let c=Self.paints[max(0,min(11,paint))]
                 baseColor=SIMD4(c.x,c.y,c.z,baseColor.w)
                 // Original paint texture is preserved as a modulation; verify
                 // palette fidelity visually before general release.
             }
-            let lampScale=V14VehicleDrawPlan.sedanLampEmission(node:plan.nodes[draw.node]?.name ?? "",material:m.name,night:night,brake:brake)
+            let lampScale=instances.isEmpty ? V14VehicleDrawPlan.sedanLampEmission(node:plan.nodes[draw.node]?.name ?? "",material:m.name,night:night,brake:brake):1
             var u=Uniform(model:model,normalMatrix:simd_transpose(simd_inverse(model)),cameraParams:params,mode:mode,
                 baseColor:baseColor,emissive:vec(m.emissive,Float(m.emissiveStrength)*lampScale),
                 brdf:.init(Float(m.metallic),Float(m.roughness),Float(m.normalScale),Float(m.occlusionStrength)),
-                coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),0,0),
+                coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),instances.isEmpty ? 0:V14VehicleDrawPlan.trafficLampKind(m.name),!instances.isEmpty && candidate.index.source=="family-sedan/lod2.glb" && m.name=="paint" ? 1:0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),
                 flags:.init(hasUV ? 1:0,Float(flags),m.alphaMode=="MASK" ? 1:0,m.alphaMode=="BLEND" ? 1:0))
             encoder.setCullMode(m.doubleSided ? .none:.back)

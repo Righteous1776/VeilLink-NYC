@@ -176,3 +176,10 @@ precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:0,elapsed:0.1
 precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:5,elapsed:-1,radius:0.335)==1)
 precondition(V14VehicleDrawPlan.trafficWheelPhase(previous:1,speed:.nan,elapsed:0.1,radius:0.335)==0)
 print("V14_TRAFFIC_WHEEL_PHASE PASS")
+
+precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:10,speed:8,elapsed:0.2,previousBrake:0)==1)
+precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:8,speed:10,elapsed:0.2,previousBrake:1)==0)
+precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:0,speed:0.1,elapsed:0.2,previousBrake:0)==1)
+precondition(V14VehicleDrawPlan.trafficBrake(previousSpeed:10,speed:10,elapsed:0.01,previousBrake:1)==1)
+precondition(V14VehicleDrawPlan.trafficLampKind("light_front")==1 && V14VehicleDrawPlan.trafficLampKind("light_rear")==2 && V14VehicleDrawPlan.trafficLampKind("sign_glow")==3 && V14VehicleDrawPlan.trafficLampKind("lamp_housing")==0)
+print("V14_TRAFFIC_BRAKE_LAMP PASS")
