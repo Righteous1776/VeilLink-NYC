@@ -95,3 +95,23 @@ precondition(landingCount>5 && landingCount<40)
 check(contactRig.update(x:0,z:100,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55))
 precondition(!contactRig.landed)
 print("V14 planted heel contact events and teleport reset PASS")
+
+if CommandLine.arguments.count==2{
+    let data=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
+    let curves=try JSONDecoder().decode(V14GaitCurves.self,from:data)
+    precondition(curves.valid)
+    var source=V13PlantedRig(authoredGait:curves),baseline=V13PlantedRig()
+    var changes=0
+    for i in 0..<480{
+        let z=Double(i)*1.55/60
+        let a=source.update(x:0,z:z,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55)
+        let b=baseline.update(x:0,z:z,ground:0,heading:0,dt:1.0/60,authoritativeSpeed:1.55)
+        check(a);check(b)
+        // Root, head and eight leg joints are byte-identical.
+        precondition(Array(a[0..<6])==Array(b[0..<6]) && Array(a[14..<30])==Array(b[14..<30]))
+        precondition(source.landed==baseline.landed)
+        if Array(a[6..<14]) != Array(b[6..<14]){changes+=1}
+    }
+    precondition(changes>300)
+    print("V14 real authored upper-body gait, unchanged planted legs and root PASS",changes)
+}

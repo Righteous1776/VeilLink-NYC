@@ -20,6 +20,7 @@ private final class V10PersonAssets{
     let helicopterVertices:Int
     let rideIndex:V10PersonIndex.Ride
     let index:V10PersonIndex.Person
+    let authoredGait:V14GaitCurves?
     init(device:MTLDevice,directory:URL)throws{
         let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
         let idx=decoded.person,ri=decoded.ride
@@ -47,6 +48,20 @@ private final class V10PersonAssets{
         guard hi.vertices>0,hi.vertices<=200_000,hi.vertices%3==0,hi.bytes==hi.vertices*48 else{throw V8PackError.invalid("Helicopter layout")}
         helicopter=try load("helicopter.bin",hi.bytes,hi.sha256);helicopterVertices=hi.vertices
         index=idx;rideIndex=ri
+        let root=directory.appendingPathComponent("V14Motion",isDirectory:true)
+        let gaitURL=root.appendingPathComponent("GAIT.json")
+        if FileManager.default.fileExists(atPath:gaitURL.path){
+            do{
+                let info=try gaitURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+                guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...65536).contains(bytes) else{throw V8PackError.invalid("gait extent")}
+                let data=try Data(contentsOf:gaitURL,options:.mappedIfSafe)
+                let digest=try String(contentsOf:root.appendingPathComponent("GAIT.sha256"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)
+                guard data.count==bytes,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==digest else{throw V8PackError.invalid("gait digest")}
+                let gait=try JSONDecoder().decode(V14GaitCurves.self,from:data)
+                guard gait.valid else{throw V8PackError.invalid("gait contract")}
+                authoredGait=gait;print("V14_AUTHORED_GAIT_LOADED",gait.curves.count)
+            }catch{authoredGait=nil;print("V14_AUTHORED_GAIT_REJECTED",error)}
+        }else{authoredGait=nil}
     }
 }
 final class V10PersonRenderer{
@@ -98,7 +113,7 @@ final class V10PersonRenderer{
     func draw(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,walk:NYCWalkStats,visible:Bool,dt:Double)->Int{
         landedGain=0
         let r=loader.poll()
-        if let r{switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
+        if let r{switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait);case .failure(let e):error=e.localizedDescription}}
         guard let a=assets,visible else{gait=0;runBlend=0;lastDistance=0;phase=0;plantedRig.reset();return 0}
         let t=max(0,min(1,(walk.speed-1.9)/1.1))
         let target=t*t*(3-2*t)
@@ -161,7 +176,7 @@ final class V10PersonRenderer{
         crowdRigs=crowdRigs.filter{active.contains($0.key)}
         for p in eligible {
             if active.contains(p.id) && !p.inTransit && abs(p.elevation)<0.001{
-                var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536)
+                var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536,authoredGait:a.authoredGait)
                 let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.elevation,heading:Double.pi-p.heading,dt:dt)
                 if bones.count==30{
                     crowdRigs[p.id]=rig

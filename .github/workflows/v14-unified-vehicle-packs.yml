@@ -9,6 +9,8 @@ on:
       - 'Tools/CI/v14-*-lock.json'
       - 'Tools/CI/stage-v14-*.py'
       - 'Tools/CI/v14-release-vehicle-packs.py'
+      - 'Tools/CI/convert-v14-gait.py'
+      - 'Tools/CI/audit-v14-character-intake.py'
       - 'Tools/CI/prepare-v14-infrastructure.py'
       - 'Tools/CI/convert-v14-infrastructure.mjs'
       - 'Tools/CI/*v14-environment*'
@@ -45,6 +47,7 @@ jobs:
             third_party/asset_staging/V14_BATCH10_STREET_INFRASTRUCTURE.zip
             third_party/asset_staging/V14_BATCH12_NYC_SUBWAY_ALLEY.zip
             third_party/asset_staging/V14_BATCH15_INTERIORS.zip
+            third_party/asset_staging/V14_BATCH09_AUDIO_ANIMATION.zip
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

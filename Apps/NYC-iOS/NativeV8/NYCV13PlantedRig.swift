@@ -1,6 +1,45 @@
 import Foundation
 import simd
 
+/// Source-derived, cyclic upper-body motion. No source root translation.
+struct V14GaitCurves:Decodable {
+    struct Curve:Decodable {
+        let source,sourceSHA256:String
+        let cycles:Int
+        let cycleSeconds:Double
+        let samples:[[Double]]
+    }
+    let schema,samplesPerCycle:Int
+    let curves:[Curve]
+    static let pins=[
+        ("animation/walk-slow-07_04.bvh","214f247a78c37e65450d38bfd1c2bb63c0d69a39d76cf20db99d4ec18e9d9532"),
+        ("animation/walk-normal-07_01.bvh","cdfa9eb68a9e5a684a401fd8776be6a477272f9174cb80dd14e5dad6b736d82b"),
+        ("animation/walk-brisk-07_12.bvh","39a3de0fc98beda340df2cbbc62bd4e528eb09cce5b5d11bbc05f62e0a799bda")
+    ]
+    var valid:Bool {
+        guard schema==1,samplesPerCycle==64,curves.count==3 else{return false}
+        for (i,c) in curves.enumerated(){
+            guard c.source==Self.pins[i].0,c.sourceSHA256==Self.pins[i].1,c.cycles>0,(0.55...1.9).contains(c.cycleSeconds),c.samples.count==64 else{return false}
+            for s in c.samples{
+                guard s.count==4,s.allSatisfy({$0.isFinite}),(-0.65...0.65).contains(s[0]),(0...0.95).contains(s[1]),(-0.65...0.65).contains(s[2]),(0...0.95).contains(s[3]) else{return false}
+            }
+        }
+        return true
+    }
+    func arm(side:Int,phase:Double,speed:Double)->(flex:Double,elbow:Double)?{
+        guard (0...1).contains(side),phase.isFinite,speed.isFinite,curves.count==3 else{return nil}
+        let p=(phase-floor(phase))*64,i=min(63,Int(p)),j=(i+1)%64,t=p-Double(i),k=side*2
+        // Crossfade between slow/normal/brisk clips; these are presentation
+        // speed bands, not a claim of source mocap translation speed.
+        let band=min(2,max(0,(speed-0.7)/0.85)),lo=min(1,Int(band)),blend=band-Double(lo)
+        func value(_ c:Int,_ field:Int)->Double{
+            let a=curves[c].samples[i][field],b=curves[c].samples[j][field]
+            return a+(b-a)*t
+        }
+        let a=value(lo,k),b=value(lo,k+1)
+        return (a+(value(lo+1,k)-a)*blend,b+(value(lo+1,k+1)-b)*blend)
+    }
+}
 /// Presentation-only original PersonRig gait on the authoritative walking
 /// ground plane. World-space contacts persist across ordinary turns/stops.
 /// No physics writes, no second actor controller, no per-vertex IK.
@@ -18,7 +57,8 @@ struct V13PlantedRig {
     private var yaw=0.0,phase=0.05,gait=0.0,run=0.0,pelvis=0.0,sway=0.0,time=3.066
     private var pelvisYaw=0.0,pelvisRoll=0.0,pelvisTilt=0.035,spread=0.0
     private let seed:Double
-    init(seed:Double=0.42){self.seed=seed.isFinite ? seed:0.42;time=self.seed*7.3}
+    private let authoredGait:V14GaitCurves?
+    init(seed:Double=0.42,authoredGait:V14GaitCurves?=nil){self.seed=seed.isFinite ? seed:0.42;self.authoredGait=authoredGait?.valid==true ? authoredGait:nil;time=self.seed*7.3}
     private let thigh=0.42,shin=0.42,ankleH=0.08
     private let heel=V(0,-0.08,-0.07),toeJoint=V(0,-0.06,0.135)
     private static func clamp(_ x:Double,_ a:Double=0,_ b:Double=1)->Double{min(b,max(a,x))}
@@ -38,7 +78,7 @@ struct V13PlantedRig {
     private func hipOffset(_ side:Double,_ q:simd_quatd)->V{q.act(V(side*0.09,-0.04,0))}
     // Read-only harness view; does not change the simulation or rendering.
     var contacts:[(plant:V,swing:Bool)]{feet.map{($0.plant,$0.swing)}}
-    mutating func reset(){self=Self(seed:seed)}
+    mutating func reset(){self=Self(seed:seed,authoredGait:authoredGait)}
     private mutating func place(_ p:V,_ heading:Double){
         reset();placed=true;root=p;yaw=heading;pelvis=p.y+ankleH+(thigh+shin)*0.997+0.04
         for i in 0..<2{
@@ -172,11 +212,15 @@ struct V13PlantedRig {
             let f=feet[i],side=f.side,arm=3+i*2,leg=7+i*4
             let shoulderBind=V(side*0.185,1.43,-0.015)
             let foreBind=shoulderBind+V(side*sin(0.14)*0.3,-cos(0.14)*0.3,0)
-            let flex=0.06-side*spread*0.42*gait*(1+run*0.6)+idle*0.02
+            let proceduralFlex=0.06-side*spread*0.42*gait*(1+run*0.6)+idle*0.02
+            let motion=authoredGait?.arm(side:i,phase:phase,speed:simd_length(velocity))
+            let motionWeight=motion == nil ? 0 : 0.55*gait*(1-run)
+            let flex=Self.mix(proceduralFlex,motion?.flex ?? proceduralFlex,motionWeight)
             let upper=chestQ*Self.q(V(0,0,1),side*(0.1+run*0.08-0.14))*Self.q(V(1,0,0),-flex)
             let shoulder=chestQ.act(shoulderBind-j1)+chest
             write(arm,upper,shoulder,shoulderBind)
-            let elbow=0.2+0.55*max(0,flex)+0.1*gait+run*0.72
+            let proceduralElbow=0.2+0.55*max(0,flex)+0.1*gait+run*0.72
+            let elbow=Self.mix(proceduralElbow,motion?.elbow ?? proceduralElbow,motionWeight)
             write(arm+1,upper*Self.q(V(1,0,0),-elbow),upper.act(foreBind-shoulderBind)+shoulder,foreBind)
             let hipBind=V(side*0.09,0.92,0),kneeBind=V(side*0.09,0.5,0),footBind=V(side*0.09,0.08,0),toeBind=V(side*0.09,0.02,0.135)
             let hip=body+hipOffset(side,q),fy=f.swing ? f.swingYaw:f.yaw

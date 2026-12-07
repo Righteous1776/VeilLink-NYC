@@ -6,6 +6,7 @@ on:
     paths:
       - 'Tools/CI/v14-character-intake-lock.json'
       - 'Tools/CI/audit-v14-character-intake.py'
+      - 'Tools/CI/convert-v14-gait.py'
       - '.github/workflows/v14-character-intake.yml'
 permissions:
   contents: read
@@ -23,8 +24,12 @@ jobs:
             third_party/asset_staging/V14_BATCH07_MODELS.zip
             third_party/asset_staging/V14_BATCH09_AUDIO_ANIMATION.zip
       - run: python3 Tools/CI/audit-v14-character-intake.py staging/third_party/asset_staging Build/V14CharacterMotionAudit.json
+      - run: python3 Tools/CI/convert-v14-gait.py staging/third_party/asset_staging Build/V14Motion
+      - run: python3 Tools/CI/convert-v14-gait.py Build/V14Motion
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-CharacterMotionAudit
-          path: Build/V14CharacterMotionAudit.json
+          path: |
+            Build/V14CharacterMotionAudit.json
+            Build/V14Motion/
           if-no-files-found: error

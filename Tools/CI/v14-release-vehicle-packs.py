@@ -14,7 +14,8 @@ PACKS=(
 STREET='V14StreetAudio'
 INFRA='V14Infrastructure'
 ENV='V14Environment'
-ROOTS=tuple(x[0] for x in PACKS)+(STREET,INFRA,ENV)
+MOTION='V14Motion'
+ROOTS=tuple(x[0] for x in PACKS)+(STREET,INFRA,ENV,MOTION)
 def require(ok,message):
     if not ok: raise ValueError(message)
 def digest(p):
@@ -80,6 +81,10 @@ def expected(root):
     for f in sorted(environment.rglob('*')):
         require(not f.is_symlink(),'environment symlink')
         if f.is_file():result[ENV+'/'+f.relative_to(environment).as_posix()]=digest(f)
+    motion=root/MOTION
+    subprocess.run([sys.executable,str(HERE/'convert-v14-gait.py'),str(motion)],check=True,stdout=subprocess.DEVNULL)
+    for name in ('GAIT.json','GAIT.sha256','SOURCE-TERMS.txt'):
+        result[MOTION+'/'+name]=digest(motion/name)
     return result
 def verify(root):
     wanted=expected(root)
@@ -115,6 +120,7 @@ def build(staging,followup,out,infra,environment):
             if row['textureFiles']:shutil.copytree(infra/row['id'],target/INFRA/row['id'])
         (target/INFRA/'INFRASTRUCTURE.json').write_text(json.dumps(dict(schema=1,rows=rows),indent=2)+'\n')
         shutil.copytree(environment,target/ENV)
+        subprocess.run([sys.executable,str(HERE/'convert-v14-gait.py'),str(followup.parent),str(target/MOTION)],check=True)
         report=verify(target)
         (target/'V14VehiclePackReport.json').write_text(json.dumps(report,indent=2)+'\n')
         target.rename(out)
