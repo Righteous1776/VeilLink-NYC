@@ -26,6 +26,10 @@ for (width,height) in [(4096,4096),(2048,1024),(1023,257),(4,3),(1,1)]{
         if w==1 && h==1{break};w=max(1,w/2);h=max(1,h/2);level+=1
     }
     let e=V14GPUTexture.Entry(sourceSHA256:key,path:key+".gpu",sha256:digest,format:"etc2rgba8",transfer:"linear",bytes:offset,width:width,height:height,hasAlpha:true,mips:mips)
+    for m in mips{
+        let l=try V14GPUTexture.mipBlitLayout(m)
+        precondition(l.rows==(m.height+3)/4 && l.sourceBytesPerRow==m.bytesPerRow && l.bytesPerRow%256==0 && l.bytesPerRow>=m.bytesPerRow && l.bytesPerImage==l.rows*l.bytesPerRow && l.bytesPerImage<=16*1024*1024)
+    }
     let slices=try V14GPUTexture.uploadSlices(e)
     var cursor=0
     for s in slices{
@@ -37,7 +41,7 @@ for (width,height) in [(4096,4096),(2048,1024),(1023,257),(4,3),(1,1)]{
     }
     precondition(cursor==e.bytes)
 }
-print("V14 native GPU texture layout and bounded stripe validation PASS")
+print("V14 native GPU texture layout, simulator full-mip blit and bounded stripe validation PASS")
 
 #if canImport(Metal) && canImport(CryptoKit)
 let etcLinear=try V14GPUTexture.metalFormat("etc2rgba8",sRGB:false)

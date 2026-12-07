@@ -42,6 +42,21 @@ enum V14GPUTexture {
         try require(cursor==entry.bytes,"GPU stripe coverage")
         return slices
     }
+    // Simulator's partial compressed replaceRegion implementation can
+    // overread the source by treating texel rows as compressed block rows.
+    // Use a full mip buffer with explicit blit row/image lengths instead.
+    struct MipBlitLayout:Equatable{
+        let rows,sourceBytesPerRow,bytesPerRow,bytesPerImage:Int
+    }
+    static func mipBlitLayout(_ m:Level)throws->MipBlitLayout{
+        try require((1...4096).contains(m.width) && (1...4096).contains(m.height),"blit mip dimensions")
+        let rows=(m.height+3)/4,sourceRow=((m.width+3)/4)*16
+        try require(m.bytesPerRow==sourceRow && m.bytes==rows*sourceRow,"blit logical extent")
+        let row=((sourceRow+255)/256)*256
+        let bytes=row*rows
+        try require(bytes>0 && bytes<=16*1024*1024,"blit staging cap")
+        return .init(rows:rows,sourceBytesPerRow:sourceRow,bytesPerRow:row,bytesPerImage:bytes)
+    }
     struct Manifest: Decodable {
         let schema,status:String
         let textures:[Entry]
@@ -120,9 +135,47 @@ enum V14GPUTexture {
         let format=try metalFormat(entry.format,sRGB:sRGB)
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:entry.width,height:entry.height,mipmapped:entry.mips.count>1)
         d.mipmapLevelCount=entry.mips.count
+        #if targetEnvironment(simulator)
+        d.storageMode = .private
+        #else
         d.storageMode = .shared
+        #endif
         d.usage = .shaderRead
         guard let texture=device.makeTexture(descriptor:d) else{throw Fault.invalid("GPU texture unavailable")}
+        #if targetEnvironment(simulator)
+        // EXC_BAD_ACCESS on 5d8d7ad, interior upload: MTLSimTexture's
+        // replaceRegion read beyond a 256 KiB stripe. Never call that path
+        // for compressed formats in the simulator. Explicit full-mip blits
+        // retain byte-exact ETC2/ASTC blocks and enforce staging lifetimes.
+        guard let queue=device.makeCommandQueue() else{throw Fault.invalid("simulator upload queue")}
+        let file=rawData==nil ? try V14BlockFile(url:url,expected:entry.bytes):nil
+        var hash=SHA256()
+        for m in entry.mips{
+            try autoreleasepool{
+                let logical:Data
+                if let rawData{logical=rawData.subdata(in:m.offset..<(m.offset+m.bytes))}
+                else if let file{logical=try file.read(offset:m.offset,count:m.bytes)}
+                else{throw Fault.invalid("missing texture data")}
+                try require(logical.count==m.bytes,"simulator mip length")
+                hash.update(data:logical)
+                let layout=try mipBlitLayout(m)
+                guard let staging=device.makeBuffer(length:layout.bytesPerImage,options:.storageModeShared),
+                      let command=queue.makeCommandBuffer(),let blit=command.makeBlitCommandEncoder()
+                else{throw Fault.invalid("simulator mip blit allocation")}
+                staging.contents().initializeMemory(as:UInt8.self,repeating:0,count:layout.bytesPerImage)
+                try logical.withUnsafeBytes{raw in
+                    guard let base=raw.baseAddress else{throw Fault.invalid("empty simulator mip")}
+                    for row in 0..<layout.rows{
+                        staging.contents().advanced(by:row*layout.bytesPerRow).copyMemory(from:base.advanced(by:row*layout.sourceBytesPerRow),byteCount:layout.sourceBytesPerRow)
+                    }
+                }
+                blit.copy(from:staging,sourceOffset:0,sourceBytesPerRow:layout.bytesPerRow,sourceBytesPerImage:layout.bytesPerImage,sourceSize:MTLSize(width:m.width,height:m.height,depth:1),to:texture,destinationSlice:0,destinationLevel:m.level,destinationOrigin:MTLOrigin(x:0,y:0,z:0))
+                blit.endEncoding();command.commit();command.waitUntilCompleted()
+                guard command.status == .completed else{throw Fault.invalid("simulator mip blit failed: "+String(describing:command.error))}
+            }
+        }
+        try require(hash.finalize().map{String(format:"%02x",$0)}.joined()==entry.sha256,"simulator texture SHA256")
+        #else
         if let data=rawData{
             try data.withUnsafeBytes{raw in
                 guard let base=raw.baseAddress else{throw Fault.invalid("empty texture")}
@@ -147,6 +200,7 @@ enum V14GPUTexture {
             let actual=hash.finalize().map{String(format:"%02x",$0)}.joined()
             try require(actual==entry.sha256,"packed texture SHA256")
         }
+        #endif
         texture.label="V14 "+entry.sourceSHA256.prefix(12)
         return texture
     }
