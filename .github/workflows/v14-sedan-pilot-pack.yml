@@ -1,0 +1,33 @@
+name: V14 Sedan Pilot Offline Pack
+on:
+  push:
+    branches: ['assets/third-party-v14']
+    paths:
+      - '.github/workflows/v14-sedan-pilot-pack.yml'
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 807891007a3599de519142032b587abef2b620cd
+          path: staging
+          sparse-checkout: third_party/asset_staging/converted-v14-vehicles/family-sedan
+      - name: Obtain pinned texture files from same immutable staging snapshot
+        run: |
+          git -C staging sparse-checkout add third_party/asset_staging/converted-v14-textures
+      - uses: actions/checkout@v4
+        with:
+          ref: 764be5b7dde830577e6b9c72c90ae76b68c95412
+          path: engine
+          sparse-checkout: Tools/CI
+      - run: python3 engine/Tools/CI/stage-v14-sedan-pilot.py staging/third_party/asset_staging V14SedanPilot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V14SedanPilot
+          path: V14SedanPilot/
+          if-no-files-found: error
+          retention-days: 7
