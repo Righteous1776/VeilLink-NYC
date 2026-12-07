@@ -161,13 +161,19 @@ final class V14StandingPropGPU {
         // material spans, the GPU buffer and shared textures.
         triangles=result.triangles;draws=result.draws;mesh=buffer;textureSets=sets;uniqueTextures=Array(cache.values);residentBytes=total
     }
-    func draw(_ encoder:MTLRenderCommandEncoder){
+    func draw(_ encoder:MTLRenderCommandEncoder,opaque:MTLRenderPipelineState,glass:MTLRenderPipelineState,depth:MTLDepthStencilState,glassDepth:MTLDepthStencilState){
         encoder.setVertexBuffer(mesh,offset:0,index:0)
-        var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
-        for (i,part) in draws.enumerated(){
-            for j in 0..<3{encoder.setFragmentTexture(textureSets[i][j],index:13+j)}
-            encoder.drawPrimitives(type:.triangle,vertexStart:part.vertices.lowerBound,vertexCount:part.vertices.count,instanceCount:1)
+        for transparent in [false,true]{
+            encoder.setRenderPipelineState(transparent ? glass:opaque)
+            encoder.setDepthStencilState(transparent ? glassDepth:depth)
+            for (i,part) in draws.enumerated() where part.glass==transparent{
+                var authored:UInt32=part.emissive ? 9:part.glass ? 11:1
+                encoder.setVertexBytes(&authored,length:4,index:4)
+                for j in 0..<3{encoder.setFragmentTexture(textureSets[i][j],index:13+j)}
+                encoder.drawPrimitives(type:.triangle,vertexStart:part.vertices.lowerBound,vertexCount:part.vertices.count,instanceCount:1)
+            }
         }
+        encoder.setRenderPipelineState(opaque);encoder.setDepthStencilState(depth)
     }
 }
 #endif

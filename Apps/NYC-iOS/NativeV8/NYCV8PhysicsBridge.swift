@@ -16,6 +16,7 @@ final class V8PhysicsBridge {
             struct Collision:Decodable{let file,sha256:String;let bytes,rows:Int}
             let landmarkCollision:Collision?
             let streetFixtureCollision:Collision?
+            let wallFixtureCollision:Collision?
         }
         var next=[V8CellID:[V14LandmarkBox]](),memberships=0,parts=0
         do{
@@ -58,7 +59,22 @@ final class V8PhysicsBridge {
                         }
                     }
                 }else if FileManager.default.fileExists(atPath:collisionURL.path){throw V8PackError.invalid("orphan street collision file")}
-            }else if FileManager.default.fileExists(atPath:collisionURL.path){throw V8PackError.invalid("orphan street collision index")}
+                let wallURL=directory.appendingPathComponent("wall-fixture-collision.json")
+                if let index=street.wallFixtureCollision{
+                    guard index.file=="wall-fixture-collision.json",index.rows>0,index.rows<=10000 else{throw V8PackError.invalid("wall collision descriptor")}
+                    let bytes=try V14BlockFile.verifiedData(url:wallURL,expected:index.bytes,maximum:8*1024*1024,sha256:index.sha256)
+                    let pack=try JSONDecoder().decode(Pack.self,from:bytes)
+                    guard pack.schema=="nyc-wall-fixture-collision.v1",pack.rows.count==index.rows,pack.rows.allSatisfy({$0.valid && !$0.blocksGround && $0.minY>4}) else{throw V8PackError.invalid("wall collision rows")}
+                    for box in pack.rows{
+                        parts+=1
+                        for cell in box.cells{
+                            let key=V8CellID(x:cell.x,z:cell.y)
+                            next[key,default:[]].append(box);memberships+=1
+                            guard memberships<=250000,next[key]!.count<=8000 else{throw V8PackError.invalid("wall collision cell budget")}
+                        }
+                    }
+                }else if FileManager.default.fileExists(atPath:wallURL.path){throw V8PackError.invalid("orphan wall collision file")}
+            }else if FileManager.default.fileExists(atPath:collisionURL.path) || FileManager.default.fileExists(atPath:directory.appendingPathComponent("wall-fixture-collision.json").path){throw V8PackError.invalid("orphan street collision index")}
             landmarkCells=next;landmarkError=nil
             return "landmarkCollision parts=\(parts) cells=\(next.count)"
         }catch{

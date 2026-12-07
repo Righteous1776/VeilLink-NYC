@@ -380,6 +380,8 @@ private final class V14RoadSurfaceProp {
 
 final class V9FurnitureRenderer {
     private let pipeline:MTLRenderPipelineState
+    private let glassPipeline:MTLRenderPipelineState
+    private let opaqueDepth,glassDepth:MTLDepthStencilState
     private let fallbackTexture:MTLTexture
     private let loader:V13BootstrapLoader<V9FurnitureAssets>
     private var assets:V9FurnitureAssets?
@@ -407,7 +409,7 @@ final class V9FurnitureRenderer {
     private(set) var authoredStandingCount=0
     private static let standingKinds:[String:(V14StandingPropPlan.Kind,Int)]=[
         "V14-Standing-Bollard":(.bollard,0),"V14-Standing-Utility":(.utility,0),"V14-Standing-Trash":(.trash,0),
-        "V14-Standing-TrashAged":(.trash,1),"V14-Standing-Barrier":(.barrier,0)
+        "V14-Standing-TrashAged":(.trash,1),"V14-Standing-Barrier":(.barrier,0),"V14-Standing-WallLamp":(.wallLamp,0)
     ]
     private func releaseStanding(){
         if let standingAsset{retiredKeys.formUnion(standingAsset.resources.map{$0.key});standingReloadAfter=ProcessInfo.processInfo.systemUptime+2}
@@ -445,6 +447,15 @@ final class V9FurnitureRenderer {
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
+        let blend=d.colorAttachments[0]!
+        blend.isBlendingEnabled=true;blend.sourceRGBBlendFactor = .sourceAlpha;blend.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        blend.sourceAlphaBlendFactor = .one;blend.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        glassPipeline=try device.makeRenderPipelineState(descriptor:d)
+        let dd=MTLDepthStencilDescriptor();dd.depthCompareFunction = .less;dd.isDepthWriteEnabled=true
+        guard let solid=device.makeDepthStencilState(descriptor:dd) else{throw V8PackError.invalid("street solid depth")}
+        dd.isDepthWriteEnabled=false
+        guard let glass=device.makeDepthStencilState(descriptor:dd) else{throw V8PackError.invalid("street glass depth")}
+        opaqueDepth=solid;glassDepth=glass
         let td=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         td.storageMode = .shared;td.usage = .shaderRead
         guard let fallback=device.makeTexture(descriptor:td) else{throw V8PackError.invalid("furniture texture fallback")}
@@ -692,7 +703,7 @@ final class V9FurnitureRenderer {
                 for i in 0..<g.count where standingSites.contains(g.offset+i*80){
                     submit(start,i-start)
                     encoder.setVertexBuffer(a.poses,offset:g.offset+i*80,index:2)
-                    prop.draw(encoder)
+                    prop.draw(encoder,opaque:pipeline,glass:glassPipeline,depth:opaqueDepth,glassDepth:glassDepth)
                     bindOriginal();encoder.setVertexBuffer(a.mesh,offset:t.offset,index:0)
                     triangles+=prop.triangles;instanceCount+=1;authoredStandingCount+=1;start=i+1
                 }

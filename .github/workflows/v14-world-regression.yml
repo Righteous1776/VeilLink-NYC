@@ -13,6 +13,7 @@ on:
       - 'Tools/WorldCompiler/compile-street.mjs'
       - 'Tools/WorldCompiler/surface-fixtures.mjs'
       - 'Tools/WorldCompiler/standing-fixtures.mjs'
+      - 'Tools/WorldCompiler/wall-fixtures.mjs'
       - 'Tools/WorldCompiler/verify-native-packs.mjs'
       - 'Tests/Native/surface-fixtures.test.mjs'
       - 'Tools/WorldCompiler/capture-static.mjs'
@@ -71,6 +72,7 @@ jobs:
       - run: node Tools/WorldCompiler/capture-trees.mjs
       - run: python Tools/WorldCompiler/capture-trees.py
       - run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld
+      - run: node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld
       - run: node Tools/WorldCompiler/verify-native-packs.mjs
       - name: Strict real-world engine acceptance (no IPA)
         run: |

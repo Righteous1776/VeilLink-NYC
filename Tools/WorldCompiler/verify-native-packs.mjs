@@ -148,6 +148,7 @@ for(const g of furniture.groups){const name=furniture.types[g.type].name;if(Obje
 if(surfaceCounts['V14-Road-Manhole']!==streetIndex.surfaceFixtures.manholes||surfaceCounts['V14-Road-Drain']!==streetIndex.surfaceFixtures.drains)throw Error('surface fixture count mismatch');
 // Independently verify persisted transforms and exact ground collision rows.
 execFileSync(process.execPath,[fileURLToPath(new URL('./standing-fixtures.mjs',import.meta.url)),dir,'--verify'],{stdio:'inherit'});
+execFileSync(process.execPath,[fileURLToPath(new URL('./wall-fixtures.mjs',import.meta.url)),dir,'--verify'],{stdio:'inherit'});
 const signalActors=JSON.parse(await readFile(resolve(dir,'actors.index.json'),'utf8'));
 const allowsSignal=buildSignalAdmission(signalActors.lanes,signalActors.curves);
 const admittedSignals=new Set();let admittedHeads=0;

@@ -1,0 +1,52 @@
+name: V14 Wall Fixtures
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-wall-fixtures.yml'
+      - 'Tools/WorldCompiler/wall-fixtures.mjs'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: v14-wall-fixtures
+  cancel-in-progress: true
+jobs:
+  wall:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact standing world producer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16031228079 > /tmp/world.json
+          python3 -c 'import json; a=json.load(open("/tmp/world.json")); assert not a["expired"] and a["workflow_run"]["id"]==47755152346 and a["workflow_run"]["head_sha"]=="abc5aff67756c5b31e5f89592fcb210714d2cd33"'
+          gh api repos/${{ github.repository }}/actions/runs/47755152346 --jq .conclusion | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16031228079
+          run-id: 47755152346
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld
+      - run: node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld
+      - run: node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld --verify
+      - run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld --verify
+      - name: Reject damaged wall collision
+        run: |
+          cp Build/NativeWorld/wall-fixture-collision.json /tmp/wall.json
+          printf x >> Build/NativeWorld/wall-fixture-collision.json
+          if node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld --verify; then exit 1; fi
+          mv /tmp/wall.json Build/NativeWorld/wall-fixture-collision.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V14-Wall-Fixture-World
+          path: Build/NativeWorld/
+          if-no-files-found: error
+          retention-days: 7

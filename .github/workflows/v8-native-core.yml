@@ -450,6 +450,8 @@ jobs:
         run: python Tools/WorldCompiler/capture-trees.py
       - if: steps.reuse.outputs.hit != 'true'
         run: node Tools/WorldCompiler/standing-fixtures.mjs Build/NativeWorld
+      - if: steps.reuse.outputs.hit != 'true'
+        run: node Tools/WorldCompiler/wall-fixtures.mjs Build/NativeWorld
       - run: node Tools/WorldCompiler/verify-native-packs.mjs
       - name: Strict real-world engine acceptance (no IPA)
         run: |

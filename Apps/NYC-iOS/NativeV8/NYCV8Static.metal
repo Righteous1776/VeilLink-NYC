@@ -538,7 +538,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
     o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
  }
  // CPU selects exactly one LOD per source site before submission.
- if(authored!=0u){o.materialID=authored==3u?37u:authored==8u?38u:authored==9u?39u:authored==10u?40u:36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;if(authored==10u)o.uv=o.uv*2.0f-.5f;o.uvValid=1.0f;}
+ if(authored!=0u){o.materialID=authored==3u?37u:authored==8u?38u:authored==9u?39u:authored==10u?40u:authored==11u?41u:36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;if(authored==10u)o.uv=o.uv*2.0f-.5f;o.uvValid=1.0f;}
  if(authored==3u)o.worldPosition=v14FurnitureLocal(vertices[vid].xyz,authored);
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
@@ -577,6 +577,12 @@ inline float v13EscapeProxyCoverage(StaticOut in){
     return mix(mix(max(deck,guards)*step(0.0f,height),stairs,step(1.5f,part)),ladder,step(3.5f,part));
 }
 fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],texture2d_array<float> stores [[texture(5)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant uint &signalState [[buffer(15)]],texture2d<float> propColor [[texture(13)]],texture2d<float> propNormal [[texture(14)]],texture2d<float> propARM [[texture(15)]]){
+    if(in.materialID==41u){
+        constexpr sampler glassSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float3 atlas=propColor.sample(glassSampler,in.uv).rgb;
+        float fresnel=pow(1.0f-abs(dot(normalize(in.normal),normalize(in.viewVector))),3.0f);
+        return float4(v9Fog(mix(atlas,v9EnvRGB(0xc9d4d7),fresnel*.5f),in.viewVector,e),mix(.20f,.45f,fresnel));
+    }
     if(in.materialID==38u||in.materialID==39u){
         float night=smoothstep(.4f,1.1f,e.state.x);
         float3 day=v9EnvRGB(in.materialID==38u?0x4d9960u:0xcccac2u);
