@@ -1,6 +1,15 @@
 name: V8 Native Core
 on:
   workflow_dispatch:
+    inputs:
+      package_ipa:
+        description: "Explicitly authorize one unsigned V14 test IPA after automated prepack gates"
+        type: boolean
+        default: false
+      approved_commit:
+        description: "Exact approved source commit (required only for IPA)"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -228,7 +237,7 @@ jobs:
   ios-visual-smoke:
     needs: ios-build
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -243,14 +252,53 @@ jobs:
           mkdir -p Build/V8Simulator Build/V8Visual
           tar -xzf Build/V8SimulatorApp.tar.gz -C Build/V8Simulator
           python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --facade-ab
+          mv Build/V8Visual Build/V8VisualLegacy
+          python Tests/Native/v14-authored-candidate-smoke.py
+          mv Build/V8Visual Build/V14AuthoredVisual
+          mv Build/V8VisualLegacy Build/V8Visual
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: NYC-V14-Simulator-Visual-Evidence
           path: Build/V8Visual/
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V14-Authored-Visual-Evidence
+          path: Build/V14AuthoredVisual/
+          if-no-files-found: warn
+  prepack-acceptance:
+    needs: [ios-visual-smoke, ios-ui-smoke, v14-world-audit, cpp, perf10-swift-check, perf10-evidence-check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Simulator-Visual-Evidence
+          path: Build/V8Visual
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-Authored-Visual-Evidence
+          path: Build/V14AuthoredVisual
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-UI-Evidence
+          path: Build/V10UIEvidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V14-World-Audit
+          path: Build
+      - run: python3 Tools/CI/verify-v14-prepack.py "$GITHUB_SHA" Build/V8Visual Build/V14AuthoredVisual Build/V10UIEvidence Build/V14Audit.json Build/V14Prepack.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V14-Prepack-Acceptance
+          path: Build/V14Prepack.json
+          if-no-files-found: error
   ios-device-rc:
-    needs: [v14-vehicle-packs, world-compiler, cpp, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
+    needs: [prepack-acceptance, v14-vehicle-packs, world-compiler, ios-build]
+    if: ${{ inputs.package_ipa && inputs.approved_commit == github.sha }}
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -298,7 +346,7 @@ jobs:
   ios-ui-smoke:
     needs: [v14-vehicle-packs, world-compiler, ios-build, ios-source-check, perf10-evidence-check, perf10-swift-check]
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

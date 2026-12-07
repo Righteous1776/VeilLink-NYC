@@ -6,6 +6,9 @@ on:
     paths:
       - 'Tools/CI/compare-v14-device-traces.py'
       - 'Tests/Native/test-v14-device-trace-comparison.py'
+      - 'Tools/CI/verify-v14-prepack.py'
+      - 'Tests/Native/test-v14-prepack.py'
+      - '.github/workflows/v8-native-core.yml'
       - '.github/workflows/v14-prepack-evidence.yml'
 permissions:
   contents: read
@@ -16,3 +19,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 Tests/Native/test-v14-device-trace-comparison.py
+      - run: python3 Tests/Native/test-v14-prepack.py
