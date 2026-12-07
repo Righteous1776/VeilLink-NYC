@@ -159,6 +159,38 @@ struct V14PadReadout:Equatable{
         [(V14PadButtons.a,"A"),(.b,"B"),(.x,"X"),(.y,"Y"),(.lb,"LB"),(.rb,"RB"),(.up,"↑"),(.down,"↓"),(.left,"←"),(.right,"→"),(.menu,"+"),(.options,"−"),(.ls,"L3"),(.rs,"R3")].compactMap{buttons.contains($0.0) ? $0.1:nil}
     }
 }
+// Game-side conditioning for Hall sticks and analog/short-travel triggers.
+// Preserve the existing mobility ABI: encode conditioned values so the
+// existing V13 normalizer recovers exactly the intended response.
+struct V14NovaTuning:Equatable{
+    var leftDead=0.12,rightDead=0.12,triggerDead=0.05
+    var steerPower=1.0,lookPower=1.0,triggerPower=1.0
+    var shortTravel=false
+    static func bounded(_ v:Double,_ fallback:Double,_ low:Double,_ high:Double)->Double{
+        v.isFinite ? max(low,min(high,v)):fallback
+    }
+    static func axis(_ value:Double,dead:Double,power:Double)->Double{
+        let v=V14PadReadout.finiteAxis(value),d=bounded(dead,0.12,0.04,0.25),p=bounded(power,1,0.65,2)
+        guard abs(v)>d else{return 0}
+        return (v<0 ? -1:1)*pow((abs(v)-d)/(1-d),p)
+    }
+    static func trigger(_ value:Double,dead:Double,power:Double,shortTravel:Bool)->Double{
+        let v=V14PadReadout.finiteTrigger(value),d=bounded(dead,0.05,0.02,0.20),p=bounded(power,1,0.65,2)
+        guard v>d else{return 0}
+        // Short-travel mode is explicit and never assumes firmware exposes analog range.
+        return pow(min(1,(v-d)/((shortTravel ? 0.55:1)-d)),p)
+    }
+    func condition(_ raw:V14PadReadout)->V14PadReadout{
+        func encAxis(_ v:Double)->Double{v==0 ? 0:(v<0 ? -1:1)*(0.12+0.88*abs(v))}
+        func encTrigger(_ v:Double)->Double{v==0 ? 0:0.05+0.95*v}
+        return .init(lx:encAxis(Self.axis(raw.lx,dead:leftDead,power:steerPower)),
+                     ly:encAxis(Self.axis(raw.ly,dead:leftDead,power:steerPower)),
+                     rx:encAxis(Self.axis(raw.rx,dead:rightDead,power:lookPower)),
+                     ry:encAxis(Self.axis(raw.ry,dead:rightDead,power:lookPower)),
+                     lt:encTrigger(Self.trigger(raw.lt,dead:triggerDead,power:triggerPower,shortTravel:shortTravel)),
+                     rt:encTrigger(Self.trigger(raw.rt,dead:triggerDead,power:triggerPower,shortTravel:shortTravel)),buttons:raw.buttons)
+    }
+}
 struct V14PadAnalogGate{
     private var context:V14PadContext?
     private var armed=false
