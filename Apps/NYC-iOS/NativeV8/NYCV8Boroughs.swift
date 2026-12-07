@@ -13,7 +13,9 @@ struct V8ViewFrustum {
         let first=driving && mode.z<0
         let seat=V13SedanCamera.isSeat(mode) ? V13SedanCamera.offset(encoded:mode.x):SIMD2<Float>.zero
         let e=first ? SIMD3<Float>(seat.x,mode.y-mode.z,seat.y):SIMD3<Float>(s*dist,driving ? mode.y+(mode.x>1.5 ? max(1.8,dist*0.4):max(2.8,dist*0.5)):75,c*dist)
-        let target=first ? e+SIMD3<Float>(-s*10,0,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
+        var target=first ? e+SIMD3<Float>(-s*10,0,-c*10):(driving ? SIMD3<Float>(-s*(mode.x>1.5 ? 0.5:4),mode.y+1.2,-c*(mode.x>1.5 ? 0.5:4)):SIMD3<Float>(0,10,0))
+        let horizontal=hypot(target.x-e.x,target.z-e.z)
+        target.y=e.y+V14CameraPitch.elevation(horizontal:horizontal,vertical:target.y-e.y,packed:mode.w)
         let f=simd_normalize(target-e),r=simd_normalize(simd_cross(f,SIMD3<Float>(0,1,0)))
         eye=e+SIMD3(params.x,0,params.y);forward=f;right=r;up=simd_cross(r,f);aspect=max(0.1,params.z);nearPlane=V13SedanCamera.nearPlane(mode)
     }

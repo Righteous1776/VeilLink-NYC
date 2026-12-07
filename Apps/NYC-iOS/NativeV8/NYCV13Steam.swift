@@ -94,7 +94,7 @@ final class V13SteamRenderer {
         guard mode.w<0.5,time.isFinite else{return 0}
         // Match NYCV10Camera.h for sorting; positions are observer-relative.
         let yaw=params.w
-        let eye:SIMD3<Float>,target:SIMD3<Float>
+        let eye:SIMD3<Float>;var target:SIMD3<Float>
         if mode.x<0.5{
             eye=SIMD3(sin(yaw)*110,75,cos(yaw)*110);target=SIMD3(0,10,0)
         }else if mode.z<0{
@@ -107,6 +107,7 @@ final class V13SteamRenderer {
             let td:Float=mode.x>1.5 ? 0.5:4
             target=SIMD3(-sin(yaw)*td,mode.y+1.2,-cos(yaw)*td)
         }
+        target.y=eye.y+V14CameraPitch.elevation(horizontal:hypot(target.x-eye.x,target.z-eye.z),vertical:target.y-eye.y,packed:mode.w)
         let forward=simd_normalize(target-eye)
         var visible=[(depth:Float,id:Int,center:SIMD4<Float>,state:SIMD4<Float>)]()
         visible.reserveCapacity(particles.count)

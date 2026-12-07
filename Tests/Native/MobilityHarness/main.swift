@@ -241,3 +241,26 @@ _ = analog.admit(.init(),context:.settings)
 check(!analog.admit(readout,context:.settings),"armed settings still blocked")
 check(!analog.admit(readout,context:.gameplay),"return to game releases held controls")
 print("V14 Nova Pro raw four-axis telemetry, 14 buttons and contextual analog rearm PASS")
+
+for legacy in [false,true]{
+    for value in stride(from:Float(-1.5),through:Float(1.5),by:0.025){
+        let packed=V14CameraPitch.encode(value,legacy:legacy)
+        check((packed>0.5)==legacy,"camera pitch preserves material mode")
+        check(abs(V14CameraPitch.decode(packed)-V14CameraPitch.limit(value))<0.00001,"camera ABI pitch round trip")
+        let y=V14CameraPitch.elevation(horizontal:10,vertical:-4,packed:packed)
+        check(y.isFinite && abs(atan2(y,10))<=1.20001,"nondegenerate camera basis")
+    }
+}
+check(V14CameraPitch.elevation(horizontal:10,vertical:-4,packed:0) == -4,"zero-pitch preserves baseline")
+check(V14CameraPitch.elevation(horizontal:10,vertical:0,packed:V14CameraPitch.encode(0.4,legacy:false))>0,"right stick upward looks up")
+var tilt=V10MobilityState()
+check(tilt.restoreMode(.walk,token:0,yaw:0,look:0,firstPerson:true),"pitch fixture")
+tilt.sampleController(.init(),mode:.walk,dt:0.016)
+for _ in 0..<100{tilt.sampleController(.init(pitch:1),mode:.walk,dt:0.016)}
+check(abs(tilt.viewPitch-0.70)<0.00001 && tilt.effectiveInput == .zero,"pitch independent from locomotion")
+tilt.resetViewPitch();check(tilt.viewPitch==0,"R3 resets pitch")
+tilt.sampleController(.init(pitch:-1),mode:.walk,dt:0.016)
+check(tilt.viewPitch<0,"downward pitch")
+tilt.request(.sedan);check(tilt.resolve(.sedan,generation:tilt.generation,decision:.accept,heading:0),"mode transition")
+check(tilt.viewPitch==0,"no stale tilt after mode transition")
+print("V14 Nova Pro bounded vertical camera, material ABI and motion independence PASS")

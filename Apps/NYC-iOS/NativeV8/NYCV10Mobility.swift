@@ -71,7 +71,7 @@ enum V10TransitionDecision: Equatable {
 
 // Analog gamepad inputs are isolated from touch controls.
 struct V13ControllerSample {
-    var x=0.0, z=0.0, gas=0.0, brake=0.0, look=0.0
+    var x=0.0, z=0.0, gas=0.0, brake=0.0, look=0.0, pitch=0.0
     static func axis(_ value:Double)->Double {
         guard value.isFinite,abs(value)>0.12 else{return 0}
         return (value<0 ? -1.0:1.0)*min(1,(abs(value)-0.12)/0.88)
@@ -80,8 +80,8 @@ struct V13ControllerSample {
         guard value.isFinite,value>0.05 else{return 0}
         return min(1,(value-0.05)/0.95)
     }
-    var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look))}
-    var neutral:Bool {x==0 && z==0 && gas==0 && brake==0 && look==0}
+    var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look),pitch:Self.axis(pitch))}
+    var neutral:Bool {x==0 && z==0 && gas==0 && brake==0 && look==0 && pitch==0}
 }
 // Standard extended-controller contract. Nova Pro can present itself as
 // a DS4-compatible device on iOS; never key input acceptance on vendor name.
@@ -186,6 +186,7 @@ struct V10MobilityState {
     var brake = false
     var yaw: Float = 0
     var look: Float = 0
+    private(set) var viewPitch:Float=0
     var firstPerson = false
 
     private(set) var reverseSelected=false
@@ -211,11 +212,15 @@ struct V10MobilityState {
         if !padArmed {if v.neutral{padArmed=true};return}
         pad=v
         if dt.isFinite {
-            let delta=Float(-v.look*1.8*max(0,min(0.05,dt)))
+            let duration=max(0,min(0.05,dt))
+            let delta=Float(-v.look*1.8*duration)
+            pitchDelta(Float(v.pitch*1.3*duration))
             if active == .walk || active == .orbit {yaw=(yaw+delta).remainder(dividingBy:2 * .pi)}
             else if active != .helicopter {look=max(-1.55,min(1.55,look+delta))}
         }
     }
+    mutating func pitchDelta(_ value:Float){guard value.isFinite,pending==nil else{return};viewPitch=V14CameraPitch.limit(viewPitch+value)}
+    mutating func resetViewPitch(){viewPitch=0}
     var effectiveInput:SIMD2<Double>{
         if touchOwns{return input}
         if active.groundVehicle{return .init(pad.x,pad.brake>0 ? pad.brake : -pad.gas)}
@@ -237,7 +242,7 @@ struct V10MobilityState {
         guard generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
         generation &+= 1;active=mode;pending=nil;release();reverseSelected=mode == .sedan && reverse
         self.yaw=yaw.remainder(dividingBy:2 * .pi)
-        self.look=max(-1.55,min(1.55,look))
+        self.look=max(-1.55,min(1.55,look));viewPitch=0
         self.firstPerson=mode != .orbit && firstPerson
         return true
     }
@@ -258,7 +263,7 @@ struct V10MobilityState {
             active = mode
             reverseSelected=false
             yaw = -Float(heading)
-            look = 0
+            look = 0;viewPitch=0
             if mode == .orbit { firstPerson = false }
         }
         return true
@@ -282,19 +287,39 @@ struct V10MobilityState {
     var lift: Double { accelerator == brake ? 0 : accelerator ? 1 : -1 }
 }
 
+// Preserve the existing 16-byte camera ABI. mode.w's integral legacy
+// selection remains separated by the 0.5 threshold, and the bounded
+// residual carries presentation pitch only. Zero exactly preserves V13.
+enum V14CameraPitch {
+    static func limit(_ value:Float)->Float{value.isFinite ? max(-0.70,min(0.70,value)):0}
+    static func encode(_ pitch:Float,legacy:Bool)->Float{(legacy ? 1:0)+limit(pitch)/4}
+    static func decode(_ value:Float)->Float{limit((value-(value>0.5 ? 1:0))*4)}
+    static func elevation(horizontal:Float,vertical:Float,packed:Float)->Float{
+        let pitch=decode(packed)
+        guard pitch != 0,horizontal.isFinite,horizontal>0.0001,vertical.isFinite else{return vertical}
+        let angle=max(-1.20,min(1.20,atan2(vertical,horizontal)+pitch))
+        return horizontal*tan(angle)
+    }
+}
 struct V10CameraRig {
     private(set) var yaw: Float?
     private(set) var distance: Float?
+    private var pitch:Float?
     private var mode: V10MobilityMode?
     private func weight(_ dt: Double) -> Float { Float(1 - exp(-12 * max(0, min(dt, 0.1)))) }
     mutating func sampleYaw(mode next: V10MobilityMode,targetYaw: Float,dt: Double) -> Float {
         if mode != next || yaw == nil {
-            yaw=targetYaw; distance=nil; mode=next
+            yaw=targetYaw; distance=nil;pitch=nil; mode=next
         } else if let previous=yaw {
             let delta=(targetYaw-previous).remainder(dividingBy:2 * .pi)
             yaw=(previous+delta*weight(dt)).remainder(dividingBy:2 * .pi)
         }
         return yaw ?? targetYaw
+    }
+    mutating func samplePitch(_ target:Float,dt:Double)->Float{
+        let next=V14CameraPitch.limit(target)
+        pitch=pitch.map{$0+(next-$0)*weight(dt)} ?? next
+        return pitch ?? next
     }
     // Probe at the rendered yaw, then apply the resulting safe distance.
     mutating func sampleDistance(limit: Float,dt: Double) -> Float {

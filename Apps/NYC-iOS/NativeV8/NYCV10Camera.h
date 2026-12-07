@@ -24,9 +24,15 @@ inline float3 v10CameraEye(float yaw,float4 mode){
     return float3(sin(yaw)*d,mode.y+(mode.x>1.5f?max(1.8f,d*.4f):max(2.8f,d*.5f)),cos(yaw)*d);
 }
 inline float3 v10CameraTarget(float yaw,float4 mode){
-    if(mode.x<.5f)return float3(0,10,0);
-    if(mode.z<0)return v10CameraEye(yaw,mode)+float3(-sin(yaw)*10,0,-cos(yaw)*10);
+    float3 eye=v10CameraEye(yaw,mode);
     float d=mode.x>1.5f?.5f:4.0f;
-    return float3(-sin(yaw)*d,mode.y+1.2f,-cos(yaw)*d);
+    float3 target=mode.x<.5f?float3(0,10,0):mode.z<0?eye+float3(-sin(yaw)*10,0,-cos(yaw)*10):float3(-sin(yaw)*d,mode.y+1.2f,-cos(yaw)*d);
+    // Exact counterpart of V14CameraPitch.elevation on CPU.
+    float pitch=clamp((mode.w-(mode.w>.5f?1.0f:0.0f))*4.0f,-.70f,.70f);
+    if(pitch!=0.0f){
+        float horizontal=length(target.xz-eye.xz);
+        if(horizontal>.0001f)target.y=eye.y+horizontal*tan(clamp(atan2(target.y-eye.y,horizontal)+pitch,-1.20f,1.20f));
+    }
+    return target;
 }
 #endif

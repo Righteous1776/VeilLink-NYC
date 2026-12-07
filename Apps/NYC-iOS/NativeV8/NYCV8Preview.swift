@@ -556,10 +556,11 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock();interiorRequest=nil;mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus="";rejectedMode=nil
     }
-    func resetLook() { lock.lock(); mobility.look=0; lock.unlock() }
-    func lookDelta(_ delta: Float, mode: V10MobilityMode) {
+    func resetLook() { lock.lock(); mobility.look=0;mobility.resetViewPitch(); lock.unlock() }
+    func lookDelta(_ delta: Float,pitch:Float=0, mode: V10MobilityMode) {
         lock.lock(); defer { lock.unlock() }
-        guard mobility.active == mode, mobility.pending == nil, delta.isFinite else { return }
+        guard mobility.active == mode, mobility.pending == nil, delta.isFinite,pitch.isFinite else { return }
+        mobility.pitchDelta(pitch)
         if mode == .orbit || mode == .walk { mobility.yaw = (mobility.yaw + delta).remainder(dividingBy:2 * .pi) }
         else { mobility.look = max(-1.55,min(1.55,mobility.look + delta)) }
     }
@@ -626,6 +627,7 @@ private struct NYCV8SessionScreen: View {
     private var rideMode: UInt32 { mode.rideCode }
     private var poweredControls: Bool { mode.powered }
     @State private var lastLookTranslation: Float = 0
+    @State private var lastPitchTranslation:Float=0
     @State private var mapOpen=false
     @State private var settingsOpen=false
     // An in-game panel, not a system Menu whose presentation may be
@@ -664,9 +666,10 @@ private struct NYCV8SessionScreen: View {
             Color.clear.contentShape(Rectangle()).ignoresSafeArea()
                 .gesture(DragGesture(minimumDistance:4).onChanged{value in
                     let translation=Float(value.translation.width)
-                    model.lookDelta(-(translation-lastLookTranslation)*0.006,mode:mode)
-                    lastLookTranslation=translation
-                }.onEnded{_ in lastLookTranslation=0})
+                    let vertical=Float(value.translation.height)
+                    model.lookDelta(-(translation-lastLookTranslation)*0.006,pitch:(vertical-lastPitchTranslation)*0.004,mode:mode)
+                    lastLookTranslation=translation;lastPitchTranslation=vertical
+                }.onEnded{_ in lastLookTranslation=0;lastPitchTranslation=0})
             VStack(spacing:layout.spacing){
                 HStack(alignment:.top,spacing:10){
                     V10Glass{
@@ -810,7 +813,7 @@ private struct NYCV8SessionScreen: View {
             resetInput(cancel:true)
             model.setVehicleHapticPaused(value || paused)
         }
-         .onChange(of:mode){value in controllerMode=value;lastLookTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused || environmentOpen);V10HUDMotion.feedback(.medium)}
+         .onChange(of:mode){value in controllerMode=value;lastLookTranslation=0;lastPitchTranslation=0;model.setVehicleHapticPaused(true);model.setVehicleHapticPaused(paused || environmentOpen);V10HUDMotion.feedback(.medium)}
         .onChange(of:model.mobilityStatus){message in
             if !message.isEmpty && model.requestedMode==nil{UINotificationFeedbackGenerator().notificationOccurred(.warning)}
         }
@@ -1126,7 +1129,7 @@ private struct NYCV8SessionScreen: View {
             if action == .close{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}
             else if action == .shutter,!model.photoBusy,model.journal.hasCurrentRenderProof(){model.requestPhoto()}
             else if action == .recenter{model.resetLook()}
-            else if analog{model.lookDelta(Float(-V13ControllerSample.axis(raw.rx)*1.8*dt),mode:mode)}
+            else if analog{model.lookDelta(Float(-V13ControllerSample.axis(raw.rx)*1.8*dt),pitch:Float(V13ControllerSample.axis(raw.ry)*1.3*dt),mode:mode)}
             return
         case .gameplay:break
         }
@@ -1153,7 +1156,7 @@ private struct NYCV8SessionScreen: View {
         guard analog else{model.releaseController();return}
         let shoulder=held.contains(.lb)==held.contains(.rb) ? 0.0:held.contains(.rb) ? 1.0:-1.0
         let look=raw.rx
-        model.sampleController(.init(x:raw.lx,z:-raw.ly,gas:raw.rt,brake:raw.lt,look:abs(look)>0.12 ? look:shoulder),dt:dt,mode:mode)
+        model.sampleController(.init(x:raw.lx,z:-raw.ly,gas:raw.rt,brake:raw.lt,look:abs(look)>0.12 ? look:shoulder,pitch:raw.ry),dt:dt,mode:mode)
     }
     private func openMap(){
         resetInput(cancel:true);V10HUDMotion.feedback()
@@ -1170,7 +1173,7 @@ private struct NYCV8SessionScreen: View {
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
-        lastLookTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();controllerAnalogGate.reset()
+        lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();controllerAnalogGate.reset()
     }
 }
 
@@ -1943,13 +1946,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         var params=SIMD4<Float>(Float(stats.x),Float(stats.z),aspect,camera.yaw)
         let cameraDistance=camera.distance
         if active.powered{reconcileDynamicVehicle(active:active,distance:cameraDistance,firstPerson:firstPerson,pressure:pressureLevel,now:now,device:device,depthFormat:view.depthStencilPixelFormat)}
-        var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade") ? 1:0)
+        var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,V14CameraPitch.encode(camera.pitch,legacy:ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade")))
         let usePilotCockpit=driving && firstPerson && cameraDistance<0 && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 && sedanPilot != nil && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.cockpitArgument)
         if driving && firstPerson{cameraMode.x=V13SedanCamera.encode(heading:drive.heading)}
         if usePilotCockpit{cameraMode.z = -V13SedanCamera.pilotEyeHeight}
         if libertyCapture {
             params.w=1.291
-            cameraMode=SIMD4<Float>(3,45,115,cameraMode.w)
+            cameraMode=SIMD4<Float>(3,45,115,cameraMode.w>0.5 ? 1:0)
         }
         // Legacy compatibility only; candidate audio is produced by SimulationHost.
         if !separateSimulation {
@@ -2355,7 +2358,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if logMetrics {
             _ = model.journal.resources.observe(.init(nearCPU:nearCPU,coarseCPU:coarseCPU,nearGPU:nearGPU,coarseGPU:coarseGPU,hdr:hdrBytes,shadow:shadows?.allocatedBytes ?? 0,metalAllocated:metalAllocated,headroom:Int(clamping:headroom),nearBudget:cacheLimit*1024*1024,pendingIO:captureIO,epoch:frameEpoch,timestamp:now))
         }
-        let captureLegacy=Int(cameraMode.w)
+        let captureLegacy=cameraMode.w>0.5 ? 1:0
         let libertyTriangles=terrainRenderer?.libertyTriangles ?? 0
         let libertyPending=terrainRenderer?.pending ?? -1
         let libertyReady=libertyCapture && terrainRenderer?.opened == true && libertyTriangles>1806 && libertyPending==0 && pressureLevel==0
@@ -2588,7 +2591,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.storeAction = .store;pass.depthAttachment.clearDepth=1
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else{return false}
         var params=SIMD4<Float>(Float(indoor.x),Float(indoor.z),Float(drawable.texture.width)/Float(drawable.texture.height),frame.yaw)
-        var mode=SIMD4<Float>(2,indoor.room.floor,-1.65,0),origin=SIMD2<Float>.zero
+        var mode=SIMD4<Float>(2,indoor.room.floor,-1.65,V14CameraPitch.encode(frame.viewPitch,legacy:false)),origin=SIMD2<Float>.zero
         encoder.setRenderPipelineState(interiorPipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
         encoder.setVertexBuffer(buffer,offset:0,index:0)
         encoder.setVertexBytes(&params,length:16,index:1);encoder.setVertexBytes(&origin,length:8,index:2);encoder.setVertexBytes(&mode,length:16,index:3)

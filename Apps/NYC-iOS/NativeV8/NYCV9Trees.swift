@@ -104,6 +104,7 @@ final class V9TreeRenderer {
     private var instances:MTLBuffer?
     private var last=SIMD3<Float>(repeating:.infinity)
     private var lastYaw:Float = .infinity
+    private var lastPitch:Float = .infinity
     private var lastAspect:Float = .infinity
     private var lastMode:Float = .infinity
     private var lastFirstPerson=false
@@ -155,7 +156,7 @@ final class V9TreeRenderer {
         let frustum=V8ViewFrustum(params:params,mode:mode)
         let eye=frustum.eye,forward=frustum.forward,right=frustum.right
         let firstPerson=mode.x>0.5 && mode.z<0
-        if !last.x.isFinite || simd_distance(eye,last)>=4 || abs((params.w-lastYaw).remainder(dividingBy:2 * .pi))>0.035 || pressure != lastPressure || params.z != lastAspect || mode.x != lastMode || firstPerson != lastFirstPerson {
+        if !last.x.isFinite || simd_distance(eye,last)>=4 || abs((params.w-lastYaw).remainder(dividingBy:2 * .pi))>0.035 || abs(V14CameraPitch.decode(mode.w)-lastPitch)>0.035 || pressure != lastPressure || params.z != lastAspect || mode.x != lastMode || firstPerson != lastFirstPerson {
             let range:Float=pressure>=2 ? 420:pressure==1 ? 950:1600
             let radius=Int(ceil(range/200))+1
             let cx=Int32(floor(eye.x/200)),cz=Int32(floor(eye.z/200))
@@ -200,7 +201,7 @@ final class V9TreeRenderer {
                 instances=b;groups=next
             }
             error=nil
-            last=eye;lastYaw=params.w;lastPressure=pressure;lastAspect=params.z;lastMode=mode.x;lastFirstPerson=firstPerson
+            last=eye;lastYaw=params.w;lastPitch=V14CameraPitch.decode(mode.w);lastPressure=pressure;lastAspect=params.z;lastMode=mode.x;lastFirstPerson=firstPerson
         }
         gpuBytes=a.gpuBytes+(instances?.length ?? 0)
         triangleCount=0

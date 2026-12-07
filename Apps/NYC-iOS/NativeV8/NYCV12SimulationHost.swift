@@ -3,10 +3,12 @@ import simd
 
 struct V12CameraSnapshot {
     let yaw,distance:Float
+    var pitch:Float=0
 }
 struct V12SimulationFrame {
     let active:V10MobilityMode
     let yaw,lookOffset:Float
+    let viewPitch:Float
     let firstPerson:Bool
     let stats:NYCWorldStats
     let drive:NYCDriveStats
@@ -239,11 +241,11 @@ final class V12SimulationHost {
     }
     func legacyCamera(_ f:V12SimulationFrame,dt:Double)->V12CameraSnapshot{
         precondition(!candidate)
-        guard let world else{return .init(yaw:f.yaw,distance:f.active.chaseDistance)}
-        return sampleCamera(world:world,active:f.active,yaw:f.yaw,lookOffset:f.lookOffset,firstPerson:f.firstPerson,
+        guard let world else{return .init(yaw:f.yaw,distance:f.active.chaseDistance,pitch:f.viewPitch)}
+        return sampleCamera(world:world,active:f.active,yaw:f.yaw,lookOffset:f.lookOffset,viewPitch:f.viewPitch,firstPerson:f.firstPerson,
             stats:f.stats,drive:f.drive,walk:f.walk,ride:f.ride,flight:f.flight,dt:dt)
     }
-    private func sampleCamera(world:OpaquePointer,active:V10MobilityMode,yaw:Float,lookOffset:Float,firstPerson:Bool,
+    private func sampleCamera(world:OpaquePointer,active:V10MobilityMode,yaw:Float,lookOffset:Float,viewPitch:Float,firstPerson:Bool,
         stats:NYCWorldStats,drive:NYCDriveStats,walk:NYCWalkStats,ride:NYCRideStats,flight:NYCFlightStats,dt:Double)->V12CameraSnapshot{
         let flying=active == .helicopter,riding=active == .bicycle || active == .motorcycle,driving=active == .sedan,walking=active == .walk
         let targetYaw=flying ? -Float(flight.heading)+lookOffset : riding ? -Float(ride.heading)+lookOffset : driving ? -Float(drive.heading)+lookOffset : yaw
@@ -256,7 +258,7 @@ final class V12SimulationHost {
             }
         }
         let chase=cameraRig.sampleDistance(limit:distance,dt:dt)
-        return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase)
+        return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase,pitch:cameraRig.samplePitch(viewPitch,dt:dt))
     }
     private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
         canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame? {
@@ -577,7 +579,7 @@ final class V12SimulationHost {
         }
         var tiles=[NYCTile](repeating:NYCTile(),count:Int(NYC_TILE_CAPACITY))
         let count=tiles.withUnsafeMutableBufferPointer{Int(nyc_world_copy_tiles(world,$0.baseAddress,UInt32($0.count)))}
-        let camera=candidate ? sampleCamera(world:world,active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
+        let camera=candidate ? sampleCamera(world:world,active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,walk:walk,ride:ride,flight:flight,dt:timestep):nil
         let heading=active == .helicopter ? flight.heading:active == .sedan ? drive.heading:active == .walk ? walk.heading:active.groundVehicle ? ride.heading:-Double(yaw)
         let speed=active == .helicopter ? flight.speed:active == .sedan ? drive.speed:active == .walk ? walk.speed:active.groundVehicle ? ride.speed:hypot(stats.vx,stats.vz)
@@ -587,7 +589,7 @@ final class V12SimulationHost {
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
         }
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
-        return .init(active:active,yaw:yaw,lookOffset:lookOffset,firstPerson:intent.firstPerson,
+        return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
             environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:actorSimulation?.presentation ?? .empty,tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
