@@ -32,7 +32,7 @@ await build({
       if(!grid.nativeStatic)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
       const emittedScopes={},registry=createMaterialRegistry(),attributes=createAttributeCapture(THREE);
-      const out=[],triangleScopes=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
+      const out=[],triangleScopes=[],landmarkCollision=landmarks.colliders.map(v=>({...v,minY:0})); const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
         const g=obj.geometry, pos=g?.attributes?.position, idx=g?.index;
@@ -50,6 +50,13 @@ await build({
           else world.copy(obj.matrixWorld);
           const materialID=registry.register(obj.material,rgb,facadeInstanceParameters(obj,inst,world));
           const scope=category==='ground'?'ground':sourceScope(obj,inst);
+          // Upper structural parts are air-only; keep original ground footprints and open plazas.
+          if(category==='landmark' && scope!=='times-square-broadway' && scope!=='unscoped' && !obj.material.transparent){
+            g.computeBoundingBox();const b=g.boundingBox.clone().applyMatrix4(world),s=b.getSize(new THREE.Vector3());
+            if(s.y>=2 && s.x>=.5 && s.z>=.5 && b.max.y>4 && Math.max(s.x,s.y,s.z)<=1000){
+              landmarkCollision.push({minX:b.min.x,maxX:b.max.x,minY:Math.max(2,b.min.y),maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,scope});
+            }
+          }
           attributes.begin(world);
           for(let i=0;i<n;i+=3){
             for(let j=0;j<3;j++){
@@ -78,7 +85,7 @@ await build({
       landmarks.group.traverse(obj=>emit(obj,'landmark',null));
       signs.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats,landmarkCollision:landmarks.colliders.map(v=>({...v,minY:0})),sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
+      return {triangles:out,stats,landmarkCollision,sourceScopes:landmarks.group.userData.nativeSourceAudit,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values,triangleScopes};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'static.js'),
   plugins:[{name:'capture-original-ground',setup(b){

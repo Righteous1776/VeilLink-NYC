@@ -72,7 +72,7 @@ jobs:
           node --check Tools/WorldCompiler/capture-street.mjs
           node --check Tools/WorldCompiler/capture-static.mjs
           node --check Tools/WorldCompiler/capture-terrain.mjs
-          node --test Tests/Native/landmark-collision.test.mjs
+          node --test Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs
           python3 Tests/Native/check-v14-vehicle-spans.py
   cpp:
     runs-on: ubuntu-24.04

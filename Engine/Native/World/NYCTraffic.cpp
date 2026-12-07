@@ -697,8 +697,8 @@ extern "C" uint32_t nyc_traffic_copy_signals(const NYCTraffic*t,double x,double 
     }
     for(uint32_t i=0;i<n;++i){
         const auto lane=nearest[i].second;const auto&l=t->lanes[lane];
-        const double s=std::max(0.0,double(l.length)-2.5);
-        out[i]={float(l.x+l.dx*s-3*l.dz),float(l.z+l.dz*s+3*l.dx),l.dx,l.dz,lane,t->signal(lane)};
+        // Export the actual controlled approach endpoint; placement is owned by curb-validated furniture.
+        out[i]={float(l.x+double(l.dx)*l.length),float(l.z+double(l.dz)*l.length),l.dx,l.dz,lane,t->signal(lane)};
     }
     return n;
 }

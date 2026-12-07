@@ -2006,7 +2006,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         encoder.setRenderPipelineState(staticPipeline)
         let streetSignalSamples:[V14StreetSignalSample]=facadeComparison ? []:frame.actors.signals.compactMap{p in
-            guard p.x.isFinite,p.z.isFinite,readyActorCells.contains(V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))) else{return nil}
+            // Signal authority is independent of visual/physics cell residency.
+            guard p.x.isFinite,p.z.isFinite else{return nil}
             return .init(x:p.x,z:p.z,dx:p.dx,dz:p.dz,state:p.state)
         }
         let furnitureTriangles=furnitureRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,signals:streetSignalSamples) ?? 0

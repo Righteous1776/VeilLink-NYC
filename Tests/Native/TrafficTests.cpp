@@ -61,6 +61,10 @@ int main(){
     assert(nyc_traffic_copy_signals(signal,0,0,lights,NYC_TRAFFIC_SIGNAL_CAPACITY)==2);
     assert(lights[0].lane==0&&lights[0].state==NYC_SIGNAL_GREEN);
     assert(lights[1].lane==2&&lights[1].state==NYC_SIGNAL_RED);
+    for(uint32_t i=0;i<2;++i){const auto&l=crossing[lights[i].lane];
+        assert(std::abs(lights[i].x-(l.x+l.dx*l.length))<.001f);
+        assert(std::abs(lights[i].z-(l.z+l.dz*l.length))<.001f);
+    }
     assert(nyc_traffic_copy_signals(signal,0,0,lights,1)==1);
     assert(nyc_traffic_copy_signals(signal,1000,1000,lights,NYC_TRAFFIC_SIGNAL_CAPACITY)==0);
     nyc_traffic_set_target(signal,8);

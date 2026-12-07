@@ -117,7 +117,7 @@ enum { NYC_TRAFFIC_TRIP_WORD_CAPACITY=26000 };
 uint32_t nyc_traffic_capture_trips(const NYCTraffic *traffic,uint32_t *out,uint32_t capacity);
 int nyc_traffic_restore_trips(NYCTraffic *traffic,const uint32_t *words,uint32_t count);
 uint32_t nyc_traffic_signal(const NYCTraffic *traffic,uint32_t lane);
-// Copied synthetic approach states, nearest first, no internal pointers escape.
+// Copied synthetic controlled approach endpoints and states, nearest first, no internal pointers escape.
 enum { NYC_TRAFFIC_SIGNAL_CAPACITY=96 };
 typedef struct { float x,z,dx,dz; uint32_t lane,state; } NYCTrafficSignalPose;
 uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NYCTrafficSignalPose *out,uint32_t capacity);

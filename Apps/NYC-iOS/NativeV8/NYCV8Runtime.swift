@@ -1352,9 +1352,8 @@ enum V14StreetSignalPhase {
             guard s.x.isFinite,s.z.isFinite,s.dx.isFinite,s.dz.isFinite,
                   (1...3).contains(s.state),abs(s.dx)+abs(s.dz)>0.5,
                   (avenue ? abs(s.dz)>abs(s.dx):abs(s.dx)>abs(s.dz)) else{continue}
-            // The C++ visual snapshot is offset laterally 3m and back 2.5m.
-            // Compare reconstructed lane endpoints to the actual intersection anchor.
-            let dx=s.x+2.5*s.dx+3*s.dz-x,dz=s.z+2.5*s.dz-3*s.dx-z
+            // Snapshot positions are actual controlled approach endpoints.
+            let dx=s.x-x,dz=s.z-z
             guard dx*dx+dz*dz<=900 else{continue}
             if state != 0 && state != s.state{return 0}
             state=s.state
