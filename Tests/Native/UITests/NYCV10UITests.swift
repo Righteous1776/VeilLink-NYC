@@ -39,8 +39,9 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) == initial},object:nil)],timeout:8),.completed)
         let effects=app.sliders["nyc.settings.effectsVolume"],volume=app.sliders["nyc.settings.musicVolume"]
         reveal(effects);reveal(volume)
-        reveal(app.descendants(matching:.any)["nyc.settings.paint"].firstMatch,up:false)
-        reveal(english,up:false);english.tap()
+        reveal(english,up:false)
+        XCTAssertTrue(app.descendants(matching:.any)["nyc.settings.paint"].exists)
+        english.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@","NYC SETTINGS"),object:title)],timeout:8),.completed)
         let close=app.buttons["nyc.settings.close"]
         XCTAssertTrue(close.isHittable);close.tap()
