@@ -31,6 +31,27 @@ vertex V14DrawOut nycV14VehicleVertex(uint id [[vertex_id]],
     out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
     return out;
 }
+// One immutable indexed primitive per draw; observer-relative transforms
+// are supplied as a bounded float4 array (position, heading).
+vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_id]],
+    const device packed_float3 *positions [[buffer(0)]],
+    const device packed_float3 *normals [[buffer(1)]],
+    const device packed_float2 *uv [[buffer(2)]],
+    constant V14DrawUniform& d [[buffer(5)]],
+    constant float4 *instances [[buffer(8)]]){
+    V14DrawOut out;
+    float3 local=(d.model*float4(float3(positions[id]),1)).xyz;
+    float3 normal=normalize((d.normalMatrix*float4(float3(normals[id]),0)).xyz);
+    float4 a=instances[iid];float c=cos(a.w),s=sin(a.w);
+    float3 p=float3(local.x*c+local.z*s,local.y,-local.x*s+local.z*c)+a.xyz;
+    float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
+    float3 camera=v10CameraEye(d.cameraParams.w,d.mode),target=v10CameraTarget(d.cameraParams.w,d.mode);
+    float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
+    float3 rel=p-camera;float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(d.mode),farZ=1600.0f;
+    out.position=float4(dot(rel,right)*f/max(d.cameraParams.z,.1f),dot(rel,up)*f,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
+    out.world=p;out.normal=n;out.view=camera-p;out.uv=d.flags.x>.5f?float2(uv[id]):float2(0);
+    return out;
+}
 vertex float4 nycV14VehicleShadowVertex(uint id [[vertex_id]],
     const device packed_float3 *positions [[buffer(0)]],
     constant float4x4 &model [[buffer(5)]],constant V9Environment &e [[buffer(6)]]){

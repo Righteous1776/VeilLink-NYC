@@ -11,7 +11,7 @@ final class V14VehicleCandidateRenderer {
         var model,normalMatrix:simd_float4x4
         var cameraParams,mode,baseColor,emissive,brdf,coat,glass,flags:SIMD4<Float>
     }
-    private let solid,blend,shadowPipeline:MTLRenderPipelineState
+    private let solid,blend,shadowPipeline,instancedSolid:MTLRenderPipelineState
     private let writeDepth,readDepth:MTLDepthStencilState
     private let geometry:MTLBuffer
     private let dummyUV:MTLBuffer
@@ -76,6 +76,8 @@ final class V14VehicleCandidateRenderer {
         desc.vertexFunction=vs;desc.fragmentFunction=fs
         desc.colorAttachments[0].pixelFormat=color;desc.depthAttachmentPixelFormat=depth
         solid=try device.makeRenderPipelineState(descriptor:desc)
+        guard let iv=library.makeFunction(name:"nycV14TrafficVertex") else{throw V14VehicleDrawPlan.Fault.invalid("traffic vertex shader")}
+        desc.vertexFunction=iv;instancedSolid=try device.makeRenderPipelineState(descriptor:desc);desc.vertexFunction=vs
         guard let shadowVS=library.makeFunction(name:"nycV14VehicleShadowVertex") else{throw V14VehicleDrawPlan.Fault.invalid("candidate shadow shader")}
         let sd=MTLRenderPipelineDescriptor();sd.vertexFunction=shadowVS;sd.depthAttachmentPixelFormat = .depth32Float
         shadowPipeline=try device.makeRenderPipelineState(descriptor:sd)
@@ -134,7 +136,8 @@ final class V14VehicleCandidateRenderer {
     /// Encode each queue separately so a caller can schedule all opaque
     /// scene draws before transparent ones. Glass sorting is per vehicle.
     /// The caller provides fragment buffer 6 (V9Environment).
-    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0)throws->Int{
+    func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0,instances:[SIMD4<Float>]=[])throws->Int{
+        guard instances.count<=V14VehicleDrawPlan.trafficBatchLimit && (instances.isEmpty || !transparent) && instances.allSatisfy({$0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic instance extent")}
         let matrices=try plan.worldMatrices(overrides:overrides)
         var draws=transparent ? plan.transparent:plan.opaque
         if transparent{
@@ -151,7 +154,8 @@ final class V14VehicleCandidateRenderer {
             let determinant=simd_determinant(pose*matrix(local))
             guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
         }
-        encoder.setRenderPipelineState(transparent ? blend:solid)
+        encoder.setRenderPipelineState(instances.isEmpty ? (transparent ? blend:solid):instancedSolid)
+        if !instances.isEmpty{instances.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:8)}}}
         encoder.setDepthStencilState(transparent ? readDepth:writeDepth)
         let keys=["baseColor","metallicRoughness","normal","occlusion","emissive"]
         var count=0
@@ -194,9 +198,9 @@ final class V14VehicleCandidateRenderer {
                 else{encoder.setVertexBuffer(dummyUV,offset:0,index:slot)}
             }
             if let ix=p.index{
-                encoder.drawIndexedPrimitives(type:.triangle,indexCount:p.indexCount,indexType:.uint32,indexBuffer:geometry,indexBufferOffset:j.streams[ix].offset)
-            }else{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.vertexCount)}
-            count+=p.triangles
+                encoder.drawIndexedPrimitives(type:.triangle,indexCount:p.indexCount,indexType:.uint32,indexBuffer:geometry,indexBufferOffset:j.streams[ix].offset,instanceCount:max(1,instances.count))
+            }else{encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.vertexCount,instanceCount:max(1,instances.count))}
+            count+=p.triangles*max(1,instances.count)
         }
         // Explicit state reset; caller owns the next pipeline and depth state.
         encoder.setCullMode(.none);encoder.setFrontFacing(.counterClockwise)

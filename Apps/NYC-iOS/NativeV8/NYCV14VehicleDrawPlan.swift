@@ -159,6 +159,13 @@ enum V14VehicleDrawPlan {
     /// Explicit LOD experiment only. Use camera distance relative to the
     /// mode's normal chase distance, with separate enter/exit thresholds.
     /// Near/cockpit retains LOD1; pressure 1 selects LOD2 outside cockpit.
+    static let trafficBatchLimit=16
+    static func selectTraffic(_ candidates:[(id:UInt32,distance:Double)],limit:Int)->Set<UInt32>{
+        let sorted=candidates.filter{$0.distance.isFinite && $0.distance>=0}.sorted{a,b in a.distance==b.distance ? a.id<b.id:a.distance<b.distance}
+        var selected=Set<UInt32>()
+        for item in sorted{if selected.count>=max(0,min(trafficBatchLimit,limit)){break};selected.insert(item.id)}
+        return selected
+    }
     static func selectLOD(distance:Float,chase:Float,previous:Int,pressure:UInt32,firstPerson:Bool)->Int{
         guard distance.isFinite,chase.isFinite,chase>0 else{return 1}
         if firstPerson || distance<0{return 1}

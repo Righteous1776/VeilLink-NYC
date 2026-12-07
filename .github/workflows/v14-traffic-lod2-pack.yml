@@ -1,0 +1,36 @@
+name: V14 Traffic LOD2 Offline Pack
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v14-traffic-lod2-pack.yml'
+      - 'Tools/CI/stage-v14-traffic-lod2.py'
+      - 'Tools/CI/v14-traffic-lod2-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 807891007a3599de519142032b587abef2b620cd
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/converted-v14-vehicles/yellow-taxi
+            third_party/asset_staging/converted-v14-vehicles/city-bus
+            third_party/asset_staging/converted-v14-textures
+      - run: python3 Tools/CI/stage-v14-traffic-lod2.py staging/third_party/asset_staging V14TrafficLOD2
+      - name: Verify actual LOD2 material and motion plans
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/VehicleDrawPlanHarness/main.swift -o /tmp/v14-lod2-plan
+          /tmp/v14-lod2-plan --traffic V14TrafficLOD2 Tools/CI/v14-traffic-lod2-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V14TrafficLOD2
+          path: V14TrafficLOD2/
+          if-no-files-found: error
+          retention-days: 7

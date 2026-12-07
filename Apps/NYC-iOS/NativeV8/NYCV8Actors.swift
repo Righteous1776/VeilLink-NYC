@@ -34,6 +34,8 @@ final class V8ActorRenderer {
     private var flareInstances=[SIMD4<Float>]()
     private var contactInstances=[SIMD4<Float>]()
     private var nearBusGlass:[SIMD4<Float>]=[]
+    private(set) var authoredTaxis=[SIMD4<Float>]()
+    private(set) var authoredBuses=[SIMD4<Float>]()
     private let signalPipeline:MTLRenderPipelineState
     private let cockpitPipeline:MTLRenderPipelineState
     private let cockpitGlassPipeline:MTLRenderPipelineState
@@ -83,8 +85,9 @@ final class V8ActorRenderer {
         cockpitGlassPipeline=try device.makeRenderPipelineState(descriptor:cd)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
-              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil) -> Int {
+              driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxi:Bool=false,authoredBus:Bool=false) -> Int {
         playerBrakeIndicator=0
+        authoredTaxis.removeAll(keepingCapacity:true);authoredBuses.removeAll(keepingCapacity:true)
         nearBusGlass.removeAll(keepingCapacity:true)
         contactInstances.removeAll(keepingCapacity:true)
         flareInstances.removeAll(keepingCapacity:true)
@@ -200,6 +203,29 @@ final class V8ActorRenderer {
                 contactInstances.append(SIMD4(2.22,5.05,0,0))
             }
         }
+        // Reuse accepted poses only. Preserve contacts, counts, flares and
+        // near-bus interiors/door animation; replace exterior-only candidates.
+        func extract(_ values:inout [SIMD4<Float>],minDistance:Double,maxDistance:Double,limit:Int,bus:Bool)->[SIMD4<Float>]{
+            var eligible=[(id:UInt32,distance:Double)]()
+            for i in stride(from:0,to:values.count,by:2){
+                let pose=values[i],state=values[i+1]
+                let d=hypot(Double(pose.x)-stats.x,Double(pose.z)-stats.z)
+                if d>=minDistance && d<=maxDistance && (!bus || (state.z==0 && state.w==2)){eligible.append((UInt32(i/2),d))}
+            }
+            let selected=V14VehicleDrawPlan.selectTraffic(eligible,limit:limit)
+            var remaining=[SIMD4<Float>](),replacement=[SIMD4<Float>]()
+            for i in stride(from:0,to:values.count,by:2){
+                let pose=values[i]
+                if selected.contains(UInt32(i/2)){
+                    replacement.append(SIMD4(pose.x-params.x,pose.y,pose.z-params.y,pose.w))
+                }else{remaining.append(contentsOf:[pose,values[i+1]])}
+            }
+            values=remaining;return replacement
+        }
+        if mode.w<0.5{
+            if authoredTaxi{authoredTaxis=extract(&taxis,minDistance:18,maxDistance:70,limit:8,bus:false)}
+            if authoredBus{authoredBuses=extract(&buses,minDistance:50,maxDistance:90,limit:2,bus:true)}
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(busSignTexture,index:2)
         var u=params,c=mode
@@ -268,7 +294,7 @@ final class V8ActorRenderer {
             encoder.setVertexBytes(&suspension,length:16,index:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:16*36+32*8*6+13*36+47*36)
         }
-        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2+(externalPlayerSedan && driving && drive.ready != 0 ? 1:0)
+        return (sedans.count+taxis.count+suvs.count+buses.count+nearBuses.count)/2+authoredTaxis.count+authoredBuses.count+(externalPlayerSedan && driving && drive.ready != 0 ? 1:0)
     }
     /// Draw only after all opaque world geometry. The source shadow plane
     /// is depth tested against roads, vehicles and foreground geometry.

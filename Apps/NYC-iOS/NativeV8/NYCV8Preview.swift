@@ -1135,7 +1135,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
@@ -1173,6 +1173,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var actorRenderer:V8ActorRenderer?
     private var sedanPilot:V14VehicleCandidateRenderer?
     private var mobilityPilot:(asset:V14MobilityPilot.Asset,renderer:V14VehicleCandidateRenderer)?
+    private var trafficTaxi:V14VehicleCandidateRenderer?
+    private var trafficBus:V14VehicleCandidateRenderer?
     private var dynamicVehicleRoot:URL?
     private var dynamicVehicleLibrary:MTLLibrary?
     private let dynamicVehicleSlot=V14DynamicAssetSlot<V14VehicleCandidateRenderer>()
@@ -1294,7 +1296,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if drawLock.try(){
                 if !model.journal.retirementStatus().acknowledged.contains(.render){
                     simulationPaused=true
-                    dynamicVehicleSlot.close();dynamicVehicleRoot=nil;dynamicVehicleLibrary=nil;dropDynamicVehicle()
+                    dynamicVehicleSlot.close();dynamicVehicleRoot=nil;dynamicVehicleLibrary=nil;dropDynamicVehicle();trafficTaxi=nil;trafficBus=nil
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
@@ -1428,6 +1430,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
             actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            if simulation.candidate && ProcessInfo.processInfo.arguments.contains("--nyc-v14-traffic-pilot"){
+                let trafficRoot=directory.appendingPathComponent("V14TrafficLOD2",isDirectory:true)
+                do{trafficTaxi=try V14MobilityPilot.openLOD2(vehicle:"yellow-taxi",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                catch{model.journal.record("v14Traffic","taxi fallback: "+String(describing:error))}
+                do{trafficBus=try V14MobilityPilot.openLOD2(vehicle:"city-bus",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
+                catch{model.journal.record("v14Traffic","bus fallback: "+String(describing:error))}
+            }
             if simulation.candidate && ProcessInfo.processInfo.arguments.contains("--nyc-v14-dynamic-vehicles"){
                 dynamicVehicleRoot=directory;dynamicVehicleLibrary=library
                 model.journal.record("v14DynamicVehicle","enabled; load on active mode")
@@ -1527,6 +1536,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             model.journal.record("cacheBudget","\(candidate ? "expanded 208 MiB":"standard 136 MiB") admissions=\(slots) reason=\(decision.reason)")
         }
         let trimmed=pressureLevel>=2
+        if trimmed && (trafficTaxi != nil || trafficBus != nil){trafficTaxi=nil;trafficBus=nil;model.journal.record("v14Traffic","pressure eviction until restart")}
         if trimmed && dynamicVehicleRoot != nil{
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil
         }
@@ -1847,7 +1857,26 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
         let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
-            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation) ?? 0
+            ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation,authoredTaxi:trafficTaxi != nil && pilotAllowed && pressureLevel==0,authoredBus:trafficBus != nil && pilotAllowed && pressureLevel==0) ?? 0
+        // Two bounded instance batches; transparent draws are deferred until
+        // after the world opaque queue. No per-vehicle asset or physics state.
+        let trafficBatches:[(V14VehicleCandidateRenderer,[SIMD4<Float>])]=[
+            trafficTaxi.map{($0,actorRenderer?.authoredTaxis ?? [])},
+            trafficBus.map{($0,actorRenderer?.authoredBuses ?? [])}
+        ].compactMap{$0}
+        let trafficEye=V14SedanPilot.eye(params:params,mode:cameraMode)
+        var trafficTriangles=0
+        do{
+            encoder.setFragmentTexture(shadow,index:0)
+            encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+            for (renderer,poses) in trafficBatches where !poses.isEmpty{
+                trafficTriangles+=try renderer.draw(encoder:encoder,pose:matrix_identity_float4x4,params:params,mode:cameraMode,camera:trafficEye,overrides:[:],transparent:false,instances:poses)
+            }
+            encoder.setDepthStencilState(depth)
+        }catch{
+            encoder.endEncoding();trafficTaxi=nil;trafficBus=nil
+            model.journal.record("v14Traffic","opaque fallback: "+String(describing:error));return
+        }
         // Restore static-scene bindings, retaining the original long-period
         // harbor clock rather than imposing the shorter precipitation clock.
         encoder.setFragmentTexture(shadow,index:0)
@@ -1968,6 +1997,25 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return
             }
         }
+        do{
+            let glass=trafficBatches.flatMap{batch in batch.1.map{(batch.0,$0)}}.sorted{a,b in
+                simd_length_squared(SIMD3<Float>(a.1.x,a.1.y,a.1.z)-trafficEye)>simd_length_squared(SIMD3<Float>(b.1.x,b.1.y,b.1.z)-trafficEye)
+            }
+            if !glass.isEmpty{
+                encoder.setFragmentTexture(shadow,index:0)
+                encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+            }
+            for (renderer,p) in glass{
+                let c=cos(p.w),s=sin(p.w)
+                let pose=simd_float4x4(columns:(SIMD4(c,0,-s,0),SIMD4(0,1,0,0),SIMD4(s,0,c,0),SIMD4(p.x,p.y,p.z,1)))
+                trafficTriangles+=try renderer.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:trafficEye,overrides:[:],transparent:true)
+            }
+            streetTriangles+=trafficTriangles
+            encoder.setDepthStencilState(depth)
+        }catch{
+            encoder.endEncoding();trafficTaxi=nil;trafficBus=nil
+            model.journal.record("v14Traffic","glass fallback: "+String(describing:error));return
+        }
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
@@ -2020,7 +2068,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
-        let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)+(mobilityPilot?.renderer.cpuBytes ?? 0)
+        let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)+(mobilityPilot?.renderer.cpuBytes ?? 0)+(trafficTaxi?.cpuBytes ?? 0)+(trafficBus?.cpuBytes ?? 0)
         let cpuBytes=nearCPU+coarseCPU
         // These totals only feed the periodic report/ledger. Avoid scanning
         // all cache dictionaries on every 60 Hz frame.
@@ -2033,7 +2081,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             nearGPU=massGPU+staticGPU+sceneryGPU+streetGPU+urbanEnvironment.bytes+sourceArtwork.bytes+waterWave.bytes+(steamRenderer?.bytes ?? 0)
             let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
             let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
-            coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)+(sedanPilot?.residentBytes ?? 0)+(mobilityPilot?.renderer.residentBytes ?? 0)
+            coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)+(sedanPilot?.residentBytes ?? 0)+(mobilityPilot?.renderer.residentBytes ?? 0)+(trafficTaxi?.residentBytes ?? 0)+(trafficBus?.residentBytes ?? 0)
             hdrBytes=hdr.allocatedBytes();gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
         }
         let metalAllocated=logMetrics ? Int(device.currentAllocatedSize):0

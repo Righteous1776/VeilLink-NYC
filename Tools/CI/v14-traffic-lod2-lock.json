@@ -1,0 +1,268 @@
+{
+  "schema": 1,
+  "stagingCommit": "807891007a3599de519142032b587abef2b620cd",
+  "records": [
+    {
+      "id": "yellow-taxi",
+      "lod": 2,
+      "source": "yellow-taxi/lod2.glb",
+      "sourceBytes": 77060,
+      "sourceSHA256": "8bed0ac4b1d3abd1da21c00209e054b09a383a70c6af15bc44b82fd9263d6dfb",
+      "geometry": "yellow-taxi/lod2.meshbin",
+      "index": "yellow-taxi/lod2.json",
+      "geometryBytes": 102496,
+      "geometrySHA256": "7c0e9bf6c31438e73b5a5cb1bdd13c85b85f6a38904e1215859a0e47c1142449",
+      "indexSHA256": "60201135487ddd304ddb43dd864ea915e02a7af3093e44e751f708da57927b5a",
+      "triangles": 3408,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 1,
+      "streams": 92,
+      "materials": 19,
+      "textureManifest": {
+        "schema": "nyc-gpu-textures.v1",
+        "status": "offline_transcoded_not_device_uploaded",
+        "textures": [
+          {
+            "sourceSHA256": "ed043c82dfa5d78e0e6bf4edfdf2af85ea4c2f49100294c5d70c6193f1d4476b",
+            "sourceBytes": 12244,
+            "path": "ed043c82dfa5d78e0e6bf4edfdf2af85ea4c2f49100294c5d70c6193f1d4476b.gpu",
+            "sha256": "44200f6a401d1f70a8af3a47df745764462274e7c844d885ec4bbc143c612265",
+            "bytes": 349584,
+            "format": "astc4x4",
+            "transfer": "linear",
+            "width": 256,
+            "height": 1024,
+            "hasAlpha": false,
+            "mips": [
+              {
+                "level": 0,
+                "width": 256,
+                "height": 1024,
+                "offset": 0,
+                "bytes": 262144,
+                "bytesPerRow": 1024
+              },
+              {
+                "level": 1,
+                "width": 128,
+                "height": 512,
+                "offset": 262144,
+                "bytes": 65536,
+                "bytesPerRow": 512
+              },
+              {
+                "level": 2,
+                "width": 64,
+                "height": 256,
+                "offset": 327680,
+                "bytes": 16384,
+                "bytesPerRow": 256
+              },
+              {
+                "level": 3,
+                "width": 32,
+                "height": 128,
+                "offset": 344064,
+                "bytes": 4096,
+                "bytesPerRow": 128
+              },
+              {
+                "level": 4,
+                "width": 16,
+                "height": 64,
+                "offset": 348160,
+                "bytes": 1024,
+                "bytesPerRow": 64
+              },
+              {
+                "level": 5,
+                "width": 8,
+                "height": 32,
+                "offset": 349184,
+                "bytes": 256,
+                "bytesPerRow": 32
+              },
+              {
+                "level": 6,
+                "width": 4,
+                "height": 16,
+                "offset": 349440,
+                "bytes": 64,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 7,
+                "width": 2,
+                "height": 8,
+                "offset": 349504,
+                "bytes": 32,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 8,
+                "width": 1,
+                "height": 4,
+                "offset": 349536,
+                "bytes": 16,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 9,
+                "width": 1,
+                "height": 2,
+                "offset": 349552,
+                "bytes": 16,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 10,
+                "width": 1,
+                "height": 1,
+                "offset": 349568,
+                "bytes": 16,
+                "bytesPerRow": 16
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "city-bus",
+      "lod": 2,
+      "source": "city-bus/lod2.glb",
+      "sourceBytes": 95636,
+      "sourceSHA256": "39a41f717064f7f98f7d06572ccde86bd83e349373057e88b8c80968690a827a",
+      "geometry": "city-bus/lod2.meshbin",
+      "index": "city-bus/lod2.json",
+      "geometryBytes": 153744,
+      "geometrySHA256": "4ec10b705ada5a9afc7570fa9fcff60e622ee060edd4e2cc59d20fcf9fe1b086",
+      "indexSHA256": "14fc28261f088e131f25f5df2e054497b8449043b1143e0b53ab5a36ca52ffc2",
+      "triangles": 4036,
+      "requiredNodes": [
+        "body",
+        "wheel_FL",
+        "wheel_FR",
+        "wheel_RL",
+        "wheel_RR"
+      ],
+      "textureRefs": 1,
+      "streams": 113,
+      "materials": 19,
+      "textureManifest": {
+        "schema": "nyc-gpu-textures.v1",
+        "status": "offline_transcoded_not_device_uploaded",
+        "textures": [
+          {
+            "sourceSHA256": "2b08a75e4a9820569a42cb82865b75b54d3f4d1832b162600cb265d83dc08a2b",
+            "sourceBytes": 12188,
+            "path": "2b08a75e4a9820569a42cb82865b75b54d3f4d1832b162600cb265d83dc08a2b.gpu",
+            "sha256": "b692e3e80ad430b0d2c0ae9e080bfa092c19ea03db48ebff8517102c72dc4826",
+            "bytes": 349584,
+            "format": "astc4x4",
+            "transfer": "linear",
+            "width": 256,
+            "height": 1024,
+            "hasAlpha": false,
+            "mips": [
+              {
+                "level": 0,
+                "width": 256,
+                "height": 1024,
+                "offset": 0,
+                "bytes": 262144,
+                "bytesPerRow": 1024
+              },
+              {
+                "level": 1,
+                "width": 128,
+                "height": 512,
+                "offset": 262144,
+                "bytes": 65536,
+                "bytesPerRow": 512
+              },
+              {
+                "level": 2,
+                "width": 64,
+                "height": 256,
+                "offset": 327680,
+                "bytes": 16384,
+                "bytesPerRow": 256
+              },
+              {
+                "level": 3,
+                "width": 32,
+                "height": 128,
+                "offset": 344064,
+                "bytes": 4096,
+                "bytesPerRow": 128
+              },
+              {
+                "level": 4,
+                "width": 16,
+                "height": 64,
+                "offset": 348160,
+                "bytes": 1024,
+                "bytesPerRow": 64
+              },
+              {
+                "level": 5,
+                "width": 8,
+                "height": 32,
+                "offset": 349184,
+                "bytes": 256,
+                "bytesPerRow": 32
+              },
+              {
+                "level": 6,
+                "width": 4,
+                "height": 16,
+                "offset": 349440,
+                "bytes": 64,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 7,
+                "width": 2,
+                "height": 8,
+                "offset": 349504,
+                "bytes": 32,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 8,
+                "width": 1,
+                "height": 4,
+                "offset": 349536,
+                "bytes": 16,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 9,
+                "width": 1,
+                "height": 2,
+                "offset": 349552,
+                "bytes": 16,
+                "bytesPerRow": 16
+              },
+              {
+                "level": 10,
+                "width": 1,
+                "height": 1,
+                "offset": 349568,
+                "bytes": 16,
+                "bytesPerRow": 16
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
