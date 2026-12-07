@@ -76,7 +76,7 @@ def expected(root):
     result[INFRA+'/INFRASTRUCTURE.json']=digest(manifest)
     # The environment converter is source-pinned and verified independently.
     environment=root/ENV
-    subprocess.run([sys.executable,str(HERE/'verify-v14-environment.py'),str(environment)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable,str(HERE/'verify-v14-environment.py'),str(environment),'--require-gpu'],check=True,stdout=subprocess.DEVNULL)
     for f in sorted(environment.rglob('*')):
         require(not f.is_symlink(),'environment symlink')
         if f.is_file():result[ENV+'/'+f.relative_to(environment).as_posix()]=digest(f)

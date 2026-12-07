@@ -49,7 +49,8 @@ jobs:
       - run: node Tools/CI/convert-v14-infrastructure.mjs Build/V14InfraSource Build/V14Infrastructure
       - run: python3 Tools/CI/prepare-v14-environment.py followup/third_party/asset_staging Build/V14EnvironmentSource
       - run: node Tools/CI/convert-v14-environment.mjs Build/V14EnvironmentSource Build/V14Environment
-      - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment
+      - run: node Tools/CI/transcode-v14-environment.mjs Build/V14Environment
+      - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment --require-gpu
       - run: python3 Tools/CI/v14-release-vehicle-packs.py build staging/third_party/asset_staging followup/third_party/asset_staging/converted-v14-followup Build/V14VehiclePacks Build/V14Infrastructure Build/V14Environment
       - name: Verify real draw plans
         run: |

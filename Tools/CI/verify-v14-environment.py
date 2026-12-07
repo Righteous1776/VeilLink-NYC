@@ -13,7 +13,7 @@ def file(folder,row):
     return p
 expected={(x["id"],x["lod"]):x for x in lock["entries"]}
 check(catalog["schema"]==1 and len(catalog["models"])==len(expected),"catalog")
-seen=set();wanted={"CATALOG.json"}
+seen=set();wanted={"CATALOG.json"};ktx={}
 for x in catalog["models"]:
     key=(x["id"],x["lod"]);check(key in expected and key not in seen,"model key");seen.add(key)
     pinned=expected[key];rel=key[0]+"/lod"+str(key[1]);check(x["key"]==rel,"path")
@@ -27,8 +27,32 @@ for x in catalog["models"]:
         check(part["firstVertex"]==cursor and part["vertexCount"]>0 and part["vertexCount"]%3==0,"primitive coverage")
         cursor+=part["vertexCount"];m=part["material"];check(m is None or 0<=m<len(row["materials"]),"material")
     check(cursor==g["vertices"],"primitive sum")
-    for t in row["images"]+row["variants"]:file(folder,t);wanted.add(rel+"/"+t["path"])
+    for t in row["images"]+row["variants"]:
+        payload=file(folder,t);wanted.add(rel+"/"+t["path"])
+        if t.get("mime")=="image/ktx2":
+            data=payload.read_bytes();check(data[:12]==bytes([171,75,84,88,32,50,48,187,13,10,26,10]),"KTX2 header")
+            _,_,width,height,depth,layers,faces,levels,scheme=struct.unpack_from("<9I",data,12)
+            check(0<width<=4096 and 0<height<=4096 and depth==0 and layers<=1 and faces==1 and 0<levels<=max(width,height).bit_length(),"KTX2 dimensions")
+            ktx[t["sha256"]]=(width,height,levels)
     check(x["triangles"]==g["triangles"] and x["geometryBytes"]==g["bytes"] and x["parts"]==len(row["parts"]) and x["images"]==len(row["images"]),"catalog counts")
+if (root/"GPU").exists():
+    folder=root/"GPU";p=folder/"GPU_TEXTURE_MANIFEST.json"
+    manifest=json.loads(p.read_text());wanted.add("GPU/"+p.name)
+    check(manifest["schema"]=="nyc-gpu-textures.v1" and manifest["status"]=="offline_transcoded_not_device_uploaded","GPU manifest")
+    sources=set();total=0
+    for t in manifest["textures"]:
+        source=t["sourceSHA256"];check(source in ktx and source not in sources and t["path"]==source+".gpu","GPU source")
+        sources.add(source);width,height,levels=ktx[source]
+        check(t["format"]=="etc2rgba8" and t["transfer"] in ("sRGB","linear") and (t["width"],t["height"],len(t["mips"]))==(width,height,levels),"GPU extent")
+        offset=0
+        for i,m in enumerate(t["mips"]):
+            w=max(1,width>>i);h=max(1,height>>i);row=((w+3)//4)*16;n=row*((h+3)//4)
+            check(m==dict(level=i,width=w,height=h,offset=offset,bytes=n,bytesPerRow=row),"GPU mip extent")
+            offset+=n
+        check(offset==t["bytes"],"GPU byte count");file(folder,t);wanted.add("GPU/"+t["path"]);total+=offset
+    check(sources==set(ktx) and len(sources)==93 and total<=128*1024*1024,"GPU coverage")
+    print("V14_ENVIRONMENT_GPU_VERIFY PASS",len(sources),total)
+elif "--require-gpu" in sys.argv:raise ValueError("missing GPU blocks")
 actual={p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
 check(seen==set(expected) and actual==wanted,"inventory")
 print("V14_ENVIRONMENT_VERIFY PASS",len(seen),len(actual),sum((root/p).stat().st_size for p in actual))

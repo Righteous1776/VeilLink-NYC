@@ -28,7 +28,8 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: python3 Tools/CI/prepare-v14-environment.py staging/third_party/asset_staging Build/V14EnvironmentSource
       - run: node Tools/CI/convert-v14-environment.mjs Build/V14EnvironmentSource Build/V14Environment
-      - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment
+      - run: node Tools/CI/transcode-v14-environment.mjs Build/V14Environment
+      - run: python3 Tools/CI/verify-v14-environment.py Build/V14Environment --require-gpu
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V14-Environment-Native
