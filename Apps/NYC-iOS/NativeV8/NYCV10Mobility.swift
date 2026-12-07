@@ -166,6 +166,8 @@ struct V14NovaTuning:Equatable{
     var leftDead=0.12,rightDead=0.12,triggerDead=0.05
     var steerPower=1.0,lookPower=1.0,triggerPower=1.0
     var shortTravel=false
+    var leftTriggerLimit=1.0,rightTriggerLimit=1.0
+    var leftShortOverride:Bool?=nil,rightShortOverride:Bool?=nil
     static func bounded(_ v:Double,_ fallback:Double,_ low:Double,_ high:Double)->Double{
         v.isFinite ? max(low,min(high,v)):fallback
     }
@@ -174,11 +176,12 @@ struct V14NovaTuning:Equatable{
         guard abs(v)>d else{return 0}
         return (v<0 ? -1:1)*pow((abs(v)-d)/(1-d),p)
     }
-    static func trigger(_ value:Double,dead:Double,power:Double,shortTravel:Bool)->Double{
+    static func trigger(_ value:Double,dead:Double,power:Double,shortTravel:Bool,limit:Double=1)->Double{
         let v=V14PadReadout.finiteTrigger(value),d=bounded(dead,0.05,0.02,0.20),p=bounded(power,1,0.65,2)
         guard v>d else{return 0}
         // Short-travel mode is explicit and never assumes firmware exposes analog range.
-        return pow(min(1,(v-d)/((shortTravel ? 0.55:1)-d)),p)
+        let ceiling=shortTravel ? min(0.55,bounded(limit,1,0.35,1)):bounded(limit,1,0.35,1)
+        return pow(min(1,(v-d)/(ceiling-d)),p)
     }
     func condition(_ raw:V14PadReadout)->V14PadReadout{
         func encAxis(_ v:Double)->Double{v==0 ? 0:(v<0 ? -1:1)*(0.12+0.88*abs(v))}
@@ -187,8 +190,28 @@ struct V14NovaTuning:Equatable{
                      ly:encAxis(Self.axis(raw.ly,dead:leftDead,power:steerPower)),
                      rx:encAxis(Self.axis(raw.rx,dead:rightDead,power:lookPower)),
                      ry:encAxis(Self.axis(raw.ry,dead:rightDead,power:lookPower)),
-                     lt:encTrigger(Self.trigger(raw.lt,dead:triggerDead,power:triggerPower,shortTravel:shortTravel)),
-                     rt:encTrigger(Self.trigger(raw.rt,dead:triggerDead,power:triggerPower,shortTravel:shortTravel)),buttons:raw.buttons)
+                     lt:encTrigger(Self.trigger(raw.lt,dead:triggerDead,power:triggerPower,shortTravel:leftShortOverride ?? shortTravel,limit:leftTriggerLimit)),
+                     rt:encTrigger(Self.trigger(raw.rt,dead:triggerDead,power:triggerPower,shortTravel:rightShortOverride ?? shortTravel,limit:rightTriggerLimit)),buttons:raw.buttons)
+    }
+}
+// Isolated physical-button audit. Do not guess an identity from an alias.
+// One released baseline, then one or more reported button names; no commands.
+struct V14NovaButtonAudit{
+    private(set) var target:String?
+    private(set) var deadline=0.0
+    private var armed=false
+    private(set) var observations:[String:String]=[:]
+    mutating func begin(_ target:String,now:Double){
+        self.target=target;deadline=now+8;armed=false
+    }
+    mutating func cancel(){target=nil;armed=false}
+    mutating func sample(_ names:[String],now:Double)->Bool{
+        guard let target else{return false}
+        if now>=deadline{observations[target]="No input reported";cancel();return true}
+        let unique=Array(Set(names)).sorted()
+        if !armed{if unique.isEmpty{armed=true};return false}
+        if !unique.isEmpty{observations[target]=unique.joined(separator:" + ");cancel();return true}
+        return false
     }
 }
 struct V14PadAnalogGate{
