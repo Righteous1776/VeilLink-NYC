@@ -612,3 +612,40 @@ for x in stride(from:Float(-96),through:96,by:3.5){for z in stride(from:Float(-4
     precondition(indexedSignals.resolve(x:x,z:z,avenue:avenue)==V14StreetSignalPhase.resolve(x:x,z:z,avenue:avenue,samples:indexSamples))
 }}}
 print("V14_SIGNAL_SPATIAL_PARITY PASS")
+
+final class V14LifetimeProbe {
+    let retired:DispatchSemaphore
+    init(_ retired:DispatchSemaphore){self.retired=retired}
+    deinit{retired.signal()}
+}
+// Stale work must not consume decoder time or release an allocation ticket
+// before its last resource reference is dropped.
+let queueEntered=DispatchSemaphore(value:0),queueRelease=DispatchSemaphore(value:0)
+let staleFinished=DispatchSemaphore(value:0),staleDecode=DispatchSemaphore(value:0)
+V13AssetLoadQueue.shared.async{queueEntered.signal();queueRelease.wait()}
+precondition(queueEntered.wait(timeout:.now()+5) == .success)
+let queued=V14DynamicAssetSlot<Int>();queued.select("old")
+precondition(queued.poll(key:"old",now:1,mayStart:true,admit:{ {staleFinished.signal()} },load:{staleDecode.signal();return .success(1)})==nil)
+queued.select("new");queueRelease.signal()
+precondition(staleFinished.wait(timeout:.now()+5) == .success)
+precondition(staleDecode.wait(timeout:.now()) == .timedOut)
+let inFlight=V14DynamicAssetSlot<V14LifetimeProbe>()
+let decodeEntered=DispatchSemaphore(value:0),decodeRelease=DispatchSemaphore(value:0),retired=DispatchSemaphore(value:0),finished=DispatchSemaphore(value:0)
+inFlight.select("old")
+_ = inFlight.poll(key:"old",now:1,mayStart:true,admit:{
+    {precondition(retired.wait(timeout:.now()) == .success);finished.signal()}
+},load:{decodeEntered.signal();decodeRelease.wait();return .success(V14LifetimeProbe(retired))})
+precondition(decodeEntered.wait(timeout:.now()+5) == .success)
+inFlight.close();decodeRelease.signal()
+precondition(finished.wait(timeout:.now()+5) == .success)
+let buffered=V14DynamicAssetSlot<V14LifetimeProbe>()
+let bufferedRetired=DispatchSemaphore(value:0),bufferedFinished=DispatchSemaphore(value:0),barrier=DispatchSemaphore(value:0)
+buffered.select("old")
+_ = buffered.poll(key:"old",now:1,mayStart:true,admit:{
+    {precondition(bufferedRetired.wait(timeout:.now()) == .success);bufferedFinished.signal()}
+},load:{.success(V14LifetimeProbe(bufferedRetired))})
+V13AssetLoadQueue.shared.async{barrier.signal()}
+precondition(barrier.wait(timeout:.now()+5) == .success)
+buffered.select("new")
+precondition(bufferedFinished.wait(timeout:.now()+5) == .success)
+print("V14_ASSET_STALE_LIFETIME PASS")

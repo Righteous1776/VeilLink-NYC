@@ -6,6 +6,7 @@ from PIL import Image, ImageChops, ImageStat
 require_static="--require-static" in sys.argv[1:]
 require_runtime="--require-runtime" in sys.argv[1:]
 facade_ab="--facade-ab" in sys.argv[1:]
+require_signals="--require-signals" in sys.argv[1:]
 out=Path("Build/V8Visual")
 out.mkdir(parents=True,exist_ok=True)
 def cmd(*args,check=True,timeout=180):
@@ -82,6 +83,7 @@ try:
         street_count=max(street_counts,default=0)
         furniture_counts=[int(m.group(1)) for line in scoped for m in [re.search(r"V9_FURNITURE_COMPLETED .*instances=(\d+) triangles=(\d+)",line)] if m and int(m.group(2))>0]
         furniture_count=max(furniture_counts,default=0)
+        synchronized_signals=max((int(v) for v in re.findall(r"V14_STREET_GPU_COMPLETED .*synchronizedSignals=(\d+)",scoped_text)),default=0)
         tree_counts=[int(m.group(1)) for line in scoped for m in [re.search(r"V9_TREES_COMPLETED .*instances=(\d+) triangles=(\d+)",line)] if m and int(m.group(2))>0]
         tree_count=max(tree_counts,default=0)
         vehicle_counts=[tuple(map(int,m.groups())) for line in scoped for m in [re.search(r"V9_VEHICLES_COMPLETED .*actors=(\d+) taxis=(\d+) brakes=(\d+)",line)] if m]
@@ -101,8 +103,8 @@ try:
                   "gpu_completed_static_triangles":static_count,"require_static":require_static,
                   "runtime_session":session,"same_command_first_frame":first,"metric_samples":len(metrics),
                   "gpu_counts_valid":counts_valid,"gpu_culling_selftest":selftest,"gpu_shadow_selftest":shadow_test,"gpu_hdr_selftest":hdr_test,"gpu_screen_selftest":screen_test,"gpu_completed_street_triangles":street_count,"gpu_completed_furniture_instances":furniture_count,"gpu_completed_tree_instances":tree_count,"gpu_completed_vehicles":vehicles,"gpu_completed_taxis":taxis,"gpu_completed_brakes":brakes,"vehicle_counts_valid":vehicle_counts_valid,"runtime_failure":failed,
-                  "runtime_gate":runtime_ok,"require_runtime":require_runtime,
-                  "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100) and (not require_runtime or runtime_ok),
+                  "runtime_gate":runtime_ok,"require_runtime":require_runtime,"synchronized_signals":synchronized_signals,"require_signals":require_signals,
+                  "pass":landscape and width>height and ratio>0.02 and count>100 and (not require_static or static_count>100) and (not require_runtime or runtime_ok) and (not require_signals or synchronized_signals>0),
                   "scope":"Simulator screenshot heuristic + native GPU completion, not fidelity or device certification"}
         (out/"result.json").write_text(json.dumps(evidence,indent=2))
         print(evidence,flush=True)

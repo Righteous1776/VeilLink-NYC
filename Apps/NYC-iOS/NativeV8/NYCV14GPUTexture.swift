@@ -70,6 +70,13 @@ enum V14GPUTexture {
     /// Call from the asset admission queue after reserving the decoded byte
     /// budget. sRGB/linear is selected explicitly by the material binding.
     /// Keep optional assets disabled until native visual/device validation.
+    static func metalFormat(_ format:String,sRGB:Bool)throws->MTLPixelFormat{
+        switch format{
+        case "astc4x4":return sRGB ? .astc_4x4_srgb:.astc_4x4_ldr
+        case "etc2rgba8":return sRGB ? .eac_rgba8_srgb:.eac_rgba8
+        default:throw Fault.invalid("format")
+        }
+    }
     static func makeTexture(root:URL,entry:Entry,device:MTLDevice,sRGB:Bool,byteBudget:Int)throws->MTLTexture{
         try validate(entry)
         try require(entry.bytes<=byteBudget,"texture admission budget")
@@ -78,12 +85,7 @@ enum V14GPUTexture {
         try require(info.isRegularFile==true && info.fileSize==entry.bytes,"texture file extent")
         let data=try Data(contentsOf:url,options:.mappedIfSafe)
         try require(data.count==entry.bytes && digest(data)==entry.sha256,"texture SHA256")
-        let format:MTLPixelFormat
-        switch entry.format{
-        case "astc4x4":format=sRGB ? .astc_4x4_srgb:.astc_4x4_ldr
-        case "etc2rgba8":format=sRGB ? .eacRGBA8_srgb:.eacRGBA8
-        default:throw Fault.invalid("format")
-        }
+        let format=try metalFormat(entry.format,sRGB:sRGB)
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:entry.width,height:entry.height,mipmapped:entry.mips.count>1)
         d.mipmapLevelCount=entry.mips.count
         d.storageMode = .shared

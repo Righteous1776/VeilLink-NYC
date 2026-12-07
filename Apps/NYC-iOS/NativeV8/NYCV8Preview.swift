@@ -2232,6 +2232,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     self.logger.notice("V9_FURNITURE_COMPLETED session=\(journal.session,privacy:.public) instances=\(furnitureInstances,privacy:.public) triangles=\(furnitureTriangles,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public)")
                     self.logger.notice("V9_STREET_COMPLETED session=\(journal.session,privacy:.public) triangles=\(streetTriangles,privacy:.public)")
                 }
+                if logMetrics && resourcesReady && issue==nil && !facadeComparison{
+                    self.logger.notice("V14_STREET_GPU_COMPLETED session=\(journal.session,privacy:.public) synchronizedSignals=\(synchronizedSignals,privacy:.public) furniture=\(furnitureInstances,privacy:.public)")
+                }
                 if self.libertyCapture && logMetrics && libertyReady && issue==nil {
                     self.logger.notice("V11_LIBERTY_CAPTURE session=\(journal.session,privacy:.public) legacy=\(captureLegacy,privacy:.public) x=\(savedObserver.x,privacy:.public) z=\(savedObserver.z,privacy:.public) yaw=\(captureYaw,privacy:.public) terrain=\(terrainTriangles,privacy:.public) liberty=\(libertyTriangles,privacy:.public) io=\(libertyPending,privacy:.public) pressure=\(pressureLevel,privacy:.public)")
                 }

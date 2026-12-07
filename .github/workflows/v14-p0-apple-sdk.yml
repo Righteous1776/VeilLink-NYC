@@ -14,7 +14,7 @@ concurrency:
 jobs:
   apple-source:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Verify source artifact
@@ -35,6 +35,10 @@ jobs:
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
           swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
+      - name: Metal texture ABI check
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats
+          /tmp/v14-metal-formats
       - run: brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml
@@ -43,3 +47,17 @@ jobs:
           set -o pipefail
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14SourceCheck build
           python3 Tests/Native/check-rc-plist.py Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+
+      - name: Run simulator street GPU evidence (no IPA)
+        run: |
+          python3 -m venv /tmp/nyc-visual
+          /tmp/nyc-visual/bin/pip install Pillow
+          mkdir -p Build/V8Simulator Build/V8Visual
+          ditto Build/V14SourceCheck/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app Build/V8Simulator/VeilLinkNYC.app
+          /tmp/nyc-visual/bin/python Tests/Native/simulator-massing-smoke.py --require-static --require-runtime --require-signals
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NYC-V14-P0-Simulator-Street-Evidence
+          path: Build/V8Visual/
+          if-no-files-found: warn

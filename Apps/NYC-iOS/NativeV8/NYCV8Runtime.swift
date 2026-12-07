@@ -608,17 +608,17 @@ final class V14DynamicAssetSlot<Asset> {
         lock.lock();defer{lock.unlock()}
         guard !closed,desired != key else{return}
         desired=key;generation &+= 1;failed=false;retryAt=0
-        if let old=reply{reply=nil;old.1()}
+        let finish=reply?.1;reply=nil;finish?()
     }
     func failCurrent(){
         lock.lock();defer{lock.unlock()}
         generation &+= 1;failed=true
-        if let old=reply{reply=nil;old.1()}
+        let finish=reply?.1;reply=nil;finish?()
     }
     func close(){
         lock.lock();defer{lock.unlock()}
         closed=true;desired=nil;generation &+= 1
-        if let old=reply{reply=nil;old.1()}
+        let finish=reply?.1;reply=nil;finish?()
     }
     /// Reservation is acquired before scheduling and held until the reply is
     /// consumed or discarded; retirement therefore sees queued/running work.
@@ -639,14 +639,14 @@ final class V14DynamicAssetSlot<Asset> {
             if !current{finish();running=false;lock.unlock();return}
             lock.unlock()
             #if canImport(ObjectiveC)
-            let result=autoreleasepool{load()}
+            var result:Result<Asset,Error>?=autoreleasepool{load()}
             #else
-            let result=load()
+            var result:Result<Asset,Error>?=load()
             #endif
             lock.lock()
             running=false
-            if !closed && generation==token && desired==key{reply=(result,finish)}
-            else{finish()}
+            if !closed && generation==token && desired==key,let value=result{reply=(value,finish)}
+            else{result=nil;finish()}
             lock.unlock()
         }
         return nil
