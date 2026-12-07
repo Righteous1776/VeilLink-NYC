@@ -3,6 +3,20 @@ import MetalKit
 import CryptoKit
 import Darwin
 
+// Metal's simulator/shared allocations may report allocatedSize == 0.
+// These source maps are 8-bit four-channel images with ordinary mip chains.
+// Account for at least their decoded logical payload; never drop a live
+// texture from the fence-owned resource ledger just because its counter is zero.
+enum V14StreetTextureAccounting {
+    static func bytes(_ t:MTLTexture)->Int{
+        var logical=0
+        for level in 0..<max(1,t.mipmapLevelCount){
+            logical+=max(1,t.width>>level)*max(1,t.height>>level)*4
+        }
+        return max(logical,t.allocatedSize)
+    }
+}
+
 /// Optional surface maps, loaded off the render thread under the existing
 /// allocation authority. Every pipeline always receives a valid texture.
 final class V14StreetMaterials {
@@ -22,10 +36,10 @@ final class V14StreetMaterials {
     private let root:URL,device:MTLDevice
     private var textures:[MTLTexture]=[]
     private var disabled=false
-    var bytes:Int{fallback.allocatedSize+textures.reduce(0){$0+$1.allocatedSize}}
+    var bytes:Int{V14StreetTextureAccounting.bytes(fallback)+textures.reduce(0){$0+V14StreetTextureAccounting.bytes($1)}}
     var authoredReady:Bool{textures.count==Self.specs.count}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        ([fallback]+textures).map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}
+        ([fallback]+textures).map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}
     }
     init(device:MTLDevice,directory:URL)throws{
         self.device=device;root=directory.appendingPathComponent("V14StreetAudio",isDirectory:true)
@@ -62,7 +76,7 @@ final class V14StreetMaterials {
                     guard t.width==1024,t.height==1024,t.mipmapLevelCount>1 else{throw V8PackError.invalid("street texture extent "+name)}
                     result.append(t)
                 }
-                guard result.reduce(0,{$0+$1.allocatedSize})<=64*1024*1024 else{throw V8PackError.invalid("street GPU budget")}
+                guard result.reduce(0,{$0+V14StreetTextureAccounting.bytes($1)})<=64*1024*1024 else{throw V8PackError.invalid("street GPU budget")}
                 return result
             }
         })

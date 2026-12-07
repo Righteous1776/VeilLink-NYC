@@ -2182,6 +2182,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0),tracked:tracked) else{
             if let photo{completePhoto(photo,qualified:false,epoch:receipt.epoch)}
             _ = journal.finishGPUFrame(receipt)
+            let invalid=tracked.filter{$0.bytes<=0 || $0.bytes>256*1024*1024}
+            let leaseState=journal.resources.snapshot()
+            let grouped=Dictionary(grouping:tracked,by:{$0.key})
+            let conflicts=grouped.values.filter{Set($0.map{$0.bytes}).count>1}.count
+            logger.error("V14_GPU_ADMISSION_REJECTED session=\(journal.session,privacy:.public) tracked=\(tracked.count,privacy:.public) invalid=\(invalid.count,privacy:.public) conflicts=\(conflicts,privacy:.public) leases=\(leaseState.leases,privacy:.public) sceneBytes=\(scene.bytes,privacy:.public)")
             fatal("GPU resource ledger admission mismatch");return
         }
         let cpuMS=(CACurrentMediaTime()-now)*1000

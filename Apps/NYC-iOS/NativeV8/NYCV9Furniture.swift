@@ -98,8 +98,8 @@ private final class V14StreetPropGeometry {
     }
     let mesh:MTLBuffer,vertices:Int
     let textures:[MTLTexture]
-    var bytes:Int{mesh.length+textures.reduce(0){$0+$1.allocatedSize}}
-    var resources:[V12ResourceAuthority.TrackedGPUResource]{[.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:$0.allocatedSize)}}
+    var bytes:Int{mesh.length+textures.reduce(0){$0+V14StreetTextureAccounting.bytes($1)}}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{[.init(object:mesh as AnyObject,bytes:mesh.length)]+textures.map{.init(object:$0 as AnyObject,bytes:V14StreetTextureAccounting.bytes($0))}}
     func bind(_ encoder:MTLRenderCommandEncoder,aged:Bool=false){
         var authored:UInt32=1;encoder.setVertexBytes(&authored,length:4,index:4)
         let offset=aged && textures.count==6 ? 3:0
@@ -152,7 +152,7 @@ private final class V14StreetPropGeometry {
             maps.append(tex)
         }
         let cap=(id=="fire-hydrant" ? 44:24)*1024*1024
-        guard buffer.length+maps.reduce(0,{$0+$1.allocatedSize})<=cap else{throw V8PackError.invalid("street prop GPU budget")}
+        guard buffer.length+maps.reduce(0,{$0+V14StreetTextureAccounting.bytes($1)})<=cap else{throw V8PackError.invalid("street prop GPU budget")}
         mesh=buffer;vertices=row.vertices;textures=maps
     }
 }
@@ -173,13 +173,13 @@ final class V9FurnitureRenderer {
     private(set) var authoredHydrantCount=0
     var authoredReady:Int{(hydrant==nil ? 0:1)+(lamp==nil ? 0:1)}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
-        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:fallbackTexture.allocatedSize)]
+        [hydrant,lamp].compactMap{$0}.flatMap{$0.resources}+(signalLens.map{[V12ResourceAuthority.TrackedGPUResource(object:$0.mesh as AnyObject,bytes:$0.mesh.length)]} ?? [])+[.init(object:fallbackTexture as AnyObject,bytes:V14StreetTextureAccounting.bytes(fallbackTexture))]
     }
     private(set) var error:String?
     private(set) var pending=1
     private(set) var instanceCount=0
     var ready:Bool {assets != nil && error==nil}
-    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+fallbackTexture.allocatedSize}
+    var gpuBytes:Int {(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)+(hydrant?.bytes ?? 0)+(lamp?.bytes ?? 0)+(signalLens?.mesh.length ?? 0)+V14StreetTextureAccounting.bytes(fallbackTexture)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
