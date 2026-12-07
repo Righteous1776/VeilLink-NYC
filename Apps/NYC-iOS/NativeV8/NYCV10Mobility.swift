@@ -72,6 +72,7 @@ enum V10TransitionDecision: Equatable {
 // Analog gamepad inputs are isolated from touch controls.
 struct V13ControllerSample {
     var x=0.0, z=0.0, gas=0.0, brake=0.0, look=0.0, pitch=0.0
+    var cameraGain=1.0,gyroYaw=0.0,gyroPitch=0.0
     static func axis(_ value:Double)->Double {
         guard value.isFinite,abs(value)>0.12 else{return 0}
         return (value<0 ? -1.0:1.0)*min(1,(abs(value)-0.12)/0.88)
@@ -80,7 +81,7 @@ struct V13ControllerSample {
         guard value.isFinite,value>0.05 else{return 0}
         return min(1,(value-0.05)/0.95)
     }
-    var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look),pitch:Self.axis(pitch))}
+    var normalized:Self {.init(x:Self.axis(x),z:Self.axis(z),gas:Self.trigger(gas),brake:Self.trigger(brake),look:Self.axis(look),pitch:Self.axis(pitch),cameraGain:cameraGain.isFinite ? max(0.6,min(1.4,cameraGain)):1,gyroYaw:V14GyroFilter.bounded(gyroYaw),gyroPitch:V14GyroFilter.bounded(gyroPitch))}
     var neutral:Bool {x==0 && z==0 && gas==0 && brake==0 && look==0 && pitch==0}
 }
 // Standard extended-controller contract. Nova Pro can present itself as
@@ -107,7 +108,7 @@ enum V14PadAction:Equatable {
     case settings,map,close,interact,exitVehicle,gear,perspective,recenter
     case previousMode,nextMode,confirmMode,walk
     case previousItem,nextItem,activateItem
-    case mapPin,mapClear,mapCenter,zoomIn,zoomOut,shutter,photo
+    case mapPin,mapClear,mapCenter,zoomIn,zoomOut,previousLandmark,nextLandmark,shutter,photo
     static func select(_ e:V14PadButtons,context:V14PadContext,mode:V10MobilityMode)->Self?{
         switch context{
         case .blocked:return nil
@@ -116,6 +117,7 @@ enum V14PadAction:Equatable {
             if e.contains(.a){return .mapPin};if e.contains(.x){return .mapClear}
             if e.contains(.y)||e.contains(.rs){return .mapCenter}
             if e.contains(.rb){return .zoomIn};if e.contains(.lb){return .zoomOut}
+            if e.contains(.left){return .previousLandmark};if e.contains(.right){return .nextLandmark}
         case .settings,.environment:
             if !e.intersection([.b,.menu,.options]).isEmpty{return .close}
             if e.contains(.up)||e.contains(.left){return .previousItem}
@@ -167,6 +169,34 @@ struct V14PadAnalogGate{
         return next == .gameplay || next == .map || next == .photo
     }
 }
+// Motion is presentation only. Calibrate while the controller is still;
+// reject nonfinite values, clamp angular velocity, attenuate noise and
+// never integrate a long runloop gap. Independent from flight steering.
+struct V14GyroFilter{
+    private var elapsed=0.0
+    private var total=SIMD2<Double>.zero
+    private var bias:SIMD2<Double>?
+    private var previous=SIMD2<Double>.zero
+    var calibrated:Bool{bias != nil}
+    static func bounded(_ value:Double)->Double{value.isFinite ? max(-2,min(2,value)):0}
+    mutating func reset(){self=Self()}
+    mutating func update(pitch:Double,yaw:Double,dt:Double)->SIMD2<Double>{
+        guard pitch.isFinite,yaw.isFinite,dt.isFinite,dt>0,dt<=0.05 else{reset();return .zero}
+        let raw=SIMD2(pitch,yaw)
+        if bias==nil{
+            guard abs(pitch)<0.18,abs(yaw)<0.18 else{reset();return .zero}
+            total+=raw*dt;elapsed+=dt
+            if elapsed>=0.45{bias=total/elapsed}
+            return .zero
+        }
+        let v=raw-(bias ?? .zero)
+        func dead(_ x:Double)->Double{abs(x)<0.035 ? 0:Self.bounded(x)}
+        let target=SIMD2(dead(v.x),dead(v.y))
+        previous+=(target-previous)*(1-exp(-dt*16))
+        if target == .zero && abs(previous.x)<0.005 && abs(previous.y)<0.005{previous = .zero}
+        return previous
+    }
+}
 enum V14PadModeSelection {
     static func step(_ mode:V10MobilityMode,delta:Int)->V10MobilityMode{
         let modes=V10MobilityMode.allCases,i=modes.firstIndex(of:mode) ?? 0
@@ -213,10 +243,11 @@ struct V10MobilityState {
         pad=v
         if dt.isFinite {
             let duration=max(0,min(0.05,dt))
-            let delta=Float(-v.look*1.8*duration)
-            pitchDelta(Float(v.pitch*1.3*duration))
-            if active == .walk || active == .orbit {yaw=(yaw+delta).remainder(dividingBy:2 * .pi)}
-            else if active != .helicopter {look=max(-1.55,min(1.55,look+delta))}
+            let delta=Float(-v.look*1.8*duration*v.cameraGain)
+            let gyroDelta=Float(-v.gyroYaw*duration*v.cameraGain)
+            pitchDelta(Float((v.pitch*1.3+v.gyroPitch)*duration*v.cameraGain))
+            if active == .walk || active == .orbit {yaw=(yaw+delta+gyroDelta).remainder(dividingBy:2 * .pi)}
+            else {look=max(-1.55,min(1.55,look+(active == .helicopter ? 0:delta)+gyroDelta))}
         }
     }
     mutating func pitchDelta(_ value:Float){guard value.isFinite,pending==nil else{return};viewPitch=V14CameraPitch.limit(viewPitch+value)}
@@ -563,6 +594,12 @@ enum V14Language:String,CaseIterable {
         "Controller controls":"手柄操作",
         "Controller quick menu":"手柄快捷菜单",
         "Controller diagnostics":"手柄输入检测",
+        "Gyro camera":"体感视角",
+        "Camera sensitivity":"视角灵敏度",
+        "Invert vertical look":"反转垂直视角",
+        "Controller gyro unavailable":"当前连接模式未提供陀螺仪",
+        "Keep controller still":"保持手柄静止，正在校准",
+        "Gyro ready":"陀螺仪已校准",
         "Controller disconnected":"未连接手柄",
         "No button pressed":"未按下按键",
         "Detected buttons":"已识别按键",

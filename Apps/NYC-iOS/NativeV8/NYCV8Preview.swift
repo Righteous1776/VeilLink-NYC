@@ -657,6 +657,14 @@ private struct NYCV8SessionScreen: View {
     @State private var controllerReadout=V14PadReadout()
     @State private var controllerAnalogGate=V14PadAnalogGate()
     @State private var controllerDiagnostics=false
+    @AppStorage("NYC.V14.novaGyro") private var novaGyro=false
+    @AppStorage("NYC.V14.novaCameraGain") private var novaCameraGain=1.0
+    @AppStorage("NYC.V14.novaInvertY") private var novaInvertY=false
+    @State private var gyroFilter=V14GyroFilter()
+    @State private var gyroMotion:GCMotion?
+    @State private var gyroAvailable=false
+    @State private var gyroReady=false
+    @State private var gyroReadout=SIMD2<Double>.zero
     private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
@@ -796,9 +804,9 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{resetInput(cancel:true);model.stopDeviceRecording();model.lifecycle(active:false)}
+        .onDisappear{resetInput(cancel:true);stopControllerMotion();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
-            if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
+            if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerConnected){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {settingsPanel.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
         }
@@ -1026,7 +1034,34 @@ private struct NYCV8SessionScreen: View {
          .animation(V10HUDMotion.selection(reduced),value:selected)
          .disabled(model.indoorTitle != nil || (rideMode==3 && model.altitude>1 && !selected))
     }
-    private var controllerQuickTitles:[String]{["Resume game","Photo mode",model.soundLabel,model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off","Time & weather","Open map","Controller diagnostics"]}
+    private var controllerQuickTitles:[String]{["Resume game","Photo mode",model.soundLabel,model.vehicleHapticsEnabled ? "Vehicle haptics: On":"Vehicle haptics: Off","Time & weather","Open map","Controller diagnostics",
+        tr("Gyro camera")+" · "+(novaGyro ? "ON":"OFF"),tr("Camera sensitivity")+" · "+String(format:"%.1f×",novaCameraGain),
+        tr("Invert vertical look")+" · "+(novaInvertY ? "ON":"OFF")]}
+    private func stopControllerMotion(){
+        if let old=gyroMotion,old.sensorsRequireManualActivation{old.sensorsActive=false}
+        gyroMotion=nil;gyroFilter.reset()
+        if gyroReady{gyroReady=false}
+        if gyroReadout != .zero{gyroReadout = .zero}
+    }
+    private func controllerGyro(_ controller:GCController,active:Bool,dt:Double)->SIMD2<Double>{
+        let motion=controller.motion
+        let supported=motion?.hasRotationRate==true
+        if supported != gyroAvailable{gyroAvailable=supported}
+        guard novaGyro,active,let motion,supported else{
+            if gyroMotion != nil{stopControllerMotion()}
+            return .zero
+        }
+        if gyroMotion !== motion{
+            stopControllerMotion()
+            gyroMotion=motion
+            if motion.sensorsRequireManualActivation{motion.sensorsActive=true}
+        }
+        let rate=motion.rotationRate
+        let filtered=gyroFilter.update(pitch:rate.x,yaw:rate.y,dt:dt)
+        if gyroReady != gyroFilter.calibrated{gyroReady=gyroFilter.calibrated}
+        if controllerDiagnostics && settingsOpen && gyroReadout != filtered{gyroReadout=filtered}
+        return filtered
+    }
     private var controllerDiagnosticsPanel:some View{
         VStack(alignment:.leading,spacing:8){
             Text(controllerName.isEmpty ? tr("Controller disconnected"):controllerName).font(.caption.bold())
@@ -1042,6 +1077,8 @@ private struct NYCV8SessionScreen: View {
                 controllerAxis("LT",value:controllerReadout.lt,signed:false)
                 controllerAxis("RT",value:controllerReadout.rt,signed:false)
             }
+            Text(!gyroAvailable ? tr("Controller gyro unavailable"):novaGyro ? (gyroReady ? tr("Gyro ready"):tr("Keep controller still")):tr("Gyro camera")+" · OFF").font(.caption2).accessibilityIdentifier("nyc.controller.gyro")
+            if gyroAvailable && novaGyro{Text(String(format:"Gyro X %+.2f · Y %+.2f rad/s",gyroReadout.x,gyroReadout.y)).font(.caption2.monospacedDigit())}
             Text(tr("Detected buttons")+": "+(controllerReadout.pressedNames.isEmpty ? tr("No button pressed"):controllerReadout.pressedNames.joined(separator:" · ")))
                 .font(.caption.monospaced()).accessibilityIdentifier("nyc.controller.buttons")
             Text(language == .simplifiedChinese ? "背键若已映射，按下时应显示对应标准键。检测页不会向载具传递油门或转向。":"Mapped paddles appear as their standard buttons. Diagnostics never send throttle or steering to the vehicle.").font(.caption2).foregroundColor(.secondary)
@@ -1063,6 +1100,9 @@ private struct NYCV8SessionScreen: View {
         case 4:settingsOpen=false;controllerWeatherItem=0;environmentOpen=true
         case 5:settingsOpen=false;openMap()
         case 6:controllerDiagnostics.toggle()
+        case 7:novaGyro.toggle();stopControllerMotion()
+        case 8:novaCameraGain=novaCameraGain<0.8 ? 1.0:novaCameraGain<1.2 ? 1.4:0.6
+        case 9:novaInvertY.toggle()
         default:break
         }
     }
@@ -1076,12 +1116,13 @@ private struct NYCV8SessionScreen: View {
             if controllerIdentity != nil{model.releaseController();controllerIdentity=nil}
             controllerEdges.reset();controllerAnalogGate.reset();controllerReadout=V14PadReadout();model.setVehicleHapticController(nil)
             if controllerConnected{controllerConnected=false;controllerName=""}
+            stopControllerMotion();gyroAvailable=false
             return
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
             model.releaseController();controllerEdges.reset();controllerAnalogGate.reset();controllerIdentity=identity
-            controllerMode=mode
+            controllerMode=mode;stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
         if !controllerConnected || controllerName != name{controllerConnected=true;controllerName=name}
@@ -1094,6 +1135,9 @@ private struct NYCV8SessionScreen: View {
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         let action=V14PadAction.select(edges,context:context,mode:mode)
         let analog=controllerAnalogGate.admit(raw,context:context)
+        let gyro=controllerGyro(controller,active:(analog && (context == .gameplay || context == .photo)) || (context == .settings && controllerDiagnostics),dt:dt)
+        let gain=novaCameraGain.isFinite ? max(0.6,min(1.4,novaCameraGain)):1
+        let pitchSign=novaInvertY ? -1.0:1.0
         if context != .gameplay{
             model.releaseController();model.setVehicleHapticController(nil)
         }
@@ -1129,7 +1173,7 @@ private struct NYCV8SessionScreen: View {
             if action == .close{model.expirePendingPhoto(now:0,cancel:true);resetInput(cancel:true);photoMode=false}
             else if action == .shutter,!model.photoBusy,model.journal.hasCurrentRenderProof(){model.requestPhoto()}
             else if action == .recenter{model.resetLook()}
-            else if analog{model.lookDelta(Float(-V13ControllerSample.axis(raw.rx)*1.8*dt),pitch:Float(V13ControllerSample.axis(raw.ry)*1.3*dt),mode:mode)}
+            else if analog{model.lookDelta(Float((-V13ControllerSample.axis(raw.rx)*1.8-gyro.y)*dt*gain),pitch:Float((V13ControllerSample.axis(raw.ry)*1.3+gyro.x)*dt*gain*pitchSign),mode:mode)}
             return
         case .gameplay:break
         }
@@ -1156,7 +1200,7 @@ private struct NYCV8SessionScreen: View {
         guard analog else{model.releaseController();return}
         let shoulder=held.contains(.lb)==held.contains(.rb) ? 0.0:held.contains(.rb) ? 1.0:-1.0
         let look=raw.rx
-        model.sampleController(.init(x:raw.lx,z:-raw.ly,gas:raw.rt,brake:raw.lt,look:abs(look)>0.12 ? look:shoulder,pitch:raw.ry),dt:dt,mode:mode)
+        model.sampleController(.init(x:raw.lx,z:-raw.ly,gas:raw.rt,brake:raw.lt,look:abs(look)>0.12 ? look:shoulder,pitch:raw.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
     }
     private func openMap(){
         resetInput(cancel:true);V10HUDMotion.feedback()
@@ -1173,7 +1217,7 @@ private struct NYCV8SessionScreen: View {
     private func resetInput(cancel:Bool=false){
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
-        lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();controllerAnalogGate.reset()
+        lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();controllerAnalogGate.reset();stopControllerMotion()
     }
 }
 

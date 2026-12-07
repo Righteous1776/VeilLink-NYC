@@ -286,13 +286,15 @@ struct V10FullMap:View{
     let pose:V10MapPose
     let close:()->Void
     let controllerCommand:V14PadMapCommand
+    let controllerConnected:Bool
+    @State private var controllerLandmarkIndex:Int?
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
     private func tr(_ value:String)->String{language.text(value)}
-    init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
+    init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),controllerConnected:Bool=false,close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.controllerConnected=controllerConnected;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
     var body:some View{
         GeometryReader{g in
             ZStack(alignment:.top){
@@ -309,6 +311,13 @@ struct V10FullMap:View{
                         }
                         panStart=nil
                     })
+                if controllerConnected{
+                    VStack(spacing:5){
+                        Image(systemName:"plus").font(.system(size:22,weight:.semibold)).shadow(color:.black,radius:2)
+                        if let i=controllerLandmarkIndex,map.landmarks.indices.contains(i){Text(map.landmarks[i].title).font(.caption.bold()).padding(5).background(.black.opacity(0.75),in:Capsule())}
+                        Text(language == .simplifiedChinese ? "A 标记 · ← → 地标":"A Pin · ← → Landmarks").font(.caption2).padding(4).background(.black.opacity(0.65),in:Capsule())
+                    }.position(x:g.size.width/2,y:g.size.height/2+18).allowsHitTesting(false)
+                }
                 HStack{
                     VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
@@ -348,13 +357,19 @@ struct V10FullMap:View{
         .onChange(of:controllerCommand){command in
             if command.dx != 0 || command.dy != 0{
                 let next=center+SIMD2(command.dx,command.dy)*240/scale
-                center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)))
+                center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)));controllerLandmarkIndex=nil
             }
             if command.zoom != 0{scale=max(0.015,min(2,scale*exp(command.zoom*1.8)))}
             switch command.action{
             case .mapPin:map.choose(center,pose:pose)
             case .mapClear:map.clear()
-            case .mapCenter:center=SIMD2(pose.x,pose.z)
+            case .mapCenter:center=SIMD2(pose.x,pose.z);controllerLandmarkIndex=nil
+            case .previousLandmark,.nextLandmark:
+                if !map.landmarks.isEmpty{
+                    let n=map.landmarks.count,delta=command.action == .previousLandmark ? -1:1
+                    let i=((controllerLandmarkIndex ?? (delta<0 ? 0:n-1))+delta+n)%n
+                    controllerLandmarkIndex=i;let landmark=map.landmarks[i];center=SIMD2(landmark.x,landmark.z)
+                }
             case .zoomIn:scale=min(2,scale*1.5)
             case .zoomOut:scale=max(0.015,scale/1.5)
             default:break
