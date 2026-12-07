@@ -38,7 +38,7 @@ final class V14VehicleCandidateRenderer {
         }
         return result
     }
-    func sedanOverrides(steering:Float,wheel:Float)throws->[Int:V14VehicleDrawPlan.Matrix]{
+    func sedanOverrides(steering:Float,wheel:Float,pitch:Double,roll:Double,heave:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
         guard steering.isFinite && wheel.isFinite else{throw V14VehicleDrawPlan.Fault.invalid("nonfinite drive state")}
         typealias M=V14VehicleDrawPlan.Matrix
         func rotateX(_ a:Double)->M{let c=cos(a),s=sin(a);return .init(v:[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1])}
@@ -57,6 +57,8 @@ final class V14VehicleCandidateRenderer {
             }
         }
         guard result.count==6 else{throw V14VehicleDrawPlan.Fault.invalid("sedan joint bindings")}
+        let body=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:plan.nodes,pitch:pitch,roll:roll,heave:heave)
+        for (id,transform) in body{guard result[id]==nil else{throw V14VehicleDrawPlan.Fault.invalid("overlapping suspension joint")};result[id]=transform}
         return result
     }
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat,

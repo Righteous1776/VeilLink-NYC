@@ -90,6 +90,28 @@ enum V14VehicleDrawPlan {
             return out
         }
     }
+    /// Match the legacy sedan body's reduced-order suspension convention:
+    /// pitch about local X (negative angle), then roll about Z, pivot 0.5m.
+    /// Keep all wheel/steering/caliper roots on the independent axle path.
+    static func sedanBodyOverrides(nodes:[Int:Node],pitch:Double,roll:Double,heave:Double)throws->[Int:Matrix]{
+        try require([pitch,roll,heave].allSatisfy{$0.isFinite},"nonfinite suspension")
+        let roots=nodes.filter{$0.value.name=="family-sedan" && $0.value.parent==nil}
+        try require(roots.count==1,"sedan body root")
+        let root=roots.first!.key
+        try require(roots.first!.value.local == .identity,"sedan root frame")
+        let axle:Set<String>=["steer_FL","steer_FR","wheel_RL","wheel_RR","caliper_RL","caliper_RR"]
+        let children=nodes.filter{$0.value.parent==root}
+        try require(Set(children.values.map{$0.name}).intersection(axle)==axle,"sedan axle roots")
+        func translate(_ y:Double)->Matrix{.init(v:[1,0,0,0,0,1,0,0,0,0,1,0,0,y,0,1])}
+        let cp=cos(pitch),sp=sin(pitch),cr=cos(roll),sr=sin(roll)
+        let rx=Matrix(v:[1,0,0,0,0,cp,-sp,0,0,sp,cp,0,0,0,0,1])
+        let rz=Matrix(v:[cr,sr,0,0,-sr,cr,0,0,0,0,1,0,0,0,0,1])
+        let body=translate(0.5+heave)*rz*rx*translate(-0.5)
+        var out=[Int:Matrix]()
+        for (id,node) in children where !axle.contains(node.name){out[id]=body*node.local}
+        try require(!out.isEmpty,"sedan body nodes")
+        return out
+    }
     static func require(_ valid:Bool,_ message:String)throws{if !valid{throw Fault.invalid(message)}}
     private static func number(_ value:Any?,_ fallback:Double,_ range:ClosedRange<Double>)throws->Double{
         guard value != nil else{return fallback}

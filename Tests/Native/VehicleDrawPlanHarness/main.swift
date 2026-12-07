@@ -33,5 +33,26 @@ if args.count==3{
     let q=V14IndexedVehicle.Index.Node(name:"wheel",mesh:nil,children:nil,matrix:nil,translation:[1,0,0],rotation:[0,0,0,1],scale:[1,1,1])
     let b=try V14VehicleDrawPlan.Matrix.local(q)
     precondition((a*b).origin==[4,3,4])
+    typealias M=V14VehicleDrawPlan.Matrix
+    typealias N=V14VehicleDrawPlan.Node
+    var nodes=[0:N(name:"family-sedan",parent:nil,local:.identity,world:.identity),
+               1:N(name:"body",parent:0,local:a,world:a)]
+    let axle=["steer_FL","steer_FR","wheel_RL","wheel_RR","caliper_RL","caliper_RR"]
+    for (i,name) in axle.enumerated(){nodes[i+2]=N(name:name,parent:0,local:b,world:b)}
+    nodes[8]=N(name:"door_glass",parent:1,local:b,world:a*b)
+    let zero=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0,roll:0,heave:0)
+    precondition(zero==[1:a])
+    let lifted=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0,roll:0,heave:0.125)
+    precondition(lifted[1]?.origin == [2,3.125,4])
+    let tilted=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0.1,roll:0.2,heave:0)
+    precondition(tilted.count==1 && tilted[1] != a)
+    let pivot=M(v:[1,0,0,0,0,1,0,0,0,0,1,0,0,0.5,0,1])
+    nodes[1]=N(name:"body",parent:0,local:pivot,world:pivot)
+    let rotated=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0.1,roll:0.2,heave:0)
+    precondition(zip(rotated[1]!.origin,[0.0,0.5,0.0]).allSatisfy{abs($0.0-$0.1)<1e-12})
+    do{_=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:.nan,roll:0,heave:0);fatalError("accepted NaN")}catch{}
+    nodes.removeValue(forKey:2)
+    do{_=try V14VehicleDrawPlan.sedanBodyOverrides(nodes:nodes,pitch:0,roll:0,heave:0);fatalError("accepted missing axle")}catch{}
     print("V14_DRAW_PLAN_TRANSFORM PASS")
+    print("V14_SEDAN_BODY_SUSPENSION PASS")
 }
