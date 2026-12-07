@@ -1,0 +1,747 @@
+{
+  "schema": 1,
+  "stagingCommit": "4a622a29ca0f80b38d70b62d4d24ac680252f77a",
+  "entries": [
+    {
+      "id": "street_lamp_02",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH10_STREET_INFRASTRUCTURE.zip",
+      "license": "CC0-1.0",
+      "author": "Josh Dean / Poly Haven",
+      "source": "https://polyhaven.com/a/street_lamp_02",
+      "model": "street_lamp_02/street_lamp_02_1k.gltf",
+      "files": [
+        {
+          "path": "street_lamp_02/street_lamp_02_1k.gltf",
+          "bytes": 6429,
+          "sha256": "3a8a42486c5dc4538a8b44aeeef502c64a1c9d0d42fa5610e37886c355337ff8"
+        },
+        {
+          "path": "street_lamp_02/street_lamp_02.bin",
+          "bytes": 530092,
+          "sha256": "e544c04855dcf728ff2724f691f6784690b8ba3ac323a9a332e56b271ffe1d7c"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_arm_1k.jpg",
+          "bytes": 657710,
+          "sha256": "a1e2d654e7d5d48a1fdfbf720840192d171df54e5ea5f055145d0472d617eede"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_diff_1k.jpg",
+          "bytes": 303714,
+          "sha256": "19882567313dd43fef60f9fa41a4c55f81a957f9fee539e931fc36a32e386b6c"
+        },
+        {
+          "path": "street_lamp_02/textures/street_lamp_02_nor_gl_1k.jpg",
+          "bytes": 372301,
+          "sha256": "fdd9fb26ca853020ed156fdd84e90ce3f9a68bf94edf71c0ffe72add67e316c6"
+        }
+      ]
+    },
+    {
+      "id": "concrete_road_barrier_02",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH10_STREET_INFRASTRUCTURE.zip",
+      "license": "CC0-1.0",
+      "author": "Amal Kumar / Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_road_barrier_02",
+      "model": "concrete_road_barrier_02/concrete_road_barrier_02_1k.gltf",
+      "files": [
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02_1k.gltf",
+          "bytes": 2910,
+          "sha256": "52d13b5105ce861db5dd1413a1a924ad5594dee5a8eb37dbe1a9df441fcd7caf"
+        },
+        {
+          "path": "concrete_road_barrier_02/concrete_road_barrier_02.bin",
+          "bytes": 542900,
+          "sha256": "254ee05467733e224e127dc76e019e5b5211c0da4248fa3fc75117ec005d7c90"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_arm_1k.jpg",
+          "bytes": 717138,
+          "sha256": "6fb282f242ce86a3e44663678c2e0366c37de8244b08acc003d99771cb780e53"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_diff_1k.jpg",
+          "bytes": 741673,
+          "sha256": "9329260ebfc8632a5d47d9b344ab6f916e26604e73ebd2c495fee544df4bdefa"
+        },
+        {
+          "path": "concrete_road_barrier_02/textures/concrete_road_barrier_02_nor_gl_1k.jpg",
+          "bytes": 923479,
+          "sha256": "42ec702843df209f0aef1d247c76dfb91385f0bf3b226b752d22a4c0e3780a31"
+        }
+      ]
+    },
+    {
+      "id": "bollard",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH10_STREET_INFRASTRUCTURE.zip",
+      "license": "CC0-1.0",
+      "author": "Grab3D",
+      "source": "https://grab3d.com/models/city/bollard/",
+      "model": "bollard/bollard.glb",
+      "files": [
+        {
+          "path": "bollard/bollard.glb",
+          "bytes": 183212,
+          "sha256": "69e9f116ed4880e9f1c2373c21c62b52941b70c6a98c9403e6bab36ada1f4b82"
+        }
+      ]
+    },
+    {
+      "id": "manhole-cover",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH10_STREET_INFRASTRUCTURE.zip",
+      "license": "CC0-1.0",
+      "author": "Grab3D",
+      "source": "https://grab3d.com/models/city/manhole-cover/",
+      "model": "manhole-cover/manhole-cover.glb",
+      "files": [
+        {
+          "path": "manhole-cover/manhole-cover.glb",
+          "bytes": 2175408,
+          "sha256": "e1efe3cf2ffc9d367d80b3f5c0386e2d2b1b138cdc3fddfe8f62033a4ee7078c"
+        }
+      ]
+    },
+    {
+      "id": "subway-entrance",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/subway-entrance",
+      "model": "subway-entrance/lod0.glb",
+      "files": [
+        {
+          "path": "subway-entrance/lod0.glb",
+          "bytes": 1881416,
+          "sha256": "ff3efa2aea781270edac67465cb96cd711654379df84e7d46f8df7283aca2ff9"
+        }
+      ]
+    },
+    {
+      "id": "subway-entrance",
+      "lod": 1,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/subway-entrance",
+      "model": "subway-entrance/lod1.glb",
+      "files": [
+        {
+          "path": "subway-entrance/lod1.glb",
+          "bytes": 631472,
+          "sha256": "d1cab34c080c666ceec1ea3d677bf1c468b49e2cd4a31c2810cc9a8b5fd54d98"
+        }
+      ]
+    },
+    {
+      "id": "subway-entrance",
+      "lod": 2,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/subway-entrance",
+      "model": "subway-entrance/lod2.glb",
+      "files": [
+        {
+          "path": "subway-entrance/lod2.glb",
+          "bytes": 197436,
+          "sha256": "d9fd7071d4305e6e7a1467aefb0c9d2e7352fcb53a1629bfb22efcdf975ab6d3"
+        }
+      ]
+    },
+    {
+      "id": "storm-drain",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "Grab3D",
+      "source": "https://grab3d.com/models/city/storm-drain/",
+      "model": "storm-drain/storm-drain.glb",
+      "files": [
+        {
+          "path": "storm-drain/storm-drain.glb",
+          "bytes": 1437580,
+          "sha256": "e4eb1fc535af667b60754f1f505866c20fe4237ca2a4bdd2c0f41350ad40c70a"
+        }
+      ]
+    },
+    {
+      "id": "utility_box_02",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "James Ray Cock / Poly Haven",
+      "source": "https://polyhaven.com/a/utility_box_02",
+      "model": "utility_box_02/utility_box_02_1k.gltf",
+      "files": [
+        {
+          "path": "utility_box_02/utility_box_02_1k.gltf",
+          "bytes": 2764,
+          "sha256": "d3f87ce0852709498602f6a096be99a9e13f0ac2619f99edcebad9e89f9faf00"
+        },
+        {
+          "path": "utility_box_02/utility_box_02.bin",
+          "bytes": 199784,
+          "sha256": "0f0a3f8ecc0358e36e97120aa752c2456a78bf922671e6f77e402b0aa58ecfce"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_diff_1k.jpg",
+          "bytes": 553096,
+          "sha256": "78a0c93b1d8d394beee5989c0d3470a9c8c4e902f708acf3c11cd4edafbe08b1"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_arm_1k.jpg",
+          "bytes": 720694,
+          "sha256": "f85575f891c97354d2fff11d5d0e2bc5f7d3aeab853ff3d75100c30c177a9cc5"
+        },
+        {
+          "path": "utility_box_02/textures/utility_box_02_nor_gl_1k.jpg",
+          "bytes": 552902,
+          "sha256": "e7c85b37fa5420591b6fa5dcef7875c927c8dc51f38c39c5844d53284ef37c74"
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can",
+      "lod": 0,
+      "category": "street",
+      "archive": "V14_BATCH12_NYC_SUBWAY_ALLEY.zip",
+      "license": "CC0-1.0",
+      "author": "GurJas Studios / Poly Haven",
+      "source": "https://polyhaven.com/a/metal_trash_can",
+      "model": "metal_trash_can/metal_trash_can_1k.gltf",
+      "files": [
+        {
+          "path": "metal_trash_can/metal_trash_can_1k.gltf",
+          "bytes": 15481,
+          "sha256": "ccdc55ecfe43db2174c9257891e92551882a874564bb9a7908cafc5268b46c0c"
+        },
+        {
+          "path": "metal_trash_can/metal_trash_can.bin",
+          "bytes": 378288,
+          "sha256": "a9b9f526b655bef865933335f2cfc8c8f0bd1a35fda05b290a93e3061f2b6c8a"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_diff_1k.jpg",
+          "bytes": 551939,
+          "sha256": "920c895a31b1cd2c000123c0592c70c33d46562752987da98070e7e0eebb662f"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_diff_1k.jpg",
+          "bytes": 768161,
+          "sha256": "51c44248305b111d978f7e0cbfe4a71ab7f49549968ce37c54b635d74c2cfba1"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_arm_1k.jpg",
+          "bytes": 731776,
+          "sha256": "b23dcdb2ed40c1c6cfbd2d2779c6f075025b7269bfbbed2a70c6bdb7167e47fb"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_nor_gl_1k.jpg",
+          "bytes": 1085844,
+          "sha256": "a5497588e00e5e56db72e701457fc8a46d3a1fa7d9dd7bf9d79e02cada09e84b"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_nor_gl_1k.jpg",
+          "bytes": 842945,
+          "sha256": "b977f17aa9d4718ffc91a62868b7171b4479578b8cffd1d32001d92552af81a4"
+        },
+        {
+          "path": "metal_trash_can/textures/metal_trash_can_rust_arm_1k.jpg",
+          "bytes": 620549,
+          "sha256": "31a6269e98a3a8b2a2d6db8f58724e0151d5312b5137e6d59b5a2ba873989159"
+        }
+      ]
+    },
+    {
+      "id": "apartment-room",
+      "lod": 0,
+      "category": "residential",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/apartment-room",
+      "model": "residential/apartment-room/lod0.glb",
+      "files": [
+        {
+          "path": "residential/apartment-room/lod0.glb",
+          "bytes": 1464244,
+          "sha256": "e1e2d25701acf123dc38fb77757d6cf80a552053b4e4d8dd74a05a48254fafd1"
+        }
+      ]
+    },
+    {
+      "id": "apartment-room",
+      "lod": 1,
+      "category": "residential",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/apartment-room",
+      "model": "residential/apartment-room/lod1.glb",
+      "files": [
+        {
+          "path": "residential/apartment-room/lod1.glb",
+          "bytes": 492212,
+          "sha256": "9ec29910191b333632c617f9cd64071ff2813fdc999a82000b98983858268cb1"
+        }
+      ]
+    },
+    {
+      "id": "apartment-room",
+      "lod": 2,
+      "category": "residential",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/apartment-room",
+      "model": "residential/apartment-room/lod2.glb",
+      "files": [
+        {
+          "path": "residential/apartment-room/lod2.glb",
+          "bytes": 172524,
+          "sha256": "7a88e8d4da71497f1532f4367adf9c52d2c393d279025fd3f0365d599cc6ecfa"
+        }
+      ]
+    },
+    {
+      "id": "ticket-hall",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/ticket-hall",
+      "model": "subway/ticket-hall/lod0.glb",
+      "files": [
+        {
+          "path": "subway/ticket-hall/lod0.glb",
+          "bytes": 1338860,
+          "sha256": "6454defcf237421c237a411a693595bedc47443b5105cd5f6bb898b3b21b7d8a"
+        }
+      ]
+    },
+    {
+      "id": "ticket-hall",
+      "lod": 1,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/ticket-hall",
+      "model": "subway/ticket-hall/lod1.glb",
+      "files": [
+        {
+          "path": "subway/ticket-hall/lod1.glb",
+          "bytes": 503100,
+          "sha256": "40231bfdacba1326d90defd922e69e272815000e0dd8dba8f64ab28a697daeca"
+        }
+      ]
+    },
+    {
+      "id": "ticket-hall",
+      "lod": 2,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/ticket-hall",
+      "model": "subway/ticket-hall/lod2.glb",
+      "files": [
+        {
+          "path": "subway/ticket-hall/lod2.glb",
+          "bytes": 175616,
+          "sha256": "e57ecd9cc99ae53c9b490452fdf7bb562935a3dc958b372ee73686298f51409a"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-end-stairs",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs",
+      "model": "subway/metro-platform-end-stairs/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-end-stairs/lod0.glb",
+          "bytes": 621512,
+          "sha256": "ac4dca6c008c837e3bb39cc0d614291f36c51979d78d20b126b7226d2feb89b5"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-end-stairs",
+      "lod": 1,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs",
+      "model": "subway/metro-platform-end-stairs/lod1.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-end-stairs/lod1.glb",
+          "bytes": 229632,
+          "sha256": "3ed0b173ed7bbfe6c7e9fd6dc5ff30e6d5f3d9988d9a7bd57d0c1a6522436882"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-end-stairs",
+      "lod": 2,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-end-stairs",
+      "model": "subway/metro-platform-end-stairs/lod2.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-end-stairs/lod2.glb",
+          "bytes": 76616,
+          "sha256": "a1d1fe7eafe79933ee3258b8dcd81ca33bb57622988c242763468a2e62438b74"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-section",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-section",
+      "model": "subway/metro-platform-section/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-section/lod0.glb",
+          "bytes": 655340,
+          "sha256": "ced59f5bb1e14803a00463384f3e1c3812f3aad59d4ab33ecf146500d1edb039"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-section",
+      "lod": 1,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-section",
+      "model": "subway/metro-platform-section/lod1.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-section/lod1.glb",
+          "bytes": 295196,
+          "sha256": "6d9b03e50c311a6880274f5e1005cb999c98064d1042c436421000b18963fc1d"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-section",
+      "lod": 2,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-section",
+      "model": "subway/metro-platform-section/lod2.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-section/lod2.glb",
+          "bytes": 97372,
+          "sha256": "2ec52e8be066cfaf06dc7b1fc706e031e052e71fb071ef77a377e462f8766f00"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-back-wall",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-back-wall",
+      "model": "subway/metro-platform-back-wall/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-back-wall/lod0.glb",
+          "bytes": 407044,
+          "sha256": "3ca4cace53c52245688b770a941de908fe1e978af7d725a3c5b744c80261a943"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-column",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-column",
+      "model": "subway/metro-platform-column/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-column/lod0.glb",
+          "bytes": 96836,
+          "sha256": "e90a70b9cfe25ed5f0a17f3396ab8ce7d04f74c6ba76dece7fdf32601abd01aa"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-vault",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-vault",
+      "model": "subway/metro-platform-vault/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-vault/lod0.glb",
+          "bytes": 341080,
+          "sha256": "2ce6b7416dba17ad64efa4c95bdd01f5732b5d1a68a802e019a1a371d2627ce6"
+        }
+      ]
+    },
+    {
+      "id": "metro-platform-lamp-run",
+      "lod": 0,
+      "category": "subway",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/metro-platform-lamp-run",
+      "model": "subway/metro-platform-lamp-run/lod0.glb",
+      "files": [
+        {
+          "path": "subway/metro-platform-lamp-run/lod0.glb",
+          "bytes": 101976,
+          "sha256": "ceedc1bcab0aba35771679cc545e64286105bcee607d9d478200f9206fbad93a"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-lift-lobby",
+      "lod": 0,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "model": "hotel/hotel-corridor-lift-lobby/lod0.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-lift-lobby/lod0.glb",
+          "bytes": 553136,
+          "sha256": "201552adebe43eb6ec2ac9baf70fffe02eb5520548f1bb5440e946a9dbbfa8d5"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-lift-lobby",
+      "lod": 1,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "model": "hotel/hotel-corridor-lift-lobby/lod1.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-lift-lobby/lod1.glb",
+          "bytes": 205888,
+          "sha256": "e052edb2abc0939419397f65cc880d36014cc21d289128cca37afda1a8e04879"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-lift-lobby",
+      "lod": 2,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-lift-lobby",
+      "model": "hotel/hotel-corridor-lift-lobby/lod2.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-lift-lobby/lod2.glb",
+          "bytes": 75888,
+          "sha256": "2027ad1abcfd1bbdd140ca9296f9bb202aae98f77375d055dde95a7d310a6521"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-door-wall",
+      "lod": 0,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-door-wall",
+      "model": "hotel/hotel-corridor-door-wall/lod0.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-door-wall/lod0.glb",
+          "bytes": 580680,
+          "sha256": "e5eefe64f0828cfc2e0a29d7149cc266a7a7b12b771f40da9baaa26eff5e6c27"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-floor",
+      "lod": 0,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-floor",
+      "model": "hotel/hotel-corridor-floor/lod0.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-floor/lod0.glb",
+          "bytes": 275364,
+          "sha256": "5b628d85e7e0f10dc989d693e2d972f2be71bceef0d69903cad01201f2e99644"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-ceiling",
+      "lod": 0,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-ceiling",
+      "model": "hotel/hotel-corridor-ceiling/lod0.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-ceiling/lod0.glb",
+          "bytes": 191724,
+          "sha256": "c5e5abea3d05cb73554a99fffeba3bfd75d101eae8ed0bf31fa2c12f1d2d6f85"
+        }
+      ]
+    },
+    {
+      "id": "hotel-corridor-wall",
+      "lod": 0,
+      "category": "hotel",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/hotel-corridor-wall",
+      "model": "hotel/hotel-corridor-wall/lod0.glb",
+      "files": [
+        {
+          "path": "hotel/hotel-corridor-wall/lod0.glb",
+          "bytes": 278784,
+          "sha256": "71e13a8cb9a8be18cda6589bcc235c432226261f21fea78097f326151cef6259"
+        }
+      ]
+    },
+    {
+      "id": "empty-mall-shop-front",
+      "lod": 0,
+      "category": "commercial",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/empty-mall-shop-front",
+      "model": "commercial/empty-mall-shop-front/lod0.glb",
+      "files": [
+        {
+          "path": "commercial/empty-mall-shop-front/lod0.glb",
+          "bytes": 570760,
+          "sha256": "ccdf76552dab4c0d8a08ce4eb89f22b4217b8c34d5333ceef542ee8a9ed45e3a"
+        }
+      ]
+    },
+    {
+      "id": "empty-mall-floor",
+      "lod": 0,
+      "category": "commercial",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/empty-mall-floor",
+      "model": "commercial/empty-mall-floor/lod0.glb",
+      "files": [
+        {
+          "path": "commercial/empty-mall-floor/lod0.glb",
+          "bytes": 216864,
+          "sha256": "b795d1b872497e8ae8f4cf1dadc5c36ae1a4e385f9e1e946bc9521c473de87bc"
+        }
+      ]
+    },
+    {
+      "id": "empty-mall-wall",
+      "lod": 0,
+      "category": "commercial",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/empty-mall-wall",
+      "model": "commercial/empty-mall-wall/lod0.glb",
+      "files": [
+        {
+          "path": "commercial/empty-mall-wall/lod0.glb",
+          "bytes": 258496,
+          "sha256": "d31ed9337ee00adabec924ffac576cf05df1ce1cebc34b67d40cee72a00fae7a"
+        }
+      ]
+    },
+    {
+      "id": "empty-mall-ceiling",
+      "lod": 0,
+      "category": "commercial",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/empty-mall-ceiling",
+      "model": "commercial/empty-mall-ceiling/lod0.glb",
+      "files": [
+        {
+          "path": "commercial/empty-mall-ceiling/lod0.glb",
+          "bytes": 193756,
+          "sha256": "7b33e89694061857aaf27e82dce85faf3b75dd1810834bfbafca46ed322515e7"
+        }
+      ]
+    },
+    {
+      "id": "coffee-bar-counter",
+      "lod": 0,
+      "category": "commercial",
+      "archive": "V14_BATCH15_INTERIORS.zip",
+      "license": "CC0-1.0",
+      "author": "tevy",
+      "source": "https://tevy.dev/models/coffee-bar-counter",
+      "model": "commercial/coffee-bar-counter/lod0.glb",
+      "files": [
+        {
+          "path": "commercial/coffee-bar-counter/lod0.glb",
+          "bytes": 1712356,
+          "sha256": "dc945cde3958e1c33fb920fcc61a260d6c755c31a8197a5666db0f8f42275f39"
+        }
+      ]
+    }
+  ]
+}
