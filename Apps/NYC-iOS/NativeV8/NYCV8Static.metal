@@ -498,6 +498,12 @@ fragment float4 nycV11MaterialFragment(StaticOut in [[stage_in]],depth2d<float> 
 // Source railing is fitted only to the pre-existing 3.4m x 1m x 1.1m guard envelope.
 inline float3 v14FurnitureLocal(float3 p,uint authored){
     if(authored==2u)return (p-float3(-.004333f,5.123857f,-.091525f))*float3(3.4f/4.711302f,1.0f/.984132f,1.1f/1.386675f);
+    if(authored==3u)return (p-float3(-.004333f,4.123857f,-.084561f))*float3(3.4f/4.793094f,.18f/.772419f,1.1f/1.364432f);
+    if(authored==4u||authored==5u){
+        float3 q=(p-float3(-.110556f,2.99f,-.080998f))*float3(2.4f/2.994639f,3.28f/3.61f,.69f/1.371558f)+float3(0,3.5f,.175f);
+        if(authored==5u)q.x=-q.x;
+        return q;
+    }
     return p;
 }
 vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -510,6 +516,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  float3 a=v14FurnitureLocal(vertices[first].xyz,authored);
  float3 raw=cross(transform*(v14FurnitureLocal(vertices[first+1].xyz,authored)-a),transform*(v14FurnitureLocal(vertices[first+2].xyz,authored)-a));
  float3 n=raw/max(length(raw),1e-8f);
+ if(authored==5u)n=-n;
  float3 camera=v10CameraEye(u.w,mode);
  float3 target=v10CameraTarget(u.w,mode);
  float3 f=normalize(target-camera),r=normalize(cross(f,float3(0,1,0))),up=cross(r,f),rel=p-camera;
@@ -517,7 +524,7 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
  StaticOut o;o.position=float4(dot(rel,r)*1.7320508/max(u.z,.1f),dot(rel,up)*1.7320508,z*farZ/(farZ-nearZ)-farZ*nearZ/(farZ-nearZ),z);
  o.rgb=uint(m[4].x);
  // Authored lamp geometry uses one reserved W tag; other ordinary meshes have W=0.
- if(authored!=0u && (uint(vertices[vid].w)&4194304u)!=0u)o.rgb=0xfefdf2u;
+ if(authored==1u && (uint(vertices[vid].w)&4194304u)!=0u)o.rgb=0xfefdf2u;
  float3 color=float3((o.rgb>>16)&255u,(o.rgb>>8)&255u,o.rgb&255u)/255.0;
  o.color=mode.w>.5?color*(.42+.58*max(0.0f,dot(n,normalize(float3(-.4,.8,.55))))):color;
  o.normal=n;o.localPosition=p;o.viewVector=camera-p;o.legacy=mode.w;uint packed=uint(vertices[vid].w);o.uv=float2(packed&4095u,packed>>12u)/4095.0f;o.materialID=uint(m[4].y);o.uvValid=o.materialID>=21u&&o.materialID<=34u?1.0f:0.0f;o.worldPosition=vertices[vid].xyz;
@@ -528,7 +535,8 @@ vertex StaticOut nycV9FurnitureVertex(uint vid [[vertex_id]],uint iid [[instance
     o.uvValid=float(packed>>21u)+(abs(localN.z)>abs(localN.x)?.25f:0.0f);
  }
  // CPU selects exactly one LOD per source site before submission.
- if(authored!=0u){o.materialID=36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;o.uvValid=1.0f;}
+ if(authored!=0u){o.materialID=authored==3u?37u:36u;o.uv=float2(packed&2047u,(packed>>11u)&2047u)/2047.0f;o.uvValid=1.0f;}
+ if(authored==3u)o.worldPosition=v14FurnitureLocal(vertices[vid].xyz,authored);
  if(o.materialID==33u)o.worldPosition=p+float3(u.x,0,u.y);return o;
 }
 
@@ -607,7 +615,20 @@ fragment float4 nycV13FurnitureFragment(StaticOut in [[stage_in]],depth2d<float>
     float3 base=v9Decode(in.color);
     float rough=.76f,metal=0;
     float nearDetail=1-smoothstep(8.0f,26.0f,length(in.viewVector));
-    if(in.materialID==36u){
+    if(in.materialID==37u){
+        // Preserve the original open stair well, even when the source deck
+        // atlas/mesh contains a continuous plate. Keep the original grating.
+        float2 q=in.worldPosition.xz;
+        if(abs(q.x)<1.2f && q.y>-.18f)discard_fragment();
+        if(abs(n.y)>.8f){
+            float2 grid=q*10.0f;
+            float2 bars=step(abs(fract(grid+.5f)-.5f),max(float2(.08f),fwidth(grid)*.5f));
+            float edge=min(min(abs(abs(q.x)-1.7f),abs(abs(q.x)-1.2f)),min(abs(abs(q.y)-.55f),abs(q.y+.18f)));
+            float frame=step(edge,max(.025f,max(fwidth(q.x),fwidth(q.y))*.5f));
+            if(max(max(bars.x,bars.y),frame)<.5f)discard_fragment();
+        }
+    }
+    if(in.materialID==36u||in.materialID==37u){
         constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         base=propColor.sample(atlas,in.uv).rgb;
         float3 arm=propARM.sample(atlas,in.uv).rgb;
