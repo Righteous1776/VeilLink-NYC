@@ -93,6 +93,18 @@ struct V14PadButtons:OptionSet {
     static let left=Self(rawValue:1<<8),right=Self(rawValue:1<<9),menu=Self(rawValue:1<<10),options=Self(rawValue:1<<11)
     static let ls=Self(rawValue:1<<12),rs=Self(rawValue:1<<13)
 }
+// Event latch: one action per logical key per poll, with neutral rearm.
+// No queued actions survive context, owner or lifecycle boundaries.
+struct V14NovaEventLatch{
+    private var pending:V14PadButtons=[]
+    private var armed=false
+    mutating func reset(){pending=[];armed=false}
+    mutating func capture(_ key:V14PadButtons,pressed:Bool){if armed && pressed{pending.formUnion(key)}}
+    mutating func drain(held:V14PadButtons)->V14PadButtons{
+        guard armed else{if held.isEmpty{armed=true};pending=[];return []}
+        let result=pending;pending=[];return result
+    }
+}
 struct V14PadEdges {
     private var previous:V14PadButtons=[]
     private var armed=false
@@ -162,6 +174,27 @@ struct V14PadReadout:Equatable{
 // Game-side conditioning for Hall sticks and analog/short-travel triggers.
 // Preserve the existing mobility ABI: encode conditioned values so the
 // existing V13 normalizer recovers exactly the intended response.
+// Independent presets store response choices, without modifying global dead
+// zones or the calibrated physical range. Invalid persisted values inherit.
+struct V14NovaSceneProfiles{
+    static let labels=["Global","Fast","Linear","Precision"]
+    static let keys=["orbit","sedan","walk","bicycle","motorcycle","helicopter","photo"]
+    private(set) var values:[Int]
+    init(_ stored:String=""){
+        let raw=stored.split(separator:",").compactMap{Int($0)}
+        values=raw.count==21 && raw.allSatisfy{(0...3).contains($0)} ? raw:Array(repeating:0,count:21)
+    }
+    var stored:String{values.map(String.init).joined(separator:",")}
+    mutating func step(scene:Int,axis:Int,delta:Int){
+        guard (0..<7).contains(scene),(0..<3).contains(axis),abs(delta)==1 else{return}
+        let i=scene*3+axis;values[i]=(values[i]+4+delta)%4
+    }
+    func apply(_ base:V14NovaTuning,mode:V10MobilityMode,photo:Bool)->V14NovaTuning{
+        let i=(photo ? 6:Self.keys.firstIndex(of:mode.rawValue) ?? 0)*3
+        func choose(_ index:Int,_ fallback:Double)->Double{switch values[index]{case 1:return 0.7;case 2:return 1;case 3:return 1.6;default:return fallback}}
+        var t=base;t.steerPower=choose(i,base.steerPower);t.lookPower=choose(i+1,base.lookPower);t.triggerPower=choose(i+2,base.triggerPower);return t
+    }
+}
 struct V14NovaTuning:Equatable{
     var leftDead=0.12,rightDead=0.12,triggerDead=0.05
     var steerPower=1.0,lookPower=1.0,triggerPower=1.0
