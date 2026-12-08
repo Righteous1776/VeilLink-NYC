@@ -54,6 +54,16 @@ Stream compact terrain and vector features via bounded region/cell manifests, ge
 
 Current related evidence: central 1 m survey artifact 16132741457 and city alignment candidate 16133196966 passed isolated verification; expanded nine-region survey shards artifact 16132293736 acquired successfully, but strict merge failed shared edge (-12,8)/(-12,7) in run 47983290303. Preserve these shards; diagnose and reconcile measured overlap before activating them. Do not claim merged 9.437 km² coverage or expanded playable map yet.
 
+### Batch 01 expansion — fictional regional activity venues
+
+Owner requested large authored gameplay venues in lower-density outer areas. Distinguish surveyed public geography from invented activity districts: low building density is not evidence of vacant or available real property. Preserve existing residences, parks, water, road networks and ordinary public geography. Create clearly labeled original fictional districts or separate connected game domains, with their own stable IDs, terrain-aware boundaries, entrances, map layers, streaming and save state. Do not locate fictional hazardous activities at real residential parcels or real sensitive facilities.
+
+- Civilian motorsport venue: original closed circuit, garage/showroom, spectator and service areas, time-trial and racing game modes; isolated track simulation and controller support. Not public-road racing instruction.
+- Fictional aerospace exploration campus: original spaceport-style scenery, exhibition and visitor areas, science-fiction spacecraft hangars, stylized launch sequence and fictional space-domain transitions. No real launch site recreation, operational launch procedures, propulsion construction or engineering instructions.
+- Fictional arcade challenge arena: non-graphic energy effects against abstract puzzle targets and environmental props, isolated from the public city. No realistic shooting range, real weapons handling, aiming drills or training simulations.
+- Additional civilian venues: transport museum, exhibition center, amusement park, large sports complex and outdoor exploration park. Use original venue layouts, reusable modular models, contextual audio and animation, discoverable entrances, and offline content.
+- Batch 01 delivers venue registry, fictional land-use masks, terrain-compatible entrances and scene boundaries; Batch 02 connects civilian road/rail access and motorsport gameplay; Batch 03 adds fictional space travel and abstract arcade challenges. Batch 04 optimizes shared assets and streaming; Batch 05 verifies actual traversal, independent reset/save, no resource leaks, no conflicts with surveyed land or adjacent civilian simulation, and A15 device performance. All locations and quantities remain design candidates until geometry and connectivity are validated. Do not activate incomplete venues or claim actual assets have been imported. No IPA authorization.
+
 ## Batch 02 — 20–40: living city
 
 - Add NPC destination and schedule diversity, local civilian activities, transit stops and passenger interactions, and time/weather-conditioned nonviolent ambient events.
