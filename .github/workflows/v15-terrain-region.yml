@@ -1,0 +1,45 @@
+name: V15 surveyed terrain regional expansion (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/expand-v15-elevation.py'
+      - '.github/workflows/v15-terrain-region.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  regional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pyproj>=3.6,<4' 'affine>=2.4,<3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-noaa-surveyed-terrain-pilot
+          run-id: 47981164974
+          github-token: ${{ github.token }}
+          path: Build/V15TerrainPilot/Elevation
+      - name: Expand eight surrounding regions, reuse central pilot
+        run: python Tools/WorldCompiler/expand-v15-elevation.py acquire Build/V15RegionShards Build/V15TerrainPilot/Elevation
+      - name: Preserve acquired regional source packs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-elevation-shards
+          path: Build/V15RegionShards/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Validate cross-region seams and merge
+        run: python Tools/WorldCompiler/expand-v15-elevation.py merge Build/V15RegionShards Build/V15RegionalAtlas/Elevation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-elevation-atlas
+          path: Build/V15RegionalAtlas/Elevation/
+          if-no-files-found: error
+          retention-days: 14
