@@ -1,0 +1,3 @@
+# Paired virtual sedan tests
+
+Use existing original Ground, refined curve and grade-constrained curve assets. Select complete common road-supported centre and four-wheel footprints within one cell. Retain explicit reasons for held cells. Native worlds use identical fixed virtual inputs, 60 Hz steps, four-wheel contact, suspension state and measured travel. Compare body pitch, roll, heave and vertical acceleration after settling only on complete and identical trajectories. This is an isolated game physics diagnostic, not full city or iPhone device validation. No road asset rebuild, no activation, no IPA. Old height-only reduction workflow is dispatch-only from this commit to avoid redundant runs when shared coarsening code changes.

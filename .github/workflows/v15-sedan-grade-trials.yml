@@ -1,0 +1,60 @@
+name: V15 paired virtual sedan grade trials (no IPA)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/prepare_v15_sedan_grade_trials.py'
+      - 'Tools/WorldCompiler/summarize_v15_sedan_grade_trials.py'
+      - 'Tests/Native/V15SedanGradeTrials.cpp'
+      - '.github/workflows/v15-sedan-grade-trials.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sedan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-classified-curve-road-candidate
+          run-id: 48025078935
+          github-token: ${{ github.token }}
+          path: Build/V15CurveRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-grade-safe-roads
+          run-id: 48027568671
+          github-token: ${{ github.token }}
+          path: Build/V15GradeSafeRoads
+      - run: python3 Tools/WorldCompiler/prepare_v15_sedan_grade_trials.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15CurveRoads Build/V15GradeSafeRoads Build/V15SedanTrials
+      - run: |
+          set -euo pipefail
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15SedanGradeTrials.cpp -o /tmp/v15-sedan-trials
+          /tmp/v15-sedan-trials Build/V15SedanTrials > Build/V15SedanTrials/results.csv
+      - run: python3 Tools/WorldCompiler/summarize_v15_sedan_grade_trials.py Build/V15SedanTrials/fixture.json Build/V15SedanTrials/results.csv Build/V15SedanTrials/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-sedan-grade-evidence
+          path: |
+            Build/V15SedanTrials/fixture.json
+            Build/V15SedanTrials/results.csv
+            Build/V15SedanTrials/summary.json
+          if-no-files-found: warn
+          retention-days: 14

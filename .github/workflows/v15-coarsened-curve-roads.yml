@@ -1,12 +1,5 @@
 name: V15 certified road mesh reduction (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15-coarsen-curve.mjs'
-      - 'Tools/WorldCompiler/compile-v15-coarsened-curve.mjs'
-      - 'Tools/WorldCompiler/test-v15-coarsen-curve.mjs'
-      - '.github/workflows/v15-coarsened-curve-roads.yml'
   workflow_dispatch:
 permissions:
   contents: read
