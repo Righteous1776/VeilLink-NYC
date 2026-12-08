@@ -1,0 +1,34 @@
+name: V15 indexed road reader and residency (no IPA)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15IndexedRoadPack.swift'
+      - 'Tests/Native/IndexedRoadHarness/main.swift'
+      - '.github/workflows/v15-indexed-road-runtime.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15RecoveredRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15IndexedRoads
+      - run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" "$SRC/NYCV15IndexedRoadPack.swift" Tests/Native/IndexedRoadHarness/main.swift -o /tmp/v15-indexed-road
+          /tmp/v15-indexed-road Build/V15IndexedRoads Build/V15RecoveredRoads
