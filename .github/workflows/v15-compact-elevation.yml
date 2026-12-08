@@ -1,0 +1,32 @@
+name: V15 compact regional elevation (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/compact_v15_elevation.py'
+      - 'Tools/WorldCompiler/test_compact_v15_elevation.py'
+      - '.github/workflows/v15-compact-elevation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/WorldCompiler/test_compact_v15_elevation.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-elevation-atlas-verified-candidate
+          run-id: 47984218732
+          github-token: ${{ github.token }}
+          path: Build/V15RegionalAtlas/Elevation
+      - run: python3 Tools/WorldCompiler/compact_v15_elevation.py Build/V15RegionalAtlas/Elevation Build/V15CompactAtlas/Elevation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-compact-regional-atlas
+          path: Build/V15CompactAtlas/Elevation/
+          if-no-files-found: error
+          retention-days: 14

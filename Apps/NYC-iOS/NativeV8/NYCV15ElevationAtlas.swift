@@ -13,6 +13,7 @@ final class V15ElevationAtlas {
         let offset:UInt64
         let length:Int
         let sha256,source,sourceSHA256:String
+        let decodedSHA256:String?
     }
     private struct Index: Decodable {
         let format,verticalDatum:String
@@ -36,14 +37,14 @@ final class V15ElevationAtlas {
               let fileBytes=try dataURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,fileBytes>0,
               (1...256).contains(cacheTiles) else {throw Invalid.index}
         let i=try JSONDecoder().decode(Index.self,from:Data(contentsOf:indexURL))
-        guard i.format=="NYCELEV-PACK1",i.verticalDatum=="NAVD88",[1,2,4,8,16].contains(i.spacing),
+        guard ["NYCELEV-PACK1","NYCELEV-PACK2"].contains(i.format),i.verticalDatum=="NAVD88",[1,2,4,8,16].contains(i.spacing),
               i.byteCount==UInt64(fileBytes),!i.tiles.isEmpty,i.tiles.count<=250000 else {throw Invalid.index}
         func hashOK(_ s:String)->Bool{s.utf8.count==64 && s.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}}
         let n=64/i.spacing+1, length=24+n*n*4
         var map=[Key:Row](),offset:UInt64=0
         for r in i.tiles {
             let key=Key(x:r.x,z:r.z)
-            guard (-10000...10000).contains(r.x),(-10000...10000).contains(r.z),map[key]==nil,r.offset==offset,r.length==length,
+            guard (-10000...10000).contains(r.x),(-10000...10000).contains(r.z),map[key]==nil,r.offset==offset,(i.format == "NYCELEV-PACK1" ? r.length==length && r.decodedSHA256==nil : [length,28+n*n*2].contains(r.length) && r.decodedSHA256.map(hashOK)==true),
                   hashOK(r.sha256),hashOK(r.sourceSHA256),!r.source.isEmpty,r.source.utf8.count<=2048 else {throw Invalid.index}
             offset+=UInt64(length);guard offset<=i.byteCount else {throw Invalid.index};map[key]=r
         }
@@ -65,11 +66,16 @@ final class V15ElevationAtlas {
         guard let r=rows[key] else{return nil}
         try file.seek(toOffset:r.offset)
         guard let data=try file.read(upToCount:r.length),data.count==r.length,verify(data,r.sha256) else{throw Invalid.tile}
-        let tile=try V15ElevationTile(data:data)
+        let decoded=try V15ElevationTile.expanded(data)
+        if let hash=r.decodedSHA256, !verify(decoded,hash){throw Invalid.tile}
+        let tile=try V15ElevationTile(data:decoded)
         guard tile.cellX==key.x,tile.cellZ==key.z,tile.spacing==spacing else{throw Invalid.tile}
         if order.count>=capacity {cache.removeValue(forKey:order.removeFirst())}
         cache[key]=tile;order.append(key);return tile
     }
+    /// Bounded worker-side access for shared render/collision mesh generation.
+    func surveyedTile(x:Int,z:Int)throws->V15ElevationTile?{try load(Key(x:x,z:z))}
+    func hasTile(x:Int,z:Int)->Bool{rows[Key(x:x,z:z)] != nil}
     func height(x:Double,z:Double)throws->Double?{
         guard x.isFinite,z.isFinite,abs(x)<=640064,abs(z)<=640064 else{return nil}
         let cx=Int(floor(x/64)),cz=Int(floor(z/64))

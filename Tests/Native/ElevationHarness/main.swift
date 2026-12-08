@@ -88,3 +88,32 @@ let st=try V15ElevationTile(data:saddle),sm=V15GroundMesh(tile:st)
 check(sm.height(worldX:8,worldZ:8)==4.5)
 check(st.height(x:8,z:8)==3)
 print("V15 ground mesh: upward normals, cross-tile seams, missing quads, triangle contact PASS")
+
+// Compact record uses the same centimeter lattice and exact missing sentinel.
+var compact=Data("NYCELEV2".utf8)
+compact.append(contentsOf:a.dropFirst(8).prefix(16))
+var baseline=Int32(-400).littleEndian
+withUnsafeBytes(of:&baseline){compact.append(contentsOf:$0)}
+for j in 0..<5{for i in 0..<5{
+    var delta=UInt16(i*100+j*200).littleEndian
+    withUnsafeBytes(of:&delta){compact.append(contentsOf:$0)}
+}}
+let expanded=try V15ElevationTile.expanded(compact)
+check(expanded==a)
+try compact.write(to:temp.appendingPathComponent("height.bin"))
+var cr=row(-1,0);cr["length"]=compact.count;cr["decodedSHA256"]=hash
+let compactIndex:[String:Any]=["format":"NYCELEV-PACK2","verticalDatum":"NAVD88","spacing":16,"byteCount":compact.count,"tiles":[cr]]
+try JSONSerialization.data(withJSONObject:compactIndex).write(to:temp.appendingPathComponent("index.json"))
+let ca=try V15ElevationAtlas(directory:temp,verify:{d,h in h==hash && (d==compact || d==a)})
+check(ca.hasTile(x:-1,z:0) && !ca.hasTile(x:0,z:0))
+let ct=try ca.surveyedTile(x:-1,z:0)
+check(ct?.node(column:0,row:0) == -4)
+let ch=try ca.height(x:-8,z:16);check(ch==1.5)
+do{_ = try V15ElevationTile.expanded(compact.dropLast());fatalError("accepted truncated compact tile")}catch V15ElevationTile.Invalid.format{}
+let bad=try V15ElevationAtlas(directory:temp,verify:{d,_ in d==compact})
+do{_ = try bad.surveyedTile(x:-1,z:0);fatalError("accepted decoded checksum mismatch")}catch V15ElevationAtlas.Invalid.tile{}
+var nodata=compact
+nodata.replaceSubrange(28..<30,with:[UInt8(255),255])
+let nt=try V15ElevationTile(data:V15ElevationTile.expanded(nodata))
+check(nt.node(column:0,row:0)==nil)
+print("V15 compact elevation lossless round-trip, coverage and decoded checksum PASS")
