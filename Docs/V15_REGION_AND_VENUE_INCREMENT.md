@@ -1,0 +1,5 @@
+# V15 Batch 01 — regional seam recovery and venue registry
+
+Previous run 47983290303 acquired nine 1 m regional packs (artifact 16132293736, 8723649 bytes) then failed strict seam comparison at (-12,8)/(-12,7). Reuse existing shards in a separate merge-only workflow. Audit shared regional nodes, preserve the center pilot and raw source receipts, normalize only <=2 cm differences between valid measured samples to an existing source value (provisional candidate tolerance, not an accuracy claim). Any larger or missing-data disagreement blocks publication; emit audit even on failure. Derived tile provenance includes original digest and exact edits. No new acquisition or complete world compilation.
+
+Add a Foundation-only original fictional venue registry and regression harness. Domain-local boundaries, unique IDs, nonoverlap, valid entrances, offline verified-asset budgets and terrain/entrance readiness gates. No actual venue model, gameplay, runtime scene entry, real geographic placement or main-world expansion yet. Tests pending CI. No IPA.

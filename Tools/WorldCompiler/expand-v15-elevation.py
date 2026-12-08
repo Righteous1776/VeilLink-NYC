@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 from pack_v15_elevation import build, HEADER, MISSING, sha
 from acquire_v15_noaa import CAT, build_region, canonical
+from v15_regional_seams import reconcile
 
 ORIGINS=[(x,z) for z in (-24,-8,8) for x in (-24,-8,8)]
 CENTER=(-8,-8)
@@ -35,7 +36,7 @@ def acquire(root, pilot):
             build_region(catalog,target,x,z,16,16,1)
         print('V15 region acquired or reused',x,z,flush=True)
 
-def merge(root,out):
+def merge(root,out,report=None):
     root=Path(root);out=Path(out);out.parent.mkdir(parents=True,exist_ok=True)
     receipts=[];rows=0;valid_samples=0;missing_samples=0
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -72,9 +73,13 @@ def merge(root,out):
                     p.with_suffix('.elev.json').write_text(json.dumps(dict(format='NYCELEV1',verticalDatum='NAVD88',cell=[X,Z],spacingMeters=1,source=r['source'],sourceSHA256=rh,sourceUnits='us-ft',sha256=r['sha256'],validSamples=n,totalSamples=4225)))
                     paths.append(p);rows+=1
                 if offset!=index['byteCount'] or f.read(1):raise ValueError('shard trailing data')
-        # Reuses the strict edge/corner checker; no averaging or silent gap fill.
+        # Only centimetre-scale representation differences may be reconciled.
+        # Larger measured differences and missing-data disagreements block publication.
+        seam_report=Path(report) if report else out.parent/'seam-audit.json'
+        seam=reconcile(paths,seam_report)
         merged=build(paths,out)
-    result=dict(schema='nyc-v15-regional-atlas.v1',status='candidate-not-active',verticalDatum='NAVD88',spacing=1,requestedCells=[-24,-24,48,48],requestedAreaSquareMeters=3072**2,presentTiles=rows,missingTiles=48**2-rows,validTileSamples=valid_samples,missingTileSamples=missing_samples,byteCount=merged['byteCount'],centerReused=True,regions=receipts)
+        shutil.copyfile(seam_report,out/'seam-audit.json')
+    result=dict(schema='nyc-v15-regional-atlas.v1',status='candidate-not-active',verticalDatum='NAVD88',spacing=1,requestedCells=[-24,-24,48,48],requestedAreaSquareMeters=3072**2,presentTiles=rows,missingTiles=48**2-rows,validTileSamples=valid_samples,missingTileSamples=missing_samples,byteCount=merged['byteCount'],centerReused=True,seamAudit=seam,regions=receipts)
     (out/'regional-receipt.json').write_bytes(canonical(result)+b'\n')
     print(json.dumps({k:v for k,v in result.items() if k!='regions'},indent=2))
 
@@ -82,8 +87,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
     a=sub.add_parser('acquire');a.add_argument('shards',type=Path);a.add_argument('pilot',type=Path)
-    b=sub.add_parser('merge');b.add_argument('shards',type=Path);b.add_argument('output',type=Path)
+    b=sub.add_parser('merge');b.add_argument('shards',type=Path);b.add_argument('output',type=Path);b.add_argument('--report',type=Path)
     args=p.parse_args()
     if args.command=='acquire':acquire(args.shards,args.pilot)
-    else:merge(args.shards,args.output)
+    else:merge(args.shards,args.output,args.report)
 if __name__=='__main__':main()

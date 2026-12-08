@@ -1,0 +1,41 @@
+name: V15 regional seam audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_regional_seams.py'
+      - 'Tools/WorldCompiler/test_v15_regional_seams.py'
+      - '.github/workflows/v15-regional-seam-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  merge-existing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pyproj>=3.6,<4' 'affine>=2.4,<3'
+      - run: python Tools/WorldCompiler/test_v15_regional_seams.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-elevation-shards
+          run-id: 47983290303
+          github-token: ${{ github.token }}
+          path: Build/V15RegionShards
+      - run: python Tools/WorldCompiler/expand-v15-elevation.py merge Build/V15RegionShards Build/V15RegionalAtlas/Elevation --report Build/V15SeamAudit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-regional-seam-audit
+          path: Build/V15SeamAudit.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-elevation-atlas-verified-candidate
+          path: Build/V15RegionalAtlas/Elevation/
+          if-no-files-found: error
