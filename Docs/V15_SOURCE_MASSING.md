@@ -1,0 +1,3 @@
+# V15 original facade ABI recovery
+
+Recover original admitted building 48-byte records from verified V14 massing source, translate only Float32 Y by the already accepted group offset, independently compare footprint/vertical extent against the existing Urban native air boxes and revalidate every source byte. Material family index, facade bitfield, tint and seed remain unchanged. Membership follows exact existing urban air membership. Output candidate-only sidecar for original facade renderer integration; does not replace production world, enable PBR, or rebuild any old resources. CI pending, no IPA.
