@@ -1,0 +1,46 @@
+name: V15 stepped source foundation audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_slope_grade.py'
+      - 'Tools/WorldCompiler/audit_v15_slope_groups.py'
+      - 'Tools/WorldCompiler/test_v15_slope_grade.py'
+      - '.github/workflows/v15-slope-group-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  slope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_slope_grade.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-compact-regional-atlas
+          run-id: 47984592019
+          github-token: ${{ github.token }}
+          path: Build/V15CompactAtlas/Elevation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanDomains
+      - run: python3 Tools/WorldCompiler/audit_v15_slope_groups.py Build/V14VerifiedWorld Build/V15CompactAtlas/Elevation Build/V15UrbanDomains/domains.json Build/V15UrbanDomains/audit.json Build/V15SlopeAudit/audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          path: Build/V15SlopeAudit/
+          if-no-files-found: error
+          retention-days: 14

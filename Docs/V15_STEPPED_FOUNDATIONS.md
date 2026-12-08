@@ -1,0 +1,3 @@
+# V15 stepped source foundation audit
+
+Revisit only the 112 prior slope-review groups. Keep prior admitted groups and unresolved survey boundary records unchanged. Reauthenticate original authored lots, massing, lane/road and landmark protections. Partition exact ground-component footprints by original base level, preserving a common translation for all stacked components; calculate continuous clipped affine cut/fill volumes and feasible offset intersection. Provisional game-only 3 m maximum cut/fill and 1.5 m mean absolute displacement limits, not a construction standard. Reject conflicting footprints and missing coverage. Output is candidate-only and requires independent incremental geometry and runtime validation. No production-world activation or IPA.
