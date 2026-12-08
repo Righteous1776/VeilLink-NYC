@@ -83,12 +83,13 @@ final class V15StreetPilotPack{
               Self.validDigest(i.urbanSHA256),check(urban,i.urbanSHA256),
               (1...20000).contains(i.selectedPoses),(1...i.selectedPoses).contains(i.admittedPoses),
               (1...i.admittedPoses).contains(i.admittedProps),(0...i.selectedPoses).contains(i.reviewedPoses),
-              i.admittedPoses+i.reviewedPoses==i.selectedPoses,i.cells.count==25 else{throw Invalid.manifest}
+              i.admittedPoses+i.reviewedPoses==i.selectedPoses,[25,81].contains(i.cells.count) else{throw Invalid.manifest}
+        let radius:Int32=i.cells.count==25 ? 2:4
         var map=[V8CellID:Row]()
         var t=0,k=0,s=0
         for r in i.cells{
             let id=V8CellID(x:r.x,z:r.z)
-            guard (-2...2).contains(r.x),(-2...2).contains(r.z),map[id]==nil,
+            guard (-radius...radius).contains(r.x),(-radius...radius).contains(r.z),map[id]==nil,
                   r.file=="\(r.x)_\(r.z).str",Self.validDigest(r.sha256),
                   (0...64000).contains(r.triangles),(0...4096).contains(r.instances),
                   (0...4096).contains(r.solids),r.instances<=r.triangles,

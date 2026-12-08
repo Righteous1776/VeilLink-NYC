@@ -6,7 +6,7 @@ struct VeilLinkNYCApp: App {
         WindowGroup {
             #if NYC_V8_RC
             if ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-urban"){
-                V15GroundPilotScreen(urban:true,expanded:true)
+                V15GroundPilotScreen(urban:true,street:true,expanded:true)
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-slope-street-pilot"){
                 V15GroundPilotScreen(urban:true,street:true,slope:true)
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-slope-pilot"){

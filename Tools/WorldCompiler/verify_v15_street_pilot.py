@@ -11,7 +11,7 @@ from shapely.geometry import MultiPoint, Point, box
 from shapely.ops import unary_union
 
 from v15_urban_sources import sha,read_json,read_bytes,finite,EPS,DISTRICT
-from v15_street_assets import load_poses,group_props,original_support,revised_support
+from v15_street_assets import load_poses,group_props,original_support,revised_support,pilot_radius,district_shape
 from v15_street_mesh import KINDS,HEADER,INSTANCE,SOLID,MAGIC,MAX_TRIANGLES,MAX_INSTANCES
 from v15_street_support import match_support
 from verify_v15_urban_pilot import read_cell
@@ -125,7 +125,8 @@ def run(root,world,base=None):
                 require(other.is_file() and sha(path.read_bytes())==sha(other.read_bytes()),"base urban mutated")
     raw=read_bytes(directory/"admission.json",manifest["admissionBytes"],manifest["admissionSHA256"],8*1024*1024)
     admission=json.loads(raw)
-    poses,selection,hashes=load_poses(world)
+    radius=pilot_radius(root)
+    poses,selection,hashes=load_poses(world,district_shape(radius))
     require(hashes==manifest["sourceFurniture"] and selection==manifest["sourceSelection"],"street source provenance")
     props,held=group_props(poses)
     by_id={p.id:p for p in props}
@@ -146,7 +147,7 @@ def run(root,world,base=None):
         accepted[ident]=r
     require(len(accepted)==manifest["admittedProps"] and reviewed==manifest["reviewedPoses"] and reviewed+manifest["admittedPoses"]==len(poses),"street admission counts")
     require(sum(len(r["sourcePoseIDs"]) for r in accepted.values())==manifest["admittedPoses"],"street pose admission total")
-    original=original_support(world)
+    original=original_support(world,radius)
     revised,_=revised_support(root)
     for i,r in accepted.items():
         p=by_id[i]
@@ -167,7 +168,7 @@ def run(root,world,base=None):
     totals=Counter()
     for row in manifest["cells"]:
         x,z=row["x"],row["z"]
-        require(-2<=x<=2 and -2<=z<=2 and (x,z) not in seen,"street cell identity")
+        require(-radius<=x<=radius and -radius<=z<=radius and (x,z) not in seen,"street cell identity")
         seen.add((x,z))
         instances,solids=inspect_cell(directory,row)
         for i,(kind,v) in instances.items():
@@ -181,7 +182,7 @@ def run(root,world,base=None):
         totals["triangles"]+=row["triangles"]
         totals["instances"]+=row["instances"]
         totals["solids"]+=row["solids"]
-    require(len(seen)==25 and set(all_instances)==set(accepted),"street cell/instance coverage")
+    require(len(seen)==(2*radius+1)**2 and set(all_instances)==set(accepted),"street cell/instance coverage")
     require(set(all_solids)=={i for i,r in accepted.items() if r["obstacle"] is not None},"street solid coverage")
     require(totals["triangles"]==manifest["triangles"] and totals["instances"]==manifest["instanceMemberships"] and totals["solids"]==manifest["solidMemberships"],"street aggregate totals")
     for i,r in accepted.items():

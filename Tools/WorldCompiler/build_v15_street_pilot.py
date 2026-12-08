@@ -13,25 +13,27 @@ import shutil
 import tempfile
 
 from v15_urban_sources import load_masses,protected_landmarks,lane_hazards,sha,read_json
-from v15_street_assets import load_poses,group_props,original_support,revised_support,occupancy
+from v15_street_assets import load_poses,group_props,original_support,revised_support,occupancy,pilot_radius,district_shape
 from v15_street_mesh import admit,StreetCell
 
 def run(base,world,out):
-    poses,selection,source=load_poses(world)
+    radius=pilot_radius(base)
+    district=district_shape(radius)
+    poses,selection,source=load_poses(world,district)
     props,held=group_props(poses)
-    original=original_support(world)
+    original=original_support(world,radius)
     revised,urban=revised_support(base)
     masses,roads,_=load_masses(world)
     landmarks,landmark_sha=protected_landmarks(world)
     lanes,lane_sha=lane_hazards(world)
-    blocked=occupancy(masses,landmarks)
-    cells={(x,z):StreetCell(x,z) for x in range(-2,3) for z in range(-2,3)}
+    blocked=occupancy(masses,landmarks,district)
+    cells={(x,z):StreetCell(x,z) for x in range(-radius,radius+1) for z in range(-radius,radius+1)}
     counts=collections.Counter()
     records=[]
     prior=[]
     for prop in props:
         try:
-            item=admit(prop,original,revised,blocked,lanes,roads,urban["spawn"],prior)
+            item=admit(prop,original,revised,blocked,lanes,roads,urban["spawn"],prior,district)
         except ValueError as e:
             counts["review:"+str(e)]+=1
             records.append(dict(id=prop.id,kind=prop.kind,sourcePoseIDs=[m.id for m in prop.members],status="review",reason=str(e)))

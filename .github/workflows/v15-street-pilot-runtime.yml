@@ -1,14 +1,5 @@
 name: V15 street runtime and simulator validation (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Apps/NYC-iOS/NativeV8/NYCV15StreetPilot*.swift'
-      - 'Tests/Native/StreetPilotReaderHarness/main.swift'
-      - 'Tests/Native/StreetPilotCompositionHarness/main.swift'
-      - 'Tests/Native/UITests/V15StreetPilotUITests.swift'
-      - 'Tools/WorldCompiler/verify_v15_street_pilot.py'
-      - '.github/workflows/v15-street-pilot-runtime.yml'
   workflow_dispatch:
 permissions:
   contents: read

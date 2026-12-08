@@ -110,7 +110,7 @@ def load_templates(root,index,mesh):
         raise ValueError("source template coverage")
     return templates
 
-def load_poses(root):
+def load_poses(root,district=DISTRICT):
     index=read_json(root/"furniture.index.json")
     if index["schema"]!="nyc-native-furniture.v1":
         raise ValueError("source furniture schema")
@@ -139,7 +139,7 @@ def load_poses(root):
                 raise ValueError("source affine matrix")
             x,y,z=p[12:15]
             kind=NAMES[t.name]
-            if not DISTRICT.covers(__import__("shapely").Point(x,z)):
+            if not district.covers(__import__("shapely").Point(x,z)):
                 counts["outside:"+kind]+=1
                 continue
             matrix=p[:16].reshape(4,4,order="F")
@@ -177,7 +177,9 @@ def group_props(poses):
         raise ValueError("prop source coverage")
     return props,held
 
-def original_support(root):
+def original_support(root,radius=2):
+    if radius not in (2,4):
+        raise ValueError('street support extent')
     index,raw=pack_rows(root,"world-static","nyc-native-static.v1",STATIC_SHA)
     meta=index["materialProtocol"]
     materials=read_bytes(root/"world-static.materials.bin",meta["bytes"],meta["sha256"])
@@ -187,7 +189,7 @@ def original_support(root):
     tiles=defaultdict(lambda:[[],[],[]])
     for r in index["chunks"]:
         x,z=r["x"],r["z"]
-        if not -2<=x<=2 or not -2<=z<=2:
+        if not -radius<=x<=radius or not -radius<=z<=radius:
             continue
         scopes=[]
         for name,n in r.get("scopeRuns",[]):
@@ -214,13 +216,26 @@ def original_support(root):
             out[0].append(q)
             out[1].append(family)
             out[2].append(first+i)
-    if len(tiles)!=25:
+    if len(tiles)!=(2*radius+1)**2:
         raise ValueError("original support coverage")
     return TiledSurface({k:SurfaceIndex(*v) for k,v in tiles.items()})
 
+def pilot_radius(root):
+    p=read_json(root/"pilot.json")
+    radius=p["maxCell"]
+    if radius not in (2,4) or p["minCell"]!=-radius or p["cells"]!=(2*radius+1)**2:
+        raise ValueError("street district extent")
+    return radius
+
+def district_shape(radius):
+    if radius not in (2,4):
+        raise ValueError("street district radius")
+    return box(-radius*64,-radius*64,(radius+1)*64,(radius+1)*64)
+
 def revised_support(root):
     index=read_json(root/"Urban"/"urban.json")
-    if index["schema"]!="nyc-v15-urban-pilot.v1" or index["status"]!="diagnostic-only" or len(index["cells"])!=25:
+    radius=pilot_radius(root)
+    if index["schema"]!="nyc-v15-urban-pilot.v1" or index["status"]!="diagnostic-only" or len(index["cells"])!=(2*radius+1)**2:
         raise ValueError("urban support schema")
     tiles={}
     for r in index["cells"]:
@@ -231,13 +246,13 @@ def revised_support(root):
         tiles[(x,z)]=SurfaceIndex(contact,["revised-contact"]*len(contact))
     return TiledSurface(tiles),index
 
-def occupancy(masses,landmarks):
+def occupancy(masses,landmarks,district=DISTRICT):
     shapes=[]
     for i,m in masses.items():
         p=m.footprint()
-        if p.intersects(DISTRICT):
+        if p.intersects(district):
             shapes.append(("mass:"+str(i),p))
     for i,p in landmarks.values:
-        if p.intersects(DISTRICT):
+        if p.intersects(district):
             shapes.append(("landmark:"+str(i),p))
     return Spatial(shapes)

@@ -114,7 +114,7 @@ final class V15UrbanPilotPack{
     private struct GroundExtent:Decodable{let minCell,maxCell,cells:Int;let minMovement,maxMovement:Double}
     init(root:URL,groundManifest:Data,verify:((Data,String)->Bool)?=nil)throws{
         let extent=try JSONDecoder().decode(GroundExtent.self,from:groundManifest)
-        guard let region=V15PilotRegion(minCell:extent.minCell,maxCell:extent.maxCell,minMovement:extent.minMovement,maxMovement:extent.maxMovement),extent.cells==region.cellCount else{throw Invalid.manifest}
+        guard let region=V15PilotRegion(minCell:extent.minCell,maxCell:extent.maxCell,minMovement:extent.minMovement,maxMovement:extent.maxMovement),extent.cells==region.cellCount else{throw Invalid.index}
         let dir=root.appendingPathComponent("Urban",isDirectory:true)
         let data=try Self.read(dir.appendingPathComponent("urban.json"),maximum:1024*1024)
         let i=try JSONDecoder().decode(Index.self,from:data)

@@ -38,10 +38,10 @@ class Admitted:
                     obstacle=self.obstacle,
                     plane=None if self.support["plane"] is None else vars(self.support["plane"]))
 
-def admit(prop,original,revised,blocked,lanes,roads,spawn,prior):
+def admit(prop,original,revised,blocked,lanes,roads,spawn,prior,district=DISTRICT):
     base=prop.base_shape()
     full=prop.full_shape()
-    if not DISTRICT.covers(full):
+    if not district.covers(full):
         raise ValueError("district boundary")
     if next(blocked.intersections(full,True),None):
         raise ValueError("source building or landmark footprint")

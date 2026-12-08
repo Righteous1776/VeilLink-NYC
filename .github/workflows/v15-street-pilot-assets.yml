@@ -1,12 +1,5 @@
 name: V15 supported street props (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15_street_*.py'
-      - 'Tools/WorldCompiler/build_v15_street_pilot.py'
-      - 'Tools/WorldCompiler/test_v15_street_*.py'
-      - '.github/workflows/v15-street-pilot-assets.yml'
   workflow_dispatch:
 permissions:
   contents: read
