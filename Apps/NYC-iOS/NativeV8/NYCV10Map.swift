@@ -107,11 +107,16 @@ final class V10OfflineMap:ObservableObject {
     func observe(_ sample:V13VisitSample){
         if let last=lastQualified,(sample.epoch<last.epoch || (sample.epoch==last.epoch && sample.frame<=last.frame)){return}
         lastQualified=sample
-        guard ready else{return}
         var next=profile
+        if sample.indoors{
+            guard sample.mode=="walk" else{return}
+            next.recordPavilion(sample.pavilionUsed)
+            commitProfile(next)
+            return
+        }
+        guard ready else{return}
         let previous=next.mission
-        if sample.indoors{next.recordPavilion(sample.pavilionUsed)}
-        else{_ = next.observe(sample,landmarks:landmarks)}
+        _ = next.observe(sample,landmarks:landmarks)
         if commitProfile(next),previous != profile.mission,let mission=profile.mission{
             routeToMission(mission,pose:.init(x:sample.x,z:sample.z))
         }

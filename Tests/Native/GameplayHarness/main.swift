@@ -40,6 +40,16 @@ precondition(empty==V13PlayerProfile())
 try store.save(profile)
 let loaded=try V13ProfileStore(url:url).load()
 precondition(loaded==profile)
+let previousPartialProfile=Data(#"{"schema":1,"visited":[],"taxiCompleted":0,"tourCompleted":0,"photos":0,"credits":0,"pavilionActivities":5}"#.utf8)
+try previousPartialProfile.write(to:url,options:.atomic)
+var resumed=try store.load()
+precondition(resumed.pavilionActivities==5)
+resumed.recordPavilion(5)
+precondition(resumed.pavilionActivities==5)
+resumed.recordPavilion(26)
+try store.save(resumed)
+let finishedTour=try V13ProfileStore(url:url).load()
+precondition(finishedTour.pavilionActivities==31 && finishedTour.achievements.contains("Pavilion curator"))
 var invalid=profile;invalid.credits = -1
 do{try store.save(invalid);fatalError("Invalid profile accepted")}catch{}
 var future=profile;future.schema=99

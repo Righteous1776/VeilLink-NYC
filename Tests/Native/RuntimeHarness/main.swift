@@ -364,12 +364,21 @@ var authoredTour=V13InteriorState(x:V14InteriorNavigation.hotel.entry.x,z:V14Int
 precondition(authoredTour.valid && authoredTour.interaction == .exit)
 for room in V13InteriorRoom.allCases{
     precondition(authoredTour.valid && authoredTour.room==room)
+    let progress=V15PavilionTour(completed:authoredTour.used,room:room)
+    precondition(progress.completedCount==room.rawValue && progress.nextStep == .activity(room))
     let grid=authoredTour.navigation!
     authoredTour.x=grid.amenity.x;authoredTour.z=grid.amenity.y
     precondition(authoredTour.interact() == .amenity)
     authoredTour.x=grid.exit.x;authoredTour.z=grid.exit.y
-    if let next=V13InteriorRoom(rawValue:room.rawValue+1){precondition(authoredTour.interact() == .door(next))}
-    else{precondition(authoredTour.interact() == .none)}
+    let updated=V15PavilionTour(completed:authoredTour.used,room:room)
+    precondition(updated.completedCount==room.rawValue+1)
+    if let next=V13InteriorRoom(rawValue:room.rawValue+1){
+        precondition(updated.nextStep == .door(next))
+        precondition(authoredTour.interact() == .door(next))
+    }else{
+        precondition(updated.nextStep == .complete)
+        precondition(authoredTour.interact() == .none)
+    }
 }
 precondition(authoredTour.visited==31 && authoredTour.used==31)
 for room in V13InteriorRoom.allCases.reversed().dropLast(){
@@ -378,7 +387,12 @@ for room in V13InteriorRoom.allCases.reversed().dropLast(){
     precondition(authoredTour.interact() == .door(V13InteriorRoom(rawValue:room.rawValue-1)!))
 }
 precondition(authoredTour.valid && authoredTour.room == .lobby)
-print("V15 all five authored layout rooms and last-room portal safety PASS")
+let returnForLobby=V15PavilionTour(completed:0b11110,room:.platform)
+precondition(returnForLobby.completedCount==4 && returnForLobby.nextStep == .door(.concourse))
+let passedThroughGallery=V15PavilionTour(completed:0b11101,room:.lobby)
+precondition(passedThroughGallery.completedCount==4 && passedThroughGallery.nextStep == .door(.gallery))
+precondition(V15PavilionTour(completed:0b11101,room:.gallery).nextStep == .activity(.gallery))
+print("V15 pavilion tour: authored room activities, forward and return guidance, completion and portal safety PASS")
 
 
 var domainGate=V13DomainReceiptGate()

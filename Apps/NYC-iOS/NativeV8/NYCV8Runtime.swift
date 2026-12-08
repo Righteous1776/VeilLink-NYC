@@ -1185,6 +1185,29 @@ enum V13InteriorRoom:Int,Codable,CaseIterable {
         switch self{case .lobby:return "Read visitor guide";case .gallery:return "Inspect model";case .cafe:return "Rest";case .concourse:return "Read exhibit map";case .platform:return "Inspect transit display"}
     }
 }
+struct V15PavilionTour {
+    enum Step:Equatable{case activity(V13InteriorRoom),door(V13InteriorRoom),complete}
+
+    let completed:UInt32
+    let room:V13InteriorRoom
+
+    static var activityCount:Int{V13InteriorRoom.allCases.count}
+    var completedCount:Int{V13InteriorRoom.allCases.filter(hasCompleted).count}
+
+    private func hasCompleted(_ room:V13InteriorRoom)->Bool{
+        completed & (1 << UInt32(room.rawValue)) != 0
+    }
+
+    var nextStep:Step{
+        if !hasCompleted(room){return .activity(room)}
+        let rooms=V13InteriorRoom.allCases
+        guard let target=rooms.first(where:{!hasCompleted($0)}) else{return .complete}
+        // The pavilion's portals connect consecutive rooms in both directions.
+        let delta=target.rawValue>room.rawValue ? 1:-1
+        return .door(rooms[room.rawValue+delta])
+    }
+}
+
 struct V13InteriorBox{
     let x,z,y,hx,hz,hy:Double
     let color:UInt32

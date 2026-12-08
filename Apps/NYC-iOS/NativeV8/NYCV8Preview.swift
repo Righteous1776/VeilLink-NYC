@@ -309,7 +309,8 @@ final class NYCV8PreviewModel: ObservableObject {
         let value="room=\(room) source=\(sourceTriangles) frame=\(receipt.id)"
         if interiorGPUProbe != value{interiorGPUProbe=value}
     }
-    @Published private(set) var indoorTitle:String?
+    @Published private(set) var indoorRoom:V13InteriorRoom?
+    var indoorTitle:String?{indoorRoom?.title}
     @Published private(set) var indoorPrompt="Enter city pavilion"
     @Published private(set) var indoorVisited=0
     @Published private(set) var indoorUsed=0
@@ -334,10 +335,10 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedVisit:V13VisitSample?
     @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
-        let title=state?.room.title,prompt=state?.prompt ?? "Enter city pavilion"
+        let prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
-        if indoorTitle != title{indoorTitle=title}
+        if indoorRoom != state?.room{indoorRoom=state?.room}
         if indoorPrompt != prompt{indoorPrompt=prompt}
         if indoorVisited != visited{indoorVisited=visited}
         if indoorUsed != used{indoorUsed=used}
@@ -770,6 +771,20 @@ private struct NYCV8SessionScreen: View {
         }
     }
     private func padHint(_ key:String,_ label:String)->some View{V14ConsoleHint(key:key,label:label)}
+    private var pavilionTourStatus:String?{
+        guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom else{return nil}
+        let tour=V15PavilionTour(completed:map.profile.pavilionActivities,room:room)
+        let progress=tr("Pavilion tour")+" \(tour.completedCount)/\(V15PavilionTour.activityCount)"
+        switch tour.nextStep{
+        case .activity(let target):return progress+" · "+tr(target.actionName)
+        case .door(let target):return progress+" · "+tr("Next room")+" "+tr(target.title)
+        case .complete:return tr("Pavilion tour complete")
+        }
+    }
+    private func pavilionTourReadout(_ status:String)->some View{
+        Text(status).font(.caption2).lineLimit(2).frame(maxWidth:205)
+            .accessibilityIdentifier("nyc.interior.progress")
+    }
     // The right-side rail deliberately has no panel or tile backgrounds.
     // Only the accepted simulation mode receives the gold active highlight.
     private func controllerRideRail(height:CGFloat)->some View{
@@ -994,7 +1009,9 @@ private struct NYCV8SessionScreen: View {
                     if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
-                        if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
+                        if let tour=pavilionTourStatus{
+                            if !controllerModeActive{pavilionTourReadout(tour)}
+                        }else if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
                         if model.interiorGPUProbeEnabled,model.indoorTitle != nil{
                             Text(model.interiorGPUProbe).font(.system(size:8)).accessibilityIdentifier("nyc.qa.interiorGPU")
                             Button{resetInput();model.requestInteriorProbeDoor()}label:{Text("QA next door").font(.caption2)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.qa.interiorDoor")
@@ -1015,6 +1032,7 @@ private struct NYCV8SessionScreen: View {
                     VStack(spacing:3){
                         if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
                         padHint(novaMapping.physicalLabel(for:0),tr(model.indoorPrompt))
+                        if let tour=pavilionTourStatus{pavilionTourReadout(tour)}
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }.shadow(color:.black.opacity(0.95),radius:2,x:0,y:1)
                      .accessibilityIdentifier("nyc.controller.contextualInteraction")
