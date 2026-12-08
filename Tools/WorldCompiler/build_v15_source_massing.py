@@ -55,22 +55,25 @@ def plans(base,audit):
         for i in r["members"]:
             if i in offsets:
                 raise ValueError("duplicate massing group membership")
-            offsets[i]=(g,r["offsetY"])
+            offsets[i]=(g,r["offsetY"],r["terrainMin"] if i in r["groundIDs"] else None)
     if len(offsets)!=urban["districtComponents"]:
         raise ValueError("source massing component coverage")
     return urban,offsets
 
-def validate_box(m,box,offset):
+def validate_box(m,box,offset,foundation_low=None):
     a=(m.x,m.z,m.width/2,m.depth/2,m.yaw)
     if any(abs(u-v)>1e-5 for u,v in zip(a,box[:5])):
         raise ValueError("source facade footprint")
-    if abs(f32(m.base+offset)-box[5])>1e-5 or abs(f32(m.top+offset)-box[6])>1e-5:
-        raise ValueError("source facade height")
+    body_bottom=f32(m.base+offset)
+    body_top=f32(m.top+offset)
+    expected_bottom=body_bottom if foundation_low is None else f32(min(body_bottom,foundation_low-.2))
+    if abs(expected_bottom-box[5])>1e-5 or abs(body_top-box[6])>1e-5:
+        raise ValueError(f"source facade height {m.id}: expected {expected_bottom},{body_top}; got {box[5]},{box[6]}")
     # The ABI contains a single translated center and original height.
     # Float32 round-off at the two endpoints is not exactly the same
     # as quantizing the upper/lower bounds independently.
     y=f32(m.y+offset)
-    error=max(abs((y-m.height/2)-box[5]),abs((y+m.height/2)-box[6]))
+    error=max(abs((y-m.height/2)-body_bottom),abs((y+m.height/2)-body_top))
     if error>.0001:
         raise ValueError("source render/collision height parity")
     return error
@@ -78,14 +81,14 @@ def validate_box(m,box,offset):
 def run(base,world,audit,out):
     urban,offsets=plans(base,audit)
     original,raw=source_records(world)
-    translated={i:translate(raw[i],offset) for i,(_,offset) in offsets.items()}
+    translated={i:translate(raw[i],offset) for i,(_,offset,_) in offsets.items()}
     components=[]
     counts=Counter()
     for i in sorted(offsets):
-        group,offset=offsets[i]
+        group,offset,foundation=offsets[i]
         m=Mass.decode(raw[i])
         components.append(dict(id=i,group=group,offsetY=offset,sourceSHA256=sha(raw[i]),
-                               translatedSHA256=sha(translated[i]),material=m.material,
+                               translatedSHA256=sha(translated[i]),foundationSurveyMin=foundation,material=m.material,
                                faces=m.faces,seed=m.seed,tone=m.tone))
         counts[str(m.material)]+=1
     binary=bytearray()
@@ -103,10 +106,10 @@ def run(base,world,audit,out):
         for ident in members:
             if ident not in translated:
                 raise ValueError("unknown source massing member")
-            group,offset=offsets[ident]
+            group,offset,foundation=offsets[ident]
             if group not in row["groupIDs"]:
                 raise ValueError("source massing cell group")
-            error=max(error,validate_box(Mass.decode(raw[ident]),air[ident],offset))
+            error=max(error,validate_box(Mass.decode(raw[ident]),air[ident],offset,foundation))
             all_ids.add(ident)
         data=b"".join(translated[i] for i in members)
         rows.append(dict(x=x,z=z,offset=len(binary),bytes=len(data),count=len(members),

@@ -28,8 +28,8 @@ def run(base,world,audit,root):
         ident=r["id"]
         require(ident not in components and ident in offsets,"component identity")
         m=Mass.decode(raw[ident])
-        group,offset=offsets[ident]
-        require(r["sourceSHA256"]==sha(raw[ident]) and r["group"]==group and r["offsetY"]==offset,"component source")
+        group,offset,foundation=offsets[ident]
+        require(r["sourceSHA256"]==sha(raw[ident]) and r["group"]==group and r["offsetY"]==offset and r["foundationSurveyMin"]==foundation,"component source")
         require((r["material"],r["faces"],r["tone"],r["seed"])==(m.material,m.faces,m.tone,m.seed),"component facade identity")
         counts[str(m.material)]+=1
         components[ident]=r
@@ -63,7 +63,7 @@ def run(base,world,audit,root):
             require(ident not in rendered or rendered[ident]==rec,"massing repeated identity")
             rendered[ident]=rec
             ids.append(ident)
-            error=max(error,validate_box(Mass.decode(source),air[ident],offsets[ident][1]))
+            error=max(error,validate_box(Mass.decode(source),air[ident],offsets[ident][1],offsets[ident][2]))
         require(ids==sorted(air),"massing member coverage/order")
         cursor+=len(b)
     require(seen==set(by_cell) and set(rendered)==set(components) and cursor==len(data)==i["memberships"]*48,"massing aggregate coverage")
