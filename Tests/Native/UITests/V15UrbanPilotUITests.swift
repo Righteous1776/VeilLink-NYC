@@ -12,7 +12,13 @@ final class V15UrbanPilotUITests:XCTestCase{
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:gpu)],timeout:100),.completed)
         XCTAssertEqual(app.staticTexts["v15-pilot-status"].label,"Survey walking ready")
         func lastNumber(_ id:String)->Int{
-            Int(app.staticTexts[id].label.split(separator:" ").last ?? "") ?? 0
+            let field=app.staticTexts[id]
+            XCTAssertTrue(field.exists)
+            guard let raw=field.value as? String,let n=Int(raw) else{
+                XCTFail("Missing numeric receipt: \(id), label=\(field.label), value=\(String(describing:field.value))")
+                return -1
+            }
+            return n
         }
         XCTAssertGreaterThan(lastNumber("v15-urban-buildings"),0)
         XCTAssertGreaterThan(lastNumber("v15-urban-foundations"),0)

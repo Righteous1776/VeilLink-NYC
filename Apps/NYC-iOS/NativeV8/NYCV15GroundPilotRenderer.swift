@@ -36,6 +36,8 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private let gpuReceiptLock=NSLock()
     private var completedGPUFrames=0
     private var completedUrbanFrames=0
+    private var submittedGeneration:UInt64=1
+    private var completedGeneration:UInt64=0
     private var movement=SIMD2<Double>.zero
     private var yaw:Double=0
     private var active=true
@@ -143,6 +145,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             nyc_world_remove_physics_cell(world,cell.id.x,cell.id.z)
             return false
         }
+        submittedGeneration &+= 1
         gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,roadCount:cell.visual.count,indexCount:indexCount,triangles:cell.visual.count/3,buildingTriangles:cell.buildingTriangles,padTriangles:cell.padTriangles)
         return true
     }
@@ -164,8 +167,8 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         guard now-lastReport>=0.25 else{return}
         lastReport=now
         let walk=world.map{nyc_world_walk_stats($0)} ?? NYCWalkStats()
-        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames;gpuReceiptLock.unlock()
-        let r=Report(status:status,ready:ready && frames>0 && (!urban || urbanFrames>0),cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames,buildingTriangles:gpu.values.reduce(0){$0+$1.buildingTriangles},padTriangles:gpu.values.reduce(0){$0+$1.padTriangles},urbanGPUFrames:urbanFrames)
+        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames,generation=completedGeneration;gpuReceiptLock.unlock()
+        let r=Report(status:status,ready:ready && frames>0 && generation==submittedGeneration && (!urban || (urbanFrames>0 && gpu.values.contains{$0.buildingTriangles>0} && gpu.values.contains{$0.padTriangles>0})),cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames,buildingTriangles:gpu.values.reduce(0){$0+$1.buildingTriangles},padTriangles:gpu.values.reduce(0){$0+$1.padTriangles},urbanGPUFrames:urbanFrames)
         DispatchQueue.main.async{[report] in report(r)}
     }
     func draw(in view:MTKView){
@@ -205,6 +208,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         let demand=Set(requested)
         for id in ledger.retain(demand){
             gpu.removeValue(forKey:id)
+            submittedGeneration &+= 1
             nyc_world_remove_physics_cell(world,id.x,id.z)
         }
         if let next=requested.first(where:{gpu[$0]==nil}),ledger.request(next){worker.request(next)}
@@ -250,12 +254,14 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         }
         encoder.endEncoding();command.present(drawable)
         let permits=inFlight
-        let urbanGeometry=urban && gpu.values.contains{$0.buildingTriangles>0 && $0.padTriangles>0}
+        let urbanGeometry=urban && gpu.values.contains{$0.buildingTriangles>0} && gpu.values.contains{$0.padTriangles>0}
+        let generation=submittedGeneration
         command.addCompletedHandler{[weak self] buffer in
             defer{permits.signal()}
             guard buffer.status == .completed,let self else{return}
             self.gpuReceiptLock.lock();self.completedGPUFrames+=1
             if urbanGeometry{self.completedUrbanFrames+=1}
+            self.completedGeneration=max(self.completedGeneration,generation)
             self.gpuReceiptLock.unlock()
         }
         submitted=true;command.commit()

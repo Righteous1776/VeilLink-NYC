@@ -77,10 +77,13 @@ struct V15GroundPilotScreen:View {
                     if urban{
                         Text("Building triangles \(model.report.buildingTriangles)")
                             .accessibilityIdentifier("v15-urban-buildings")
+                            .accessibilityValue(String(model.report.buildingTriangles))
                         Text("Foundation triangles \(model.report.padTriangles)")
                             .accessibilityIdentifier("v15-urban-foundations")
+                            .accessibilityValue(String(model.report.padTriangles))
                         Text("Urban GPU frames \(model.report.urbanGPUFrames)")
                             .accessibilityIdentifier("v15-urban-frames")
+                            .accessibilityValue(String(model.report.urbanGPUFrames))
                     }
                     Text(urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }
