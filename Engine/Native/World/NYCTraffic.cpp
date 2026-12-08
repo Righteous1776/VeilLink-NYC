@@ -493,6 +493,22 @@ extern "C" int nyc_traffic_set_transit_lines(NYCTraffic*t,const uint32_t*w,uint3
         t->transitLegs=std::move(next);return 1;
     }catch(...){return 0;}
 }
+extern "C" int nyc_traffic_bus_service(const NYCTraffic*t,uint32_t actor,NYCTransitServicePose*out){
+    if(!t||!out||t->kind(actor)!=3||t->transitLegs.empty())return 0;
+    for(size_t i=0;i<t->cars.size();++i){
+        const auto&c=t->cars[i];
+        const auto&v=t->trips[i];
+        if(!c.used||c.id!=actor)continue;
+        if(v.actor!=actor||v.route.size()<2||v.cursor>=v.route.size()||
+           v.route[v.cursor]!=c.lane)return 0;
+        const auto found=t->transitLegs.find(v.route.front());
+        if(found==t->transitLegs.end()||found->second!=v.route)return 0;
+        *out={v.route.front(),v.route.back(),c.lane,uint32_t(v.cursor),
+              uint32_t(v.route.size()),nyc_traffic_bus_dwell(t,actor)};
+        return 1;
+    }
+    return 0;
+}
 extern "C" uint32_t nyc_traffic_bus_dwell(const NYCTraffic*t,uint32_t actor){
     if(!t||t->kind(actor)!=3)return 0;
     for(size_t i=0;i<t->cars.size();++i){

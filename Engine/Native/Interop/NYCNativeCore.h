@@ -167,6 +167,12 @@ float nyc_traffic_bus_door(const NYCTraffic *traffic,uint32_t actor);
 uint32_t nyc_traffic_indicator(const NYCTraffic *traffic,uint32_t actor);
 // Remaining service dwell ticks (zero while driving). Read only.
 uint32_t nyc_traffic_bus_dwell(const NYCTraffic *traffic,uint32_t actor);
+// Exact authored service identity. No inference from geographic proximity.
+// Zero for unassigned, legacy or non-service routes; output untouched on failure.
+typedef struct {
+    uint32_t originLane,destinationLane,currentLane,cursor,count,dwell;
+} NYCTransitServicePose;
+int nyc_traffic_bus_service(const NYCTraffic *traffic,uint32_t actor,NYCTransitServicePose *out);
 // Compiled offline curb-matched stops. Install before any actors are admitted.
 typedef struct {uint32_t lane; double s;} NYCTransitStop;
 int nyc_traffic_set_transit_stops(NYCTraffic *traffic,const NYCTransitStop *stops,uint32_t count);

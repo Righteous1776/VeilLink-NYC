@@ -190,6 +190,7 @@ struct V12ActorPresentation {
     let elapsed:Double
     var fleetEnabled=false
     var trafficGround:[UInt32:Float]=[:]
+    var transitVehicles:[V15TransitVehicle]=[]
     /// Only the simulation owner samples native cells. A legacy world does
     /// not execute actor height queries. In mixed domains, missing surveyed
     /// surfaces suppress presentation instead of inventing a zero height.
@@ -216,7 +217,7 @@ struct V12ActorPresentation {
             }
             return q
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights)
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,transitVehicles:transitVehicles.filter{heights[$0.id] != nil})
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     var audioSources:[V12AudioSource] {
@@ -261,7 +262,7 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,transitVehicles:transitVehicles)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
@@ -280,6 +281,7 @@ final class V12ActorSimulation {
     private var signalPoses:[NYCTrafficSignalPose]=[]
     private var busDoors:[UInt32:Float]=[:]
     private var busIndicators:[UInt32:UInt32]=[:]
+    private var transitVehicles:[V15TransitVehicle]=[]
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
@@ -421,11 +423,20 @@ final class V12ActorSimulation {
         poses.append(contentsOf:copyBuffer.prefix(count))
         busDoors.removeAll(keepingCapacity:true)
         busIndicators.removeAll(keepingCapacity:true)
-        for p in poses where nyc_traffic_vehicle_kind(p.id,1)==3 {
+        transitVehicles.removeAll(keepingCapacity:true)
+        for p in poses where fleetEnabled && nyc_traffic_vehicle_kind(p.id,1)==3 {
             let phase=nyc_traffic_bus_door(assets.traffic,p.id)
             if phase>0{busDoors[p.id]=phase}
             let indicator=nyc_traffic_indicator(assets.traffic,p.id)
             if indicator>0{busIndicators[p.id]=indicator}
+            var service=NYCTransitServicePose()
+            if nyc_traffic_bus_service(assets.traffic,p.id,&service) != 0 {
+                let value=V15TransitVehicle(id:p.id,position:SIMD2(Double(p.x),Double(p.z)),
+                    heading:Double(p.heading),speed:Double(p.speed),originLane:Int(service.originLane),
+                    destinationLane:Int(service.destinationLane),currentLane:Int(service.currentLane),
+                    routeCursor:Int(service.cursor),routeCount:Int(service.count),dwell:service.dwell,door:Double(phase))
+                if value.valid{transitVehicles.append(value)}
+            }
         }
         if let p=assets.pedestrians {
             if stepped {

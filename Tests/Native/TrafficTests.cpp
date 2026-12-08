@@ -272,17 +272,32 @@ int main(){
     assert(!nyc_traffic_set_transit_lines(loop,badFixed,8));
     NYCTrafficCheckpointCar loopCar{0,12,0,0,-1,35,0,0};
     assert(nyc_traffic_restore(loop,&fm,&loopCar,1));
-    bool first=false,second=false,again=false;
+    NYCTransitServicePose service{};
+    assert(!nyc_traffic_bus_service(nullptr,12,&service));
+    assert(!nyc_traffic_bus_service(loop,12,nullptr));
+    assert(!nyc_traffic_bus_service(loop,1,&service));
+    bool first=false,second=false,again=false,seenOutbound=false,seenInbound=false,seenDwell=false;
     for(int i=0;i<1800;++i){
         nyc_traffic_step(loop,50,10,.1);
         assert(nyc_traffic_copy(loop,poses,NYC_TRAFFIC_CAPACITY)==1);
+        if(nyc_traffic_bus_service(loop,12,&service)){
+            assert(service.count==2&&service.cursor<service.count);
+            assert(service.currentLane==poses[0].lane);
+            assert(service.originLane!=service.destinationLane);
+            assert(service.originLane<2&&service.destinationLane<2);
+            assert(service.currentLane==(service.cursor==0?service.originLane:service.destinationLane));
+            assert(service.dwell==nyc_traffic_bus_dwell(loop,12));
+            seenOutbound|=service.originLane==0;
+            seenInbound|=service.originLane==1;
+            seenDwell|=service.dwell>0;
+        }
         if(nyc_traffic_bus_dwell(loop,12)){
             if(poses[0].lane==0){if(second)again=true;first=true;}
             if(poses[0].lane==1&&first)second=true;
         }
         if(again)break;
     }
-    assert(first&&second&&again);
+    assert(first&&second&&again&&seenOutbound&&seenInbound&&seenDwell);
     nyc_traffic_destroy(loop);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";

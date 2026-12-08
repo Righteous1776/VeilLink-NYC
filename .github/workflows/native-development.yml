@@ -51,6 +51,8 @@ jobs:
           /tmp/v15-transit-guide
           swiftc Apps/NYC-iOS/NativeV8/NYCV15TransitGuide.swift Apps/NYC-iOS/NativeV8/NYCV15JourneyNetwork.swift Tests/Native/TransitJourneyHarness/main.swift -o /tmp/v15-transit-journey
           /tmp/v15-transit-journey
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15TransitGuide.swift Apps/NYC-iOS/NativeV8/NYCV15JourneyNetwork.swift Apps/NYC-iOS/NativeV8/NYCV15TransitLive.swift Tests/Native/TransitLiveHarness/main.swift -o /tmp/v15-transit-live
+          /tmp/v15-transit-live
           swiftc Apps/NYC-iOS/NativeV8/NYCV15PublicationGate.swift Tests/Native/PublicationGateHarness/main.swift -o /tmp/v15-publication-gate
           /tmp/v15-publication-gate
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
