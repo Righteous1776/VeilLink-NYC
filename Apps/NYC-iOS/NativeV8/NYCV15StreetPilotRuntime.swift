@@ -1,0 +1,124 @@
+import Foundation
+
+/// Compose a verified street overlay with the immutable city cell. The
+/// worker never owns GPU or native engine objects. The owner admits both
+/// layers together, with one payload reservation.
+struct V15PilotRuntimeCell{
+    let base:V15GroundPilotSource.Cell
+    let street:V15StreetPilotCell?
+    var id:V8CellID{base.id}
+    var visual:[SIMD4<Float>]{base.visual}
+    var contact:[SIMD3<Float>]{base.contact}
+    var background:V15IndexedTerrain?{base.background}
+    var spawn:SIMD2<Double>?{base.spawn}
+    var buildingTriangles:Int{base.buildingTriangles}
+    var padTriangles:Int{base.padTriangles}
+    var streetTriangles:Int{street?.triangles ?? 0}
+    var streetInstances:Int{street?.instances.count ?? 0}
+    var streetSolids:Int{street?.solids.count ?? 0}
+    var chargedBytes:Int{base.chargedBytes+(street?.chargedBytes ?? 0)}
+    var boxes:[V15UrbanBox]{
+        (base.urban?.boxes ?? [])+(street?.solids.map(\.box) ?? [])
+    }
+    var air:[V15UrbanAirBox]{
+        (base.urban?.air ?? [])+(street?.solids ?? [])
+    }
+}
+final class V15StreetPilotSource{
+    enum Invalid:Error{case budget,cell,spawn}
+    private let base:V15GroundPilotSource
+    private let street:V15StreetPilotPack
+    let region:V15PilotRegion
+    let triangleCount:Int
+    let propCount:Int
+    init(root:URL,verify:((Data,String)->Bool)?=nil)throws{
+        let a=try V15GroundPilotSource(root:root,urban:true,verify:verify)
+        let b=try V15StreetPilotPack(root:root,verify:verify)
+        base=a;street=b;region=a.region
+        triangleCount=a.triangleCount+b.triangleCount
+        propCount=b.propCount
+    }
+    func load(_ id:V8CellID)throws->V15PilotRuntimeCell{
+        guard region.contains(id) else{throw Invalid.cell}
+        let a=try base.load(id),b=try street.load(id)
+        guard a.id==b.id,a.urban != nil else{throw Invalid.cell}
+        let c=V15PilotRuntimeCell(base:a,street:b)
+        guard c.chargedBytes<=20*1024*1024,
+              c.boxes.count<=8000,c.air.count<=8000 else{throw Invalid.budget}
+        if let start=a.spawn{
+            guard b.solids.allSatisfy({$0.box.distance(x:start.x,z:start.y)>1.49}) else{throw Invalid.spawn}
+        }
+        return c
+    }
+}
+/// Existing ground/urban worker reused verbatim. The new street worker
+/// opens both authenticated packs on a serial queue and returns one cell.
+final class V15PilotRuntimeWorker{
+    enum Reply{
+        case opened(V15PilotRegion)
+        case cell(V8CellID,V15PilotRuntimeCell)
+        case failed(V8CellID?,String)
+    }
+    private let base:V15GroundPilotWorker?
+    private let queue=DispatchQueue(label:"nyc.v15.street-diagnostic.io",qos:.userInitiated)
+    private let lock=NSLock()
+    private var street:V15StreetPilotSource?
+    private var replies=[Reply]()
+    private var closed=false
+    private var pending:V8CellID?
+    init(root:URL,urban:Bool,street:Bool){
+        base=street ? nil:V15GroundPilotWorker(root:root,urban:urban)
+        if street{
+            queue.async{[weak self] in
+                guard let self else{return}
+                do{
+                    let source=try V15StreetPilotSource(root:root)
+                    self.street=source;self.post(.opened(source.region))
+                }catch{self.post(.failed(nil,String(describing:error)))}
+            }
+        }
+    }
+    private func post(_ reply:Reply){
+        lock.lock();defer{lock.unlock()}
+        if closed{return}
+        replies.append(reply)
+    }
+    func request(_ id:V8CellID){
+        if let base{base.request(id);return}
+        lock.lock()
+        guard !closed,pending==nil else{lock.unlock();return}
+        pending=id;lock.unlock()
+        queue.async{[weak self] in
+            guard let self else{return}
+            do{
+                guard let source=self.street else{throw V15StreetPilotSource.Invalid.cell}
+                self.post(.cell(id,try source.load(id)))
+            }catch{self.post(.failed(id,String(describing:error)))}
+        }
+    }
+    func drain()->[Reply]{
+        if let base{
+            return base.drain().map{r in
+                switch r{
+                case .opened(let region):return .opened(region)
+                case .cell(let id,let c):return .cell(id,V15PilotRuntimeCell(base:c,street:nil))
+                case .failed(let id,let e):return .failed(id,e)
+                }
+            }
+        }
+        lock.lock();defer{lock.unlock()}
+        let r=replies;replies.removeAll(keepingCapacity:true)
+        for reply in r{
+            switch reply{
+            case .opened:break
+            case .cell(let id,_):if pending==id{pending=nil}
+            case .failed(let id,_):if pending==id{pending=nil}
+            }
+        }
+        return r
+    }
+    func close(){
+        base?.close()
+        lock.lock();closed=true;replies.removeAll();pending=nil;lock.unlock()
+    }
+}

@@ -12,9 +12,11 @@ private final class V15GroundPilotModel:ObservableObject {
 private struct V15GroundPilotMetalView:UIViewRepresentable{
     @ObservedObject var model:V15GroundPilotModel
     let urban:Bool
+    let street:Bool
     func makeCoordinator()->V15GroundPilotRenderer{
-        let root=Bundle.main.bundleURL.appendingPathComponent(urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot",isDirectory:true)
-        return V15GroundPilotRenderer(root:root,urban:urban){[weak model] r in model?.report=r}
+        let directory=street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot"
+        let root=Bundle.main.bundleURL.appendingPathComponent(directory,isDirectory:true)
+        return V15GroundPilotRenderer(root:root,urban:urban,street:street){[weak model] r in model?.report=r}
     }
     func makeUIView(context:Context)->MTKView{
         let view=MTKView()
@@ -35,6 +37,7 @@ private struct V15GroundPilotMetalView:UIViewRepresentable{
 /// game state and normal save files. It displays no unaligned buildings.
 struct V15GroundPilotScreen:View {
     var urban:Bool=false
+    var street:Bool=false
     @StateObject private var model=V15GroundPilotModel()
     @Environment(\.scenePhase) private var phase
     private func arrow(_ name:String,x:Double,z:Double)->some View{
@@ -51,10 +54,10 @@ struct V15GroundPilotScreen:View {
     }
     var body:some View{
         ZStack{
-            V15GroundPilotMetalView(model:model,urban:urban).ignoresSafeArea()
+            V15GroundPilotMetalView(model:model,urban:urban || street,street:street).ignoresSafeArea()
             VStack{
                 VStack(alignment:.leading,spacing:7){
-                    Text(urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
+                    Text(street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
                         .accessibilityIdentifier("v15-pilot-status")
@@ -74,7 +77,7 @@ struct V15GroundPilotScreen:View {
                         .accessibilityIdentifier("v15-pilot-gpu")
                     Text("GPU frames \(model.report.gpuFrames)")
                         .accessibilityIdentifier("v15-pilot-frames")
-                    if urban{
+                    if urban || street{
                         Text("Building triangles \(model.report.buildingTriangles)")
                             .accessibilityIdentifier("v15-urban-buildings")
                             .accessibilityValue(String(model.report.buildingTriangles))
@@ -85,7 +88,21 @@ struct V15GroundPilotScreen:View {
                             .accessibilityIdentifier("v15-urban-frames")
                             .accessibilityValue(String(model.report.urbanGPUFrames))
                     }
-                    Text(urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
+                    if street{
+                        HStack{
+                            Text("Street triangles \(model.report.streetTriangles)")
+                                .accessibilityIdentifier("v15-street-triangles")
+                                .accessibilityValue(String(model.report.streetTriangles))
+                            Spacer()
+                            Text("Solids \(model.report.streetSolids)")
+                                .accessibilityIdentifier("v15-street-solids")
+                                .accessibilityValue(String(model.report.streetSolids))
+                        }
+                        Text("Street GPU frames \(model.report.streetGPUFrames)")
+                            .accessibilityIdentifier("v15-street-frames")
+                            .accessibilityValue(String(model.report.streetGPUFrames))
+                    }
+                    Text(street ? "原始街景设施与地形支撑试验；正式世界未改变。":urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }
                 .font(.caption.monospacedDigit())
                 .padding(14)

@@ -1,0 +1,85 @@
+name: V15 street runtime and simulator validation (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15StreetPilot*.swift'
+      - 'Tests/Native/StreetPilotReaderHarness/main.swift'
+      - 'Tests/Native/StreetPilotCompositionHarness/main.swift'
+      - 'Tests/Native/UITests/V15StreetPilotUITests.swift'
+      - 'Tools/WorldCompiler/verify_v15_street_pilot.py'
+      - '.github/workflows/v15-street-pilot-runtime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-supported-street-pilot
+          run-id: 47999922604
+          github-token: ${{ github.token }}
+          path: Build/V15StreetPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          run-id: 47997406072
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: python3 -m pip install 'shapely>=2.1,<2.2' 'numpy>=1.26,<3'
+      - run: python3 Tools/WorldCompiler/verify_v15_street_pilot.py Build/V15StreetPilot Build/V14VerifiedWorld --base Build/V15UrbanPilot
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15UrbanPilot.cpp -o /tmp/v15-street-native
+          read X Z < <(python3 -c 'import json;print(*json.load(open("Build/V15StreetPilot/Urban/urban.json"))["spawn"])')
+          /tmp/v15-street-native Build/V15StreetPilot/Urban "$X" "$Z" Build/V15StreetPilot/Street
+      - run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15UrbanPilotPack.swift" "$SRC/NYCV15StreetPilotPack.swift" Tests/Native/StreetPilotReaderHarness/main.swift -o /tmp/v15-street-reader
+          /tmp/v15-street-reader Build/V15StreetPilot
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
+          swiftc -O $COMMON Tests/Native/StreetPilotCompositionHarness/main.swift -o /tmp/v15-street-composition
+          /tmp/v15-street-composition Build/V15StreetPilot
+  simulator:
+    needs: reader
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-supported-street-pilot
+          run-id: 47999922604
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15StreetPilot
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V15StreetDerived -resultBundlePath Build/V15Street.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15StreetPilotUITests/testSurveyStreetPilot test
+      - if: always()
+        run: |
+          mkdir -p Build/V15StreetEvidence
+          if [ -d Build/V15Street.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/V15Street.xcresult > Build/V15StreetEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/V15Street.xcresult --output-path Build/V15StreetEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-street-pilot-simulator-evidence
+          path: Build/V15StreetEvidence/
+          if-no-files-found: warn
+          retention-days: 14

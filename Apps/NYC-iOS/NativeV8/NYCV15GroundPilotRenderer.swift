@@ -17,6 +17,10 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         var buildingTriangles:Int=0
         var padTriangles:Int=0
         var urbanGPUFrames:Int=0
+        var streetTriangles:Int=0
+        var streetInstances:Int=0
+        var streetSolids:Int=0
+        var streetGPUFrames:Int=0
     }
     private struct Uniform{
         var matrix:simd_float4x4
@@ -24,18 +28,21 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     }
     private struct GPUCell{
         let road:MTLBuffer
-        let terrain,index:MTLBuffer?
+        let terrain,index,street:MTLBuffer?
         let roadCount,indexCount:Int
         let triangles,buildingTriangles,padTriangles:Int
+        let streetTriangles,streetInstances,streetSolids:Int
     }
-    private let worker:V15GroundPilotWorker
+    private let worker:V15PilotRuntimeWorker
     private let urban:Bool
+    private let street:Bool
     private let input=NSLock()
     private let owner=NSLock()
     private let inFlight=DispatchSemaphore(value:2)
     private let gpuReceiptLock=NSLock()
     private var completedGPUFrames=0
     private var completedUrbanFrames=0
+    private var completedStreetFrames=0
     private var submittedGeneration:UInt64=1
     private var completedGeneration:UInt64=0
     private var movement=SIMD2<Double>.zero
@@ -54,8 +61,9 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private var last=0.0
     private var lastReport=0.0
     private let report:(Report)->Void
-    init(root:URL,urban:Bool=false,report:@escaping(Report)->Void){
-        self.report=report;self.urban=urban;worker=V15GroundPilotWorker(root:root,urban:urban)
+    init(root:URL,urban:Bool=false,street:Bool=false,report:@escaping(Report)->Void){
+        self.report=report;self.urban=urban || street;self.street=street
+        worker=V15PilotRuntimeWorker(root:root,urban:urban || street,street:street)
         super.init()
         world=nyc_world_create()
         if world==nil{failure="Native world allocation failed"}
@@ -98,7 +106,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             return device.makeBuffer(bytes:base,length:rows.count*MemoryLayout<T>.stride,options:.storageModeShared)
         }
     }
-    private func spawn(_ cell:V15GroundPilotSource.Cell,world:OpaquePointer)->Bool{
+    private func spawn(_ cell:V15PilotRuntimeCell,world:OpaquePointer)->Bool{
         if let start=cell.spawn{
             guard nyc_world_restore_observer(world,start.x,start.y) != 0 else{return false}
             nyc_world_reset_walk(world,0);spawned=true;return true
@@ -117,7 +125,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         spawned=true
         return true
     }
-    private func install(_ cell:V15GroundPilotSource.Cell,device:MTLDevice,world:OpaquePointer)->Bool{
+    private func install(_ cell:V15PilotRuntimeCell,device:MTLDevice,world:OpaquePointer)->Bool{
         // Background survey is a visual reference only. Native collision
         // receives the exact prepared source contact triangles, not DEM ocean
         // or arbitrary land coverage.
@@ -128,16 +136,21 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
                   let i=upload(b.indices,device:device) else{return false}
             terrain=t;index=i;indexCount=b.indices.count
         }
+        var streetBuffer:MTLBuffer?
+        if let layer=cell.street,!layer.visual.isEmpty{
+            guard let b=upload(layer.visual,device:device) else{return false}
+            streetBuffer=b
+        }
         let v=cell.contact
         var tris=[NYCGroundTriangle]();tris.reserveCapacity(v.count/3)
         for i in stride(from:0,to:v.count,by:3){
             let a=v[i],b=v[i+1],c=v[i+2]
             tris.append(NYCGroundTriangle(ax:a.x,ay:a.y,az:a.z,bx:b.x,by:b.y,bz:b.z,cx:c.x,cy:c.y,cz:c.z))
         }
-        let boxes=(cell.urban?.boxes ?? []).map{b in
+        let boxes=cell.boxes.map{b in
             NYCObstacle(x:b.x,z:b.z,halfX:b.halfX,halfZ:b.halfZ,yaw:b.yaw)
         }
-        let air=(cell.urban?.air ?? []).map{a in
+        let air=cell.air.map{a in
             NYCAirObstacle(x:a.box.x,z:a.box.z,halfX:a.box.halfX,halfZ:a.box.halfZ,yaw:a.box.yaw,minY:a.minY,maxY:a.maxY)
         }
         guard !tris.isEmpty,V8PhysicsBridge.installComplete(world:world,id:cell.id,boxes:boxes,triangles:tris,air:air,surveyed:true) else{return false}
@@ -146,7 +159,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             return false
         }
         submittedGeneration &+= 1
-        gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,roadCount:cell.visual.count,indexCount:indexCount,triangles:cell.visual.count/3,buildingTriangles:cell.buildingTriangles,padTriangles:cell.padTriangles)
+        gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,street:streetBuffer,roadCount:cell.visual.count,indexCount:indexCount,triangles:cell.visual.count/3+cell.streetTriangles,buildingTriangles:cell.buildingTriangles,padTriangles:cell.padTriangles,streetTriangles:cell.streetTriangles,streetInstances:cell.streetInstances,streetSolids:cell.streetSolids)
         return true
     }
     private func perspective(aspect:Float)->simd_float4x4{
@@ -167,8 +180,18 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         guard now-lastReport>=0.25 else{return}
         lastReport=now
         let walk=world.map{nyc_world_walk_stats($0)} ?? NYCWalkStats()
-        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames,generation=completedGeneration;gpuReceiptLock.unlock()
-        let r=Report(status:status,ready:ready && frames>0 && generation==submittedGeneration && (!urban || (urbanFrames>0 && gpu.values.contains{$0.buildingTriangles>0} && gpu.values.contains{$0.padTriangles>0})),cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames,buildingTriangles:gpu.values.reduce(0){$0+$1.buildingTriangles},padTriangles:gpu.values.reduce(0){$0+$1.padTriangles},urbanGPUFrames:urbanFrames)
+        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames,streetFrames=completedStreetFrames,generation=completedGeneration;gpuReceiptLock.unlock()
+        let streetTriangles=gpu.values.reduce(0){$0+$1.streetTriangles}
+        // A valid cell may have no selected furniture or building. Require
+        // actual current-generation GPU receipts for readiness, not an
+        // arbitrary object count that could freeze movement in empty cells.
+        let r=Report(status:status,ready:ready && frames>0 && generation==submittedGeneration,
+                     cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,
+                     distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames,
+                     buildingTriangles:gpu.values.reduce(0){$0+$1.buildingTriangles},
+                     padTriangles:gpu.values.reduce(0){$0+$1.padTriangles},urbanGPUFrames:urbanFrames,
+                     streetTriangles:streetTriangles,streetInstances:gpu.values.reduce(0){$0+$1.streetInstances},
+                     streetSolids:gpu.values.reduce(0){$0+$1.streetSolids},streetGPUFrames:streetFrames)
         DispatchQueue.main.async{[report] in report(r)}
     }
     func draw(in view:MTKView){
@@ -213,7 +236,8 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         }
         if let next=requested.first(where:{gpu[$0]==nil}),ledger.request(next){worker.request(next)}
         let ready=spawned && ledger.ready(demand) && demand.count==9
-        if ready,enabled{
+        gpuReceiptLock.lock();let currentFrame=completedGeneration==submittedGeneration;gpuReceiptLock.unlock()
+        if ready,enabled,currentFrame{
             let dx=move.x*cos(angle)-move.y*sin(angle),dz=move.x*sin(angle)+move.y*cos(angle)
             let q=region.movement(x:before.x,z:before.z,dx:dx,dz:dz)
             // Full analog input would run; diagnostic mode uses walk speed.
@@ -251,16 +275,22 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:1)
             encoder.setVertexBuffer(g.road,offset:0,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:g.roadCount)
+            if let street=g.street,g.streetTriangles>0{
+                encoder.setVertexBuffer(street,offset:0,index:0)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:g.streetTriangles*3)
+            }
         }
         encoder.endEncoding();command.present(drawable)
         let permits=inFlight
         let urbanGeometry=urban && gpu.values.contains{$0.buildingTriangles>0} && gpu.values.contains{$0.padTriangles>0}
+        let streetGeometry=street && gpu.values.contains{$0.streetTriangles>0 && $0.street != nil}
         let generation=submittedGeneration
         command.addCompletedHandler{[weak self] buffer in
             defer{permits.signal()}
             guard buffer.status == .completed,let self else{return}
             self.gpuReceiptLock.lock();self.completedGPUFrames+=1
             if urbanGeometry{self.completedUrbanFrames+=1}
+            if streetGeometry{self.completedStreetFrames+=1}
             self.completedGeneration=max(self.completedGeneration,generation)
             self.gpuReceiptLock.unlock()
         }
