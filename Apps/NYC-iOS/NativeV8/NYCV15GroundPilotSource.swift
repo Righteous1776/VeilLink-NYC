@@ -77,19 +77,19 @@ final class V15GroundPilotSource {
         guard manifest.schema=="nyc-v15-ground-pilot.v1",manifest.status=="diagnostic-only",
               manifest.sourceStaticSHA256=="9e250ad9df8f09d21c7c22cbdb5fc83332cd85ff83a4140b9b8491c34c2218b6",
               manifest.sourceLatticeSHA256=="ecab5f8625b793b8dbb7d695bd2d11b3d30ff03a49ee9d4704e6357f572a6386",
-              manifest.cells==25,(1...3276800).contains(manifest.triangles),
-              let region=V15PilotRegion(minCell:manifest.minCell,maxCell:manifest.maxCell,minMovement:manifest.minMovement,maxMovement:manifest.maxMovement) else{throw Invalid.manifest}
+              let region=V15PilotRegion(minCell:manifest.minCell,maxCell:manifest.maxCell,minMovement:manifest.minMovement,maxMovement:manifest.maxMovement),
+              manifest.cells==region.cellCount,(1...(region.cellCount*131072)).contains(manifest.triangles) else{throw Invalid.manifest}
         let ground=root.appendingPathComponent("Ground",isDirectory:true)
         let elevation=root.appendingPathComponent("Elevation",isDirectory:true)
         _=try Self.checked(ground.appendingPathComponent("alignment-index.json"),maximum:8*1024*1024,digest:manifest.groundIndexSHA256,verify:check)
         _=try Self.checked(elevation.appendingPathComponent("index.json"),maximum:1024*1024,digest:manifest.elevationIndexSHA256,verify:check)
-        _=try Self.checked(elevation.appendingPathComponent("height.bin"),maximum:1024*1024,digest:manifest.elevationBinarySHA256,verify:check)
+        _=try Self.checked(elevation.appendingPathComponent("height.bin"),maximum:2*1024*1024,digest:manifest.elevationBinarySHA256,verify:check)
         let data=try Self.checked(ground.appendingPathComponent("materials.json"),maximum:8*1024*1024,digest:manifest.materialsSHA256,verify:check)
         let table=try JSONDecoder().decode([V11MaterialDescriptor].self,from:data)
         guard !table.isEmpty,table.count<=65535,table.allSatisfy(\.valid) else{throw Invalid.resource}
         let p=try V15AlignedGroundPack(directory:ground,verify:check)
         let a=try V15ElevationAtlas(directory:elevation,cacheTiles:9,verify:check)
-        guard p.tileCount==25,a.tileCount==25,a.spacing==1 else{throw Invalid.resource}
+        guard p.tileCount==region.cellCount,a.tileCount==region.cellCount,a.spacing==1 else{throw Invalid.resource}
         let city=urban ? try V15UrbanPilotPack(root:root,groundManifest:manifestBytes,verify:check):nil
         self.region=region;triangleCount=city?.triangleCount ?? manifest.triangles;pack=p;atlas=a;materials=table;self.urban=city
     }

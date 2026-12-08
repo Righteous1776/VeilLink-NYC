@@ -6,10 +6,12 @@ struct V15PilotRegion:Equatable{
     let minCell,maxCell:Int
     let minMovement,maxMovement:Double
     init?(minCell:Int,maxCell:Int,minMovement:Double,maxMovement:Double){
-        guard minCell == -2,maxCell == 2,minMovement == -64,maxMovement == 128 else{return nil}
+        guard [2,4].contains(maxCell),minCell == -maxCell,
+              minMovement == Double((minCell+1)*64),maxMovement == Double(maxCell*64) else{return nil}
         self.minCell=minCell;self.maxCell=maxCell
         self.minMovement=minMovement;self.maxMovement=maxMovement
     }
+    var cellCount:Int{(maxCell-minCell+1)*(maxCell-minCell+1)}
     func contains(_ id:V8CellID)->Bool{
         (minCell...maxCell).contains(Int(id.x)) && (minCell...maxCell).contains(Int(id.z))
     }

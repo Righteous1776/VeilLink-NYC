@@ -10,6 +10,13 @@ precondition(region.demand(x:9999,z:0).isEmpty)
 precondition(region.movement(x:127.8,z:0,dx:1,dz:1)==SIMD2(0,1))
 precondition(region.movement(x:-63.8,z:0,dx:1,dz:-1)==SIMD2(1,-1))
 precondition(region.movement(x:Double.nan,z:0,dx:1,dz:1) == .zero)
+let expanded=V15PilotRegion(minCell:-4,maxCell:4,minMovement:-192,maxMovement:256)!
+precondition(expanded.cellCount==81 && region.cellCount==25)
+precondition(expanded.demand(x:-191,z:-191).count==9)
+precondition(expanded.demand(x:255,z:255).count==9)
+precondition(expanded.movement(x:255.8,z:0,dx:1,dz:1)==SIMD2(0,1))
+precondition(V15PilotRegion(minCell:-4,maxCell:4,minMovement:-256,maxMovement:256)==nil)
+precondition(V15PilotRegion(minCell:-8,maxCell:8,minMovement:-448,maxMovement:512)==nil)
 var state=V15PilotResidency(budget:100,perJob:30)
 let a=near[0],b=near[1],c=near[2]
 precondition(state.request(a) && state.charged==30)

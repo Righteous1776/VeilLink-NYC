@@ -111,7 +111,10 @@ final class V15UrbanPilotPack{
         guard data.count==n else{throw Invalid.extent}
         return data
     }
+    private struct GroundExtent:Decodable{let minCell,maxCell,cells:Int;let minMovement,maxMovement:Double}
     init(root:URL,groundManifest:Data,verify:((Data,String)->Bool)?=nil)throws{
+        let extent=try JSONDecoder().decode(GroundExtent.self,from:groundManifest)
+        guard let region=V15PilotRegion(minCell:extent.minCell,maxCell:extent.maxCell,minMovement:extent.minMovement,maxMovement:extent.maxMovement),extent.cells==region.cellCount else{throw Invalid.manifest}
         let dir=root.appendingPathComponent("Urban",isDirectory:true)
         let data=try Self.read(dir.appendingPathComponent("urban.json"),maximum:1024*1024)
         let i=try JSONDecoder().decode(Index.self,from:data)
@@ -122,13 +125,13 @@ final class V15UrbanPilotPack{
               Self.digestOK(i.sourceGroundManifestSHA256),check(groundManifest,i.sourceGroundManifestSHA256),
               Self.digestOK(i.sourceDomainAuditSHA256),(1...10000).contains(i.districtGroups),
               (i.districtGroups...100000).contains(i.districtComponents),
-              (0...100000).contains(i.regionalUnresolvedGroups),i.cells.count==25,
+              (0...100000).contains(i.regionalUnresolvedGroups),i.cells.count==region.cellCount,
               i.spawn.count==2,i.spawn.allSatisfy({$0.isFinite && (5...59).contains($0)}) else{throw Invalid.index}
         var map=[V8CellID:Row](),groups=Set<Int>()
         var visual=0,contact=0,ground=0,air=0,buildings=0,pads=0
         for r in i.cells{
             let id=V8CellID(x:r.x,z:r.z)
-            guard (-2...2).contains(r.x),(-2...2).contains(r.z),map[id]==nil,
+            guard region.contains(id),map[id]==nil,
                   r.file=="\(r.x)_\(r.z).urb",Self.digestOK(r.sha256),
                   (1...131072).contains(r.visualTriangles),(1...r.visualTriangles).contains(r.contactTriangles),
                   (0...8000).contains(r.groundBoxes),(r.groundBoxes...8000).contains(r.airBoxes),

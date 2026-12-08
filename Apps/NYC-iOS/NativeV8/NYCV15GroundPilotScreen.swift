@@ -14,8 +14,9 @@ private struct V15GroundPilotMetalView:UIViewRepresentable{
     let urban:Bool
     let street:Bool
     let slope:Bool
+    let expanded:Bool
     func makeCoordinator()->V15GroundPilotRenderer{
-        let directory=slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
+        let directory=expanded ? "NativeWorld/V15ExpandedUrban" : slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
         let root=Bundle.main.bundleURL.appendingPathComponent(directory,isDirectory:true)
         return V15GroundPilotRenderer(root:root,urban:urban,street:street){[weak model] r in model?.report=r}
     }
@@ -40,6 +41,7 @@ struct V15GroundPilotScreen:View {
     var urban:Bool=false
     var street:Bool=false
     var slope:Bool=false
+    var expanded:Bool=false
     @StateObject private var model=V15GroundPilotModel()
     @Environment(\.scenePhase) private var phase
     private func arrow(_ name:String,x:Double,z:Double)->some View{
@@ -56,10 +58,10 @@ struct V15GroundPilotScreen:View {
     }
     var body:some View{
         ZStack{
-            V15GroundPilotMetalView(model:model,urban:urban || street || slope,street:street,slope:slope).ignoresSafeArea()
+            V15GroundPilotMetalView(model:model,urban:urban || street || slope || expanded,street:street,slope:slope,expanded:expanded).ignoresSafeArea()
             VStack{
                 VStack(alignment:.leading,spacing:7){
-                    Text(slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
+                    Text(expanded ? "V15 · Expanded Urban Lab":slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
                         .accessibilityIdentifier("v15-pilot-status")
@@ -79,7 +81,7 @@ struct V15GroundPilotScreen:View {
                         .accessibilityIdentifier("v15-pilot-gpu")
                     Text("GPU frames \(model.report.gpuFrames)")
                         .accessibilityIdentifier("v15-pilot-frames")
-                    if urban || street || slope{
+                    if urban || street || slope || expanded{
                         Text("Building triangles \(model.report.buildingTriangles)")
                             .accessibilityIdentifier("v15-urban-buildings")
                             .accessibilityValue(String(model.report.buildingTriangles))
