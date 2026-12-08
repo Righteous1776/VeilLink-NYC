@@ -4,8 +4,8 @@ import MetalKit
 import SwiftUI
 import simd
 
-/// Real multi-cell diagnostic. One owner, one GPU command in flight, one
-/// synchronous resource transfer per draw. No player or production state.
+/// Real multi-cell diagnostic. One native/Metal publication owner, one
+/// asynchronous preparation ticket, one GPU command in flight.
 private final class V15RoadStreamModel:ObservableObject{
     @Published var target=0
     @Published var status="Opening road stream"
@@ -20,6 +20,11 @@ private final class V15RoadStreamModel:ObservableObject{
     @Published var loads=0
     @Published var releases=0
     @Published var probes=0
+    @Published var prepared=0
+    @Published var discarded=0
+    @Published var preparationMaxMS=0
+    @Published var installMaxMS=0
+    @Published var framesDuringPreparation=0
 }
 private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
     private struct Center:Decodable{let x,z:Int32;let peakEstimate:Int}
@@ -38,6 +43,11 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
         case native(V8CellID,Int,Double,Double,Double)
     }
     private enum Invalid:Error{case fixture,device,geometry,contact,budget,ownership}
+    private enum Prepared{
+        case contact(Data,Int)
+        case gpu(V15IndexedRoadGPU)
+    }
+    private let worker=V15RoadAsyncMailbox<Prepared>()
     private let model:V15RoadStreamModel
     private var root:URL?
     private var nearPack:V15IndexedRoadPack?
@@ -57,7 +67,8 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
     private var frame:UInt64=0
     private var height:Float=0
     init(model:V15RoadStreamModel){self.model=model}
-    deinit{if let world{nyc_world_destroy(world)}}
+    deinit{worker.close();if let world{nyc_world_destroy(world)}}
+    func close(){worker.close();failed=true}
     private static func hash(_ d:Data)->String{
         SHA256.hash(data:d).map{String(format:"%02x",$0)}.joined()
     }
@@ -126,14 +137,38 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
         let r=nyc_world_physics_memory(w,id.x,id.z)
         return Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
     }
-    private func load(_ ticket:V15RoadStreamLedger.Load,device:MTLDevice,view:MTKView)throws->(Resource,Int){
+    private func prepare(_ ticket:V15RoadStreamLedger.Load,device:MTLDevice,view:MTKView)throws{
         let k=ticket.key,id=k.cell
-        guard let root,let w=world,let count=counts[k] else{throw Invalid.fixture}
-        if k.kind == .contact{
-            guard let row=contacts[id],row.triangles==count,MemoryLayout<NYCGroundTriangle>.stride==36,
+        guard let root,let count=counts[k] else{throw Invalid.fixture}
+        // All captures are immutable for the lifetime of this ticket.
+        // MTKView and NYCWorld are deliberately not captured.
+        let row=contacts[id],pack=k.kind == .near ? nearPack:farPack
+        let color=view.colorPixelFormat,depth=view.depthStencilPixelFormat
+        guard worker.begin(token:ticket.token,work:{
+            if k.kind == .contact{
+                guard let row,row.triangles==count else{throw Invalid.contact}
+                let raw=try Self.read(root.appendingPathComponent("Contact/"+row.file),limit:131072*36)
+                guard raw.count==row.bytes,Self.hash(raw)==row.sha256,raw.count*2<=ticket.staging else{throw Invalid.contact}
+                return .contact(raw,count)
+            }
+            guard let cell=try pack?.loadRenderOnly(id),cell.triangles==count,cell.contact.isEmpty else{throw Invalid.geometry}
+            let pageScratch=cell.pages.map{$0.triangles*36}.max() ?? 0
+            guard cell.renderBytes+pageScratch<=ticket.staging else{throw Invalid.budget}
+            // Metal device buffer creation is independent of the render
+            // encoder and native world. Publish only after this returns.
+            let gpu=try V15IndexedRoadGPU(cell:cell,device:device,color:color,depth:depth,limit:ticket.finalLimit)
+            return .gpu(gpu)
+        }) else{throw Invalid.ownership}
+    }
+    private func install(_ prepared:Prepared,ticket:V15RoadStreamLedger.Load)throws->(Resource,Int){
+        let id=ticket.key.cell
+        switch prepared{
+        case .gpu(let gpu):
+            guard ticket.key.kind != .contact,gpu.allocatedBytes<=ticket.finalLimit else{throw Invalid.budget}
+            return (.gpu(gpu),gpu.allocatedBytes)
+        case .contact(let raw,let count):
+            guard ticket.key.kind == .contact,let w=world,MemoryLayout<NYCGroundTriangle>.stride==36,
                   nyc_world_physics_memory(w,id.x,id.z).present==0 else{throw Invalid.contact}
-            let raw=try Self.read(root.appendingPathComponent("Contact/"+row.file),limit:131072*36)
-            guard raw.count==row.bytes,Self.hash(raw)==row.sha256,raw.count*2<=ticket.staging else{throw Invalid.contact}
             let p=UnsafeMutablePointer<NYCGroundTriangle>.allocate(capacity:count)
             defer{p.deallocate()}
             raw.withUnsafeBytes{b in UnsafeMutableRawPointer(p).copyMemory(from:b.baseAddress!,byteCount:b.count)}
@@ -151,14 +186,38 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
                 }
             }
             throw Invalid.contact
+
         }
-        let pack=k.kind == .near ? nearPack:farPack
-        guard let cell=try pack?.loadRenderOnly(id),cell.triangles==count,cell.contact.isEmpty else{throw Invalid.geometry}
-        // This allowance is modeled, not a measured allocator peak.
-        let pageScratch=cell.pages.map{$0.triangles*36}.max() ?? 0
-        guard cell.renderBytes+pageScratch<=ticket.staging else{throw Invalid.budget}
-        let gpu=try V15IndexedRoadGPU(cell:cell,device:device,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat,limit:ticket.finalLimit)
-        return (.gpu(gpu),gpu.allocatedBytes)
+    }
+    /// Keep the reservation until this function has consumed the prepared
+    /// result. Stale contact is never installed and stale GPU is dropped.
+    private func consume(_ l:inout V15RoadStreamLedger)throws{
+        guard let ticket=l.pending else{return}
+        var completion=worker.take()
+        guard completion != nil else{return}
+        guard completion!.token==ticket.token else{throw Invalid.ownership}
+        model.prepared+=1
+        model.preparationMaxMS=max(model.preparationMaxMS,Int(completion!.elapsedNanoseconds/1_000_000))
+        let wanted=l.demand.valid && (l.demand.required.contains(ticket.key) || l.demand.optional.contains(ticket.key))
+        if !wanted{
+            completion=nil
+            guard l.fail(ticket) else{throw Invalid.ownership}
+            model.discarded+=1
+            return
+        }
+        let start=DispatchTime.now().uptimeNanoseconds
+        do{
+            let (resource,bytes)=try install(completion!.result.get(),ticket:ticket)
+            completion=nil
+            resources[ticket.token]=resource
+            guard l.complete(ticket,actualBytes:bytes) else{throw Invalid.ownership}
+            model.loads+=1
+            model.installMaxMS=max(model.installMaxMS,Int((DispatchTime.now().uptimeNanoseconds-start)/1_000_000))
+        }catch{
+            completion=nil
+            _=l.fail(ticket)
+            throw error
+        }
     }
     private func release(_ a:V15RoadStreamLedger.Allocation)throws{
         guard let resource=resources.removeValue(forKey:a.token) else{throw Invalid.ownership}
@@ -207,17 +266,11 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
                 planner=p
             }
             try drain(&l)
+            try consume(&l)
             if let ticket=l.begin(){
                 model.peak=max(model.peak,l.charged)
-                do{
-                    let (resource,bytes)=try load(ticket,device:device,view:view)
-                    resources[ticket.token]=resource
-                    guard l.complete(ticket,actualBytes:bytes) else{throw Invalid.ownership}
-                    model.loads+=1
-                }catch{
-                    _=l.fail(ticket)
-                    throw error
-                }
+                do{try prepare(ticket,device:device,view:view)}
+                catch{_=l.fail(ticket);throw error}
             }
             try drain(&l)
             try validateContacts(l)
@@ -241,6 +294,7 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
             guard l.submit(frame:frame,tokens:Set(draw.map(\.token))) else{throw Invalid.ownership}
             ledger=l;inFlight=true
             let completed=frame,generation=model.generation,ready=l.ready,triangles=tris
+            let preparing=l.pending != nil,target=selected
             command.present(drawable)
             command.addCompletedHandler{[weak self] b in
                 let success=b.status == .completed
@@ -251,7 +305,8 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
                     self.ledger=l
                     if !success{self.stop(Invalid.device);return}
                     self.model.triangles=triangles
-                    if ready && generation==self.model.generation{
+                    if preparing{self.model.framesDuringPreparation+=1}
+                    if ready && generation==self.model.generation && target==self.model.target{
                         self.model.renderedGeneration=generation;self.model.status="Complete halo rendered"
                     }
                 }
@@ -267,7 +322,7 @@ private struct V15RoadStreamView:UIViewRepresentable{
         let v=MTKView();context.coordinator.configure(v);v.delegate=context.coordinator;return v
     }
     func updateUIView(_ view:MTKView,context:Context){}
-    static func dismantleUIView(_ view:MTKView,coordinator:V15RoadStreamRenderer){view.isPaused=true;view.delegate=nil}
+    static func dismantleUIView(_ view:MTKView,coordinator:V15RoadStreamRenderer){view.isPaused=true;view.delegate=nil;coordinator.close()}
 }
 struct V15RoadStreamScreen:View{
     @StateObject private var model=V15RoadStreamModel()
@@ -289,6 +344,11 @@ struct V15RoadStreamScreen:View{
                 metric("Releases","v15-stream-releases",model.releases)
                 metric("Height probes","v15-stream-probes",model.probes)
                 metric("Peak modeled bytes","v15-stream-peak",model.peak)
+                metric("Prepared","v15-stream-prepared",model.prepared)
+                metric("Discarded","v15-stream-discarded",model.discarded)
+                metric("Prepare max ms","v15-stream-prepare-ms",model.preparationMaxMS)
+                metric("Install max ms","v15-stream-install-ms",model.installMaxMS)
+                metric("Frames during preparation","v15-stream-loading-frames",model.framesDuringPreparation)
                 HStack{
                     Button("Region A"){model.target=0}.accessibilityIdentifier("v15-stream-a")
                     Button("Region B"){model.target=1}.accessibilityIdentifier("v15-stream-b")

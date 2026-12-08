@@ -1,0 +1,3 @@
+# V15 asynchronous road preparation
+
+Reuse the fixed 12-cell fixture. One worker reads/authenticates contact or decodes and uploads render-only indexed pages, while the serial renderer can submit frames. Native installation and contact probes remain owner-only; completed GPU objects transfer to the owner. One pending ticket remains charged until completion is consumed or discarded; stale contact never installs. Closing the mailbox prevents later publication. Report maximum worker and owner installation durations and completed frames while a ticket is pending. The 32 MiB staging model remains provisional and is not process RSS; native install still synchronous. No IPA, no main world activation.

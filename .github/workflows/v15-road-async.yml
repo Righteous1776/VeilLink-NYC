@@ -1,0 +1,20 @@
+name: V15 async road preparation mailbox (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadAsyncMailbox.swift'
+      - 'Tests/Native/RoadAsyncHarness/main.swift'
+      - '.github/workflows/v15-road-async.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RoadAsyncMailbox.swift Tests/Native/RoadAsyncHarness/main.swift -o /tmp/v15-road-async
+          /tmp/v15-road-async

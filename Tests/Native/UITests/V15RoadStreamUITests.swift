@@ -13,6 +13,8 @@ final class V15RoadStreamUITests:XCTestCase{
             XCTAssertGreaterThanOrEqual(value("v15-stream-near"),9)
             XCTAssertGreaterThan(value("v15-stream-triangles"),0)
             XCTAssertGreaterThan(value("v15-stream-probes"),0)
+            XCTAssertGreaterThanOrEqual(value("v15-stream-prepared"),value("v15-stream-loads"))
+            XCTAssertGreaterThan(value("v15-stream-loading-frames"),0)
             XCTAssertLessThanOrEqual(value("v15-stream-peak"),128*1024*1024)
             let a=XCTAttachment(screenshot:app.screenshot());a.name="RoadHalo-\(n)";a.lifetime = .keepAlways;add(a)
         }
