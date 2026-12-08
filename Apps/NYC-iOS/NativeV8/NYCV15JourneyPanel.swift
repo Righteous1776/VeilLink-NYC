@@ -8,6 +8,12 @@ struct V15JourneyPanel: View {
     let destination: SIMD2<Double>
     let language: V14Language
     let street: (SIMD2<Double>) -> String
+    let observation: V15TransitObservation?
+    let progress: V15JourneyProgress?
+    let error: String?
+    let start: (V15JourneyPlan) -> Void
+    let confirm: () -> Void
+    let cancel: () -> Void
     let preview: (V15JourneyPlan?) -> Void
     let navigate: (SIMD2<Double>) -> Void
     let close: () -> Void
@@ -57,6 +63,13 @@ struct V15JourneyPanel: View {
                 }
                 ScrollView{
                     VStack(alignment:.leading,spacing:8){
+                        if let error{
+                            Text(error).font(.caption2).foregroundColor(.orange)
+                            Button(tr("Reset saved guide","重置保存的导览"),action:cancel).buttonStyle(V10HUDButtonStyle())
+                        }
+                        if let progress{
+                            active(progress)
+                        }else{
                         Text(street(destination)).font(.caption.bold()).lineLimit(2)
                         Picker(tr("Order","排序"),selection:$order){
                             ForEach(V15JourneyOrder.allCases,id:\.self){item in Text(name(item)).tag(item)}
@@ -87,6 +100,11 @@ struct V15JourneyPanel: View {
                         }
                         if choices.indices.contains(selected){
                             itinerary(choices[selected])
+                            Button{start(choices[selected])}label:{
+                                Label(tr("Start station guide","开始站点导览"),systemImage:"location.fill")
+                                    .frame(maxWidth:.infinity,minHeight:44)
+                            }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.map.journey.start")
+                        }
                         }
                         Text(tr("Fictional lines. Access and transfers are straight-line estimates, not walking routes. Boarding and live timetables are not part of this planner.",
                                 "虚构游戏线路。接驳与换乘距离为直线估算，不代表步行路线。本规划器不执行乘车或提供实时班次。"))
@@ -96,7 +114,8 @@ struct V15JourneyPanel: View {
             }.frame(width:278)
         }
         .accessibilityIdentifier("nyc.map.journey.panel")
-        .onAppear{replan()}
+        .onAppear{if let progress{preview(progress.plan)}else{replan()}}
+        .onChange(of:progress?.plan){plan in if let plan{preview(plan)}else{replan()}}
         .onChange(of:order){_ in replan()}
         .onChange(of:rides){_ in replan()}
         .onChange(of:destination){_ in replan()}
@@ -136,6 +155,61 @@ struct V15JourneyPanel: View {
         }
     }
 
+    private func liveStatus(_ row:V15JourneyLeg)->String{
+        switch observation?.status(for:row) ?? .unobserved{
+        case .unobserved:return tr("No current observation","暂无当前车辆观测")
+        case .noVisibleService:return tr("No matching local bus","附近无已确认同线路公交")
+        case .localService(let count):return tr("\(count) local buses on line","\(count) 辆本地线路公交")
+        case .atStop(let count):return tr("\(count) stopped at origin","\(count) 辆停靠起站")
+        case .openDoors(let count):return tr("\(count) at origin with open doors","\(count) 辆在起站开门")
+        }
+    }
+
+    private func phaseTitle(_ phase:V15JourneyPhase)->String{
+        switch phase{
+        case .access:return tr("Go to first stop","前往首站")
+        case .waiting:return tr("Station guide","站点导览")
+        case .transfer:return tr("Go to transfer stop","前往换乘站")
+        case .exit:return tr("Go to final destination","前往最终目的地")
+        case .completed:return tr("Guide completed","导览结束")
+        }
+    }
+
+    private func active(_ value:V15JourneyProgress)->some View{
+        VStack(alignment:.leading,spacing:7){
+            Text(phaseTitle(value.phase)).font(.caption.bold()).foregroundColor(.cyan)
+            Text(tr("Segment \(value.index+1)/\(value.plan.legs.count)","第 \(value.index+1)/\(value.plan.legs.count) 段"))
+                .font(.caption2)
+            if value.phase != .completed{
+                if let row=value.leg{leg(row)}
+                if let target=value.target{
+                    Button{navigate(target)}label:{
+                        Label(tr("Navigate to guide target","导航至导览目标"),systemImage:"location")
+                            .frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(V10HUDButtonStyle())
+                }
+                if value.phase == .waiting,let row=value.leg{
+                    if let observation,observation.boardingCandidate(for:row,player:SIMD2(pose.x,pose.z)) != nil{
+                        Text(tr("At an open door; player boarding not enabled","已接近开门公交，尚未启用玩家乘车"))
+                            .font(.caption2).foregroundColor(.cyan)
+                    }
+                    Button{navigate(row.destination.position)}label:{
+                        Label(tr("Navigate to arrival stop","导航至到达站"),systemImage:"flag")
+                            .frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(V10HUDButtonStyle())
+                    Button(action:confirm){
+                        Text(tr("Confirm arrival on foot","确认已步行抵达"))
+                            .frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.map.journey.confirm")
+                }
+            }
+            Button(action:cancel){
+                Text(value.phase == .completed ? tr("Close completed guide","关闭已完成导览"):tr("Cancel guide","取消导览"))
+                    .frame(maxWidth:.infinity,minHeight:44)
+            }.buttonStyle(V10HUDButtonStyle())
+        }
+    }
+
     private func leg(_ row:V15JourneyLeg)->some View{
         VStack(alignment:.leading,spacing:3){
             HStack{
@@ -145,6 +219,8 @@ struct V15JourneyPanel: View {
             }
             station(row.origin.position,marker:"A",title:tr("Departure","出发站"))
             station(row.destination.position,marker:"B",title:tr("Arrival","到达站"))
+            Text(liveStatus(row)).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+                .accessibilityIdentifier("nyc.map.journey.live")
         }.padding(7).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
     }
 

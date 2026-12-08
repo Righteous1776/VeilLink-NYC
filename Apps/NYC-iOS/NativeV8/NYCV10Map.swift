@@ -71,6 +71,53 @@ final class V10OfflineMap:ObservableObject {
     @Published private(set) var simulatedStops:[V14SimulatedBusStop]=[]
     @Published private(set) var transitError:String?
     @Published private(set) var transitGuide:V15TransitGuide?
+    @Published private(set) var journeyProgress:V15JourneyProgress?
+    @Published private(set) var journeyError:String?
+    @Published private(set) var transitObservation:V15TransitObservation?
+    private var liveTransit=V15TransitLiveState()
+    private var savedJourney:V15JourneySaved?
+    private let journeyStore=V15JourneyStore(url:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Player/TransitGuide-v1.json"))
+
+    func acceptTransit(_ sample:V15TransitObservation){
+        if liveTransit.accept(sample,at:ProcessInfo.processInfo.systemUptime){transitObservation=sample}
+    }
+
+    func currentTransit()->V15TransitObservation?{
+        liveTransit.current(at:ProcessInfo.processInfo.systemUptime)
+    }
+
+    func startJourney(_ plan:V15JourneyPlan){
+        guard journeyProgress==nil,plan.valid,let transitGuide else{return}
+        let proposed=V15JourneyProgress(plan:plan)
+        guard let resolved=V15JourneySaved(proposed).resolve(V15JourneyNetwork(transitGuide)) else{return}
+        do{try journeyStore.save(resolved);journeyProgress=resolved;journeyError=nil}
+        catch{journeyError="Transit guide: "+String(describing:error)}
+    }
+
+    func cancelJourney(){
+        do{try journeyStore.reset();journeyProgress=nil;savedJourney=nil;journeyError=nil}
+        catch{journeyError="Transit guide: "+String(describing:error)}
+    }
+
+    func confirmJourney(){
+        guard var progress=journeyProgress,let sample=lastQualified else{return}
+        guard progress.confirmArrival(epoch:sample.epoch,frame:sample.frame,position:SIMD2(sample.x,sample.z)) else{
+            journeyError="Reach the arrival stop on foot before confirming";return
+        }
+        do{try journeyStore.save(progress);journeyProgress=progress;journeyError=nil}
+        catch{journeyError="Transit guide: "+String(describing:error)}
+    }
+
+    private func observeJourney(_ sample:V13VisitSample){
+        guard var progress=journeyProgress else{return}
+        let changed=progress.observe(epoch:sample.epoch,frame:sample.frame,position:SIMD2(sample.x,sample.z),
+                                    mode:sample.mode,indoors:sample.indoors,speed:sample.speed)
+        if changed{
+            do{try journeyStore.save(progress);journeyError=nil}
+            catch{journeyError="Transit guide: "+String(describing:error);return}
+        }
+        journeyProgress=progress
+    }
     @Published private(set) var waypoint:SIMD2<Double>?
     @Published private(set) var route:V10Route?
     @Published private(set) var navigationText="Choose destination"
@@ -107,6 +154,7 @@ final class V10OfflineMap:ObservableObject {
     func observe(_ sample:V13VisitSample){
         if let last=lastQualified,(sample.epoch<last.epoch || (sample.epoch==last.epoch && sample.frame<=last.frame)){return}
         lastQualified=sample
+        observeJourney(sample)
         var next=profile
         if sample.indoors{
             guard sample.mode=="walk" else{return}
@@ -147,6 +195,7 @@ final class V10OfflineMap:ObservableObject {
     func resumeMission(pose:V10MapPose){if let mission=profile.mission{routeToMission(mission,pose:pose)}}
     func load(){
         guard !started else{return};started=true
+        do{savedJourney=try journeyStore.load()}catch{journeyError="Transit guide protected: "+String(describing:error)}
         do{profile=try profileStore.load();if let w=profile.waypoint{waypoint=SIMD2(w.x,w.z)}}catch{profileError="Player profile protected: "+String(describing:error)}
         let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
         DispatchQueue.global(qos:.utility).async{[weak self] in
@@ -161,6 +210,10 @@ final class V10OfflineMap:ObservableObject {
                 switch transit{case .success(let stops):self?.simulatedStops=stops;case .failure(let error):self?.transitError=error.localizedDescription}
                 self?.transitGuide=guide
                 if let self{
+                    if let guide,let saved=self.savedJourney{
+                        self.journeyProgress=saved.resolve(V15JourneyNetwork(guide))
+                        if self.journeyProgress==nil{self.journeyError="Saved guide does not match current service; reset to discard"}
+                    }
                     if let mission=self.profile.mission{self.routeToMission(mission,pose:self.lastPose)}
                     else if self.waypoint != nil{self.plan()}
                 }
@@ -432,7 +485,7 @@ struct V10FullMap:View{
                     Spacer()
                     V15TransitMenu(guide:map.transitGuide,pose:pose,language:language,selectedID:shuttleServiceID,
                                    waypoint:map.waypoint,select:showShuttle,clear:{shuttleServiceID=nil})
-                    if map.transitGuide != nil,let target=map.waypoint{
+                    if map.transitGuide != nil,let target=map.journeyProgress?.plan.to ?? map.waypoint{
                         Button{
                             if journeyDestination != nil{journeyDestination=nil;journeyPreview=nil}
                             else{journeyDestination=target;shuttleServiceID=nil}
@@ -482,6 +535,8 @@ struct V10FullMap:View{
                 if let target=journeyDestination,let guide=map.transitGuide,controllerMissionIndex==nil{
                     V15JourneyPanel(guide:guide,pose:pose,destination:target,language:language,
                         street:{map.street(.init(x:$0.x,z:$0.y))},
+                        observation:map.currentTransit(),progress:map.journeyProgress,error:map.journeyError,
+                        start:{map.startJourney($0)},confirm:{map.confirmJourney()},cancel:{map.cancelJourney()},
                         preview:{plan in
                             journeyPreview=plan
                             if let plan,let bounds=V15JourneyBounds(plan){
