@@ -17,10 +17,11 @@ private struct V15GroundPilotMetalView:UIViewRepresentable{
     let expanded:Bool
     let paint:Bool
     let roof:Bool
+    let trees:Bool
     func makeCoordinator()->V15GroundPilotRenderer{
-        let directory=roof ? "NativeWorld/V15DetailedUrban" : paint ? "NativeWorld/V15PaintUrban" : expanded ? "NativeWorld/V15ExpandedUrban" : slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
+        let directory=trees ? "NativeWorld/V15GreenUrban" : roof ? "NativeWorld/V15DetailedUrban" : paint ? "NativeWorld/V15PaintUrban" : expanded ? "NativeWorld/V15ExpandedUrban" : slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
         let root=Bundle.main.bundleURL.appendingPathComponent(directory,isDirectory:true)
-        return V15GroundPilotRenderer(root:root,urban:urban,street:street,paint:paint,roof:roof){[weak model] r in model?.report=r}
+        return V15GroundPilotRenderer(root:root,urban:urban,street:street,paint:paint,roof:roof,trees:trees){[weak model] r in model?.report=r}
     }
     func makeUIView(context:Context)->MTKView{
         let view=MTKView()
@@ -46,6 +47,7 @@ struct V15GroundPilotScreen:View {
     var expanded:Bool=false
     var paint:Bool=false
     var roof:Bool=false
+    var trees:Bool=false
     @StateObject private var model=V15GroundPilotModel()
     @Environment(\.scenePhase) private var phase
     private func arrow(_ name:String,x:Double,z:Double)->some View{
@@ -62,10 +64,10 @@ struct V15GroundPilotScreen:View {
     }
     var body:some View{
         ZStack{
-            V15GroundPilotMetalView(model:model,urban:urban || street || slope || expanded,street:street,slope:slope,expanded:expanded,paint:paint,roof:roof).ignoresSafeArea()
+            V15GroundPilotMetalView(model:model,urban:urban || street || slope || expanded,street:street,slope:slope,expanded:expanded,paint:paint,roof:roof,trees:trees).ignoresSafeArea()
             VStack{
                 VStack(alignment:.leading,spacing:7){
-                    Text(roof ? "V15 · Detailed Urban Lab" : paint ? "V15 · Marked Urban Lab" : expanded ? "V15 · Expanded Urban Lab":slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
+                    Text(trees ? "V15 · Vegetated Urban Lab" : roof ? "V15 · Detailed Urban Lab" : paint ? "V15 · Marked Urban Lab" : expanded ? "V15 · Expanded Urban Lab":slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
                         .accessibilityIdentifier("v15-pilot-status")
@@ -130,6 +132,17 @@ struct V15GroundPilotScreen:View {
                         Text("Roof GPU frames \(model.report.roofGPUFrames)")
                             .accessibilityIdentifier("v15-roof-frames")
                             .accessibilityValue(String(model.report.roofGPUFrames))
+                    }
+                    if trees{
+                        Text("Trees \(model.report.trees)")
+                            .accessibilityIdentifier("v15-tree-count")
+                            .accessibilityValue(String(model.report.trees))
+                        Text("Tree triangles \(model.report.treeTriangles)")
+                            .accessibilityIdentifier("v15-tree-triangles")
+                            .accessibilityValue(String(model.report.treeTriangles))
+                        Text("Tree GPU frames \(model.report.treeGPUFrames)")
+                            .accessibilityIdentifier("v15-tree-frames")
+                            .accessibilityValue(String(model.report.treeGPUFrames))
                     }
                     Text(street ? "原始街景设施与地形支撑试验；正式世界未改变。":urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }

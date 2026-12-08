@@ -26,6 +26,9 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         var roofTriangles:Int=0
         var roofGPUFrames:Int=0
         var roofAirBoxes:Int=0
+        var trees:Int=0
+        var treeTriangles:Int=0
+        var treeGPUFrames:Int=0
     }
     private struct Uniform{
         var matrix:simd_float4x4
@@ -37,6 +40,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         let roadCount,indexCount:Int
         let triangles,buildingTriangles,padTriangles:Int
         let streetTriangles,streetInstances,streetSolids,paintTriangles,roofTriangles,roofAirBoxes:Int
+        let trees:V15TreeGPU.Draw?
     }
     private let worker:V15PilotRuntimeWorker
     private let urban:Bool
@@ -50,6 +54,10 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private var completedStreetFrames=0
     private var completedPaintFrames=0
     private var completedRoofFrames=0
+    private var completedTreeFrames=0
+    private var lastTreeTriangles=0
+    private var treeGPU:V15TreeGPU?
+    private var sharedTreeBytes=0
     private var submittedGeneration:UInt64=1
     private var completedGeneration:UInt64=0
     private var movement=SIMD2<Double>.zero
@@ -68,9 +76,9 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private var last=0.0
     private var lastReport=0.0
     private let report:(Report)->Void
-    init(root:URL,urban:Bool=false,street:Bool=false,paint:Bool=false,roof:Bool=false,report:@escaping(Report)->Void){
+    init(root:URL,urban:Bool=false,street:Bool=false,paint:Bool=false,roof:Bool=false,trees:Bool=false,report:@escaping(Report)->Void){
         self.report=report;self.urban=urban || street;self.street=street
-        worker=V15PilotRuntimeWorker(root:root,urban:urban || street,street:street,paint:paint,roof:roof)
+        worker=V15PilotRuntimeWorker(root:root,urban:urban || street,street:street,paint:paint,roof:roof,trees:trees)
         super.init()
         world=nyc_world_create()
         if world==nil{failure="Native world allocation failed"}
@@ -158,6 +166,11 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             guard let b=upload(layer.visual,device:device) else{return false}
             roofBuffer=b
         }
+        var treeDraw:V15TreeGPU.Draw?
+        if let trees=cell.trees{
+            guard let gpu=treeGPU,let draw=gpu.prepare(trees,device:device) else{return false}
+            treeDraw=draw
+        }
         let v=cell.contact
         var tris=[NYCGroundTriangle]();tris.reserveCapacity(v.count/3)
         for i in stride(from:0,to:v.count,by:3){
@@ -176,7 +189,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             return false
         }
         submittedGeneration &+= 1
-        gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,street:streetBuffer,paint:paintBuffer,roof:roofBuffer,roadCount:cell.visual.count,indexCount:indexCount,triangles:cell.visual.count/3+cell.streetTriangles+cell.paintTriangles+cell.roofTriangles,buildingTriangles:cell.buildingTriangles,padTriangles:cell.padTriangles,streetTriangles:cell.streetTriangles,streetInstances:cell.streetInstances,streetSolids:cell.streetSolids,paintTriangles:cell.paintTriangles,roofTriangles:cell.roofTriangles,roofAirBoxes:cell.roof?.air.count ?? 0)
+        gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,street:streetBuffer,paint:paintBuffer,roof:roofBuffer,roadCount:cell.visual.count,indexCount:indexCount,triangles:cell.visual.count/3+cell.streetTriangles+cell.paintTriangles+cell.roofTriangles,buildingTriangles:cell.buildingTriangles,padTriangles:cell.padTriangles,streetTriangles:cell.streetTriangles,streetInstances:cell.streetInstances,streetSolids:cell.streetSolids,paintTriangles:cell.paintTriangles,roofTriangles:cell.roofTriangles,roofAirBoxes:cell.roof?.air.count ?? 0,trees:treeDraw)
         return true
     }
     private func perspective(aspect:Float)->simd_float4x4{
@@ -197,18 +210,18 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         guard now-lastReport>=0.25 else{return}
         lastReport=now
         let walk=world.map{nyc_world_walk_stats($0)} ?? NYCWalkStats()
-        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames,streetFrames=completedStreetFrames,paintFrames=completedPaintFrames,roofFrames=completedRoofFrames,generation=completedGeneration;gpuReceiptLock.unlock()
+        gpuReceiptLock.lock();let frames=completedGPUFrames,urbanFrames=completedUrbanFrames,streetFrames=completedStreetFrames,paintFrames=completedPaintFrames,roofFrames=completedRoofFrames,treeFrames=completedTreeFrames,generation=completedGeneration;gpuReceiptLock.unlock()
         let streetTriangles=gpu.values.reduce(0){$0+$1.streetTriangles}
         // A valid cell may have no selected furniture or building. Require
         // actual current-generation GPU receipts for readiness, not an
         // arbitrary object count that could freeze movement in empty cells.
         let r=Report(status:status,ready:ready && frames>0 && generation==submittedGeneration,
                      cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,
-                     distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames,
+                     distance:walk.distance,chargedBytes:ledger.charged+sharedTreeBytes,gpuFrames:frames,
                      buildingTriangles:gpu.values.reduce(0){$0+$1.buildingTriangles},
                      padTriangles:gpu.values.reduce(0){$0+$1.padTriangles},urbanGPUFrames:urbanFrames,
                      streetTriangles:streetTriangles,streetInstances:gpu.values.reduce(0){$0+$1.streetInstances},
-                     streetSolids:gpu.values.reduce(0){$0+$1.streetSolids},streetGPUFrames:streetFrames,paintTriangles:gpu.values.reduce(0){$0+$1.paintTriangles},paintGPUFrames:paintFrames,roofTriangles:gpu.values.reduce(0){$0+$1.roofTriangles},roofGPUFrames:roofFrames,roofAirBoxes:gpu.values.reduce(0){$0+$1.roofAirBoxes})
+                     streetSolids:gpu.values.reduce(0){$0+$1.streetSolids},streetGPUFrames:streetFrames,paintTriangles:gpu.values.reduce(0){$0+$1.paintTriangles},paintGPUFrames:paintFrames,roofTriangles:gpu.values.reduce(0){$0+$1.roofTriangles},roofGPUFrames:roofFrames,roofAirBoxes:gpu.values.reduce(0){$0+$1.roofAirBoxes},trees:gpu.values.reduce(0){$0+($1.trees?.sites ?? 0)},treeTriangles:lastTreeTriangles,treeGPUFrames:treeFrames)
         DispatchQueue.main.async{[report] in report(r)}
     }
     func draw(in view:MTKView){
@@ -223,6 +236,16 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         }
         for reply in worker.drain(){
             switch reply{
+            case .vegetation(let shared):
+                guard treeGPU==nil,ledger.entries.isEmpty,ledger.pending==nil,
+                      let library=device.makeDefaultLibrary(),shared.chargedBytes<ledger.budget-ledger.perJob else{
+                    failure="Vegetation shared budget";continue
+                }
+                do{
+                    treeGPU=try V15TreeGPU(device:device,library:library,shared:shared,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat)
+                    sharedTreeBytes=shared.chargedBytes
+                    ledger=V15PilotResidency(budget:ledger.budget-sharedTreeBytes,perJob:ledger.perJob)
+                }catch{failure="Vegetation GPU allocation: "+String(describing:error)}
             case .opened(let r):region=r
             case .failed(let id,let error):
                 if let id{ledger.fail(id)}
@@ -305,12 +328,22 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:g.streetTriangles*3)
             }
         }
+        var treeTriangles=0
+        if let treeGPU{
+            for (id,g) in gpu{
+                if let trees=g.trees{
+                    treeTriangles+=treeGPU.draw(trees,encoder:encoder,matrix:m,observer:SIMD3(Float(s.x),Float(h),Float(s.z)),id:id,time:Float(now.truncatingRemainder(dividingBy:4096)))
+                }
+            }
+        }
+        lastTreeTriangles=treeTriangles
         encoder.endEncoding();command.present(drawable)
         let permits=inFlight
         let urbanGeometry=urban && gpu.values.contains{$0.buildingTriangles>0} && gpu.values.contains{$0.padTriangles>0}
         let streetGeometry=street && gpu.values.contains{$0.streetTriangles>0 && $0.street != nil}
         let paintGeometry=gpu.values.contains{$0.paintTriangles>0 && $0.paint != nil}
         let roofGeometry=gpu.values.contains{$0.roofTriangles>0 && $0.roof != nil}
+        let treeGeometry=treeTriangles>0
         let generation=submittedGeneration
         command.addCompletedHandler{[weak self] buffer in
             defer{permits.signal()}
@@ -320,6 +353,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             if streetGeometry{self.completedStreetFrames+=1}
             if paintGeometry{self.completedPaintFrames+=1}
             if roofGeometry{self.completedRoofFrames+=1}
+            if treeGeometry{self.completedTreeFrames+=1}
             self.completedGeneration=max(self.completedGeneration,generation)
             self.gpuReceiptLock.unlock()
         }

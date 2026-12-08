@@ -1,13 +1,5 @@
 name: V15 detailed city runtime and simulator (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoofRenderPack.swift'
-      - 'Tests/Native/V15DetailedUrban.cpp'
-      - 'Tests/Native/DetailedUrbanHarness/main.swift'
-      - 'Tests/Native/UITests/V15DetailedUrbanUITests.swift'
-      - '.github/workflows/v15-detailed-urban-runtime.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +27,7 @@ jobs:
           /tmp/v15-detailed-native Build/V15DetailedUrban/Urban Build/V15DetailedUrban/Street Build/V15DetailedUrban/Roof
       - run: |
           SRC=Apps/NYC-iOS/NativeV8
-          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift $SRC/NYCV15PaintOverlay.swift $SRC/NYCV15RoofRenderPack.swift"
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift $SRC/NYCV15PaintOverlay.swift $SRC/NYCV15RoofRenderPack.swift $SRC/NYCV15TreePack.swift"
           swiftc -O $COMMON Tests/Native/DetailedUrbanHarness/main.swift -o /tmp/v15-detailed-swift
           /tmp/v15-detailed-swift Build/V15DetailedUrban Build/V15PaintUrban
   simulator:
