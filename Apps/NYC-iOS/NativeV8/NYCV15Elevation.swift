@@ -18,6 +18,12 @@ struct V15ElevationTile {
         guard h.contains(where: { $0 != Int32.min }), h.allSatisfy({ $0 == Int32.min || (-1000000...1000000).contains($0) }) else { throw Invalid.format }
         cellX=x; cellZ=z; spacing=s; count=n; heights=h
     }
+    /// Exact lattice node, with explicit missing coverage.
+    func node(column:Int,row:Int)->Double? {
+        guard (0..<count).contains(column),(0..<count).contains(row) else{return nil}
+        let h=heights[row*count+column]
+        return h == Int32.min ? nil:Double(h)/100
+    }
     func height(x: Double, z: Double) -> Double? {
         let u=(x-Double(cellX*64))/Double(spacing), v=(z-Double(cellZ*64))/Double(spacing)
         guard u.isFinite, v.isFinite, u>=0, v>=0, u<=Double(count-1), v<=Double(count-1) else { return nil }

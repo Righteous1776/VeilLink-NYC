@@ -67,3 +67,24 @@ check(empty.cells.isEmpty && empty.lines.isEmpty)
 check(V15TerrainMapFrame.build(request:req,heights:[.nan])==nil)
 check(V15TerrainMapRequest(x:0,z:0,width:320,height:160,scale:0)==nil)
 print("V15 elevation map contours, no-data, bounded viewport PASS")
+
+let mesh=V15GroundMesh(tile:t)
+check(mesh.triangles.count==32 && mesh.missingQuads==0)
+check(mesh.triangles.allSatisfy{$0.normal.y>0 && abs($0.normal.x*$0.normal.x+$0.normal.y*$0.normal.y+$0.normal.z*$0.normal.z-1)<1e-10})
+check(mesh.height(worldX:-56,worldZ:8)==1.5)
+check(mesh.grade(from:SIMD2(-64,0),to:SIMD2(-48,0))==0.0625)
+check(mesh.height(worldX:1,worldZ:0)==nil)
+let gapMesh=V15GroundMesh(tile:m)
+check(gapMesh.missingQuads==4 && gapMesh.triangles.count==24)
+check(gapMesh.height(worldX:-56,worldZ:8)==nil)
+let leftMesh=V15GroundMesh(tile:try V15ElevationTile(data:a))
+let rightMesh=V15GroundMesh(tile:try V15ElevationTile(data:b))
+for j in 0...64 {check(leftMesh.height(worldX:0,worldZ:Double(j))==rightMesh.height(worldX:0,worldZ:Double(j)))}
+// Saddle cell distinguishes actual triangle surface from bilinear interpolation.
+var saddle=atlasFixture(0)
+var y=Int32(900).littleEndian
+withUnsafeBytes(of:&y){saddle.replaceSubrange(24+6*4..<24+7*4,with:$0)}
+let st=try V15ElevationTile(data:saddle),sm=V15GroundMesh(tile:st)
+check(sm.height(worldX:8,worldZ:8)==4.5)
+check(st.height(x:8,z:8)==3)
+print("V15 ground mesh: upward normals, cross-tile seams, missing quads, triangle contact PASS")
