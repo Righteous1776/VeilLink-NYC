@@ -1,0 +1,37 @@
+name: V15 surveyed ground integration (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/compile-v15-ground-pilot.mjs'
+      - 'Tests/Native/V15SurveyedGroundPilot.cpp'
+      - '.github/workflows/v15-surveyed-ground.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  real-ground:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-noaa-surveyed-terrain-pilot
+          run-id: 47981164974
+          github-token: ${{ github.token }}
+          path: Build/V15TerrainPilot/Elevation
+      - run: node Tools/WorldCompiler/compile-v15-ground-pilot.mjs Build/V15TerrainPilot/Elevation Build/V15GroundCandidate
+      - run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15SurveyedGroundPilot.cpp -o /tmp/v15-real-ground
+          /tmp/v15-real-ground Build/V15GroundCandidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-surveyed-ground-candidate
+          path: Build/V15GroundCandidate
+          if-no-files-found: error
+          retention-days: 14
