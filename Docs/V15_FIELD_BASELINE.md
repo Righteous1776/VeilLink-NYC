@@ -27,3 +27,7 @@ V15 50% target comprises full simulation reliability + Metal optimization + part
 ## Fourth engineering increment
 - Saturating submission debt detects recurring alternating GPU submission misses at 60 Hz; isolated misses decay on successful measured completions. Preserves 30 Hz floor, thermal/memory guardrails and existing promotion hysteresis. Adds intermittent-backpressure regression.
 - Run Foundation-only pedestrian and crossing regressions on Ubuntu Native Development Checks, not only optional macOS gates. Skip pre-lease retirement sweep when no active crossing exists; ordinary tick retirement remains unchanged.
+
+
+## Field feedback amendment (2026-12-08)
+The owner directed insertion of the new IPS/Jetsam and Blackbox findings into the existing V15 five batches. [V15_BATCH_PLAN.md](V15_BATCH_PLAN.md) now governs sequencing, defect traceability and acceptance. Prior engineering work remains intact; the expanded scope is not a new release or completion receipt. No IPA authorization.
