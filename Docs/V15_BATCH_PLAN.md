@@ -41,6 +41,10 @@ Batches 01–03 are feature-first implementation milestones, not release accepta
 - Improve in-world and controller/touch interaction surfaces, vehicle access and spatial transitions needed by new features. Existing vehicle physics and general controller maintenance remain in batches 04–05.
 - Integrate feature-specific tests, resource inventory and licensing evidence. Freeze feature scope at the end of this batch before consolidated maintenance. No IPA dispatch.
 
+### Batch 03 expansion — fictional advanced technology
+
+Add an optional science-fiction technology branch in a separate virtual challenge domain: stellar energy pulses, fictional orbital-light effects, alien technology props, gravity-field visual effects, and abstract energy-wave challenges. These are original fictional game mechanics, not recreations of nuclear, radiological, cluster or other real mass-casualty weapons. No realistic weapon construction, operation, targeting, delivery, blast or radiation simulation. Effects apply only to fictional training targets and designated non-populated challenge props, never the real-world NYC civilian environment. Use bounded stylized VFX/audio, abstract game state, inventory and deterministic resets; do not implement real-world destructive capabilities. Integrate with HP/equipment interfaces, independent scene ownership and fixed resource budgets. Batch 03 implements the feature branch, Batch 04 optimizes rendering, Batch 05 verifies scene isolation, performance, offline assets and reset/persistence. No IPA authorization.
+
 ### Batch 03 expansion — air and space mobility
 
 Owner-requested V15 vehicle additions: sports cars, trains, civilian jet aircraft, F1-style cars, Tesla Cybertruck-style electric pickup, fictional spacecraft, Starship-inspired spacecraft, and a fictional warp-drive mode. Exact brand/model asset use requires verified rights and provenance; use clearly labeled original inspired alternatives if unavailable. Do not silently count a placeholder as the requested finished model.
