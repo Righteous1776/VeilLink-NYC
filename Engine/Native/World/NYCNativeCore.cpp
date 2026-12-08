@@ -307,6 +307,24 @@ extern "C" int nyc_world_set_complete_physics_cell(NYCWorld*w,int32_t x,int32_t 
     return setPhysicsCell(w,x,z,o,n,g,m,surveyed!=0,a,k,true);
 }
 extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
+extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int32_t x,int32_t z){
+    NYCPhysicsMemoryReceipt out{};
+    if(!w)return out;
+    const auto it=w->physics.find({x,z});
+    if(it==w->physics.end())return out;
+    const auto&v=it->second;
+    out.present=1;
+    out.groundCount=uint32_t(v.ground.size());
+    out.groundBytes=v.ground.capacity()*sizeof(NYCGroundTriangle);
+    out.obstacleBytes=v.boxes.capacity()*sizeof(NYCObstacle);
+    out.airBytes=v.air.capacity()*sizeof(NYCAirObstacle);
+    out.cellBytes=sizeof(PhysicsCell)+v.groundBins.capacity()*sizeof(std::vector<uint32_t>);
+    for(const auto& b:v.groundBins){
+        out.binBytes+=b.capacity()*sizeof(uint32_t);
+        out.binMemberships+=uint32_t(b.size());
+    }
+    return out;
+}
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
     if(!w)return;
     w->drive={};w->drive.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;

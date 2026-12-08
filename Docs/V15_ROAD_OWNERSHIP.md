@@ -1,0 +1,3 @@
+# V15 road memory ownership
+
+Previous exact Swift read passed 67 cells, but 0/49 modeled complete halos. Separate missing geometry from budget holds; account final GPU buffers and native-owned vector capacity separately from a provisional 32 MiB single-cell staging allowance. Native capacity receipt returns actual allocated vector capacities, not total RSS. Only exact ordered contact byte duplicates can be removed; no geometric welding or cyclic reordering. Compare actual native height query results against original data. No changes to the existing active physics install, no device performance claim, no IPA. Metal integration is still required.

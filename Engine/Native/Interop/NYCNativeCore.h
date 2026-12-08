@@ -31,6 +31,13 @@ int nyc_world_set_physics_cell(NYCWorld *world,int32_t x,int32_t z,
 int nyc_world_set_surveyed_physics_cell(NYCWorld *world,int32_t x,int32_t z,
     const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
 void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
+// Single-owner read-only capacity receipt, excludes allocator overhead and
+// world-global state. Includes actual vector capacities, not element counts.
+typedef struct {
+    uint64_t groundBytes,binBytes,obstacleBytes,airBytes,cellBytes;
+    uint32_t groundCount,binMemberships,present;
+} NYCPhysicsMemoryReceipt;
+NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld *world,int32_t x,int32_t z);
 // Bounded copied dynamic footprints; separate from static streamed collision.
 typedef struct { float x,z,radius; } NYCDynamicCircle;
 enum { NYC_DYNAMIC_CAPACITY=192 };

@@ -1,0 +1,62 @@
+name: V15 road residency and exact native contact audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_road_residency.py'
+      - 'Tools/WorldCompiler/test_v15_road_residency.py'
+      - 'Tests/Native/V15RoadMemory.cpp'
+      - '.github/workflows/v15-road-residency-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_road_residency.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15RecoveredRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15IndexedRoads
+      - run: python3 Tools/WorldCompiler/audit_v15_road_residency.py Build/V15RecoveredRoads Build/V15IndexedRoads Build/V15RoadResidency
+      - run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0,"Tools/WorldCompiler")
+          from pathlib import Path
+          from v15_urban_sources import read_json
+          from verify_v15_curve_roads import pages
+          import numpy as np
+          root=Path("Build/V15RecoveredRoads")
+          out=Path("Build/V15OriginalContact");out.mkdir()
+          table=read_json(root/"materials.json")
+          fam=np.array([t["family"] for t in table])
+          for r in read_json(root/"curve-roads.json")["cells"]:
+              if r["status"]=="classified-candidate":
+                  g,m,_=pages(root,r,table)
+                  (out/f"{r['x']}_{r['z']}.tri").write_bytes(g[fam[m]!="curb"].astype("<f4").tobytes())
+          PY
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15RoadMemory.cpp -o /tmp/v15-road-memory
+          /tmp/v15-road-memory Build/V15OriginalContact Build/V15RoadResidency/Contact | tee Build/V15RoadResidency/native.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-road-residency-audit
+          path: |
+            Build/V15RoadResidency/residency.json
+            Build/V15RoadResidency/native.txt
+          if-no-files-found: error
+          retention-days: 14
