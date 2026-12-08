@@ -1,0 +1,3 @@
+# V15 street pilot
+
+Original named hydrant, paired pedestrian lamp post/globe and thin manhole/drain templates only. Preserve source matrices and XZ; admit complete footprint using original upper surface and verified revised contact triangles. Exact affine patch upper-envelope and fitted-plane deviation checks; upright props use a small conservative support base. Reject existing building/landmark overlaps, lane overlap for upright props, ambiguous families, excessive relief, unpaired parts and spawn clearance. Plate inclination is a diagnostic approximation; no physical road holes or true lamp illumination. Street is a separate hashed sidecar; existing verified Urban cells remain immutable. CI and runtime admission pending; no IPA.

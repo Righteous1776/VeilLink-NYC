@@ -1,0 +1,42 @@
+name: V15 supported street props (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_street_*.py'
+      - 'Tools/WorldCompiler/build_v15_street_pilot.py'
+      - 'Tools/WorldCompiler/test_v15_street_*.py'
+      - '.github/workflows/v15-street-pilot-assets.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  street:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'shapely>=2.1,<2.2' 'numpy>=1.26,<3'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_street_support.py
+          python3 Tools/WorldCompiler/test_v15_street_mesh.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          run-id: 47997406072
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: python3 Tools/WorldCompiler/build_v15_street_pilot.py Build/V15UrbanPilot Build/V14VerifiedWorld Build/V15StreetPilot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-supported-street-pilot
+          path: Build/V15StreetPilot/
+          if-no-files-found: error
+          retention-days: 14
