@@ -221,6 +221,7 @@ struct V10MapCanvas:View {
     var terrain:V15TerrainMapFrame?=nil
     var terrainMode:V15TerrainMapMode = .street
     var shuttleDirection:V15TransitGuide.Direction?
+    var journeyPreview:V15JourneyPlan?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
@@ -292,6 +293,26 @@ struct V10MapCanvas:View {
                     context.draw(Text("B").font(.system(size:8,weight:.bold)).foregroundColor(.black),at:p)
                 }
             }
+            if let journeyPreview{
+                let palette:[Color]=[.cyan,.mint,.orange]
+                for (index,leg) in journeyPreview.legs.enumerated(){
+                    guard let first=leg.points.first else{continue}
+                    var path=Path();path.move(to:point(first))
+                    for q in leg.points.dropFirst(){path.addLine(to:point(q))}
+                    context.stroke(path,with:.color(.black),style:StrokeStyle(lineWidth:6,lineCap:.round,lineJoin:.round))
+                    context.stroke(path,with:.color(palette[index%palette.count]),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
+                    for (station,label) in [(leg.origin,"A"),(leg.destination,"B")]{
+                        let p=point(station.position)
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-8,y:p.y-8,width:16,height:16)),with:.color(palette[index%palette.count]))
+                        context.draw(Text("\(index+1)\(label)").font(.system(size:8,weight:.bold)).foregroundColor(.black),at:p)
+                    }
+                }
+                let links=[(journeyPreview.from,journeyPreview.legs[0].origin.position)]+zip(journeyPreview.legs,journeyPreview.legs.dropFirst()).map{($0.0.destination.position,$0.1.origin.position)}+[(journeyPreview.legs[journeyPreview.legs.count-1].destination.position,journeyPreview.to)]
+                for (a,b) in links{
+                    var path=Path();path.move(to:point(a));path.addLine(to:point(b))
+                    context.stroke(path,with:.color(.white.opacity(0.75)),style:StrokeStyle(lineWidth:2,dash:[4,4]))
+                }
+            }
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
                 let p=point(target)
@@ -344,6 +365,8 @@ struct V10FullMap:View{
     @State private var terrainMode:V15TerrainMapMode = .street
     @State private var shuttleServiceID:Int?
     @State private var shuttleReversed=false
+    @State private var journeyDestination:SIMD2<Double>?
+    @State private var journeyPreview:V15JourneyPlan?
     @StateObject private var terrain=V15TerrainMapModel()
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
@@ -353,6 +376,7 @@ struct V10FullMap:View{
     private var selectedShuttleIndex:Int?{shuttleServices.firstIndex{$0.id==shuttleServiceID}}
 
     private func showShuttle(_ service:V15TransitGuide.Service,reversed:Bool){
+        journeyDestination=nil;journeyPreview=nil
         shuttleServiceID=service.id
         shuttleReversed=reversed
         center=service.direction(reversed:reversed).origin.position
@@ -369,7 +393,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -408,6 +432,14 @@ struct V10FullMap:View{
                     Spacer()
                     V15TransitMenu(guide:map.transitGuide,pose:pose,language:language,selectedID:shuttleServiceID,
                                    waypoint:map.waypoint,select:showShuttle,clear:{shuttleServiceID=nil})
+                    if map.transitGuide != nil,let target=map.waypoint{
+                        Button{
+                            if journeyDestination != nil{journeyDestination=nil;journeyPreview=nil}
+                            else{journeyDestination=target;shuttleServiceID=nil}
+                        }label:{Image(systemName:"point.topleft.down.curvedto.point.bottomright.up")}
+                        .accessibilityLabel(language == .simplifiedChinese ? "公交行程规划":"Transit journey planner")
+                        .accessibilityIdentifier("nyc.map.journey.open")
+                    }
                     Menu{
                         Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}
                         Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
@@ -447,7 +479,21 @@ struct V10FullMap:View{
                     Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel(tr("Close map")).accessibilityIdentifier("nyc.map.close")
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
-                if let shuttle,let index=selectedShuttleIndex,controllerMissionIndex==nil {
+                if let target=journeyDestination,let guide=map.transitGuide,controllerMissionIndex==nil{
+                    V15JourneyPanel(guide:guide,pose:pose,destination:target,language:language,
+                        street:{map.street(.init(x:$0.x,z:$0.y))},
+                        preview:{plan in
+                            journeyPreview=plan
+                            if let plan,let bounds=V15JourneyBounds(plan){
+                                center=bounds.center
+                                if let fit=bounds.scale(viewWidth:Double(g.size.width),viewHeight:Double(g.size.height)){scale=fit}
+                            }
+                        },
+                        navigate:{map.choose($0,pose:pose);center=$0},
+                        close:{journeyDestination=nil;journeyPreview=nil})
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
+                        .padding(.trailing,18)
+                }else if let shuttle,let index=selectedShuttleIndex,controllerMissionIndex==nil {
                     V15TransitCard(number:index+1,direction:shuttle,player:SIMD2(pose.x,pose.z),language:language,
                                    streetName:{map.street(.init(x:$0.x,z:$0.y))},
                                    select:navigateToStop,
