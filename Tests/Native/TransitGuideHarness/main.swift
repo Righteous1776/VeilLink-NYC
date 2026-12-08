@@ -33,10 +33,28 @@ precondition(tie?.serviceID == 2 && tie?.reversed == false)
 precondition(guide.nearest(to: SIMD2(.nan, 0)) == nil)
 precondition(guide.nearest(to: SIMD2(1_000_001, 0)) == nil)
 
+// Actual sampled length includes curvature; endpoint distances remain explicitly geometric.
+precondition(abs(service.outbound.meters - 2 * hypot(50, 4)) < 0.000001)
+precondition(guide.services[1].outbound.meters == 100)
+let outward = guide.directJourney(from: SIMD2(-3, 4), to: SIMD2(103, 4))
+precondition(outward?.service.id == 2 && outward?.reversed == false)
+precondition(outward?.accessMeters == 5 && outward?.exitMeters == 5)
+let returning = guide.directJourney(from: SIMD2(103, 4), to: SIMD2(-3, 4))
+precondition(returning?.service.id == 2 && returning?.reversed == true)
+let tieJourney = guide.directJourney(from: SIMD2(0, 50), to: SIMD2(100, 50))
+precondition(tieJourney == nil) // No endpoint access saving at the exact midpoint.
+precondition(guide.directJourney(from: SIMD2(-3, 4), to: SIMD2(103, 4), maximumAccess: 4) == nil)
+precondition(guide.directJourney(from: .zero, to: .zero) == nil)
+precondition(guide.directJourney(from: SIMD2(.nan, 0), to: SIMD2(100, 0)) == nil)
+precondition(guide.directJourney(from: .zero, to: SIMD2(100, 0), maximumAccess: .infinity) == nil)
+precondition(guide.directJourney(from: .zero, to: SIMD2(100, 0), maximumAccess: 0) == nil)
+precondition(guide.directJourney(from: SIMD2(0, 0), to: SIMD2(100, 100))?.service.id == 9) // Equal access, shorter path.
+
 let legacy = try Guide(actorIndex: Data("{}".utf8), stations: stations) { _ in
     fatalError("A legacy index without routes must not request a path")
 }
 precondition(legacy.services.isEmpty && legacy.servedLanes.isEmpty && legacy.nearest(to: .zero) == nil)
+precondition(legacy.directJourney(from: .zero, to: SIMD2(100, 0)) == nil)
 
 func reject(_ expected: Guide.Invalid, _ operation: () throws -> Guide) throws {
     do {

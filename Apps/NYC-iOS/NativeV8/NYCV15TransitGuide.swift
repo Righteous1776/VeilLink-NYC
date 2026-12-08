@@ -12,6 +12,18 @@ struct V15TransitGuide {
         let origin: Station
         let destination: Station
         let points: [SIMD2<Double>]
+        /// Length along the authored sampled road path, not a live trip estimate.
+        let meters: Double
+
+        init(origin: Station, destination: Station, points: [SIMD2<Double>]) {
+            self.origin = origin
+            self.destination = destination
+            self.points = points
+            self.meters = zip(points, points.dropFirst()).reduce(0.0) { sum, pair in
+                let delta = pair.1 - pair.0
+                return sum + hypot(delta.x, delta.y)
+            }
+        }
     }
 
     struct Service: Identifiable {
@@ -27,6 +39,47 @@ struct V15TransitGuide {
         let serviceID: Int
         let reversed: Bool
         let meters: Double
+    }
+
+    struct Journey {
+        let service: Service
+        let reversed: Bool
+        let accessMeters: Double
+        let exitMeters: Double
+        var direction: Direction { service.direction(reversed: reversed) }
+    }
+
+    /// Offline geometric suggestion only: no pedestrian routing, schedule, transfers or boarding.
+    /// Prefer the smallest combined endpoint access distance; break ties by ride length and stable service order.
+    func directJourney(from origin: SIMD2<Double>, to target: SIMD2<Double>, maximumAccess: Double = 800) -> Journey? {
+        guard Self.valid(origin), Self.valid(target), maximumAccess.isFinite,
+              maximumAccess > 0, maximumAccess <= 10_000 else { return nil }
+        let direct = Self.distance(origin, target)
+        guard direct > 0 else { return nil }
+        var best: Journey?
+        for service in services {
+            for reversed in [false, true] {
+                let direction = service.direction(reversed: reversed)
+                let access = Self.distance(origin, direction.origin.position)
+                let exit = Self.distance(target, direction.destination.position)
+                let combined = access + exit
+                guard access <= maximumAccess, exit <= maximumAccess,
+                      combined < direct, direction.meters > 0 else { continue }
+                let candidate = Journey(service: service, reversed: reversed, accessMeters: access, exitMeters: exit)
+                if let current = best {
+                    let currentAccess = current.accessMeters + current.exitMeters
+                    if combined > currentAccess ||
+                       (combined == currentAccess && direction.meters >= current.direction.meters) { continue }
+                }
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    static func distance(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double {
+        let delta = a - b
+        return hypot(delta.x, delta.y)
     }
 
     enum Invalid: Error {

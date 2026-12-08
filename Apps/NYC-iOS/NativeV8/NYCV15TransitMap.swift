@@ -10,6 +10,7 @@ struct V15TransitMenu: View {
     let pose: V10MapPose
     let language: V14Language
     let selectedID: Int?
+    let waypoint: SIMD2<Double>?
     let select: (V15TransitGuide.Service, Bool) -> Void
     let clear: () -> Void
 
@@ -18,6 +19,23 @@ struct V15TransitMenu: View {
     var body: some View {
         Menu {
             if let guide, !guide.services.isEmpty {
+                if let waypoint {
+                    if let journey = guide.directJourney(from: SIMD2(pose.x, pose.z), to: waypoint) {
+                        Button {
+                            select(journey.service, journey.reversed)
+                        } label: {
+                            Label(chinese ? "目的地方向 · 参考线路" : "Waypoint · suggested line",
+                                  systemImage: "arrow.triangle.turn.up.right.diamond")
+                        }
+                        .accessibilityIdentifier("nyc.map.shuttle.suggestion")
+                        Text(chinese
+                             ? "两端直线距离 \(Int((journey.accessMeters + journey.exitMeters).rounded())) 米"
+                             : "Combined endpoint access: \(Int((journey.accessMeters + journey.exitMeters).rounded())) m direct")
+                    } else {
+                        Text(chinese ? "无合适的直达参考线路" : "No suitable direct line")
+                    }
+                    Divider()
+                }
                 if let nearest = guide.nearest(to: SIMD2(pose.x, pose.z)),
                    let service = guide.services.first(where: { $0.id == nearest.serviceID }) {
                     Button {
@@ -57,6 +75,7 @@ struct V15TransitMenu: View {
 struct V15TransitCard: View {
     let number: Int
     let direction: V15TransitGuide.Direction
+    let player: SIMD2<Double>
     let language: V14Language
     let streetName: (SIMD2<Double>) -> String
     let select: (V15TransitGuide.Station) -> Void
@@ -82,8 +101,13 @@ struct V15TransitCard: View {
                         .buttonStyle(V10HUDButtonStyle())
                         .accessibilityLabel(chinese ? "收起线路" : "Hide route")
                 }
+                Text(chinese ? "线路长度 · \(Int(direction.meters.rounded())) 米" : "Line length · \(Int(direction.meters.rounded())) m")
+                    .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+                    .accessibilityIdentifier("nyc.map.shuttle.length")
                 stopRow(direction.origin, letter: "A", title: chinese ? "起站" : "Departure")
                 stopRow(direction.destination, letter: "B", title: chinese ? "终站" : "Arrival")
+                Text(chinese ? "虚构游戏线路 · 非实时班次" : "Fictional service · no live timetable")
+                    .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
             }
             .frame(width: 220)
         }
@@ -103,6 +127,11 @@ struct V15TransitCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                     Text(streetName(station.position)).font(.caption.bold()).lineLimit(1)
+                    let meters = V15TransitGuide.distance(player, station.position)
+                    if meters.isFinite && meters <= 3_000_000 {
+                        Text(chinese ? "直线 \(Int(meters.rounded())) 米" : "\(Int(meters.rounded())) m direct")
+                            .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+                    }
                 }
                 Spacer()
                 Image(systemName: "location.fill").font(.caption).foregroundColor(.cyan)

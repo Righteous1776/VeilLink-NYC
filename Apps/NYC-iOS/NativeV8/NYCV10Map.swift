@@ -407,7 +407,7 @@ struct V10FullMap:View{
                     VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(controllerConnected ? (language == .simplifiedChinese ? "LS 平移 · RS 缩放 · B 关闭":"LS Pan · RS Zoom · B Close"):tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
                     V15TransitMenu(guide:map.transitGuide,pose:pose,language:language,selectedID:shuttleServiceID,
-                                   select:showShuttle,clear:{shuttleServiceID=nil})
+                                   waypoint:map.waypoint,select:showShuttle,clear:{shuttleServiceID=nil})
                     Menu{
                         Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}
                         Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
@@ -448,7 +448,7 @@ struct V10FullMap:View{
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 if let shuttle,let index=selectedShuttleIndex,controllerMissionIndex==nil {
-                    V15TransitCard(number:index+1,direction:shuttle,language:language,
+                    V15TransitCard(number:index+1,direction:shuttle,player:SIMD2(pose.x,pose.z),language:language,
                                    streetName:{map.street(.init(x:$0.x,z:$0.y))},
                                    select:navigateToStop,
                                    reverse:{showShuttle(shuttleServices[index],reversed:!shuttleReversed)},
