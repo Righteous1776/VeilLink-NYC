@@ -155,7 +155,10 @@ def run(root,world,base=None):
         for source,target in (("offset","offsetY"),("sourceTop","sourceTop"),("targetMin","targetMin"),("targetMax","targetMax"),("error","supportError")):
             require(abs(support[source]-r[target])<=1e-8,"street support receipt")
         if p.plate:
-            require(r["obstacle"] is None and r["plane"]==vars(support["plane"]),"street plate collision policy")
+            plane=r["plane"]
+            expected=vars(support["plane"])
+            require(r["obstacle"] is None and isinstance(plane,dict) and set(plane)==set(expected)
+                    and all(math.isfinite(plane[k]) and abs(plane[k]-expected[k])<=1e-8 for k in expected),"street plate collision policy")
         else:
             require(r["plane"] is None and len(r["obstacle"])==7,"street upright collision policy")
     seen=set()
