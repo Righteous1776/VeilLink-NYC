@@ -61,7 +61,7 @@ private final class V15IndexedRoadRenderer:NSObject,MTKViewDelegate{
                 let t=p[i]
                 let x=(Double(t.ax)+Double(t.bx)+Double(t.cx))/3
                 let z=(Double(t.az)+Double(t.bz)+Double(t.cz))/3
-                if x<=Double(id.x)*64+.01 || x>=Double(id.x+1)*64-.01 || z<=Double(id.z)*64+.01 || z>=Double(id.z+1)*64-.01{continue}
+                if x<=Double(id.x)*64 + 0.01 || x>=Double(id.x+1)*64 - 0.01 || z<=Double(id.z)*64 + 0.01 || z>=Double(id.z+1)*64 - 0.01{continue}
                 var y=0.0
                 if nyc_world_actor_ground(w,x,z,&y)==2{
                     height=Float(y);valid=true;break

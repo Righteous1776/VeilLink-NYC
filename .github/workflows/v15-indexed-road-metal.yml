@@ -14,33 +14,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  fixture:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m pip install 'shapely>=2.1,<2.2'
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-recovered-grade-roads
-          run-id: 48030233937
-          github-token: ${{ github.token }}
-          path: Build/V15RecoveredRoads
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-indexed-curve-roads
-          run-id: 48030233937
-          github-token: ${{ github.token }}
-          path: Build/V15IndexedRoads
-      - run: python3 Tools/WorldCompiler/package_v15_indexed_fixture.py Build/V15IndexedRoads Build/V15RecoveredRoads Build/V15IndexedRoadFixture
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v15-indexed-road-metal-fixture
-          path: Build/V15IndexedRoadFixture/
-          if-no-files-found: error
-          retention-days: 14
   simulator:
-    needs: fixture
     runs-on: macos-26
     timeout-minutes: 35
     steps:
@@ -48,6 +22,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: v15-indexed-road-metal-fixture
+          run-id: 48040406599
+          github-token: ${{ github.token }}
           path: Build/NativeWorld/V15IndexedRoadFixture
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
