@@ -31,7 +31,10 @@ def checked_copy(source, target, size, expected):
         raise ValueError(f"resource integrity: {source.name}")
     target.write_bytes(data)
 
-def package(aligned, elevation, world, output):
+def package(aligned, elevation, world, output, radius=2):
+    if radius not in (2,4):
+        raise ValueError('unsupported diagnostic extent')
+    count_cells=(radius*2+1)**2
     index = read_json(aligned / "alignment-index.json")
     source = read_json(world / "world-static.index.json")
     source_mats = source["materialProtocol"]["materials"]
@@ -44,8 +47,8 @@ def package(aligned, elevation, world, output):
         raise ValueError("pilot source coverage")
     # 320 m square, with an outer one-cell residency halo around the
     # central 192 m movement zone. No continuation into the legacy world.
-    rows = [r for r in index["tiles"] if -2 <= r["x"] <= 2 and -2 <= r["z"] <= 2]
-    if len(rows) != 25:
+    rows = [r for r in index["tiles"] if -radius <= r["x"] <= radius and -radius <= r["z"] <= radius]
+    if len(rows) != count_cells:
         raise ValueError("diagnostic district coverage")
     dem = read_json(elevation / "index.json")
     receipt = read_json(elevation / "source-receipt.json")
@@ -91,10 +94,10 @@ def package(aligned, elevation, world, output):
             cursor += r["length"]
             if digest(b) != r["sha256"]:
                 raise ValueError("elevation digest")
-            if -2 <= r["x"] <= 2 and -2 <= r["z"] <= 2:
+            if -radius <= r["x"] <= radius and -radius <= r["z"] <= radius:
                 selected.append(dict(r,offset=len(data)))
                 data.extend(b)
-        if cursor != len(binary) or len(selected) != 25:
+        if cursor != len(binary) or len(selected) != count_cells:
             raise ValueError("elevation coverage")
         e_index = dict(dem,tiles=selected,byteCount=len(data))
         (e / "height.bin").write_bytes(data)
@@ -108,8 +111,8 @@ def package(aligned, elevation, world, output):
         manifest = dict(
             schema="nyc-v15-ground-pilot.v1",status="diagnostic-only",
             sourceStaticSHA256=STATIC,sourceLatticeSHA256=LATTICE,
-            minCell=-2,maxCell=2,minMovement=-64,maxMovement=128,
-            cells=25,triangles=subset["triangles"],
+            minCell=-radius,maxCell=radius,minMovement=(-radius+1)*64,maxMovement=radius*64,
+            cells=count_cells,triangles=subset["triangles"],
             groundIndexSHA256=i_digest,materialsSHA256=m_digest,
             elevationIndexSHA256=e_digest,
             elevationBinarySHA256=digest(data),
@@ -120,11 +123,12 @@ def package(aligned, elevation, world, output):
         write_json(root / "pilot.json", manifest)
         os.rename(root,output)
     size = sum(p.stat().st_size for p in output.rglob("*") if p.is_file())
-    print(json.dumps(dict(cells=25,triangles=subset["triangles"],bytes=size,status="diagnostic-only")))
+    print(json.dumps(dict(cells=count_cells,triangles=subset["triangles"],bytes=size,status="diagnostic-only")))
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for name in ("aligned","elevation","world","output"):
         p.add_argument(name,type=Path)
+    p.add_argument('--radius',type=int,choices=(2,4),default=2)
     a=p.parse_args()
-    package(a.aligned,a.elevation,a.world,a.output)
+    package(a.aligned,a.elevation,a.world,a.output,a.radius)

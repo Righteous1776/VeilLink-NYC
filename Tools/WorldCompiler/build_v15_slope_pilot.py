@@ -25,13 +25,13 @@ from v15_urban_mesh import CellMesh,TERRAIN_RGB
 from build_v15_urban_pilot import reconstruct_groups,read_survey,read_road_cell,background_cell
 from verify_v15_urban_pilot import read_cell
 
-def recover_groups(world,prior,new):
+def recover_groups(world,prior,new,district=DISTRICT):
     if new["schema"]!=prior["schema"] or new["status"]!="candidate-not-active" or new["slopePolicy"]!=POLICY:
         raise ValueError("slope audit schema")
     if new["sourceStaticSHA256"]!=STATIC_SHA or new["sourceMassingSHA256"]!=MASS_SHA:
         raise ValueError("slope source identity")
     masses,_,_=load_masses(world)
-    originals=reconstruct_groups(prior,masses)
+    originals=reconstruct_groups(prior,masses,district)
     old={r["id"]:r for r in prior["records"]}
     result={}
     selected=[]
@@ -65,11 +65,11 @@ def recover_groups(world,prior,new):
         numeric=[r[k] for k in ("levelY","offsetY","terrainMin","terrainMax","maxCut","maxFill")]
         if not finite(numeric,10000) or not 0<=r["maxCut"]<=POLICY["maxCut"]+1e-6 or not 0<=r["maxFill"]<=POLICY["maxFill"]+1e-6 or not 0<=r["meanAbsoluteDisplacement"]<=POLICY["meanAbsoluteDisplacement"]:
             raise ValueError("slope policy")
-        if not DISTRICT.covers(full):
+        if not district.covers(full):
             continue
         g=GradedGroup(i,r["lot"],members,r["groundIDs"],footprint,full,*numeric)
         selected.append((g,SlopeMesh(g,r)))
-    if set(result)!=set(old) or len(selected)!=new["newDistrictGroups"] or len(originals)+len(selected)!=new["districtGroups"]:
+    if set(result)!=set(old) or (district.equals(DISTRICT) and (len(selected)!=new["newDistrictGroups"] or len(originals)+len(selected)!=new["districtGroups"])):
         raise ValueError("slope district coverage")
     return originals,selected
 

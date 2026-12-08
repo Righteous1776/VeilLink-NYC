@@ -73,6 +73,9 @@ def run(root,audit_path):
     require(manifest["schema"]=="nyc-v15-urban-pilot.v1" and manifest["status"]=="diagnostic-only","manifest")
     require(manifest["sourceGroundManifestSHA256"]==sha((root/"pilot.json").read_bytes()) and manifest["sourceDomainAuditSHA256"]==sha(audit_path.read_bytes()),"manifest provenance")
     require(manifest["sourceStaticSHA256"]==STATIC_SHA and manifest["sourceMassingSHA256"]==MASS_SHA,"source identity")
+    pilot=json.loads((root/"pilot.json").read_bytes())
+    radius=pilot["maxCell"]
+    require(radius in (2,4) and pilot["minCell"]==-radius and pilot["cells"]==(2*radius+1)**2,"district manifest extent")
     groups={r["id"]:r for r in audit["records"] if r["status"]=="level-group-candidate"}
     masks={i:unary_union([Polygon(p["exterior"],p["holes"]) for p in r["footprint"]]) for i,r in groups.items()}
     seen=set()
@@ -83,7 +86,7 @@ def run(root,audit_path):
     totals=collections.Counter()
     for row in manifest["cells"]:
         x,z=row["x"],row["z"]
-        require(-2<=x<=2 and -2<=z<=2 and (x,z) not in seen,"cell coordinates")
+        require(-radius<=x<=radius and -radius<=z<=radius and (x,z) not in seen,"cell coordinates")
         seen.add((x,z))
         _,contact,g,a=read_cell(root/"Urban",row)
         ids=row["groupIDs"]
@@ -111,7 +114,7 @@ def run(root,audit_path):
                 require(float(area.sum())<=max(.02,mask.length*.0002),"contact beneath building pad")
         for k in ("visualTriangles","contactTriangles","groundBoxes","airBoxes","buildingTriangles","padTriangles"):
             totals[k]+=row[k]
-    require(len(seen)==25 and len(all_groups)==manifest["districtGroups"],"district coverage")
+    require(len(seen)==pilot['cells'] and len(all_groups)==manifest["districtGroups"],"district coverage")
     expected={i for k in all_groups for i in groups[k]["members"]}
     require(set(airs)==expected and len(airs)==manifest["districtComponents"],"building membership coverage")
     require(set(grounds)=={i for k in all_groups for i in groups[k]["groundIDs"]},"base membership coverage")

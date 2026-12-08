@@ -24,9 +24,13 @@ from v15_urban_grade import Survey,GradedGroup
 from v15_urban_mesh import CellMesh,TERRAIN_RGB
 from pack_v15_elevation import HEADER as ELEV_HEADER
 
-def read_survey(root):
+def read_survey(root,radius=2):
+    if radius not in (2,4):
+        raise ValueError('survey extent')
+    count_cells=(radius*2+1)**2
+    node_side=(radius*2+1)*64+1
     index=read_json(root/"index.json")
-    if index["format"]!="NYCELEV-PACK1" or index["spacing"]!=1 or index["verticalDatum"]!="NAVD88" or len(index["tiles"])!=25:
+    if index["format"]!="NYCELEV-PACK1" or index["spacing"]!=1 or index["verticalDatum"]!="NAVD88" or len(index["tiles"])!=count_cells:
         raise ValueError("diagnostic survey format")
     raw=(root/"height.bin").read_bytes()
     if len(raw)!=index["byteCount"]:
@@ -36,7 +40,7 @@ def read_survey(root):
     offset=0
     for r in index["tiles"]:
         x,z=r["x"],r["z"]
-        if not -2<=x<=2 or not -2<=z<=2 or (x,z) in seen or r["offset"]!=offset or r["length"]!=16924:
+        if not -radius<=x<=radius or not -radius<=z<=radius or (x,z) in seen or r["offset"]!=offset or r["length"]!=16924:
             raise ValueError("diagnostic survey cell")
         b=raw[offset:offset+r["length"]]
         offset+=len(b)
@@ -51,11 +55,11 @@ def read_survey(root):
             if key in nodes and nodes[key]!=value:
                 raise ValueError("diagnostic survey seam")
             nodes[key]=value
-    if offset!=len(raw) or len(nodes)!=321*321:
+    if offset!=len(raw) or len(nodes)!=node_side**2:
         raise ValueError("diagnostic survey coverage")
     return Survey(nodes)
 
-def reconstruct_groups(report,masses):
+def reconstruct_groups(report,masses,district=DISTRICT):
     if report["schema"]!="nyc-v15-urban-domain-audit.v1" or report["status"]!="candidate-not-active" or report["sourceMassingSHA256"]!=MASS_SHA or report["sourceStaticSHA256"]!=STATIC_SHA:
         raise ValueError("domain audit identity")
     groups=[]
@@ -81,10 +85,10 @@ def reconstruct_groups(report,masses):
         numbers=[r[k] for k in ("levelY","offsetY","terrainMin","terrainMax","maxCut","maxFill")]
         if not finite(numbers,10000) or not 0<=r["maxCut"]<=1.5 or not 0<=r["maxFill"]<=1.5 or r["terrainMin"]>r["terrainMax"]:
             raise ValueError("grade bounds")
-        if not DISTRICT.covers(full):
+        if not district.covers(full):
             continue
         groups.append(GradedGroup(r["id"],r["lot"],rows,r["groundIDs"],footprint,full,*numbers))
-    if seen!=set(masses) or count!=report["acceptedGroups"] or len(groups)!=report["districtGroups"]:
+    if seen!=set(masses) or count!=report["acceptedGroups"] or (district.equals(DISTRICT) and len(groups)!=report["districtGroups"]):
         raise ValueError("audit coverage")
     return groups
 

@@ -5,7 +5,6 @@ on:
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15PilotResidency.swift'
       - 'Tests/Native/PilotResidencyHarness/main.swift'
-      - 'Tools/WorldCompiler/package_v15_ground_pilot.py'
       - '.github/workflows/v15-ground-pilot-package.yml'
   workflow_dispatch:
 permissions:
