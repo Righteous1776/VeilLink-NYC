@@ -94,6 +94,13 @@ final class V8PhysicsBridge {
         }
         return result
     }
+    /// Candidate-only explicit foundation obstacles. Unlike legacy massing
+    /// filters, ground blocking is independent of absolute elevation.
+    static func surveyedFoundationObstacles(_ rows:[V15FoundationBox])->(ground:[NYCObstacle],air:[NYCAirObstacle])?{
+        guard rows.count<=8000,Set(rows.map(\.id)).count==rows.count,rows.allSatisfy(\.valid) else{return nil}
+        return (rows.map{b in NYCObstacle(x:b.x,z:b.z,halfX:b.halfX,halfZ:b.halfZ,yaw:b.yaw)},
+                rows.map{b in NYCAirObstacle(x:b.x,z:b.z,halfX:b.halfX,halfZ:b.halfZ,yaw:b.yaw,minY:b.minimumY,maxY:b.maximumY)})
+    }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
         // Reject a city with missing required collision data.
         if let landmarkError{

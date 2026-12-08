@@ -1,0 +1,36 @@
+name: V15 solid building foundations (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_foundations.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15FoundationPack.swift'
+      - 'Tests/Native/FoundationPackHarness/main.swift'
+      - '.github/workflows/v15-foundations.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  foundations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-surveyed-massing-candidate
+          run-id: 47985331099
+          github-token: ${{ github.token }}
+          path: Build/V15MassingCandidate
+      - run: python3 Tools/WorldCompiler/build_v15_foundations.py Build/V15MassingCandidate Build/V15FoundationCandidate
+      - run: |
+          python3 -c 'import json,hashlib,pathlib; p=pathlib.Path("Build/V15FoundationCandidate"); r=json.loads((p/"receipt.json").read_text()); b=(p/"foundations.json").read_bytes(); assert len(b)==r["bytes"] and hashlib.sha256(b).hexdigest()==r["sha256"]'
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15FoundationPack.swift Tests/Native/FoundationPackHarness/main.swift -o /tmp/v15-foundation
+          /tmp/v15-foundation Build/V15FoundationCandidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-solid-foundation-candidate
+          path: Build/V15FoundationCandidate/
+          if-no-files-found: error
+          retention-days: 14
