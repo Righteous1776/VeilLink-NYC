@@ -19,7 +19,7 @@ struct Bytes {
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         if(!stream)throw std::runtime_error("open "+path);
         const auto n=stream.tellg();
-        if(n<40||n>16*1024*1024)throw std::runtime_error("extent");
+        if(n<32||n>16*1024*1024)throw std::runtime_error("extent");
         data.resize(static_cast<size_t>(n));
         stream.seekg(0);
         stream.read(reinterpret_cast<char*>(data.data()),n);
@@ -83,14 +83,50 @@ Cell load(const std::string& path,int x,int z){
     cell.visual=n;
     return cell;
 }
+// Optional independently verified street extension. Reuse the exact same
+// native admission and walking test; no separate simulated physics.
+size_t appendStreet(Cell& cell,const std::string& root,std::vector<NYCObstacle>& probes){
+    Bytes r(root+"/"+std::to_string(cell.x)+"_"+std::to_string(cell.z)+".str");
+    if(std::memcmp(r.data.data(),"NYCSTR01",8)!=0)throw std::runtime_error("street magic");
+    r.pos=8;
+    if(int32_t(r.word())!=cell.x||int32_t(r.word())!=cell.z)throw std::runtime_error("street cell");
+    const auto n=r.word(),k=r.word(),s=r.word(),reserved=r.word();
+    if(n>64000||k>4096||s>4096||reserved||r.data.size()!=32+size_t(n)*48+size_t(k)*12+size_t(s)*32)throw std::runtime_error("street extent");
+    for(uint32_t i=0;i<n*3;++i){
+        const Vertex v{r.f(),r.f(),r.f(),r.f()};
+        if(v.x<0||v.x>64||v.z<0||v.z>64||std::abs(v.y)>10000||v.rgb<0||v.rgb>16777215)throw std::runtime_error("street vertex");
+    }
+    uint32_t prior=0,triangles=0;
+    for(uint32_t i=0;i<k;++i){
+        const auto id=r.word(),kind=r.word(),count=r.word();
+        if(id>=1000000||(i&&id<=prior)||kind<1||kind>4||count==0||count>n-triangles)throw std::runtime_error("street instance");
+        prior=id;triangles+=count;
+    }
+    if(triangles!=n)throw std::runtime_error("street triangle coverage");
+    prior=0;
+    for(uint32_t i=0;i<s;++i){
+        const auto id=r.word();
+        if(id>=1000000||(i&&id<=prior))throw std::runtime_error("street solid id");
+        prior=id;
+        NYCAirObstacle a{r.f(),r.f(),r.f(),r.f(),r.f(),r.f(),r.f()};
+        if(a.halfX<=0||a.halfX>.6||a.halfZ<=0||a.halfZ>.6||a.yaw!=0||a.minY>=a.maxY)throw std::runtime_error("street solid");
+        NYCObstacle b{a.x,a.z,a.halfX,a.halfZ,a.yaw};
+        cell.boxes.push_back(b);cell.air.push_back(a);probes.push_back(b);
+    }
+    if(r.pos!=r.data.size())throw std::runtime_error("street trailing bytes");
+    return n;
+}
 int main(int argc,char**argv){
-    if(argc!=4)throw std::runtime_error("root spawnX spawnZ");
+    if(argc!=4&&argc!=5)throw std::runtime_error("root spawnX spawnZ [streetRoot]");
     const std::string root=argv[1];
     const double sx=std::stod(argv[2]),sz=std::stod(argv[3]);
     std::vector<Cell> cells;
     for(int x=-2;x<=2;++x)for(int z=-2;z<=2;++z){
         cells.push_back(load(root+"/"+std::to_string(x)+"_"+std::to_string(z)+".urb",x,z));
     }
+    std::vector<NYCObstacle> streetProbes;
+    size_t streetTriangles=0;
+    if(argc==5)for(auto& cell:cells)streetTriangles+=appendStreet(cell,argv[4],streetProbes);
     size_t visual=0,contact=0,obstacles=0,probes=0;
     auto* world=nyc_world_create();
     assert(world&&nyc_world_restore_observer(world,sx,sz));
@@ -115,6 +151,19 @@ int main(int argc,char**argv){
         }
     }
     assert(visual>0&&contact>0&&obstacles>0&&probes>100);
+    size_t solidHits=0;
+    if(argc==5){
+        assert(streetTriangles>0&&!streetProbes.empty());
+        for(const auto& b:streetProbes){
+            // Restrict to the complete interior resident domain; edge
+            // queries may legitimately need a missing neighbor.
+            if(b.x< -64||b.x>=128||b.z< -64||b.z>=128)continue;
+            const auto q=nyc_world_probe_drive(world,b.x,b.z);
+            assert(q.blocked==NYC_DRIVE_COLLISION);
+            ++solidHits;
+        }
+        assert(solidHits>0);
+    }
     nyc_world_walk_step(world,0,0,0.05);
     assert(nyc_world_walk_stats(world).ready!=0);
     const double initial=nyc_world_walk_stats(world).distance;
@@ -125,6 +174,6 @@ int main(int argc,char**argv){
     }
     const auto walked=nyc_world_walk_stats(world).distance-initial;
     assert(walked>.2);
-    std::cout<<"V15 urban actual cell installation, visual="<<visual<<", contact="<<contact<<", ground memberships="<<obstacles<<", probes="<<probes<<", walked="<<walked<<" PASS\n";
+    std::cout<<"V15 urban actual cell installation, visual="<<visual<<", contact="<<contact<<", ground memberships="<<obstacles<<", probes="<<probes<<", streetTriangles="<<streetTriangles<<", streetSolidHits="<<solidHits<<", walked="<<walked<<" PASS\n";
     nyc_world_destroy(world);
 }

@@ -1,0 +1,161 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+/// Independent source-furniture layer. The existing urban contact surfaces
+/// remain unchanged; only admitted upright base boxes add collision.
+struct V15StreetInstance:Equatable{
+    let id:UInt32
+    let kind:UInt32
+    let firstTriangle:Int
+    let triangles:Int
+}
+struct V15StreetPilotCell{
+    let id:V8CellID
+    let visual:[SIMD4<Float>]
+    let instances:[V15StreetInstance]
+    let solids:[V15UrbanAirBox]
+    var triangles:Int{visual.count/3}
+    var chargedBytes:Int{
+        visual.count*32 + instances.count*32 + solids.count*144
+    }
+}
+final class V15StreetPilotPack{
+    enum Invalid:Error{case manifest,extent,digest,geometry,instance,solid,budget}
+    private struct Row:Decodable{
+        let x,z:Int32
+        let file,sha256:String
+        let bytes,triangles,instances,solids:Int
+        let kinds:[String:Int]
+    }
+    private struct Index:Decodable{
+        let schema,status,urbanSHA256:String
+        let selectedPoses,admittedProps,admittedPoses,reviewedPoses:Int
+        let triangles,solidMemberships,instanceMemberships:Int
+        let cells:[Row]
+    }
+    private struct Cursor{
+        let data:Data
+        var offset:Int=0
+        mutating func word()throws->UInt32{
+            guard offset<=data.count-4 else{throw Invalid.extent}
+            let p=data.startIndex+offset
+            let v=UInt32(data[p]) | UInt32(data[p+1])<<8 | UInt32(data[p+2])<<16 | UInt32(data[p+3])<<24
+            offset+=4;return v
+        }
+        mutating func float()throws->Float{
+            let v=Float(bitPattern:try word())
+            guard v.isFinite else{throw Invalid.geometry}
+            return v
+        }
+    }
+    private static let kinds:[UInt32:String]=[1:"hydrant",2:"lamp",3:"manhole",4:"drain"]
+    let triangleCount,propCount:Int
+    private let directory:URL
+    private let rows:[V8CellID:Row]
+    private let verify:(Data,String)->Bool
+    private var knownKinds=[UInt32:UInt32]()
+    private var knownSolids=[UInt32:V15UrbanAirBox]()
+    private static func digest(_ data:Data,_ expected:String)->Bool{
+        #if canImport(CryptoKit)
+        return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()==expected
+        #else
+        return false
+        #endif
+    }
+    private static func validDigest(_ s:String)->Bool{
+        s.utf8.count==64 && s.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
+    private static func read(_ url:URL,maximum:Int)throws->Data{
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size>0,size<=maximum else{throw Invalid.extent}
+        let data=try Data(contentsOf:url)
+        guard data.count==size else{throw Invalid.extent}
+        return data
+    }
+    init(root:URL,verify:((Data,String)->Bool)?=nil)throws{
+        let check=verify ?? Self.digest
+        let d=root.appendingPathComponent("Street",isDirectory:true)
+        let i=try JSONDecoder().decode(Index.self,from:Self.read(d.appendingPathComponent("street.json"),maximum:1024*1024))
+        let urban=try Self.read(root.appendingPathComponent("Urban/urban.json"),maximum:1024*1024)
+        guard i.schema=="nyc-v15-street-pilot.v1",i.status=="diagnostic-only",
+              Self.validDigest(i.urbanSHA256),check(urban,i.urbanSHA256),
+              (1...20000).contains(i.selectedPoses),(1...i.selectedPoses).contains(i.admittedPoses),
+              (1...i.admittedPoses).contains(i.admittedProps),(0...i.selectedPoses).contains(i.reviewedPoses),
+              i.admittedPoses+i.reviewedPoses==i.selectedPoses,i.cells.count==25 else{throw Invalid.manifest}
+        var map=[V8CellID:Row]()
+        var t=0,k=0,s=0
+        for r in i.cells{
+            let id=V8CellID(x:r.x,z:r.z)
+            guard (-2...2).contains(r.x),(-2...2).contains(r.z),map[id]==nil,
+                  r.file=="\(r.x)_\(r.z).str",Self.validDigest(r.sha256),
+                  (0...64000).contains(r.triangles),(0...4096).contains(r.instances),
+                  (0...4096).contains(r.solids),r.instances<=r.triangles,
+                  r.kinds.keys.allSatisfy({Self.kinds.values.contains($0)}),
+                  r.kinds.values.allSatisfy({(1...4096).contains($0)}),
+                  r.kinds.values.reduce(0,+)==r.instances,
+                  r.bytes==32+r.triangles*48+r.instances*12+r.solids*32 else{throw Invalid.manifest}
+            let charge=r.triangles*96+r.instances*32+r.solids*144
+            guard charge<=8*1024*1024 else{throw Invalid.budget}
+            map[id]=r;t+=r.triangles;k+=r.instances;s+=r.solids
+        }
+        guard t>0,t==i.triangles,k==i.instanceMemberships,s==i.solidMemberships,
+              k>=i.admittedProps else{throw Invalid.manifest}
+        directory=d;rows=map;self.verify=check;triangleCount=t;propCount=i.admittedProps
+    }
+    func load(_ id:V8CellID)throws->V15StreetPilotCell{
+        guard let r=rows[id] else{throw Invalid.manifest}
+        let data=try Self.read(directory.appendingPathComponent(r.file),maximum:8*1024*1024)
+        guard data.count==r.bytes,verify(data,r.sha256),data.prefix(8)==Data("NYCSTR01".utf8) else{throw Invalid.digest}
+        var c=Cursor(data:data,offset:8)
+        guard Int32(bitPattern:try c.word())==id.x,Int32(bitPattern:try c.word())==id.z else{throw Invalid.manifest}
+        let counts=try (0..<4).map{_ in Int(try c.word())}
+        guard counts==[r.triangles,r.instances,r.solids,0] else{throw Invalid.manifest}
+        var vertices=[SIMD4<Float>]()
+        vertices.reserveCapacity(r.triangles*3)
+        for _ in 0..<r.triangles{
+            var rgb:Float?
+            for _ in 0..<3{
+                let v=SIMD4(try c.float(),try c.float(),try c.float(),try c.float())
+                guard (0...64).contains(v.x),(0...64).contains(v.z),abs(v.y)<=10000,
+                      (0...16777215).contains(v.w),v.w.rounded()==v.w,
+                      rgb==nil || rgb==v.w else{throw Invalid.geometry}
+                rgb=v.w;vertices.append(v)
+            }
+        }
+        var instances=[V15StreetInstance](),solids=[V15UrbanAirBox]()
+        var kinds=[String:Int](),prior:UInt32?,first=0
+        var nextKinds=knownKinds,nextSolids=knownSolids
+        for _ in 0..<r.instances{
+            let ident=try c.word(),kind=try c.word(),n=Int(try c.word())
+            guard ident<1_000_000,prior.map({ident>$0}) != false,
+                  let name=Self.kinds[kind],n>0,n<=r.triangles-first,
+                  nextKinds[ident].map({$0==kind}) != false else{throw Invalid.instance}
+            nextKinds[ident]=kind;prior=ident
+            kinds[name,default:0]+=1
+            instances.append(.init(id:ident,kind:kind,firstTriangle:first,triangles:n))
+            first+=n
+        }
+        guard first==r.triangles,kinds==r.kinds else{throw Invalid.instance}
+        prior=nil
+        for _ in 0..<r.solids{
+            let b=V15UrbanBox(id:try c.word(),x:try c.float(),z:try c.float(),
+                              halfX:try c.float(),halfZ:try c.float(),yaw:try c.float())
+            let a=V15UrbanAirBox(box:b,minY:try c.float(),maxY:try c.float())
+            guard a.valid,b.intersects(id),b.halfX<=0.6,b.halfZ<=0.6,b.yaw==0,
+                  prior.map({b.id>$0}) != false,nextSolids[b.id].map({$0==a}) != false,
+                  nextKinds[b.id].map({$0==1 || $0==2}) != false else{throw Invalid.solid}
+            prior=b.id;nextSolids[b.id]=a;solids.append(a)
+        }
+        // A solid can straddle a cell border without a visible face in that
+        // cell. When its source instance loads later, it must be upright.
+        guard nextSolids.keys.allSatisfy({nextKinds[$0].map{$0==1 || $0==2} != false}),
+              Set(nextKinds.keys).union(nextSolids.keys).count<=propCount,
+              c.offset==data.count else{throw Invalid.solid}
+        let result=V15StreetPilotCell(id:id,visual:vertices,instances:instances,solids:solids)
+        guard result.chargedBytes<=8*1024*1024 else{throw Invalid.budget}
+        knownKinds=nextKinds;knownSolids=nextSolids
+        return result
+    }
+}
