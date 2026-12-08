@@ -37,6 +37,7 @@ struct V12SimulationFrame {
     let tick:UInt64
     let camera:V12CameraSnapshot?
     let continuation:V12CheckpointState?
+    var passenger:V15PassengerViewState = .disabled
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -54,6 +55,7 @@ final class V12SimulationHost {
     private let physics=V8PhysicsBridge()
     private var physicsError:String?
     private var actorSimulation:V12ActorSimulation?
+    private let passengerPilot=V15PassengerPilot.enabled ? V15PassengerPilot():nil
     private var previousMode:V10MobilityMode = .orbit
     private var worldAuthority=V12WorldAuthority()
     private var parkedSedan:V12ParkedSedan?
@@ -223,10 +225,10 @@ final class V12SimulationHost {
         let ground=flying ? f.flight.altitude:riding ? f.ride.groundY:walking ? f.walk.groundY:f.drive.groundY
         let offset=active == .orbit ? 110:distance<0 ? 0:max(active == .sedan ? 2.5:1.5,distance)
         let eyeY=active == .orbit ? 75:ground+(distance<0 ? -distance:active == .sedan ? max(2.8,offset*0.5):max(1.8,offset*0.4))
-        let speed=flying ? hypot(f.stats.vx,f.stats.vz):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
+        let speed=f.passenger.aboard ? f.passenger.speed:flying ? hypot(f.stats.vx,f.stats.vz):riding ? f.ride.speed:walking ? f.walk.speed:abs(f.drive.speed)
         let kind=flying ? 2:active == .sedan || active == .motorcycle ? 1:0
         let seat=active == .sedan && distance<0 ? V13SedanCamera.offset(encoded:V13SedanCamera.encode(heading:f.drive.heading)):SIMD2<Float>.zero
-        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:(active == .sedan || active == .helicopter) && distance<0 ? .cabin:.outdoor,synchronizedFootsteps:walking && !f.firstPerson && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade")),epoch:epoch)
+        audio.submit(audioMixer.sample(sources:f.actors.audioSources,x:f.stats.x+sin(angle)*offset+Double(seat.x),y:eyeY,z:f.stats.z+cos(angle)*offset+Double(seat.y),yaw:angle,playerSpeed:speed,playerKind:kind,walking:walking && !f.passenger.aboard,walkDistance:f.walk.distance,rain:Double(f.weatherUniform.y)*V13Atmosphere.coverage(x:f.stats.x,z:f.stats.z,time:Double(f.weatherUniform.x))*((active == .sedan && distance<0) || f.roofCovered ? 0.25:1),pressure:pressure,zone:(active == .sedan || active == .helicopter || f.passenger.aboard) && distance<0 ? .cabin:.outdoor,synchronizedFootsteps:walking && !f.passenger.aboard && !f.firstPerson && !ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade")),epoch:epoch)
     }
     func legacyStep(now:Double,dt:Double,intent:V10MobilityState,canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame?{
         precondition(!candidate)
@@ -328,10 +330,25 @@ final class V12SimulationHost {
                 // do not move the observer while the restore transaction waits.
             }
         }
+        var changedPassenger=false
+        if let pilot=passengerPilot,!facadeComparison,pendingPlayerRestore==nil{
+            pilot.refresh(world:world,actors:actorSimulation,walking:active == .walk,outdoors:interior==nil)
+            if pilot.occupied{active = .walk}
+            if canMove,active == .walk,interior==nil,intent.pending==nil,
+               model.claimPassengerAction(generation:intent.generation){
+                changedPassenger=pilot.interact(world:world,actors:actorSimulation,walking:true,outdoors:true)
+                model.finishPassengerAction(occupied:pilot.occupied)
+                if changedPassenger{
+                    model.journal.record("passengerPilot",pilot.occupied ? "native cabin attachment committed":"verified sidewalk exit committed")
+                }
+            }
+            if let reason=pilot.fatalReason{failure?(reason);return nil}
+        }
+        let passengerOccupied=passengerPilot?.occupied==true
         // Interior domain has exclusive local movement; exterior remains
         // at its verified return anchor and continues streaming.
         var changedInterior=false
-        if canMove,!facadeComparison,pendingPlayerRestore==nil,active == .walk,intent.pending==nil,
+        if canMove,!facadeComparison,!passengerOccupied,!changedPassenger,pendingPlayerRestore==nil,active == .walk,intent.pending==nil,
            model.takeInteriorAction(generation:intent.generation){
             // Existing native restore preflight includes dynamic actors, unlike
             // the simpler static spawn probe. Outdoor position stays unchanged.
@@ -382,7 +399,7 @@ final class V12SimulationHost {
         #endif
         var enteredParkedVehicle=false
         var modeChanged=false
-        if canMove,!resumedMotion,pendingPlayerRestore==nil,interior==nil,let target=intent.pending {
+        if canMove,!resumedMotion,!passengerOccupied,!changedPassenger,pendingPlayerRestore==nil,interior==nil,let target=intent.pending {
             let pos=nyc_world_stats(world)
             let f=nyc_world_flight_stats(world)
             let d=nyc_world_drive_stats(world),r=nyc_world_ride_stats(world)
@@ -493,7 +510,7 @@ final class V12SimulationHost {
                 model.journal.record("mobility","\(previousMode.rawValue) -> \(target.rawValue) at \(pos.x),\(pos.z)")
             }
         }
-        let acceptsControls=canMove && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged && !changedInterior
+        let acceptsControls=canMove && !passengerOccupied && !changedPassenger && intent.pending == nil && pendingPlayerRestore==nil && !resumedMotion && !modeChanged && !changedInterior
         let selection=model.environmentSelection()
         let timeMode=facadeComparison ? V9TimeMode.golden:selection.0
         if timeMode != previousTimeMode {cycleElapsed=0;previousTimeMode=timeMode}
@@ -504,7 +521,7 @@ final class V12SimulationHost {
         }
         let baseline=timeMode.sample(elapsed:cycleElapsed)
         let input=acceptsControls ? intent.effectiveInput : SIMD2<Double>.zero
-        let motionStep=resumedMotion || holdForProof || changedInterior ? 0:timestep
+        let motionStep=resumedMotion || holdForProof || changedInterior || changedPassenger || passengerOccupied ? 0:timestep
         let c=Double(cos(yaw)),s=Double(sin(yaw))
         switch active {
         case .sedan:
@@ -530,9 +547,9 @@ final class V12SimulationHost {
         previousMode=active
         let flight=nyc_world_flight_stats(world)
         let ride=nyc_world_ride_stats(world)
-        let walk=nyc_world_walk_stats(world)
+        var walk=nyc_world_walk_stats(world)
         let drive=nyc_world_drive_stats(world)
-        let stats = nyc_world_stats(world)
+        var stats = nyc_world_stats(world)
         // The actor simulation owns its mutable state during this step.
         // Density changes govern new admissions; do not delete nearby actors.
         // Sample one environment snapshot before all dependent simulation/rendering.
@@ -542,14 +559,24 @@ final class V12SimulationHost {
         let environment=facadeComparison ? baseline:weather.apply(to:baseline,localCoverage:localCloud)
         // Use the player eye, not the orbit camera. Only apply roof shelter
         // to the first-person walking view; missing cells remain exposed.
-        let roofCovered=interior != nil || (active == .helicopter && intent.firstPerson) || (active == .walk && intent.firstPerson && walk.ready != 0 &&
+        let roofCovered=passengerOccupied || interior != nil || (active == .helicopter && intent.firstPerson) || (active == .walk && intent.firstPerson && walk.ready != 0 &&
             nyc_world_roof_cover(world,stats.x,stats.z,walk.groundY+Double(active.eyeHeight))==1)
         let weatherUniform:SIMD4<Float> = facadeComparison ? .zero:weather.shader
         let weatherPhase=facadeComparison ? "diagnostic-clear":weather.current.rawValue
         let trafficNight=environment.state.w
         let trafficTarget=UInt32(pressureLevel>=2 ? 24:pressureLevel==1 ? 36:trafficNight>0.65 ? 32:48)
         let populationHour=timeMode.hour(elapsed:cycleElapsed)
-        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:96,playerRadius:active == .orbit || (active == .helicopter && flight.altitude>=4) ? 0:active == .helicopter ? 6.5:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,populationHour:populationHour,parked:parkedSedan,parkedVehicles:parkedVehicles) ?? []
+        let observations=actorSimulation?.advance(stats:stats,dt:facadeComparison || passengerPilot?.holdTraffic==true ? 0:timestep,target:trafficTarget,pedestrianTarget:pressureLevel>=2 ? 32:pressureLevel==1 ? 48:96,playerRadius:passengerOccupied || active == .orbit || (active == .helicopter && flight.altitude>=4) ? 0:active == .helicopter ? 6.5:active == .walk ? 0.35:active == .sedan ? 2.2:1.2,populationHour:populationHour,parked:parkedSedan,parkedVehicles:parkedVehicles) ?? []
+        if let pilot=passengerPilot,!facadeComparison,pendingPlayerRestore==nil{
+            // Traffic owns the latest bus pose. Apply that exact seat before
+            // camera, world authority, map, and render snapshot publication.
+            pilot.refresh(world:world,actors:actorSimulation,walking:active == .walk,outdoors:interior==nil)
+            if let reason=pilot.fatalReason{failure?(reason);return nil}
+            if pilot.occupied{
+                stats=nyc_world_stats(world)
+                walk=nyc_world_walk_stats(world)
+            }
+        }
         if actorSimulation?.restoreRejected==true && !reportedActorRestore {
             reportedActorRestore=true;model.journal.record("restoreV3","NPC checkpoint rejected by native graph; fresh population; V3 writes inhibited")
         }
@@ -590,10 +617,10 @@ final class V12SimulationHost {
             let d=nyc_world_capture_drive_continuation(world)
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
         }
-        let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
+        let continuation:V12CheckpointState? = candidate && !passengerOccupied && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,passenger:passengerPilot?.state ?? .disabled)
     }
 
 

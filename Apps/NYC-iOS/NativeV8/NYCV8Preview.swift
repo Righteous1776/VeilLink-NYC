@@ -284,6 +284,44 @@ final class NYCV8PreviewModel: ObservableObject {
     private var mobility = V10MobilityState()
     private var interiorOccupied=false
     private var interiorRequest:UInt64?
+    private var passengerRequest:UInt64?
+    private var passengerTransaction=false
+    private var passengerOccupied=false
+    @Published private(set) var passengerView:V15PassengerViewState = .disabled
+
+    func requestPassengerAction(){
+        guard V15PassengerPilot.enabled else{return}
+        lock.lock();defer{lock.unlock()}
+        guard mobility.active == .walk,mobility.pending==nil,!interiorOccupied,!passengerTransaction else{return}
+        interiorRequest=nil
+        passengerRequest=mobility.generation
+        mobility.release()
+    }
+
+    func claimPassengerAction(generation:UInt64)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard let request=passengerRequest else{return false}
+        passengerRequest=nil
+        guard request==generation,mobility.generation==generation,
+              mobility.active == .walk,mobility.pending==nil,
+              !interiorOccupied,!passengerTransaction else{return false}
+        passengerTransaction=true
+        mobility.release()
+        return true
+    }
+
+    func finishPassengerAction(occupied:Bool){
+        lock.lock();defer{lock.unlock()}
+        passengerOccupied=occupied
+        passengerTransaction=false
+        passengerRequest=nil
+        mobility.release()
+    }
+
+    func publishPassenger(_ state:V15PassengerViewState,epoch:UInt64){
+        guard journal.accepts(epoch) else{return}
+        if passengerView != state{passengerView=state}
+    }
     #if targetEnvironment(simulator)
     let interiorGPUProbeEnabled=V12RuntimeComposition.candidateEnabled && ProcessInfo.processInfo.arguments.contains("--nyc-v14-interior-gpu-probe")
     #else
@@ -318,8 +356,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var indoorNotice:String?
     func requestInteriorAction(){
         lock.lock();defer{lock.unlock()}
-        guard mobility.active == .walk,mobility.pending==nil else{return}
-        interiorRequest=mobility.generation;mobility.release()
+        guard mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction else{return}
+        passengerRequest=nil;interiorRequest=mobility.generation;mobility.release()
     }
     func takeInteriorAction(generation:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
@@ -587,8 +625,8 @@ final class NYCV8PreviewModel: ObservableObject {
     func requestMode(_ mode: V10MobilityMode) {
         rejectedMode=nil
         lock.lock()
-        guard !interiorOccupied else{lock.unlock();return}
-        interiorRequest=nil;mobility.request(mode); let snapshot=mobility
+        guard !interiorOccupied,!passengerOccupied,!passengerTransaction else{lock.unlock();return}
+        passengerRequest=nil;interiorRequest=nil;mobility.request(mode); let snapshot=mobility
         if snapshot.pending != nil{mobilityDeadline.begin(generation:snapshot.generation,now:ProcessInfo.processInfo.systemUptime)}
         else{mobilityDeadline.clear()}
         lock.unlock()
@@ -668,7 +706,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if changed{reverseSelected=reverse;V10HUDMotion.feedback(.medium)}
     }
     func cancelPendingControls(){
-        lock.lock();interiorRequest=nil;mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
+        lock.lock();passengerRequest=nil;interiorRequest=nil;mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus="";rejectedMode=nil
     }
     func resetLook() { lock.lock(); mobility.look=0;mobility.resetViewPitch(); lock.unlock() }
@@ -1022,7 +1060,12 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
-                    if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
+                    if walking && (model.passengerView.aboard || model.passengerView.canInteract || model.passengerView.notice != nil){
+                        V15PassengerHUD(state:model.passengerView,chinese:language == .simplifiedChinese,
+                            controller:controllerModeActive,key:novaMapping.physicalLabel(for:0)){
+                            resetInput();model.requestPassengerAction()
+                        }
+                    }else if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
                         if let tour=pavilionTourStatus{
@@ -1044,7 +1087,7 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
-                if controllerModeActive && walking && (model.indoorTitle != nil || model.indoorNotice != nil){
+                if controllerModeActive && walking && !model.passengerView.aboard && (model.indoorTitle != nil || model.indoorNotice != nil){
                     VStack(spacing:3){
                         if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
                         padHint(novaMapping.physicalLabel(for:0),tr(model.indoorPrompt))
@@ -1954,6 +1997,9 @@ private struct NYCV8SessionScreen: View {
                     }
                 }
             case .interact:
+                if mode == .walk && (model.passengerView.aboard || model.passengerView.canInteract){
+                    resetInput();model.requestPassengerAction();return
+                }
                 if mode == .walk{resetInput();model.requestInteriorAction();return}
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
             default:break
@@ -3372,7 +3418,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(reportedGPUBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint? = !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint? = !frame.passenger.aboard && !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
                         if resourcesReady && issue==nil{model?.publishRenderedWeather(weatherPhase,epoch:frameEpoch)}
@@ -3384,8 +3430,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
-                            let speed=active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
-                            let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:active.rawValue,indoors:false)
+                            let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
+                            model.publishPassenger(frame.passenger,epoch:frameEpoch)
+                            let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
                             model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles)
                         }
                     }
