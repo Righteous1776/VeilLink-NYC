@@ -1,0 +1,55 @@
+name: V15 graded urban district resources (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_urban_mesh.py'
+      - 'Tools/WorldCompiler/build_v15_urban_pilot.py'
+      - 'Tools/WorldCompiler/test_v15_urban_mesh.py'
+      - 'Tools/WorldCompiler/verify_v15_urban_pilot.py'
+      - 'Tests/Native/V15UrbanPilot.cpp'
+      - '.github/workflows/v15-urban-pilot-assets.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  urban:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'shapely>=2.1,<2.2' 'numpy>=1.26,<3'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_urban_grade.py
+          python3 Tools/WorldCompiler/test_v15_urban_mesh.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-ground-pilot-bundle
+          run-id: 47994337239
+          github-token: ${{ github.token }}
+          path: Build/V15GroundPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanDomains
+      - run: python3 Tools/WorldCompiler/build_v15_urban_pilot.py Build/V15GroundPilot Build/V14VerifiedWorld Build/V15UrbanDomains/audit.json Build/V15UrbanPilot
+      - run: python3 Tools/WorldCompiler/verify_v15_urban_pilot.py Build/V15UrbanPilot Build/V15UrbanDomains/audit.json
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15UrbanPilot.cpp -o /tmp/v15-urban-native
+          read X Z < <(python3 -c 'import json;print(*json.load(open("Build/V15UrbanPilot/Urban/urban.json"))["spawn"])')
+          /tmp/v15-urban-native Build/V15UrbanPilot/Urban "$X" "$Z"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          path: Build/V15UrbanPilot/
+          if-no-files-found: error
+          retention-days: 14
