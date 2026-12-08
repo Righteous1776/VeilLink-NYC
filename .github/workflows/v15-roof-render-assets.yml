@@ -1,0 +1,52 @@
+name: V15 roof render and air envelope resources (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_roof_render.py'
+      - 'Tools/WorldCompiler/build_v15_roof_render.py'
+      - 'Tools/WorldCompiler/verify_v15_roof_render.py'
+      - '.github/workflows/v15-roof-render-assets.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-paint-urban-candidate
+          run-id: 48009110876
+          github-token: ${{ github.token }}
+          path: Build/V15PaintUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-roof-detail-candidate
+          run-id: 48010438591
+          github-token: ${{ github.token }}
+          path: Build/V15RoofDetails
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/V15SlopeAudit
+      - run: python3 Tools/WorldCompiler/build_v15_roof_render.py Build/V15PaintUrban Build/V14VerifiedWorld Build/V15SlopeAudit/audit.json Build/V15RoofDetails Build/V15DetailedUrban
+      - run: python3 Tools/WorldCompiler/verify_v15_roof_render.py Build/V15PaintUrban Build/V14VerifiedWorld Build/V15SlopeAudit/audit.json Build/V15RoofDetails Build/V15DetailedUrban
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-detailed-urban-candidate
+          path: Build/V15DetailedUrban/
+          if-no-files-found: error
+          retention-days: 14
