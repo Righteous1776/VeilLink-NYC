@@ -125,6 +125,24 @@ def yaw_close(a,b):
     # projected source footprint still have to agree.
     return abs(math.sin(a-b))<=.005
 
+def cornice_edges(pose,mass):
+    # Source buildings.js corniceReach returns exactly -.03 at a party
+    # wall, 0 against a rising neighbor, or .6 into open air.
+    # Compare individual signed edges in the original mass's local frame.
+    # No blanket distance allowance, nearest-roof choice, or fabricated
+    # orientation. The small tolerance only covers float32 conversion.
+    c,s=math.cos(mass.yaw),math.sin(mass.yaw)
+    p=pose.world()
+    dx=p[:,0]-mass.x
+    dz=p[:,2]-mass.z
+    u=c*dx-s*dz
+    v=s*dx+c*dz
+    reaches=(-mass.width/2-float(u.min()),float(u.max())-mass.width/2,
+             -mass.depth/2-float(v.min()),float(v.max())-mass.depth/2)
+    if not all(min(abs(d-k) for k in (-.03,0,.6))<=.004 for d in reaches):
+        return None
+    return reaches
+
 class RoofOwners:
     def __init__(self,masses,admitted,offsets,district):
         self.masses=masses
@@ -159,9 +177,7 @@ class RoofOwners:
                 yaw=math.atan2(float(q[0,2]),float(q[0,0]))
                 if not yaw_close(yaw,m.yaw):
                     continue
-                if p.difference(shape.buffer(FOOTPRINT_TOLERANCE)).area>EPS:
-                    continue
-                if shape.difference(p.buffer(CORNICE_OVERHANG,join_style=2)).area>EPS:
+                if cornice_edges(assembly.poses[0],m) is None:
                     continue
             else:
                 if shape.difference(p.buffer(FOOTPRINT_TOLERANCE)).area>EPS:

@@ -34,9 +34,21 @@ class RoofTest(unittest.TestCase):
         self.assertEqual(b[56:],p.raw[56:])
 
     def test_cornice(self):
-        p=pose(10,"Architecture-Cornice",y=19.4,sx=11,sy=1,sz=11)
+        # .6 m on each edge, as authored in corniceReach.
+        p=pose(10,"Architecture-Cornice",y=19.4,sx=11.2,sy=1,sz=11.2)
         i,*_=self.owner([mass()]).choose(Assembly(10,"cornice",(p,)))
         self.assertEqual(i,1)
+
+    def test_party_wall_edges(self):
+        # left -.03, right .6, front/rear 0
+        p=pose(10,"Architecture-Cornice",x=.315,y=19.4,sx=10.57,sy=1,sz=10)
+        i,*_=self.owner([mass()]).choose(Assembly(10,"cornice",(p,)))
+        self.assertEqual(i,1)
+
+    def test_non_source_edge(self):
+        p=pose(10,"Architecture-Cornice",x=0,y=19.4,sx=10.5,sy=1,sz=10)
+        with self.assertRaisesRegex(ValueError,"original roof"):
+            self.owner([mass()]).choose(Assembly(10,"cornice",(p,)))
 
     def test_overhang(self):
         p=pose(10,"Architecture-Cornice",y=19.4,sx=14,sy=1,sz=11)
