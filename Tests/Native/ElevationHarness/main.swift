@@ -18,3 +18,37 @@ check(m.height(x:-56,z:8)==nil)
 check(m.height(x:-64,z:0)==0)
 do { _ = try V15ElevationTile(data:fixture().dropLast()); fatalError("accepted truncated data") } catch V15ElevationTile.Invalid.format {}
 print("V15 elevation tile interpolation, bounds, nodata and format PASS")
+
+let temp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+defer{try? FileManager.default.removeItem(at:temp)}
+func atlasFixture(_ x:Int32)->Data{
+    var d=Data("NYCELEV1".utf8)
+    func word(_ v:Int32){var n=v.littleEndian;withUnsafeBytes(of:&n){d.append(contentsOf:$0)}}
+    word(x);word(0);word(16);word(5)
+    for j in 0..<5{for i in 0..<5{word((x*4+Int32(i))*100+Int32(j)*200)}}
+    return d
+}
+let a=atlasFixture(-1),b=atlasFixture(0)
+try (a+b).write(to:temp.appendingPathComponent("height.bin"))
+let hash=String(repeating:"a",count:64)
+func row(_ x:Int,_ offset:Int)->[String:Any]{["x":x,"z":0,"offset":offset,"length":124,"sha256":hash,"source":"synthetic","sourceSHA256":hash]}
+func index(_ rows:[[String:Any]])throws{
+    let json:[String:Any]=["format":"NYCELEV-PACK1","verticalDatum":"NAVD88","spacing":16,"byteCount":248,"tiles":rows]
+    try JSONSerialization.data(withJSONObject:json).write(to:temp.appendingPathComponent("index.json"))
+}
+try index([row(-1,0),row(0,124)])
+let atlas=try V15ElevationAtlas(directory:temp,cacheTiles:1,verify:{d,h in h==hash && (d==a || d==b)})
+let left=try atlas.height(x:-8,z:16),right=try atlas.height(x:8,z:16),edge=try atlas.height(x:0,z:16)
+check(left==1.5 && right==2.5 && edge==2)
+let border=try atlas.height(x:64,z:16),missingHeight=try atlas.height(x:65,z:16)
+check(border==6 && missingHeight==nil)
+let gradient=try atlas.gradient(x:0,z:32)
+check(gradient?.x==0.0625 && gradient?.z==0.125)
+let grid=try atlas.grid(minX:-16,minZ:16,step:16,columns:3,rows:2)
+check(grid==[1,2,3,3,4,5] && atlas.cachedTileCount<=1)
+let corrupt=try V15ElevationAtlas(directory:temp,verify:{_,_ in false})
+do{_ = try corrupt.height(x:0,z:0);fatalError("accepted bad checksum")}catch V15ElevationAtlas.Invalid.tile{}
+try index([row(-1,0),row(-1,124)])
+do{_ = try V15ElevationAtlas(directory:temp);fatalError("accepted duplicate index")}catch V15ElevationAtlas.Invalid.index{}
+print("V15 elevation atlas cross-cell gradient, viewport, bounded cache, checksum and index PASS")

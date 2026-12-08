@@ -43,7 +43,7 @@ jobs:
           # Actor/crossing regression uses Foundation only; no macOS runner needed.
           swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift Tests/Native/PedestrianHarness/main.swift -o /tmp/v15-pedestrian-test
           /tmp/v15-pedestrian-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Elevation.swift Tests/Native/ElevationHarness/main.swift -o /tmp/v15-elevation
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Elevation.swift Apps/NYC-iOS/NativeV8/NYCV15ElevationAtlas.swift Tests/Native/ElevationHarness/main.swift -o /tmp/v15-elevation
           /tmp/v15-elevation
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
@@ -79,6 +79,7 @@ jobs:
           node --check Tools/WorldCompiler/capture-terrain.mjs
           node --test Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs
           python3 Tests/Native/check-v14-vehicle-spans.py
+          python3 Tools/WorldCompiler/test_v15_elevation_pack.py
   cpp:
     runs-on: ubuntu-24.04
     steps:
