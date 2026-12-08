@@ -1,16 +1,17 @@
 name: V15 paired road LOD Metal switching (no IPA)
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["V15 paired road render LOD audit (no IPA)"]
-    types: [completed]
+  push:
     branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/package_v15_road_lod_fixture.py'
+      - 'Tests/Native/UITests/V15RoadLODUITests.swift'
+      - '.github/workflows/v15-road-lod-metal.yml'
 permissions:
   contents: read
   actions: read
 jobs:
   fixture:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -31,7 +32,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: v15-paired-road-lod
-          run-id: ${{ github.event.workflow_run.id || 48041355540 }}
+          run-id: 48041355540
           github-token: ${{ github.token }}
           path: Build/V15RoadLOD
       - run: python3 Tools/WorldCompiler/package_v15_road_lod_fixture.py Build/V15NearRoads Build/V15NearIndexed Build/V15RoadLOD Build/V15RoadLODFixture

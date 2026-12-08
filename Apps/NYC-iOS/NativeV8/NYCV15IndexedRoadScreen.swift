@@ -96,7 +96,6 @@ private final class V15IndexedRoadRenderer:NSObject,MTKViewDelegate{
             }
             guard valid else{throw Invalid.contact}
             let g=try V15IndexedRoadGPU(cell:cell,device:device,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat,limit:budget-native)
-            gpu=g
             contactID=id;originalContactCount=receipt.groundCount
             if lodEnabled{
                 let farRoot=lodRoot.appendingPathComponent("Far",isDirectory:true)
@@ -117,9 +116,15 @@ private final class V15IndexedRoadRenderer:NSObject,MTKViewDelegate{
                 farGPU=try V15IndexedRoadGPU(cell:far,device:device,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat,
                                              limit:budget-native-g.allocatedBytes)
             }
+            gpu=g
             model.nativeBytes=native;model.gpuBytes=g.allocatedBytes+(farGPU?.allocatedBytes ?? 0);model.triangles=g.triangles
             model.groundOK=true;model.status="Native ready · waiting for GPU"
-        }catch{model.status="Fixture error: "+String(describing:error)}
+        }catch{
+            gpu=nil;farGPU=nil;contactID=nil;probe=nil
+            if let w=world{nyc_world_destroy(w);world=nil}
+            model.groundOK=false;model.contactStable=false
+            model.status="Fixture error: "+String(describing:error)
+        }
     }
     func mtkView(_ view:MTKView,drawableSizeWillChange size:CGSize){}
     private func camera(_ aspect:Float,distance:Double)->simd_float4x4{
