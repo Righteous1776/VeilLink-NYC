@@ -46,7 +46,7 @@ final class V15ElevationAtlas {
             let key=Key(x:r.x,z:r.z)
             guard (-10000...10000).contains(r.x),(-10000...10000).contains(r.z),map[key]==nil,r.offset==offset,(i.format == "NYCELEV-PACK1" ? r.length==length && r.decodedSHA256==nil : [length,28+n*n*2].contains(r.length) && r.decodedSHA256.map(hashOK)==true),
                   hashOK(r.sha256),hashOK(r.sourceSHA256),!r.source.isEmpty,r.source.utf8.count<=2048 else {throw Invalid.index}
-            offset+=UInt64(length);guard offset<=i.byteCount else {throw Invalid.index};map[key]=r
+            offset+=UInt64(r.length);guard offset<=i.byteCount else {throw Invalid.index};map[key]=r
         }
         guard offset==i.byteCount else {throw Invalid.index}
         self.verify=verify ?? Self.checksum
