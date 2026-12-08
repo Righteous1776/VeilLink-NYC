@@ -1,13 +1,6 @@
 name: V15 classified continuous road projection (no IPA)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15_curve_road_projection.mjs'
-      - 'Tools/WorldCompiler/compile-v15-curve-roads.mjs'
-      - 'Tools/WorldCompiler/test-v15-curve-roads.mjs'
-      - '.github/workflows/v15-curve-road-projection.yml'
 permissions:
   contents: read
   actions: read

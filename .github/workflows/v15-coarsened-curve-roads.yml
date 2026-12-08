@@ -1,0 +1,68 @@
+name: V15 certified road mesh reduction (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15-coarsen-curve.mjs'
+      - 'Tools/WorldCompiler/compile-v15-coarsened-curve.mjs'
+      - 'Tools/WorldCompiler/test-v15-coarsen-curve.mjs'
+      - '.github/workflows/v15-coarsened-curve-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  geometry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/WorldCompiler/test-v15-coarsen-curve.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          run-id: 48024684777
+          github-token: ${{ github.token }}
+          path: Build/V15Refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: node Tools/WorldCompiler/compile-v15-coarsened-curve.mjs Build/V15Refined Build/V15Coarsened
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-coarsened-curve
+          path: Build/V15Coarsened/
+          if-no-files-found: error
+          retention-days: 14
+      - run: node Tools/WorldCompiler/compile-v15-curve-roads.mjs Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15Coarsened Build/V15CoarsenedRoads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-coarsened-curve-roads
+          path: Build/V15CoarsenedRoads/
+          if-no-files-found: error
+          retention-days: 14
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/verify_v15_curve_roads.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15Coarsened Build/V15CoarsenedRoads Build/V15CoarsenedVerified
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15CurveRoadContact.cpp -o /tmp/v15-curve-contact
+          /tmp/v15-curve-contact Build/V15CoarsenedVerified/Contact | tee Build/V15CoarsenedVerified/native.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-coarsened-curve-verification
+          path: |
+            Build/V15CoarsenedVerified/verification.json
+            Build/V15CoarsenedVerified/native.txt
+          if-no-files-found: error
+          retention-days: 14
