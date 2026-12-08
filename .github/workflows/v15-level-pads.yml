@@ -1,0 +1,38 @@
+name: V15 level building pad candidates (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_level_pads.py'
+      - 'Tools/WorldCompiler/test_v15_level_pads.py'
+      - '.github/workflows/v15-level-pads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/WorldCompiler/test_v15_level_pads.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-compact-regional-atlas
+          run-id: 47984592019
+          github-token: ${{ github.token }}
+          path: Build/V15CompactAtlas/Elevation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-surveyed-massing-candidate
+          run-id: 47985331099
+          github-token: ${{ github.token }}
+          path: Build/V15MassingCandidate
+      - run: python3 Tools/WorldCompiler/build_v15_level_pads.py Build/V15CompactAtlas/Elevation Build/V15MassingCandidate Build/V15LevelPads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-level-building-pad-candidates
+          path: Build/V15LevelPads/
+          if-no-files-found: error
+          retention-days: 14
