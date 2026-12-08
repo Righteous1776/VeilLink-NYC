@@ -47,6 +47,8 @@ jobs:
           /tmp/v15-elevation
           swiftc Apps/NYC-iOS/NativeV8/NYCV15VenueRegistry.swift Tests/Native/VenueHarness/main.swift -o /tmp/v15-venue
           /tmp/v15-venue
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15TransitGuide.swift Tests/Native/TransitGuideHarness/main.swift -o /tmp/v15-transit-guide
+          /tmp/v15-transit-guide
           swiftc Apps/NYC-iOS/NativeV8/NYCV15PublicationGate.swift Tests/Native/PublicationGateHarness/main.swift -o /tmp/v15-publication-gate
           /tmp/v15-publication-gate
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime

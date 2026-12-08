@@ -103,10 +103,18 @@ final class V10RoadRouter {
     }
     let lanes:[Lane]
     private let edges:[[Edge]]
-    convenience init(directory:URL)throws{
+    static func indexData(directory:URL)throws->Data {
         let url=directory.appendingPathComponent("actors.index.json")
         guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else{throw V8PackError.invalid("Navigation index size")}
-        try self.init(JSONDecoder().decode(Index.self,from:Data(contentsOf:url)))
+        let data=try Data(contentsOf:url)
+        guard data.count==size else{throw V8PackError.invalid("Navigation index changed while loading")}
+        return data
+    }
+    convenience init(directory:URL)throws{
+        try self.init(data:Self.indexData(directory:directory))
+    }
+    convenience init(data:Data)throws{
+        try self.init(JSONDecoder().decode(Index.self,from:data))
     }
     init(_ index:Index)throws{
         guard index.schema=="nyc-native-actors.v2",!index.lanes.isEmpty,index.lanes.count<=100_000,index.curves.count<=200_000 else{throw V8PackError.invalid("Navigation schema")}
@@ -129,6 +137,19 @@ final class V10RoadRouter {
         }
         guard expected.isEmpty else{throw V8PackError.invalid("Missing navigation links")}
         self.lanes=lanes;edges=adjacency
+    }
+    /// Display an authored service leg using the same connector samples as road routing.
+    func transitPath(laneIDs:[Int], departure:Double, arrival:Double)->[SIMD2<Double>]? {
+        guard (2...512).contains(laneIDs.count),laneIDs.allSatisfy({lanes.indices.contains($0)}),
+              let first=laneIDs.first,let last=laneIDs.last,
+              (0...lanes[first].length).contains(departure),(0...lanes[last].length).contains(arrival) else{return nil}
+        var points=[lanes[first].point(departure)]
+        for (from,to) in zip(laneIDs,laneIDs.dropFirst()) {
+            guard let connector=edges[from].first(where:{$0.to==to}) else{return nil}
+            points.append(contentsOf:connector.points)
+        }
+        points.append(lanes[last].point(arrival))
+        return points
     }
     private func snaps(_ p:SIMD2<Double>)->[Snap]{
         var candidates=[Snap]()
@@ -257,6 +278,7 @@ struct V14SimulatedBusStop {
     let lane:Int
     let position:SIMD2<Double>
     let heading:Double
+    let distanceAlongLane:Double
     // Shared source projection for the map and the world marker. These are
     // simulated stops, not a surveyed or licensed MTA stop inventory.
     static func project(lane:Int,x:Double,z:Double,dx:Double,dz:Double,length:Double,s:Double)throws->Self{
@@ -265,16 +287,17 @@ struct V14SimulatedBusStop {
         else{throw V8PackError.invalid("Bus stop geometry")}
         let position=SIMD2(x+dx*(s+4.86)-dz*1.45,z+dz*(s+4.86)+dx*1.45)
         guard abs(position.x)<=1e6,abs(position.y)<=1e6 else{throw V8PackError.invalid("Bus stop bounds")}
-        return .init(lane:lane,position:position,heading:atan2(-dx,-dz))
+        return .init(lane:lane,position:position,heading:atan2(-dx,-dz),distanceAlongLane:s)
     }
     private struct Input:Decodable {
         struct Stop:Decodable{let lane:Int;let s:Double}
         let schema:String;let lanes:[V10RoadRouter.Lane];let transitStops:[Stop]?
     }
     static func load(directory:URL)throws->[Self] {
-        let url=directory.appendingPathComponent("actors.index.json")
-        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=32*1024*1024 else{throw V8PackError.invalid("Bus stop index size")}
-        let input=try JSONDecoder().decode(Input.self,from:Data(contentsOf:url))
+        try load(data:V10RoadRouter.indexData(directory:directory))
+    }
+    static func load(data:Data)throws->[Self] {
+        let input=try JSONDecoder().decode(Input.self,from:data)
         guard input.schema=="nyc-native-actors.v2",input.lanes.count<=100_000 else{throw V8PackError.invalid("Bus stop index schema")}
         let rows=input.transitStops ?? []
         guard rows.count<=input.lanes.count,Set(rows.map(\.lane)).count==rows.count else{throw V8PackError.invalid("Bus stop uniqueness")}

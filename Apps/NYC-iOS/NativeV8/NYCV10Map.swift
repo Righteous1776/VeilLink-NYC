@@ -70,6 +70,7 @@ final class V10OfflineMap:ObservableObject {
     @Published private(set) var error:String?
     @Published private(set) var simulatedStops:[V14SimulatedBusStop]=[]
     @Published private(set) var transitError:String?
+    @Published private(set) var transitGuide:V15TransitGuide?
     @Published private(set) var waypoint:SIMD2<Double>?
     @Published private(set) var route:V10Route?
     @Published private(set) var navigationText="Choose destination"
@@ -145,12 +146,15 @@ final class V10OfflineMap:ObservableObject {
         let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
         DispatchQueue.global(qos:.utility).async{[weak self] in
             let result=Result{try V10MapAtlas(directory:directory)}
-            let routing=Result{try V10RoadRouter(directory:directory)}
-            let transit=Result{try V14SimulatedBusStop.load(directory:directory)}
+            let actorIndex=Result{try V10RoadRouter.indexData(directory:directory)}
+            let routing=Result{try V10RoadRouter(data:actorIndex.get())}
+            let transit=Result{try V14SimulatedBusStop.load(data:actorIndex.get())}
+            let guide=try? V15TransitGuide(data:actorIndex.get(),router:routing.get(),stops:transit.get())
             DispatchQueue.main.async {
                 switch result{case .success(let atlas):self?.atlas=atlas;case .failure(let error):self?.error=error.localizedDescription}
                 switch routing{case .success(let router):self?.router=router;case .failure(let error):self?.routeLoadError=error.localizedDescription}
                 switch transit{case .success(let stops):self?.simulatedStops=stops;case .failure(let error):self?.transitError=error.localizedDescription}
+                self?.transitGuide=guide
                 if let self{
                     if let mission=self.profile.mission{self.routeToMission(mission,pose:self.lastPose)}
                     else if self.waypoint != nil{self.plan()}
@@ -211,6 +215,7 @@ struct V10MapCanvas:View {
     var detailed=false
     var terrain:V15TerrainMapFrame?=nil
     var terrainMode:V15TerrainMapMode = .street
+    var shuttleDirection:V15TransitGuide.Direction?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
@@ -258,9 +263,22 @@ struct V10MapCanvas:View {
                     if s>0.25{context.draw(Text(landmark.title).font(.system(size:9,weight:.semibold)).foregroundColor(discovered ? .green:.orange),at:CGPoint(x:p.x,y:p.y-10))}
                 }
             }
-            if detailed && s>=0.16 {
+            if let shuttleDirection,let first=shuttleDirection.points.first {
+                var shape=Path()
+                shape.move(to:point(first))
+                for vertex in shuttleDirection.points.dropFirst(){shape.addLine(to:point(vertex))}
+                context.stroke(shape,with:.color(.black),style:StrokeStyle(lineWidth:6,lineCap:.round,lineJoin:.round))
+                context.stroke(shape,with:.color(.cyan),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
+                for (station,label) in [(shuttleDirection.origin,"A"),(shuttleDirection.destination,"B")] {
+                    let p=point(station.position)
+                    context.fill(Path(ellipseIn:CGRect(x:p.x-9,y:p.y-9,width:18,height:18)),with:.color(.cyan))
+                    context.draw(Text(label).font(.system(size:10,weight:.bold)).foregroundColor(.black),at:p)
+                }
+            }else if detailed && s>=0.16 {
                 var drawn=0
+                let servedLanes=map.transitGuide?.servedLanes ?? []
                 for stop in map.simulatedStops {
+                    guard servedLanes.isEmpty || servedLanes.contains(stop.lane) else{continue}
                     let p=point(stop.position)
                     guard p.x>=7,p.y>=7,p.x<=size.width-7,p.y<=size.height-7 else{continue}
                     guard drawn<160 else{break}
@@ -288,7 +306,7 @@ struct V10MapCanvas:View {
         }.background(Color(red:0.09,green:0.12,blue:0.15))
         .overlay(alignment:.topLeading){Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
         .overlay(alignment:.bottomLeading){
-            if detailed {
+            if detailed && shuttleDirection == nil {
                 Text(tr(map.transitError != nil ? "Bus stops unavailable" : "B · Simulated bus stop (not MTA)"))
                     .font(.system(size:9,weight:.medium)).padding(5).background(.black.opacity(0.7)).foregroundColor(.cyan)
                     .allowsHitTesting(false)
@@ -319,18 +337,34 @@ struct V10FullMap:View{
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var terrainMode:V15TerrainMapMode = .street
+    @State private var shuttleServiceID:Int?
+    @State private var shuttleReversed=false
     @StateObject private var terrain=V15TerrainMapModel()
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
     private func tr(_ value:String)->String{language.text(value)}
+    private var shuttleServices:[V15TransitGuide.Service]{map.transitGuide?.services ?? []}
+    private var selectedShuttleIndex:Int?{shuttleServices.firstIndex{$0.id==shuttleServiceID}}
+
+    private func showShuttle(_ service:V15TransitGuide.Service,reversed:Bool){
+        shuttleServiceID=service.id
+        shuttleReversed=reversed
+        center=service.direction(reversed:reversed).origin.position
+    }
+
+    private func navigateToStop(_ stop:V15TransitGuide.Station){
+        map.choose(stop.position,pose:pose)
+        center=stop.position
+    }
     init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),controllerConnected:Bool=false,close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.controllerConnected=controllerConnected;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
     var body:some View{
         GeometryReader{g in
             let request=terrainMode == .street ? nil:V15TerrainMapRequest(x:center.x,z:center.y,width:Double(g.size.width),height:Double(g.size.height),scale:scale)
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
+            let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -367,6 +401,8 @@ struct V10FullMap:View{
                 HStack{
                     VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(controllerConnected ? (language == .simplifiedChinese ? "LS 平移 · RS 缩放 · B 关闭":"LS Pan · RS Zoom · B Close"):tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
+                    V15TransitMenu(guide:map.transitGuide,pose:pose,language:language,selectedID:shuttleServiceID,
+                                   select:showShuttle,clear:{shuttleServiceID=nil})
                     Menu{
                         Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}
                         Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
@@ -406,6 +442,15 @@ struct V10FullMap:View{
                     Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel(tr("Close map")).accessibilityIdentifier("nyc.map.close")
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
+                if let shuttle,let index=selectedShuttleIndex,controllerMissionIndex==nil {
+                    V15TransitCard(number:index+1,direction:shuttle,language:language,
+                                   streetName:{map.street(.init(x:$0.x,z:$0.y))},
+                                   select:navigateToStop,
+                                   reverse:{showShuttle(shuttleServices[index],reversed:!shuttleReversed)},
+                                   close:{shuttleServiceID=nil})
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
+                        .padding(.trailing,18)
+                }
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
                     if terrainMode != .street{
                         let unavailable=language == .simplifiedChinese ? "地形数据不可用或无覆盖":"Terrain data unavailable or outside coverage"
