@@ -1,0 +1,51 @@
+name: V15 held terrain source support audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_held_terrain.py'
+      - 'Tools/WorldCompiler/test_v15_held_terrain.py'
+      - '.github/workflows/v15-held-terrain-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_held_terrain.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/Urban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-continuous-surface-candidate
+          run-id: 48023069367
+          github-token: ${{ github.token }}
+          path: Build/Smooth
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          run-id: 48024684777
+          github-token: ${{ github.token }}
+          path: Build/Refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - run: python3 Tools/WorldCompiler/audit_v15_held_terrain.py Build/Urban Build/Smooth Build/Refined Build/Original Build/Held/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-held-terrain-audit
+          path: Build/Held/report.json
+          if-no-files-found: error
+          retention-days: 14
