@@ -29,6 +29,7 @@ struct V12SimulationFrame {
     let actors:V12ActorPresentation
     let tiles:[NYCTile]
     let installed:Set<V8CellID>
+    var physicsVersions:[V8CellID:V15CellRevision]=[:]
     let physicsError,actorError:String?
     let parked:V12ParkedSedan?
     let parkedVehicles:[V13ParkedVehicle]
@@ -592,7 +593,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation)
     }
 
 

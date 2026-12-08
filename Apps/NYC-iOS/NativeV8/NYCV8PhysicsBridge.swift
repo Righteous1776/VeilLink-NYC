@@ -6,8 +6,9 @@ import simd
 /// explicitly empty cells). Retains no raw pointers into Swift arrays.
 final class V8PhysicsBridge {
     private(set) var installed = Set<V8CellID>()
+    private(set) var versions=[V8CellID:V15CellRevision]()
     // Native observer restore destroys all installed physical cells.
-    func resetAfterWorldRestore(){installed.removeAll(keepingCapacity:true)}
+    func resetAfterWorldRestore(){installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true)}
     private var landmarkCells:[V8CellID:[V14LandmarkBox]]=[:]
     private var landmarkError:String?
     func configureLandmarks(directory:URL)->String?{
@@ -117,7 +118,7 @@ final class V8PhysicsBridge {
         // Reject a city with missing required collision data.
         if let landmarkError{
             for id in installed{nyc_world_remove_physics_cell(world,id.x,id.z)}
-            installed.removeAll(keepingCapacity:true);return landmarkError
+            installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true);return landmarkError
         }
         guard Set(massing.map(\.id)).count==massing.count,Set(ground.map(\.id)).count==ground.count,massing.allSatisfy({$0.vertices.count%3==0}),ground.allSatisfy({$0.vertices.count%3==0}) else{return "Invalid physics demand"}
         let m=Dictionary(uniqueKeysWithValues:massing.map{($0.id,$0)})
@@ -125,11 +126,13 @@ final class V8PhysicsBridge {
         let ready=Set(m.keys).intersection(g.keys)
         for id in installed.subtracting(ready) {
             nyc_world_remove_physics_cell(world,id.x,id.z)
-            installed.remove(id)
+            installed.remove(id);versions.removeValue(forKey:id)
         }
         var error:String?=landmarkError
-        for id in ready.subtracting(installed).sorted(by:{ $0.x == $1.x ? $0.z < $1.z : $0.x < $1.x }) {
+        for id in ready.sorted(by:{ $0.x == $1.x ? $0.z < $1.z : $0.x < $1.x }) {
             guard let masses=m[id],let surface=g[id] else { continue }
+            let version=V15CellRevision(massing:masses.revision,ground:surface.revision)
+            if installed.contains(id),versions[id]==version{continue}
             var boxes=[NYCObstacle]()
             var air=[NYCAirObstacle]()
             for i in stride(from:0,to:masses.vertices.count,by:3) {
@@ -158,7 +161,11 @@ final class V8PhysicsBridge {
                 tris.append(NYCGroundTriangle(ax:a.x+ox,ay:a.y,az:a.z+oz,bx:b.x+ox,by:b.y,bz:b.z+oz,cx:c.x+ox,cy:c.y,cz:c.z+oz))
             }
             let ok=Self.installComplete(world:world,id:id,boxes:boxes,triangles:tris,air:air,surveyed:false)
-            if ok { installed.insert(id) } else {error="Physics cell rejected: \(id.x),\(id.z)" }
+            if ok { installed.insert(id);versions[id]=version } else {
+                // A stale cell must not authorize movement against new visual geometry.
+                nyc_world_remove_physics_cell(world,id.x,id.z);installed.remove(id);versions.removeValue(forKey:id)
+                error="Physics cell rejected: \(id.x),\(id.z)"
+            }
         }
         return error
     }

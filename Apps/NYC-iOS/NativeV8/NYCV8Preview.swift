@@ -2095,6 +2095,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var shadows:V9ShadowRenderer?
     private var hdr:V9HDRRenderer?
     private var staticBuffers = [V8CellID:MTLBuffer]()
+    private var staticRevisions=[V8CellID:String]()
+    private var massRevisions=[V8CellID:String]()
     private var massBuffer: MTLBuffer?
     private var massCount = 0
     private var lastVisible = Set<V8CellID>()
@@ -2611,12 +2613,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         sceneryBuffers=sceneryBuffers.filter{sceneryIDs.contains($0.key)}
         sceneryAttributeBuffers=sceneryAttributeBuffers.filter{sceneryIDs.contains($0.key)}
         sceneryMaterials.retain(sceneryIDs)
-        let physicsError:String?,installed:Set<V8CellID>
-        if separateSimulation {
-            let demand=V12PhysicsDemand(epoch:frameEpoch,massing:physicalMass,ground:physicalGround)
+        var physicsError=frame.physicsError,installed=frame.installed
+        let demand=V12PhysicsDemand(epoch:frameEpoch,massing:physicalMass,ground:physicalGround)
+        // Interior frames do not allocate exterior GPU resources. Preserve their
+        // existing CPU streaming path; exterior publication follows GPU preparation.
+        if separateSimulation && frame.interior != nil {
             physicsError=simulation.offer(demand) ? frame.physicsError:"Candidate physics demand rejected"
-            installed=frame.installed
-        }else{
+        }else if !separateSimulation{
             (physicsError,installed)=simulation.legacyReconcile(massing:physicalMass,ground:physicalGround)
         }
         // Indoor GPU frames cannot use exterior PBR assets. Release their
@@ -2629,10 +2632,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             return
         }
         interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0;interiorAuthored=false;releaseCafe()
-        let readyActorCells=Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).intersection(installed)
         let staticVisible = Set(staticSnapshot.chunks.map(\.id))
         staticBuffers = staticBuffers.filter{staticVisible.contains($0.key)}
         staticAttributeBuffers=staticAttributeBuffers.filter{staticVisible.contains($0.key)}
+        staticRevisions=staticRevisions.filter{staticVisible.contains($0.key)}
+        let changedStatic=Set(staticSnapshot.chunks.compactMap{chunk in
+            staticRevisions[chunk.id].map{$0 != chunk.revision} == true ? chunk.id:nil
+        })
+        if !changedStatic.isEmpty{
+            for id in changedStatic{staticBuffers.removeValue(forKey:id);staticAttributeBuffers.removeValue(forKey:id);staticRevisions.removeValue(forKey:id)}
+            // Material descriptor tables are immutable within one opened pack.
+            // A changed revision may indicate a replaced pack; rebuild bindings.
+            staticMaterials.clear()
+        }
         staticMaterials.retain(staticVisible)
         let visible = Set(snapshot.chunks.map(\.id))
         var allocationError = false
@@ -2687,7 +2699,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
-        let nearChanged=visible != lastVisible
+        let nextMassRevisions=Dictionary(uniqueKeysWithValues:snapshot.chunks.map{($0.id,$0.revision)})
+        let nearChanged=visible != lastVisible || nextMassRevisions != massRevisions
         let farChanged=nearChanged || skylineVisible != lastSkylineVisible
         if nearChanged || farChanged {
             // Prepare both generations before publishing the exclusion IDs.
@@ -2728,11 +2741,38 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     nextSkyline=uploaded
                 }
             }
-            massBuffer=nextMass;massCount=nextMassCount;nearIDs=nextNearIDs;lastVisible=visible
+            massBuffer=nextMass;massCount=nextMassCount;nearIDs=nextNearIDs;lastVisible=visible;massRevisions=nextMassRevisions
             skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
             expectedUniqueMassing=nextExpected
         }
+        // Preallocate physical static material resources before requesting native
+        // installation. Existing far-only draw bindings may still be lazy.
+        if separateSimulation{
+            for chunk in physicalGround where !chunk.materialIDs.isEmpty{
+                if !staticMaterials.prepare(chunk,device:device,reserve:reserveAllocation){allocationError=true}
+            }
+        }
         if allocationDeferred || (simulation.candidate && allocationError){deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+        for chunk in staticSnapshot.chunks where chunk.vertices.isEmpty || (staticBuffers[chunk.id] != nil && (chunk.attributes.isEmpty || staticAttributeBuffers[chunk.id] != nil)){
+            staticRevisions[chunk.id]=chunk.revision
+        }
+        let massByID=Dictionary(uniqueKeysWithValues:physicalMass.map{($0.id,$0.revision)})
+        let groundByID=Dictionary(uniqueKeysWithValues:physicalGround.map{($0.id,$0.revision)})
+        let pairs=V15PublicationGate.pairs(massing:massByID,ground:groundByID)
+        let readyActorCells:Set<V8CellID>
+        if separateSimulation{
+            guard physicalGround.allSatisfy({staticRevisions[$0.id]==$0.revision}),
+                  physicalMass.allSatisfy({massRevisions[$0.id]==$0.revision}) else{
+                deferResourceFrame(now:now,urgent:false);return
+            }
+            physicsError=simulation.offer(demand) ? frame.physicsError:"Candidate physics demand rejected"
+            readyActorCells=V15PublicationGate.matching(expected:pairs,installed:frame.physicsVersions).intersection(installed)
+            // Do not publish a changed visual cell against a previous native
+            // revision. Newly streaming cells retain the existing partial policy.
+            if V15PublicationGate.hasStale(expected:pairs,installed:frame.physicsVersions){
+                deferResourceFrame(now:now,urgent:false);return
+            }
+        }else{readyActorCells=Set(pairs.keys).intersection(installed)}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
         let firstPerson=active != .orbit && frame.firstPerson
         // Candidate camera uses the exact same frame's collision probe and pose.
@@ -3144,7 +3184,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }){deferResourceFrame(now:now,urgent:true);return}
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
-        let resourcesReady=(!separateSimulation || Set(physicalMass.map(\.id)).intersection(Set(physicalGround.map(\.id))).isSubset(of:installed)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
+        let resourcesReady=(!separateSimulation || Set(pairs.keys).isSubset(of:readyActorCells)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && personRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""

@@ -52,11 +52,13 @@ struct V8LineChunk {
     let materialIDs:[UInt16]
     let materialTable:[V11MaterialDescriptor]
     let attributes:Data
+    let revision:String
     // Immutable local bounds are built once with the decoded chunk, never
     // by scanning mesh vertices on the render thread for each shadow pass.
     let shadowBounds:(lo:SIMD3<Float>,hi:SIMD3<Float>)?
-    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data()){
+    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data(),revision:String?=nil){
         self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable;self.attributes=attributes
+        self.revision=revision ?? (vertices.isEmpty ? "empty":UUID().uuidString)
         var lo=SIMD3<Float>(repeating:.infinity),hi=SIMD3<Float>(repeating:-.infinity)
         var finite = !vertices.isEmpty
         for v in vertices {
@@ -225,6 +227,7 @@ final class V8LinePack {
         let attributeProtocol:AttributeIndex?
         let sidecarDigests:[String]?
     }
+    private let packRevision=UUID().uuidString
     private let entries: [V8CellID: [Entry]]
     private let handle: V14BlockFile
     private let materialHandle:V14BlockFile?
@@ -356,11 +359,13 @@ final class V8LinePack {
         vertices.reserveCapacity(total*kind.vectorsPerRecord)
         if materialHandle != nil{ids.reserveCapacity(total)}
         if attributeHandle != nil{attrs.reserveCapacity(total*36)}
+        var revisions=[String]()
         for e in pages{
             let p=try readPage(e,id:id)
+            revisions.append(p.revision)
             vertices.append(contentsOf:p.vertices);ids.append(contentsOf:p.materialIDs);attrs.append(p.attributes)
         }
-        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs)
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs,revision:revisions.joined(separator:"/"))
     }
     private func readPage(_ e:Entry,id:V8CellID)throws->V8LineChunk{
         let data = try handle.read(offset:e.offset,count:e.bytes)
@@ -473,7 +478,7 @@ final class V8LinePack {
             }
             attributes=a
         }
-        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attributes)
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attributes,revision:packRevision+":"+String(e.offset)+":"+digest)
     }
 }
 /// All public methods except asynchronous result production are called by the

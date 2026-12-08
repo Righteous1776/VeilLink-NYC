@@ -10,7 +10,7 @@ final class V11MaterialBinding {
     var trackedBuffers:[MTLBuffer]{Array(ids.values)+(table.map{[$0]} ?? [])}
     func clear(){table=nil;ids.removeAll()}
     func retain(_ cells:Set<V8CellID>){ids=ids.filter{cells.contains($0.key)}}
-    func bind(_ chunk:V8LineChunk,device:MTLDevice,encoder:MTLRenderCommandEncoder,reserve:((Int)->(() -> Void)?)?=nil)->Bool{
+    func prepare(_ chunk:V8LineChunk,device:MTLDevice,reserve:((Int)->(() -> Void)?)?=nil)->Bool{
         guard !chunk.materialIDs.isEmpty,chunk.materialIDs.count==chunk.vertices.count/3,!chunk.materialTable.isEmpty else{return false}
         if table==nil {
             let bytes=chunk.materialTable.count*V11MaterialGPU.vectorsPerMaterial*16
@@ -34,7 +34,10 @@ final class V11MaterialBinding {
                 return device.makeBuffer(bytes:base,length:ptr.count*2,options:.storageModeShared)
             }
         }
-        guard let table,let id=ids[chunk.id] else{return false}
+        return table != nil && ids[chunk.id] != nil
+    }
+    func bind(_ chunk:V8LineChunk,device:MTLDevice,encoder:MTLRenderCommandEncoder,reserve:((Int)->(() -> Void)?)?=nil)->Bool{
+        guard prepare(chunk,device:device,reserve:reserve),let table,let id=ids[chunk.id] else{return false}
         encoder.setVertexBuffer(id,offset:0,index:5)
         encoder.setFragmentBuffer(table,offset:0,index:8)
         return true
