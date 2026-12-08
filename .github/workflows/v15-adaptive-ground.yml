@@ -1,0 +1,54 @@
+name: V15 adaptive surveyed ground (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15-adaptive-surface.mjs'
+      - 'Tools/WorldCompiler/test-v15-adaptive-surface.mjs'
+      - 'Tools/WorldCompiler/compile-v15-adaptive-ground.mjs'
+      - '.github/workflows/v15-adaptive-ground.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  adaptive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/WorldCompiler/test-v15-adaptive-surface.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-noaa-surveyed-terrain-pilot
+          run-id: 47981164974
+          github-token: ${{ github.token }}
+          path: Build/V15TerrainPilot/Elevation
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-surveyed-city-alignment-candidate
+          run-id: 47982914375
+          github-token: ${{ github.token }}
+          path: Build/V15CityAlignment
+      - run: node Tools/WorldCompiler/compile-v15-adaptive-ground.mjs Build/V15TerrainPilot/Elevation Build/V14VerifiedWorld Build/V15CityAlignment Build/V15AdaptiveGround
+      - run: python3 Tools/WorldCompiler/verify_v15_aligned_payload.py Build/V15AdaptiveGround
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15AlignedGround.cpp -o /tmp/v15-adaptive-ground
+          /tmp/v15-adaptive-ground Build/V15AdaptiveGround
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15AlignedGround.swift Tests/Native/AlignedGroundHarness/main.swift -o /tmp/v15-adaptive-reader
+          /tmp/v15-adaptive-reader Build/V15AdaptiveGround
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-adaptive-surveyed-ground-candidate
+          path: Build/V15AdaptiveGround/
+          if-no-files-found: error
+          retention-days: 14
