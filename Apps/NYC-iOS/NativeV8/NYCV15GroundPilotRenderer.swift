@@ -122,7 +122,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         return true
     }
     private func perspective(aspect:Float)->simd_float4x4{
-        let y=1/tan(Float.pi/6),x=y/max(.1,aspect),n:Float=0.1,f:Float=350
+        let y=1/tan(Float.pi/6),x=y/max(0.1,aspect),n:Float=0.1,f:Float=350
         return simd_float4x4(columns:(SIMD4(x,0,0,0),SIMD4(0,y,0,0),SIMD4(0,0,f/(n-f),-1),SIMD4(0,0,n*f/(n-f),0)))
     }
     private func camera(yaw:Float,aspect:Float)->simd_float4x4{
