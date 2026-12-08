@@ -153,9 +153,10 @@ private final class V15RoadStreamRenderer:NSObject,MTKViewDelegate{
             throw Invalid.contact
         }
         let pack=k.kind == .near ? nearPack:farPack
-        guard let cell=try pack?.load(id),cell.triangles==count else{throw Invalid.geometry}
+        guard let cell=try pack?.loadRenderOnly(id),cell.triangles==count,cell.contact.isEmpty else{throw Invalid.geometry}
         // This allowance is modeled, not a measured allocator peak.
-        guard cell.renderBytes+cell.contact.count+cell.triangles*36<=ticket.staging else{throw Invalid.budget}
+        let pageScratch=cell.pages.map{$0.triangles*36}.max() ?? 0
+        guard cell.renderBytes+pageScratch<=ticket.staging else{throw Invalid.budget}
         let gpu=try V15IndexedRoadGPU(cell:cell,device:device,color:view.colorPixelFormat,depth:view.depthStencilPixelFormat,limit:ticket.finalLimit)
         return (.gpu(gpu),gpu.allocatedBytes)
     }

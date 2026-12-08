@@ -10,11 +10,18 @@ let fm=FileManager.default
 var cells=0,triangles=0,vertices=0,contact=0,compact=0,old=0
 var charges=[V8CellID:Int]()
 var fixture:(V8CellID,String)?
+var avoidedContactBytes=0,avoidedWorldBytes=0
 for row in rows{
     let id=V8CellID(x:Int32(row["x"] as! Int),z:Int32(row["z"] as! Int))
-    let c=try pack.load(id)
-    if row["status"] as! String=="review"{precondition(c==nil);continue}
-    guard let c else{fatalError("missing admitted cell")}
+    let c=try pack.load(id),render=try pack.loadRenderOnly(id)
+    if row["status"] as! String=="review"{precondition(c==nil && render==nil);continue}
+    guard let c,let render else{fatalError("missing admitted cell")}
+    precondition(render.contact.isEmpty && render.contactTriangles==c.contactTriangles && render.revision==c.revision && render.triangles==c.triangles && render.pages.count==c.pages.count)
+    avoidedContactBytes+=c.contact.count
+    avoidedWorldBytes+=c.triangles*36-(c.pages.map{$0.triangles*36}.max() ?? 0)
+    for (a,b) in zip(c.pages,render.pages){
+        precondition(a.positions==b.positions && a.attributes==b.attributes && a.indices==b.indices && a.materials==b.materials)
+    }
     let pages=row["pages"] as! [[String:Any]]
     precondition(c.pages.count==pages.count && c.triangles==row["triangles"] as! Int)
     var world=Data(),expectedContact=Data(),first=0
@@ -77,4 +84,5 @@ try reject(.vertex,{
 })
 let count=Int(UInt32(raw[24])|UInt32(raw[25])<<8|UInt32(raw[26])<<16|UInt32(raw[27])<<24)
 try reject(.index,{$0[32+count*28]=255;$0[33+count*28]=255})
+print("V15 split render read avoidedContactBytes=\(avoidedContactBytes) aggregateAppleWorldBufferReduction=\(avoidedWorldBytes) exact page parity PASS")
 print("V15 indexed Swift cells=\(cells) triangles=\(triangles) vertices=\(vertices) contacts=\(contact) rawRenderBytes=\(old) indexedBytes=\(compact) completeBudgetHalos=\(admittedHalos) heldHalos=\(heldHalos) peakReservation=\(peak) exact roundtrip PASS")

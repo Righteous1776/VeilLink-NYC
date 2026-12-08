@@ -70,6 +70,7 @@ final class V15IndexedRoadPack{
     private let rows:[V8CellID:Row]
     private let parents:[V8CellID:ParentCell]
     private let verify:(Data,String)->Bool
+    private let incrementalWorldHash:Bool
     let materialTable:[V11MaterialDescriptor]
     let triangleCount,cellCount:Int
     private static func hash(_ data:Data,_ expected:String)->Bool{
@@ -147,15 +148,29 @@ final class V15IndexedRoadPack{
         guard triangles==i.triangles,vertices==i.vertices,pages==i.pages,oldBytes==i.originalRenderBytes,
               newBytes==i.indexedRenderBytes,map.values.filter({$0.status=="indexed-candidate"}).count==p.admittedCells else{throw Invalid.manifest}
         self.directory=directory;rows=map;parents=source;self.verify=check;materialTable=table
+        #if canImport(CryptoKit)
+        incrementalWorldHash = verify == nil
+        #else
+        incrementalWorldHash = false
+        #endif
         triangleCount=triangles;cellCount=p.admittedCells
     }
-    func load(_ id:V8CellID)throws->V15IndexedRoadCell?{
+    func load(_ id:V8CellID)throws->V15IndexedRoadCell?{try decode(id,includeContact:true)}
+    /// For an independently owned native contact layer. Counts and hashes
+    /// are still checked; contact bytes are intentionally not materialized.
+    func loadRenderOnly(_ id:V8CellID)throws->V15IndexedRoadCell?{try decode(id,includeContact:false)}
+    private func decode(_ id:V8CellID,includeContact:Bool)throws->V15IndexedRoadCell?{
         guard let row=rows[id],let old=parents[id] else{throw Invalid.manifest}
         if row.status=="review"{return nil}
         guard let entries=row.pages,let total=row.triangles,let digest=row.sourceGeometrySHA256,let contactCount=old.contactTriangles else{throw Invalid.manifest}
-        var pages=[V15IndexedRoadPage](),contact=Data(capacity:contactCount*36),world=Data(capacity:total*36)
+        var pages=[V15IndexedRoadPage](),contact=Data(capacity:includeContact ? contactCount*36:0),world=Data(capacity:incrementalWorldHash ? 0:total*36)
+        var contactSeen=0,worldBytes=0
+        #if canImport(CryptoKit)
+        var worldHash=SHA256()
+        #endif
         let ox=Float(id.x)*64,oz=Float(id.z)*64
         for e in entries{
+            var worldPage=Data(capacity:e.triangles*36)
             let raw=try Self.read(directory.appendingPathComponent(e.file),2*1024*1024)
             guard raw.count==e.bytes,verify(raw,e.sha256),raw.prefix(8)==Data("NYCIDX01".utf8),
                   Int32(bitPattern:Self.word(raw,8))==id.x,Int32(bitPattern:Self.word(raw,12))==id.z,
@@ -197,10 +212,11 @@ final class V15IndexedRoadPack{
                 let det=Double(u.x)*Double(w.z)-Double(u.z)*Double(w.x)
                 guard det < -1e-9 else{throw Invalid.geometry}
                 let solid=materialTable[m].family != "curb"
+                if solid{contactSeen+=1}
                 for q in v{
                     for component in [q.x,q.y,q.z]{
-                        Self.appendWord(&world,component.bitPattern)
-                        if solid{Self.appendWord(&contact,component.bitPattern)}
+                        Self.appendWord(&worldPage,component.bitPattern)
+                        if solid && includeContact{Self.appendWord(&contact,component.bitPattern)}
                     }
                 }
             }
@@ -209,10 +225,25 @@ final class V15IndexedRoadPack{
             let expanded=page.expand()
             guard verify(expanded.positions,e.sourceGeometrySHA256),verify(expanded.attributes,e.sourceAttributeSHA256),
                   verify(materials,e.sourceMaterialSHA256) else{throw Invalid.digest}
+            worldBytes+=worldPage.count
+            #if canImport(CryptoKit)
+            if incrementalWorldHash{worldHash.update(data:worldPage)}else{world.append(worldPage)}
+            #else
+            world.append(worldPage)
+            #endif
             pages.append(page)
         }
-        guard world.count==total*36,verify(world,digest) else{throw Invalid.geometry}
-        guard contact.count==contactCount*36 else{throw Invalid.contact}
+        guard worldBytes==total*36 else{throw Invalid.geometry}
+        #if canImport(CryptoKit)
+        if incrementalWorldHash{
+            guard worldHash.finalize().map({String(format:"%02x",$0)}).joined()==digest else{throw Invalid.geometry}
+        }else{
+            guard verify(world,digest) else{throw Invalid.geometry}
+        }
+        #else
+        guard verify(world,digest) else{throw Invalid.geometry}
+        #endif
+        guard contactSeen==contactCount,contact.count==(includeContact ? contactCount*36:0) else{throw Invalid.contact}
         return .init(id:id,pages:pages,contact:contact,triangles:total,contactTriangles:contactCount,revision:"v15-indexed:"+digest)
     }
 }
