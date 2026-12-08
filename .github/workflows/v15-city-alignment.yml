@@ -31,6 +31,10 @@ jobs:
           github-token: ${{ github.token }}
           path: Build/V14VerifiedWorld
       - run: node Tools/WorldCompiler/align-v15-city-ground.mjs Build/V15TerrainPilot/Elevation Build/V14VerifiedWorld Build/V15CityAlignment
+      - name: Verify exact aligned collision geometry
+        run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15AlignedGround.cpp -o /tmp/v15-aligned-ground
+          /tmp/v15-aligned-ground Build/V15CityAlignment
       - uses: actions/upload-artifact@v4
         with:
           name: v15-surveyed-city-alignment-candidate

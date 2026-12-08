@@ -6,6 +6,7 @@
 #include <set>
 #include <utility>
 #include <iostream>
+#include <vector>
 int main(){
     auto*w=nyc_world_create();assert(w);
     assert(nyc_world_stats(w).count==0);
@@ -108,6 +109,25 @@ int main(){
     auto sd=nyc_world_drive_stats(hill);auto ss=nyc_world_stats(hill);
     assert(sd.ready&&ss.z< -2&&std::abs(sd.groundY-(20-ss.z*.125))<1e-5);
     assert(nyc_world_drive_dynamics(hill).contacts==15);
+    // Dense surveyed cell: 32768 half-metre triangles, above legacy cap.
+    // Height queries at bin boundaries must agree with the analytic slope.
+    std::vector<NYCGroundTriangle> dense;dense.reserve(32768);
+    for(int j=0;j<128;++j)for(int i=0;i<128;++i){
+        float x=i*.5f,z=j*.5f,X=x+.5f,Z=z+.5f;
+        auto h=[](float q){return 20.f-q*.125f;};
+        dense.push_back({x,h(z),z,X,h(Z),Z,X,h(z),z});
+        dense.push_back({x,h(z),z,x,h(Z),Z,X,h(Z),Z});
+    }
+    assert(!nyc_world_set_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size())));
+    assert(nyc_world_set_surveyed_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size())));
+    for(int i=1;i<8;++i)for(int j=1;j<8;++j)for(double delta:{-.0001,0.,.0001}){
+        auto q=nyc_world_probe_drive(hill,i*8+delta,j*8+delta);
+        assert(q.ready&&std::abs(q.groundY-(20-(j*8+delta)*.125))<1e-5);
+    }
+    // Overloaded bin is rejected atomically; prior ground stays resident.
+    std::vector<NYCGroundTriangle> overloaded(8193,dense.front());
+    assert(!nyc_world_set_surveyed_physics_cell(hill,0,0,nullptr,0,overloaded.data(),uint32_t(overloaded.size())));
+    assert(nyc_world_probe_drive(hill,32,32).ready);
     nyc_world_destroy(hill);
     std::cout<<"V15 surveyed ground: legacy isolation, atomic invalid rejection, walking and driving elevation PASS\\n";
     }

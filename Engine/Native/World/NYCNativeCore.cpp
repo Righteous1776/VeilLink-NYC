@@ -14,7 +14,7 @@ constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
 constexpr double carRadius=1.05, maxDriveSpeed=32.0;
-struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; };
+struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; std::vector<std::vector<uint32_t>> groundBins; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -152,7 +152,11 @@ struct NYCWorld {
         const auto it=physics.find({tileIndex(x),tileIndex(z)});
         if(it==physics.end())return NYC_DRIVE_WAITING;
         double best=-std::numeric_limits<double>::infinity();
-        for(const auto &g:it->second.ground){
+        const auto& surface=it->second;
+        const auto* ids=surface.surveyedGround ? &surface.groundBins[std::clamp(int((z-tileIndex(z)*cell)/8),0,7)*8+std::clamp(int((x-tileIndex(x)*cell)/8),0,7)] : nullptr;
+        const size_t count=ids?ids->size():surface.ground.size();
+        for(size_t i=0;i<count;++i){
+            const auto&g=surface.ground[ids?(*ids)[i]:i];
             const double ux=g.bx-g.ax,uz=g.bz-g.az,vx=g.cx-g.ax,vz=g.cz-g.az;
             const double det=ux*vz-uz*vx;
             if(std::abs(det)<1e-9)continue;
@@ -242,7 +246,7 @@ extern "C" uint32_t nyc_world_copy_tiles(const NYCWorld*w,NYCTile*out,uint32_t c
 }
 
 static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,bool surveyed){
-    if(!w||std::abs(int64_t(x))>15626||std::abs(int64_t(z))>15626||n>22000||m>22000||(!o&&n)||(!g&&m))return 0;
+    if(!w||std::abs(int64_t(x))>15626||std::abs(int64_t(z))>15626||n>22000||m>(surveyed?131072u:22000u)||(!o&&n)||(!g&&m))return 0;
     const auto key=std::make_pair(int(x),int(z));
     if(w->physics.size()>=capacity&&!w->physics.contains(key))return 0;
     for(uint32_t i=0;i<n;++i){
@@ -265,6 +269,22 @@ static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uin
         cell.surveyedGround=surveyed;
         if(n)cell.boxes.assign(o,o+n);
         if(m)cell.ground.assign(g,g+m);
+        if(surveyed){
+            cell.groundBins.resize(64);
+            size_t memberships=0;
+            const auto bin=[](double p,int32_t c){return std::clamp(int(std::floor((p-double(c)*64)/8)),0,7);};
+            for(uint32_t i=0;i<m;++i){
+                const auto&t=g[i];
+                // Include near-edge neighbors to match the barycentric tolerance.
+                const int x0=bin(std::min({t.ax,t.bx,t.cx})-.001,x),x1=bin(std::max({t.ax,t.bx,t.cx})+.001,x);
+                const int z0=bin(std::min({t.az,t.bz,t.cz})-.001,z),z1=bin(std::max({t.az,t.bz,t.cz})+.001,z);
+                for(int j=z0;j<=z1;++j)for(int k=x0;k<=x1;++k){
+                    auto& bucket=cell.groundBins[j*8+k];
+                    if(bucket.size()>=8192||++memberships>1048576)return 0;
+                    bucket.push_back(i);
+                }
+            }
+        }
         w->physics.insert_or_assign(key,std::move(cell));return 1;
     } catch(...) {return 0;}
 }
