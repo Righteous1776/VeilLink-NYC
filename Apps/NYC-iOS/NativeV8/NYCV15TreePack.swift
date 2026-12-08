@@ -186,7 +186,7 @@ final class V15TreePack{
             guard volume.valid,box.halfX<=1.5,box.halfZ<=1.5,box.yaw==0,
                   abs(volume.maxY-volume.minY-2)<=0.001,
                   box.distance(x:x,z:z)<=0.05 else{throw Invalid.solid}
-            sites[r.id]=.init(id:r.id,instance:.init(a:a,b:b,c:c,d:t,tint:f4(p.tint,0)),
+            sites[r.id] = .init(id:r.id,instance:.init(a:a,b:b,c:c,d:t,tint:f4(p.tint,0)),
                               center:SIMD3(p.center[0],p.center[1],p.center[2]),types:p.types,tier:p.tier)
             solids[r.id]=volume
         }
