@@ -504,6 +504,13 @@ int main(){
     auto attached=nyc_world_stats(passengerWorld);
     nyc_world_walk_step(passengerWorld,1,1,.1);
     assert(nyc_world_stats(passengerWorld).x==attached.x);
+    nyc_world_step(passengerWorld,1,0,.1);
+    nyc_world_drive_step(passengerWorld,0,1,.1);
+    nyc_world_ride_step(passengerWorld,0,1,0,.1);
+    nyc_world_flight_controls(passengerWorld,0,1,0,1,.1);
+    nyc_world_reset_walk(passengerWorld,1);
+    assert(nyc_world_stats(passengerWorld).x==attached.x&&nyc_world_stats(passengerWorld).z==attached.z);
+    assert(std::abs(nyc_world_walk_stats(passengerWorld).groundY-.49)<1e-8);
     assert(nyc_world_local_transfer(passengerWorld,attached.x+.5,attached.z,.35,1)==NYC_DRIVE_COLLISION);
     assert(nyc_world_passenger_attach(passengerWorld,&p,1)==NYC_DRIVE_COLLISION);
     auto stale=p;stale.tick-=1;
@@ -523,6 +530,10 @@ int main(){
     const double exitX=p.doorX+1,exitZ=p.doorZ;
     NYCDynamicCircle crowd[]={{float(p.x),float(p.z),6.1f},{float(exitX),float(exitZ),.35f}};
     assert(nyc_world_set_dynamic(passengerWorld,crowd,2));
+    // Circle replacement intentionally invalidates the old oriented boxes.
+    assert(nyc_world_passenger_exit(passengerWorld,&p,exitX,exitZ,0)==NYC_DRIVE_WAITING);
+    NYCObstacle ownBox{float(p.x),float(p.z),1.34f,5.78f,float(3.14159265358979323846-p.heading)};
+    assert(nyc_world_set_dynamic_vehicles(passengerWorld,&ownBox,1));
     assert(nyc_world_passenger_exit(passengerWorld,&p,exitX,exitZ,0)==NYC_DRIVE_COLLISION);
     assert(nyc_world_passenger_token(passengerWorld)==p.token);
     installBus(p);

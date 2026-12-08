@@ -227,7 +227,7 @@ extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
-    if(!w||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     x=safe(x);z=safe(z);
     const double length=std::hypot(x,z);
     if(length>1){x/=length;z/=length;}
@@ -332,7 +332,7 @@ extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int
     return out;
 }
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
-    if(!w)return;
+    if(!w||w->passenger.token)return;
     w->drive={};w->drive.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
     w->resetDynamics();w->driveAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
@@ -363,7 +363,7 @@ extern "C" NYCDriveWheelForce nyc_world_drive_wheel_force(const NYCWorld*w,uint3
 }
 static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse,double wetness=-1){
     const bool surface=wetness>=0;
-    if(!w||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     steer=safe(steer);throttle=safe(throttle);
     brake=std::clamp(safe(brake),0.0,1.0);
     w->driveAccumulator+=std::min(dt,.1);
@@ -522,7 +522,7 @@ extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double 
 }
 
 extern "C" void nyc_world_reset_walk(NYCWorld*w,double heading){
-    if(!w)return;
+    if(!w||w->passenger.token)return;
     w->walk={};w->walk.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
     w->walkAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
@@ -572,13 +572,13 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
 }
 
 extern "C" void nyc_world_reset_ride(NYCWorld*w,double heading){
-    if(!w)return;
+    if(!w||w->passenger.token)return;
     w->ride={};w->ride.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
     w->rideAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
 extern "C" NYCRideStats nyc_world_ride_stats(const NYCWorld*w){return w?w->ride:NYCRideStats{};}
 extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint32_t motor,double dt){
-    if(!w||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     steer=safe(steer);throttle=safe(throttle);
     const double radius=motor?1.15:.65,limit=motor?30:12.8,accel=motor?6.5:9;
     const double rolling=motor?.18:.08,drag=motor?.0018:.004,coast=motor?.7:.2,brake=motor?10:7.5;
@@ -675,7 +675,7 @@ extern "C" uint32_t nyc_world_probe_spawn(const NYCWorld*w,uint32_t helicopter,d
     double y=0;return w->check(w->stats.x,w->stats.z,y,radius);
 }
 extern "C" void nyc_world_reset_flight(NYCWorld*w,double heading){
-    if(!w)return;
+    if(!w||w->passenger.token)return;
     w->flight={};w->flight.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
     w->flight.altitude=.25;w->flightAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
@@ -684,7 +684,7 @@ extern "C" void nyc_world_flight_step(NYCWorld*w,double turn,double forward,doub
     nyc_world_flight_controls(w,turn,forward,0,lift,dt);
 }
 extern "C" void nyc_world_flight_controls(NYCWorld*w,double turn,double forward,double lateral,double lift,double dt){
-    if(!w||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     turn=safe(turn);forward=safe(forward);lateral=safe(lateral);lift=safe(lift);
     // The lateral game input is transient, never persisted as a held control.
     const double sideSpeed=lateral*12.0;
