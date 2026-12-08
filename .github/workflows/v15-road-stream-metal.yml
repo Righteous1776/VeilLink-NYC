@@ -1,0 +1,88 @@
+name: V15 multi-cell road Metal ownership (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadStreamScreen.swift'
+      - 'Tools/WorldCompiler/package_v15_road_stream_fixture.py'
+      - 'Tests/Native/UITests/V15RoadStreamUITests.swift'
+      - '.github/workflows/v15-road-stream-metal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/NearRoad
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/NearIndex
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-paired-road-lod
+          run-id: 48041355540
+          github-token: ${{ github.token }}
+          path: Build/LOD
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-residency-audit
+          run-id: 48040034498
+          github-token: ${{ github.token }}
+          path: Build/Audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-stream-scheduler-evidence
+          run-id: 48044786737
+          github-token: ${{ github.token }}
+          path: Build/Catalog
+      - run: python3 Tools/WorldCompiler/package_v15_road_stream_fixture.py Build/NearRoad Build/NearIndex Build/LOD Build/Audit Build/Catalog Build/V15RoadStreamFixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-road-stream-metal-fixture
+          path: Build/V15RoadStreamFixture/
+          if-no-files-found: error
+          retention-days: 14
+  simulator:
+    needs: fixture
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-stream-metal-fixture
+          path: Build/NativeWorld/V15RoadStreamFixture
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/StreamDerived -resultBundlePath Build/Stream.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15RoadStreamUITests/testTwoHalos test
+      - if: always()
+        run: |
+          mkdir -p Build/StreamEvidence
+          if [ -d Build/Stream.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/Stream.xcresult > Build/StreamEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/Stream.xcresult --output-path Build/StreamEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-road-stream-metal-evidence
+          path: Build/StreamEvidence/
+          if-no-files-found: warn
+          retention-days: 14
