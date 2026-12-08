@@ -394,6 +394,52 @@ precondition(passedThroughGallery.completedCount==4 && passedThroughGallery.next
 precondition(V15PavilionTour(completed:0b11101,room:.gallery).nextStep == .activity(.gallery))
 print("V15 pavilion tour: authored room activities, forward and return guidance, completion and portal safety PASS")
 
+let rooms=V13InteriorRoom.allCases
+let allActivities=UInt32((1<<rooms.count)-1)
+let pavilionLayouts:[Int?]=[nil,14,15]
+for layout in pavilionLayouts{
+    for room in rooms{
+        let grid=V14InteriorNavigation.grid(room,layout:layout)
+        let position=grid?.amenity ?? .zero
+        let state=V13InteriorState(room:room,x:position.x,z:position.y,visited:1<<UInt32(room.rawValue),sourceLayout:layout)
+        precondition(state.valid && state.interaction == .amenity)
+        let pending=V15PavilionTour(completed:0,room:room)
+        precondition(pending.mapTarget(in:state)==position)
+        let complete=V15PavilionTour(completed:allActivities,room:room)
+        precondition(complete.mapTarget(in:state)==nil)
+        if room != .platform{
+            let remaining=allActivities & ~(1<<UInt32(room.rawValue+1))
+            let forward=V15PavilionTour(completed:remaining,room:room)
+            precondition(forward.mapTarget(in:state)==(grid?.exit ?? SIMD2(0,-4.8)))
+        }
+        if room != .lobby{
+            let remaining=allActivities & ~1
+            let back=V15PavilionTour(completed:remaining,room:room)
+            precondition(back.mapTarget(in:state)==(grid?.entry ?? SIMD2(0,4.8)))
+        }
+        let plan=state.floorPlan()
+        func showsWalkable(x:Double,z:Double)->Bool{
+            let point=CGPoint(x:x,y:z)
+            return plan.walkable.contains{$0.contains(point)} && !plan.obstacles.contains{$0.contains(point)}
+        }
+        if let grid{
+            for row in grid.rows.indices{
+                for col in 0..<grid.width{
+                    let x=grid.minX+(Double(col)+0.5)*0.25,z=grid.minZ+(Double(row)+0.5)*0.25
+                    precondition(showsWalkable(x:x,z:z)==state.clear(x,z))
+                }
+            }
+        }else{
+            precondition(showsWalkable(x:0,z:0))
+            precondition(!showsWalkable(x:5,z:0))
+            for obstacle in room.furniture{
+                precondition(!showsWalkable(x:obstacle.x,z:obstacle.z))
+            }
+        }
+    }
+}
+print("V15 pavilion map: layout clearance, amenity and door markers, cleared completion marker PASS")
+
 
 var domainGate=V13DomainReceiptGate()
 precondition(!domainGate.accept(epoch:1,frame:0))

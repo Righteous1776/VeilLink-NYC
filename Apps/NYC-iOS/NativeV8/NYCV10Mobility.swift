@@ -784,6 +784,7 @@ enum V14Language:String,CaseIterable {
         "No source landmarks available":"没有可用的地标",
         "Landmarks":"地标",
         "Explorer profile":"探索档案",
+        "Pavilion map":"展馆地图",
         "Pavilion tour":"城市展馆导览",
         "Pavilion tour complete":"城市展馆导览已完成",
         "Next room":"下一展区",

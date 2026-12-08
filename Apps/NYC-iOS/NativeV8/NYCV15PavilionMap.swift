@@ -1,0 +1,52 @@
+import SwiftUI
+
+struct V15PavilionMap:View {
+    let state:V13InteriorState
+    let completed:UInt32
+    let language:V14Language
+    let width,height:Double
+
+    var body:some View{
+        VStack(alignment:.leading,spacing:4){
+            Text(language.text(state.room.title))
+                .font(.system(size:11,weight:.bold)).lineLimit(1)
+                .frame(width:width,alignment:.leading)
+            Canvas{context,size in
+                let floor=state.floorPlan()
+                let bounds=floor.bounds
+                let scale=min((size.width-16)/bounds.width,(size.height-16)/bounds.height)
+                guard scale>0 else{return}
+                let origin=CGPoint(x:size.width/2-bounds.midX*scale,y:size.height/2-bounds.midY*scale)
+                func project(_ x:CGFloat,_ z:CGFloat)->CGPoint{
+                    CGPoint(x:origin.x+x*scale,y:origin.y+z*scale)
+                }
+                func projectRect(_ rect:CGRect)->CGRect{
+                    CGRect(origin:project(rect.minX,rect.minY),size:CGSize(width:rect.width*scale,height:rect.height*scale))
+                }
+                var walkable=Path()
+                for rect in floor.walkable{walkable.addRect(projectRect(rect))}
+                context.fill(walkable,with:.color(Color(red:0.29,green:0.35,blue:0.41)))
+                for obstacle in floor.obstacles{
+                    context.fill(Path(projectRect(obstacle)),with:.color(.black.opacity(0.75)))
+                }
+
+                let player=project(state.x,state.z)
+                context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))
+
+                let tour=V15PavilionTour(completed:completed,room:state.room)
+                if let target=tour.mapTarget(in:state){
+                    let p=project(target.x,target.y)
+                    let ring=Path(ellipseIn:CGRect(x:p.x-6,y:p.y-6,width:12,height:12))
+                    context.stroke(ring,with:.color(.black),lineWidth:4)
+                    context.stroke(ring,with:.color(.yellow),lineWidth:2)
+                }
+            }.frame(width:width,height:height)
+                .background(Color(red:0.09,green:0.12,blue:0.15),in:RoundedRectangle(cornerRadius:10))
+        }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
+            .allowsHitTesting(false)
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel(language.text("Pavilion map"))
+            .accessibilityValue(language.text(state.room.title))
+            .accessibilityIdentifier("nyc.interior.map")
+    }
+}

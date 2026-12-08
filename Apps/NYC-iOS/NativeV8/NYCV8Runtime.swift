@@ -1206,6 +1206,27 @@ struct V15PavilionTour {
         let delta=target.rawValue>room.rawValue ? 1:-1
         return .door(rooms[room.rawValue+delta])
     }
+
+    func mapTarget(in state:V13InteriorState)->SIMD2<Double>?{
+        guard state.room==room else{return nil}
+        let point:SIMD2<Double>
+        let expected:V13InteriorState.Interaction
+        let grid=state.navigation
+        switch nextStep{
+        case .activity:
+            point=grid?.amenity ?? .zero
+            expected = .amenity
+        case .door(let destination):
+            let forward=destination.rawValue>room.rawValue
+            point=forward ? (grid?.exit ?? .init(0,-4.8)):(grid?.entry ?? .init(0,4.8))
+            expected = .door(destination)
+        case .complete:
+            return nil
+        }
+        var probe=state
+        probe.x=point.x;probe.z=point.y
+        return probe.valid && probe.interaction==expected ? point:nil
+    }
 }
 
 struct V13InteriorBox{
@@ -1316,13 +1337,46 @@ struct V13InteriorState:Codable,Equatable{
     var used:UInt32=0
     var sourceLayout:Int?=nil
     var navigation:V14InteriorNavigation.Grid?{V14InteriorNavigation.grid(room,layout:sourceLayout)}
+    private static let halfWidth=4.53,halfDepth=5.65
+    private static let furnitureClearance=0.30
     var valid:Bool{
         (sourceLayout==nil || sourceLayout==14 || sourceLayout==15) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
         if let navigation{return navigation.clear(px,pz)}
-        return abs(px)<=4.53 && abs(pz)<=5.65 && !room.furniture.contains{$0.blocks(px,pz,radius:0.30)}
+        return abs(px)<=Self.halfWidth && abs(pz)<=Self.halfDepth &&
+            !room.furniture.contains{$0.blocks(px,pz,radius:Self.furnitureClearance)}
+    }
+    // Uses the same center bounds, furniture clearance and quarter-metre
+    // cells as movement. Merge runs so Canvas can fill one path.
+    func floorPlan()->FloorPlan{
+        if let grid=navigation{
+            let cell=0.25
+            let bounds=CGRect(x:grid.minX,y:grid.minZ,width:Double(grid.width)*cell,height:Double(grid.rows.count)*cell)
+            var runs=[CGRect]()
+            for row in grid.rows.indices{
+                var col=0
+                while col<grid.width{
+                    guard grid.open(col,row) else{col+=1;continue}
+                    let start=col
+                    repeat{col+=1}while grid.open(col,row)
+                    runs.append(CGRect(x:grid.minX+Double(start)*cell,y:grid.minZ+Double(row)*cell,
+                                       width:Double(col-start)*cell,height:cell))
+                }
+            }
+            return .init(bounds:bounds,walkable:runs,obstacles:[])
+        }
+        let obstacles=room.furniture.map{box in
+            let hx=box.hx+Self.furnitureClearance,hz=box.hz+Self.furnitureClearance
+            return CGRect(x:box.x-hx,y:box.z-hz,width:2*hx,height:2*hz)
+        }
+        let bounds=CGRect(x:-Self.halfWidth,y:-Self.halfDepth,width:2*Self.halfWidth,height:2*Self.halfDepth)
+        return .init(bounds:bounds,walkable:[bounds],obstacles:obstacles)
+    }
+    struct FloorPlan{
+        let bounds:CGRect
+        let walkable,obstacles:[CGRect]
     }
     var interaction:Interaction{
         if let g=navigation{

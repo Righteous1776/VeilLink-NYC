@@ -228,6 +228,8 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
         XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
         XCTAssertTrue(app.staticTexts["nyc.interior.progress"].exists)
+        let pavilionMap=app.descendants(matching:.any)["nyc.interior.map"]
+        XCTAssertTrue(pavilionMap.exists)
         // Wait for an actual indoor disk readback, not a previous outdoor save.
         requireCheckpoint(room:"0")
         guard let previousSession=fields()["session"] else{XCTFail("Missing indoor owner identity");return}
@@ -244,6 +246,8 @@ final class NYCV10UITests:XCTestCase {
         let returned=NSPredicate{_,_ in room.exists && room.label=="PEDESTRIAN" && interact.label=="Enter city pavilion"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:12),.completed,"Return clearance or exterior receipt failed")
         XCTAssertTrue(app.buttons["nyc.mode.sedan"].isEnabled)
+        XCTAssertFalse(pavilionMap.exists)
+        XCTAssertTrue(app.buttons["nyc.map.minimap"].exists)
         requireCheckpoint(room:"outdoor")
         let attachment=XCTAttachment(string:evidence.label)
         attachment.name="Pavilion entry, readback, new-owner indoor restore and outdoor readback"

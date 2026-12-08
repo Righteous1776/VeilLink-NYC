@@ -309,6 +309,7 @@ final class NYCV8PreviewModel: ObservableObject {
         let value="room=\(room) source=\(sourceTriangles) frame=\(receipt.id)"
         if interiorGPUProbe != value{interiorGPUProbe=value}
     }
+    @Published private(set) var pavilionMapState:V13InteriorState?
     @Published private(set) var indoorRoom:V13InteriorRoom?
     var indoorTitle:String?{indoorRoom?.title}
     @Published private(set) var indoorPrompt="Enter city pavilion"
@@ -343,7 +344,10 @@ final class NYCV8PreviewModel: ObservableObject {
         if indoorVisited != visited{indoorVisited=visited}
         if indoorUsed != used{indoorUsed=used}
         if indoorNotice != notice{indoorNotice=notice}
-        if Self.candidateEnabled,let visit{qualifiedVisit=visit}
+        if Self.candidateEnabled{
+            if pavilionMapState != state{pavilionMapState=state}
+            if let visit{qualifiedVisit=visit}
+        }
         return true
     }
     private var mobilityDeadline=V13MobilityDeadline()
@@ -994,16 +998,21 @@ private struct NYCV8SessionScreen: View {
                     }
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
-                    Button{openMap()}label:{
-                        VStack(alignment:.leading,spacing:4){
-                            HStack(spacing:5){
-                            if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
-                            Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
-                        }
-                            V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
-                                .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
-                        }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
-                    }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
+                    if let inside=model.pavilionMapState{
+                        V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
+                                       width:layout.mapWidth,height:layout.mapHeight)
+                    }else{
+                        Button{openMap()}label:{
+                            VStack(alignment:.leading,spacing:4){
+                                HStack(spacing:5){
+                                    if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
+                                    Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
+                                }
+                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
+                                    .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
+                            }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
+                        }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
+                    }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
