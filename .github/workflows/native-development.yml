@@ -53,6 +53,8 @@ jobs:
           /tmp/v15-publication-gate
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
+          /tmp/v13-gameplay-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
           swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-mobility
