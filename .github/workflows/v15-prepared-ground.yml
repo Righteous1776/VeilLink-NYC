@@ -1,0 +1,36 @@
+name: V15 existing renderer ground ABI (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PreparedGround.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift'
+      - 'Tests/Native/PreparedGroundHarness/main.swift'
+      - 'Tools/WorldCompiler/verify_v15_aligned_payload.py'
+      - '.github/workflows/v15-prepared-ground.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepared:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-surveyed-city-alignment-candidate
+          run-id: 47982914375
+          github-token: ${{ github.token }}
+          path: Build/V15CityAlignment
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: python3 Tools/WorldCompiler/verify_v15_aligned_payload.py Build/V15CityAlignment
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15AlignedGround.swift Apps/NYC-iOS/NativeV8/NYCV15PreparedGround.swift Tests/Native/PreparedGroundHarness/main.swift -o /tmp/v15-prepared
+          /tmp/v15-prepared Build/V15CityAlignment Build/V14VerifiedWorld

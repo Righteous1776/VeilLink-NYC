@@ -95,6 +95,17 @@ final class V8PhysicsBridge {
         }
         return result
     }
+    /// Worker-side conversion of already screened candidate contact vertices.
+    /// Deliberately does not install into the live world.
+    static func preparedContact(_ cell:V15PreparedGround)->[NYCGroundTriangle]{
+        let v=cell.contactVertices
+        var rows=[NYCGroundTriangle]();rows.reserveCapacity(v.count/3)
+        for i in stride(from:0,to:v.count,by:3){
+            let a=v[i],b=v[i+1],c=v[i+2]
+            rows.append(.init(ax:a.x,ay:a.y,az:a.z,bx:b.x,by:b.y,bz:b.z,cx:c.x,cy:c.y,cz:c.z))
+        }
+        return rows
+    }
     /// Candidate-only explicit foundation obstacles. Unlike legacy massing
     /// filters, ground blocking is independent of absolute elevation.
     static func surveyedFoundationObstacles(_ rows:[V15FoundationBox])->(ground:[NYCObstacle],air:[NYCAirObstacle])?{
