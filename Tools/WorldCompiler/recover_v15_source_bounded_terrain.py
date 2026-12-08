@@ -26,7 +26,7 @@ from v15_urban_sources import read_json, read_bytes, sha
 SCHEMA = "nyc-v15-source-bounded-terrain.v1"
 # Reserve margin for conversion to the float32 runtime vertex format.
 DISPLACEMENT = .119
-MAX_HELD_LEVEL = 4
+MAX_HELD_LEVEL = 2
 MAX_PAYLOAD = 8 * 1024 * 1024
 
 
@@ -126,6 +126,19 @@ def recovered_topology(levels, held, radius, maximum):
         edges[j, i.stop - 1, 1] = original_edges[j, i.stop - 1, 1]
         edges[j.start, i, 2] = original_edges[j.start, i, 2]
         edges[j.stop - 1, i, 3] = original_edges[j.stop - 1, i, 3]
+        # The shared edge belongs to both adjacent squares, including
+        # an untouched neighbour. Restore both records of every seam.
+        if i.start > 0:
+            edges[j, i.start - 1, 1] = original_edges[j, i.start - 1, 1]
+        if i.stop < levels.shape[1]:
+            edges[j, i.stop, 0] = original_edges[j, i.stop, 0]
+        if j.start > 0:
+            edges[j.start - 1, i, 3] = original_edges[j.start - 1, i, 3]
+        if j.stop < levels.shape[0]:
+            edges[j.stop, i, 2] = original_edges[j.stop, i, 2]
+    require(np.array_equal(edges[:, :-1, 1], edges[:, 1:, 0]) and
+            np.array_equal(edges[:-1, :, 3], edges[1:, :, 2]),
+            "recovery shared topology rates")
     return chosen, edges
 
 
