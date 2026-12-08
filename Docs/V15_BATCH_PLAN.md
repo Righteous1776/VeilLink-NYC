@@ -4,6 +4,8 @@ Owner sequencing decision supersedes Revision 02: expand the playable world and 
 
 ## Execution order (controlling)
 
+Owner scope addition: include HP HUD and abstract fictional attack interactions in Batch 03 alongside existing world activities. No separate release or early maintenance sprint.
+
 | Batch | Nominal milestone | Work |
 |---|---|---|
 | 01 | 0–20 | World expansion: enterable locations, environmental interaction, exploration |
@@ -30,6 +32,9 @@ Batches 01–03 are feature-first implementation milestones, not release accepta
 ## Batch 03 — 40–60: playable activities and interaction
 
 - Add shop and venue interactions, exploration objectives, nonviolent activities, discovery/progression, offline save state, and contextual local sound cues.
+- Add a fictional, non-graphic gameplay health system with normalized HP, status events, HUD health bar, optional contextual NPC status display, recovery and clear fail/restart states. Keep health separate from stamina and resource diagnostics. Persist bounded state with backward-compatible defaults.
+- Add abstract game combat interactions (attack input, animation state, generic hit/miss feedback and HP state transitions) using game-only rules; avoid real-world weapon simulation or graphic injury. Support touch and controller, deterministic cooldowns and duplicate-event rejection. NPC reactions prioritize disengagement and ordinary civilian behavior. Keep simulation isolated from traffic leases and world tick; no city-wide stall on combat failure.
+- Add deterministic tests for HP bounds, recovery, duplicate events, disabled input in menus, pause/resume, save/load and touch/controller parity. Feature implementation belongs to Batch 03; performance, collision/animation integration and full physical device acceptance remain in batches 04–05.
 - Improve in-world and controller/touch interaction surfaces, vehicle access and spatial transitions needed by new features. Existing vehicle physics and general controller maintenance remain in batches 04–05.
 - Integrate feature-specific tests, resource inventory and licensing evidence. Freeze feature scope at the end of this batch before consolidated maintenance. No IPA dispatch.
 
