@@ -1,13 +1,15 @@
 import Foundation
-let region=V15PilotRegion(minCell:-2,maxCell:2,minMovement:-96,maxMovement:96)!
-precondition(V15PilotRegion(minCell:-3,maxCell:2,minMovement:-96,maxMovement:96)==nil)
+let region=V15PilotRegion(minCell:-2,maxCell:2,minMovement:-64,maxMovement:128)!
+precondition(V15PilotRegion(minCell:-3,maxCell:2,minMovement:-64,maxMovement:128)==nil)
 let near=region.demand(x:20,z:20)
 precondition(near.count==9 && near.first==V8CellID(x:0,z:0))
-precondition(region.demand(x:-95,z:-95).count==9)
+precondition(region.demand(x:-63,z:-63).count==9)
+precondition(region.demand(x:127,z:127).count==9)
+precondition(region.demand(x:128,z:128).count==4)
 precondition(region.demand(x:9999,z:0).isEmpty)
-precondition(region.movement(x:95.8,z:0,dx:1,dz:1)==SIMD2(0,1))
-precondition(region.movement(x:-95.8,z:0,dx:1,dz:-1)==SIMD2(1,-1))
-precondition(region.movement(x:Double.nan,z:0,dx:1,dz:1)== .zero)
+precondition(region.movement(x:127.8,z:0,dx:1,dz:1)==SIMD2(0,1))
+precondition(region.movement(x:-63.8,z:0,dx:1,dz:-1)==SIMD2(1,-1))
+precondition(region.movement(x:Double.nan,z:0,dx:1,dz:1) == .zero)
 var state=V15PilotResidency(budget:100,perJob:30)
 let a=near[0],b=near[1],c=near[2]
 precondition(state.request(a) && state.charged==30)

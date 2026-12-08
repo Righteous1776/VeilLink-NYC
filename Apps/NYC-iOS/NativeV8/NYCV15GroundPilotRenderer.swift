@@ -26,6 +26,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private let worker:V15GroundPilotWorker
     private let input=NSLock()
     private let owner=NSLock()
+    private let inFlight=DispatchSemaphore(value:2)
     private var movement=SIMD2<Double>.zero
     private var yaw:Double=0
     private var active=true
@@ -190,7 +191,10 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         let s=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
         let status=ready ? (walk.ready != 0 ? "Survey walking ready":"No contact at current position"):"Loading support halo"
         notify(now:now,ready:ready && walk.ready != 0,status:status)
-        guard spawned,let drawable=view.currentDrawable,let pass=view.currentRenderPassDescriptor,
+        guard spawned,inFlight.wait(timeout:.now()) == .success else{return}
+        var submitted=false
+        defer{if !submitted{inFlight.signal()}}
+        guard let drawable=view.currentDrawable,let pass=view.currentRenderPassDescriptor,
               let command=queue.makeCommandBuffer(),let encoder=command.makeRenderCommandEncoder(descriptor:pass) else{return}
         encoder.setRenderPipelineState(pipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
         let m=camera(yaw:Float(angle),aspect:Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height)))
@@ -212,6 +216,9 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
             encoder.setVertexBuffer(g.road,offset:0,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:g.roadCount)
         }
-        encoder.endEncoding();command.present(drawable);command.commit()
+        encoder.endEncoding();command.present(drawable)
+        let permits=inFlight
+        command.addCompletedHandler{_ in permits.signal()}
+        submitted=true;command.commit()
     }
 }

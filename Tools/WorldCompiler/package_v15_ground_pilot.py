@@ -108,7 +108,7 @@ def package(aligned, elevation, world, output):
         manifest = dict(
             schema="nyc-v15-ground-pilot.v1",status="diagnostic-only",
             sourceStaticSHA256=STATIC,sourceLatticeSHA256=LATTICE,
-            minCell=-2,maxCell=2,minMovement=-96,maxMovement=96,
+            minCell=-2,maxCell=2,minMovement=-64,maxMovement=128,
             cells=25,triangles=subset["triangles"],
             groundIndexSHA256=i_digest,materialsSHA256=m_digest,
             elevationIndexSHA256=e_digest,

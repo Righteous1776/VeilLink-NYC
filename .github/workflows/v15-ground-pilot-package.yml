@@ -24,8 +24,8 @@ jobs:
           /tmp/v15-pilot-residency
       - uses: actions/download-artifact@v4
         with:
-          name: v15-surveyed-city-alignment-candidate
-          run-id: 47982914375
+          name: v15-adaptive-surveyed-ground-candidate
+          run-id: 47993320466
           github-token: ${{ github.token }}
           path: Build/V15CityAlignment
       - uses: actions/download-artifact@v4
