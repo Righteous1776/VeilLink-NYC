@@ -1,0 +1,3 @@
+# V15 indexed Metal ownership fixture
+
+The actual source pages are uploaded as four separate Metal buffers (position/RGB, packed normal/UV, UInt16 index, material ID). Native contact is installed synchronously from aligned staging, then the temporary data is released. The diagnostic displays actual Metal allocated buffer bytes and native vector capacities, and requires a completed GPU frame and surveyed ground probe. One fixed source cell only; simplified lighting with original packed normals and legacy RGB, no material shader parity, no player movement or normal-city activation. The bundled fixture reuses original verified artifacts and contains only selected page payloads plus manifests. No IPA.
