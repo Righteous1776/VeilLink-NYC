@@ -76,6 +76,7 @@ int main(){
     std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
     // Surveyed domain: explicitly admit an uphill plane at a nonzero datum.
     // Legacy admission remains flat-only and cannot accidentally accept elevated structures.
+    {
     auto slopeGround=[](int x,int z){
         float a=float(x*64),b=float(z*64);
         auto h=[](float q){return 20.0f-q*.125f;};
@@ -109,6 +110,7 @@ int main(){
     assert(nyc_world_drive_dynamics(hill).contacts==15);
     nyc_world_destroy(hill);
     std::cout<<"V15 surveyed ground: legacy isolation, atomic invalid rejection, walking and driving elevation PASS\\n";
+    }
     // Two moving NPC envelopes sandwich a stopped sedan. Holding a drive
     // command must permit bounded separating contact correction, never
     // disable collision checks or require resetting the world.
