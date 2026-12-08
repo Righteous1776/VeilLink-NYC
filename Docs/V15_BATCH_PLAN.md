@@ -8,9 +8,9 @@ Owner scope addition: include HP HUD and abstract fictional attack interactions 
 
 | Batch | Nominal milestone | Work |
 |---|---|---|
-| 01 | 0–20 | World expansion: enterable locations, environmental interaction, exploration |
-| 02 | 20–40 | Living city: NPC destinations, schedules, transport and nonviolent city events |
-| 03 | 40–60 | Playable activities: shops, discovery, progression, interaction, local audio and UI |
+| 01 | 0–20 | World expansion: enterable locations, environmental interaction, exploration, transport infrastructure |
+| 02 | 20–40 | Living city: NPC schedules, public transport, unified vehicle physics and road/rail fleet |
+| 03 | 40–60 | Playable activities, aerial and fictional space mobility, HP/equipment interactions, UI |
 | 04 | 60–80 | Consolidated maintenance: startup, city reliability, render and cadence, Blackbox |
 | 05 | 80–100 | Integration, remaining maintenance and full device acceptance |
 
@@ -22,12 +22,14 @@ Batches 01–03 are feature-first implementation milestones, not release accepta
 - Add explicit discoverable entrances, contextual interaction prompts and functional environmental objects; preserve world coordinates and existing collision boundaries.
 - Add exploration points, map discovery and location information with offline persistent identifiers. Prefer authentic NYC streetscape and previously verified assets.
 - Implement features with bounded scene budgets and backward-compatible saves; targeted tests for entry/exit, interaction eligibility, offline asset references and state round trip. Visual and sustained device acceptance deferred to batch 05.
+- Prepare authored railway/station, airport/runway, racing circuit and separate fictional spaceport/space-scene interfaces. Preserve NYC map identity and use explicit scene boundaries for expanded domains; do not imply all of Earth or space is already modeled.
 
 ## Batch 02 — 20–40: living city
 
 - Add NPC destination and schedule diversity, local civilian activities, transit stops and passenger interactions, and time/weather-conditioned nonviolent ambient events.
 - Implement city event scheduling with stable IDs and scoped state; use existing simulation ownership and crossing checks. Do not bypass failed leases or make unverified population increases default.
 - Add local contextual feedback and map/interaction hooks. Feature-level deterministic regressions for scheduling, event eligibility, expiry and persistence; long-run reliability gate remains in batches 04–05.
+- Implement unified native gameplay vehicle physics interfaces and data-driven vehicle families: sports cars/supercars, F1-style circuit cars, electric pickups including a Cybertruck-style vehicle (licensed exact model only where permission permits), passenger trains/subway, and existing vehicles. Support simulated mass, inertia, traction, suspension, steering, braking, contact constraints and rail-following with stable fixed-step updates. Evaluate reuse of the existing native physics and suitable offline-compatible third-party libraries by license, SDK/platform fit and measured footprint; no unverified dependency adoption.
 
 ## Batch 03 — 40–60: playable activities and interaction
 
@@ -38,6 +40,15 @@ Batches 01–03 are feature-first implementation milestones, not release accepta
 - Add deterministic tests for HP bounds, recovery, duplicate events, disabled input in menus, pause/resume, save/load and touch/controller parity. Add equipment selection, abstract effect isolation, inventory persistence and input guard regressions. Feature implementation belongs to Batch 03; performance, collision/animation integration and full physical device acceptance remain in batches 04–05.
 - Improve in-world and controller/touch interaction surfaces, vehicle access and spatial transitions needed by new features. Existing vehicle physics and general controller maintenance remain in batches 04–05.
 - Integrate feature-specific tests, resource inventory and licensing evidence. Freeze feature scope at the end of this batch before consolidated maintenance. No IPA dispatch.
+
+### Batch 03 expansion — air and space mobility
+
+Owner-requested V15 vehicle additions: sports cars, trains, civilian jet aircraft, F1-style cars, Tesla Cybertruck-style electric pickup, fictional spacecraft, Starship-inspired spacecraft, and a fictional warp-drive mode. Exact brand/model asset use requires verified rights and provenance; use clearly labeled original inspired alternatives if unavailable. Do not silently count a placeholder as the requested finished model.
+
+- Add civilian aircraft and space vehicle gameplay controllers with abstracted simulation of inertia, lift/drag, gravity, attitude and flight-domain transitions. Spacecraft use game-only navigation and maneuvering, not real vehicle construction, launch operations, engineering specifications or flight-training procedures. Warp is explicitly science fiction, a controlled scene-transition mechanic, not a physically demonstrated propulsion system.
+- Introduce a shared vehicle registry, native fixed-step physics interface, common pose/velocity/ownership state, mode-specific ground/rail/air/space controllers, bounded collision and streaming interfaces, entry/exit, save/restore, touch/controller mapping, camera and appropriate local sound/visual assets. Keep aircraft/space systems independent from traffic and combat; no weaponized vehicles.
+- Preserve current ground city coordinates; use distinct bounded rail/air/space domains and origin rebasing where required. No full-scale orbital world promised. All assets and gameplay run offline with documented license, model/LOD, material, animation and audio evidence; no runtime external links.
+- Batch 02 implements road/rail and physics integration; Batch 03 implements aerial/space mobility and fictional warp; Batch 04 optimizes, Batch 05 validates. Acceptance requires controllable in-game vehicles, not static decorative assets; per-family deterministic tests for finite/bounded state, pause/resume, controller input, collision/rail constraints, scene handoff, and save round trips. Visual fidelity and real-device budget verification remain open until measured. Preserve A15 baseline settings and existing defect backlog; no IPA authorization.
 
 ## Batch 04 — 60–80: consolidated maintenance
 
