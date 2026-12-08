@@ -5,7 +5,11 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
-            NYCV8PreviewScreen()
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-ground-pilot"){
+                V15GroundPilotScreen()
+            }else{
+                NYCV8PreviewScreen()
+            }
             #elseif NYC_V7_PREVIEW
             if #available(iOS 26.0, *) {
                 NYCV7DebugScreen()

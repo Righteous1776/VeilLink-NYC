@@ -1,0 +1,217 @@
+import Foundation
+import MetalKit
+import simd
+
+/// Real 3D diagnostic renderer using source road meshes and native walking.
+/// No existing city, traffic, save, networking, weapons or other game state.
+final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
+    struct Report {
+        let status:String
+        let ready:Bool
+        let cells:Int
+        let triangles:Int
+        let groundY:Double
+        let distance:Double
+        let chargedBytes:Int
+    }
+    private struct Uniform{
+        var matrix:simd_float4x4
+        var origin:SIMD4<Float>
+    }
+    private struct GPUCell{
+        let road,terrain,index:MTLBuffer
+        let roadCount,indexCount:Int
+        let triangles:Int
+    }
+    private let worker:V15GroundPilotWorker
+    private let input=NSLock()
+    private let owner=NSLock()
+    private var movement=SIMD2<Double>.zero
+    private var yaw:Double=0
+    private var active=true
+    private var region:V15PilotRegion?
+    private var ledger=V15PilotResidency()
+    private var gpu=[V8CellID:GPUCell]()
+    private var world:OpaquePointer?
+    private var device:MTLDevice?
+    private var queue:MTLCommandQueue?
+    private var pipeline:MTLRenderPipelineState?
+    private var depth:MTLDepthStencilState?
+    private var failure:String?
+    private var spawned=false
+    private var last=0.0
+    private var lastReport=0.0
+    private let report:(Report)->Void
+    init(root:URL,report:@escaping(Report)->Void){
+        self.report=report;worker=V15GroundPilotWorker(root:root)
+        super.init()
+        world=nyc_world_create()
+        if world==nil{failure="Native world allocation failed"}
+    }
+    deinit{
+        worker.close()
+        if let world{nyc_world_destroy(world)}
+    }
+    func setInput(x:Double,z:Double,yaw:Double,active:Bool){
+        input.lock();defer{input.unlock()}
+        movement=SIMD2(x,z);self.yaw=yaw;self.active=active
+    }
+    func configure(_ view:MTKView){
+        guard let d=MTLCreateSystemDefaultDevice(),let q=d.makeCommandQueue(),let library=d.makeDefaultLibrary(),
+              let vertex=library.makeFunction(name:"nycV15GroundPilotVertex"),
+              let fragment=library.makeFunction(name:"nycV15GroundPilotFragment") else{failure="Metal pilot pipeline unavailable";return}
+        view.device=d;view.colorPixelFormat = .bgra8Unorm
+        view.depthStencilPixelFormat = .depth32Float
+        view.clearColor=MTLClearColor(red:0.55,green:0.66,blue:0.73,alpha:1)
+        view.preferredFramesPerSecond=30
+        view.framebufferOnly=true
+        let desc=MTLRenderPipelineDescriptor()
+        desc.vertexFunction=vertex;desc.fragmentFunction=fragment
+        desc.colorAttachments[0].pixelFormat=view.colorPixelFormat
+        desc.depthAttachmentPixelFormat=view.depthStencilPixelFormat
+        let dd=MTLDepthStencilDescriptor()
+        dd.depthCompareFunction = .less;dd.isDepthWriteEnabled=true
+        do{
+            pipeline=try d.makeRenderPipelineState(descriptor:desc)
+            depth=d.makeDepthStencilState(descriptor:dd)
+            guard depth != nil else{failure="Metal depth allocation failed";return}
+            device=d;queue=q
+        }catch{failure=String(describing:error)}
+    }
+    func mtkView(_ view:MTKView,drawableSizeWillChange size:CGSize){}
+    private func upload<T>(_ rows:[T],device:MTLDevice)->MTLBuffer?{
+        guard !rows.isEmpty else{return nil}
+        return rows.withUnsafeBufferPointer{ptr in
+            guard let base=ptr.baseAddress else{return nil}
+            return device.makeBuffer(bytes:base,length:rows.count*MemoryLayout<T>.stride,options:.storageModeShared)
+        }
+    }
+    private func spawn(_ cell:V15GroundPilotSource.Cell,world:OpaquePointer)->Bool{
+        let v=cell.ground.contactVertices
+        var best:SIMD3<Float>?,score=Float.infinity
+        for i in stride(from:0,to:v.count,by:3){
+            let p=(v[i]+v[i+1]+v[i+2])/3
+            let localX=p.x-Float(cell.id.x)*64,localZ=p.z-Float(cell.id.z)*64
+            if localX<2||localX>62||localZ<2||localZ>62{continue}
+            let d=(localX-32)*(localX-32)+(localZ-32)*(localZ-32)
+            if d<score{score=d;best=p}
+        }
+        guard let best,nyc_world_restore_observer(world,Double(best.x),Double(best.z)) != 0 else{return false}
+        nyc_world_reset_walk(world,0)
+        spawned=true
+        return true
+    }
+    private func install(_ cell:V15GroundPilotSource.Cell,device:MTLDevice,world:OpaquePointer)->Bool{
+        // Background survey is a visual reference only. Native collision
+        // receives the exact prepared source contact triangles, not DEM ocean
+        // or arbitrary land coverage.
+        guard let road=upload(cell.ground.render.vertices,device:device),
+              let terrain=upload(cell.background.renderVertices(rgb:0x667563),device:device),
+              let index=upload(cell.background.indices,device:device) else{return false}
+        let tris=V8PhysicsBridge.preparedContact(cell.ground)
+        guard !tris.isEmpty,V8PhysicsBridge.installComplete(world:world,id:cell.id,boxes:[],triangles:tris,air:[],surveyed:true) else{return false}
+        guard ledger.complete(cell.id,bytes:cell.chargedBytes) else{
+            nyc_world_remove_physics_cell(world,cell.id.x,cell.id.z)
+            return false
+        }
+        gpu[cell.id]=GPUCell(road:road,terrain:terrain,index:index,roadCount:cell.ground.render.vertices.count,indexCount:cell.background.indices.count,triangles:cell.ground.render.vertices.count/3)
+        return true
+    }
+    private func perspective(aspect:Float)->simd_float4x4{
+        let y=1/tan(Float.pi/6),x=y/max(.1,aspect),n:Float=0.1,f:Float=350
+        return simd_float4x4(columns:(SIMD4(x,0,0,0),SIMD4(0,y,0,0),SIMD4(0,0,f/(n-f),-1),SIMD4(0,0,n*f/(n-f),0)))
+    }
+    private func camera(yaw:Float,aspect:Float)->simd_float4x4{
+        let forward=SIMD3<Float>(sin(yaw),0,-cos(yaw))
+        let eye=SIMD3<Float>(0,3.5,0)-forward*4
+        let target=SIMD3<Float>(0,0.7,0)+forward*10
+        let z=simd_normalize(eye-target)
+        let x=simd_normalize(simd_cross(SIMD3<Float>(0,1,0),z))
+        let y=simd_cross(z,x)
+        let v=simd_float4x4(columns:(SIMD4(x.x,y.x,z.x,0),SIMD4(x.y,y.y,z.y,0),SIMD4(x.z,y.z,z.z,0),SIMD4(-simd_dot(x,eye),-simd_dot(y,eye),-simd_dot(z,eye),1)))
+        return perspective(aspect:aspect)*v
+    }
+    private func notify(now:Double,ready:Bool,status:String){
+        guard now-lastReport>=0.25 else{return}
+        lastReport=now
+        let walk=world.map{nyc_world_walk_stats($0)} ?? NYCWalkStats()
+        let r=Report(status:status,ready:ready,cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged)
+        DispatchQueue.main.async{[report] in report(r)}
+    }
+    func draw(in view:MTKView){
+        guard owner.try() else{return}
+        defer{owner.unlock()}
+        let now=ProcessInfo.processInfo.systemUptime
+        input.lock();let move=movement,angle=yaw,enabled=active;input.unlock()
+        let dt=last==0 ? 0:min(0.05,max(0,now-last));last=now
+        if let failure{notify(now:now,ready:false,status:failure);return}
+        guard let world,let device,let queue,let pipeline,let depth else{
+            notify(now:now,ready:false,status:"Metal initialization");return
+        }
+        for reply in worker.drain(){
+            switch reply{
+            case .opened(let r):region=r
+            case .failed(let id,let error):
+                if let id{ledger.fail(id)}
+                failure="Survey asset error: "+error
+            case .cell(let id,let cell):
+                guard ledger.pending==id else{continue}
+                if !spawned{
+                    guard id==V8CellID(x:0,z:0),spawn(cell,world:world) else{
+                        ledger.fail(id);failure="No valid diagnostic spawn";continue
+                    }
+                }
+                let s=nyc_world_stats(world)
+                guard let region,region.demand(x:s.x,z:s.z).contains(id) else{ledger.fail(id);continue}
+                if !install(cell,device:device,world:world){
+                    ledger.fail(id);failure="Cell allocation or native admission failed"
+                }
+            }
+        }
+        if let failure{notify(now:now,ready:false,status:failure);return}
+        guard let region else{notify(now:now,ready:false,status:"Verifying bundled terrain");return}
+        let before=nyc_world_stats(world)
+        let requested=spawned ? region.demand(x:before.x,z:before.z):[V8CellID(x:0,z:0)]
+        let demand=Set(requested)
+        for id in ledger.retain(demand){
+            gpu.removeValue(forKey:id)
+            nyc_world_remove_physics_cell(world,id.x,id.z)
+        }
+        if let next=requested.first(where:{gpu[$0]==nil}),ledger.request(next){worker.request(next)}
+        let ready=spawned && ledger.ready(demand) && demand.count==9
+        if ready,enabled{
+            let dx=move.x*cos(angle)-move.y*sin(angle),dz=move.x*sin(angle)+move.y*cos(angle)
+            let q=region.movement(x:before.x,z:before.z,dx:dx,dz:dz)
+            // Full analog input would run; diagnostic mode uses walk speed.
+            nyc_world_walk_step(world,q.x*0.65,q.y*0.65,dt)
+        }else if spawned{
+            nyc_world_walk_step(world,0,0,dt)
+        }
+        let s=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
+        let status=ready ? (walk.ready != 0 ? "Survey walking ready":"No contact at current position"):"Loading support halo"
+        notify(now:now,ready:ready && walk.ready != 0,status:status)
+        guard spawned,let drawable=view.currentDrawable,let pass=view.currentRenderPassDescriptor,
+              let command=queue.makeCommandBuffer(),let encoder=command.makeRenderCommandEncoder(descriptor:pass) else{return}
+        encoder.setRenderPipelineState(pipeline);encoder.setDepthStencilState(depth);encoder.setCullMode(.none)
+        let m=camera(yaw:Float(angle),aspect:Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height)))
+        var h=walk.groundY
+        if walk.ready==0{
+            var q=0.0
+            if nyc_world_actor_ground(world,s.x,s.z,&q) != 0{h=q}
+        }
+        for (id,g) in gpu{
+            let offset=SIMD4<Float>(Float(Double(id.x)*64-s.x),Float(-h),Float(Double(id.z)*64-s.z),0)
+            // Bare-earth context is lowered for this diagnostic layer only;
+            // source road/contact geometry stays exactly aligned.
+            var u=Uniform(matrix:m,origin:offset-SIMD4(0,0.20,0,0))
+            encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:1)
+            encoder.setVertexBuffer(g.terrain,offset:0,index:0)
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:g.indexCount,indexType:.uint16,indexBuffer:g.index,indexBufferOffset:0)
+            u.origin=offset
+            encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:1)
+            encoder.setVertexBuffer(g.road,offset:0,index:0)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:g.roadCount)
+        }
+        encoder.endEncoding();command.present(drawable);command.commit()
+    }
+}

@@ -1,0 +1,105 @@
+import SwiftUI
+import MetalKit
+
+private final class V15GroundPilotModel:ObservableObject {
+    @Published var report=V15GroundPilotRenderer.Report(status:"Opening diagnostic assets",ready:false,cells:0,triangles:0,groundY:0,distance:0,chargedBytes:0)
+    @Published var x=0.0
+    @Published var z=0.0
+    @Published var yaw=0.0
+    @Published var active=true
+    func stop(){x=0;z=0}
+}
+private struct V15GroundPilotMetalView:UIViewRepresentable{
+    @ObservedObject var model:V15GroundPilotModel
+    func makeCoordinator()->V15GroundPilotRenderer{
+        let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15GroundPilot",isDirectory:true)
+        return V15GroundPilotRenderer(root:root){[weak model] r in model?.report=r}
+    }
+    func makeUIView(context:Context)->MTKView{
+        let view=MTKView()
+        context.coordinator.configure(view)
+        view.delegate=context.coordinator
+        return view
+    }
+    func updateUIView(_ view:MTKView,context:Context){
+        context.coordinator.setInput(x:model.x,z:model.z,yaw:model.yaw,active:model.active)
+        view.isPaused = !model.active
+    }
+    static func dismantleUIView(_ view:MTKView,coordinator:V15GroundPilotRenderer){
+        view.isPaused=true;view.delegate=nil
+        coordinator.setInput(x:0,z:0,yaw:0,active:false)
+    }
+}
+/// Explicit launch-argument-only engineering mode, separated from normal
+/// game state and normal save files. It displays no unaligned buildings.
+struct V15GroundPilotScreen:View {
+    @StateObject private var model=V15GroundPilotModel()
+    @Environment(\.scenePhase) private var phase
+    private func arrow(_ name:String,x:Double,z:Double)->some View{
+        Image(systemName:name)
+            .font(.title2.weight(.semibold))
+            .frame(width:58,height:58)
+            .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:14))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0)
+                .onChanged{_ in model.x=x;model.z=z}
+                .onEnded{_ in model.stop()})
+            .accessibilityLabel(name)
+    }
+    var body:some View{
+        ZStack{
+            V15GroundPilotMetalView(model:model).ignoresSafeArea()
+            VStack{
+                VStack(alignment:.leading,spacing:7){
+                    Text("V15 · Survey Ground Lab").font(.headline)
+                    Text("真实地形试验 · 非正式城市").font(.caption)
+                    Text(model.report.status).font(.subheadline)
+                    HStack{
+                        Text("Cells \(model.report.cells)/9")
+                        Spacer()
+                        Text("\(model.report.triangles.formatted()) tris")
+                    }
+                    HStack{
+                        Text(String(format:"NAVD88 %.2f m",model.report.groundY))
+                        Spacer()
+                        Text(String(format:"%.1f m walked",model.report.distance))
+                    }
+                    Text(String(format:"Estimated charged payload %.1f MiB",Double(model.report.chargedBytes)/1048576))
+                    Text("道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
+                }
+                .font(.caption.monospacedDigit())
+                .padding(14)
+                .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:16))
+                Spacer()
+                HStack(alignment:.bottom){
+                    VStack(spacing:4){
+                        arrow("arrow.up",x:0,z:-1)
+                        HStack(spacing:4){
+                            arrow("arrow.left",x:-1,z:0)
+                            arrow("arrow.down",x:0,z:1)
+                            arrow("arrow.right",x:1,z:0)
+                        }
+                    }
+                    Spacer(minLength:12)
+                    VStack(alignment:.leading){
+                        Text("Camera heading").font(.caption)
+                        Slider(value:$model.yaw,in:-Double.pi...Double.pi)
+                        Button("Reset view"){model.yaw=0;model.stop()}
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(10)
+                    .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:14))
+                    .frame(maxWidth:220)
+                }
+                .opacity(model.report.ready ? 1:0.5)
+                .allowsHitTesting(model.report.ready)
+            }
+            .padding()
+        }
+        .onChange(of:phase){value in
+            model.active=value == .active
+            if !model.active{model.stop()}
+        }
+        .onDisappear{model.stop();model.active=false}
+    }
+}
