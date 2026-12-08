@@ -6,9 +6,6 @@ on:
       - 'Tools/WorldCompiler/align-v15-city-ground.mjs'
       - 'Tools/WorldCompiler/v15-coordinate-parity.mjs'
       - 'Tools/WorldCompiler/test-v15-coordinate-parity.mjs'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15AlignedGround.swift'
-      - 'Tests/Native/AlignedGroundHarness/main.swift'
-      - '.github/workflows/v15-city-alignment.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,0 +1,27 @@
+name: V15 existing aligned ground reader regression (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15AlignedGround.swift'
+      - 'Tests/Native/AlignedGroundHarness/main.swift'
+      - '.github/workflows/v15-aligned-reader.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-surveyed-city-alignment-candidate
+          run-id: 47982914375
+          github-token: ${{ github.token }}
+          path: Build/V15CityAlignment
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15AlignedGround.swift Tests/Native/AlignedGroundHarness/main.swift -o /tmp/v15-aligned-swift
+          /tmp/v15-aligned-swift Build/V15CityAlignment
