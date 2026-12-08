@@ -209,12 +209,29 @@ struct V10MapCanvas:View {
     let center:SIMD2<Double>
     let scale:Double
     var detailed=false
+    var terrain:V15TerrainMapFrame?=nil
+    var terrainMode:V15TerrainMapMode = .street
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
         Canvas {context,size in
             let w=Double(size.width),h=Double(size.height),s=max(0.015,scale)
             func point(_ p:SIMD2<Double>)->CGPoint {CGPoint(x:w/2+(p.x-center.x)*s,y:h/2+(p.y-center.y)*s)}
+            if let terrain,terrainMode != .street{
+                for cell in terrain.cells{
+                    let p=point(SIMD2(cell.x,cell.z))
+                    let v=cell.height
+                    let tint:Color=v<0 ? .blue:v<20 ? .green:v<50 ? .yellow:v<100 ? .orange:.brown
+                    let base=terrainMode == .contours ? Color.gray:tint
+                    let side=CGFloat(terrain.request.step*s)
+                    context.fill(Path(CGRect(x:p.x,y:p.y,width:side,height:side)),with:.color(base.opacity(0.27+0.30*cell.light)))
+                }
+                if terrainMode == .contours{
+                    var path=Path()
+                    for line in terrain.lines{path.move(to:point(line.a));path.addLine(to:point(line.b))}
+                    context.stroke(path,with:.color(.white.opacity(0.65)),lineWidth:0.7)
+                }
+            }
             let segments=map.segments(center:center,half:SIMD2(w/(2*s)+64,h/(2*s)+64))
             let colors:[Color]=[.clear,Color(red:0.42,green:0.47,blue:0.53),Color(red:0.22,green:0.27,blue:0.32),Color(red:0.68,green:0.60,blue:0.41),Color(red:0.33,green:0.53,blue:0.62)]
             for kind in [4,2,1,3] {
@@ -301,6 +318,8 @@ struct V10FullMap:View{
     }
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
+    @State private var terrainMode:V15TerrainMapMode = .street
+    @StateObject private var terrain=V15TerrainMapModel()
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
@@ -308,8 +327,10 @@ struct V10FullMap:View{
     init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),controllerConnected:Bool=false,close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.controllerConnected=controllerConnected;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
     var body:some View{
         GeometryReader{g in
+            let request=terrainMode == .street ? nil:V15TerrainMapRequest(x:center.x,z:center.y,width:Double(g.size.width),height:Double(g.size.height),scale:scale)
+            let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -346,6 +367,13 @@ struct V10FullMap:View{
                 HStack{
                     VStack(alignment:.leading,spacing:3){Text(tr("NEW YORK / ATLAS")).font(.headline).accessibilityIdentifier("nyc.map.title");Text(controllerConnected ? (language == .simplifiedChinese ? "LS 平移 · RS 缩放 · B 关闭":"LS Pan · RS Zoom · B Close"):tr("Offline · tap waypoint · drag map")).font(.caption2)}
                     Spacer()
+                    Menu{
+                        Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}
+                        Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
+                        Button(language == .simplifiedChinese ? "等高线地图":"Contour map"){terrainMode = .contours}
+                    }label:{Image(systemName:"map.fill")}
+                    .accessibilityLabel(language == .simplifiedChinese ? "地图模式":"Map mode")
+                    .accessibilityIdentifier("nyc.map.terrainMode")
                     if controllerConnected{
                         V14ConsoleHint(key:"Y / R3",label:language == .simplifiedChinese ? "定位":"Center")
                         V14ConsoleHint(key:"X",label:language == .simplifiedChinese ? "清除":"Clear")
@@ -379,6 +407,26 @@ struct V10FullMap:View{
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 VStack{Spacer();VStack(alignment:.leading,spacing:3){
+                    if terrainMode != .street{
+                        let unavailable=language == .simplifiedChinese ? "地形数据不可用或无覆盖":"Terrain data unavailable or outside coverage"
+                        let loading=language == .simplifiedChinese ? "加载地形…":"Loading terrain…"
+                        if let current,!current.cells.isEmpty{
+                            let centerText=current.centerHeight.map{String(format:"%.1f m NAVD88",$0)} ?? "— NAVD88"
+                            let intervalText=terrainMode == .contours ? String(format:" · %.0f m contour",current.interval):""
+                            Text(centerText+intervalText+" · "+String(format:"%.0f%% coverage",100*Double(current.coveredNodes)/1089))
+                                .accessibilityIdentifier("nyc.map.elevation")
+                            if terrainMode == .elevation{
+                                HStack(spacing:8){
+                                    ForEach(0..<5,id:\.self){i in
+                                        let colors:[Color]=[.blue,.green,.yellow,.orange,.brown]
+                                        let names=["<0","0–20","20–50","50–100","100+"]
+                                        HStack(spacing:3){Circle().fill(colors[i]).frame(width:6,height:6);Text(names[i])}
+                                    }
+                                    Text("m")
+                                }
+                            }
+                        }else{Text(terrain.status=="loading" ? loading:unavailable).foregroundColor(.orange).accessibilityIdentifier("nyc.map.terrainStatus")}
+                    }
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
                     if controllerConnected{
@@ -393,6 +441,9 @@ struct V10FullMap:View{
                     HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(tr(map.navigationText));if let meters=map.remainingMeters{Text("\(meters) m")}}}
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
+            .onAppear{terrain.update(request)}
+            .onChange(of:request){terrain.update($0)}
+            .onDisappear{terrain.update(nil)}
         }.foregroundColor(.white).preferredColorScheme(.dark)
         .onChange(of:controllerConnected){active in if !active{controllerMissionIndex=nil;controllerLandmarkIndex=nil}}
         .onChange(of:controllerCommand){command in

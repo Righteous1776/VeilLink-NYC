@@ -52,3 +52,18 @@ do{_ = try corrupt.height(x:0,z:0);fatalError("accepted bad checksum")}catch V15
 try index([row(-1,0),row(-1,124)])
 do{_ = try V15ElevationAtlas(directory:temp);fatalError("accepted duplicate index")}catch V15ElevationAtlas.Invalid.index{}
 print("V15 elevation atlas cross-cell gradient, viewport, bounded cache, checksum and index PASS")
+
+let req=V15TerrainMapRequest(x:0,z:0,width:320,height:160,scale:1)!
+let nn=V15TerrainMapRequest.count
+let plane=(0..<nn*nn).map{ i in Optional(Double(i%nn)*2+Double(i/nn))}
+let f=V15TerrainMapFrame.build(request:req,heights:plane)!
+check(f.cells.count==1024 && f.centerHeight==48 && f.coveredNodes==1089)
+check(!f.lines.isEmpty && f.lines.allSatisfy{$0.elevation.truncatingRemainder(dividingBy:f.interval)==0 && $0.a != $0.b})
+var hole=plane;hole[16*nn+16]=nil
+let hf=V15TerrainMapFrame.build(request:req,heights:hole)!
+check(hf.cells.count==1020 && hf.centerHeight==nil && hf.coveredNodes==1088)
+let empty=V15TerrainMapFrame.build(request:req,heights:Array(repeating:nil,count:1089))!
+check(empty.cells.isEmpty && empty.lines.isEmpty)
+check(V15TerrainMapFrame.build(request:req,heights:[.nan])==nil)
+check(V15TerrainMapRequest(x:0,z:0,width:320,height:160,scale:0)==nil)
+print("V15 elevation map contours, no-data, bounded viewport PASS")
