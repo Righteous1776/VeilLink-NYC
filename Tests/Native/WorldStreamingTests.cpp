@@ -140,8 +140,22 @@ int main(){
     assert(nyc_world_actor_ground(hill,0,0,nullptr)==NYC_ACTOR_GROUND_UNKNOWN);
     assert(nyc_world_set_surveyed_physics_cell(hill,2,2,nullptr,0,nullptr,0));
     assert(nyc_world_actor_ground(hill,130,130,&actorY)==NYC_ACTOR_GROUND_UNKNOWN&&actorY==999);
+    // Complete replacement must preserve the old cell on invalid air/ground.
+    const NYCAirObstacle roof{32,32,3,3,0,30,35};
+    assert(nyc_world_set_complete_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size()),&roof,1,1));
+    assert(nyc_world_roof_cover(hill,32,32,16)==1);
+    auto invalidRoof=roof;invalidRoof.minY=40;
+    assert(!nyc_world_set_complete_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size()),&invalidRoof,1,1));
+    assert(nyc_world_roof_cover(hill,32,32,16)==1);
+    assert(nyc_world_actor_ground(hill,32,32,&actorY)==NYC_ACTOR_GROUND_SURVEYED&&std::abs(actorY-16)<1e-6);
+    assert(!nyc_world_set_complete_physics_cell(hill,0,0,nullptr,0,badGround.data(),2,nullptr,0,1));
+    assert(nyc_world_roof_cover(hill,32,32,16)==1);
+    assert(!nyc_world_set_complete_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size()),nullptr,0,2));
+    assert(nyc_world_set_complete_physics_cell(hill,0,0,nullptr,0,dense.data(),uint32_t(dense.size()),nullptr,0,1));
+    assert(nyc_world_roof_cover(hill,32,32,16)==0);
     nyc_world_destroy(hill);
     assert(nyc_world_has_surveyed_ground(nullptr)==0);
+    std::cout<<"V15 complete cell atomic ground/air replacement PASS\n";
     std::cout<<"V15 surveyed actor contact height, legacy isolation and missing coverage PASS\n";
     std::cout<<"V15 surveyed ground: legacy isolation, atomic invalid rejection, walking and driving elevation PASS\\n";
     }

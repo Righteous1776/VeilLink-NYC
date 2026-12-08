@@ -101,6 +101,18 @@ final class V8PhysicsBridge {
         return (rows.map{b in NYCObstacle(x:b.x,z:b.z,halfX:b.halfX,halfZ:b.halfZ,yaw:b.yaw)},
                 rows.map{b in NYCAirObstacle(x:b.x,z:b.z,halfX:b.halfX,halfZ:b.halfZ,yaw:b.yaw,minY:b.minimumY,maxY:b.maximumY)})
     }
+    // Shared owner-side publication primitive. New surveyed cells still need
+    // explicitly classified contact geometry and complete aligned obstacles.
+    static func installComplete(world:OpaquePointer,id:V8CellID,boxes:[NYCObstacle],triangles:[NYCGroundTriangle],air:[NYCAirObstacle],surveyed:Bool)->Bool{
+        guard boxes.count<=22000,air.count<=22000,triangles.count<=(surveyed ? 131072:22000) else{return false}
+        return boxes.withUnsafeBufferPointer{b in
+            triangles.withUnsafeBufferPointer{t in
+                air.withUnsafeBufferPointer{a in
+                    nyc_world_set_complete_physics_cell(world,id.x,id.z,b.baseAddress,UInt32(b.count),t.baseAddress,UInt32(t.count),a.baseAddress,UInt32(a.count),surveyed ? 1:0) != 0
+                }
+            }
+        }
+    }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
         // Reject a city with missing required collision data.
         if let landmarkError{
@@ -145,13 +157,8 @@ final class V8PhysicsBridge {
                 guard abs(n.y)>0.0001,abs(n.y)>=simd_length(n)*0.85 else { continue }
                 tris.append(NYCGroundTriangle(ax:a.x+ox,ay:a.y,az:a.z+oz,bx:b.x+ox,by:b.y,bz:b.z+oz,cx:c.x+ox,cy:c.y,cz:c.z+oz))
             }
-            let ok=boxes.withUnsafeBufferPointer { bp in
-                tris.withUnsafeBufferPointer { tp in
-                    nyc_world_set_physics_cell(world,id.x,id.z,bp.baseAddress,UInt32(bp.count),tp.baseAddress,UInt32(tp.count))
-                }
-            }
-            let airOK=ok != 0 ? air.withUnsafeBufferPointer{nyc_world_set_air_cell(world,id.x,id.z,$0.baseAddress,UInt32($0.count))}:0
-            if ok != 0 && airOK != 0 { installed.insert(id) } else {nyc_world_remove_physics_cell(world,id.x,id.z); error="Physics cell rejected: \(id.x),\(id.z)" }
+            let ok=Self.installComplete(world:world,id:id,boxes:boxes,triangles:tris,air:air,surveyed:false)
+            if ok { installed.insert(id) } else {error="Physics cell rejected: \(id.x),\(id.z)" }
         }
         return error
     }

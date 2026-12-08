@@ -81,6 +81,11 @@ NYCRideStats nyc_world_ride_stats(const NYCWorld *world);
 typedef struct {float x,z,halfX,halfZ,yaw,minY,maxY;} NYCAirObstacle;
 typedef struct {double heading,speed,altitude,verticalSpeed,pitch,roll,rotor;uint32_t blocked,ready;} NYCFlightStats;
 int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObstacle *obstacles,uint32_t count);
+// Atomic complete cell install: all three arrays are validated and staged
+// before replacing the previous cell. surveyed must be 0 or 1.
+int nyc_world_set_complete_physics_cell(NYCWorld *world,int32_t x,int32_t z,
+    const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount,
+    const NYCAirObstacle *air,uint32_t airCount,uint32_t surveyed);
 // Read-only shelter: 0 exposed, 1 overhead solid mass, 2 unknown residency/invalid.
 uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);

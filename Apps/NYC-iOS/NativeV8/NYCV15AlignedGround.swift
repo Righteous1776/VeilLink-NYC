@@ -12,6 +12,7 @@ struct V15AlignedGroundCell {
         let attributes:Data
     }
     let x,z:Int
+    let geometrySHA256:String
     let worldVertices:[SIMD3<Float>]
     let pages:[Page]
 }
@@ -101,6 +102,6 @@ final class V15AlignedGroundPack {
             let ids=(0..<p.triangles).map{i in UInt16(m[i*2])|UInt16(m[i*2+1])<<8}
             pages.append(.init(vertices:v,materials:ids,attributes:a))
         }
-        return .init(x:x,z:z,worldVertices:world,pages:pages)
+        return .init(x:x,z:z,geometrySHA256:row.geometrySHA256,worldVertices:world,pages:pages)
     }
 }

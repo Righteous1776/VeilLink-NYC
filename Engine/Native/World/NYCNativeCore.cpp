@@ -245,8 +245,14 @@ extern "C" uint32_t nyc_world_copy_tiles(const NYCWorld*w,NYCTile*out,uint32_t c
     return n;
 }
 
-static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,bool surveyed){
+static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,bool surveyed,const NYCAirObstacle*air=nullptr,uint32_t airCount=0,bool complete=false){
     if(!w||std::abs(int64_t(x))>15626||std::abs(int64_t(z))>15626||n>22000||m>(surveyed?131072u:22000u)||(!o&&n)||(!g&&m))return 0;
+    if(airCount>22000||(!air&&airCount)||(!complete&&airCount))return 0;
+    for(uint32_t i=0;i<airCount;++i){
+        const auto& b=air[i];const float values[]={b.x,b.z,b.halfX,b.halfZ,b.yaw,b.minY,b.maxY};
+        for(float v:values)if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+        if(b.halfX<=0||b.halfZ<=0||b.halfX>5000||b.halfZ>5000||b.minY>b.maxY)return 0;
+    }
     const auto key=std::make_pair(int(x),int(z));
     if(w->physics.size()>=capacity&&!w->physics.contains(key))return 0;
     for(uint32_t i=0;i<n;++i){
@@ -267,6 +273,8 @@ static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uin
     try {
         PhysicsCell cell;
         cell.surveyedGround=surveyed;
+        cell.airReady=complete;
+        if(airCount)cell.air.assign(air,air+airCount);
         if(n)cell.boxes.assign(o,o+n);
         if(m)cell.ground.assign(g,g+m);
         if(surveyed){
@@ -293,6 +301,10 @@ extern "C" int nyc_world_set_physics_cell(NYCWorld*w,int32_t x,int32_t z,const N
 }
 extern "C" int nyc_world_set_surveyed_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m){
     return setPhysicsCell(w,x,z,o,n,g,m,true);
+}
+extern "C" int nyc_world_set_complete_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,const NYCAirObstacle*a,uint32_t k,uint32_t surveyed){
+    if(surveyed>1)return 0;
+    return setPhysicsCell(w,x,z,o,n,g,m,surveyed!=0,a,k,true);
 }
 extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
