@@ -1,0 +1,48 @@
+name: V15 classified continuous road projection (no IPA)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_curve_road_projection.mjs'
+      - 'Tools/WorldCompiler/compile-v15-curve-roads.mjs'
+      - 'Tools/WorldCompiler/test-v15-curve-roads.mjs'
+      - '.github/workflows/v15-curve-road-projection.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  roads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node Tools/WorldCompiler/test-v15-curve-roads.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          run-id: 48024684777
+          github-token: ${{ github.token }}
+          path: Build/V15Refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: node Tools/WorldCompiler/compile-v15-curve-roads.mjs Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15Refined Build/V15CurveRoads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-classified-curve-road-candidate
+          path: Build/V15CurveRoads/
+          if-no-files-found: error
+          retention-days: 14
