@@ -66,19 +66,35 @@ jobs:
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15UrbanPilot.cpp -o /tmp/v15-slope-native
           read X Z < <(python3 -c 'import json;print(*json.load(open("Build/V15SlopeStreetPilot/Urban/urban.json"))["spawn"])')
           /tmp/v15-slope-native Build/V15SlopeStreetPilot/Urban "$X" "$Z" Build/V15SlopeStreetPilot/Street
-      - run: |
-          SRC=Apps/NYC-iOS/NativeV8
-          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
-          swiftc -O $COMMON Tests/Native/SlopeStreetCompositionHarness/main.swift -o /tmp/v15-slope-composition
-          /tmp/v15-slope-composition Build/V15SlopeStreetPilot Build/V15UrbanPilot
       - uses: actions/upload-artifact@v4
         with:
           name: v15-slope-street-pilot
           path: Build/V15SlopeStreetPilot/
           if-no-files-found: error
           retention-days: 14
-  simulator:
+  reader:
     needs: integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-slope-street-pilot
+          path: Build/V15SlopeStreetPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          run-id: 47997406072
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanPilot
+      - run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
+          swiftc -O $COMMON Tests/Native/SlopeStreetCompositionHarness/main.swift -o /tmp/v15-slope-composition
+          /tmp/v15-slope-composition Build/V15SlopeStreetPilot Build/V15UrbanPilot
+  simulator:
+    needs: reader
     runs-on: macos-26
     timeout-minutes: 35
     steps:

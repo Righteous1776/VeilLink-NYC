@@ -1,6 +1,6 @@
 import Foundation
 
-private struct UrbanIndex:Decodable{
+struct UrbanIndex:Decodable{
     let districtGroups,districtComponents,visualTriangles,contactTriangles:Int
     struct Delta:Decodable{
         struct Row:Decodable{let x,z:Int32;let sha256:String}
@@ -9,7 +9,7 @@ private struct UrbanIndex:Decodable{
     }
     let incrementalGrade:Delta
 }
-private struct StreetIndex:Decodable{
+struct StreetIndex:Decodable{
     let admittedProps,triangles,solidMemberships:Int
 }
 func read<T:Decodable>(_ type:T.Type,_ path:URL)throws->T{
