@@ -3,13 +3,13 @@
 A metre square chooses 1,2,4,8 divisions from a Bernstein Hessian bound.
 Each shared edge uses the larger of both adjacent levels. Boundary
 sub-quads with finer edges use a centre fan, not a T-junction or skirt.
-The 1/16 m XZ lattice makes all split positions exactly representable.
+The 1/64 m XZ lattice makes all split positions exactly representable.
 """
 from functools import lru_cache
 import numpy as np
 
-LEVELS=(1,2,4,8)
-LATTICE=16
+LEVELS=(1,2,4,8,16,32)
+LATTICE=64
 TARGET=.025
 CELL_TRIANGLE_LIMIT=131072
 
@@ -42,11 +42,12 @@ def hessian_bound(s):
     xz=9*np.max(np.abs(np.diff(np.diff(p,axis=3),axis=2)),axis=(2,3))
     return (xx+2*xz+zz)/8
 
-def choose_levels(bound,target=TARGET):
+def choose_levels(bound,target=TARGET,maximum=8):
     if not np.isfinite(bound).all() or (bound<0).any() or not 0<target<=1:
         raise ValueError("adaptive error bound")
     levels=np.ones(bound.shape,dtype=np.uint8)
-    for n in LEVELS[1:]:
+    if maximum not in LEVELS:raise ValueError('refinement limit')
+    for n in (n for n in LEVELS[1:] if n<=maximum):
         levels[bound/levels.astype(np.float64)**2>target]=n
     return levels
 

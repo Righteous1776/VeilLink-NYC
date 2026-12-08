@@ -1,0 +1,47 @@
+name: V15 targeted high curvature terrain refinement (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/test_v15_refined_grade.py'
+      - '.github/workflows/v15-refined-grade.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_adaptive_smooth.py
+          python3 Tools/WorldCompiler/test_v15_refined_grade.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-continuous-surface-candidate
+          run-id: 48023069367
+          github-token: ${{ github.token }}
+          path: Build/V15SmoothSurface
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-adaptive-continuous-surface
+          run-id: 48023853587
+          github-token: ${{ github.token }}
+          path: Build/V15PreviousAdaptive
+      - run: python3 Tools/WorldCompiler/build_v15_adaptive_smooth.py Build/V15ExpandedUrban Build/V15SmoothSurface Build/V15Refined --refined Build/V15PreviousAdaptive
+      - run: python3 Tools/WorldCompiler/verify_v15_adaptive_smooth.py Build/V15ExpandedUrban Build/V15SmoothSurface Build/V15Refined
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          path: Build/V15Refined/
+          if-no-files-found: error
+          retention-days: 14

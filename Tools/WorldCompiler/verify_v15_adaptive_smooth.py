@@ -13,13 +13,15 @@ def require(ok,label):
 def run(base,previous,root):
     p,radius,s=source(base)
     r=read_json(root/"adaptive.json")
-    require(r["schema"]=="nyc-v15-adaptive-smooth.v1" and r["status"]=="candidate-not-active","adaptive manifest")
+    require(r["schema"] in ("nyc-v15-adaptive-smooth.v1","nyc-v15-adaptive-smooth.v2") and r["status"]=="candidate-not-active","adaptive manifest")
+    maximum=32 if r["schema"].endswith(".v2") else 8
+    require(r.get("maximumSubdivision",8)==maximum,"adaptive refinement limit")
     require(r["sourcePilotSHA256"]==sha((base/"pilot.json").read_bytes()) and r["sourceSmoothSHA256"]==sha((previous/"smooth.json").read_bytes()),"adaptive parent")
     require(r["sourceElevationIndexSHA256"]==p["elevationIndexSHA256"] and r["sourceElevationBinarySHA256"]==p["elevationBinarySHA256"],"adaptive elevation")
     require(r["targetErrorMeters"]==TARGET and r["triangleLimit"]==CELL_TRIANGLE_LIMIT,"adaptive budget")
     levels=np.frombuffer(read_bytes(root/"levels.bin",r["levelsBytes"],r["levelsSHA256"],1024*1024),dtype=np.uint8).reshape(r["levelsHeight"],r["levelsWidth"])
     bound=hessian_bound(s)
-    require(np.array_equal(levels,choose_levels(bound)),"adaptive level replay")
+    require(np.array_equal(levels,choose_levels(bound,maximum=maximum)),"adaptive level replay")
     bound=bound/levels.astype(np.float64)**2
     old={(q["x"],q["z"]):q for q in read_json(previous/"smooth.json")["cells"]}
     seen=set();edges={};heights={};triangles=vertices=probes=0;maxerr=0.;reviews=0
@@ -49,7 +51,7 @@ def run(base,previous,root):
         t=np.frombuffer(raw,dtype="<u4",offset=24+12*n,count=m*3).reshape(m,3)
         require(np.isfinite(v).all() and (t<n).all() and (v[:,[0,2]]>=0).all() and (v[:,[0,2]]<=64).all(),"adaptive vertex bounds")
         uv=v[:,[0,2]].astype(np.float64)
-        require(np.array_equal(uv*16,np.round(uv*16)) and len(np.unique(uv,axis=0))==n,"adaptive lattice identity")
+        require(np.array_equal(uv*(64 if maximum==32 else 16),np.round(uv*(64 if maximum==32 else 16))) and len(np.unique(uv,axis=0))==n,"adaptive lattice identity")
         require(np.array_equal(v[:,1],s.evaluate(x*64+uv[:,0],z*64+uv[:,1])[0].astype("<f4")),"adaptive curve node identity")
         whole=np.all(uv==np.floor(uv),axis=1)
         require(int(whole.sum())==4225,"adaptive measured nodes")

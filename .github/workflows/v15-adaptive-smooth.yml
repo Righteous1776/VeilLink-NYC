@@ -1,10 +1,5 @@
 name: V15 adaptive continuous terrain mesh (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/*v15_adaptive_smooth*.py'
-      - '.github/workflows/v15-adaptive-smooth.yml'
   workflow_dispatch:
 permissions:
   contents: read
