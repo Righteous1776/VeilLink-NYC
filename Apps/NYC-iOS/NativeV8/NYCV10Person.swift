@@ -177,7 +177,7 @@ final class V10PersonRenderer{
         var identities:[UInt32]=[],liveIDs:[UInt32]=[]
         var seen=Set<UInt32>()
         let eligible=poses.filter{p in
-            guard [p.x,p.z,p.heading,p.speed,p.distance,p.elevation].allSatisfy({$0.isFinite}),
+            guard [p.x,p.z,p.heading,p.speed,p.distance,p.elevation,p.groundOffset].allSatisfy({$0.isFinite}),
                   abs(p.x)<=100000,abs(p.z)<=100000,p.speed>=0,p.distance>=0 else{return false}
             return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))) && seen.insert(p.id).inserted
         }
@@ -191,10 +191,10 @@ final class V10PersonRenderer{
         for p in eligible {
             if active.contains(p.id) && !p.inTransit && abs(p.elevation)<0.001{
                 var rig=crowdRigs[p.id] ?? V13PlantedRig(seed:Double(p.id%65536)/65536,authoredGait:a.authoredGait,authoredTurns:a.authoredTurns)
-                let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.elevation,heading:Double.pi-p.heading,dt:dt)
+                let bones=rig.update(x:p.x,z:p.z,ground:0.16+p.groundOffset+p.elevation,heading:Double.pi-p.heading,dt:dt)
                 if bones.count==30{
                     crowdRigs[p.id]=rig
-                    liveIDs.append(p.id);liveOrigins.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),0))
+                    liveIDs.append(p.id);liveOrigins.append(SIMD4(Float(p.x),Float(0.16+p.groundOffset+p.elevation),Float(p.z),0))
                     liveBones.append(contentsOf:bones)
                     continue
                 }
@@ -207,7 +207,7 @@ final class V10PersonRenderer{
             let frame=(p.distance/stride).truncatingRemainder(dividingBy:1)*Double(count)
             let i=min(count-1,Int(frame))
             identities.append(p.id)
-            instances.append(SIMD4(Float(p.x),Float(0.16+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
+            instances.append(SIMD4(Float(p.x),Float(0.16+p.groundOffset+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
             instances.append(SIMD4(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
         guard !instances.isEmpty || !liveIDs.isEmpty else{return 0}

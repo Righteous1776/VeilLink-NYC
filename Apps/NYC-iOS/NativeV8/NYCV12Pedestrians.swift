@@ -13,6 +13,8 @@ struct V12PedestrianPose {
     let x,z,heading,speed,distance:Double
     var elevation:Double=0
     var inTransit:Bool=false
+    var groundOffset:Double=0
+    var supportBusID:UInt32?=nil
 }
 // Render-only transfer path; authoritative ownership changes at admission.
 // A snapshot retains the same actor ID until the 0.8 s transition ends.
@@ -30,7 +32,7 @@ struct V13TransitMotion {
         let angle=Double.pi-heading
         return .init(id:rider.id,x:busX+x*cos(angle)+z*sin(angle),
                      z:busZ-x*sin(angle)+z*cos(angle),heading:heading,speed:0,
-                     distance:rider.distance,elevation:0.49,inTransit:true)
+                     distance:rider.distance,elevation:0.49,inTransit:true,supportBusID:rider.bus)
     }
     static func compose(street:[V12PedestrianPose],motions:[Self],tick:UInt64,fraction:Double)->[V12PedestrianPose]{
         var output=street

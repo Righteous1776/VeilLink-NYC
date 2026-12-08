@@ -462,6 +462,20 @@ extern "C" void nyc_world_drive_surface(NYCWorld*w,double steer,double gas,doubl
     if(reverse>1)return;
     driveStep(w,steer,gas,dt,true,brake,reverse,std::clamp(std::isfinite(wetness)?wetness:0.0,0.0,1.0));
 }
+extern "C" uint32_t nyc_world_has_surveyed_ground(const NYCWorld*w){
+    if(!w)return 0;
+    for(const auto& entry:w->physics)if(entry.second.surveyedGround)return 1;
+    return 0;
+}
+extern "C" uint32_t nyc_world_actor_ground(const NYCWorld*w,double x,double z,double*height){
+    if(!height||!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return NYC_ACTOR_GROUND_UNKNOWN;
+    const auto it=w->physics.find({tileIndex(x),tileIndex(z)});
+    if(it==w->physics.end())return NYC_ACTOR_GROUND_UNKNOWN;
+    if(!it->second.surveyedGround){*height=0;return NYC_ACTOR_GROUND_LEGACY;}
+    double y=0;
+    if(w->groundAt(x,z,y)!=NYC_DRIVE_CLEAR)return NYC_ACTOR_GROUND_UNKNOWN;
+    *height=y;return NYC_ACTOR_GROUND_SURVEYED;
+}
 extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double z){
     NYCDriveStats result{};
     result.blocked=NYC_DRIVE_WAITING;

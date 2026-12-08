@@ -128,7 +128,21 @@ int main(){
     std::vector<NYCGroundTriangle> overloaded(8193,dense.front());
     assert(!nyc_world_set_surveyed_physics_cell(hill,0,0,nullptr,0,overloaded.data(),uint32_t(overloaded.size())));
     assert(nyc_world_probe_drive(hill,32,32).ready);
+    // Presentation samples are read-only and do not require adjacent collision
+    // cells or a car-sized free footprint. Invalid/missing preserves output.
+    double actorY=999;
+    assert(nyc_world_has_surveyed_ground(hill)==1);
+    assert(nyc_world_actor_ground(hill,32,32,&actorY)==NYC_ACTOR_GROUND_SURVEYED&&std::abs(actorY-16)<1e-6);
+    assert(nyc_world_actor_ground(hill,80,80,&actorY)==NYC_ACTOR_GROUND_LEGACY&&actorY==0);
+    actorY=999;
+    assert(nyc_world_actor_ground(hill,1000,1000,&actorY)==NYC_ACTOR_GROUND_UNKNOWN&&actorY==999);
+    assert(nyc_world_actor_ground(hill,NAN,0,&actorY)==NYC_ACTOR_GROUND_UNKNOWN&&actorY==999);
+    assert(nyc_world_actor_ground(hill,0,0,nullptr)==NYC_ACTOR_GROUND_UNKNOWN);
+    assert(nyc_world_set_surveyed_physics_cell(hill,2,2,nullptr,0,nullptr,0));
+    assert(nyc_world_actor_ground(hill,130,130,&actorY)==NYC_ACTOR_GROUND_UNKNOWN&&actorY==999);
     nyc_world_destroy(hill);
+    assert(nyc_world_has_surveyed_ground(nullptr)==0);
+    std::cout<<"V15 surveyed actor contact height, legacy isolation and missing coverage PASS\n";
     std::cout<<"V15 surveyed ground: legacy isolation, atomic invalid rejection, walking and driving elevation PASS\\n";
     }
     // Two moving NPC envelopes sandwich a stopped sedan. Holding a drive

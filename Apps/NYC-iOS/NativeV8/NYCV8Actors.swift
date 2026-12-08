@@ -105,7 +105,7 @@ final class V8ActorRenderer {
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
             guard ready.contains(cell) else{continue}
             let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
-            let instance=TrafficInstance(id:p.id,pose:SIMD4(p.x-params.x,0.03,p.z-params.y,Float.pi-p.heading),phase:phase,brake:sampleBrake(p.id,p.speed,elapsed),paint:V14VehiclePaint.traffic(p.id))
+            let instance=TrafficInstance(id:p.id,pose:SIMD4(p.x-params.x,presentation.groundY(for:p.id)+0.03,p.z-params.y,Float.pi-p.heading),phase:phase,brake:sampleBrake(p.id,p.speed,elapsed),paint:V14VehiclePaint.traffic(p.id))
             if suv && kind==2 && assets.suvMesh != nil && distance>=20 && distance<=65{suvs.append((instance,distance))}
             if sedan && kind==0 && distance>=20 && distance<=65{sedans.append((instance,distance))}
             if taxi && kind==1 && distance>=18 && distance<=70{taxis.append((instance,distance))}
@@ -176,7 +176,7 @@ final class V8ActorRenderer {
             guard ready.contains(cell),hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)<=175 else{continue}
             let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
             let taxi=kind==1
-            let pose=SIMD4(p.x,0.03,p.z,Float.pi-p.heading)
+            let pose=SIMD4(p.x,presentation.groundY(for:p.id)+0.03,p.z,Float.pi-p.heading)
             var phase=Float(V14VehiclePaint.traffic(p.id))
             if kind==3 {
                 let old=wheelPhases[p.id]

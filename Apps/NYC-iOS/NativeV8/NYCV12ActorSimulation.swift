@@ -189,9 +189,39 @@ struct V12ActorPresentation {
     let busIndicators:[UInt32:UInt32]
     let elapsed:Double
     var fleetEnabled=false
+    var trafficGround:[UInt32:Float]=[:]
+    /// Only the simulation owner samples native cells. A legacy world does
+    /// not execute actor height queries. In mixed domains, missing surveyed
+    /// surfaces suppress presentation instead of inventing a zero height.
+    func grounded(world:OpaquePointer)->Self{
+        guard nyc_world_has_surveyed_ground(world) != 0 else{return self}
+        func sample(_ x:Double,_ z:Double)->Double?{
+            var y=0.0
+            let result=nyc_world_actor_ground(world,x,z,&y)
+            return result != 0 && y.isFinite ? y:nil
+        }
+        var heights=[UInt32:Float]()
+        let visibleTraffic=traffic.filter{p in
+            guard let y=sample(Double(p.x),Double(p.z)) else{return false}
+            heights[p.id]=Float(y);return true
+        }
+        let visiblePeople=pedestrians.compactMap{p -> V12PedestrianPose? in
+            var q=p
+            if let bus=p.supportBusID {
+                guard let h=heights[bus] else{return nil}
+                q.groundOffset=Double(h)
+            }else{
+                guard let h=sample(p.x,p.z) else{return nil}
+                q.groundOffset=h
+            }
+            return q
+        }
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights)
+    }
+    func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     var audioSources:[V12AudioSource] {
-        let vehicles=traffic.map{p in V12AudioSource(id:p.id,x:Double(p.x),y:0.6,z:Double(p.z),speed:Double(p.speed),kind:nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)==3 ? .bus:.car)}
-        let people=pedestrians.filter{abs($0.elevation)<0.2}.map{p in V12AudioSource(id:p.id,x:p.x,y:0.15,z:p.z,speed:p.speed,kind:.pedestrian)}
+        let vehicles=traffic.map{p in V12AudioSource(id:p.id,x:Double(p.x),y:Double(groundY(for:p.id))+0.6,z:Double(p.z),speed:Double(p.speed),kind:nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)==3 ? .bus:.car)}
+        let people=pedestrians.filter{abs($0.elevation)<0.2}.map{p in V12AudioSource(id:p.id,x:p.x,y:p.groundOffset+0.15,z:p.z,speed:p.speed,kind:.pedestrian)}
         return vehicles+people
     }
     static let empty=Self(traffic:[],pedestrians:[],signals:[],busDoors:[:],busIndicators:[:],elapsed:0)

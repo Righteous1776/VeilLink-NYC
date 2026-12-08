@@ -62,6 +62,12 @@ NYCDriveContinuation nyc_world_capture_drive_continuation(const NYCWorld *world)
 int nyc_world_restore_drive_continuation(NYCWorld *world,const NYCDriveContinuation *state,uint32_t apply);
 // Read-only query: same collision and residency checks used by drive_step.
 NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
+// Presentation-only, single-owner read. No obstacle or vehicle footprint query.
+// Legacy cells return the legacy actor baseline; surveyed cells return their
+// installed contact height. Missing/uncovered cells have no valid height.
+enum { NYC_ACTOR_GROUND_UNKNOWN=0, NYC_ACTOR_GROUND_LEGACY=1, NYC_ACTOR_GROUND_SURVEYED=2 };
+uint32_t nyc_world_has_surveyed_ground(const NYCWorld *world);
+uint32_t nyc_world_actor_ground(const NYCWorld *world,double x,double z,double *height);
 // Check current observer position, including helicopter rotor clearance.
 uint32_t nyc_world_probe_spawn(const NYCWorld *world,uint32_t helicopter,double radius);
 typedef struct { double heading,speed,groundY,distance; uint32_t blocked,ready; } NYCWalkStats;
