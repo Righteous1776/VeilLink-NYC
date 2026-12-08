@@ -4,59 +4,13 @@ on:
     branches: [main]
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadStreamScreen.swift'
-      - 'Tools/WorldCompiler/package_v15_road_stream_fixture.py'
       - 'Tests/Native/UITests/V15RoadStreamUITests.swift'
-      - '.github/workflows/v15-road-stream-metal.yml'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  fixture:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-recovered-grade-roads
-          run-id: 48030233937
-          github-token: ${{ github.token }}
-          path: Build/NearRoad
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-indexed-curve-roads
-          run-id: 48030233937
-          github-token: ${{ github.token }}
-          path: Build/NearIndex
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-paired-road-lod
-          run-id: 48041355540
-          github-token: ${{ github.token }}
-          path: Build/LOD
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-road-residency-audit
-          run-id: 48040034498
-          github-token: ${{ github.token }}
-          path: Build/Audit
-      - uses: actions/download-artifact@v4
-        with:
-          name: v15-road-stream-scheduler-evidence
-          run-id: 48044786737
-          github-token: ${{ github.token }}
-          path: Build/Catalog
-      - run: python3 Tools/WorldCompiler/package_v15_road_stream_fixture.py Build/NearRoad Build/NearIndex Build/LOD Build/Audit Build/Catalog Build/V15RoadStreamFixture
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v15-road-stream-metal-fixture
-          path: Build/V15RoadStreamFixture/
-          if-no-files-found: error
-          retention-days: 14
   simulator:
-    needs: fixture
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -64,6 +18,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: v15-road-stream-metal-fixture
+          run-id: 48045434380
+          github-token: ${{ github.token }}
           path: Build/NativeWorld/V15RoadStreamFixture
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
