@@ -1,16 +1,5 @@
 name: V15 incremental slope and street integration (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15_slope_mesh.py'
-      - 'Tools/WorldCompiler/verify_v15_slope_pilot.py'
-      - 'Tools/WorldCompiler/verify_v15_slope_street_delta.py'
-      - 'Tools/WorldCompiler/test_v15_slope_mesh.py'
-      - 'Tools/WorldCompiler/test_v15_slope_street_delta.py'
-      - 'Tests/Native/SlopeStreetCompositionHarness/main.swift'
-      - 'Tests/Native/UITests/V15SlopeStreetUITests.swift'
-      - '.github/workflows/v15-slope-street-integrated.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -89,7 +78,7 @@ jobs:
           path: Build/V15UrbanPilot
       - run: |
           SRC=Apps/NYC-iOS/NativeV8
-          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift $SRC/NYCV15PaintOverlay.swift"
           swiftc -O $COMMON Tests/Native/SlopeStreetCompositionHarness/main.swift -o /tmp/v15-slope-composition
           /tmp/v15-slope-composition Build/V15SlopeStreetPilot Build/V15UrbanPilot
   simulator:

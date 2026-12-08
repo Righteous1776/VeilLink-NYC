@@ -1,13 +1,5 @@
 name: V15 expanded 81-cell urban district (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/expand_v15_urban_district.py'
-      - 'Tools/WorldCompiler/verify_v15_expanded_district.py'
-      - 'Tests/Native/V15ExpandedUrban.cpp'
-      - 'Tests/Native/ExpandedUrbanHarness/main.swift'
-      - '.github/workflows/v15-expanded-urban.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -97,7 +89,7 @@ jobs:
           SRC=Apps/NYC-iOS/NativeV8
           swiftc "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" Tests/Native/PilotResidencyHarness/main.swift -o /tmp/v15-expanded-residency
           /tmp/v15-expanded-residency
-          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift $SRC/NYCV15PaintOverlay.swift"
           swiftc -O $COMMON Tests/Native/ExpandedUrbanHarness/main.swift -o /tmp/v15-expanded-swift
           /tmp/v15-expanded-swift Build/V15ExpandedUrban Build/V15SlopeStreetPilot
   simulator:

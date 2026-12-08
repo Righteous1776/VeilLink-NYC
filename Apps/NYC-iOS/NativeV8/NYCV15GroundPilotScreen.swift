@@ -15,10 +15,11 @@ private struct V15GroundPilotMetalView:UIViewRepresentable{
     let street:Bool
     let slope:Bool
     let expanded:Bool
+    let paint:Bool
     func makeCoordinator()->V15GroundPilotRenderer{
-        let directory=expanded ? "NativeWorld/V15ExpandedUrban" : slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
+        let directory=paint ? "NativeWorld/V15PaintUrban" : expanded ? "NativeWorld/V15ExpandedUrban" : slope ? (street ? "NativeWorld/V15SlopeStreetPilot":"NativeWorld/V15SlopePilot") : (street ? "NativeWorld/V15StreetPilot":urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot")
         let root=Bundle.main.bundleURL.appendingPathComponent(directory,isDirectory:true)
-        return V15GroundPilotRenderer(root:root,urban:urban,street:street){[weak model] r in model?.report=r}
+        return V15GroundPilotRenderer(root:root,urban:urban,street:street,paint:paint){[weak model] r in model?.report=r}
     }
     func makeUIView(context:Context)->MTKView{
         let view=MTKView()
@@ -42,6 +43,7 @@ struct V15GroundPilotScreen:View {
     var street:Bool=false
     var slope:Bool=false
     var expanded:Bool=false
+    var paint:Bool=false
     @StateObject private var model=V15GroundPilotModel()
     @Environment(\.scenePhase) private var phase
     private func arrow(_ name:String,x:Double,z:Double)->some View{
@@ -58,10 +60,10 @@ struct V15GroundPilotScreen:View {
     }
     var body:some View{
         ZStack{
-            V15GroundPilotMetalView(model:model,urban:urban || street || slope || expanded,street:street,slope:slope,expanded:expanded).ignoresSafeArea()
+            V15GroundPilotMetalView(model:model,urban:urban || street || slope || expanded,street:street,slope:slope,expanded:expanded,paint:paint).ignoresSafeArea()
             VStack{
                 VStack(alignment:.leading,spacing:7){
-                    Text(expanded ? "V15 · Expanded Urban Lab":slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
+                    Text(paint ? "V15 · Marked Urban Lab" : expanded ? "V15 · Expanded Urban Lab":slope ? "V15 · Graded Urban Lab":street ? "V15 · Survey Street Lab":urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
                         .accessibilityIdentifier("v15-pilot-status")
@@ -105,6 +107,14 @@ struct V15GroundPilotScreen:View {
                         Text("Street GPU frames \(model.report.streetGPUFrames)")
                             .accessibilityIdentifier("v15-street-frames")
                             .accessibilityValue(String(model.report.streetGPUFrames))
+                    }
+                    if paint{
+                        Text("Paint triangles \(model.report.paintTriangles)")
+                            .accessibilityIdentifier("v15-paint-triangles")
+                            .accessibilityValue(String(model.report.paintTriangles))
+                        Text("Paint GPU frames \(model.report.paintGPUFrames)")
+                            .accessibilityIdentifier("v15-paint-frames")
+                            .accessibilityValue(String(model.report.paintGPUFrames))
                     }
                     Text(street ? "原始街景设施与地形支撑试验；正式世界未改变。":urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }

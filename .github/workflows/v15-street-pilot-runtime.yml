@@ -38,7 +38,7 @@ jobs:
           SRC=Apps/NYC-iOS/NativeV8
           swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" "$SRC/NYCV15UrbanPilotPack.swift" "$SRC/NYCV15StreetPilotPack.swift" Tests/Native/StreetPilotReaderHarness/main.swift -o /tmp/v15-street-reader
           /tmp/v15-street-reader Build/V15StreetPilot
-          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift"
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift $SRC/NYCV15StreetPilotPack.swift $SRC/NYCV15StreetPilotRuntime.swift $SRC/NYCV15PaintOverlay.swift"
           swiftc -O $COMMON Tests/Native/StreetPilotCompositionHarness/main.swift -o /tmp/v15-street-composition
           /tmp/v15-street-composition Build/V15StreetPilot
   simulator:
