@@ -1,0 +1,74 @@
+name: V15 separate visual and contact capacity with lossless indexing (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_indexed_road_pages.py'
+      - 'Tools/WorldCompiler/package_v15_indexed_roads.py'
+      - 'Tools/WorldCompiler/test_v15_indexed_road_pages.py'
+      - '.github/workflows/v15-recover-grade-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_indexed_road_pages.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-grade-safe-terrain
+          run-id: 48027568671
+          github-token: ${{ github.token }}
+          path: Build/V15GradeSafe
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-grade-safe-roads
+          run-id: 48027568671
+          github-token: ${{ github.token }}
+          path: Build/V15GradeSafeRoads
+      - run: node Tools/WorldCompiler/compile-v15-curve-roads.mjs Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15GradeSafe Build/V15RecoveredRoads --recover Build/V15GradeSafeRoads
+      - run: python3 Tools/WorldCompiler/verify_v15_curve_roads.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15GradeSafe Build/V15RecoveredRoads Build/V15RecoveredVerified
+      - run: |
+          set -euo pipefail
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15CurveRoadContact.cpp -o /tmp/v15-curve-contact
+          /tmp/v15-curve-contact Build/V15RecoveredVerified/Contact | tee Build/V15RecoveredVerified/native.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          path: Build/V15RecoveredRoads/
+          if-no-files-found: error
+          retention-days: 14
+      - run: python3 Tools/WorldCompiler/package_v15_indexed_roads.py Build/V15RecoveredRoads Build/V15IndexedRoads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          path: Build/V15IndexedRoads/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-recovered-road-verification
+          path: |
+            Build/V15RecoveredVerified/verification.json
+            Build/V15RecoveredVerified/native.txt
+          retention-days: 14

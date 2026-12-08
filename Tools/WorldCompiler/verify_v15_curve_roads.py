@@ -123,6 +123,8 @@ def run(base,world,adaptive,root,out):
     world_rows={(r["x"],r["z"]):r for r in si["chunks"]}
     old_urban={(r["x"],r["z"]):r for r in read_json(base/"Urban/urban.json")["cells"]}
     require(len(cells)==81 and set(cells)==set(refined)==set(old_ground)==set(old_urban),"road cell coverage")
+    visual_limit=manifest.get("visualTriangleLimit",131072)
+    require(manifest["triangleLimit"]==131072 and visual_limit in (131072,262144),"road visual/contact policy")
     selected={k for k,r in cells.items() if r["status"]=="classified-candidate"}
     require(len(selected)==manifest["admittedCells"] and len(cells)-len(selected)==manifest["reviewCells"],"road admission counts")
     points,by_cell=lane_points(world,selected)
@@ -140,7 +142,7 @@ def run(base,world,adaptive,root,out):
             require(r["status"]=="review" and not (root/f"{x}_{z}.tri").exists(),"road review publication")
             continue
         n=r["triangles"];stem=f"{x}_{z}"
-        require(0<n<=131072 and refined[key]["status"]=="within-analytic-mesh-bound","road capacity")
+        require(0<n<=visual_limit and refined[key]["status"]=="within-analytic-mesh-bound","road capacity")
         geom,ids,uv=pages(root,r,table)
         src=np.frombuffer(payload(root/(stem+".source"),n*4,r["sourceIDsSHA256"]),dtype="<u4")
         relative=np.frombuffer(payload(root/(stem+".relative"),n*12,r["relativeSHA256"]),dtype="<f4").reshape(n,3)
@@ -208,7 +210,7 @@ def run(base,world,adaptive,root,out):
             values[~valid]=0
             max_uv=max(max_uv,compare(values,uv[choices,corners][attr_name]))
         contact=geom[family[ids]!="curb"]
-        require(len(contact)>0,"road contact empty")
+        require(0<len(contact)<=131072 and r.get("contactTriangles",len(contact))==len(contact),"road contact capacity")
         (contact_dir/(stem+".tri")).write_bytes(contact.astype("<f4").tobytes())
         contact_count+=len(contact)
         # Compare actual old/new classified road-surface mesh along the

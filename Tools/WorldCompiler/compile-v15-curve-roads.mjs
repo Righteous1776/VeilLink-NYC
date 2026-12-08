@@ -8,7 +8,11 @@ import {families,parseAdaptive,projectFragment,TRIANGLE_LIMIT} from './v15_curve
 import {writeVertexAttributes} from './geometry-attributes.mjs';
 import {area} from './v15-adaptive-surface.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const [base,world,adaptive,out]=process.argv.slice(2).map(p=>resolve(p));
+const args=process.argv.slice(2);
+const [base,world,adaptive,out]=args.slice(0,4).map(p=>resolve(p));
+const priorRoot=args.length===6&&args[4]==='--recover'?resolve(args[5]):null;
+if(args.length!==4&&!priorRoot)throw Error('invalid recovery arguments');
+const visualLimit=priorRoot?262144:TRIANGLE_LIMIT;
 if(!base||!world||!adaptive||!out||new Set([base,world,adaptive,out]).size!==4)throw Error('BASE WORLD ADAPTIVE OUT');
 const read=(r,n)=>readFile(resolve(r,n));
 const json=async(r,n)=>JSON.parse(await read(r,n));
@@ -34,6 +38,60 @@ const report={schema:'nyc-v15-curve-roads.v1',status:'candidate-not-active',sour
         'no ground collision swap, marking/fixture/actor re-admission or production activation'
     ]};
 const inc=(dict,k,n=1)=>dict[k]=(dict[k]??0)+n;
+const priorRows=new Map();
+if(priorRoot){
+    const previous=await json(priorRoot,'curve-roads.json');
+    if(previous.schema!==report.schema||previous.status!==report.status||previous.cells.length!==81||previous.triangleLimit!==TRIANGLE_LIMIT)throw Error('recovery previous manifest');
+    for(const k of ['sourcePilotSHA256','sourceUrbanSHA256','sourceAdaptiveSHA256','sourceStaticSHA256','sourceMaterialSHA256','sourceAttributesSHA256']){
+        if(previous[k]!==report[k])throw Error('recovery previous identity '+k);
+    }
+    for(const row of previous.cells){
+        const k=row.x+','+row.z;
+        if(priorRows.has(k))throw Error('recovery duplicate row');
+        priorRows.set(k,row);
+    }
+    report.sourcePreviousSHA256=sha(await read(priorRoot,'curve-roads.json'));
+    report.visualTriangleLimit=visualLimit;
+    report.reusedCells=0;
+    report.recoveredCells=0;
+}
+async function reuseRow(stage,row){
+    const stem=row.x+'_'+row.z;
+    async function copy(name,bytes,digest){
+        const b=await read(priorRoot,name);
+        if(b.length!==bytes||sha(b)!==digest)throw Error('recovery reused payload '+name);
+        await writeFile(resolve(stage,name),b);
+    }
+    const n=row.triangles;
+    if(!Number.isInteger(n)||n<=0||n>TRIANGLE_LIMIT)throw Error('recovery reused extent');
+    await copy(stem+'.tri',n*36,row.geometrySHA256);
+    await copy(stem+'.source',n*4,row.sourceIDsSHA256);
+    await copy(stem+'.relative',n*12,row.relativeSHA256);
+    const ledger=await read(priorRoot,stem+'.json');
+    if(sha(ledger)!==row.ledgerSHA256)throw Error('recovery reused ledger');
+    await writeFile(resolve(stage,stem+'.json'),ledger);
+    let cursor=0,contact=0;
+    for(let i=0;i<row.pages.length;i++){
+        const p=row.pages[i],k=p.triangles;
+        if(p.page!==i||p.stem!==stem+'_p'+i||p.firstTriangle!==cursor||!Number.isInteger(k)||k<=0||k>16000)throw Error('recovery page extent');
+        await copy(p.stem+'.metal',k*48,p.geometrySHA256);
+        await copy(p.stem+'.mat',k*2,p.materialSHA256);
+        await copy(p.stem+'.uvn',k*36,p.attributeSHA256);
+        const mat=await read(priorRoot,p.stem+'.mat');
+        for(let j=0;j<k;j++){
+            const m=mats[mat.readUInt16LE(j*2)];
+            if(!m||!families.has(m.family))throw Error('recovery material');
+            if(m.family!=='curb')contact++;
+        }
+        cursor+=k;
+    }
+    if(cursor!==n||contact>TRIANGLE_LIMIT||contact===0)throw Error('recovery contact extent');
+    report.cells.push({...row,contactTriangles:contact,reused:true});
+    report.triangles+=n;report.admittedCells++;report.selectedSourceFragments+=row.sourceTriangles;
+    report.sourceProjectedArea+=row.sourceProjectedArea;report.outputProjectedArea+=row.outputProjectedArea;
+    for(const [k,v] of Object.entries(row.families))inc(report.families,k,v);
+    report.reusedCells++;
+}
 await mkdir(dirname(out),{recursive:true});
 const stage=await mkdtemp(resolve(dirname(out),'.curve-roads-'));
 try{
@@ -42,6 +100,19 @@ try{
         const key=mesh.x+','+mesh.z,r=rows.get(key),parent=old.get(key);
         if(!r||!parent)throw Error('curve source cell missing');
         const receipt={x:mesh.x,z:mesh.z,sourceUrbanCellSHA256:parent.sha256,sourceMeshSHA256:mesh.sha256??null};
+        const previous=priorRows.get(key);
+        if(priorRoot){
+            if(!previous||previous.sourceUrbanCellSHA256!==receipt.sourceUrbanCellSHA256||previous.sourceMeshSHA256!==receipt.sourceMeshSHA256)throw Error('recovery row parent');
+            if(previous.status==='classified-candidate'){
+                await reuseRow(stage,previous);
+                continue;
+            }
+            if(previous.status!=='review')throw Error('recovery status');
+            if(previous.reason!=='native-triangle-budget'){
+                report.reviewCells++;inc(report.reviewReasons,previous.reason);
+                report.cells.push(previous);continue;
+            }
+        }
         if(mesh.status!=='within-analytic-mesh-bound'||!mesh.file){
             report.reviewCells++;inc(report.reviewReasons,'terrain-review');
             report.cells.push({...receipt,status:'review',reason:'terrain-review'});continue;
@@ -56,7 +127,7 @@ try{
             for(let i=0;i<n;i++)scopes.push(name);
         }
         if(scopes.length!==r.count)throw Error('curve scope coverage');
-        let held=null,selected=0,sourceArea=0,outputArea=0,discarded=0;
+        let held=null,selected=0,sourceArea=0,outputArea=0,discarded=0,contact=0;
         const fragments=[],records=[],counts={},excluded={};
         for(let i=0;i<r.count;i++){
             const id=mb.readUInt16LE((first+i)*2),mat=mats[id];
@@ -72,7 +143,10 @@ try{
             selected++;
             let q;
             try{q=projectFragment(p,field,ox,oz)}catch(e){held='fragment-coverage';break}
-            if(records.length+q.output.length>TRIANGLE_LIMIT){held='native-triangle-budget';break}
+            const nextContact=contact+(mat.family==='curb'?0:q.output.length);
+            if(nextContact>TRIANGLE_LIMIT){held='native-triangle-budget';break}
+            if(records.length+q.output.length>visualLimit){held=priorRoot?'visual-triangle-budget':'native-triangle-budget';break}
+            contact=nextContact;
             fragments.push({source:first+i,first:records.length,count:q.output.length,id,uv,sourceArea:q.sourceArea,outputArea:q.projected});
             records.push(...q.output.map(t=>({...t,id,uv,source:first+i})));
             sourceArea+=q.sourceArea;outputArea+=q.projected;discarded+=q.discarded;
@@ -84,6 +158,7 @@ try{
             report.reviewCells++;inc(report.reviewReasons,held);
             report.cells.push({...receipt,status:'review',reason:held,selectedBeforeReview:selected});continue;
         }
+        if(!contact)throw Error('curve empty contact');
         const n=records.length,g=Buffer.alloc(n*36),pages=[],sourceIDs=Buffer.alloc(n*4),relative=Buffer.alloc(n*12);
         for(let start=0;start<n;start+=16000){
             const count=Math.min(16000,n-start),page=pages.length,stem=r.x+'_'+r.z+'_p'+page;
@@ -106,8 +181,9 @@ try{
         const stem=r.x+'_'+r.z,ledger=Buffer.from(JSON.stringify(fragments));
         for(const [ext,b] of [['tri',g],['source',sourceIDs],['relative',relative],['json',ledger]])await writeFile(resolve(stage,stem+'.'+ext),b);
         report.cells.push({...receipt,status:'classified-candidate',triangles:n,sourceTriangles:selected,geometrySHA256:sha(g),pages,
-            sourceIDsSHA256:sha(sourceIDs),relativeSHA256:sha(relative),ledgerSHA256:sha(ledger),
+            sourceIDsSHA256:sha(sourceIDs),relativeSHA256:sha(relative),ledgerSHA256:sha(ledger),contactTriangles:contact,
             sourceProjectedArea:sourceArea,outputProjectedArea:outputArea,quantizedSlivers:discarded,excluded,families:counts});
+        if(priorRoot)report.recoveredCells++;
         report.triangles+=n;report.admittedCells++;report.selectedSourceFragments+=selected;report.sourceProjectedArea+=sourceArea;report.outputProjectedArea+=outputArea;
         for(const [k,v] of Object.entries(counts))inc(report.families,k,v);
     }
