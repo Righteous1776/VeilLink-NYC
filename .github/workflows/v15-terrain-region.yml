@@ -1,10 +1,5 @@
 name: V15 surveyed terrain regional expansion (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/expand-v15-elevation.py'
-      - '.github/workflows/v15-terrain-region.yml'
   workflow_dispatch:
 permissions:
   contents: read
