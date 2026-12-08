@@ -1,0 +1,3 @@
+# V15 vegetation migration
+
+Reuse authenticated V14 source tree placements, all 15 authored LOD templates and all 11 atlas mip levels. Derive the actual trunk footprint from the original near-LOD bark geometry and require source/revised surface coverage, source height agreement, lane/road/building/landmark/street-object exclusions, and local root clearance. Retain original tree species/tint/type/rotation/scale and alter only Y translation and culling-center height. Trunk base boxes are candidate collision membership records; foliage remains non-solid. Independent replay and cell ownership check. Candidate-only, no current renderer integration, canopy clearance or device visual validation; no previous asset rebuild or IPA.
