@@ -1,0 +1,55 @@
+name: V15 curve road source and native contact verification (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/verify_v15_curve_roads.py'
+      - 'Tests/Native/V15CurveRoadContact.cpp'
+      - '.github/workflows/v15-curve-road-contact.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          run-id: 48024684777
+          github-token: ${{ github.token }}
+          path: Build/V15Refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-classified-curve-road-candidate
+          run-id: 48025078935
+          github-token: ${{ github.token }}
+          path: Build/V15CurveRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: python3 Tools/WorldCompiler/verify_v15_curve_roads.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15Refined Build/V15CurveRoads Build/V15CurveVerified
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15CurveRoadContact.cpp -o /tmp/v15-curve-contact
+          /tmp/v15-curve-contact Build/V15CurveVerified/Contact | tee Build/V15CurveVerified/native.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-curve-road-verification
+          path: |
+            Build/V15CurveVerified/verification.json
+            Build/V15CurveVerified/native.txt
+          if-no-files-found: error
+          retention-days: 14
