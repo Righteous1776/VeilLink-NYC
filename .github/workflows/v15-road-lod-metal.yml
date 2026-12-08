@@ -1,0 +1,74 @@
+name: V15 paired road LOD Metal switching (no IPA)
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["V15 paired road render LOD audit (no IPA)"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15NearRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15NearIndexed
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-paired-road-lod
+          run-id: ${{ github.event.workflow_run.id || 48041355540 }}
+          github-token: ${{ github.token }}
+          path: Build/V15RoadLOD
+      - run: python3 Tools/WorldCompiler/package_v15_road_lod_fixture.py Build/V15NearRoads Build/V15NearIndexed Build/V15RoadLOD Build/V15RoadLODFixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-road-lod-metal-fixture
+          path: Build/V15RoadLODFixture/
+          if-no-files-found: error
+          retention-days: 14
+  simulator:
+    needs: fixture
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-lod-metal-fixture
+          path: Build/NativeWorld/V15RoadLODFixture
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V15LODMetalDerived -resultBundlePath Build/V15LODMetal.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15RoadLODUITests/testNearFarNear test
+      - if: always()
+        run: |
+          mkdir -p Build/V15LODEvidence
+          if [ -d Build/V15LODMetal.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/V15LODMetal.xcresult > Build/V15LODEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/V15LODMetal.xcresult --output-path Build/V15LODEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-road-lod-metal-evidence
+          path: Build/V15LODEvidence/
+          if-no-files-found: warn
+          retention-days: 14

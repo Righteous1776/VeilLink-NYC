@@ -5,7 +5,9 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-indexed-road"){
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-road-lod"){
+                V15IndexedRoadScreen(lodEnabled:true)
+            }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-indexed-road"){
                 V15IndexedRoadScreen()
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-green-urban"){
                 V15GroundPilotScreen(urban:true,street:true,expanded:true,paint:true,roof:true,trees:true)

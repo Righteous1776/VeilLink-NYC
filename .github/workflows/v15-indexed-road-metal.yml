@@ -1,14 +1,5 @@
 name: V15 indexed road Metal native transfer (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Apps/NYC-iOS/NativeV8/NYCV15IndexedRoadGPU.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15IndexedRoadScreen.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15IndexedRoad.metal'
-      - 'Tests/Native/UITests/V15IndexedRoadUITests.swift'
-      - 'Tools/WorldCompiler/package_v15_indexed_fixture.py'
-      - '.github/workflows/v15-indexed-road-metal.yml'
   workflow_dispatch:
 permissions:
   contents: read
