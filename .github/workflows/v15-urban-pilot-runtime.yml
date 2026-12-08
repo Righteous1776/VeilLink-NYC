@@ -1,0 +1,79 @@
+name: V15 urban runtime ABI and simulator (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15UrbanPilotPack.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15GroundPilot*.swift'
+      - 'Tests/Native/UrbanPilotReaderHarness/main.swift'
+      - 'Tests/Native/UITests/V15UrbanPilotUITests.swift'
+      - '.github/workflows/v15-urban-pilot-runtime.yml'
+  workflow_dispatch:
+    inputs:
+      asset_run:
+        description: "Verified graded urban asset run"
+        type: string
+        default: "47997406072"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          run-id: ${{ inputs.asset_run || '47997406072' }}
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanPilot
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/V15UrbanDomains
+      - run: python3 -m pip install 'shapely>=2.1,<2.2' 'numpy>=1.26,<3'
+      - run: python3 Tools/WorldCompiler/verify_v15_urban_pilot.py Build/V15UrbanPilot Build/V15UrbanDomains/audit.json
+      - run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          COMMON="$SRC/NYCV8ChunkTypes.swift $SRC/NYCV15AlignedGround.swift $SRC/NYCV15PreparedGround.swift $SRC/NYCV15Elevation.swift $SRC/NYCV15ElevationAtlas.swift $SRC/NYCV15IndexedTerrain.swift $SRC/NYCV15PilotResidency.swift $SRC/NYCV15UrbanPilotPack.swift $SRC/NYCV15GroundPilotSource.swift"
+          swiftc -O $COMMON Tests/Native/UrbanPilotReaderHarness/main.swift -o /tmp/v15-urban-reader
+          /tmp/v15-urban-reader Build/V15UrbanPilot
+          swiftc -O $COMMON Tests/Native/GroundPilotSourceHarness/main.swift -o /tmp/v15-ground-reader
+          /tmp/v15-ground-reader Build/V15UrbanPilot
+  simulator:
+    needs: reader
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-graded-urban-pilot
+          run-id: ${{ inputs.asset_run || '47997406072' }}
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15UrbanPilot
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/V15UrbanDerived -resultBundlePath Build/V15Urban.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15UrbanPilotUITests/testSurveyUrbanPilot test
+      - if: always()
+        run: |
+          mkdir -p Build/V15UrbanEvidence
+          if [ -d Build/V15Urban.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/V15Urban.xcresult > Build/V15UrbanEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/V15Urban.xcresult --output-path Build/V15UrbanEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-urban-pilot-simulator-evidence
+          path: Build/V15UrbanEvidence/
+          if-no-files-found: warn
+          retention-days: 14

@@ -11,9 +11,10 @@ private final class V15GroundPilotModel:ObservableObject {
 }
 private struct V15GroundPilotMetalView:UIViewRepresentable{
     @ObservedObject var model:V15GroundPilotModel
+    let urban:Bool
     func makeCoordinator()->V15GroundPilotRenderer{
-        let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15GroundPilot",isDirectory:true)
-        return V15GroundPilotRenderer(root:root){[weak model] r in model?.report=r}
+        let root=Bundle.main.bundleURL.appendingPathComponent(urban ? "NativeWorld/V15UrbanPilot":"NativeWorld/V15GroundPilot",isDirectory:true)
+        return V15GroundPilotRenderer(root:root,urban:urban){[weak model] r in model?.report=r}
     }
     func makeUIView(context:Context)->MTKView{
         let view=MTKView()
@@ -33,6 +34,7 @@ private struct V15GroundPilotMetalView:UIViewRepresentable{
 /// Explicit launch-argument-only engineering mode, separated from normal
 /// game state and normal save files. It displays no unaligned buildings.
 struct V15GroundPilotScreen:View {
+    var urban:Bool=false
     @StateObject private var model=V15GroundPilotModel()
     @Environment(\.scenePhase) private var phase
     private func arrow(_ name:String,x:Double,z:Double)->some View{
@@ -49,10 +51,10 @@ struct V15GroundPilotScreen:View {
     }
     var body:some View{
         ZStack{
-            V15GroundPilotMetalView(model:model).ignoresSafeArea()
+            V15GroundPilotMetalView(model:model,urban:urban).ignoresSafeArea()
             VStack{
                 VStack(alignment:.leading,spacing:7){
-                    Text("V15 · Survey Ground Lab").font(.headline)
+                    Text(urban ? "V15 · Survey Urban Lab":"V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
                         .accessibilityIdentifier("v15-pilot-status")
@@ -72,7 +74,15 @@ struct V15GroundPilotScreen:View {
                         .accessibilityIdentifier("v15-pilot-gpu")
                     Text("GPU frames \(model.report.gpuFrames)")
                         .accessibilityIdentifier("v15-pilot-frames")
-                    Text("道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
+                    if urban{
+                        Text("Building triangles \(model.report.buildingTriangles)")
+                            .accessibilityIdentifier("v15-urban-buildings")
+                        Text("Foundation triangles \(model.report.padTriangles)")
+                            .accessibilityIdentifier("v15-urban-foundations")
+                        Text("Urban GPU frames \(model.report.urbanGPUFrames)")
+                            .accessibilityIdentifier("v15-urban-frames")
+                    }
+                    Text(urban ? "已筛选的建筑组件与水平基底试验；未解决楼体及正式交通未接入。":"道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }
                 .font(.caption.monospacedDigit())
                 .padding(14)
