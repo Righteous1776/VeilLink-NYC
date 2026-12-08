@@ -299,6 +299,66 @@ int main(){
     }
     assert(first&&second&&again&&seenOutbound&&seenInbound&&seenDwell);
     nyc_traffic_destroy(loop);
+    // Player passenger lease uses the existing moving service actor, not
+    // a new car or a separate route simulation.
+    auto*ride=nyc_traffic_create(loopLanes,2);
+    assert(ride&&nyc_traffic_set_links(ride,loopLinks,2));
+    nyc_traffic_enable_fleet(ride,1);
+    assert(nyc_traffic_set_transit_stops(ride,loopStops,2));
+    assert(nyc_traffic_set_transit_lines(ride,fixed,8));
+    assert(nyc_traffic_restore(ride,&fm,&loopCar,1));
+    NYCTransitPassengerPose passenger{};
+    assert(nyc_traffic_passenger_pose(ride,0,&passenger)==NYC_PASSENGER_INVALID);
+    assert(nyc_traffic_passenger_pose(ride,99,&passenger)==NYC_PASSENGER_STALE);
+    assert(nyc_traffic_passenger_board(ride,12,0,1,12,0,0,&passenger)==NYC_PASSENGER_INVALID);
+    bool boarded=false,travelled=false,exited=false;
+    uint64_t token=0;
+    double startX=0,startZ=0;
+    for(int i=0;i<1800;++i){
+        nyc_traffic_step(ride,50,10,.1);
+        assert(nyc_traffic_copy(ride,poses,NYC_TRAFFIC_CAPACITY)==1);
+        const auto p=poses[0];
+        if(!boarded){
+            NYCTransitServicePose servicePose{};
+            if(!nyc_traffic_bus_service(ride,12,&servicePose)||
+               servicePose.originLane!=0||servicePose.cursor!=0||
+               nyc_traffic_bus_door(ride,12)<.999f)continue;
+            const double angle=3.14159265358979323846-p.heading;
+            const double doorX=p.x-1.45*std::cos(angle)+4.86*std::sin(angle);
+            const double doorZ=p.z+1.45*std::sin(angle)+4.86*std::cos(angle);
+            assert(nyc_traffic_passenger_board(ride,12,1,0,0,doorX,doorZ,&passenger)==NYC_PASSENGER_WRONG_SERVICE);
+            assert(nyc_traffic_passenger_board(ride,12,0,1,0,doorX+20,doorZ,&passenger)==NYC_PASSENGER_TOO_FAR);
+            assert(nyc_traffic_passenger_board(ride,12,0,1,11,doorX,doorZ,&passenger)==NYC_PASSENGER_OK);
+            token=passenger.token;
+            assert(token>0&&passenger.actor==12&&passenger.seat==11);
+            assert(passenger.currentLane==0&&passenger.atDestination==0);
+            assert(nyc_traffic_passenger_board(ride,12,0,1,0,doorX,doorZ,&passenger)==NYC_PASSENGER_BUSY);
+            assert(nyc_traffic_passenger_pose(ride,token+1,&passenger)==NYC_PASSENGER_STALE);
+            assert(nyc_traffic_passenger_exit(ride,token,0,&passenger)==NYC_PASSENGER_OK);
+            assert(nyc_traffic_passenger_pose(ride,token,&passenger)==NYC_PASSENGER_OK);
+            startX=passenger.seatX;startZ=passenger.seatZ;
+            boarded=true;
+        }else{
+            assert(nyc_traffic_passenger_pose(ride,token,&passenger)==NYC_PASSENGER_OK);
+            assert(passenger.actor==12&&passenger.token==token);
+            assert(std::isfinite(passenger.seatX)&&std::isfinite(passenger.seatZ));
+            if(std::hypot(passenger.seatX-startX,passenger.seatZ-startZ)>10)travelled=true;
+            if(passenger.speed>.1){
+                assert(nyc_traffic_passenger_exit(ride,token,1,&passenger)==NYC_PASSENGER_DOORS_CLOSED);
+            }
+            if(passenger.atDestination){
+                assert(travelled);
+                assert(nyc_traffic_passenger_exit(ride,token,0,&passenger)==NYC_PASSENGER_OK);
+                assert(nyc_traffic_passenger_exit(ride,token,1,&passenger)==NYC_PASSENGER_OK);
+                assert(nyc_traffic_passenger_pose(ride,token,&passenger)==NYC_PASSENGER_STALE);
+                assert(!nyc_traffic_passenger_abort(ride,token));
+                exited=true;
+                break;
+            }
+        }
+    }
+    assert(boarded&&travelled&&exited);
+    nyc_traffic_destroy(ride);
     NYCLane bad{0,0,0,0,10};assert(!nyc_traffic_create(&bad,1));
     std::cout<<"V8 traffic bounded population, lane gap and distant eviction PASS\n";
 }

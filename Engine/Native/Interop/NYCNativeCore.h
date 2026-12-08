@@ -173,6 +173,34 @@ typedef struct {
     uint32_t originLane,destinationLane,currentLane,cursor,count,dwell;
 } NYCTransitServicePose;
 int nyc_traffic_bus_service(const NYCTraffic *traffic,uint32_t actor,NYCTransitServicePose *out);
+// Experimental single-player passenger lease, owned by the simulation thread.
+// The caller must separately verify world clearance and NPC seat occupancy.
+// A successful lease pins this actor against distance retirement; it does not
+// itself move the player. No raw internal pointer or checkpoint extension.
+enum {
+    NYC_PASSENGER_OK=0, NYC_PASSENGER_INVALID=1, NYC_PASSENGER_BUSY=2,
+    NYC_PASSENGER_NOT_FOUND=3, NYC_PASSENGER_WRONG_SERVICE=4,
+    NYC_PASSENGER_DOORS_CLOSED=5, NYC_PASSENGER_TOO_FAR=6,
+    NYC_PASSENGER_STALE=7
+};
+typedef struct {
+    uint32_t actor,seat,originLane,destinationLane,currentLane,dwell,atDestination;
+    uint64_t token,tick;
+    double x,z,heading,speed,seatX,seatZ,doorX,doorZ;
+} NYCTransitPassengerPose;
+// Admission uses exact service direction and fully open doors, plus the
+// caller's current pedestrian position. Seat is an index into the existing
+// twelve cabin standing slots. Output and ownership are unchanged on failure.
+uint32_t nyc_traffic_passenger_board(NYCTraffic *traffic,uint32_t actor,
+    uint32_t originLane,uint32_t destinationLane,uint32_t seat,
+    double playerX,double playerZ,NYCTransitPassengerPose *out);
+// Copy the current seat and curb-door anchors for the leased actor.
+uint32_t nyc_traffic_passenger_pose(const NYCTraffic *traffic,uint64_t token,NYCTransitPassengerPose *out);
+// Probe or commit release only while stopped with open doors at a served stop.
+// Caller must prove the exterior egress is clear before committing.
+uint32_t nyc_traffic_passenger_exit(NYCTraffic *traffic,uint64_t token,uint32_t apply,NYCTransitPassengerPose *out);
+// Lifecycle recovery only; not a gameplay exit. Never moves the player.
+int nyc_traffic_passenger_abort(NYCTraffic *traffic,uint64_t token);
 // Compiled offline curb-matched stops. Install before any actors are admitted.
 typedef struct {uint32_t lane; double s;} NYCTransitStop;
 int nyc_traffic_set_transit_stops(NYCTraffic *traffic,const NYCTransitStop *stops,uint32_t count);

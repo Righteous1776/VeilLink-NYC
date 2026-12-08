@@ -48,6 +48,12 @@ struct NYCTraffic {
     std::array<NYCDynamicCircle,NYC_TRAFFIC_OBSTACLE_CAPACITY> obstacles{};
     uint32_t obstacleCount=0;
     bool fleet=false;
+    struct PassengerLease {
+        uint32_t actor=0,seat=0,origin=0,destination=0;
+        uint64_t token=0;
+    };
+    PassengerLease passenger{};
+    uint64_t passengerSerial=0;
     struct Trip {
         uint32_t actor=0,goal=0;
         uint64_t retry=0;
@@ -249,7 +255,9 @@ struct NYCTraffic {
             if(c.link<0 && !curves.empty() && outgoing[c.lane].empty() &&
                lanes[c.lane].length-c.s<=radius(c.id)+.301 && c.v<.3) ++c.terminalTicks;
             else c.terminalTicks=0;
-            if(distance>keep||(distance>175&&c.terminalTicks>=80)){c.used=false;++stats.retired;}
+            if(c.id!=passenger.actor && (distance>keep||(distance>175&&c.terminalTicks>=80))){
+                c.used=false;++stats.retired;
+            }
         }
         // Synchronous following: compute all advances before mutating positions.
         std::array<double,cap> advances{},velocities{};
@@ -508,6 +516,92 @@ extern "C" int nyc_traffic_bus_service(const NYCTraffic*t,uint32_t actor,NYCTran
         return 1;
     }
     return 0;
+}
+namespace {
+constexpr double passengerDoorX=-1.45,passengerDoorZ=4.86;
+constexpr double passengerBoardDistance=2.0;
+bool fullyOpen(uint32_t dwell){return dwell>=10&&dwell<=70;}
+const Car* passengerCar(const NYCTraffic*t,uint32_t id){
+    if(!t||id==0||t->kind(id)!=3)return nullptr;
+    for(const auto&c:t->cars)if(c.used&&c.id==id)return &c;
+    return nullptr;
+}
+void passengerAnchor(double x,double z,double heading,double localX,double localZ,double&outX,double&outZ){
+    const double angle=3.14159265358979323846-heading;
+    outX=x+localX*std::cos(angle)+localZ*std::sin(angle);
+    outZ=z-localX*std::sin(angle)+localZ*std::cos(angle);
+}
+NYCTransitPassengerPose passengerSnapshot(const NYCTraffic*t,const Car&c,const NYCTraffic::PassengerLease&lease){
+    const auto p=t->pose(c);
+    NYCTransitPassengerPose result{};
+    result.actor=lease.actor;
+    result.seat=lease.seat;
+    result.originLane=lease.origin;
+    result.destinationLane=lease.destination;
+    result.currentLane=c.lane;
+    result.dwell=nyc_traffic_bus_dwell(t,c.id);
+    result.atDestination=c.lane==lease.destination&&fullyOpen(result.dwell)?1u:0u;
+    result.token=lease.token;
+    result.tick=t->stats.tick;
+    result.x=p.x;
+    result.z=p.z;
+    result.heading=p.heading;
+    result.speed=p.speed;
+    const double seatX=lease.seat%2==0?-.10:.10;
+    const double seatZ=-4.55+double(lease.seat)*.70;
+    passengerAnchor(result.x,result.z,result.heading,seatX,seatZ,result.seatX,result.seatZ);
+    passengerAnchor(result.x,result.z,result.heading,passengerDoorX,passengerDoorZ,result.doorX,result.doorZ);
+    return result;
+}
+}
+extern "C" uint32_t nyc_traffic_passenger_board(NYCTraffic*t,uint32_t actor,
+    uint32_t origin,uint32_t destination,uint32_t seat,double x,double z,NYCTransitPassengerPose*out){
+    if(!t||!out||actor==0||seat>=12||origin==destination||
+       origin>=t->lanes.size()||destination>=t->lanes.size()||
+       !std::isfinite(x)||!std::isfinite(z)||std::abs(x)>1e6||std::abs(z)>1e6)
+        return NYC_PASSENGER_INVALID;
+    if(t->passenger.actor)return NYC_PASSENGER_BUSY;
+    const auto*c=passengerCar(t,actor);
+    if(!c)return NYC_PASSENGER_NOT_FOUND;
+    NYCTransitServicePose service{};
+    if(!nyc_traffic_bus_service(t,actor,&service)||
+       service.originLane!=origin||service.destinationLane!=destination||
+       service.currentLane!=origin||service.cursor!=0)
+        return NYC_PASSENGER_WRONG_SERVICE;
+    if(!fullyOpen(service.dwell))return NYC_PASSENGER_DOORS_CLOSED;
+    NYCTraffic::PassengerLease lease{actor,seat,origin,destination,0};
+    const auto pose=passengerSnapshot(t,*c,lease);
+    if(std::hypot(x-pose.doorX,z-pose.doorZ)>passengerBoardDistance)
+        return NYC_PASSENGER_TOO_FAR;
+    if(t->passengerSerial==UINT64_MAX)return NYC_PASSENGER_INVALID;
+    lease.token=++t->passengerSerial;
+    t->passenger=lease;
+    *out=passengerSnapshot(t,*c,lease);
+    return NYC_PASSENGER_OK;
+}
+extern "C" uint32_t nyc_traffic_passenger_pose(const NYCTraffic*t,uint64_t token,NYCTransitPassengerPose*out){
+    if(!t||!out||token==0)return NYC_PASSENGER_INVALID;
+    if(t->passenger.token!=token||t->passenger.actor==0)return NYC_PASSENGER_STALE;
+    const auto*c=passengerCar(t,t->passenger.actor);
+    if(!c)return NYC_PASSENGER_NOT_FOUND;
+    *out=passengerSnapshot(t,*c,t->passenger);
+    return NYC_PASSENGER_OK;
+}
+extern "C" uint32_t nyc_traffic_passenger_exit(NYCTraffic*t,uint64_t token,uint32_t apply,NYCTransitPassengerPose*out){
+    if(!t||!out||apply>1)return NYC_PASSENGER_INVALID;
+    NYCTransitPassengerPose pose{};
+    const auto status=nyc_traffic_passenger_pose(t,token,&pose);
+    if(status!=NYC_PASSENGER_OK)return status;
+    if(!fullyOpen(pose.dwell)||t->busStop(pose.currentLane)<0)
+        return NYC_PASSENGER_DOORS_CLOSED;
+    if(apply)t->passenger={};
+    *out=pose;
+    return NYC_PASSENGER_OK;
+}
+extern "C" int nyc_traffic_passenger_abort(NYCTraffic*t,uint64_t token){
+    if(!t||!token||t->passenger.token!=token||!t->passenger.actor)return 0;
+    t->passenger={};
+    return 1;
 }
 extern "C" uint32_t nyc_traffic_bus_dwell(const NYCTraffic*t,uint32_t actor){
     if(!t||t->kind(actor)!=3)return 0;
@@ -811,6 +905,7 @@ extern "C" int nyc_traffic_restore(NYCTraffic*t,const NYCTrafficCheckpointMeta*m
         }
         next[r.slot]={true,r.lane,r.id,r.s,r.speed,r.link,r.progress,r.terminalTicks};
     }
+    t->passenger={}; // no leased rider is restored from a legacy traffic checkpoint
     t->cars=next;t->trips={};t->routeOwner=0;t->accumulator=0;t->turns=m->turns;t->cursor=size_t(m->cursor);
     t->nextID=m->nextID;t->junctionCursor=m->junctionCursor;
     t->haveCandidateCell=false;t->candidates.clear();
