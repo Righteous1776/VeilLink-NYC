@@ -4,6 +4,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {writeVertexAttributes} from './geometry-attributes.mjs';
+import {pilotCoordinate} from './v15-coordinate-parity.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const [dem,world,out]=process.argv.slice(2).map(p=>resolve(p));
 if(!dem||!world||!out||new Set([dem,world,out]).size!==3)throw Error('usage: DEM WORLD OUTPUT');
@@ -48,7 +49,7 @@ function clip(poly,dist){
 }
 const areaXZ=(a,b,c)=>Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))/2;
 const families=new Set(['road-surface','sidewalk','curb','park-paving','park-lawn']);
-const manifest={schema:'nyc-v15-draped-ground-candidate.v1',sourceWorldArtifact:16063494903,sourceElevationArtifact:16132741457,sourceLatticeSHA256:receipt.mosaicSamplesSHA256,verticalDatum:'NAVD88',spacingMeters:1,geometryRecordBytes:36,attributeRecordBytes:84,metalRecordBytes:48,metalAttributeRecordBytes:36,pageTriangleLimit:16000,physicsCellLimit:131072,tiles:[],families:{},unresolved:{verticalOrDegenerate:0,nonGround:0},sourceProjectedArea:0,outputProjectedArea:0,status:'candidate-not-active'};
+const manifest={schema:'nyc-v15-draped-ground-candidate.v1',sourceWorldArtifact:16063494903,sourceElevationArtifact:16132741457,sourceLatticeSHA256:receipt.mosaicSamplesSHA256,verticalDatum:'NAVD88',spacingMeters:1,geometryRecordBytes:36,attributeRecordBytes:84,metalRecordBytes:48,metalAttributeRecordBytes:36,horizontalQuantizationMeters:1/16384,pageTriangleLimit:16000,physicsCellLimit:131072,tiles:[],families:{},unresolved:{verticalOrDegenerate:0,nonGround:0},sourceProjectedArea:0,outputProjectedArea:0,status:'candidate-not-active'};
 await mkdir(out,{recursive:false});
 const si=await json(world,'world-static.index.json'),sb=await read(world,'world-static.bin'),mb=await read(world,'world-static.materials.bin'),ab=await read(world,'world-static.attributes.bin');
 if(si.schema!=='nyc-native-static.v1'||si.cellMeters!==64||si.recordBytes!==48||sb.length!==si.bytes||sha(sb)!==si.binarySHA256||sha(mb)!==si.materialProtocol.sha256||sha(ab)!==si.attributeProtocol.sha256||mb.length!==si.fragments*2||ab.length!==si.fragments*36)throw Error('source static pack integrity');
@@ -86,7 +87,10 @@ for(const row of si.chunks){
         for(let j=1;j+1<poly.length;j++){
           const q=[poly[0],poly[j],poly[j+1]],a=areaXZ(...q);
           if(a<1e-10)continue;
-          const lifted=q.map(v=>[Math.fround(v[0]),Math.fround(v[1]+plane(x,z,v[0]-x,v[2]-z)),Math.fround(v[2])]);
+          const lifted=q.map(v=>{
+            const X=pilotCoordinate(v[0]),Z=pilotCoordinate(v[2]);
+            return [X,Math.fround(v[1]+sample(X,Z)),Z];
+          });
           const [A,B,C]=lifted,u=B.map((v,i)=>v-A[i]),w=C.map((v,i)=>v-A[i]);
           let normal=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
           if(normal[1]<0){[lifted[1],lifted[2]]=[lifted[2],lifted[1]];[q[1],q[2]]=[q[2],q[1]];normal=normal.map(v=>-v);}
@@ -137,7 +141,7 @@ for(const row of si.chunks){
         metal.writeFloatLE(mats[id].legacyRGB,d+12);
         writeVertexAttributes(attributes,i*36+v*12,[0,0,0,attr.readFloatLE(a),attr.readFloatLE(a+4),attr.readFloatLE(a+8),attr.readFloatLE(a+12),attr.readFloatLE(a+16),1,uv]);
         // Decode local float coordinates back to world. Exact shared Y is mandatory.
-        if(metal.readFloatLE(d)+baseX!==gb.readFloatLE(q)||metal.readFloatLE(d+4)!==gb.readFloatLE(q+4)||metal.readFloatLE(d+8)+baseZ!==gb.readFloatLE(q+8))throw Error('Metal/native coordinate mismatch');
+        if(Math.fround(metal.readFloatLE(d)+baseX)!==gb.readFloatLE(q)||metal.readFloatLE(d+4)!==gb.readFloatLE(q+4)||Math.fround(metal.readFloatLE(d+8)+baseZ)!==gb.readFloatLE(q+8))throw Error('Metal/native coordinate mismatch');
       }
     }
     await writeFile(resolve(out,stem+'.metal'),metal);
