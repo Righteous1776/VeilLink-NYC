@@ -1,0 +1,48 @@
+name: V15 source-owned level building groups (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/export-v15-buildable-domains.mjs'
+      - 'Tools/WorldCompiler/v15_urban_sources.py'
+      - 'Tools/WorldCompiler/v15_urban_grade.py'
+      - 'Tools/WorldCompiler/audit_v15_urban_domains.py'
+      - 'Tools/WorldCompiler/test_v15_urban_grade.py'
+      - '.github/workflows/v15-urban-domain-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_urban_grade.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-compact-regional-atlas
+          run-id: 47984592019
+          github-token: ${{ github.token }}
+          path: Build/V15CompactAtlas/Elevation
+      - run: |
+          mkdir -p Build/V15UrbanDomains
+          node Tools/WorldCompiler/export-v15-buildable-domains.mjs Build/V14VerifiedWorld Build/V15UrbanDomains/domains.json
+          python3 Tools/WorldCompiler/audit_v15_urban_domains.py Build/V14VerifiedWorld Build/V15CompactAtlas/Elevation Build/V15UrbanDomains/domains.json Build/V15UrbanDomains/audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          path: Build/V15UrbanDomains/
+          if-no-files-found: error
+          retention-days: 14
