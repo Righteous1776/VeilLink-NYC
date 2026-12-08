@@ -1,0 +1,50 @@
+name: V15 paired road render LOD audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_road_lod.py'
+      - 'Tools/WorldCompiler/test_v15_road_lod.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadLODPolicy.swift'
+      - 'Tests/Native/RoadLODPolicyHarness/main.swift'
+      - '.github/workflows/v15-road-lod.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_road_lod.py
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RoadLODPolicy.swift Tests/Native/RoadLODPolicyHarness/main.swift -o /tmp/v15-road-lod
+          /tmp/v15-road-lod
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15NearRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-indexed-curve-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/V15NearIndexed
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-coarsened-curve-roads
+          run-id: 48026697316
+          github-token: ${{ github.token }}
+          path: Build/V15FarRoads
+      - run: python3 Tools/WorldCompiler/build_v15_road_lod.py Build/V15NearRoads Build/V15FarRoads Build/V15NearIndexed Build/V15RoadLOD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-paired-road-lod
+          path: Build/V15RoadLOD/
+          if-no-files-found: error
+          retention-days: 14

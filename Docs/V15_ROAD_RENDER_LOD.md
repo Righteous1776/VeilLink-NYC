@@ -1,0 +1,3 @@
+# V15 road render LOD
+
+Use immutable grade-safe recovered roads as near geometry and contact authority. First coarsened road candidate is a separate far visual source only. Require original fragment/material/UV-availability/area identity, per-fragment boundary coverage and near/far edge heights within 0.2 mm, sampled interior height difference within 2 cm, at least 10% triangle reduction. Reject instead of filling gaps. Output exact indexed far subset and source receipts; leave missing or failed cells near-only. Hysteresis at 120/90 virtual metres is a provisional diagnostic policy, never changes physics. Full mixed-cell seam and Metal switching tests still needed. No IPA or production-world activation.
