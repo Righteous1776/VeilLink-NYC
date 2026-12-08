@@ -1,0 +1,3 @@
+# V15 rooftop source recovery
+
+Read the original named cornice, HVAC and three-part tower templates from V14 furniture binary. Preserve source UV, material sidecars and matrix, alter only Y translation after a unique exact source roof owner is found and confirmed in the 81-cell urban audit. Require complete tower assemblies, geometry within source roof tolerance, no other conflicting original building volume, whole district footprint. Original game geometry, not real construction. Output a reusable instancing candidate sidecar; not active, no air/roof collision or render connection yet. No prior resources changed, no IPA.

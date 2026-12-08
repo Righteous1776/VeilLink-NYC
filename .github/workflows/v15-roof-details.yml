@@ -1,0 +1,46 @@
+name: V15 original roof owner migration (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_roof_ownership.py'
+      - 'Tools/WorldCompiler/build_v15_roof_details.py'
+      - 'Tools/WorldCompiler/test_v15_roof_ownership.py'
+      - '.github/workflows/v15-roof-details.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  roof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_roof_ownership.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/V15SlopeAudit
+      - run: python3 Tools/WorldCompiler/build_v15_roof_details.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15SlopeAudit/audit.json Build/V15RoofDetails
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-roof-detail-candidate
+          path: Build/V15RoofDetails/
+          if-no-files-found: error
+          retention-days: 14
