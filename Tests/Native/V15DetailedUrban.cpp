@@ -12,7 +12,7 @@ struct Roof{
     std::set<uint32_t> assemblies;
 };
 Roof roof(const std::string& path,int x,int z){
-    Bytes r(path);
+    Bytes r(path,28);
     if(r.data.size()<28||std::memcmp(r.data.data(),"NYCROF01",8)!=0)throw std::runtime_error("roof magic");
     r.pos=8;
     if(int32_t(r.word())!=x||int32_t(r.word())!=z)throw std::runtime_error("roof cell");

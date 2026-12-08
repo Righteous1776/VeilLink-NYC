@@ -16,11 +16,11 @@
 struct Bytes {
     std::vector<uint8_t> data;
     size_t pos=0;
-    explicit Bytes(const std::string& path){
+    explicit Bytes(const std::string& path,std::streamoff minimum=32){
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         if(!stream)throw std::runtime_error("open "+path);
         const auto n=stream.tellg();
-        if(n<32||n>16*1024*1024)throw std::runtime_error("extent");
+        if(n<minimum||n>16*1024*1024)throw std::runtime_error("extent "+path);
         data.resize(static_cast<size_t>(n));
         stream.seekg(0);
         stream.read(reinterpret_cast<char*>(data.data()),n);
