@@ -20,8 +20,7 @@ final class V15GroundPilotSource {
         // Include decoded payload, upload, native triangle copies and
         // conservative native spatial membership allowance. Not RSS.
         var chargedBytes:Int{
-            ground.residentBytes+ground.render.bytes+background.bytes*2+
-            ground.contactTriangles*(36+16)
+            ground.residentBytes + ground.render.bytes + background.bytes * 2 + ground.contactTriangles * (36 + 16)
         }
     }
     let region:V15PilotRegion

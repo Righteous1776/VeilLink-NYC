@@ -45,6 +45,7 @@ struct V15GroundPilotScreen:View {
                 .onChanged{_ in model.x=x;model.z=z}
                 .onEnded{_ in model.stop()})
             .accessibilityLabel(name)
+            .accessibilityIdentifier("v15-pilot-"+name)
     }
     var body:some View{
         ZStack{
@@ -54,6 +55,7 @@ struct V15GroundPilotScreen:View {
                     Text("V15 · Survey Ground Lab").font(.headline)
                     Text("真实地形试验 · 非正式城市").font(.caption)
                     Text(model.report.status).font(.subheadline)
+                        .accessibilityIdentifier("v15-pilot-status")
                     HStack{
                         Text("Cells \(model.report.cells)/9")
                         Spacer()
@@ -63,8 +65,13 @@ struct V15GroundPilotScreen:View {
                         Text(String(format:"NAVD88 %.2f m",model.report.groundY))
                         Spacer()
                         Text(String(format:"%.1f m walked",model.report.distance))
+                            .accessibilityIdentifier("v15-pilot-distance")
                     }
                     Text(String(format:"Estimated charged payload %.1f MiB",Double(model.report.chargedBytes)/1048576))
+                    Text(model.report.ready ? "GPU ready" : "GPU waiting")
+                        .accessibilityIdentifier("v15-pilot-gpu")
+                    Text("GPU frames \(model.report.gpuFrames)")
+                        .accessibilityIdentifier("v15-pilot-frames")
                     Text("道路表面与高程测试；建筑、交通、正式存档未接入。").font(.caption)
                 }
                 .font(.caption.monospacedDigit())

@@ -132,7 +132,7 @@ jobs:
           python3 Tests/Native/architecture-acceptance.py --self-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/HUDLayoutHarness/main.swift -o /tmp/v10-hud-test
           /tmp/v10-hud-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV11MaterialTable.swift Tests/Native/MaterialGPUHarness/main.swift -o /tmp/v11-material-test
           /tmp/v11-material-test
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml

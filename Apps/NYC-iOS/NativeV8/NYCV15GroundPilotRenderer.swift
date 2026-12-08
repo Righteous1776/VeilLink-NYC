@@ -13,6 +13,7 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         let groundY:Double
         let distance:Double
         let chargedBytes:Int
+        var gpuFrames:Int=0
     }
     private struct Uniform{
         var matrix:simd_float4x4
@@ -27,6 +28,8 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
     private let input=NSLock()
     private let owner=NSLock()
     private let inFlight=DispatchSemaphore(value:2)
+    private let gpuReceiptLock=NSLock()
+    private var completedGPUFrames=0
     private var movement=SIMD2<Double>.zero
     private var yaw:Double=0
     private var active=true
@@ -136,7 +139,8 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         guard now-lastReport>=0.25 else{return}
         lastReport=now
         let walk=world.map{nyc_world_walk_stats($0)} ?? NYCWalkStats()
-        let r=Report(status:status,ready:ready,cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged)
+        gpuReceiptLock.lock();let frames=completedGPUFrames;gpuReceiptLock.unlock()
+        let r=Report(status:status,ready:ready && frames>0,cells:gpu.count,triangles:gpu.values.reduce(0){$0+$1.triangles},groundY:walk.groundY,distance:walk.distance,chargedBytes:ledger.charged,gpuFrames:frames)
         DispatchQueue.main.async{[report] in report(r)}
     }
     func draw(in view:MTKView){
@@ -218,7 +222,11 @@ final class V15GroundPilotRenderer:NSObject,MTKViewDelegate {
         }
         encoder.endEncoding();command.present(drawable)
         let permits=inFlight
-        command.addCompletedHandler{_ in permits.signal()}
+        command.addCompletedHandler{[weak self] buffer in
+            defer{permits.signal()}
+            guard buffer.status == .completed,let self else{return}
+            self.gpuReceiptLock.lock();self.completedGPUFrames+=1;self.gpuReceiptLock.unlock()
+        }
         submitted=true;command.commit()
     }
 }
