@@ -282,6 +282,66 @@ final class V12ActorSimulation {
     private var busDoors:[UInt32:Float]=[:]
     private var busIndicators:[UInt32:UInt32]=[:]
     private var transitVehicles:[V15TransitVehicle]=[]
+    // The simulation owner is the sole caller of these passenger methods.
+    // No SwiftUI or renderer thread receives the traffic handle.
+    func playerBoardCandidate(x:Double,z:Double)->V15TransitVehicle?{
+        guard fleetEnabled,hasBusInterior,let pedestrians=assets?.pedestrians,
+              x.isFinite,z.isFinite,abs(x)<=1e6,abs(z)<=1e6 else{return nil}
+        let player=SIMD2(x,z)
+        return transitVehicles.filter{
+            guard $0.readyAtOrigin,pedestrians.availablePlayerSeat(bus:$0.id) != nil,
+                  hypot($0.doorPosition.x-x,$0.doorPosition.y-z)<=2 else{return false}
+            return pedestrians.passengerCurbCandidates(doorX:$0.doorPosition.x,doorZ:$0.doorPosition.y)
+                .contains{hypot($0.x-player.x,$0.y-player.y)<=1.5}
+        }.min{
+            let a=hypot($0.doorPosition.x-x,$0.doorPosition.y-z)
+            let b=hypot($1.doorPosition.x-x,$1.doorPosition.y-z)
+            return a==b ? $0.id<$1.id:a<b
+        }
+    }
+
+    func leasePlayerPassenger(candidate:V15TransitVehicle,x:Double,z:Double)->NYCTransitPassengerPose?{
+        guard let core=assets,let pedestrians=core.pedestrians,
+              let current=playerBoardCandidate(x:x,z:z),current.id==candidate.id,
+              current.originLane==candidate.originLane,current.destinationLane==candidate.destinationLane,
+              let origin=UInt32(exactly:current.originLane),let destination=UInt32(exactly:current.destinationLane),
+              let seat=pedestrians.reservePlayerSeat(bus:current.id) else{return nil}
+        var pose=NYCTransitPassengerPose()
+        let result=nyc_traffic_passenger_board(core.traffic,current.id,origin,destination,UInt32(seat),x,z,&pose)
+        guard result==NYC_PASSENGER_OK else{
+            _=pedestrians.releasePlayerSeat(bus:current.id,seat:seat)
+            return nil
+        }
+        return pose
+    }
+
+    func currentPlayerPassenger(token:UInt64)->NYCTransitPassengerPose?{
+        guard let core=assets else{return nil}
+        var pose=NYCTransitPassengerPose()
+        guard nyc_traffic_passenger_pose(core.traffic,token,&pose)==NYC_PASSENGER_OK else{return nil}
+        return pose
+    }
+
+    func playerPassengerExit(token:UInt64,apply:Bool)->NYCTransitPassengerPose?{
+        guard let core=assets,let pedestrians=core.pedestrians else{return nil}
+        var pose=NYCTransitPassengerPose()
+        guard nyc_traffic_passenger_exit(core.traffic,token,apply ? 1:0,&pose)==NYC_PASSENGER_OK else{return nil}
+        if apply,!pedestrians.releasePlayerSeat(bus:pose.actor,seat:Int(pose.seat)){
+            error="Player cabin seat ownership mismatch"
+            return nil
+        }
+        return pose
+    }
+
+    func abortPlayerPassenger(_ pose:NYCTransitPassengerPose)->Bool{
+        guard let core=assets,let pedestrians=core.pedestrians,
+              nyc_traffic_passenger_abort(core.traffic,pose.token) != 0 else{return false}
+        return pedestrians.releasePlayerSeat(bus:pose.actor,seat:Int(pose.seat))
+    }
+
+    func passengerExitCandidates(_ pose:NYCTransitPassengerPose)->[SIMD2<Double>]{
+        assets?.pedestrians?.passengerCurbCandidates(doorX:pose.doorX,doorZ:pose.doorZ) ?? []
+    }
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
     private var elapsed:Double=0
     private var poses:[NYCTrafficPose]=[]
