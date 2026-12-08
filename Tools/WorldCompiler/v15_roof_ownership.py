@@ -137,7 +137,15 @@ class RoofOwners:
         shape,lo,hi=assembly.bounds()
         if not self.district.covers(shape):
             raise ValueError("detail district boundary")
-        if not math.isfinite(assembly.roof) or hi<assembly.roof-.02:
+        if not math.isfinite(assembly.roof):
+            raise ValueError("detail roof range")
+        if assembly.kind=="cornice":
+            # Source compiler centers the cornice at roof - .6*height,
+            # so its upper face is deliberately .1*height below the roof.
+            height=float(assembly.poses[0].matrix[1,1])
+            if abs(hi-(assembly.roof-.1*height))>HEIGHT_TOLERANCE or abs(lo-(assembly.roof-1.1*height))>HEIGHT_TOLERANCE:
+                raise ValueError("cornice source vertical extent")
+        elif hi<assembly.roof-.02:
             raise ValueError("detail roof range")
         matches=[]
         for ident,p in self.spatial.query(shape):
