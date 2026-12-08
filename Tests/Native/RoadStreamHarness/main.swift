@@ -52,7 +52,7 @@ func verifyAdversarial(){
 }
 verifyAdversarial()
 let file=URL(fileURLWithPath:CommandLine.arguments[1])
-let input=try JSONDecoder().decode(Catalog.self,from:Data(contentsOf:file))
+private let input=try JSONDecoder().decode(Catalog.self,from:Data(contentsOf:file))
 precondition(input.schema=="nyc-v15-road-stream-catalog.v1" && input.status=="diagnostic-only")
 var catalog=[V15RoadResourceKey:V15RoadResourceSpec](),triangles=[V15RoadResourceKey:Int]()
 for r in input.rows{

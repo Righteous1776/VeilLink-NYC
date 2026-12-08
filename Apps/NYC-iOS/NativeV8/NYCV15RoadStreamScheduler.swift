@@ -87,12 +87,12 @@ struct V15RoadStreamLedger{
     var retiring:Int{retired.values.reduce(0){$0+$1.bytes}}
     var charged:Int{resident+retiring+(pending?.reservation ?? 0)}
     var ready:Bool{
-        demand.valid && demand.missing.isEmpty && !demand.required.isEmpty &&
+        demand.valid && demand.missing.isEmpty && !demand.required.isEmpty  &&
         demand.required.isSubset(of:Set(active.keys))
     }
     init?(budget:Int=128*1024*1024,catalog:[V15RoadResourceKey:V15RoadResourceSpec]){
         guard budget>0,budget<=1024*1024*1024,catalog.count<=243,
-              catalog.allSatisfy({k,v in (-4...4).contains(k.cell.x)&&(-4...4).contains(k.cell.z)&&
+              catalog.allSatisfy({k,v in (-4...4).contains(k.cell.x)&&(-4...4).contains(k.cell.z) &&
                   v.finalLimit>0&&v.finalLimit<=budget&&v.staging>=0&&v.staging<=budget-v.finalLimit}) else{return nil}
         self.budget=budget;self.catalog=catalog
     }
@@ -105,10 +105,10 @@ struct V15RoadStreamLedger{
     mutating func reconcile(_ next:V15RoadStreamDemand){
         // Reject malformed input, rather than allowing optional native
         // contact or duplicate near/far requests to change the contract.
-        let valid=next.valid && next.required.allSatisfy{$0.kind != .far} &&
-            next.optional.allSatisfy{$0.kind != .contact && !next.required.contains($0)} &&
-            Set(next.optional).count==next.optional.count &&
-            Set(next.optional.map(\.cell)).count==next.optional.count &&
+        let valid=next.valid && next.required.allSatisfy{$0.kind != .far}  &&
+            next.optional.allSatisfy{$0.kind != .contact && !next.required.contains($0)}  &&
+            Set(next.optional).count==next.optional.count  &&
+            Set(next.optional.map(\.cell)).count==next.optional.count  &&
             Set(next.optional.map(\.cell)).isDisjoint(with:Set(next.required.map(\.cell)))
         let old=demand
         demand=valid ? next:.init(required:[],optional:[],missing:[],valid:false)
