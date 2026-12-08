@@ -7,7 +7,8 @@ struct V15PilotRuntimeCell{
     let base:V15GroundPilotSource.Cell
     let street:V15StreetPilotCell?
     let paint:V15PaintCell?
-    init(base:V15GroundPilotSource.Cell,street:V15StreetPilotCell?,paint:V15PaintCell?=nil){self.base=base;self.street=street;self.paint=paint}
+    let roof:V15RoofRenderCell?
+    init(base:V15GroundPilotSource.Cell,street:V15StreetPilotCell?,paint:V15PaintCell?=nil,roof:V15RoofRenderCell?=nil){self.base=base;self.street=street;self.paint=paint;self.roof=roof}
     var id:V8CellID{base.id}
     var visual:[SIMD4<Float>]{base.visual}
     var contact:[SIMD3<Float>]{base.contact}
@@ -19,12 +20,13 @@ struct V15PilotRuntimeCell{
     var streetInstances:Int{street?.instances.count ?? 0}
     var streetSolids:Int{street?.solids.count ?? 0}
     var paintTriangles:Int{paint?.triangles ?? 0}
-    var chargedBytes:Int{base.chargedBytes+(street?.chargedBytes ?? 0)+(paint?.chargedBytes ?? 0)}
+    var roofTriangles:Int{roof?.triangles ?? 0}
+    var chargedBytes:Int{base.chargedBytes+(street?.chargedBytes ?? 0)+(paint?.chargedBytes ?? 0)+(roof?.chargedBytes ?? 0)}
     var boxes:[V15UrbanBox]{
         (base.urban?.boxes ?? [])+(street?.solids.map(\.box) ?? [])
     }
     var air:[V15UrbanAirBox]{
-        (base.urban?.air ?? [])+(street?.solids ?? [])
+        (base.urban?.air ?? [])+(street?.solids ?? [])+(roof?.air ?? [])
     }
 }
 final class V15StreetPilotSource{
@@ -32,15 +34,17 @@ final class V15StreetPilotSource{
     private let base:V15GroundPilotSource
     private let street:V15StreetPilotPack
     private let paint:V15PaintOverlay?
+    private let roof:V15RoofRenderPack?
     let region:V15PilotRegion
     let triangleCount:Int
     let propCount:Int
-    init(root:URL,paint:Bool=false,verify:((Data,String)->Bool)?=nil)throws{
+    init(root:URL,paint:Bool=false,roof:Bool=false,verify:((Data,String)->Bool)?=nil)throws{
         let a=try V15GroundPilotSource(root:root,urban:true,verify:verify)
         let b=try V15StreetPilotPack(root:root,verify:verify)
-        let p=paint ? try V15PaintOverlay(root:root,region:a.region,verify:verify):nil
-        base=a;street=b;region=a.region;self.paint=p
-        triangleCount=a.triangleCount+b.triangleCount+(p?.triangleCount ?? 0)
+        let p=(paint || roof) ? try V15PaintOverlay(root:root,region:a.region,verify:verify):nil
+        let r=roof ? try V15RoofRenderPack(root:root,region:a.region,verify:verify):nil
+        base=a;street=b;region=a.region;self.paint=p;self.roof=r
+        triangleCount=a.triangleCount+b.triangleCount+(p?.triangleCount ?? 0)+(r?.triangleCount ?? 0)
         propCount=b.propCount
     }
     func load(_ id:V8CellID)throws->V15PilotRuntimeCell{
@@ -48,7 +52,8 @@ final class V15StreetPilotSource{
         let a=try base.load(id),b=try street.load(id)
         guard a.id==b.id,a.urban != nil else{throw Invalid.cell}
         let p=try paint?.load(id)
-        let c=V15PilotRuntimeCell(base:a,street:b,paint:p)
+        let r=try roof?.load(id)
+        let c=V15PilotRuntimeCell(base:a,street:b,paint:p,roof:r)
         guard c.chargedBytes<=20*1024*1024,
               c.boxes.count<=8000,c.air.count<=8000 else{throw Invalid.budget}
         if let start=a.spawn{
@@ -72,13 +77,13 @@ final class V15PilotRuntimeWorker{
     private var replies=[Reply]()
     private var closed=false
     private var pending:V8CellID?
-    init(root:URL,urban:Bool,street:Bool,paint:Bool=false){
+    init(root:URL,urban:Bool,street:Bool,paint:Bool=false,roof:Bool=false){
         base=street ? nil:V15GroundPilotWorker(root:root,urban:urban)
         if street{
             queue.async{[weak self] in
                 guard let self else{return}
                 do{
-                    let source=try V15StreetPilotSource(root:root,paint:paint)
+                    let source=try V15StreetPilotSource(root:root,paint:paint,roof:roof)
                     self.street=source;self.post(.opened(source.region))
                 }catch{self.post(.failed(nil,String(describing:error)))}
             }
