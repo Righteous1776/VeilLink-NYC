@@ -1,0 +1,84 @@
+name: V15 grade-constrained road reduction (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/test-v15-grade-safe-coarsen.mjs'
+      - '.github/workflows/v15-grade-safe-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  grade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node Tools/WorldCompiler/test-v15-coarsen-curve.mjs
+          node Tools/WorldCompiler/test-v15-grade-safe-coarsen.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-refined-continuous-surface
+          run-id: 48024684777
+          github-token: ${{ github.token }}
+          path: Build/V15Refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-classified-curve-road-candidate
+          run-id: 48025078935
+          github-token: ${{ github.token }}
+          path: Build/V15CurveRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-coarsened-curve-roads
+          run-id: 48026697316
+          github-token: ${{ github.token }}
+          path: Build/V15CoarsenedRoads
+      - run: node Tools/WorldCompiler/compile-v15-coarsened-curve.mjs Build/V15Refined Build/V15GradeSafe --grade-safe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-grade-safe-terrain
+          path: Build/V15GradeSafe/
+          if-no-files-found: error
+          retention-days: 14
+      - run: node Tools/WorldCompiler/compile-v15-curve-roads.mjs Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15GradeSafe Build/V15GradeSafeRoads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-grade-safe-roads
+          path: Build/V15GradeSafeRoads/
+          if-no-files-found: error
+          retention-days: 14
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/verify_v15_curve_roads.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15GradeSafe Build/V15GradeSafeRoads Build/V15GradeSafeVerified
+      - run: |
+          set -euo pipefail
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15CurveRoadContact.cpp -o /tmp/v15-curve-contact
+          /tmp/v15-curve-contact Build/V15GradeSafeVerified/Contact | tee Build/V15GradeSafeVerified/native.txt
+      - run: |
+          python3 Tools/WorldCompiler/compare_v15_curve_road_density.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15CurveRoads Build/V15GradeSafeRoads Build/V15GradeSafeVerified/refined-comparison.json
+          python3 Tools/WorldCompiler/compare_v15_curve_road_density.py Build/V15ExpandedUrban Build/V14VerifiedWorld Build/V15CoarsenedRoads Build/V15GradeSafeRoads Build/V15GradeSafeVerified/coarsened-comparison.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-grade-safe-verification
+          path: |
+            Build/V15GradeSafeVerified/*.json
+            Build/V15GradeSafeVerified/native.txt
+          if-no-files-found: error
+          retention-days: 14

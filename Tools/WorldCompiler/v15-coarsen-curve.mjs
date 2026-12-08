@@ -4,6 +4,17 @@
 // merely compared at the DEM nodes.
 import {area,cross,clip,affine,bounds} from './v15-adaptive-surface.mjs';
 export const MAX_DELTA=.01;
+export const GRADE_LIMIT=.008;
+export const GRADE_HEIGHT_LIMIT=.005;
+// Constant horizontal gradient of an affine triangle. Its Euclidean
+// difference bounds the error along EVERY unit travel direction.
+export function gradient(face){
+    const [a,b,c]=face,d=cross(a,b,c);
+    if(Math.abs(d)<1e-10)throw Error('degenerate gradient');
+    return [((b[2]-a[2])*(c[1]-a[1])-(c[2]-a[2])*(b[1]-a[1]))/d,
+        ((b[0]-a[0])*(c[2]-a[2])-(c[0]-a[0])*(b[2]-a[2]))/d];
+}
+
 const EPS=1e-10;
 const key=(x,z)=>x+','+z;
 const edgeKey=(a,b)=>[key(a[0],a[1]),key(b[0],b[1])].sort().join('|');
@@ -11,6 +22,7 @@ const edgeKey=(a,b)=>[key(a[0],a[1]),key(b[0],b[1])].sort().join('|');
 export class Reference{
     constructor(faces){
         this.faces=faces;
+        this.gradients=faces.map(gradient);
         this.bins=Array.from({length:4096},()=>[]);
         this.xLines=Array.from({length:65},()=>new Map());
         this.zLines=Array.from({length:65},()=>new Map());
@@ -59,15 +71,19 @@ export class Reference{
         if(!center)return null;
         return ring.map((p,i)=>[center,p,ring[(i+1)%ring.length]]);
     }
-    certificate(face,tolerance){
+    certify(face,tolerance,gradeLimit=null){
         const [lx,lz,hx,hz]=bounds(face);
-        let error=0,covered=0;
+        let error=0,covered=0,maximumGrade=0;
+        const g=gradient(face);
         for(let z=Math.max(0,Math.floor(lz));z<Math.min(64,Math.ceil(hz));z++){
             for(let x=Math.max(0,Math.floor(lx));x<Math.min(64,Math.ceil(hx));x++){
                 for(const id of this.bins[z*64+x]){
                     const old=this.faces[id],q=clip(face,old),a=area(q);
                     if(a<=EPS)continue;
                     covered+=a;
+                    const h=this.gradients[id],delta=Math.hypot(g[0]-h[0],g[1]-h[1]);
+                    maximumGrade=Math.max(maximumGrade,delta);
+                    if(gradeLimit!==null&&delta>gradeLimit+1e-10)return null;
                     for(const p of q){
                         const d=Math.abs(affine(face,p[0],p[1])-affine(old,p[0],p[1]));
                         error=Math.max(error,d);
@@ -77,7 +93,10 @@ export class Reference{
             }
         }
         if(Math.abs(covered-area(face))>Math.max(1e-8,area(face)*1e-8))throw Error('coarsen certificate coverage');
-        return error;
+        return {height:error,grade:maximumGrade};
+    }
+    certificate(face,tolerance){
+        return this.certify(face,tolerance)?.height ?? null;
     }
 }
 export function topology(faces){
@@ -103,23 +122,26 @@ export function topology(faces){
     }
     return {boundary:boundary.sort(),nodes};
 }
-export function coarsen(faces,{tolerance=MAX_DELTA,maxLeaf=16}={}){
+export function coarsen(faces,{tolerance=MAX_DELTA,maxLeaf=16,gradeLimit=null}={}){
     if(!Number.isFinite(tolerance)||tolerance<0||tolerance>MAX_DELTA||![2,4,8,16,32,64].includes(maxLeaf))throw Error('coarsen settings');
+    if(gradeLimit!==null&&(!Number.isFinite(gradeLimit)||gradeLimit<=0||gradeLimit>GRADE_LIMIT))throw Error('grade limit');
     const source=new Reference(faces),result=[],leaves={};
-    let maximumCertifiedDelta=0,certifiedFans=0,retainedFaces=0;
+    let maximumCertifiedDelta=0,maximumCertifiedGrade=0,certifiedFans=0,retainedFaces=0,rejectedFans=0;
     function visit(x,z,s){
         const ids=source.block(x,z,s);
         const fan=s>=2?source.fan(x,z,s):null;
         if(fan&&fan.length<ids.length){
-            let max=0,ok=true;
+            let max=0,grade=0,ok=true;
             for(const f of fan){
-                const v=source.certificate(f,tolerance);
+                const v=source.certify(f,tolerance,gradeLimit);
                 if(v===null){ok=false;break}
-                max=Math.max(max,v);
+                max=Math.max(max,v.height);grade=Math.max(grade,v.grade);
             }
+            if(!ok)rejectedFans++;
             if(ok){
                 result.push(...fan);
                 maximumCertifiedDelta=Math.max(maximumCertifiedDelta,max);
+                maximumCertifiedGrade=Math.max(maximumCertifiedGrade,grade);
                 leaves[s]=(leaves[s]??0)+1;
                 certifiedFans++;return;
             }
@@ -135,7 +157,7 @@ export function coarsen(faces,{tolerance=MAX_DELTA,maxLeaf=16}={}){
     const before=topology(faces),after=topology(result);
     if(JSON.stringify(before.boundary)!==JSON.stringify(after.boundary))throw Error('coarsen tile seam');
     if(result.length>faces.length)throw Error('coarsen face inflation');
-    return {faces:result,leaves,maximumCertifiedDelta,certifiedFans,retainedFaces};
+    return {faces:result,leaves,maximumCertifiedDelta,maximumCertifiedGrade,certifiedFans,retainedFaces,rejectedFans};
 }
 export function encode(faces,x,z){
     const vertices=[],ids=new Map(),indices=[];

@@ -19,7 +19,7 @@ const [pilot,urban,ad,si,sb,mb,ab]=await Promise.all([
 ]);
 const pi=JSON.parse(pilot),ui=JSON.parse(urban);
 const STATIC='9e250ad9df8f09d21c7c22cbdb5fc83332cd85ff83a4140b9b8491c34c2218b6';
-if(!['nyc-v15-adaptive-smooth.v2','nyc-v15-adaptive-smooth.v3'].includes(ad.schema)||ad.status!=='candidate-not-active'||ad.sourcePilotSHA256!==sha(pilot)||ad.sourceElevationIndexSHA256!==pi.elevationIndexSHA256||ad.sourceElevationBinarySHA256!==pi.elevationBinarySHA256||ad.cells.length!==81||ui.sourceStaticSHA256!==STATIC)throw Error('curve parent identity');
+if(!['nyc-v15-adaptive-smooth.v2','nyc-v15-adaptive-smooth.v3','nyc-v15-adaptive-smooth.v4'].includes(ad.schema)||ad.status!=='candidate-not-active'||ad.sourcePilotSHA256!==sha(pilot)||ad.sourceElevationIndexSHA256!==pi.elevationIndexSHA256||ad.sourceElevationBinarySHA256!==pi.elevationBinarySHA256||ad.cells.length!==81||ui.sourceStaticSHA256!==STATIC)throw Error('curve parent identity');
 if(si.schema!=='nyc-native-static.v1'||si.cellMeters!==64||si.recordBytes!==48||si.bytes!==sb.length||si.binarySHA256!==STATIC||sha(sb)!==STATIC||sha(mb)!==si.materialProtocol.sha256||sha(ab)!==si.attributeProtocol.sha256||mb.length!==si.fragments*2||ab.length!==si.fragments*36)throw Error('curve original source');
 const mats=si.materialProtocol.materials;
 const rows=new Map(si.chunks.map(r=>[r.x+','+r.z,r]));
