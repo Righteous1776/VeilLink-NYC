@@ -125,6 +125,74 @@ final class V12PedestrianSimulation {
     private var cells:[V12SimulationCell:[Int]]=[:]
     private var people:[Person]=[]
     private var passengers:[V12PedestrianCheckpoint.Passenger]=[]
+    // A real player reserves one of the existing twelve cabin slots.
+    // Ephemeral ownership; never include the reservation in NPC checkpoints.
+    private var playerReservation:(bus:UInt32,seat:Int)?
+    var reservedPlayerSeat:Int?{playerReservation?.seat}
+
+    func occupiedCabinSlots(bus:UInt32)->Set<Int>{
+        var used=Set(passengers.filter{$0.bus==bus}.compactMap(\.seat))
+        if let reservation=playerReservation,reservation.bus==bus{used.insert(reservation.seat)}
+        return used
+    }
+
+    func availablePlayerSeat(bus:UInt32)->Int?{
+        guard bus>0,playerReservation==nil else{return nil}
+        // Prefer the front of the aisle to keep the player's transfer short.
+        let occupied=occupiedCabinSlots(bus:bus)
+        return (0..<12).reversed().first{!occupied.contains($0)}
+    }
+
+    func reservePlayerSeat(bus:UInt32)->Int?{
+        guard let seat=availablePlayerSeat(bus:bus) else{return nil}
+        playerReservation=(bus,seat)
+        return seat
+    }
+
+    @discardableResult
+    func releasePlayerSeat(bus:UInt32,seat:Int)->Bool{
+        guard let reservation=playerReservation,reservation.bus==bus,reservation.seat==seat else{return false}
+        playerReservation=nil
+        return true
+    }
+
+    /// Use actual admitted sidewalk segments, not an arbitrary offset in
+    /// the road. Candidate positions still require native collision checks.
+    func passengerCurbCandidates(doorX:Double,doorZ:Double)->[SIMD2<Double>]{
+        guard doorX.isFinite,doorZ.isFinite,abs(doorX)<=1e6,abs(doorZ)<=1e6 else{return []}
+        let c=Self.cell(doorX,doorZ)
+        var routeIDs=Set<Int>()
+        for dx in -1...1{for dz in -1...1{
+            routeIDs.formUnion(cells[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? [])
+        }}
+        var candidates:[(route:Int,s:Double,p:SIMD2<Double>,d:Double)]=[]
+        for id in routeIDs.sorted().prefix(512){
+            let r=routes[id]
+            guard r.spawnable,!r.crossing,r.length.isFinite,r.length>0 else{continue}
+            let dx=r.bx-r.ax,dz=r.bz-r.az
+            let projected=max(0,min(r.length,((doorX-r.ax)*dx+(doorZ-r.az)*dz)/r.length))
+            for offset in [0.0,-0.45,0.45,-0.9,0.9,-1.5,1.5]{
+                let s=max(0,min(r.length,projected+offset))
+                let f=s/r.length
+                let p=SIMD2(r.ax+dx*f,r.az+dz*f)
+                let d=hypot(p.x-doorX,p.y-doorZ)
+                guard d<=2.5 else{continue}
+                candidates.append((id,s,p,d))
+            }
+        }
+        candidates.sort{
+            if $0.d != $1.d{return $0.d<$1.d}
+            if $0.route != $1.route{return $0.route<$1.route}
+            return $0.s<$1.s
+        }
+        var result:[SIMD2<Double>]=[]
+        for row in candidates{
+            guard !result.contains(where:{hypot($0.x-row.p.x,$0.y-row.p.y)<0.1}) else{continue}
+            result.append(row.p)
+            if result.count==12{break}
+        }
+        return result
+    }
     private(set) var boarded=0
     private(set) var alighted=0
     private(set) var retiredPassengers=0
@@ -240,7 +308,7 @@ final class V12PedestrianSimulation {
         }
     }
     @discardableResult func restore(_ state:V12PedestrianCheckpoint)->Bool {
-        guard canRestore(state) else{return false}
+        guard playerReservation==nil,canRestore(state) else{return false}
         people=state.people.map{.init(id:$0.id,route:$0.route,s:$0.s,speed:$0.speed,distance:$0.distance,visits:$0.visits,deferred:$0.deferred,itinerary:$0.itinerary)}
         passengers=state.passengers ?? []
         // Old records omitted slots. Allocate once, then preserve across saves.
@@ -298,7 +366,7 @@ final class V12PedestrianSimulation {
                     continue
                 }
             }
-            guard passengers.filter({$0.bus==service.bus}).count<12 else{continue}
+            guard occupiedCabinSlots(bus:service.bus).count<12 else{continue}
             let eligible=people.indices.filter{i in
                 let p=people[i],q=pose(p)
                 return !exchanged.contains(p.id) && routes[p.route].spawnable && !routes[p.route].crossing &&
@@ -308,7 +376,7 @@ final class V12PedestrianSimulation {
                 let p=people.remove(at:i),q=pose(p)
                 transitMotions.append(.init(id:p.id,bus:service.bus,tick:trafficTick,boarding:true,
                     ax:q.x,az:q.z,bx:service.doorX,bz:service.doorZ,distance:p.distance))
-                let occupied=Set(passengers.filter{$0.bus==service.bus}.compactMap(\.seat))
+                let occupied=occupiedCabinSlots(bus:service.bus)
                 let seat=(0..<12).first{!occupied.contains($0)}
                 passengers.append(.init(id:p.id,bus:service.bus,boardedAt:trafficTick,stopToken:service.token,distance:p.distance,visits:p.visits,seat:seat))
                 exchanged.insert(p.id);boarded+=1
