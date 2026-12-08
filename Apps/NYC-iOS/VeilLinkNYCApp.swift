@@ -5,7 +5,11 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-street-pilot"){
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-slope-street-pilot"){
+                V15GroundPilotScreen(urban:true,street:true,slope:true)
+            }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-slope-pilot"){
+                V15GroundPilotScreen(urban:true,slope:true)
+            }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-street-pilot"){
                 V15GroundPilotScreen(urban:true,street:true)
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-urban-pilot"){
                 V15GroundPilotScreen(urban:true)
