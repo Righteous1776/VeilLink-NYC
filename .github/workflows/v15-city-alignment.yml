@@ -1,0 +1,39 @@
+name: V15 surveyed city surface alignment (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/align-v15-city-ground.mjs'
+      - '.github/workflows/v15-city-alignment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  alignment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-noaa-surveyed-terrain-pilot
+          run-id: 47981164974
+          github-token: ${{ github.token }}
+          path: Build/V15TerrainPilot/Elevation
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: node Tools/WorldCompiler/align-v15-city-ground.mjs Build/V15TerrainPilot/Elevation Build/V14VerifiedWorld Build/V15CityAlignment
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-surveyed-city-alignment-candidate
+          path: Build/V15CityAlignment/
+          if-no-files-found: error
+          retention-days: 14
