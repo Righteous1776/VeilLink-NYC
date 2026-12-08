@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 struct V12ParkedSedan: Codable, Equatable {
     let x,z,y,heading:Double

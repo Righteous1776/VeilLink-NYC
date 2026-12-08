@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 let valid=V8ObserverCheckpoint(x:-128.5,z:320.25,yaw:0.5)
 let encoded=try JSONEncoder().encode(valid)
 precondition(V8ObserverCheckpoint.decode(encoded)==valid)
