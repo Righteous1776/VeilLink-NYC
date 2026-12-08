@@ -1,0 +1,39 @@
+name: V15 adaptive continuous terrain mesh (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/*v15_adaptive_smooth*.py'
+      - '.github/workflows/v15-adaptive-smooth.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  adaptive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_adaptive_smooth.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/V15ExpandedUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-continuous-surface-candidate
+          run-id: 48023069367
+          github-token: ${{ github.token }}
+          path: Build/V15SmoothSurface
+      - run: python3 Tools/WorldCompiler/build_v15_adaptive_smooth.py Build/V15ExpandedUrban Build/V15SmoothSurface Build/V15AdaptiveSmooth
+      - run: python3 Tools/WorldCompiler/verify_v15_adaptive_smooth.py Build/V15ExpandedUrban Build/V15SmoothSurface Build/V15AdaptiveSmooth
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-adaptive-continuous-surface
+          path: Build/V15AdaptiveSmooth/
+          if-no-files-found: error
+          retention-days: 14
