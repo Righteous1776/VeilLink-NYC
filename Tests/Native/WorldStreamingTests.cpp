@@ -463,6 +463,77 @@ int main(){
     assert(nyc_world_restore_motion(resume,&m,1)==0);
     assert(nyc_world_stats(resume).x==0&&nyc_world_stats(resume).z==0);
     nyc_world_destroy(resume);
+    // Isolated passenger contact fixture. Same cabin offsets as the native
+    // traffic lease; the world may not infer a seat from an arbitrary point.
+    auto*passengerWorld=nyc_world_create();assert(passengerWorld);
+    assert(nyc_world_restore_observer(passengerWorld,12,5.14));
+    for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z){
+        auto floor=tileGround(x,z);
+        assert(nyc_world_set_physics_cell(passengerWorld,x,z,nullptr,0,floor.data(),2));
+    }
+    nyc_world_reset_walk(passengerWorld,0);
+    nyc_world_walk_step(passengerWorld,0,0,1.0/60);
+    NYCTransitPassengerPose p{};
+    p.actor=12;p.seat=11;p.originLane=1;p.destinationLane=2;p.currentLane=1;
+    p.dwell=50;p.token=1;p.tick=100;p.x=10;p.z=10;p.heading=0;
+    auto updateAnchors=[](NYCTransitPassengerPose&v){
+        const double angle=3.14159265358979323846-v.heading,cs=std::cos(angle),sn=std::sin(angle);
+        const double sx=v.seat%2==0?-.10:.10,sz=-4.55+.70*v.seat;
+        v.seatX=v.x+sx*cs+sz*sn;v.seatZ=v.z-sx*sn+sz*cs;
+        v.doorX=v.x-1.45*cs+4.86*sn;v.doorZ=v.z+1.45*sn+4.86*cs;
+    };
+    updateAnchors(p);
+    auto installBus=[&](const NYCTransitPassengerPose&v){
+        NYCDynamicCircle circle{float(v.x),float(v.z),6.1f};
+        NYCObstacle box{float(v.x),float(v.z),1.34f,5.78f,float(3.14159265358979323846-v.heading)};
+        assert(nyc_world_set_dynamic(passengerWorld,&circle,1));
+        assert(nyc_world_set_dynamic_vehicles(passengerWorld,&box,1));
+    };
+    assert(nyc_world_passenger_attach(passengerWorld,&p,0)==NYC_DRIVE_WAITING);
+    installBus(p);
+    auto pre=nyc_world_stats(passengerWorld);
+    auto invalidPose=p;invalidPose.seatX+=1;
+    assert(nyc_world_passenger_attach(passengerWorld,&invalidPose,1)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_passenger_token(passengerWorld)==0);
+    assert(nyc_world_passenger_attach(passengerWorld,&p,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_stats(passengerWorld).x==pre.x&&nyc_world_passenger_token(passengerWorld)==0);
+    assert(nyc_world_passenger_attach(passengerWorld,&p,1)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_passenger_token(passengerWorld)==p.token);
+    assert(std::abs(nyc_world_stats(passengerWorld).x-p.seatX)<1e-8);
+    assert(std::abs(nyc_world_walk_stats(passengerWorld).groundY-.49)<1e-8);
+    auto attached=nyc_world_stats(passengerWorld);
+    nyc_world_walk_step(passengerWorld,1,1,.1);
+    assert(nyc_world_stats(passengerWorld).x==attached.x);
+    assert(nyc_world_local_transfer(passengerWorld,attached.x+.5,attached.z,.35,1)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_passenger_attach(passengerWorld,&p,1)==NYC_DRIVE_COLLISION);
+    auto stale=p;stale.tick-=1;
+    assert(nyc_world_passenger_follow(passengerWorld,&stale,1)==NYC_DRIVE_COLLISION);
+    auto jump=p;jump.x+=20;++jump.tick;updateAnchors(jump);
+    assert(nyc_world_passenger_follow(passengerWorld,&jump,1)==NYC_DRIVE_COLLISION);
+    p.z-=1;++p.tick;p.dwell=0;p.speed=10;updateAnchors(p);installBus(p);
+    assert(nyc_world_passenger_follow(passengerWorld,&p,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_stats(passengerWorld).z==attached.z);
+    assert(nyc_world_passenger_follow(passengerWorld,&p,1)==NYC_DRIVE_CLEAR);
+    assert(std::abs(nyc_world_stats(passengerWorld).z-p.seatZ)<1e-8);
+    assert(nyc_world_passenger_exit(passengerWorld,&p,p.doorX+1,p.doorZ,1)==NYC_DRIVE_COLLISION);
+    p.currentLane=2;p.atDestination=1;p.dwell=50;p.speed=0;++p.tick;
+    updateAnchors(p);installBus(p);
+    assert(nyc_world_passenger_follow(passengerWorld,&p,1)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_passenger_exit(passengerWorld,&p,p.x,p.z,0)==NYC_DRIVE_COLLISION);
+    const double exitX=p.doorX+1,exitZ=p.doorZ;
+    NYCDynamicCircle crowd[]={{float(p.x),float(p.z),6.1f},{float(exitX),float(exitZ),.35f}};
+    assert(nyc_world_set_dynamic(passengerWorld,crowd,2));
+    assert(nyc_world_passenger_exit(passengerWorld,&p,exitX,exitZ,0)==NYC_DRIVE_COLLISION);
+    assert(nyc_world_passenger_token(passengerWorld)==p.token);
+    installBus(p);
+    assert(nyc_world_passenger_exit(passengerWorld,&p,exitX,exitZ,0)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_passenger_token(passengerWorld)==p.token);
+    assert(nyc_world_passenger_exit(passengerWorld,&p,exitX,exitZ,1)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_passenger_token(passengerWorld)==0);
+    assert(std::abs(nyc_world_stats(passengerWorld).x-exitX)<1e-8);
+    assert(nyc_world_passenger_follow(passengerWorld,&p,1)==NYC_DRIVE_COLLISION);
+    nyc_world_destroy(passengerWorld);
+    std::cout<<"V15 passenger contact: verified cabin anchor, bounded follow, blocked egress, two-phase release PASS\n";
     auto*roof=nyc_world_create();assert(roof);
     assert(nyc_world_roof_cover(roof,10,10,1.6)==2);
     auto ground=tileGround(0,0);

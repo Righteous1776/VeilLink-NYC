@@ -128,6 +128,12 @@ struct NYCWorld {
     unsigned contactClock=0;
     void resetDynamics(){dynamics={};wheelForces={};pitchVelocity=rollVelocity=heaveVelocity=0;contactY={};contactMask=0;contactClock=0;}
     NYCWalkStats walk{};
+    struct PassengerSupport {
+        uint64_t token=0,tick=0;
+        uint32_t actor=0,seat=0,origin=0,destination=0;
+        double centerX=0,centerZ=0,heading=0;
+    };
+    PassengerSupport passenger{};
     double walkAccumulator=0;
     NYCRideStats ride{};
     double rideAccumulator=0;
@@ -217,7 +223,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->dynamicVehicleCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
+    w->passenger={};w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->dynamicVehicleCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -522,7 +528,7 @@ extern "C" void nyc_world_reset_walk(NYCWorld*w,double heading){
 }
 extern "C" NYCWalkStats nyc_world_walk_stats(const NYCWorld*w){return w?w->walk:NYCWalkStats{};}
 extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
-    if(!w||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     x=safe(x);z=safe(z);
     const double magnitude=std::min(1.0,std::hypot(x,z));
     const double len=std::hypot(x,z);
@@ -741,7 +747,7 @@ extern "C" uint32_t nyc_world_local_transfer(NYCWorld*w,double x,double z,double
     return nyc_world_park_transfer(w,x,z,radius,0,apply);
 }
 extern "C" uint32_t nyc_world_park_transfer(NYCWorld*w,double x,double z,double radius,uint32_t aircraft,uint32_t apply){
-    if(!w||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(radius)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
+    if(!w||w->passenger.token||!std::isfinite(x)||!std::isfinite(z)||!std::isfinite(radius)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
        aircraft>2||apply>1||radius<.3||radius>(aircraft==1?6.5:1.15)||
        std::hypot(x-w->stats.x,z-w->stats.z)>(aircraft?8.0:4.0))return NYC_DRIVE_COLLISION;
     if(aircraft==1){
@@ -762,8 +768,172 @@ extern "C" uint32_t nyc_world_park_transfer(NYCWorld*w,double x,double z,double 
     return NYC_DRIVE_CLEAR;
 }
 
+namespace {
+constexpr double cabinFloor=.49,passengerRadius=.35;
+constexpr double bodyHalfX=1.34,bodyHalfZ=5.78;
+constexpr double piPassenger=3.14159265358979323846;
+bool passengerPoseValid(const NYCTransitPassengerPose*p){
+    if(!p||!p->actor||!p->token||p->seat>=12||p->originLane==p->destinationLane||
+       p->dwell>80||p->atDestination>1)return false;
+    for(double v:{p->x,p->z,p->seatX,p->seatZ,p->doorX,p->doorZ})
+        if(!std::isfinite(v)||std::abs(v)>worldLimit)return false;
+    if(!std::isfinite(p->heading)||std::abs(p->heading)>piPassenger+.001||
+       !std::isfinite(p->speed)||p->speed<0||p->speed>30)return false;
+    if(p->atDestination&&(p->currentLane!=p->destinationLane||p->dwell<10||p->dwell>70))return false;
+    const double a=piPassenger-p->heading,cs=std::cos(a),sn=std::sin(a);
+    const double sx=p->seat%2==0?-.10:.10,sz=-4.55+.70*p->seat;
+    return std::hypot(p->seatX-(p->x+sx*cs+sz*sn),p->seatZ-(p->z-sx*sn+sz*cs))<.001&&
+           std::hypot(p->doorX-(p->x-1.45*cs+4.86*sn),p->doorZ-(p->z+1.45*sn+4.86*cs))<.001;
+}
+bool supportMatches(const NYCWorld*w,const NYCTransitPassengerPose*p){
+    const auto&s=w->passenger;
+    return s.token==p->token&&s.actor==p->actor&&s.seat==p->seat&&
+           s.origin==p->originLane&&s.destination==p->destinationLane;
+}
+bool passengerOpen(const NYCTransitPassengerPose*p){
+    return p->speed<=.01&&p->dwell>=10&&p->dwell<=70;
+}
+double pointBoxGap(double x,double z,double cx,double cz,double yaw,double hx,double hz){
+    const double cs=std::cos(yaw),sn=std::sin(yaw),dx=x-cx,dz=z-cz;
+    const double lx=std::abs(dx*cs-dz*sn)-hx,lz=std::abs(dx*sn+dz*cs)-hz;
+    return std::hypot(std::max(0.0,lx),std::max(0.0,lz));
+}
+// The traffic snapshot contains leading oriented vehicle boxes. Ignore only
+// the one matching the leased bus's exact native center and dimensions.
+// Every other vehicle and pedestrian remains an obstacle.
+int ownBus(const NYCWorld*w,const NYCTransitPassengerPose*p){
+    for(uint32_t i=0;i<w->dynamicVehicleCount&&i<w->dynamicCount;++i){
+        const auto&box=w->dynamicVehicles[i];
+        if(std::hypot(box.x-p->x,box.z-p->z)<=.05&&
+           std::abs(box.halfX-bodyHalfX)<=.02&&std::abs(box.halfZ-bodyHalfZ)<=.02&&
+           std::abs(std::remainder(box.yaw-(piPassenger-p->heading),2*piPassenger))<=.02&&
+           std::hypot(w->dynamic[i].x-p->x,w->dynamic[i].z-p->z)<=.05)
+            return int(i);
+    }
+    return -1;
+}
+bool passengerDynamicClear(const NYCWorld*w,double x,double z,int bus){
+    for(uint32_t i=0;i<w->dynamicCount;++i){
+        if(int(i)==bus)continue;
+        if(i<w->dynamicVehicleCount){
+            const auto&b=w->dynamicVehicles[i];
+            if(pointBoxGap(x,z,b.x,b.z,b.yaw,b.halfX,b.halfZ)<passengerRadius)return false;
+        }else{
+            const auto&c=w->dynamic[i];
+            if(std::hypot(x-c.x,z-c.z)<passengerRadius+c.radius)return false;
+        }
+    }
+    return true;
+}
+uint32_t passengerGroundPath(const NYCWorld*w,double ax,double az,double bx,double bz,
+                             int bus,bool checkDynamic,double&last){
+    const double length=std::hypot(bx-ax,bz-az);
+    if(length>12)return NYC_DRIVE_COLLISION;
+    const int count=std::max(1,int(std::ceil(length/.15)));
+    for(int i=0;i<=count;++i){
+        const double f=double(i)/count,x=ax+(bx-ax)*f,z=az+(bz-az)*f;
+        double y=0;
+        const auto status=w->check(x,z,y,passengerRadius);
+        if(status!=NYC_DRIVE_CLEAR)return status;
+        if(i&&std::abs(y-last)>.35)return NYC_DRIVE_NO_GROUND;
+        if(checkDynamic&&!passengerDynamicClear(w,x,z,bus))return NYC_DRIVE_COLLISION;
+        last=y;
+    }
+    return NYC_DRIVE_CLEAR;
+}
+uint32_t passengerFloor(const NYCWorld*w,const NYCTransitPassengerPose*p,double&floor){
+    double surface=0,seatGround=0;
+    const auto status=w->check(p->seatX,p->seatZ,seatGround,passengerRadius);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    if(w->groundAt(p->x,p->z,surface)!=NYC_DRIVE_CLEAR)return NYC_DRIVE_WAITING;
+    // The bus mesh uses the actor center's contact height; keep the
+    // passenger's cabin floor in that same vertical reference.
+    double actorY=0;
+    const auto ground=nyc_world_actor_ground(w,p->x,p->z,&actorY);
+    if(ground==NYC_ACTOR_GROUND_UNKNOWN)return NYC_DRIVE_NO_GROUND;
+    if(std::abs(surface-seatGround)>2.0)return NYC_DRIVE_NO_GROUND;
+    floor=actorY+cabinFloor;
+    return NYC_DRIVE_CLEAR;
+}
+void installPassenger(NYCWorld*w,const NYCTransitPassengerPose*p,double floor){
+    w->passenger={p->token,p->tick,p->actor,p->seat,p->originLane,p->destinationLane,p->x,p->z,p->heading};
+    w->stats.x=p->seatX;w->stats.z=p->seatZ;
+    w->stats.vx=std::sin(p->heading)*p->speed;
+    w->stats.vz=-std::cos(p->heading)*p->speed;
+    w->walk.heading=p->heading;w->walk.groundY=floor;
+    w->walk.speed=0;w->walk.ready=1;w->walk.blocked=NYC_DRIVE_CLEAR;
+    w->walkAccumulator=0;
+    w->plan();
+}
+}
+extern "C" uint64_t nyc_world_passenger_token(const NYCWorld*w){
+    return w?w->passenger.token:0;
+}
+extern "C" uint32_t nyc_world_passenger_attach(NYCWorld*w,const NYCTransitPassengerPose*p,uint32_t apply){
+    if(!w||!passengerPoseValid(p)||apply>1||w->passenger.token||
+       p->currentLane!=p->originLane||!passengerOpen(p)||!w->walk.ready||
+       w->walk.speed>1.5||std::hypot(w->stats.x-p->doorX,w->stats.z-p->doorZ)>2)
+        return NYC_DRIVE_COLLISION;
+    const int bus=ownBus(w,p);
+    if(bus<0)return NYC_DRIVE_WAITING;
+    double y=0;
+    auto status=passengerGroundPath(w,w->stats.x,w->stats.z,p->doorX,p->doorZ,bus,true,y);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    status=passengerGroundPath(w,p->doorX,p->doorZ,p->seatX,p->seatZ,bus,false,y);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    double floor=0;
+    status=passengerFloor(w,p,floor);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    if(apply)installPassenger(w,p,floor);
+    return NYC_DRIVE_CLEAR;
+}
+extern "C" uint32_t nyc_world_passenger_follow(NYCWorld*w,const NYCTransitPassengerPose*p,uint32_t apply){
+    if(!w||!passengerPoseValid(p)||apply>1||!supportMatches(w,p)||p->tick<w->passenger.tick)
+        return NYC_DRIVE_COLLISION;
+    const auto elapsed=p->tick-w->passenger.tick;
+    const double distance=std::hypot(p->seatX-w->stats.x,p->seatZ-w->stats.z);
+    // Native traffic advances in 0.1s quanta. No stale jump or teleport.
+    // Same-tick readbacks must agree with the installed seat position.
+    if((elapsed==0&&distance>.001)||elapsed>2||distance>4.0*double(elapsed)+.001)
+        return NYC_DRIVE_COLLISION;
+    double floor=0;
+    const auto status=passengerFloor(w,p,floor);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    if(apply){
+        installPassenger(w,p,floor);
+        w->stats.tick+=elapsed;
+    }
+    return NYC_DRIVE_CLEAR;
+}
+extern "C" uint32_t nyc_world_passenger_exit(NYCWorld*w,const NYCTransitPassengerPose*p,double x,double z,uint32_t apply){
+    if(!w||!passengerPoseValid(p)||apply>1||!supportMatches(w,p)||
+       p->tick!=w->passenger.tick||!passengerOpen(p)||
+       !std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
+       std::hypot(x-p->doorX,z-p->doorZ)>2.5||
+       std::hypot(w->stats.x-p->seatX,w->stats.z-p->seatZ)>.001)
+        return NYC_DRIVE_COLLISION;
+    if(pointBoxGap(x,z,p->x,p->z,piPassenger-p->heading,bodyHalfX,bodyHalfZ)<passengerRadius)
+        return NYC_DRIVE_COLLISION;
+    const int bus=ownBus(w,p);
+    if(bus<0)return NYC_DRIVE_WAITING;
+    double y=0;
+    auto status=passengerGroundPath(w,p->seatX,p->seatZ,p->doorX,p->doorZ,bus,false,y);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    status=passengerGroundPath(w,p->doorX,p->doorZ,x,z,bus,true,y);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    if(apply){
+        w->passenger={};
+        w->stats.x=x;w->stats.z=z;w->stats.vx=w->stats.vz=0;
+        w->walk.heading=p->heading;w->walk.speed=0;w->walk.groundY=y;
+        w->walk.blocked=NYC_DRIVE_CLEAR;w->walk.ready=1;
+        w->walkAccumulator=0;
+        w->plan();
+    }
+    return NYC_DRIVE_CLEAR;
+}
+
 extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,uint32_t apply){
-    if(!w||!m||m->mode>5||apply>1)return NYC_DRIVE_COLLISION;
+    if(!w||w->passenger.token||!m||m->mode>5||apply>1)return NYC_DRIVE_COLLISION;
     const double pi=3.141592653589793;
     for(double v:{m->heading,m->speed,m->altitude,m->verticalSpeed,m->walkDistance,m->lean,m->wheel,m->crank,m->pitch,m->roll,m->rotor})
         if(!std::isfinite(v))return NYC_DRIVE_COLLISION;

@@ -201,6 +201,13 @@ uint32_t nyc_traffic_passenger_pose(const NYCTraffic *traffic,uint64_t token,NYC
 uint32_t nyc_traffic_passenger_exit(NYCTraffic *traffic,uint64_t token,uint32_t apply,NYCTransitPassengerPose *out);
 // Lifecycle recovery only; not a gameplay exit. Never moves the player.
 int nyc_traffic_passenger_abort(NYCTraffic *traffic,uint64_t token);
+// Experimental world attachment. Feed only a same-owner traffic lease pose.
+// Probe (apply=0) never mutates; commit repeats all relevant checks.
+// Attach/follow/exit report NYC_DRIVE_* ground and collision statuses.
+uint32_t nyc_world_passenger_attach(NYCWorld *world,const NYCTransitPassengerPose *pose,uint32_t apply);
+uint32_t nyc_world_passenger_follow(NYCWorld *world,const NYCTransitPassengerPose *pose,uint32_t apply);
+uint32_t nyc_world_passenger_exit(NYCWorld *world,const NYCTransitPassengerPose *pose,double x,double z,uint32_t apply);
+uint64_t nyc_world_passenger_token(const NYCWorld *world);
 // Compiled offline curb-matched stops. Install before any actors are admitted.
 typedef struct {uint32_t lane; double s;} NYCTransitStop;
 int nyc_traffic_set_transit_stops(NYCTraffic *traffic,const NYCTransitStop *stops,uint32_t count);
