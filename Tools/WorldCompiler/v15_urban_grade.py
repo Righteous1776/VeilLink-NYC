@@ -23,9 +23,17 @@ class Survey:
         if not -512<=x<=512 or not -512<=z<=512:
             raise ValueError("outside survey")
         X,Z=min(511,math.floor(x)),min(511,math.floor(z))
-        a,b,c,d=[self.nodes[(u,v)]/100 for u,v in ((X,Z),(X+1,Z),(X,Z+1),(X+1,Z+1))]
-        u,v=x-X,z-Z
-        return a+(b-a)*u+(d-b)*v if u>=v else a+(d-c)*u+(c-a)*v
+        xs=[X,X-1] if x==X else [X]
+        zs=[Z,Z-1] if z==Z else [Z]
+        for X in xs:
+            for Z in zs:
+                keys=((X,Z),(X+1,Z),(X,Z+1),(X+1,Z+1))
+                if not all(k in self.nodes for k in keys):
+                    continue
+                a,b,c,d=[self.nodes[k]/100 for k in keys]
+                u,v=x-X,z-Z
+                return a+(b-a)*u+(d-b)*v if u>=v else a+(d-c)*u+(c-a)*v
+        raise ValueError("missing survey cell")
 
     def triangles(self,x,z):
         a,b,c,d=[(u,self.nodes[(u,v)]/100,v) for u,v in ((x,z),(x+1,z),(x,z+1),(x+1,z+1))]
