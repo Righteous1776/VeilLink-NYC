@@ -25,6 +25,11 @@ typedef struct { double heading,speed,groundY; uint32_t blocked,ready; } NYCDriv
 enum { NYC_DRIVE_CLEAR=0, NYC_DRIVE_WAITING=1, NYC_DRIVE_COLLISION=2, NYC_DRIVE_NO_GROUND=3 };
 int nyc_world_set_physics_cell(NYCWorld *world,int32_t x,int32_t z,
     const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
+// Explicit surveyed ground domain. Caller must supply matched render geometry and
+// aligned obstacle layers; no inferred bridge/tunnel surfaces or flat fallback.
+// Triangles are upward-wound, within their 64 m cell, in world metres.
+int nyc_world_set_surveyed_physics_cell(NYCWorld *world,int32_t x,int32_t z,
+    const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
 void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
 // Bounded copied dynamic footprints; separate from static streamed collision.
 typedef struct { float x,z,radius; } NYCDynamicCircle;

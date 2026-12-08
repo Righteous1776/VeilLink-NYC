@@ -82,6 +82,18 @@ final class V8PhysicsBridge {
             return landmarkError
         }
     }
+    /// Explicit adapter for the surveyed ground domain. Not called by the legacy
+    /// reconcile path: activation requires aligned render/obstacle/structure packs.
+    /// Construct on the worker before publication to the world mutation owner.
+    static func surveyedTriangles(_ mesh:V15GroundMesh)->[NYCGroundTriangle]{
+        let vertices=mesh.worldTriangleVertices()
+        var result=[NYCGroundTriangle]();result.reserveCapacity(vertices.count/3)
+        for i in stride(from:0,to:vertices.count,by:3){
+            let a=vertices[i],b=vertices[i+1],c=vertices[i+2]
+            result.append(NYCGroundTriangle(ax:a.x,ay:a.y,az:a.z,bx:b.x,by:b.y,bz:b.z,cx:c.x,cy:c.y,cz:c.z))
+        }
+        return result
+    }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
         // Reject a city with missing required collision data.
         if let landmarkError{

@@ -14,7 +14,7 @@ constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
 constexpr double carRadius=1.05, maxDriveSpeed=32.0;
-struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; };
+struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -160,7 +160,7 @@ struct NYCWorld {
             const double b=(dx*vz-dz*vx)/det,cc=(ux*dz-uz*dx)/det;
             if(b < -1e-6 || cc < -1e-6 || b+cc > 1.000001)continue;
             const double y=g.ay+b*(g.by-g.ay)+cc*(g.cy-g.ay);
-            if(y>=-.1&&y<=.5)best=std::max(best,y);
+            if(it->second.surveyedGround || (y>=-.1&&y<=.5))best=std::max(best,y);
         }
         if(!std::isfinite(best))return NYC_DRIVE_NO_GROUND;
         height=best;return NYC_DRIVE_CLEAR;
@@ -241,7 +241,7 @@ extern "C" uint32_t nyc_world_copy_tiles(const NYCWorld*w,NYCTile*out,uint32_t c
     return n;
 }
 
-extern "C" int nyc_world_set_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m){
+static int setPhysicsCell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,bool surveyed){
     if(!w||std::abs(int64_t(x))>15626||std::abs(int64_t(z))>15626||n>22000||m>22000||(!o&&n)||(!g&&m))return 0;
     const auto key=std::make_pair(int(x),int(z));
     if(w->physics.size()>=capacity&&!w->physics.contains(key))return 0;
@@ -251,13 +251,28 @@ extern "C" int nyc_world_set_physics_cell(NYCWorld*w,int32_t x,int32_t z,const N
     for(uint32_t i=0;i<m;++i){
         const auto&t=g[i];const float values[]={t.ax,t.ay,t.az,t.bx,t.by,t.bz,t.cx,t.cy,t.cz};
         for(float v:values)if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+        if(surveyed){
+            const double loX=double(x)*cell,loZ=double(z)*cell;
+            const auto inside=[&](float px,float py,float pz){return px>=loX&&px<=loX+cell&&pz>=loZ&&pz<=loZ+cell&&std::abs(py)<=10000;};
+            if(!inside(t.ax,t.ay,t.az)||!inside(t.bx,t.by,t.bz)||!inside(t.cx,t.cy,t.cz))return 0;
+            const double det=double(t.bx-t.ax)*(t.cz-t.az)-double(t.bz-t.az)*(t.cx-t.ax);
+            // Surveyed mesh contract: upward winding and nondegenerate XZ footprint.
+            if(!(det < -1e-9))return 0;
+        }
     }
     try {
         PhysicsCell cell;
+        cell.surveyedGround=surveyed;
         if(n)cell.boxes.assign(o,o+n);
         if(m)cell.ground.assign(g,g+m);
         w->physics.insert_or_assign(key,std::move(cell));return 1;
     } catch(...) {return 0;}
+}
+extern "C" int nyc_world_set_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m){
+    return setPhysicsCell(w,x,z,o,n,g,m,false);
+}
+extern "C" int nyc_world_set_surveyed_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m){
+    return setPhysicsCell(w,x,z,o,n,g,m,true);
 }
 extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){

@@ -74,6 +74,41 @@ int main(){
     assert(nyc_world_drive_stats(empty).blocked==NYC_DRIVE_NO_GROUND);
     nyc_world_destroy(empty);nyc_world_destroy(car);
     std::cout<<"V8 driving: readiness, swept obstacle, reverse, eviction, missing ground PASS\\n";
+    // Surveyed domain: explicitly admit an uphill plane at a nonzero datum.
+    // Legacy admission remains flat-only and cannot accidentally accept elevated structures.
+    auto slopeGround=[](int x,int z){
+        float a=float(x*64),b=float(z*64);
+        auto h=[](float q){return 20.0f-q*.125f;};
+        return std::array<NYCGroundTriangle,2>{{{a,h(b),b,a+64,h(b+64),b+64,a+64,h(b),b},{a,h(b),b,a,h(b+64),b+64,a+64,h(b+64),b+64}}};
+    };
+    auto*hill=nyc_world_create();assert(hill);
+    for(int x=-1;x<=1;++x)for(int z=-2;z<=1;++z){
+        auto g=slopeGround(x,z);
+        assert(nyc_world_set_surveyed_physics_cell(hill,x,z,nullptr,0,g.data(),2));
+    }
+    assert(nyc_world_probe_drive(hill,0,0).ready);
+    assert(std::abs(nyc_world_probe_drive(hill,0,-16).groundY-22)<1e-6);
+    assert(std::abs(nyc_world_probe_drive(hill,0,16).groundY-18)<1e-6);
+    auto badGround=slopeGround(0,0);badGround[0].ax=-1;
+    assert(!nyc_world_set_surveyed_physics_cell(hill,0,0,nullptr,0,badGround.data(),2));
+    assert(std::abs(nyc_world_probe_drive(hill,0,0).groundY-20)<1e-6);
+    auto oldGround=slopeGround(1,1);
+    assert(nyc_world_set_physics_cell(hill,1,1,nullptr,0,oldGround.data(),2));
+    assert(nyc_world_probe_drive(hill,80,80).blocked==NYC_DRIVE_NO_GROUND);
+    nyc_world_reset_walk(hill,0);
+    for(int i=0;i<180;++i)nyc_world_walk_step(hill,0,-1,1.0/60);
+    auto hs=nyc_world_stats(hill);auto ws=nyc_world_walk_stats(hill);
+    assert(hs.z<-8&&ws.ready&&ws.groundY>21);
+    assert(std::abs(ws.groundY-(20-hs.z*.125))<1e-5);
+    for(int i=0;i<180;++i)nyc_world_walk_step(hill,0,1,1.0/60);
+    assert(nyc_world_walk_stats(hill).groundY<ws.groundY-1);
+    nyc_world_reset_drive(hill,0);
+    for(int i=0;i<120;++i)nyc_world_drive_surface(hill,0,.5,0,0,0,1.0/60);
+    auto sd=nyc_world_drive_stats(hill);auto ss=nyc_world_stats(hill);
+    assert(sd.ready&&ss.z< -2&&std::abs(sd.groundY-(20-ss.z*.125))<1e-5);
+    assert(nyc_world_drive_dynamics(hill).contacts==15);
+    nyc_world_destroy(hill);
+    std::cout<<"V15 surveyed ground: legacy isolation, atomic invalid rejection, walking and driving elevation PASS\\n";
     // Two moving NPC envelopes sandwich a stopped sedan. Holding a drive
     // command must permit bounded separating contact correction, never
     // disable collision checks or require resetting the world.

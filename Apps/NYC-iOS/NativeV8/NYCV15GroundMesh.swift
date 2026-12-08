@@ -32,6 +32,17 @@ struct V15GroundMesh {
         }}
         triangles=output;missingQuads=missing
     }
+    /// World-space Float vertices shared by the native collision adapter and future
+    /// render upload. Use the same quantized positions, not a second height sampler.
+    func worldTriangleVertices()->[SIMD3<Float>]{
+        let origin=SIMD3(Double(cellX*64),0,Double(cellZ*64))
+        return triangles.flatMap{triangle in
+            [triangle.a,triangle.b,triangle.c].map{p in
+                let q=p+origin
+                return SIMD3(Float(q.x),Float(q.y),Float(q.z))
+            }
+        }
+    }
     /// Height on the identical piecewise-planar mesh, not bilinear DEM interpolation.
     /// At exact grid boundaries try neighboring valid quads rather than inventing ground.
     func height(worldX x:Double,worldZ z:Double)->Double?{
