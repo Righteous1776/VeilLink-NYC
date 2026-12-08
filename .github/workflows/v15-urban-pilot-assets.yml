@@ -1,14 +1,5 @@
 name: V15 graded urban district resources (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15_urban_mesh.py'
-      - 'Tools/WorldCompiler/build_v15_urban_pilot.py'
-      - 'Tools/WorldCompiler/test_v15_urban_mesh.py'
-      - 'Tools/WorldCompiler/verify_v15_urban_pilot.py'
-      - 'Tests/Native/V15UrbanPilot.cpp'
-      - '.github/workflows/v15-urban-pilot-assets.yml'
   workflow_dispatch:
 permissions:
   contents: read

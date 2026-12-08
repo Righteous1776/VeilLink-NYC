@@ -1,0 +1,46 @@
+name: V15 main-world source coverage audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_main_world_coverage.py'
+      - '.github/workflows/v15-production-coverage.yml'
+  workflow_dispatch:
+    inputs:
+      district_run:
+        description: "Previously verified district asset run"
+        type: string
+        default: "48003212542"
+      district_artifact:
+        description: "Verified district artifact name"
+        type: string
+        default: "v15-slope-street-pilot"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'shapely>=2.1,<2.2' 'numpy>=1.26,<3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.district_artifact || 'v15-slope-street-pilot' }}
+          run-id: ${{ inputs.district_run || '48003212542' }}
+          github-token: ${{ github.token }}
+          path: Build/V15VerifiedDistrict
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/V14VerifiedWorld
+      - run: python3 Tools/WorldCompiler/audit_v15_main_world_coverage.py Build/V14VerifiedWorld Build/V15VerifiedDistrict Build/V15Coverage/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-production-source-coverage
+          path: Build/V15Coverage/
+          if-no-files-found: error
+          retention-days: 14
