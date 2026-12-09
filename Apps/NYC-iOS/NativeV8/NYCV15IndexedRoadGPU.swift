@@ -20,7 +20,17 @@ final class V15IndexedRoadGPU{
     let pipeline:MTLRenderPipelineState
     let triangles:Int
     var allocatedBytes:Int{pages.reduce(0){$0+$1.allocatedBytes}}
-    init(cell:V15IndexedRoadCell,device:MTLDevice,color:MTLPixelFormat,depth:MTLPixelFormat,limit:Int)throws{
+    convenience init(cell:V15IndexedRoadCell,device:MTLDevice,color:MTLPixelFormat,depth:MTLPixelFormat,limit:Int)throws{
+        try self.init(device:device,color:color,depth:depth,limit:limit){accept in
+            for p in cell.pages{try accept(p)}
+            return cell.triangles
+        }
+    }
+    /// The producer stages one validated page at a time and returns the
+    /// expected triangle total only after all source identities pass.
+    /// A throwing producer drops all unpublished Metal buffers.
+    init(device:MTLDevice,color:MTLPixelFormat,depth:MTLPixelFormat,limit:Int,
+         produce:(_ accept:(V15IndexedRoadPage)throws->Void)throws->Int)throws{
         guard limit>0,let library=device.makeDefaultLibrary(),
               let v=library.makeFunction(name:"nycV15IndexedRoadVertex"),
               let f=library.makeFunction(name:"nycV15IndexedRoadFragment") else{throw Invalid.pipeline}
@@ -36,14 +46,14 @@ final class V15IndexedRoadGPU{
             return b
         }
         var rows=[Page](),charge=0
-        for p in cell.pages{
+        let expected=try produce{p in
             let row=try Page(positions:upload(p.positions),attributes:upload(p.attributes),
                              indices:upload(p.indices),materials:upload(p.materials),triangles:p.triangles)
             guard row.allocatedBytes<=limit-charge else{throw Invalid.budget}
             charge+=row.allocatedBytes;rows.append(row)
         }
-        guard !rows.isEmpty,rows.reduce(0,{$0+$1.triangles})==cell.triangles else{throw Invalid.allocation}
-        pages=rows;triangles=cell.triangles
+        guard !rows.isEmpty,expected>0,rows.reduce(0,{$0+$1.triangles})==expected else{throw Invalid.allocation}
+        pages=rows;triangles=expected
     }
     func draw(encoder:MTLRenderCommandEncoder,matrix:simd_float4x4){
         var u=Uniform(matrix:matrix)

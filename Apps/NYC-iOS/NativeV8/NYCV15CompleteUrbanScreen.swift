@@ -19,14 +19,14 @@ private final class V15CompleteUrbanGPUCell {
     var triangles:Int{road.triangles+contextTriangles+foundationTriangles}
     var bytes:Int{road.allocatedBytes+(context?.allocatedSize ?? 0)+(foundation?.allocatedSize ?? 0)}
 
-    init(cell:V15CompleteUrbanCell,device:MTLDevice,color:MTLPixelFormat,
-         depth:MTLPixelFormat,limit:Int)throws{
+    init(cell:V15CompleteUrbanStreamCell,road:V15IndexedRoadGPU,device:MTLDevice,limit:Int)throws{
         id=cell.id;terrainRevision=cell.terrainRevision
         contextTriangles=cell.contextTriangles;foundationTriangles=cell.foundationTriangles
         buildingTriangles=cell.buildingTriangles;padTriangles=cell.padTriangles
         guard cell.context.count==contextTriangles*48,cell.foundation.count==foundationTriangles*48,
               buildingTriangles+padTriangles==foundationTriangles,limit>0 else{throw Invalid.geometry}
-        road=try V15IndexedRoadGPU(cell:cell.road,device:device,color:color,depth:depth,limit:limit)
+        guard road.triangles==cell.road.triangles else{throw Invalid.geometry}
+        self.road=road
         func upload(_ data:Data)throws->MTLBuffer?{
             if data.isEmpty{return nil}
             guard let result=data.withUnsafeBytes({p -> MTLBuffer? in
@@ -71,17 +71,26 @@ private struct V15CompleteUrbanPrepared {
             air.count*MemoryLayout<NYCAirObstacle>.stride
     }
 
-    init(cell:V15CompleteUrbanCell,device:MTLDevice,color:MTLPixelFormat,
+    init(pack:V15CompleteUrbanPack,terrainRevision:String,device:MTLDevice,color:MTLPixelFormat,
          depth:MTLPixelFormat,ticket:V15RoadStreamLedger.Load)throws{
-        guard cell.id==ticket.key.cell,cell.requestModelBytes==ticket.reservation,
+        var decoded:V15CompleteUrbanStreamCell?
+        let road=try V15IndexedRoadGPU(device:device,color:color,depth:depth,limit:ticket.finalLimit){accept in
+            guard let cell=try pack.loadStreaming(ticket.key.cell,visit:accept),
+                  cell.terrainRevision==terrainRevision else{
+                throw V15CompleteUrbanGPUCell.Invalid.geometry
+            }
+            decoded=cell
+            return cell.road.triangles
+        }
+        guard let cell=decoded,cell.id==ticket.key.cell,cell.requestModelBytes==ticket.reservation,
               cell.residentModelBytes==ticket.finalLimit else{throw V15CompleteUrbanGPUCell.Invalid.budget}
-        gpu=try V15CompleteUrbanGPUCell(cell:cell,device:device,color:color,depth:depth,limit:ticket.finalLimit)
-        contact=cell.road.contact;contactTriangles=cell.contactTriangles
+        gpu=try V15CompleteUrbanGPUCell(cell:cell,road:road,device:device,limit:ticket.finalLimit)
+        contact=cell.contact;contactTriangles=cell.road.contactTriangles
         ground=cell.boxes.map{NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw)}
         air=cell.air.map{NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
             halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY)}
         guard contact.count==contactTriangles*36,contactTriangles>0,
-              gpu.bytes+cell.payloadBytes+stagingBytes-contact.count<=ticket.reservation else{
+              gpu.bytes+cell.remainingCPUBytes+stagingBytes-contact.count<=ticket.reservation else{
             throw V15CompleteUrbanGPUCell.Invalid.budget
         }
     }
@@ -253,10 +262,8 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
         guard let pack,let spec=specs[ticket.key.cell] else{throw Invalid.pack}
         let color=view.colorPixelFormat,depth=view.depthStencilPixelFormat
         guard worker.begin(token:ticket.token,work:{
-            guard let cell=try pack.load(ticket.key.cell),cell.terrainRevision==spec.terrainRevision else{
-                throw Invalid.pack
-            }
-            return try V15CompleteUrbanPrepared(cell:cell,device:device,color:color,depth:depth,ticket:ticket)
+            try V15CompleteUrbanPrepared(pack:pack,terrainRevision:spec.terrainRevision,
+                device:device,color:color,depth:depth,ticket:ticket)
         }) else{throw Invalid.ownership}
     }
 
