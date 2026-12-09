@@ -109,6 +109,7 @@ final class V15WalkerRenderer{
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
     }
+    func reset(){motion.removeAll(keepingCapacity:true);previousLOD.removeAll(keepingCapacity:true)}
     func draw(family:V15WalkerFamily,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],dt:Double)->(Set<UInt32>,Int){
         let eligible=poses.filter{!$0.inTransit && abs($0.elevation)<0.001 && $0.speed<2.4}
         let requests=eligible.map{V15WalkerLODPolicy.Request(id:$0.id,distance:hypot($0.x-Double(params.x),$0.z-Double(params.y)))}

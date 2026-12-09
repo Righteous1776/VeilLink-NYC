@@ -22,7 +22,6 @@ private final class V10PersonAssets{
     let index:V10PersonIndex.Person
     let authoredGait:V14GaitCurves?
     let authoredTurns:V14TurnCurves?
-    let walker:V15WalkerFamily?
     init(device:MTLDevice,directory:URL)throws{
         let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
         let idx=decoded.person,ri=decoded.ride
@@ -50,7 +49,6 @@ private final class V10PersonAssets{
         guard hi.vertices>0,hi.vertices<=200_000,hi.vertices%3==0,hi.bytes==hi.vertices*48 else{throw V8PackError.invalid("Helicopter layout")}
         helicopter=try load("helicopter.bin",hi.bytes,hi.sha256);helicopterVertices=hi.vertices
         index=idx;rideIndex=ri
-        walker=try? V15WalkerFamily(device:device,root:directory.appendingPathComponent("V15Walker",isDirectory:true))
         let root=directory.appendingPathComponent("V14Motion",isDirectory:true)
         let gaitURL=root.appendingPathComponent("GAIT.json")
         if FileManager.default.fileExists(atPath:gaitURL.path){
@@ -84,6 +82,8 @@ final class V10PersonRenderer{
     private let ridePipeline:MTLRenderPipelineState
     private let crowdPipeline,crowdIKPipeline:MTLRenderPipelineState
     private let sourceWalker:V15WalkerRenderer?
+    private let walkerLoader:V13BootstrapLoader<V15WalkerFamily>?
+    private var walkerFamily:V15WalkerFamily?
     private var crowdRigs=[UInt32:V13PlantedRig]()
     private let flightPipeline,flightCockpitPipeline:MTLRenderPipelineState
     private let loader:V13BootstrapLoader<V10PersonAssets>
@@ -96,13 +96,14 @@ final class V10PersonRenderer{
     private(set) var landedGain:Float=0
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
-    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length+(a.walker?.bytes ?? 0)}
+    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length+(walkerFamily?.bytes ?? 0)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV13DetailedActorFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
-        sourceWalker=try? V15WalkerRenderer(device:device,library:library,depth:depth)
+        let importedRenderer=try? V15WalkerRenderer(device:device,library:library,depth:depth)
+        sourceWalker=importedRenderer
         guard let crowdVS=library.makeFunction(name:"nycV12CrowdVertex") else{throw V8PackError.invalid("Crowd shader")}
         d.vertexFunction=crowdVS;crowdPipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let liveVS=library.makeFunction(name:"nycV13CrowdIKVertex") else{throw V8PackError.invalid("Crowd IK shader")}
@@ -123,11 +124,13 @@ final class V10PersonRenderer{
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
-            Result{
-                let base=try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])
-                return base+(FileManager.default.fileExists(atPath:directory.appendingPathComponent("V15Walker/WALKER.json").path) ? V15WalkerFamily.budget*2:0)
-            }
+            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])}
         },admit:nil,trackedAdmit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
+        let root=directory.appendingPathComponent("V15Walker",isDirectory:true)
+        if importedRenderer != nil,reserve != nil,
+           FileManager.default.fileExists(atPath:root.appendingPathComponent("WALKER.json").path){
+            walkerLoader=V13BootstrapLoader(candidate:true,estimate:{.success(V15WalkerFamily.budget*2)},admit:nil,trackedAdmit:admission,load:{Result{try V15WalkerFamily(device:device,root:root)}})
+        }else{walkerLoader=nil}
         _=loader.poll()
     }
     func serviceBootstrap(){
@@ -188,10 +191,19 @@ final class V10PersonRenderer{
                   abs(p.x)<=100000,abs(p.z)<=100000,p.speed>=0,p.distance>=0 else{return false}
             return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))) && seen.insert(p.id).inserted
         }
+        // A separate optional job starts only after the legacy actor assets
+        // and actual resident street actors are ready. A denied allocation
+        // cannot hold the startup ready flag hostage.
+        if let result=walkerLoader?.poll(allowStart:mode.w<0.5 && !resident.isEmpty){
+            switch result{
+            case .success(let family):walkerFamily=family
+            case .failure(let error):print("V15_WALKER_OPTIONAL_REJECTED",error)
+            }
+        }
         let replacement:(Set<UInt32>,Int)
-        if let walker=a.walker,let sourceWalker,mode.w<0.5{
+        if let walker=walkerFamily,let sourceWalker,mode.w<0.5{
             replacement=sourceWalker.draw(family:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt)
-        }else{replacement=([],0)}
+        }else{sourceWalker?.reset();replacement=([],0)}
         let eligible=resident.filter{!replacement.0.contains($0.id)}
         // Elevated boarding/onboard actors retain the existing clip path;
         // their surface moves with the bus, not the world-space sidewalk.
