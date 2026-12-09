@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum V15CosmosSection: String, CaseIterable {
-    case chart, exhibit, equipment, archive, gallery, concepts
+    case chart, exhibit, equipment, archive, gallery, concepts, lumen
     func title(_ chinese: Bool) -> String {
         switch self {
         case .chart: return chinese ? "星图" : "Chart"
@@ -10,6 +10,7 @@ enum V15CosmosSection: String, CaseIterable {
         case .archive: return chinese ? "档案" : "Archive"
         case .gallery: return chinese ? "3D 展馆" : "3D Gallery"
         case .concepts: return chinese ? "概念档案" : "Concepts"
+        case .lumen: return chinese ? "光谱竞技" : "Lumen"
         }
     }
     var symbol: String {
@@ -20,6 +21,7 @@ enum V15CosmosSection: String, CaseIterable {
         case .archive: return "books.vertical"
         case .gallery: return "cube"
         case .concepts: return "square.stack.3d.up"
+        case .lumen: return "square.grid.3x3"
         }
     }
 }
@@ -44,6 +46,7 @@ struct V15CosmosPanel: View {
                 case .archive: archive(snapshot,catalog:catalog)
                 case .gallery: V15GalleryPanel(chinese:chinese)
                 case .concepts: V15ArchivePanel(discoveries:snapshot.profile.discoveries.count,chinese:chinese)
+                case .lumen: V15LumenPanel(chinese:chinese)
                 }
                 if let fault = model.fault {
                     Label(V15CosmosCopy.fault(fault,chinese:chinese),systemImage:"exclamationmark.circle")

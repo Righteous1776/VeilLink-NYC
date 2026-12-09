@@ -62,9 +62,14 @@ enum V15ArchiveGeometry {
         .init(radiusX:x,radiusY:y,angle:angle,shade:shade)
     }
     private static func dots(count: Int, radius: Double, shift: Double = 0) -> [V15ArchiveDot] {
-        (0..<count).map { i in
-            .init(point:.radial(radius,shift + Double(i)*2*Double.pi/Double(count)),
-                  size:i%3 == 0 ? 0.028:0.015,shade:i%3 == 0 ? 0.9:0.55)
+        guard count > 0 else { return [] }
+        let increment = 2.0 * Double.pi / Double(count)
+        return (0..<count).map { i -> V15ArchiveDot in
+            let angle = shift + Double(i) * increment
+            let point = V15ArchivePoint.radial(radius,angle)
+            let major = i % 3 == 0
+            return V15ArchiveDot(point:point,size:major ? 0.028 : 0.015,
+                                 shade:major ? 0.9 : 0.55)
         }
     }
     static func build(_ form: V15ArchiveForm) -> V15ArchiveArtwork {
