@@ -97,7 +97,7 @@ final class V15IndexedRoadPack{
         var w=v.littleEndian
         withUnsafeBytes(of:&w){d.append(contentsOf:$0)}
     }
-    init(directory:URL,parentManifest:URL,verify:((Data,String)->Bool)?=nil)throws{
+    init(directory:URL,parentManifest:URL,completeCells:Bool=false,verify:((Data,String)->Bool)?=nil)throws{
         let check=verify ?? Self.hash
         let i=try JSONDecoder().decode(Index.self,from:Self.read(directory.appendingPathComponent("indexed.json"),8*1024*1024))
         guard i.schema=="nyc-v15-indexed-curve-roads.v1",i.status=="candidate-not-active",
@@ -105,7 +105,7 @@ final class V15IndexedRoadPack{
         let parent=try Self.read(parentManifest,8*1024*1024)
         guard check(parent,i.sourceRoadSHA256) else{throw Invalid.digest}
         let p=try JSONDecoder().decode(Parent.self,from:parent)
-        guard p.schema=="nyc-v15-curve-roads.v1",p.status=="candidate-not-active",p.triangleLimit==131072,
+        guard p.schema==(completeCells ? "nyc-v15-complete-curve-roads.v1":"nyc-v15-curve-roads.v1"),p.status=="candidate-not-active",p.triangleLimit==131072,
               p.visualTriangleLimit==262144,p.cells.count==81,p.triangles==i.triangles else{throw Invalid.manifest}
         let mat=try Self.read(directory.appendingPathComponent("materials.json"),8*1024*1024)
         guard check(mat,i.materialTableSHA256) else{throw Invalid.digest}
