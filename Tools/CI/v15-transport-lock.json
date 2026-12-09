@@ -1,0 +1,498 @@
+{
+  "schema": 1,
+  "stagingCommit": "9687180c5d3c71562059e5bb9ef8c6aff6a208ec",
+  "archives": [
+    {
+      "file": "V15_TRANSPORT_SOURCE_RAIL.zip",
+      "bytes": 13291324,
+      "sha256": "c1dc81a729768d176c6142cf66c94379ed1b0aa8e8201e06ffa998b8000ccb4a",
+      "assets": [
+        {
+          "id": "diesel-locomotive",
+          "purpose": "locomotive",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "diesel-locomotive/lod0.glb",
+              "bytes": 2718376,
+              "sha256": "cce406b8158e43b4d91edf6f1782a65004e3b600bb0588d118b234824312b69e",
+              "meshCount": 14,
+              "materialCount": 7,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "diesel-locomotive/lod1.glb",
+              "bytes": 1076932,
+              "sha256": "a9012bb956c067a753fd912e80d5d155cbf4af4701ca5d429c48a47f03cd683b",
+              "meshCount": 14,
+              "materialCount": 7,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "diesel-locomotive/lod2.glb",
+              "bytes": 220552,
+              "sha256": "bb78888dfb3506b51eaafadd2b08cc58acd8694bd46af8349e39e92ccdde79c0",
+              "meshCount": 14,
+              "materialCount": 4,
+              "embeddedImageCount": 2,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "passenger-coach",
+          "purpose": "passenger coach",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "passenger-coach/lod0.glb",
+              "bytes": 2909872,
+              "sha256": "d3d83ade23724e0da562355b82cd28c864cd699384c4b922a82b43e844140565",
+              "meshCount": 16,
+              "materialCount": 4,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "passenger-coach/lod1.glb",
+              "bytes": 1153808,
+              "sha256": "fe2cffa2265d56197fb77d39b495ccd97f6227f0f13e9650bda206d4910cf0c6",
+              "meshCount": 16,
+              "materialCount": 4,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "passenger-coach/lod2.glb",
+              "bytes": 218856,
+              "sha256": "b9ad97432e3463c24fcd7f3af12277202c1d935cfa970a7c20fee12225986432",
+              "meshCount": 16,
+              "materialCount": 4,
+              "embeddedImageCount": 2,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "metro-train-car",
+          "purpose": "generic subway car",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "metro-train-car/lod0.glb",
+              "bytes": 2791688,
+              "sha256": "4f35f9bf619b5f4e72743e14d86dc75f72f4e2b0e3614313e30c239b0323c6ab",
+              "meshCount": 34,
+              "materialCount": 7,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "metro-train-car/lod1.glb",
+              "bytes": 1133520,
+              "sha256": "1f1f057a56cb11a9d1d7953577a40fb6e0c90600a0f37a7b59bb077f47ca3701",
+              "meshCount": 34,
+              "materialCount": 7,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "metro-train-car/lod2.glb",
+              "bytes": 245156,
+              "sha256": "a3e805c15c7cbefd764e0511d43ac4f69acf7cf7457f51bbb1a43db77ccb79a4",
+              "meshCount": 34,
+              "materialCount": 6,
+              "embeddedImageCount": 2,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "rail-track-straight",
+          "purpose": "straight rail section",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "rail-track-straight/lod0.glb",
+              "bytes": 998460,
+              "sha256": "21f1a3025dc722c7463e67c0113cc7fbe1c2254606065e50de91d33d34e412ae",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "rail-track-straight/lod1.glb",
+              "bytes": 310928,
+              "sha256": "ce4e0ca2b898d553febe65d237f286602a1e672f97bada9482bc4ec090e81a56",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "rail-track-straight/lod2.glb",
+              "bytes": 95568,
+              "sha256": "eb44bb388731619cebf1c3e977575188977e1b96569633a0b0721d9c13c0b0e1",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "rail-track-curve",
+          "purpose": "curved rail section",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "rail-track-curve/lod0.glb",
+              "bytes": 1499004,
+              "sha256": "2ee8aa1c960769b8c7c14b92d57a260b151fb7d598216ed9602ab3bcab46f20d",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "rail-track-curve/lod1.glb",
+              "bytes": 424720,
+              "sha256": "a9e0335b0da95c981bf47465e4deb04193c4413a864efc2c9cf94e2492f54a1a",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "rail-track-curve/lod2.glb",
+              "bytes": 129124,
+              "sha256": "d3c6631613bdc771b8c2d47a63c5af32b64616b6e4b07420c735d6f56ccb2949",
+              "meshCount": 1,
+              "materialCount": 3,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "V15_TRANSPORT_SOURCE_ROAD.zip",
+      "bytes": 14106257,
+      "sha256": "bf26181117ea29ecb6fa0505b4a5265b7974b9e59751a879003d435ff8f398f1",
+      "assets": [
+        {
+          "id": "electric-gt",
+          "purpose": "sports grand tourer",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "electric-gt/lod0.glb",
+              "bytes": 2271860,
+              "sha256": "2e436afb1791544717627c2f2a2089292c2c804bacb494bddf5dd86f091533e8",
+              "meshCount": 17,
+              "materialCount": 22,
+              "embeddedImageCount": 4,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "electric-gt/lod1.glb",
+              "bytes": 827560,
+              "sha256": "3cc3e0028fb7fec0fd50f59715550a587cd67e609cb4b4fd9391734377aaec81",
+              "meshCount": 17,
+              "materialCount": 22,
+              "embeddedImageCount": 4,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "electric-gt/lod2.glb",
+              "bytes": 114892,
+              "sha256": "0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837",
+              "meshCount": 16,
+              "materialCount": 17,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "muscle-car",
+          "purpose": "American muscle car",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "muscle-car/lod0.glb",
+              "bytes": 1656504,
+              "sha256": "ecf099c15c25ef42f42d5778932b2907307d03468c9abd86776c83db1f69c12d",
+              "meshCount": 22,
+              "materialCount": 29,
+              "embeddedImageCount": 2,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "muscle-car/lod1.glb",
+              "bytes": 310236,
+              "sha256": "51c027d41d8a07be99491784f1157f5f73c18f6a478cb11868c30d47b49e79ed",
+              "meshCount": 22,
+              "materialCount": 25,
+              "embeddedImageCount": 2,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "muscle-car/lod2.glb",
+              "bytes": 116064,
+              "sha256": "b6be8eecc7b9ca2984af4d3393955e74fc2a9ed98f9ac6201a57eab9f2d9da39",
+              "meshCount": 19,
+              "materialCount": 19,
+              "embeddedImageCount": 1,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "supercar",
+          "purpose": "mid-engine supercar",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "supercar/lod0.glb",
+              "bytes": 6942580,
+              "sha256": "60b2270427220e045af1fa8368b9107021c473178045eb8fa2395698b4e183ab",
+              "meshCount": 23,
+              "materialCount": 34,
+              "embeddedImageCount": 11,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu",
+                "KHR_texture_transform"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "supercar/lod1.glb",
+              "bytes": 2015316,
+              "sha256": "7c43eb11cbd921c9c23b6767c0b0d94f7084dff76680479bec94c7cb0bde5dd9",
+              "meshCount": 23,
+              "materialCount": 34,
+              "embeddedImageCount": 11,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu",
+                "KHR_texture_transform"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "supercar/lod2.glb",
+              "bytes": 332728,
+              "sha256": "9278523285d0eca3f14025ed2ca4108474803313ff90dfbf7ce63a3c2c8cf5e1",
+              "meshCount": 19,
+              "materialCount": 26,
+              "embeddedImageCount": 9,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu",
+                "KHR_texture_transform"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "formula-car",
+          "purpose": "generic open-wheel formula car",
+          "provider": "tevy",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "formula-car/lod0.glb",
+              "bytes": 1206256,
+              "sha256": "2ab5f663afa09effe72e049c60f00f3e06d488f0007ba628f53d06c56ea98722",
+              "meshCount": 9,
+              "materialCount": 28,
+              "embeddedImageCount": 4,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 1,
+              "path": "formula-car/lod1.glb",
+              "bytes": 495816,
+              "sha256": "0634fd22f26d8802d657e796e224b2ab6c867e87f21e40ca506f787d734b5846",
+              "meshCount": 9,
+              "materialCount": 28,
+              "embeddedImageCount": 4,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            },
+            {
+              "lod": 2,
+              "path": "formula-car/lod2.glb",
+              "bytes": 164200,
+              "sha256": "a5afc0c2888a2a1f9f6b9324448362896157172e1c6f2b9fb3c57e00425818ed",
+              "meshCount": 9,
+              "materialCount": 17,
+              "embeddedImageCount": 3,
+              "requiredExtensions": [
+                "EXT_meshopt_compression",
+                "KHR_mesh_quantization",
+                "KHR_texture_basisu"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "V15_CYBERTRUCK_STYLE_PICKUP.zip",
+      "bytes": 1448808,
+      "sha256": "973a379eb9cdb890d63f658e6eb6be0da9bfe50720314ccda4b977b5c08e5972",
+      "assets": [
+        {
+          "id": "futuristic-electric-pickup",
+          "purpose": "Cybertruck-style electric pickup",
+          "provider": "Mint",
+          "license": "CC0-1.0",
+          "variants": [
+            {
+              "lod": 0,
+              "path": "futuristic-electric-pickup.glb",
+              "bytes": 1448008,
+              "sha256": "304caa308fcedf3650eb9786ebf9274ff86e3f2333f102a3322c7c12a7076a9c",
+              "meshCount": 1,
+              "materialCount": 1,
+              "embeddedImageCount": 3,
+              "requiredExtensions": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

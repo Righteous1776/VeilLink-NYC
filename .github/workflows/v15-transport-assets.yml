@@ -1,0 +1,44 @@
+name: V15 Transport Asset Conversion
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-transport-assets.yml'
+      - 'Tools/CI/*v15-transport*'
+      - 'Tests/Native/TransportAssetHarness/**'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift'
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 9687180c5d3c71562059e5bb9ef8c6aff6a208ec
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_TRANSPORT_SOURCE_RAIL.zip
+            third_party/asset_staging/V15_TRANSPORT_SOURCE_ROAD.zip
+            third_party/asset_staging/V15_CYBERTRUCK_STYLE_PICKUP.zip
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 Tools/CI/prepare-v15-transport.py staging/third_party/asset_staging Build/V15TransportSource
+      - run: node Tools/CI/convert-v15-transport.mjs Build/V15TransportSource Build/V15Transport
+      - name: Validate real converted native index
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Tests/Native/TransportAssetHarness/main.swift -o /tmp/v15-transport
+          /tmp/v15-transport Build/V15Transport
+      - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Transport
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Transport-Converted
+          path: Build/V15Transport/
+          if-no-files-found: error
+          retention-days: 7
