@@ -32,6 +32,16 @@ struct V15IndexedRoadCell{
     // This is not an on-device measured allocation.
     var charge:Int{renderBytes*2+contact.count*2+contactTriangles*24}
 }
+/// Fixed-width key replaces per-vertex Data allocation while preserving
+/// exact equality over every position, RGB, normal and UV bit.
+private struct V15RoadVertexKey:Hashable{
+    let a,b,c,d,e,f,g:UInt32
+}
+struct V15IndexedRoadStreamReceipt:Equatable{
+    let id:V8CellID
+    let triangles,contactTriangles,vertices,pageCount,renderBytes:Int
+    let revision:String
+}
 final class V15IndexedRoadPack{
     enum Invalid:Error{case manifest,digest,extent,vertex,index,material,geometry,contact}
     private struct Parent:Decodable{
@@ -159,28 +169,55 @@ final class V15IndexedRoadPack{
     /// For an independently owned native contact layer. Counts and hashes
     /// are still checked; contact bytes are intentionally not materialized.
     func loadRenderOnly(_ id:V8CellID)throws->V15IndexedRoadCell?{try decode(id,includeContact:false)}
-    private func decode(_ id:V8CellID,includeContact:Bool)throws->V15IndexedRoadCell?{
+    /// Each verified page is handed to a staging owner and immediately
+    /// discarded by the decoder. Publication is forbidden until the
+    /// final geometry and independently expected contact hash both pass.
+    func visitValidatedPages(_ id:V8CellID,expectedContactSHA256:String,
+                             _ visit:(V15IndexedRoadPage)throws->Void)throws->V15IndexedRoadStreamReceipt?{
+        guard Self.validHash(expectedContactSHA256) else{throw Invalid.digest}
+        var count=0,vertices=0,bytes=0
+        let result=try withoutActuallyEscaping(visit){callback in
+            try decode(id,includeContact:false,contactDigest:expectedContactSHA256,visitor:{page in
+                try callback(page)
+                count+=1;vertices+=page.vertices;bytes+=page.bytes
+            })
+        }
+        guard let result else{return nil}
+        guard result.pages.isEmpty,result.contact.isEmpty,count>0 else{throw Invalid.extent}
+        return .init(id:id,triangles:result.triangles,contactTriangles:result.contactTriangles,
+                     vertices:vertices,pageCount:count,renderBytes:bytes,revision:result.revision)
+    }
+    private func decode(_ id:V8CellID,includeContact:Bool,contactDigest:String?=nil,
+                        visitor:((V15IndexedRoadPage)throws->Void)?=nil)throws->V15IndexedRoadCell?{
         guard let row=rows[id],let old=parents[id] else{throw Invalid.manifest}
         if row.status=="review"{return nil}
         guard let entries=row.pages,let total=row.triangles,let digest=row.sourceGeometrySHA256,let contactCount=old.contactTriangles else{throw Invalid.manifest}
         var pages=[V15IndexedRoadPage](),contact=Data(capacity:includeContact ? contactCount*36:0),world=Data(capacity:incrementalWorldHash ? 0:total*36)
-        var contactSeen=0,worldBytes=0
+        var contactSeen=0,worldBytes=0,hashedContactBytes=0
+        // The injectable Linux verification path retains one aggregate
+        // byte buffer. The production CryptoKit path retains only a page.
+        var fallbackContact=Data()
         #if canImport(CryptoKit)
-        var worldHash=SHA256()
+        var worldHash=SHA256(),contactHash=SHA256()
         #endif
         let ox=Float(id.x)*64,oz=Float(id.z)*64
         for e in entries{
             var worldPage=Data(capacity:e.triangles*36)
+            var contactPage=Data(capacity:contactDigest==nil ? 0:e.triangles*36)
             let raw=try Self.read(directory.appendingPathComponent(e.file),2*1024*1024)
             guard raw.count==e.bytes,verify(raw,e.sha256),raw.prefix(8)==Data("NYCIDX01".utf8),
                   Int32(bitPattern:Self.word(raw,8))==id.x,Int32(bitPattern:Self.word(raw,12))==id.z,
                   Int(Self.word(raw,16))==e.page,Int(Self.word(raw,20))==e.triangles,
                   Int(Self.word(raw,24))==e.vertices,Self.word(raw,28)==0 else{throw Invalid.digest}
             var p=Data(capacity:e.vertices*16),a=Data(capacity:e.vertices*12)
-            var unique=Set<Data>()
+            var unique=Set<V15RoadVertexKey>()
+            unique.reserveCapacity(e.vertices)
             for i in 0..<e.vertices{
                 let at=32+i*28
-                guard unique.insert(raw.subdata(in:at..<at+28)).inserted else{throw Invalid.vertex}
+                let key=V15RoadVertexKey(a:Self.word(raw,at),b:Self.word(raw,at+4),
+                    c:Self.word(raw,at+8),d:Self.word(raw,at+12),e:Self.word(raw,at+16),
+                    f:Self.word(raw,at+20),g:Self.word(raw,at+24))
+                guard unique.insert(key).inserted else{throw Invalid.vertex}
                 let x=Float(bitPattern:Self.word(raw,at)),y=Float(bitPattern:Self.word(raw,at+4)),
                     z=Float(bitPattern:Self.word(raw,at+8)),rgb=Float(bitPattern:Self.word(raw,at+12))
                 let normal=Self.word(raw,at+16),u=Float(bitPattern:Self.word(raw,at+20)),v=Float(bitPattern:Self.word(raw,at+24))
@@ -217,6 +254,7 @@ final class V15IndexedRoadPack{
                     for component in [q.x,q.y,q.z]{
                         Self.appendWord(&worldPage,component.bitPattern)
                         if solid && includeContact{Self.appendWord(&contact,component.bitPattern)}
+                        if solid && contactDigest != nil{Self.appendWord(&contactPage,component.bitPattern)}
                     }
                 }
             }
@@ -231,7 +269,16 @@ final class V15IndexedRoadPack{
             #else
             world.append(worldPage)
             #endif
-            pages.append(page)
+            if contactDigest != nil{
+                hashedContactBytes+=contactPage.count
+                #if canImport(CryptoKit)
+                if incrementalWorldHash{contactHash.update(data:contactPage)}
+                else{fallbackContact.append(contactPage)}
+                #else
+                fallbackContact.append(contactPage)
+                #endif
+            }
+            if let visitor{try visitor(page)}else{pages.append(page)}
         }
         guard worldBytes==total*36 else{throw Invalid.geometry}
         #if canImport(CryptoKit)
@@ -244,6 +291,18 @@ final class V15IndexedRoadPack{
         guard verify(world,digest) else{throw Invalid.geometry}
         #endif
         guard contactSeen==contactCount,contact.count==(includeContact ? contactCount*36:0) else{throw Invalid.contact}
+        if let contactDigest{
+            guard hashedContactBytes==contactCount*36 else{throw Invalid.contact}
+            #if canImport(CryptoKit)
+            if incrementalWorldHash{
+                guard contactHash.finalize().map({String(format:"%02x",$0)}).joined()==contactDigest else{throw Invalid.contact}
+            }else{
+                guard verify(fallbackContact,contactDigest) else{throw Invalid.contact}
+            }
+            #else
+            guard verify(fallbackContact,contactDigest) else{throw Invalid.contact}
+            #endif
+        }
         return .init(id:id,pages:pages,contact:contact,triangles:total,contactTriangles:contactCount,revision:"v15-indexed:"+digest)
     }
 }

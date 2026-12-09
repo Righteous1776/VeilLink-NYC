@@ -19,6 +19,21 @@ struct V15CompleteUrbanCell {
     var payloadBytes:Int{road.renderBytes+road.contact.count+context.count+foundation.count}
 }
 
+/// A streamed cell contains no retained CPU road render pages. GPU staging
+/// owns page uploads until the complete contact/geometry receipt succeeds.
+struct V15CompleteUrbanStreamCell{
+    let id:V8CellID
+    let road:V15IndexedRoadStreamReceipt
+    let contact,context,foundation:Data
+    let contextTriangles,foundationTriangles,buildingTriangles,padTriangles:Int
+    let boxes:[V15UrbanBox]
+    let air:[V15UrbanAirBox]
+    let groupIDs:[Int]
+    let residentModelBytes,requestModelBytes:Int
+    let terrainRevision:String
+    var remainingCPUBytes:Int{contact.count+context.count+foundation.count+
+        boxes.count*MemoryLayout<V15UrbanBox>.stride+air.count*MemoryLayout<V15UrbanAirBox>.stride}
+}
 final class V15CompleteUrbanPack {
     enum Invalid:Error{case manifest,digest,extent,geometry,obstacle,contact,identity,budget}
     private struct Manifest:Decodable{
@@ -233,6 +248,11 @@ final class V15CompleteUrbanPack {
         }
         return c.data.subdata(in:start..<c.offset)
     }
+    private struct Layers{
+        let contact,context,foundation:Data
+        let boxes:[V15UrbanBox]
+        let air:[V15UrbanAirBox]
+    }
     /// Serial worker ownership. Geometry validation never grants runtime admission.
     func load(_ id:V8CellID)throws->V15CompleteUrbanCell?{
         guard let row=rows[id] else{throw Invalid.manifest}
@@ -249,6 +269,43 @@ final class V15CompleteUrbanPack {
               r.revision=="v15-indexed:"+(row.roadGeometrySHA256 ?? "") else{throw Invalid.identity}
         let native=try verified("Contact",cf,cn,cd)
         guard native==r.contact else{throw Invalid.contact}
+        let layers=try loadLayers(id:id,native:native,ff:ff,fd:fd,fb:fb,
+            xf:xf,xd:xd,xb:xb,ft:ft,ct:ct,bt:bt,pt:pt,g:g,a:a)
+        return .init(id:id,road:r,context:layers.context,foundation:layers.foundation,contextTriangles:ct,
+                     foundationTriangles:ft,buildingTriangles:bt,padTriangles:pt,boxes:layers.boxes,air:layers.air,
+                     groupIDs:groups,residentModelBytes:resident,requestModelBytes:request,terrainRevision:terrain)
+    }
+    /// The callback may stage Metal buffers, but must not publish them.
+    /// Only the returned result certifies the entire render/contact identity.
+    /// Unlike load(), the decoder never retains the aggregate road pages
+    /// or constructs a second full native contact buffer on Apple.
+    func loadStreaming(_ id:V8CellID,visit:(V15IndexedRoadPage)throws->Void)throws->V15CompleteUrbanStreamCell?{
+        guard let row=rows[id] else{throw Invalid.manifest}
+        if row.status=="review"{return nil}
+        guard let cd=row.contactSHA256,let cn=row.contactBytes,
+              let cf=row.contactFile,let ff=row.foundationFile,let fd=row.foundationSHA256,let fb=row.foundationBytes,
+              let xf=row.contextFile,let xd=row.contextSHA256,let xb=row.contextBytes,
+              let ft=row.foundationTriangles,let ct=row.contextTriangles,
+              let bt=row.buildingTriangles,let pt=row.padTriangles,let g=row.groundBoxes,let a=row.airBoxes,
+              let groups=row.groupIDs,let resident=row.residentModelBytes,let request=row.requestModelBytes,
+              let terrain=row.terrainSHA256 else{throw Invalid.manifest}
+        guard let receipt=try road.visitValidatedPages(id,expectedContactSHA256:cd,visit),
+              receipt.triangles==row.roadTriangles,receipt.contactTriangles==row.contactTriangles,
+              receipt.renderBytes==row.roadRenderBytes,receipt.pageCount==row.roadPages,
+              receipt.vertices==row.roadVertices,receipt.revision=="v15-indexed:"+(row.roadGeometrySHA256 ?? "") else{
+            throw Invalid.identity
+        }
+        let native=try verified("Contact",cf,cn,cd)
+        let layers=try loadLayers(id:id,native:native,ff:ff,fd:fd,fb:fb,
+            xf:xf,xd:xd,xb:xb,ft:ft,ct:ct,bt:bt,pt:pt,g:g,a:a)
+        return .init(id:id,road:receipt,contact:layers.contact,context:layers.context,
+            foundation:layers.foundation,contextTriangles:ct,foundationTriangles:ft,buildingTriangles:bt,
+            padTriangles:pt,boxes:layers.boxes,air:layers.air,groupIDs:groups,
+            residentModelBytes:resident,requestModelBytes:request,terrainRevision:terrain)
+    }
+    private func loadLayers(id:V8CellID,native:Data,ff:String,fd:String,fb:Int,
+                            xf:String,xd:String,xb:Int,ft:Int,ct:Int,bt:Int,pt:Int,
+                            g:Int,a:Int)throws->Layers{
         let raw=try verified("Foundation",ff,fb,fd)
         guard raw.prefix(8)==Data("NYCFND01".utf8) else{throw Invalid.identity}
         var f=Cursor(data:raw,offset:8)
@@ -281,9 +338,7 @@ final class V15CompleteUrbanPack {
         guard c.offset==ctx.count else{throw Invalid.extent}
         for b in boxes{knownGround[b.id]=b}
         for b in air{knownAir[b.box.id]=b}
-        return .init(id:id,road:r,context:context,foundation:foundation,contextTriangles:ct,
-                     foundationTriangles:ft,buildingTriangles:bt,padTriangles:pt,boxes:boxes,air:air,groupIDs:groups,
-                     residentModelBytes:resident,requestModelBytes:request,terrainRevision:terrain)
+        return Layers(contact:native,context:context,foundation:foundation,boxes:boxes,air:air)
     }
     /// No partial publication or implicit quality reduction when a halo is held.
     func loadModeledHalo(_ center:V8CellID)throws->[V15CompleteUrbanCell]?{
