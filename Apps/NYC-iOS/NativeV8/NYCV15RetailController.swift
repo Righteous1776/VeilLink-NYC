@@ -10,13 +10,34 @@ struct V15RetailController {
     private var armed=false
     private var held=Set<V15RetailButton>()
     private(set) var index=0
+    private(set) var focusedID:String?
     mutating func reset(){
         armed=false
         held=[]
         index=0
+        focusedID=nil
     }
+    /// Suspend held input without moving the focus. A disconnected or
+    /// touch-owned controller must produce a neutral sample before acting.
+    mutating func suspend(){armed=false;held=[]}
     mutating func normalize(_ count:Int){
         index=count>0 ? max(0,min(count-1,index)):0
+    }
+    /// Reconcile by semantic row identity, not a transient list index. The
+    /// basket, receipt and supplies lists can shrink during a transaction.
+    mutating func reconcile(_ rows:[V15RetailControlRow]){
+        guard !rows.isEmpty else{index=0;focusedID=nil;return}
+        if let focusedID,let next=rows.firstIndex(where:{$0.id==focusedID}){
+            index=next
+        }else{normalize(rows.count)}
+        focusedID=rows[index].id
+    }
+    mutating func poll(_ buttons:Set<V15RetailButton>,eligible:Bool,rows:[V15RetailControlRow])->V15RetailCommand?{
+        reconcile(rows)
+        guard eligible else{suspend();return nil}
+        let command=poll(buttons,eligible:true,count:rows.count)
+        focusedID=rows.indices.contains(index) ? rows[index].id:nil
+        return command
     }
     mutating func poll(_ buttons:Set<V15RetailButton>,eligible:Bool,count:Int)->V15RetailCommand?{
         guard eligible else{reset();return nil}

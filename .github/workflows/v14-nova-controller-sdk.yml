@@ -8,7 +8,12 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Rail*.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PlayPanel.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Retail*'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Indoor*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14EnvironmentModel.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV12SimulationHost.swift'
+      - 'project.yml'
       - 'Tests/Native/RailDistrictHarness/**'
       - 'Apps/NYC-iOS/NativeV8/NYCV10Map.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15TrafficSurface.*'
@@ -38,7 +43,8 @@ jobs:
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-nova
           /tmp/v14-nova
       - run: brew install xcodegen
-      - run: mkdir -p Build/NativeWorld
+      - name: Prepare optional source-check resource directories (not a package)
+        run: mkdir -p Build/NativeWorld Build/V15TransportRuntime
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml
       - name: Actual Apple GameController SwiftUI and Metal compilation only

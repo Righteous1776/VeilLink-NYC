@@ -45,6 +45,7 @@ struct V15RetailInventoryView:View{
                     .background(Color.white.opacity(0.035),in:RoundedRectangle(cornerRadius:7))
                     .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(
                         selected=="use-"+row.id ? Color.mint:Color.clear))
+                    .id("use-"+row.id)
                 }
             }
             Text(tr("Refreshments affect fictional game HP only. Full HP needs no item.",

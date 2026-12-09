@@ -125,3 +125,73 @@ expect(.incompatibleActivity) {
     _ = try V15PlayRuntime(catalog:changed,store:.init(url:alternateURL))
 }
 print("V15 city play checks passed")
+
+do {
+    // Real runtime, one atomic CityPlay file. Exercise purchase, refund,
+    // reopening, insufficient credits and blocked write without a fake store.
+    let retail = try V15RetailCatalog.standard()
+    let shop = V15RetailStockContext(outlet:"market-50-1",period:3)
+    let other = V15RetailStockContext(outlet:"market-55-1",period:3)
+    let retailRoot = root.appendingPathComponent("retail-live")
+    let path = retailRoot.appendingPathComponent("CityPlay-v1.json")
+    var seeded = V15PlayProfile(catalog:catalog)
+    seeded.activity.credits = 100
+    seeded.lifetimeEarned = 100
+    check(seeded.activity.wellbeing.applyStatus(25),"game state fixture")
+    try V15PlayStore(url:path).save(seeded,catalog:catalog)
+    let player = try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    var basket = V15RetailCart()
+    try basket.add(retail.product("water")!,account:player.retailAccount(catalog:retail),context:shop,catalog:retail)
+    try basket.add(retail.product("bread")!,account:player.retailAccount(catalog:retail),context:shop,catalog:retail)
+    let quote = try basket.quote(catalog:retail,account:player.retailAccount(catalog:retail),context:shop)
+    let before = player.profile
+    let bytesBefore = try Data(contentsOf:path)
+    let purchase = try player.checkoutRetail(quote,catalog:retail)
+    check(purchase.total == 7 && player.profile.balance == 93,"actual shared wallet debit")
+    check(player.profile.lifetimeSpent == 7 && player.profile.revision == before.revision+1,"one atomic revision")
+    check(player.retailAccount(catalog:retail).available("water",context:shop,catalog:retail)==29,"physical outlet depletion")
+    check(player.retailAccount(catalog:retail).available("water",context:other,catalog:retail)==30,"other outlet isolated")
+    check(try! Data(contentsOf:path) != bytesBefore,"purchase persisted")
+    let reload = try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    check(reload.profile == player.profile,"purchase persisted across reload")
+    let afterPurchase = reload.profile
+    let purchaseBytes = try Data(contentsOf:path)
+    do {
+        _ = try reload.checkoutRetail(quote,catalog:retail)
+        fatalError("replayed checkout")
+    } catch V15RetailError.stale {}
+    do {
+        _ = try reload.refundRetail(purchase.id,context:other,catalog:retail)
+        fatalError("wrong outlet refund")
+    } catch V15RetailError.stale {}
+    check(reload.profile == afterPurchase && (try! Data(contentsOf:path)) == purchaseBytes,"rejected operations do not write")
+    let refund = try reload.refundRetail(purchase.id,context:shop,catalog:retail)
+    check(refund.returned && reload.profile.balance==100 && reload.profile.lifetimeSpent==0,"shared wallet refund")
+    check(reload.retailAccount(catalog:retail).ownedUnits==0,"refund removes purchased units")
+    check(reload.retailAccount(catalog:retail).available("water",context:shop,catalog:retail)==30,"refund restores stock")
+    let quote2 = try basket.quote(catalog:retail,account:reload.retailAccount(catalog:retail),context:shop)
+    let purchase2 = try reload.checkoutRetail(quote2,catalog:retail)
+    try reload.useRetail("water",catalog:retail)
+    check(reload.profile.activity.wellbeing.hp==85,"purchased supply applies game state")
+    check(reload.retailAccount(catalog:retail).owned("water")==0,"consumed unit removed")
+    check(reload.retailAccount(catalog:retail).refundable(context:shop,catalog:retail)==nil,"used purchase not refundable")
+    check(purchase2.id>purchase.id && reload.profile.valid,"ledger invariant")
+    let lastGood = reload.profile
+    let lastBytes = try Data(contentsOf:path)
+    // Replace the containing directory with a file to force an actual write
+    // failure. The runtime must retain its old published profile.
+    try FileManager.default.removeItem(at:retailRoot)
+    try Data([0x01]).write(to:retailRoot)
+    let pending = try basket.quote(catalog:retail,account:reload.retailAccount(catalog:retail),context:shop)
+    do {
+        _ = try reload.checkoutRetail(pending,catalog:retail)
+        fatalError("failed write published debit")
+    } catch {}
+    check(reload.profile==lastGood,"failed checkout preserves full profile")
+    try FileManager.default.removeItem(at:retailRoot)
+    try FileManager.default.createDirectory(at:retailRoot,withIntermediateDirectories:true)
+    try lastBytes.write(to:path,options:.atomic)
+    let recovered = try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    check(recovered.profile==lastGood,"last good profile restorable")
+}
+print("V15 integrated city credits and retail persistence passed")

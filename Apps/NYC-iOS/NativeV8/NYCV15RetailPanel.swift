@@ -16,6 +16,7 @@ struct V15RetailPanel:View{
                     header(station)
                     V15RetailWalletView(credits:model.credits,total:model.basketTotal,
                                        units:model.basketUnits,chinese:chinese)
+                    ScrollViewReader{proxy in
                     ScrollView{
                         VStack(alignment:.leading,spacing:8){
                             switch station{
@@ -34,6 +35,15 @@ struct V15RetailPanel:View{
                             }
                         }
                         .frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                    .onAppear{if controller,let id=model.focusedRowID{proxy.scrollTo(id,anchor:.center)}}
+                    .onChange(of:model.focusedRowID){id in
+                        guard controller,let id else{return}
+                        withAnimation(.easeOut(duration:0.15)){proxy.scrollTo(id,anchor:.center)}
+                    }
+                    .onChange(of:controller){enabled in
+                        if enabled,let id=model.focusedRowID{proxy.scrollTo(id,anchor:.center)}
+                    }
                     }
                     HStack{
                         if controller{
@@ -113,7 +123,8 @@ struct V15RetailShelfPanel:View{
                 .padding(7)
                 .background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:8))
                 .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                    controller && pair.offset==model.selection ? Color.mint:Color.clear))
+                    controller && model.focusedRowID==product.id ? Color.mint:Color.clear))
+                .id(product.id)
                 .accessibilityIdentifier("nyc.v15.retail.product."+product.id)
             }
         }
@@ -155,7 +166,8 @@ struct V15RetailCheckoutPanel:View{
                         .padding(7)
                         .background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:8))
                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                            controller && pair.offset==model.selection ? Color.mint:Color.clear))
+                            controller && model.focusedRowID=="cart-"+product.id ? Color.mint:Color.clear))
+                        .id("cart-"+product.id)
                     }
                 }
                 HStack{
@@ -163,12 +175,14 @@ struct V15RetailCheckoutPanel:View{
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(model.basketTotal>model.credits)
                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                            controller && model.selection==model.cart.entries.count ? Color.white:Color.clear))
+                            controller && model.focusedRowID=="checkout" ? Color.white:Color.clear))
+                        .id("checkout")
                         .accessibilityIdentifier("nyc.v15.retail.checkout")
                     Button(tr("Empty basket","清空购物篮")){model.perform(.clear)}
                         .buttonStyle(.bordered)
                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                            controller && model.selection==model.cart.entries.count+1 ? Color.mint:Color.clear))
+                            controller && model.focusedRowID=="clear" ? Color.mint:Color.clear))
+                        .id("clear")
                 }
                 if model.basketTotal>model.credits{
                     Text(tr("Not enough game credits","游戏积分不足"))
@@ -181,8 +195,8 @@ struct V15RetailCheckoutPanel:View{
                 }
                 .buttonStyle(.bordered)
                 .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                    controller && model.rows.indices.contains(model.selection) &&
-                    model.rows[model.selection].id=="refund" ? Color.mint:Color.clear))
+                    controller && model.focusedRowID=="refund" ? Color.mint:Color.clear))
+                .id("refund")
                 .accessibilityIdentifier("nyc.v15.retail.refund")
                 Text(tr("Only the intact latest purchase at this store can be returned.",
                         "仅可退回本店最近一笔完整、未使用的购买。"))
@@ -190,8 +204,7 @@ struct V15RetailCheckoutPanel:View{
             }
             Divider()
             V15RetailInventoryView(account:account,catalog:catalog,chinese:chinese,
-                hp:model.wellbeing,selected:controller && model.rows.indices.contains(model.selection) ?
-                    model.rows[model.selection].id:nil,use:{model.perform(.consume($0))})
+                hp:model.wellbeing,selected:controller ? model.focusedRowID:nil,use:{model.perform(.consume($0))})
         }
     }
 }

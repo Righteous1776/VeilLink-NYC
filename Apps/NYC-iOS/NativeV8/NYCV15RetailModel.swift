@@ -9,6 +9,7 @@ final class V15RetailModel:ObservableObject {
     @Published private(set) var account:V15RetailAccount?
     @Published private(set) var credits=0
     @Published private(set) var selection=0
+    @Published private(set) var focusedRowID:String?
     @Published private(set) var error:V15RetailError?
     @Published private(set) var lastReceipt:V15RetailReceipt?
     @Published private(set) var wellbeing=100
@@ -42,6 +43,7 @@ final class V15RetailModel:ObservableObject {
         if account != next{account=next}
         if credits != profile.balance{credits=profile.balance}
         if wellbeing != profile.activity.wellbeing.hp{wellbeing=profile.activity.wellbeing.hp}
+        reconcileFocus()
     }
     func observe(_ observation:V15RetailObservation,eligible:Bool){
         session.observe(observation)
@@ -60,6 +62,7 @@ final class V15RetailModel:ObservableObject {
         if cart != session.cart{cart=session.cart}
         if active != session.station{active=session.station}
         if context != session.context{context=session.context}
+        reconcileFocus()
     }
     func begin(eligible:Bool)->Bool{
         sync()
@@ -72,7 +75,12 @@ final class V15RetailModel:ObservableObject {
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
         return true
     }
-    func resetController(){controller.reset();selection=0}
+    func resetController(){controller.suspend();reconcileFocus()}
+    private func reconcileFocus(){
+        controller.reconcile(rows)
+        if selection != controller.index{selection=controller.index}
+        if focusedRowID != controller.focusedID{focusedRowID=controller.focusedID}
+    }
     func close(){
         session.close()
         activeEligible=false
@@ -122,13 +130,13 @@ final class V15RetailModel:ObservableObject {
         catch{self.error = .protectedSave}
         sync()
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
-        controller.normalize(rows.count)
-        selection=controller.index
+        reconcileFocus()
     }
     func poll(_ buttons:Set<V15RetailButton>,eligible:Bool){
         let current=rows
-        guard let command=controller.poll(buttons,eligible:eligible && activeEligible,count:current.count) else{return}
-        selection=controller.index
+        let command=controller.poll(buttons,eligible:eligible && activeEligible,rows:current)
+        reconcileFocus()
+        guard let command else{return}
         switch command{
         case .move:break
         case .back:close()
