@@ -63,7 +63,7 @@ jobs:
       - name: Actual Swift C++ bridge and real compressed city data
         run: |
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
       - name: All seven motion sources with unchanged planted feet and world root
         run: |
@@ -71,7 +71,7 @@ jobs:
           /tmp/v14-planted-gait Build/NativeWorld/V14Motion/GAIT.json
       - name: Metal texture ABI check
         run: |
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Tests/Native/GPUTextureHarness/main.swift -o /tmp/v14-metal-formats
           /tmp/v14-metal-formats Build/NativeWorld/V14Environment/GPU
       - run: brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
