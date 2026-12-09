@@ -175,9 +175,23 @@ struct V15RetailCheckoutPanel:View{
                         .font(.caption).foregroundColor(.orange)
                 }
             }
+            if model.cart.empty,let receipt=account.refundable(context:model.context,catalog:catalog){
+                Button(tr("Return last purchase","退回最近一笔购买")+" · "+String(receipt.total)){
+                    model.perform(.refund(receipt.id))
+                }
+                .buttonStyle(.bordered)
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
+                    controller && model.rows.indices.contains(model.selection) &&
+                    model.rows[model.selection].id=="refund" ? Color.mint:Color.clear))
+                .accessibilityIdentifier("nyc.v15.retail.refund")
+                Text(tr("Only the intact latest purchase at this store can be returned.",
+                        "仅可退回本店最近一笔完整、未使用的购买。"))
+                    .font(.caption2).foregroundColor(.secondary)
+            }
             Divider()
             V15RetailInventoryView(account:account,catalog:catalog,chinese:chinese,
-                hp:model.wellbeing,use:{model.perform(.consume($0))})
+                hp:model.wellbeing,selected:controller && model.rows.indices.contains(model.selection) ?
+                    model.rows[model.selection].id:nil,use:{model.perform(.consume($0))})
         }
     }
 }
@@ -188,7 +202,8 @@ struct V15RetailReceiptView:View{
     var body:some View{
         VStack(alignment:.leading,spacing:6){
             HStack{
-                Label(chinese ? "交易完成":"Purchase complete",systemImage:"checkmark.seal.fill")
+                Label(receipt.returned ? (chinese ? "已退货":"Purchase returned") :
+                        (chinese ? "交易完成":"Purchase complete"),systemImage:"checkmark.seal.fill")
                     .font(.subheadline.bold()).foregroundColor(.mint)
                 Spacer()
                 Text("#\(receipt.id)").font(.caption.monospacedDigit())
@@ -203,7 +218,8 @@ struct V15RetailReceiptView:View{
             }
             Divider()
             HStack{
-                Text(chinese ? "已支付积分":"Credits paid")
+                Text(receipt.returned ? (chinese ? "已退回积分":"Credits refunded") :
+                    (chinese ? "已支付积分":"Credits paid"))
                 Spacer()
                 Text("\(receipt.total)").font(.headline.monospacedDigit()).foregroundColor(.mint)
             }

@@ -67,6 +67,12 @@ final class V15PlayModel: ObservableObject {
         publish(.retailPurchased(receipt.total),runtime:runtime)
         return receipt
     }
+    func refundRetail(_ id:UInt64,context:V15RetailStockContext,catalog:V15RetailCatalog)throws->V15RetailReceipt{
+        guard let runtime else{throw V15RetailError.unavailable}
+        let receipt=try runtime.refundRetail(id,context:context,catalog:catalog)
+        publish(.retailRefunded(receipt.total),runtime:runtime)
+        return receipt
+    }
     func useRetail(_ id:String,catalog:V15RetailCatalog)throws{
         guard let runtime else{throw V15RetailError.unavailable}
         try runtime.useRetail(id,catalog:catalog)
@@ -79,6 +85,7 @@ enum V15PlayCopy {
     static func event(_ event: V15PlayEvent, chinese: Bool) -> String {
         switch event {
         case .retailPurchased(let cost):return chinese ? "购买完成 · -\(cost) 积分":"Purchase completed · -\(cost) credits"
+        case .retailRefunded(let amount):return chinese ? "已退货 · +\(amount) 积分":"Returned · +\(amount) credits"
         case .retailUsed:return chinese ? "游戏状态已恢复":"Game status recovered"
         case .tourStarted: return chinese ? "探索已开始" : "Tour started"
         case .tourCancelled: return chinese ? "探索已取消" : "Tour cancelled"

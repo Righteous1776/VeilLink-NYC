@@ -78,6 +78,28 @@ struct V15RetailOutletStock:Codable,Equatable,Identifiable{
         guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
         self=next
     }
+    mutating func restore(_ lines:[V15RetailLine],context:V15RetailStockContext,
+                          catalog:V15RetailCatalog)throws{
+        guard context.valid,context.outlet==id,context.period==period,valid(catalog:catalog),
+              !lines.isEmpty,lines.count<=16,lines.allSatisfy({$0.valid}),
+              Set(lines.map{$0.id}).count==lines.count else{throw V15RetailError.invalid}
+        let units=lines.reduce(0){$0+$1.quantity}
+        guard units<=lifetimeSold else{throw V15RetailError.invalid}
+        var next=self
+        for line in lines{
+            guard let row=next.depleted.first(where:{$0.id==line.id}),row.quantity>=line.quantity else{
+                throw V15RetailError.invalid
+            }
+            next.depleted.removeAll{$0.id==line.id}
+            if row.quantity>line.quantity{
+                next.depleted.append(.init(id:line.id,quantity:row.quantity-line.quantity))
+            }
+        }
+        next.depleted.sort{$0.id<$1.id}
+        next.lifetimeSold-=units
+        guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
+        self=next
+    }
 }
 struct V15RetailOutletBook:Codable,Equatable{
     private(set) var outlets:[V15RetailOutletStock]=[]
@@ -113,6 +135,16 @@ struct V15RetailOutletBook:Codable,Equatable{
             next.outlets.sort{$0.id<$1.id}
         }
         guard next.valid(catalog:catalog) else{throw V15RetailError.capacity}
+        self=next
+    }
+    mutating func restore(_ lines:[V15RetailLine],context:V15RetailStockContext,
+                          catalog:V15RetailCatalog)throws{
+        guard valid(catalog:catalog),let index=outlets.firstIndex(where:{$0.id==context.outlet}) else{
+            throw V15RetailError.invalid
+        }
+        var next=self
+        try next.outlets[index].restore(lines,context:context,catalog:catalog)
+        guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
         self=next
     }
 }

@@ -80,7 +80,7 @@ struct V15RetailAdmission {
     }
 }
 enum V15RetailInteraction:Equatable {
-    case add(String),remove(String),clear,checkout,consume(String),close
+    case add(String),remove(String),clear,checkout,consume(String),refund(UInt64),close
 }
 struct V15RetailSession {
     private(set) var admission=V15RetailAdmission()
@@ -128,6 +128,7 @@ struct V15RetailSession {
         return try cart.quote(catalog:catalog,account:account,context:context)
     }
     func canConsume(eligible:Bool)->Bool{permits(.checkout,eligible:eligible)}
+    func canRefund(eligible:Bool)->Bool{permits(.checkout,eligible:eligible) && cart.empty}
     mutating func didCheckout(){cart.clear()}
     mutating func close(){
         admission.close()

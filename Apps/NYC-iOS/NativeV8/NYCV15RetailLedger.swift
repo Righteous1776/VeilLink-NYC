@@ -20,6 +20,8 @@ struct V15RetailReceipt:Codable,Equatable,Identifiable {
     let total:Int
     var outlet:String?=nil
     var period:UInt64?=nil
+    var returnedAt:UInt64?=nil
+    var returned:Bool{returnedAt != nil}
     var units:Int{lines.reduce(0){$0+$1.quantity}}
     var valid:Bool{
         id>0 && id<=1_000_000_000 &&
@@ -27,6 +29,7 @@ struct V15RetailReceipt:Codable,Equatable,Identifiable {
         Set(lines.map{$0.id}).count==lines.count &&
         units<=30 && total==lines.reduce(0,{$0+$1.total}) &&
         (1...3000).contains(total) &&
+        (returnedAt.map{$0>id && $0<=1_000_000_000} ?? true) &&
         ((outlet==nil && period==nil) || (outlet.flatMap{id in period.map{V15RetailStockContext(outlet:id,period:$0).valid}} ?? false))
     }
 }
@@ -66,9 +69,9 @@ struct V15RetailAccount:Codable,Equatable {
               (0...Self.maxCumulative).contains(spent),
               ownedUnits<=Self.maxUnits,ownedUnits==soldUnits-consumedUnits,
               receipts.count<=Self.maxReceipts,
-              receipts.allSatisfy({$0.valid && $0.id<=revision}),
+              receipts.allSatisfy({$0.valid && $0.id<=revision && ($0.returnedAt.map{$0<=revision} ?? true)}),
               zip(receipts,receipts.dropFirst()).allSatisfy({$0.0.id<$0.1.id}),
-              receipts.reduce(0,{$0+$1.total})<=spent else{return false}
+              receipts.filter{!$0.returned}.reduce(0,{$0+$1.total})<=spent else{return false}
         for row in stock{
             guard let product=catalog.product(row.id),row.quantity<=product.stock else{return false}
         }
@@ -118,6 +121,48 @@ struct V15RetailAccount:Codable,Equatable {
         let receipt=V15RetailReceipt(id:next.revision,lines:quote.lines,total:quote.total,outlet:quote.context.isPavilion ? nil:quote.context.outlet,period:quote.context.isPavilion ? nil:quote.context.period)
         next.receipts.append(receipt)
         if next.receipts.count>Self.maxReceipts{next.receipts.removeFirst()}
+        guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
+        self=next
+        return receipt
+    }
+    /// Only an intact latest transaction is reversible. Any later purchase
+    /// or item consumption invalidates its refund eligibility. This avoids
+    /// pretending fungible inventory can be matched to a consumed receipt.
+    func refundable(context:V15RetailStockContext,catalog:V15RetailCatalog)->V15RetailReceipt?{
+        guard valid(catalog:catalog),context.valid,revision<1_000_000_000,
+              let receipt=receipts.last,!receipt.returned,receipt.id==revision,
+              receipt.outlet==(context.isPavilion ? nil:context.outlet),
+              receipt.period==(context.isPavilion ? nil:context.period),
+              receipt.lines.allSatisfy({owned($0.id)>=$0.quantity}) else{return nil}
+        if !context.isPavilion{
+            guard let outlet=outletBook?.outlet(context.outlet),outlet.period==context.period else{return nil}
+        }
+        return receipt
+    }
+    mutating func refund(id:UInt64,context:V15RetailStockContext,catalog:V15RetailCatalog)throws->V15RetailReceipt{
+        guard var receipt=refundable(context:context,catalog:catalog),receipt.id==id else{
+            throw V15RetailError.stale
+        }
+        var next=self
+        for line in receipt.lines{
+            guard let item=catalog.product(line.id) else{throw V15RetailError.catalog}
+            next.inventory=Self.setting(next.inventory,id:line.id,count:owned(line.id)-line.quantity)
+            if context.isPavilion{
+                let restored=available(line.id)+line.quantity
+                guard restored<=item.stock else{throw V15RetailError.invalid}
+                next.stock=Self.setting(next.stock,id:line.id,count:restored)
+            }
+        }
+        if !context.isPavilion{
+            guard var book=outletBook else{throw V15RetailError.invalid}
+            try book.restore(receipt.lines,context:context,catalog:catalog)
+            next.outletBook=book
+        }
+        next.revision+=1
+        next.soldUnits-=receipt.units
+        next.spent-=receipt.total
+        receipt.returnedAt=next.revision
+        next.receipts[next.receipts.count-1]=receipt
         guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
         self=next
         return receipt

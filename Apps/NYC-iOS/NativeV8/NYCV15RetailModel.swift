@@ -20,7 +20,7 @@ final class V15RetailModel:ObservableObject {
     private var activeEligible=false
     var rows:[V15RetailControlRow]{
         guard let catalog,let account,let active else{return []}
-        return V15RetailControls.rows(station:active,catalog:catalog,account:account,cart:cart,credits:credits,context:context)
+        return V15RetailControls.rows(station:active,catalog:catalog,account:account,cart:cart,credits:credits,context:context,hp:wellbeing)
     }
     var basketTotal:Int{catalog.map{cart.price(catalog:$0)} ?? 0}
     var basketUnits:Int{cart.units}
@@ -72,6 +72,7 @@ final class V15RetailModel:ObservableObject {
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
         return true
     }
+    func resetController(){controller.reset();selection=0}
     func close(){
         session.close()
         activeEligible=false
@@ -111,6 +112,9 @@ final class V15RetailModel:ObservableObject {
             case .consume(let id):
                 guard session.canConsume(eligible:activeEligible) else{throw V15RetailError.unavailable}
                 try play.useRetail(id,catalog:catalog)
+            case .refund(let id):
+                guard session.canRefund(eligible:activeEligible) else{throw V15RetailError.unavailable}
+                lastReceipt=try play.refundRetail(id,context:session.context,catalog:catalog)
             case .close:close()
             }
             error=nil

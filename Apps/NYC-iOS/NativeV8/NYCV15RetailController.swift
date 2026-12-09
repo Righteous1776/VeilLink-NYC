@@ -46,7 +46,7 @@ struct V15RetailControlRow:Equatable,Identifiable{
 }
 enum V15RetailControls{
     static func rows(station:V15RetailStation,catalog:V15RetailCatalog,
-                     account:V15RetailAccount,cart:V15RetailCart,credits:Int,context:V15RetailStockContext = .pavilion)->[V15RetailControlRow]{
+                     account:V15RetailAccount,cart:V15RetailCart,credits:Int,context:V15RetailStockContext = .pavilion,hp:Int=100)->[V15RetailControlRow]{
         switch station{
         case .shelf(let department):
             return catalog.products(in:department).map{product in
@@ -63,9 +63,18 @@ enum V15RetailControls{
                 V15RetailControlRow(id:"cart-"+entry.id,action:.remove(entry.id),
                                    removal:.remove(entry.id),enabled:true)
             }
-            rows.append(.init(id:"checkout",action:.checkout,removal:nil,
-                              enabled:!cart.empty && cart.price(catalog:catalog)<=credits))
-            rows.append(.init(id:"clear",action:.clear,removal:nil,enabled:!cart.empty))
+            if !cart.empty{
+                rows.append(.init(id:"checkout",action:.checkout,removal:nil,
+                                  enabled:cart.price(catalog:catalog)<=credits))
+                rows.append(.init(id:"clear",action:.clear,removal:nil,enabled:true))
+            }else if let receipt=account.refundable(context:context,catalog:catalog){
+                rows.append(.init(id:"refund",action:.refund(receipt.id),removal:nil,enabled:true))
+            }
+            for row in account.inventory{
+                guard let product=catalog.product(row.id),product.department != .household else{continue}
+                rows.append(.init(id:"use-"+row.id,action:.consume(row.id),removal:nil,
+                                  enabled:hp>0 && hp<100))
+            }
             return rows
         }
     }

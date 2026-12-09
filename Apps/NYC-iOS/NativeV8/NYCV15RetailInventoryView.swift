@@ -7,6 +7,7 @@ struct V15RetailInventoryView:View{
     let catalog:V15RetailCatalog
     let chinese:Bool
     let hp:Int
+    var selected:String?=nil
     let use:(String)->Void
     private func tr(_ en:String,_ zh:String)->String{chinese ? zh:en}
     var body:some View{
@@ -42,6 +43,8 @@ struct V15RetailInventoryView:View{
                     }
                     .padding(6)
                     .background(Color.white.opacity(0.035),in:RoundedRectangle(cornerRadius:7))
+                    .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(
+                        selected=="use-"+row.id ? Color.mint:Color.clear))
                 }
             }
             Text(tr("Refreshments affect fictional game HP only. Full HP needs no item.",
@@ -65,6 +68,9 @@ private struct V15RetailHistoryView:View{
                 ForEach(receipts.reversed()){receipt in
                     HStack{
                         Text("#\(receipt.id)").monospacedDigit()
+                        if receipt.returned{
+                            Text(chinese ? "已退货":"Returned").foregroundColor(.mint)
+                        }
                         Text("\(receipt.units) "+(chinese ? "件":"items"))
                         Spacer()
                         Text("\(receipt.total)").monospacedDigit()

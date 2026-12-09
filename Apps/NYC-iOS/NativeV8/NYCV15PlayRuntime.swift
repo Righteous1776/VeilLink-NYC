@@ -7,6 +7,7 @@ enum V15PlayEvent: Equatable {
     case tourCompleted(Int)
     case retailPurchased(Int)
     case retailUsed
+    case retailRefunded(Int)
 }
 
 struct V15PlaySnapshot: Equatable {
@@ -126,6 +127,18 @@ final class V15PlayRuntime {
         next.activity.credits-=receipt.total
         next.lifetimeSpent+=receipt.total
         next.retail=account
+        try commit(next)
+        return receipt
+    }
+    func refundRetail(_ id:UInt64,context:V15RetailStockContext,catalog:V15RetailCatalog)throws->V15RetailReceipt{
+        var next=profile
+        var account=retailAccount(catalog:catalog)
+        let receipt=try account.refund(id:id,context:context,catalog:catalog)
+        guard next.lifetimeSpent>=receipt.total else{throw V15RetailError.invalid}
+        next.activity.credits+=receipt.total
+        next.lifetimeSpent-=receipt.total
+        next.retail=account
+        guard next.valid else{throw V15RetailError.capacity}
         try commit(next)
         return receipt
     }
