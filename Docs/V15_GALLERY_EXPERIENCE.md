@@ -1,0 +1,3 @@
+# V15 Batch 03 — gallery experience
+
+Original local WAV synthesis (six cues and eight-second ambience), gallery-owned playback, optional haptics and captions, independent touch channels, input sensitivity, controller button neutral admission, animated decorative meshes, motion preferences, collection awards and bilingual exhibit catalogue. Preferences use a bounded independent UserDefaults record. No asset downloads, main-world simulation modification or IPA. Linux regression verifies synthesized PCM/WAV, touch ownership, feedback, motion bounds and derived achievements. Apple SDK, audio route behavior, GPU and actual device controls remain separate acceptance gates.

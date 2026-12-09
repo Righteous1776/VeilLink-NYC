@@ -19,6 +19,9 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
     private let craft:MTLBuffer
     private let environmentCount:Int
     private let craftCount:Int
+    private let halos:[V15GalleryPalette:MTLBuffer]
+    private let haloCounts:[V15GalleryPalette:Int]
+    private var motion:V15GalleryMotionMode = .full
     private var snapshot:V15GallerySnapshot
     private let layout:V15GalleryLayout
     private let receipt:(V15GalleryFrameReceipt)->Void
@@ -43,6 +46,14 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
             }
         }
         guard let environment=upload(scene),let craft=upload(vehicle) else{throw V15GalleryError.renderer}
+        var haloBuffers=[V15GalleryPalette:MTLBuffer]()
+        var counts=[V15GalleryPalette:Int]()
+        for palette in V15GalleryPalette.allCases{
+            let mesh=V15GalleryAnimation.halo(for:palette)
+            guard mesh.valid,let buffer=upload(mesh) else{throw V15GalleryError.renderer}
+            haloBuffers[palette]=buffer;counts[palette]=mesh.vertices.count
+        }
+        self.halos=haloBuffers;self.haloCounts=counts
         let descriptor=MTLRenderPipelineDescriptor()
         descriptor.label="V15 original gallery"
         descriptor.vertexFunction=vertex
@@ -68,8 +79,8 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
         self.receipt=receipt
         super.init()
     }
-    func update(_ value:V15GallerySnapshot) {
-        snapshot=value
+    func update(_ value:V15GallerySnapshot,motion:V15GalleryMotionMode) {
+        snapshot=value;self.motion=motion
     }
     func mtkView(_ view:MTKView,drawableSizeWillChange size:CGSize) {}
     private func uniform(aspect:Float)->V15GalleryUniform {
@@ -110,6 +121,17 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
         encoder.setVertexBuffer(craft,offset:0,index:0)
         encoder.setVertexBytes(&uniforms,length:MemoryLayout<V15GalleryUniform>.stride,index:1)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:craftCount)
+        for exhibit in layout.exhibits{
+            guard let buffer=halos[exhibit.palette],let count=haloCounts[exhibit.palette] else{continue}
+            let pose=V15GalleryAnimation.pose(for:exhibit,tick:snapshot.tick,motion:motion,collected:snapshot.collected.contains(exhibit.id))
+            let center=V15GalleryMesh.vector(pose.translation)
+            let angle=Float(pose.angle)
+            uniforms.translation=SIMD4(center.x,center.y,center.z,0)
+            uniforms.rotation=SIMD4(cos(angle),sin(angle),0,0)
+            encoder.setVertexBuffer(buffer,offset:0,index:0)
+            encoder.setVertexBytes(&uniforms,length:MemoryLayout<V15GalleryUniform>.stride,index:1)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        }
         encoder.endEncoding()
         command.present(drawable)
         let gate=flight
@@ -130,6 +152,7 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
 struct V15GalleryMetalView:UIViewRepresentable {
     let layout:V15GalleryLayout
     let snapshot:V15GallerySnapshot
+    let motion:V15GalleryMotionMode
     let failure:()->Void
     let receipt:(V15GalleryFrameReceipt)->Void
     final class Coordinator {
@@ -156,7 +179,7 @@ struct V15GalleryMetalView:UIViewRepresentable {
         return view
     }
     func updateUIView(_ view:MTKView,context:Context) {
-        context.coordinator.renderer?.update(snapshot)
+        context.coordinator.renderer?.update(snapshot,motion:motion)
         view.setNeedsDisplay()
     }
     static func dismantleUIView(_ view:MTKView,coordinator:Coordinator) {

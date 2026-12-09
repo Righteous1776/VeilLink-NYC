@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 struct V15GalleryPanel:View {
     @StateObject private var model=V15GalleryModel()
@@ -7,6 +8,8 @@ struct V15GalleryPanel:View {
     @State private var running=false
     @State private var showCollection=false
     @State private var confirmHome=false
+    @State private var settings=false
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     let chinese:Bool
     private let timer=Timer.publish(every:1.0/30.0,on:.main,in:.common).autoconnect()
     private func tr(_ en:String,_ zh:String)->String {chinese ? zh:en}
@@ -21,7 +24,13 @@ struct V15GalleryPanel:View {
                 } else {
                     launchCard(snapshot,layout:layout)
                 }
+                if model.preferences.showGuide{
+                    V15GalleryGuideCard(target:V15GalleryGuide.target(snapshot:snapshot,layout:layout,selected:model.selectedGuide),chinese:chinese,highContrast:model.preferences.highContrast)
+                }
+                if settings && !running{V15GalleryPreferencesView(value:$model.preferences,chinese:chinese)}
                 collection(snapshot,layout:layout)
+                V15GalleryAwardShelf(progress:V15GalleryAchievements.progress(collected:snapshot.collected,layout:layout),chinese:chinese)
+                V15GalleryDiagnosticsView(report:model.timing,chinese:chinese)
                 if let error=model.error {
                     Label(V15GalleryCopy.error(error,chinese:chinese),systemImage:"exclamationmark.circle")
                         .font(.caption).foregroundColor(.orange)
@@ -41,6 +50,7 @@ struct V15GalleryPanel:View {
                 model.activate(false)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.trimAudio()}
         .onReceive(timer) {_ in
             if running && phase == .active {
                 model.pulse(ProcessInfo.processInfo.systemUptime)
@@ -67,6 +77,7 @@ struct V15GalleryPanel:View {
                     .font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
+            if !running{Button{settings.toggle()}label:{Image(systemName:"slider.horizontal.3")}.buttonStyle(.bordered).accessibilityLabel(tr("Settings","设置"))}
             if running {
                 Button(tr("Pause & save","暂停并保存")) {
                     running=false
@@ -106,11 +117,12 @@ struct V15GalleryPanel:View {
         .background(Color.white.opacity(0.05),in:RoundedRectangle(cornerRadius:12))
     }
     private func stage(_ snapshot:V15GallerySnapshot,layout:V15GalleryLayout)->some View {
-        ZStack(alignment:.topLeading) {
-            V15GalleryMetalView(layout:layout,snapshot:snapshot,failure:{
+        let generation=model.renderGeneration
+        return ZStack(alignment:.topLeading) {
+            V15GalleryMetalView(layout:layout,snapshot:snapshot,motion:reducedMotion ? .still:model.preferences.motion,failure:{
                 running=false
                 model.failRenderer()
-            },receipt:{model.acceptFrame($0)})
+            },receipt:{model.acceptFrame($0,generation:generation)})
             .accessibilityIdentifier("nyc.v15.gallery.metal")
             VStack(alignment:.leading,spacing:4) {
                 Text(tr("GALLERY 01","展馆 01")).font(.caption.bold())
@@ -138,6 +150,7 @@ struct V15GalleryPanel:View {
                         .background(Color.black.opacity(0.55),in:RoundedRectangle(cornerRadius:8))
                 }
                 Spacer()
+                if model.preferences.showCaptions,let caption=model.caption{V15GalleryCaptionView(event:caption,chinese:chinese,highContrast:model.preferences.highContrast)}
             }
             .padding(8)
             .allowsHitTesting(false)
@@ -151,13 +164,13 @@ struct V15GalleryPanel:View {
                 VStack(alignment:.leading,spacing:5) {
                     Text(tr("Move","移动")).font(.caption2).foregroundColor(.secondary)
                     V15GalleryPad(label:tr("Movement pad","移动控制区"),horizontalTitle:"↔",verticalTitle:"↕") {x,y,active in
-                        model.setTouch(.init(horizontal:x,depth:y),active:active)
+                        model.setTouch(.movement,.init(horizontal:x,depth:y),active:active)
                     }
                 }
                 VStack(alignment:.leading,spacing:5) {
                     Text(tr("Turn / rise","转向 / 升降")).font(.caption2).foregroundColor(.secondary)
                     V15GalleryPad(label:tr("View and height pad","转向与高度控制区"),horizontalTitle:"↻",verticalTitle:"↕") {x,y,active in
-                        model.setTouch(.init(vertical:y,yaw:x),active:active)
+                        model.setTouch(.viewpoint,.init(vertical:y,yaw:x),active:active)
                     }
                 }
                 Spacer(minLength:0)
@@ -169,7 +182,7 @@ struct V15GalleryPanel:View {
                             .frame(minWidth:70,minHeight:32)
                     }
                     .buttonStyle(.borderedProminent).tint(.mint)
-                    .disabled(snapshot.nearby == nil || snapshot.complete || snapshot.speed>0.8)
+                    .disabled(!model.hasCompletedFrame || snapshot.nearby == nil || snapshot.complete || snapshot.speed>0.8)
                     .accessibilityIdentifier("nyc.v15.gallery.collect")
                     Button(tr("Entrance","入口")) {confirmHome=true}
                         .buttonStyle(.bordered)
@@ -205,18 +218,7 @@ struct V15GalleryPanel:View {
             }
             .buttonStyle(.plain)
             if showCollection {
-                ForEach(layout.exhibits) {item in
-                    let owned=snapshot.collected.contains(item.id)
-                    HStack {
-                        Circle().fill(V15GalleryCopy.color(item.palette)).frame(width:10,height:10)
-                        Text(chinese ? item.chinese:item.title).font(.caption)
-                        Spacer()
-                        Text("+\(item.points)").font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                        Image(systemName:owned ? "checkmark.circle.fill":"circle.dashed")
-                            .foregroundColor(owned ? .mint:.secondary)
-                    }
-                    .padding(.vertical,4)
-                }
+                V15GalleryExhibitBrowser(layout:layout,snapshot:snapshot,chinese:chinese,select:{model.selectedGuide=$0},selected:model.selectedGuide)
             }
         }
         .padding(10)
