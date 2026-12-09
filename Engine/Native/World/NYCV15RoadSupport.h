@@ -34,10 +34,10 @@ inline Point world(double x,double z,double heading,double lx,double lz){
 }
 inline bool validCoordinate(double v){return std::isfinite(v)&&std::abs(v)<=1000000;}
 inline bool validHeight(double v){return std::isfinite(v)&&std::abs(v)<=10000;}
-inline uint32_t sample(const NYCWorld*w,double x,double z,double heading,uint32_t vehicle,NYCRoadSurface&out){
-    Footprint fp{};
+inline uint32_t sampleFootprint(const NYCWorld*w,double x,double z,double heading,Footprint fp,NYCRoadSurface&out){
     if(!w||!validCoordinate(x)||!validCoordinate(z)||!std::isfinite(heading)||
-       std::abs(heading)>pi+.001||!footprint(vehicle,fp))
+       std::abs(heading)>pi+.001||!std::isfinite(fp.halfTrack)||!std::isfinite(fp.halfWheelbase)||
+       fp.halfTrack<=0||fp.halfTrack>4||fp.halfWheelbase<=0||fp.halfWheelbase>8)
         return NYC_ROAD_SURFACE_UNKNOWN;
     double center=0;
     const auto domain=nyc_world_actor_ground(w,x,z,&center);
@@ -66,6 +66,11 @@ inline uint32_t sample(const NYCWorld*w,double x,double z,double heading,uint32_
     const double normal=1/std::sqrt(1+forward*forward+cross*cross);
     out={center,avg,forward,cross,residual,normal,NYC_ROAD_SURFACE_SURVEYED,15};
     return out.mode;
+}
+inline uint32_t sample(const NYCWorld*w,double x,double z,double heading,uint32_t vehicle,NYCRoadSurface&out){
+    Footprint fp{};
+    if(!footprint(vehicle,fp))return NYC_ROAD_SURFACE_UNKNOWN;
+    return sampleFootprint(w,x,z,heading,fp,out);
 }
 inline bool graded(const NYCRoadSurface&s){return s.mode==NYC_ROAD_SURFACE_SURVEYED;}
 inline double longitudinal(const NYCRoadSurface&s){

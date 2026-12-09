@@ -50,6 +50,21 @@ int nyc_world_set_dynamic_vehicles(NYCWorld *world,const NYCObstacle *vehicles,u
 uint32_t nyc_world_local_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t apply);
 // Parking transfer: aircraft 0 ground, 1 aircraft entry, 2 aircraft exit.
 uint32_t nyc_world_park_transfer(NYCWorld *world,double x,double z,double endRadius,uint32_t aircraft,uint32_t apply);
+// Experimental surface-controller family selection. Default sedan is unchanged.
+// Selection is a stopped, fully resident, unobstructed native transaction.
+// Existing player checkpoint format does not persist this optional family ID.
+enum {
+    NYC_FLEET_SEDAN=0, NYC_FLEET_GT=1, NYC_FLEET_MUSCLE=2,
+    NYC_FLEET_SUPERCAR=3, NYC_FLEET_FORMULA=4, NYC_FLEET_PICKUP=5
+};
+typedef struct {
+    uint32_t id;
+    double halfX,halfZ,halfTrack,halfWheelbase,wheelRadius,mass,centerOfMass;
+    double forwardLimit,reverseLimit,acceleration,braking,steeringLimit;
+} NYCRoadDriveProfile;
+uint32_t nyc_road_drive_profile(uint32_t family,NYCRoadDriveProfile *out);
+uint32_t nyc_world_drive_family(const NYCWorld *world);
+uint32_t nyc_world_select_drive_family(NYCWorld *world,uint32_t family,uint32_t apply);
 void nyc_world_reset_drive(NYCWorld *world,double heading);
 void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
 // Separate analog gas/brake and explicit gear; legacy API retained.

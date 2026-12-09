@@ -26,11 +26,6 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
-      # Optional source-pinned imported railway models, independent of world build.
-      - path: Build/V15TransportRuntime
-        type: folder
-        buildPhase: resources
-        optional: true
       # Source-controlled prebundled HTML. Bundles as City/index.html in .app.
       - path: Assets/City
         type: folder

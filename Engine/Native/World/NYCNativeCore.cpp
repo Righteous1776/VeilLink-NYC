@@ -1,6 +1,7 @@
 #include "../Interop/NYCNativeCore.h"
 #include "NYCV15RoadSupport.h"
 #include "NYCV15PlayerHandling.h"
+#include "NYCV15RoadFleet.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,6 +34,8 @@ struct NYCWorld {
     uint32_t dynamicCount=0;
     std::array<NYCObstacle,NYC_TRAFFIC_CAPACITY> dynamicVehicles{};
     uint32_t dynamicVehicleCount=0;
+    uint32_t driveFamily=NYC_FLEET_SEDAN;
+    const nyc15fleet::Profile& profile()const{return nyc15fleet::get(driveFamily);}
     // Four-axis separating-axis test for two oriented vehicle bodies.
     // The player's local dimensions match the source sedan BODY_SPECS.
     // Positive gap = separated; negative = minimum-axis penetration.
@@ -41,7 +44,8 @@ struct NYCWorld {
         const double dx=x-b.x,dz=z-b.z;
         const double a=3.141592653589793-heading;
         const double ac=std::cos(a),as=std::sin(a),bc=std::cos(b.yaw),bs=std::sin(b.yaw);
-        constexpr double playerHalfX=1.04,playerHalfZ=2.25;
+        const auto&p=profile();
+        const double playerHalfX=p.halfX,playerHalfZ=p.halfZ;
         const double alignment=std::abs(ac*bc+as*bs);
         const double cross=std::abs(as*bc-ac*bs);
         const double onAX=std::abs(dx*ac-dz*as)-playerHalfX-b.halfX*alignment-b.halfZ*cross;
@@ -57,7 +61,7 @@ struct NYCWorld {
     // move from an old checkpoint that already overlaps a box, but never
     // deepen that overlap. Require every intersected physics cell.
     uint32_t checkSedanMove(double x,double z,double h,double nx,double nz,double nh,double&height)const{
-        constexpr double extent=2.48; // hypot(1.04,2.25), rounded up
+        const double extent=driveFamily==NYC_FLEET_SEDAN?2.48:profile().extent();
         for(int cx=tileIndex(std::min(x,nx)-extent);cx<=tileIndex(std::max(x,nx)+extent);++cx)
           for(int cz=tileIndex(std::min(z,nz)-extent);cz<=tileIndex(std::max(z,nz)+extent);++cz){
             const auto it=physics.find({cx,cz});
@@ -73,7 +77,7 @@ struct NYCWorld {
         // Normalize the two-body signed gap to the existing radius threshold.
         if(precise&&i<dynamicVehicleCount)return carRadius+vehicleGap(i,x,z,drive.heading);
         const auto&p=dynamic[i];
-        return std::hypot(x-p.x,z-p.z)-p.radius;
+        return std::hypot(x-p.x,z-p.z)-p.radius-(precise?std::max(0.0,profile().halfX-carRadius):0.0);
     }
     bool vehicleTurnClear(double x,double z,double previous,double next)const{
         for(uint32_t i=0;i<dynamicVehicleCount;++i){
@@ -225,7 +229,7 @@ extern "C" NYCWorld *nyc_world_create(void) { return new(std::nothrow) NYCWorld{
 extern "C" void nyc_world_destroy(NYCWorld*w){delete w;}
 extern "C" int nyc_world_restore_observer(NYCWorld*w,double x,double z){
     if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return 0;
-    w->passenger={};w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->dynamicVehicleCount=0;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
+    w->passenger={};w->slots={};w->stats={};w->physics.clear();w->dynamicCount=0;w->dynamicVehicleCount=0;w->driveFamily=NYC_FLEET_SEDAN;w->drive={};w->resetDynamics();w->accumulator=0;w->driveAccumulator=0;w->walk={};w->walkAccumulator=0;w->ride={};w->rideAccumulator=0;w->flight={};w->flightAccumulator=0;
     w->stats.x=x;w->stats.z=z;w->plan();return 1;
 }
 extern "C" void nyc_world_step(NYCWorld*w,double x,double z,double dt){
@@ -333,6 +337,51 @@ extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int
     }
     return out;
 }
+extern "C" uint32_t nyc_road_drive_profile(uint32_t family,NYCRoadDriveProfile*out){
+    const auto*p=nyc15fleet::find(family);
+    if(!p||!p->valid()||!out)return 0;
+    *out=p->receipt();return 1;
+}
+extern "C" uint32_t nyc_world_drive_family(const NYCWorld*w){
+    return w?w->driveFamily:NYC_FLEET_SEDAN;
+}
+extern "C" uint32_t nyc_world_select_drive_family(NYCWorld*w,uint32_t family,uint32_t apply){
+    if(!w||!nyc15fleet::find(family)||apply>1||w->passenger.token||
+       std::abs(w->drive.speed)>.001||std::hypot(w->stats.vx,w->stats.vz)>.001)
+        return NYC_DRIVE_COLLISION;
+    const auto old=w->driveFamily;
+    w->driveFamily=family;
+    const double x=w->stats.x,z=w->stats.z,h=w->drive.heading;
+    const double extent=w->profile().extent();
+    uint32_t status=NYC_DRIVE_CLEAR;
+    double y=0;
+    for(int cx=tileIndex(x-extent);cx<=tileIndex(x+extent)&&status==NYC_DRIVE_CLEAR;++cx){
+        for(int cz=tileIndex(z-extent);cz<=tileIndex(z+extent);++cz){
+            const auto cell=w->physics.find({cx,cz});
+            if(cell==w->physics.end()){status=NYC_DRIVE_WAITING;break;}
+            for(const auto& obstacle:cell->second.boxes){
+                if(w->bodyGap(obstacle,x,z,h)<0){status=NYC_DRIVE_COLLISION;break;}
+            }
+            if(status!=NYC_DRIVE_CLEAR)break;
+        }
+    }
+    if(status==NYC_DRIVE_CLEAR){
+        for(uint32_t i=0;i<w->dynamicCount;++i){
+            if(w->dynamicDistance(i,x,z,true)<carRadius){status=NYC_DRIVE_COLLISION;break;}
+        }
+    }
+    if(status==NYC_DRIVE_CLEAR)status=w->groundAt(x,z,y);
+    if(status==NYC_DRIVE_CLEAR){
+        const auto&p=w->profile();
+        NYCRoadSurface road{};
+        if(nyc15road::sampleFootprint(w,x,z,h,{p.halfTrack,p.halfWheelbase},road)==NYC_ROAD_SURFACE_UNKNOWN)
+            status=NYC_DRIVE_NO_GROUND;
+    }
+    if(status!=NYC_DRIVE_CLEAR||!apply){w->driveFamily=old;return status;}
+    w->resetDynamics();w->driveAccumulator=0;
+    w->drive.groundY=y;w->drive.blocked=NYC_DRIVE_CLEAR;w->drive.ready=1;
+    return status;
+}
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
     if(!w||w->passenger.token)return;
     w->drive={};w->drive.heading=std::isfinite(heading)?std::remainder(heading,6.283185307179586):0;
@@ -350,7 +399,7 @@ extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveCon
     for(double v:{s->pitch,s->roll,s->heave,s->steering,s->wheel,s->pitchVelocity,s->rollVelocity,s->heaveVelocity})
         if(!std::isfinite(v))return 0;
     if(std::abs(s->pitch)>.200001||std::abs(s->roll)>.220001||std::abs(s->heave)>.140001||
-       std::abs(s->steering)>nyc15handling::Sedan::steeringLimit+1e-6||std::abs(s->wheel)>3.141593||
+       std::abs(s->steering)>w->profile().steer+1e-6||std::abs(s->wheel)>3.141593||
        std::abs(s->pitchVelocity)>4||std::abs(s->rollVelocity)>4||std::abs(s->heaveVelocity)>4)return 0;
     if(!apply)return 1;
     if(!w->drive.ready)return 0;
@@ -365,7 +414,8 @@ extern "C" NYCDriveWheelForce nyc_world_drive_wheel_force(const NYCWorld*w,uint3
 }
 static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool separate,double brake,uint32_t reverse,double wetness=-1){
     const bool surface=wetness>=0;
-    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
+    if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0||(!surface&&w->driveFamily!=NYC_FLEET_SEDAN))return;
+    const auto&profile=w->profile();
     steer=safe(steer);throttle=safe(throttle);
     brake=std::clamp(safe(brake),0.0,1.0);
     w->driveAccumulator+=std::min(dt,.1);
@@ -379,27 +429,28 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
         d.blocked=w->checkSedanMove(s.x,s.z,d.heading,s.x,s.z,d.heading,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
         if(d.ready){
             d.groundY=ground;
-            if(surface)nyc_world_road_surface(w,s.x,s.z,d.heading,NYC_ROAD_SEDAN,&road);
+            if(surface)nyc15road::sampleFootprint(w,s.x,s.z,d.heading,{profile.halfTrack,profile.halfWheelbase},road);
             if(separate){
                 const double gas=std::max(0.0,throttle),direction=reverse?-1.0:1.0;
-                const double limit=reverse?nyc15handling::Sedan::reverseLimit:(surface?nyc15handling::Sedan::forwardLimit:maxDriveSpeed);
+                const double limit=reverse?profile.reverse:(surface?profile.speed:maxDriveSpeed);
                 if(brake>0 || d.speed*direction<-.001){
-                    const double delta=(brake>0?12.0*brake:12.0)*step;
+                    const double maxBrake=surface?profile.brake:12.0;
+                    const double delta=(brake>0?maxBrake*brake:maxBrake)*step;
                     d.speed+=std::clamp(-d.speed,-delta,delta);
                 }else if(gas>0){
-                    const double acceleration=surface?nyc15handling::Sedan::power(gas,d.speed):5.0*gas*std::min(1.0,12.0/std::max(12.0,std::abs(d.speed)));
+                    const double acceleration=surface?profile.power(gas,d.speed):5.0*gas*std::min(1.0,12.0/std::max(12.0,std::abs(d.speed)));
                     d.speed=direction*std::min(limit,std::abs(d.speed)+acceleration*step);
                 }else{
-                    const double drag=(.45+.012*d.speed*d.speed)*step;
+                    const double drag=((surface?profile.rolling:.45)+(surface?profile.drag:.012)*d.speed*d.speed)*step;
                     d.speed+=std::clamp(-d.speed,-drag,drag);
                 }
                 double turn=steer*d.speed*.055/(1+std::abs(d.speed)*.045);
                 if(surface){
                     auto&v=w->dynamics;
-                    const double mu=0.95-0.40*std::clamp(wetness,0.0,1.0);
+                    const double mu=profile.grip(wetness);
                     v.grip=mu;
-                    v.steering=nyc15handling::Sedan::steer(v.steering,steer,step);
-                    turn=nyc15handling::Sedan::yaw(d.speed,v.steering);
+                    v.steering=profile.angle(v.steering,steer,step);
+                    turn=profile.yaw(d.speed,v.steering);
                     const double gravityLong=nyc15road::longitudinal(road);
                     const double gravityLat=nyc15road::lateral(road);
                     const bool graded=nyc15road::graded(road);
@@ -412,9 +463,9 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     const double tireLat=graded?requestedLat-gravityLat:requestedLat;
                     // Quasi-static load transfer. Each tyre has its own
                     // friction circle, axle demand and saturation, in F/m units.
-                    constexpr double com=.53,wheelbase=2.76,track=1.66;
+                    const double com=profile.com,wheelbase=profile.wheelbase(),track=profile.track();
                     const double g=nyc15road::normalLoad(road);
-                    const double front=std::clamp(.54-tireLong*com/(g*wheelbase),.24,.80);
+                    const double front=std::clamp(profile.frontWeight-tireLong*com/(g*wheelbase),.24,.80);
                     const double left=std::clamp(.5+tireLat*com/(g*track),.22,.78);
                     double actualLong=0,actualLat=0,slip=0;
                     for(unsigned k=0;k<4;++k){
@@ -425,7 +476,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                         // Load-proportional drive, mildly front-biased braking.
                         const double brakingBias=oldSpeed*tireLong<0?std::clamp(front+.04,.24,.84):front;
                         const double lx=tireLong*(fore?brakingBias:1-brakingBias)*side;
-                        const double ly=tireLat*(fore?.54:.46)*side;
+                        const double ly=tireLat*(fore?profile.frontLateral:1-profile.frontLateral)*side;
                         const double demand=std::hypot(lx,ly),capacity=mu*load;
                         const double scale=demand>capacity?capacity/demand:1;
                         w->wheelForces[k]={load,lx*scale,ly*scale,capacity>0?demand*scale/capacity:0};
@@ -433,7 +484,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     }
                     d.speed=oldSpeed+actualLong*step;
                     if(graded){
-                        const double signedLimit=oldSpeed<0&&!gas?7.0:limit;
+                        const double signedLimit=oldSpeed<0&&!gas?profile.reverse:limit;
                         d.speed=nyc15road::boundedSpeed(oldSpeed,oldSpeed+(actualLong+gravityLong)*step,
                                                       direction,signedLimit,braking,gas>0);
                         if(std::abs(requestedLat)>1e-9)
@@ -482,7 +533,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                 w->contactMask=0;
                 const double a=3.141592653589793-d.heading,cs=std::cos(a),sn=std::sin(a);
                 for(unsigned k=0;k<4;++k){
-                    const double x=(k%2==0?-.83:.83),z=k<2?1.38:-1.38;
+                    const double x=(k%2==0?-profile.halfTrack:profile.halfTrack),z=k<2?profile.halfWheelbase:-profile.halfWheelbase;
                     double y=0;
                     if(w->groundAt(s.x+x*cs+z*sn,s.z-x*sn+z*cs,y)==NYC_DRIVE_CLEAR){
                         w->contactY[k]=y;w->contactMask|=1u<<k;
@@ -492,19 +543,19 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             v.contacts=w->contactMask;
             const bool full=w->contactMask==15&&d.ready;
             const auto&h=w->contactY;
-            const double grade=full?std::atan2((h[0]+h[1]-h[2]-h[3])*.5,2.76):0;
-            const double bank=full?std::atan2((h[1]+h[3]-h[0]-h[2])*.5,1.66):0;
+            const double grade=full?std::atan2((h[0]+h[1]-h[2]-h[3])*.5,profile.wheelbase()):0;
+            const double bank=full?std::atan2((h[1]+h[3]-h[0]-h[2])*.5,profile.track()):0;
             const double avg=full?(h[0]+h[1]+h[2]+h[3])*.25-d.groundY:0;
             const double longitudinal=std::clamp((d.speed-oldSpeed)/step,-12.0,12.0);
-            auto spring=[](double&position,double&velocity,double target,double limit){
-                velocity+=(64*(target-position)-14*velocity)*step;
+            auto spring=[&profile](double&position,double&velocity,double target,double limit){
+                velocity+=(profile.spring*(target-position)-profile.damper*velocity)*step;
                 position=std::clamp(position+velocity*step,-limit,limit);
             };
-            spring(v.pitch,w->pitchVelocity,std::clamp(grade+longitudinal*.009,-.16,.16),.20);
-            spring(v.roll,w->rollVelocity,std::clamp(bank+lateral*.012,-.18,.18),.22);
+            spring(v.pitch,w->pitchVelocity,std::clamp(grade+longitudinal*profile.pitchGain,-.16,.16),.20);
+            spring(v.roll,w->rollVelocity,std::clamp(bank+lateral*profile.rollGain,-.18,.18),.22);
             spring(v.heave,w->heaveVelocity,std::clamp(avg,-.10,.10),.14);
             const double travel=(nyc15road::graded(road)?travelled:std::hypot(s.x-oldX,s.z-oldZ))*(d.speed<0?-1:1);
-            v.wheel=std::remainder(v.wheel+travel/.35,6.283185307179586);
+            v.wheel=std::remainder(v.wheel+travel/profile.wheelRadius,6.283185307179586);
             if(!d.ready||d.blocked!=NYC_DRIVE_CLEAR){v.slip=0;w->wheelForces={};}
         }
         s.vx=std::sin(d.heading)*d.speed;s.vz=-std::cos(d.heading)*d.speed;
@@ -1063,7 +1114,7 @@ extern "C" uint32_t nyc_world_passenger_exit(NYCWorld*w,const NYCTransitPassenge
 }
 
 extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,uint32_t apply){
-    if(!w||w->passenger.token||!m||m->mode>5||apply>1)return NYC_DRIVE_COLLISION;
+    if(!w||w->passenger.token||!m||m->mode>5||apply>1||w->driveFamily!=NYC_FLEET_SEDAN)return NYC_DRIVE_COLLISION;
     const double pi=3.141592653589793;
     for(double v:{m->heading,m->speed,m->altitude,m->verticalSpeed,m->walkDistance,m->lean,m->wheel,m->crank,m->pitch,m->roll,m->rotor})
         if(!std::isfinite(v))return NYC_DRIVE_COLLISION;
@@ -1071,8 +1122,8 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
        std::abs(m->lean)>.481||std::abs(m->wheel)>pi+.001||std::abs(m->crank)>pi+.001||
        std::abs(m->pitch)>.25||std::abs(m->roll)>.281||std::abs(m->rotor)>pi+.001)
         return NYC_DRIVE_COLLISION;
-    const double minSpeed[]={0,-nyc15handling::Sedan::reverseLimit,0,0,0,-nyc15handling::Helicopter::backwardLimit};
-    const double maxSpeed[]={44.445,nyc15handling::Sedan::forwardLimit,4.201,nyc15handling::TwoWheel::profile(false).maximum,nyc15handling::TwoWheel::profile(true).maximum,nyc15handling::Helicopter::forwardLimit};
+    const double minSpeed[]={0,-w->profile().reverse,0,0,0,-nyc15handling::Helicopter::backwardLimit};
+    const double maxSpeed[]={44.445,w->profile().speed,4.201,nyc15handling::TwoWheel::profile(false).maximum,nyc15handling::TwoWheel::profile(true).maximum,nyc15handling::Helicopter::forwardLimit};
     if(m->speed<minSpeed[m->mode]-.0001||m->speed>maxSpeed[m->mode]+.0001)return NYC_DRIVE_COLLISION;
     if(m->mode==5){
         if(m->altitude<.25||m->altitude>nyc15handling::Helicopter::ceiling||std::abs(m->verticalSpeed)>nyc15handling::Helicopter::verticalLimit+.0001)return NYC_DRIVE_COLLISION;
