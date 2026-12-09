@@ -72,6 +72,8 @@ jobs:
           /tmp/v15-retail-label
           /tmp/v15-retail-space
           swiftc Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailEntrance.swift Tests/Native/RetailEntranceHarness/main.swift -o /tmp/v15-retail-entrance
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailEntrance.swift Apps/NYC-iOS/NativeV8/NYCV15MarketFrontage.swift Tests/Native/MarketFrontageHarness/main.swift -o /tmp/v15-market-frontage
+          /tmp/v15-market-frontage
           /tmp/v15-retail-entrance
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV15IndoorRoute.swift Tests/Native/IndoorRouteHarness/main.swift -o /tmp/v15-indoor-route
           /tmp/v15-indoor-route

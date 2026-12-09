@@ -2279,6 +2279,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var terrainRenderer:V8TerrainRenderer?
     private var sceneryBuffers=[V8CellID:MTLBuffer]()
     private var staticPipeline: MTLRenderPipelineState?
+    private var marketFrontageCache=V15MarketFrontageCache()
     private var interiorPipeline:MTLRenderPipelineState?
     private var environmentInteriorPipeline:MTLRenderPipelineState?
     private var environmentGlassPipeline:MTLRenderPipelineState?
@@ -3277,6 +3278,27 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count);meshDraws+=1
             streetTriangles += chunk.vertices.count/3
         }
+        // Reuse the parallel discovery owner's verified resident portal
+        // list; the renderer has no native world access and no new buffers.
+        if simulation.candidate,walking,!facadeComparison,!libertyCapture,pressureLevel==0{
+            let ready=frame.retailNearby.filter{portal in
+                guard let approach=portal.approachCell else{return false}
+                return readyActorCells.contains(V8CellID(x:portal.cell.x,z:portal.cell.z)) &&
+                    readyActorCells.contains(V8CellID(x:approach.x,z:approach.z))
+            }
+            selectMeshPipeline(0)
+            for frontage in marketFrontageCache.update(ready){
+                var origin=frontage.origin
+                encoder.setVertexBytes(&origin,length:8,index:2)
+                frontage.vertices.withUnsafeBufferPointer{pointer in
+                    if let base=pointer.baseAddress{
+                        encoder.setVertexBytes(base,length:pointer.count*16,index:0)
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:pointer.count)
+                    }
+                }
+                meshDraws+=1;streetTriangles+=frontage.triangles
+            }
+        }else{marketFrontageCache.clear()}
         let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation) ?? 0
         encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
