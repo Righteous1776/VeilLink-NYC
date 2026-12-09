@@ -1,0 +1,33 @@
+name: V15 complete urban neighboring halo transition audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_complete_halo_transitions.py'
+      - 'Tools/WorldCompiler/test_v15_complete_halo_transitions.py'
+      - '.github/workflows/v15-complete-halo-transitions.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_complete_halo_transitions.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-stream-residency-model
+          run-id: 48199190820
+          github-token: ${{ github.token }}
+          path: Build/Residency
+      - run: python3 Tools/WorldCompiler/audit_v15_complete_halo_transitions.py Build/Residency/model.json Build/Transitions/transition.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-complete-halo-transition-audit
+          path: Build/Transitions/transition.json
+          if-no-files-found: error
+          retention-days: 14
