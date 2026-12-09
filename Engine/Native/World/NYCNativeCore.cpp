@@ -1,5 +1,6 @@
 #include "../Interop/NYCNativeCore.h"
 #include "NYCV15RoadSupport.h"
+#include "NYCV15PlayerHandling.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -349,7 +350,7 @@ extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveCon
     for(double v:{s->pitch,s->roll,s->heave,s->steering,s->wheel,s->pitchVelocity,s->rollVelocity,s->heaveVelocity})
         if(!std::isfinite(v))return 0;
     if(std::abs(s->pitch)>.200001||std::abs(s->roll)>.220001||std::abs(s->heave)>.140001||
-       std::abs(s->steering)>.320001||std::abs(s->wheel)>3.141593||
+       std::abs(s->steering)>nyc15handling::Sedan::steeringLimit+1e-6||std::abs(s->wheel)>3.141593||
        std::abs(s->pitchVelocity)>4||std::abs(s->rollVelocity)>4||std::abs(s->heaveVelocity)>4)return 0;
     if(!apply)return 1;
     if(!w->drive.ready)return 0;
@@ -381,12 +382,12 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             if(surface)nyc_world_road_surface(w,s.x,s.z,d.heading,NYC_ROAD_SEDAN,&road);
             if(separate){
                 const double gas=std::max(0.0,throttle),direction=reverse?-1.0:1.0;
-                const double limit=reverse?7.0:maxDriveSpeed;
+                const double limit=reverse?nyc15handling::Sedan::reverseLimit:(surface?nyc15handling::Sedan::forwardLimit:maxDriveSpeed);
                 if(brake>0 || d.speed*direction<-.001){
                     const double delta=(brake>0?12.0*brake:12.0)*step;
                     d.speed+=std::clamp(-d.speed,-delta,delta);
                 }else if(gas>0){
-                    const double acceleration=5.0*gas*std::min(1.0,12.0/std::max(12.0,std::abs(d.speed)));
+                    const double acceleration=surface?nyc15handling::Sedan::power(gas,d.speed):5.0*gas*std::min(1.0,12.0/std::max(12.0,std::abs(d.speed)));
                     d.speed=direction*std::min(limit,std::abs(d.speed)+acceleration*step);
                 }else{
                     const double drag=(.45+.012*d.speed*d.speed)*step;
@@ -397,8 +398,8 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     auto&v=w->dynamics;
                     const double mu=0.95-0.40*std::clamp(wetness,0.0,1.0);
                     v.grip=mu;
-                    v.steering+=std::clamp(steer*.32-v.steering,-1.6*step,1.6*step);
-                    turn=d.speed*std::tan(v.steering)/2.76/(1+std::abs(d.speed)*.045);
+                    v.steering=nyc15handling::Sedan::steer(v.steering,steer,step);
+                    turn=nyc15handling::Sedan::yaw(d.speed,v.steering);
                     const double gravityLong=nyc15road::longitudinal(road);
                     const double gravityLat=nyc15road::lateral(road);
                     const bool graded=nyc15road::graded(road);
@@ -437,7 +438,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                                                       direction,signedLimit,braking,gas>0);
                         if(std::abs(requestedLat)>1e-9)
                             turn*=std::clamp((actualLat+gravityLat)/requestedLat,0.0,1.0);
-                    }else if(std::abs(requestedLat)>1e-9)turn*=actualLat/requestedLat;
+                    }else if(std::abs(requestedLat)>1e-9)turn*=std::clamp(actualLat/requestedLat,0.0,1.0);
                     lateral=turn*d.speed;
                     v.slip=slip;
                 }
@@ -671,8 +672,9 @@ extern "C" NYCRideStats nyc_world_ride_stats(const NYCWorld*w){return w?w->ride:
 extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint32_t motor,double dt){
     if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     steer=safe(steer);throttle=safe(throttle);
-    const double radius=motor?1.15:.65,limit=motor?30:12.8,accel=motor?6.5:9;
-    const double rolling=motor?.18:.08,drag=motor?.0018:.004,coast=motor?.7:.2,brake=motor?10:7.5;
+    const double radius=motor?1.15:.65;
+    const auto handling=nyc15handling::TwoWheel::profile(motor!=0);
+    const double limit=handling.maximum,rolling=handling.rolling,drag=handling.drag,coast=handling.coast,brake=handling.brake;
     w->rideAccumulator+=std::min(dt,.1);
     for(int i=0;i<6&&w->rideAccumulator>=step-1e-12;++i){
         w->rideAccumulator=std::max(0.0,w->rideAccumulator-step);
@@ -685,12 +687,12 @@ extern "C" void nyc_world_ride_step(NYCWorld*w,double steer,double throttle,uint
             NYCRoadSurface road{};
             nyc_world_road_surface(w,s.x,s.z,b.heading,motor?NYC_ROAD_MOTORCYCLE:NYC_ROAD_BICYCLE,&road);
             double speed=std::max(0.0,b.speed-(rolling+(throttle<0?-throttle*brake:throttle==0?coast:0))*step)/(1+drag*b.speed*step);
-            if(throttle>0)speed=std::min(limit,speed+accel*throttle*step*(motor?std::min(1.0,13.0/std::max(13.0,speed)):1));
+            if(throttle>0)speed=std::min(limit,speed+handling.power(throttle,speed)*step);
             if(nyc15road::graded(road)&&throttle>=0&&(b.speed>0||throttle>0)){
                 speed=std::clamp(speed+nyc15road::longitudinal(road)*step,0.0,limit);
             }
             b.speed=speed;
-            const double turn=motor?std::min(1.8,0.65*speed)/(1+speed*.045):2.15*std::min(1.0,speed/1.5);
+            const double turn=handling.yaw(speed);
             b.heading=std::remainder(b.heading+steer*turn*step,6.283185307179586);
             const double dx=std::sin(b.heading)*speed*step,dz=-std::cos(b.heading)*speed*step;
             const int n=std::max(1,int(std::ceil(std::hypot(dx,dz)/.15)));
@@ -1056,7 +1058,8 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
        std::abs(m->lean)>.481||std::abs(m->wheel)>pi+.001||std::abs(m->crank)>pi+.001||
        std::abs(m->pitch)>.25||std::abs(m->roll)>.281||std::abs(m->rotor)>pi+.001)
         return NYC_DRIVE_COLLISION;
-    const double minSpeed[]={0,-7,0,0,0,-19.2},maxSpeed[]={44.445,32,4.201,12.8,30,32};
+    const double minSpeed[]={0,-nyc15handling::Sedan::reverseLimit,0,0,0,-19.2};
+    const double maxSpeed[]={44.445,nyc15handling::Sedan::forwardLimit,4.201,nyc15handling::TwoWheel::profile(false).maximum,nyc15handling::TwoWheel::profile(true).maximum,32};
     if(m->speed<minSpeed[m->mode]-.0001||m->speed>maxSpeed[m->mode]+.0001)return NYC_DRIVE_COLLISION;
     if(m->mode==5){
         if(m->altitude<.25||m->altitude>380||std::abs(m->verticalSpeed)>16.0001)return NYC_DRIVE_COLLISION;

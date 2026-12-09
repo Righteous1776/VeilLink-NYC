@@ -9,7 +9,7 @@ struct V13SedanContinuation:Codable,Equatable {
     var valid:Bool{
         [pitch,roll,heave,steering,wheel,pitchVelocity,rollVelocity,heaveVelocity].allSatisfy{$0.isFinite} &&
         abs(pitch)<=0.200001 && abs(roll)<=0.220001 && abs(heave)<=0.140001 &&
-        abs(steering)<=0.320001 && abs(wheel)<=3.141593 &&
+        abs(steering)<=0.520001 && abs(wheel)<=3.141593 &&
         [pitchVelocity,rollVelocity,heaveVelocity].allSatisfy{abs($0)<=4}
     }
 }

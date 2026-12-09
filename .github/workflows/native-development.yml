@@ -123,6 +123,8 @@ jobs:
           /tmp/nyc-v15-passenger
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/RoadSurfaceTests.cpp -o /tmp/nyc-v15-road-surface
           /tmp/nyc-v15-road-surface
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/PlayerHandlingTests.cpp -o /tmp/nyc-v15-player-handling
+          /tmp/nyc-v15-player-handling
   # The resource folder is optional in project.yml. Compile actual NativeRC
   # source independently; this job is not an installable app or runtime proof.
   ios-source-check:
