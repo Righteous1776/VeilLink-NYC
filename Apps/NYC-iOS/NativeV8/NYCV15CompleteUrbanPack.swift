@@ -87,7 +87,12 @@ final class V15CompleteUrbanPack {
     private let check:(Data,String)->Bool
     private var knownGround=[UInt32:V15UrbanBox]()
     private var knownAir=[UInt32:V15UrbanAirBox]()
+    struct RuntimeSpec:Equatable{
+        let residentLimit,requestLimit:Int
+        let terrainRevision:String
+    }
     let admittedIDs:[V8CellID]
+    let completeRevision:String?
     let modeledReadyHalos:Int
     let residentBudgetBytes:Int
     let requestBudgetBytes:Int
@@ -110,9 +115,14 @@ final class V15CompleteUrbanPack {
     private static func sameCell(_ c:inout Cursor,_ id:V8CellID)throws{
         guard Int32(bitPattern:try c.word())==id.x,Int32(bitPattern:try c.word())==id.z else{throw Invalid.identity}
     }
-    init(root:URL,verify:((Data,String)->Bool)?=nil)throws{
+    init(root:URL,expectedRevision:String?=nil,verify:((Data,String)->Bool)?=nil)throws{
         let check=verify ?? Self.hash
-        let m=try JSONDecoder().decode(Manifest.self,from:Self.read(root.appendingPathComponent("complete.json"),4*1024*1024))
+        let manifestBytes=try Self.read(root.appendingPathComponent("complete.json"),4*1024*1024)
+        if let expectedRevision{
+            guard Self.digestOK(expectedRevision),check(manifestBytes,expectedRevision) else{throw Invalid.digest}
+        }
+        completeRevision=expectedRevision
+        let m=try JSONDecoder().decode(Manifest.self,from:manifestBytes)
         guard m.schema=="nyc-v15-complete-urban.v1",m.status=="diagnostic-only",
               m.cells.count==81,m.halos.count==49,m.residentBudgetBytes==128*1024*1024,
               m.requestBudgetBytes==20*1024*1024,
@@ -193,6 +203,14 @@ final class V15CompleteUrbanPack {
         residentBudgetBytes=m.residentBudgetBytes;requestBudgetBytes=m.requestBudgetBytes
     }
     func modeledHaloReady(_ center:V8CellID)->Bool{halos[center]?.status=="within-model"}
+    /// Runtime does not decode all nine cells concurrently. Use the exact
+    /// admission receipts to reserve one complete-cell preparation at a time.
+    func runtimeSpec(_ id:V8CellID)->RuntimeSpec?{
+        guard let row=rows[id],row.status=="admitted",
+              let resident=row.residentModelBytes,let request=row.requestModelBytes,
+              let revision=row.terrainSHA256,request<=requestBudgetBytes else{return nil}
+        return .init(residentLimit:resident,requestLimit:request,terrainRevision:revision)
+    }
     private func verified(_ folder:String,_ name:String,_ count:Int,_ digest:String)throws->Data{
         let d=try Self.read(root.appendingPathComponent(folder).appendingPathComponent(name),16*1024*1024)
         guard d.count==count,check(d,digest) else{throw Invalid.digest}

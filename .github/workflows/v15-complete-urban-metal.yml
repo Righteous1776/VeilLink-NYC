@@ -1,0 +1,45 @@
+name: V15 complete urban Metal and native ownership (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15CompleteUrbanScreen.swift'
+      - 'Tests/Native/UITests/V15CompleteUrbanUITests.swift'
+      - '.github/workflows/v15-complete-urban-metal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15CompleteUrban
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/CompleteUrbanDerived -resultBundlePath Build/CompleteUrban.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15CompleteUrbanUITests/testCompleteHaloOwnership test
+      - if: always()
+        run: |
+          mkdir -p Build/CompleteUrbanEvidence
+          if [ -d Build/CompleteUrban.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/CompleteUrban.xcresult > Build/CompleteUrbanEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/CompleteUrban.xcresult --output-path Build/CompleteUrbanEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-complete-urban-metal-evidence
+          path: Build/CompleteUrbanEvidence/
+          if-no-files-found: warn
+          retention-days: 14
