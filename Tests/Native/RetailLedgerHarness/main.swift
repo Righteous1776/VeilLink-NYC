@@ -1,0 +1,58 @@
+import Foundation
+func check(_ value:@autoclosure ()->Bool,_ name:String){precondition(value(),name)}
+func expect(_ error:V15RetailError,_ body:()throws->Void){
+    do{try body();fatalError("missing retail error")}catch let e as V15RetailError{check(e==error,"error type")}catch{fatalError("wrong error")}
+}
+let catalog=try V15RetailCatalog.standard()
+var account=V15RetailAccount.fresh(catalog:catalog)
+check(account.valid(catalog:catalog),"fresh ledger")
+let water=catalog.product("water")!
+let bread=catalog.product("bread")!
+var cart=V15RetailCart()
+try cart.add(water,account:account)
+try cart.add(water,account:account)
+try cart.add(bread,account:account)
+let quote=try cart.quote(catalog:catalog,account:account)
+check(quote.total==9 && quote.units==3,"quote")
+let initial=account
+expect(.credits){_ = try account.buy(quote,catalog:catalog,credits:8)}
+check(account==initial,"failed transaction unchanged")
+let receipt=try account.buy(quote,catalog:catalog,credits:9)
+check(receipt.total==9 && account.owned("water")==2 && account.available("water")==28,"stock and inventory")
+expect(.stale){_ = try account.buy(quote,catalog:catalog,credits:100)}
+try account.consume("water",catalog:catalog)
+check(account.ownedUnits==2 && account.consumedUnits==1,"use")
+let bytes=try JSONEncoder().encode(account)
+check(try! JSONDecoder().decode(V15RetailAccount.self,from:bytes)==account,"round trip")
+var session=V15RetailSession()
+func observed(_ frame:UInt64,_ position:V15RetailPoint,room:Int=2,epoch:UInt64=1,ready:Bool=true,time:Double=10)->V15RetailObservation{
+    .init(epoch:epoch,frame:frame,room:room,layout:15,x:position.x,z:position.z,sourceReady:ready,time:time)
+}
+let station=V15RetailLayout.position(.shelf(.drinks))!
+session.observe(observed(1,station,ready:false))
+check(!session.open(now:10,eligible:true),"source gate")
+session.observe(observed(2,station))
+check(!session.open(now:12,eligible:true),"stale gate")
+session.observe(observed(3,station,time:12))
+check(session.open(now:12,eligible:true),"shelf lease")
+expect(.unavailable){try session.add("bread",catalog:catalog,account:account,eligible:true)}
+try session.add("water",catalog:catalog,account:account,eligible:true)
+expect(.unavailable){_ = try session.checkout(catalog:catalog,account:account,eligible:true)}
+session.close()
+session.observe(observed(4,V15RetailLayout.checkout,time:13))
+check(session.open(now:13,eligible:true),"checkout lease")
+let second=try session.checkout(catalog:catalog,account:account,eligible:true)
+check(second.total==2,"basket retained")
+_ = try account.buy(second,catalog:catalog,credits:100)
+session.didCheckout()
+check(session.cart.empty,"paid basket cleared")
+session.observe(observed(5,station,room:1,time:14))
+check(session.lease==nil,"room transition closes")
+var controller=V15RetailController()
+check(controller.poll([.confirm],eligible:true,count:4)==nil,"neutral rearm")
+_ = controller.poll([],eligible:true,count:4)
+check(controller.poll([.down],eligible:true,count:4) == .move(1) && controller.index==1,"navigation")
+check(controller.poll([.down],eligible:true,count:4)==nil,"no repeat")
+_ = controller.poll([],eligible:true,count:4)
+check(controller.poll([.confirm],eligible:true,count:4) == .confirm,"confirm")
+print("V15 retail stock, cart, checkout lease and controller checks passed")

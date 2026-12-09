@@ -61,12 +61,25 @@ final class V15PlayModel: ObservableObject {
 
     func beginTour(_ id: String) { perform { try $0.beginTour(id) } }
     func cancelTour() { perform { try $0.cancelTour() } }
+    func checkoutRetail(_ quote:V15RetailQuote,catalog:V15RetailCatalog)throws->V15RetailReceipt{
+        guard let runtime else{throw V15RetailError.unavailable}
+        let receipt=try runtime.checkoutRetail(quote,catalog:catalog)
+        publish(.retailPurchased(receipt.total),runtime:runtime)
+        return receipt
+    }
+    func useRetail(_ id:String,catalog:V15RetailCatalog)throws{
+        guard let runtime else{throw V15RetailError.unavailable}
+        try runtime.useRetail(id,catalog:catalog)
+        publish(.retailUsed,runtime:runtime)
+    }
     func clearNotice() { notice = nil }
 }
 
 enum V15PlayCopy {
     static func event(_ event: V15PlayEvent, chinese: Bool) -> String {
         switch event {
+        case .retailPurchased(let cost):return chinese ? "购买完成 · -\(cost) 积分":"Purchase completed · -\(cost) credits"
+        case .retailUsed:return chinese ? "游戏状态已恢复":"Game status recovered"
         case .tourStarted: return chinese ? "探索已开始" : "Tour started"
         case .tourCancelled: return chinese ? "探索已取消" : "Tour cancelled"
         case .stopReached(let index):

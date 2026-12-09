@@ -5,6 +5,8 @@ enum V15PlayEvent: Equatable {
     case tourCancelled
     case stopReached(Int)
     case tourCompleted(Int)
+    case retailPurchased(Int)
+    case retailUsed
 }
 
 struct V15PlaySnapshot: Equatable {
@@ -113,6 +115,28 @@ final class V15PlayRuntime {
         }
     }
 
+    func retailAccount(catalog:V15RetailCatalog)->V15RetailAccount{
+        profile.retail ?? .fresh(catalog:catalog)
+    }
+    @discardableResult func checkoutRetail(_ quote:V15RetailQuote,catalog:V15RetailCatalog)throws->V15RetailReceipt{
+        var next=profile
+        var account=retailAccount(catalog:catalog)
+        let receipt=try account.buy(quote,catalog:catalog,credits:next.balance)
+        guard next.lifetimeSpent<=1_000_000-receipt.total else{throw V15RetailError.capacity}
+        next.activity.credits-=receipt.total
+        next.lifetimeSpent+=receipt.total
+        next.retail=account
+        try commit(next)
+        return receipt
+    }
+    func useRetail(_ id:String,catalog:V15RetailCatalog)throws{
+        var next=profile
+        var account=retailAccount(catalog:catalog)
+        guard next.activity.wellbeing.recover(10) else{throw V15RetailError.unavailable}
+        try account.consume(id,catalog:catalog)
+        next.retail=account
+        try commit(next)
+    }
     func invalidateScene(epoch: UInt64) {
         closedEpoch = max(closedEpoch, epoch)
     }

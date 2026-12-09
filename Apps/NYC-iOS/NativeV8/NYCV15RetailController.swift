@@ -1,0 +1,72 @@
+import Foundation
+
+enum V15RetailButton:Hashable {
+    case left,right,up,down,confirm,back,remove
+}
+enum V15RetailCommand:Equatable {
+    case move(Int),confirm,back,remove
+}
+struct V15RetailController {
+    private var armed=false
+    private var held=Set<V15RetailButton>()
+    private(set) var index=0
+    mutating func reset(){
+        armed=false
+        held=[]
+        index=0
+    }
+    mutating func normalize(_ count:Int){
+        index=count>0 ? max(0,min(count-1,index)):0
+    }
+    mutating func poll(_ buttons:Set<V15RetailButton>,eligible:Bool,count:Int)->V15RetailCommand?{
+        guard eligible else{reset();return nil}
+        normalize(count)
+        if buttons.isEmpty{armed=true;held=[];return nil}
+        guard armed else{return nil}
+        let edges=buttons.subtracting(held)
+        held=buttons
+        if edges.contains(.back){return .back}
+        if edges.contains(.remove){return .remove}
+        if edges.contains(.confirm){return .confirm}
+        let delta:Int
+        if edges.contains(.up){delta = -1}
+        else if edges.contains(.down){delta = 1}
+        else if edges.contains(.left){delta = -1}
+        else if edges.contains(.right){delta = 1}
+        else{return nil}
+        if count>0{index=(index+delta+count)%count}
+        return .move(delta)
+    }
+}
+struct V15RetailControlRow:Equatable,Identifiable{
+    let id:String
+    let action:V15RetailInteraction
+    let removal:V15RetailInteraction?
+    var enabled:Bool
+}
+enum V15RetailControls{
+    static func rows(station:V15RetailStation,catalog:V15RetailCatalog,
+                     account:V15RetailAccount,cart:V15RetailCart,credits:Int)->[V15RetailControlRow]{
+        switch station{
+        case .shelf(let department):
+            return catalog.products(in:department).map{product in
+                let quantity=cart.quantity(product.id)
+                let enabled=quantity<account.available(product.id) &&
+                    account.owned(product.id)+quantity<product.maxOwned &&
+                    cart.units<V15RetailCart.maxUnits &&
+                    account.ownedUnits+cart.units<V15RetailAccount.maxUnits
+                return .init(id:product.id,action:.add(product.id),
+                             removal:quantity>0 ? .remove(product.id):nil,enabled:enabled)
+            }
+        case .checkout:
+            var rows=cart.entries.map{entry in
+                V15RetailControlRow(id:"cart-"+entry.id,action:.remove(entry.id),
+                                   removal:.remove(entry.id),enabled:true)
+            }
+            rows.append(.init(id:"checkout",action:.checkout,removal:nil,
+                              enabled:!cart.empty && cart.price(catalog:catalog)<=credits))
+            rows.append(.init(id:"clear",action:.clear,removal:nil,enabled:!cart.empty))
+            return rows
+        }
+    }
+}

@@ -8,6 +8,7 @@ struct V15PlayProfile: Codable, Equatable {
     var lifetimeEarned = 0
     var lifetimeSpent = 0
     var visits = 0
+    var retail:V15RetailAccount?=nil
 
     init(catalog: V15PlayCatalog) {
         catalogSignature = catalog.signature
@@ -26,9 +27,14 @@ struct V15PlayProfile: Codable, Equatable {
         (0...1_000_000).contains(lifetimeSpent) &&
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
-        (0...10000).contains(visits)
+        (0...10000).contains(visits) && retailValid
     }
 
+    private var retailValid:Bool{
+        guard let retail else{return true}
+        guard let catalog=try? V15RetailCatalog.standard() else{return false}
+        return retail.valid(catalog:catalog) && retail.spent<=lifetimeSpent
+    }
     func compatible(with catalog: V15PlayCatalog) -> Bool {
         guard valid, activity.compatible(with: catalog.activities) else {
             return false
