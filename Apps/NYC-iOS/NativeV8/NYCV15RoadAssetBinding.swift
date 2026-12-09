@@ -1,0 +1,208 @@
+import Foundation
+
+// Source geometry metrology is separate from physical admission. A fitted
+// mesh may still require animation, render/material and parking verification.
+enum V15RoadAssetBinding {
+    enum Fault:Error {
+        case invalid(String)
+    }
+    struct Profile:Codable,Equatable {
+        let id:Int
+        let asset:String
+        let halfX,halfZ,halfTrack,halfWheelbase,wheelRadius,mass:Double
+        var valid:Bool {
+            (0...5).contains(id) &&
+            [halfX,halfZ,halfTrack,halfWheelbase,wheelRadius,mass].allSatisfy{$0.isFinite && $0>0} &&
+            halfTrack<=halfX && halfWheelbase<=halfZ && halfX<=3 && halfZ<=6 && mass<=10000
+        }
+    }
+    struct Point:Codable,Equatable {
+        let x,y,z:Double
+        init(_ values:[Double]) {
+            x=values[0];y=values[1];z=values[2]
+        }
+        init(x:Double,y:Double,z:Double) {
+            self.x=x;self.y=y;self.z=z
+        }
+        var vector:[Double]{[x,y,z]}
+        var valid:Bool{vector.allSatisfy{$0.isFinite && abs($0)<1e6}}
+    }
+    struct Bounds:Codable,Equatable {
+        let minimum,maximum:Point
+        var width:Double{maximum.x-minimum.x}
+        var height:Double{maximum.y-minimum.y}
+        var length:Double{maximum.z-minimum.z}
+        var center:Point{
+            .init(x:(minimum.x+maximum.x)/2,y:minimum.y,z:(minimum.z+maximum.z)/2)
+        }
+        var valid:Bool {
+            minimum.valid && maximum.valid &&
+            [width,height,length].allSatisfy{$0.isFinite && $0>0.001 && $0<=100}
+        }
+    }
+    struct Joint:Codable,Equatable {
+        let name:String
+        let index:Int
+        let parent:String?
+        let position:Point
+        let axisX,axisY,axisZ:Point
+    }
+    struct Measurement:Codable,Equatable {
+        let bounds:Bounds
+        let wheels:[Joint]
+        let steering:[Joint]
+        let doors:[Joint]
+        let vertices:Int
+        let frontTrack,rearTrack,wheelbase:Double?
+        let forwardVerified:Bool
+    }
+    struct Fit:Codable,Equatable {
+        let scale:Double
+        let sourceCenter:Point
+        let width,height,length:Double
+        let frontTrack,rearTrack,wheelbase:Double?
+        let longitudinalError,lateralError:Double?
+        let bodyFits,axlesFit,forwardVerified:Bool
+        let issues:[String]
+        var animationCandidate:Bool{bodyFits && axlesFit && forwardVerified}
+        var transform:V14VehicleDrawPlan.Matrix{
+            .init(v:[scale,0,0,0,0,scale,0,0,0,0,scale,0,
+                     -sourceCenter.x*scale,-sourceCenter.y*scale,-sourceCenter.z*scale,1])
+        }
+    }
+    private static func require(_ condition:Bool,_ reason:String)throws {
+        if !condition{throw Fault.invalid(reason)}
+    }
+    private static let wheelNames=["wheel_FL","wheel_FR","wheel_RL","wheel_RR"]
+    private static let steeringNames=["steer_FL","steer_FR","steering_wheel"]
+    private static let doorNames=["door_L","door_R"]
+    private struct Node {
+        let id:Int
+        let name:String
+        let parent:String?
+        let world:V14VehicleDrawPlan.Matrix
+    }
+    private static func component(_ bytes:Data,_ offset:Int)->Double{
+        let raw=bytes.withUnsafeBytes{UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self))}
+        return Double(Float(bitPattern:raw))
+    }
+    private static func normalized(_ values:[Double])->Point {
+        let n=sqrt(values.reduce(0){$0+$1*$1})
+        if n<=1e-12 || !n.isFinite{return .init(x:0,y:0,z:0)}
+        return .init(values.map{$0/n})
+    }
+    private static func joint(_ node:Node)->Joint {
+        let v=node.world.v
+        return .init(name:node.name,index:node.id,parent:node.parent,
+                     position:.init(node.world.origin),
+                     axisX:normalized(Array(v[0..<3])),
+                     axisY:normalized(Array(v[4..<7])),
+                     axisZ:normalized(Array(v[8..<11])))
+    }
+    static func measure(_ candidate:V14IndexedVehicle.Candidate)throws->Measurement{
+        let index=candidate.index
+        let bytes=candidate.geometry
+        var low=[Double.infinity,Double.infinity,Double.infinity]
+        var high=[-Double.infinity,-Double.infinity,-Double.infinity]
+        var nodes=[Node]()
+        var seen=Set<Int>()
+        var vertices=0
+        func visit(_ id:Int,parent:String?,matrix:V14VehicleDrawPlan.Matrix,depth:Int)throws{
+            try require(depth<=64 && index.nodes.indices.contains(id) && seen.insert(id).inserted,"node tree")
+            let raw=index.nodes[id]
+            let world=matrix*(try V14VehicleDrawPlan.Matrix.local(raw))
+            try require(world.v.allSatisfy{$0.isFinite && abs($0)<1e8},"world transform")
+            let name=raw.name ?? ""
+            nodes.append(.init(id:id,name:name,parent:parent,world:world))
+            if let mesh=raw.mesh{
+                for primitive in index.meshes[mesh].primitives{
+                    guard let position=primitive.attributes["POSITION"] else{throw Fault.invalid("POSITION")}
+                    let stream=index.streams[position]
+                    try require(stream.components==3 && stream.format=="float32","position format")
+                    try require(vertices<=3_000_000-stream.count,"metrology vertex budget")
+                    vertices+=stream.count
+                    for i in 0..<stream.count{
+                        let start=stream.offset+i*12
+                        let value=[component(bytes,start),component(bytes,start+4),component(bytes,start+8)]
+                        let point=world.transform(value)
+                        try require(point.allSatisfy{$0.isFinite && abs($0)<1e6},"position extent")
+                        for axis in 0..<3 {
+                            low[axis]=min(low[axis],point[axis])
+                            high[axis]=max(high[axis],point[axis])
+                        }
+                    }
+                }
+            }
+            for child in raw.children ?? []{
+                try visit(child,parent:name,matrix:world,depth:depth+1)
+            }
+        }
+        for root in index.sceneRoots{
+            try visit(root,parent:nil,matrix:.identity,depth:0)
+        }
+        let bounds=Bounds(minimum:.init(low),maximum:.init(high))
+        try require(bounds.valid && vertices>0,"source mesh extent")
+        func exact(_ names:[String])throws->[Joint]{
+            var result=[Joint]()
+            for name in names{
+                let matches=nodes.filter{$0.name==name}
+                try require(matches.count<=1,"duplicate moving node "+name)
+                if let node=matches.first{
+                    let j=joint(node)
+                    try require(j.position.valid && j.axisX.valid && j.axisY.valid && j.axisZ.valid,"joint transform")
+                    result.append(j)
+                }
+            }
+            return result
+        }
+        let wheels=try exact(wheelNames)
+        let steering=try exact(steeringNames)
+        let doors=try exact(doorNames)
+        var front,rear,base:Double?
+        var forward=false
+        if wheels.count==4{
+            let fl=wheels[0].position,fr=wheels[1].position,rl=wheels[2].position,rr=wheels[3].position
+            front=abs(fl.x-fr.x)
+            rear=abs(rl.x-rr.x)
+            let frontZ=(fl.z+fr.z)/2,rearZ=(rl.z+rr.z)/2
+            base=abs(frontZ-rearZ)
+            let sameSide=(fl.x-fr.x)*(rl.x-rr.x)>0
+            let axleAlignment=abs(fl.z-fr.z)<0.15 && abs(rl.z-rr.z)<0.15
+            forward=frontZ>rearZ && sameSide && axleAlignment && (front ?? 0)>0.1 && (rear ?? 0)>0.1
+        }
+        return .init(bounds:bounds,wheels:wheels,steering:steering,doors:doors,vertices:vertices,
+                     frontTrack:front,rearTrack:rear,wheelbase:base,forwardVerified:forward)
+    }
+    static func fit(_ source:Measurement,profile:Profile)throws->Fit {
+        try require(source.bounds.valid && profile.valid,"fit inputs")
+        let b=source.bounds
+        // Uniform scale only: no stretching of axle, cabin or body shape.
+        let scale=min(2*profile.halfX/b.width,2*profile.halfZ/b.length)
+        try require(scale.isFinite && scale>0.05 && scale<20,"fit scale")
+        let width=b.width*scale,height=b.height*scale,length=b.length*scale
+        let front=source.frontTrack.map{$0*scale},rear=source.rearTrack.map{$0*scale}
+        let wheelbase=source.wheelbase.map{$0*scale}
+        let le=wheelbase.map{abs($0-2*profile.halfWheelbase)/(2*profile.halfWheelbase)}
+        let te:Double?
+        if let front,let rear{
+            te=max(abs(front-2*profile.halfTrack),abs(rear-2*profile.halfTrack))/(2*profile.halfTrack)
+        }else{te=nil}
+        let body=width<=2*profile.halfX+1e-6 && length<=2*profile.halfZ+1e-6 &&
+            width>=2*profile.halfX*0.75 && length>=2*profile.halfZ*0.75 && height<=4.0
+        let axles=(le ?? 1)<=0.08 && (te ?? 1)<=0.10
+        var issues=[String]()
+        if !body{issues.append("bodyEnvelope")}
+        if source.wheels.count != 4{issues.append("missingAuthoredWheels")}
+        if !source.forwardVerified{issues.append("sourceForwardOrAxleAlignment")}
+        if !axles{issues.append("axleFit")}
+        if source.steering.count<2{issues.append("independentSteeringNodesNotProven")}
+        return .init(scale:scale,sourceCenter:b.center,width:width,height:height,length:length,
+                     frontTrack:front,rearTrack:rear,wheelbase:wheelbase,longitudinalError:le,lateralError:te,
+                     bodyFits:body,axlesFit:axles,forwardVerified:source.forwardVerified,issues:issues)
+    }
+    // Apply the same transform to the authored pivot as to the geometry.
+    // This is a visual contract, not an animation or collision override.
+    static func fittedPivot(_ joint:Joint,fit:Fit)->Point {
+        .init(fit.transform.transform(joint.position.vector))
+    }
+}

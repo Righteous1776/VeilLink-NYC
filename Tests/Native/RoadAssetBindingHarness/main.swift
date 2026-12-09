@@ -1,0 +1,82 @@
+import Foundation
+typealias Binding=V15RoadAssetBinding
+struct Manifest:Decodable {
+    struct Record:Decodable {
+        let id,sourceSHA256,index,geometry,indexSHA256,geometrySHA256:String
+        let lod,triangles:Int
+    }
+    let records:[Record]
+}
+struct Result:Codable{
+    let id:String
+    let lod,triangles:Int
+    let sourceSHA256:String
+    let measurement:Binding.Measurement
+    let fit:Binding.Fit
+    let materialPlan:String
+    let fittedWheels:[Binding.Point]
+    let readyForProduction:Bool
+}
+func digest(_ url:URL)throws->String {
+    let proc=Process()
+    proc.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+    proc.arguments=[url.path]
+    let pipe=Pipe()
+    proc.standardOutput=pipe
+    try proc.run()
+    let output=pipe.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    guard proc.terminationStatus==0,
+          let hash=String(data:output,encoding:.utf8)?.split(separator:" ").first else{
+        throw Binding.Fault.invalid("sha256sum")
+    }
+    return String(hash)
+}
+let args=CommandLine.arguments
+let root=URL(fileURLWithPath:args[1],isDirectory:true)
+let profiles=try JSONDecoder().decode([Binding.Profile].self,from:Data(contentsOf:URL(fileURLWithPath:args[2])))
+precondition(profiles.count==6 && profiles.allSatisfy(\.valid))
+let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:root.appendingPathComponent("CONVERSION_MANIFEST.json")))
+let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:root.appendingPathComponent("GPU/GPU_TEXTURE_MANIFEST.json")))
+try V14GPUTexture.validate(textures)
+var results=[Result]()
+for row in manifest.records{
+    guard let profile=profiles.first(where:{$0.asset==row.id}),profile.id != 0 else{continue}
+    let iu=root.appendingPathComponent(row.index),gu=root.appendingPathComponent(row.geometry)
+    let index=try Data(contentsOf:iu),geometry=try Data(contentsOf:gu)
+    let ih=try digest(iu),gh=try digest(gu)
+    precondition(ih==row.indexSHA256 && gh==row.geometrySHA256)
+    let candidate=try V14IndexedVehicle.validate(indexData:index,geometry:geometry,expectedIndexHash:ih,digest:{
+        $0==index ? ih:$0==geometry ? gh:""
+    })
+    precondition(candidate.index.sourceSHA256==row.sourceSHA256 && candidate.index.triangles==row.triangles)
+    let measurement=try Binding.measure(candidate)
+    let fit=try Binding.fit(measurement,profile:profile)
+    precondition(fit.width.isFinite && fit.length.isFinite && fit.scale>0)
+    precondition(fit.width<=2*profile.halfX+1e-6 && fit.length<=2*profile.halfZ+1e-6)
+    let wheels=measurement.wheels.map{Binding.fittedPivot($0,fit:fit)}
+    precondition(wheels.allSatisfy(\.valid))
+    if row.id=="futuristic-electric-pickup"{
+        precondition(measurement.wheels.isEmpty && !fit.animationCandidate)
+    }else{
+        precondition(measurement.wheels.count==4)
+    }
+    let material:String
+    do{
+        let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:textures,budget:96*1024*1024)
+        material="existing native draw plan accepted \(plan.residentBytes) bytes"
+    }catch{
+        material="review required: "+String(describing:error)
+    }
+    results.append(.init(id:row.id,lod:row.lod,triangles:row.triangles,sourceSHA256:row.sourceSHA256,
+                         measurement:measurement,fit:fit,materialPlan:material,fittedWheels:wheels,
+                         readyForProduction:false))
+    print("V15_ROAD_SOURCE_BINDING",row.id,row.lod,
+          "bounds",measurement.bounds.width,measurement.bounds.height,measurement.bounds.length,
+          "fit",fit.scale,"issues",fit.issues,"material",material)
+}
+precondition(results.count==13 && Set(results.map(\.id)).count==5)
+let encoder=JSONEncoder()
+encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+try encoder.encode(results).write(to:URL(fileURLWithPath:args[3]),options:.atomic)
+print("V15_ROAD_SOURCE_BINDING PASS 13 variants, no production activation")
