@@ -1,0 +1,34 @@
+name: V15 Walker Assets
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/convert-v15-walker.mjs'
+      - '.github/workflows/v15-walker-assets.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  walker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - run: node Tools/CI/convert-v15-walker.mjs Build/V15SceneConverted/V15SceneIntake/RiggedSource Build/V15Walker
+      - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Walker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Walker
+          path: Build/V15Walker/
+          if-no-files-found: error
