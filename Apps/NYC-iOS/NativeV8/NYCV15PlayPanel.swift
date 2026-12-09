@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum V15PlayTab: String, CaseIterable {
-    case explore, patterns, exchange, collection
+    case explore, patterns, exchange, collection, cosmos
     var symbol: String {
         switch self {
         case .explore: return "map"
         case .patterns: return "square.grid.2x2"
         case .exchange: return "bag"
         case .collection: return "rectangle.stack"
+        case .cosmos: return "sparkles"
         }
     }
     func title(chinese: Bool) -> String {
@@ -16,6 +17,7 @@ enum V15PlayTab: String, CaseIterable {
         case .patterns: return chinese ? "图案" : "Patterns"
         case .exchange: return chinese ? "兑换" : "Exchange"
         case .collection: return chinese ? "收藏" : "Collection"
+        case .cosmos: return chinese ? "星空" : "Cosmos"
         }
     }
 }
@@ -52,6 +54,7 @@ struct V15PlayPanel: View {
                         case .patterns: patterns(snapshot)
                         case .exchange: exchange(snapshot, catalog: catalog)
                         case .collection: collection(snapshot, catalog: catalog)
+                        case .cosmos: V15CosmosPanel(chinese: chinese)
                         }
                     }
                     .padding(16)

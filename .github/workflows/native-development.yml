@@ -67,6 +67,8 @@ jobs:
           /tmp/v15-activity-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15PlayCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15PlayPuzzle.swift Apps/NYC-iOS/NativeV8/NYCV15PlayProfile.swift Apps/NYC-iOS/NativeV8/NYCV15PlayRuntime.swift Tests/Native/CityPlayHarness/main.swift -o /tmp/v15-city-play
           /tmp/v15-city-play
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosState.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosRuntime.swift Tests/Native/CosmosHarness/main.swift -o /tmp/v15-cosmos
+          /tmp/v15-cosmos
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
           swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-mobility
