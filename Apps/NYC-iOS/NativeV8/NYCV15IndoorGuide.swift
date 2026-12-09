@@ -10,6 +10,9 @@ enum V15IndoorGuideTarget:Equatable{
     case guestRest
     case guestReturn
     case careReturn
+    case careEnter
+    case careForward
+    case careRestore
     var symbol:String{
         switch self{
         case .pavilion:return "mappin"
@@ -26,6 +29,8 @@ enum V15IndoorGuideTarget:Equatable{
         case .guestDoor:return "door.left.hand.closed"
         case .guestRest:return "bed.double"
         case .guestReturn,.careReturn:return "arrow.uturn.backward"
+        case .careEnter,.careForward:return "arrow.right.circle"
+        case .careRestore:return "cross.case"
         }
     }
     func title(chinese:Bool)->String{
@@ -39,6 +44,9 @@ enum V15IndoorGuideTarget:Equatable{
         case .guestRest:return chinese ? "休息区":"Rest area"
         case .guestReturn:return chinese ? "返回走廊":"Return to corridor"
         case .careReturn:return chinese ? "返回上一房间":"Return to previous room"
+        case .careEnter:return chinese ? "医疗区入口":"Care wing entry"
+        case .careForward:return chinese ? "前往下一房间":"Next room"
+        case .careRestore:return chinese ? "游戏 HP 恢复点":"Game HP recovery"
         }
     }
 }
@@ -74,20 +82,24 @@ final class V15IndoorGuideModel:ObservableObject{
         let nextKey=Key(room:state.room,layout:state.sourceLayout,portal:state.retailPortalID,lodgingRoom:state.lodgingRoom,hospitalRoom:state.hospitalRoom)
         if nextKey != key{
             key=nextKey
-            grid=try? V15IndoorRouteGrid(bounds:state.floorPlan().bounds,clear:state.clear)
+            grid=try? V15IndoorRouteGrid(bounds:state.floorPlan().bounds,resolution:state.hospitalRoom == nil ? 0.25:0.125,clear:state.clear)
             lastStart=nil;lastGoal=nil;manual=nil
         }
         let retail=state.room == .cafe && state.sourceLayout==15
         if retail && basket>lastBasket{manual=nil;lastGoal=nil}
         lastBasket=basket
         let chosen:V15IndoorGuideTarget
-        if state.hospitalRoom != nil{chosen = .careReturn}
+        if let room=state.hospitalRoom{
+            chosen=manual ?? (room == .ward ? .careRestore:.careForward)
+        }
         else if state.lodgingRoom{
             chosen=state.lodging?.rested==true ? .guestReturn:.guestRest
         }else if state.room == .lobby,let stay=state.lodging{
             chosen=stay.rested ? .reception:.guestDoor(stay.room ?? 202)
         }else if retail{
             chosen=manual ?? (basket>0 ? .checkout:state.directRetail ? .exit:.pavilion)
+        }else if state.room == .lobby && state.sourceLayout==15 && V15HospitalAccess.available{
+            chosen=manual == .careEnter ? .careEnter:.pavilion
         }else{chosen = .pavilion}
         if target != chosen{target=chosen}
         let goal:V15IndoorPoint?
@@ -109,6 +121,10 @@ final class V15IndoorGuideModel:ObservableObject{
             goal = .init(x:V15LodgingLayout.rest.x,z:V15LodgingLayout.rest.y)
         case .careReturn:
             goal=state.hospitalGrid?.entry.map{.init(x:$0.x,z:$0.y)}
+        case .careEnter:
+            goal = .init(x:V15HospitalAccess.lobby.x,z:V15HospitalAccess.lobby.y)
+        case .careForward,.careRestore:
+            goal=state.hospitalGrid?.exit.map{.init(x:$0.x,z:$0.y)}
         case .guestReturn:
             goal = .init(x:V15LodgingLayout.roomEntry.x,z:V15LodgingLayout.roomEntry.y)
         }
@@ -133,6 +149,8 @@ final class V15IndoorGuideModel:ObservableObject{
 struct V15IndoorGuideView:View{
     @ObservedObject var guide:V15IndoorGuideModel
     let retail:Bool
+    var careRoom:V15HospitalRoom?=nil
+    var careEntrance:Bool=false
     let chinese:Bool
     let select:(V15IndoorGuideTarget)->Void
     var body:some View{
@@ -149,7 +167,11 @@ struct V15IndoorGuideView:View{
                             .foregroundColor(.orange)
                     }
                 }
-                if retail{
+                if let room=careRoom{
+                    HStack(spacing:3){choice(.careReturn);choice(room == .ward ? .careRestore:.careForward)}
+                }else if careEntrance{
+                    HStack(spacing:3){choice(.pavilion);choice(.careEnter)}
+                }else if retail{
                     HStack(spacing:3){
                         ForEach(V15RetailDepartment.allCases){department in
                             choice(.shelf(department))

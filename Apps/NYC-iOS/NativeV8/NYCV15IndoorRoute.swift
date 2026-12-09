@@ -33,10 +33,13 @@ enum V15IndoorRouteFailure:Error,Equatable{
 struct V15IndoorRouteGrid {
     static let step=0.25
     static let maximumCells=8192
+    let resolution:Double
     let minX,minZ:Double
     let width,height:Int
     private let walkable:[Bool]
-    init(bounds:CGRect,clear:(Double,Double)->Bool)throws{
+    init(bounds:CGRect,resolution:Double=Self.step,clear:(Double,Double)->Bool)throws{
+        guard resolution==0.125 || resolution==Self.step else{throw V15IndoorRouteFailure.invalidGrid}
+        self.resolution=resolution
         guard [bounds.minX,bounds.minY,bounds.width,bounds.height].allSatisfy({$0.isFinite}),
               bounds.width>0,bounds.height>0,bounds.width<=40,bounds.height<=40,
               abs(bounds.minX)<=100,abs(bounds.minY)<=100 else{
@@ -44,15 +47,15 @@ struct V15IndoorRouteGrid {
         }
         minX=Double(bounds.minX)
         minZ=Double(bounds.minY)
-        width=Int(ceil(Double(bounds.width)/Self.step))
-        height=Int(ceil(Double(bounds.height)/Self.step))
+        width=Int(ceil(Double(bounds.width)/resolution))
+        height=Int(ceil(Double(bounds.height)/resolution))
         guard width>0,height>0,width*height<=Self.maximumCells else{throw V15IndoorRouteFailure.budget}
         var cells=[Bool]()
         cells.reserveCapacity(width*height)
         for z in 0..<height{
             for x in 0..<width{
-                let px=minX+(Double(x)+0.5)*Self.step
-                let pz=minZ+(Double(z)+0.5)*Self.step
+                let px=minX+(Double(x)+0.5)*resolution
+                let pz=minZ+(Double(z)+0.5)*resolution
                 cells.append(bounds.contains(CGPoint(x:px,y:pz)) && clear(px,pz))
             }
         }
@@ -66,13 +69,13 @@ struct V15IndoorRouteGrid {
     }
     func cell(_ point:V15IndoorPoint)->V15IndoorCell?{
         guard point.valid else{return nil}
-        let value=V15IndoorCell(x:Int(floor((point.x-minX)/Self.step)),
-                                z:Int(floor((point.z-minZ)/Self.step)))
+        let value=V15IndoorCell(x:Int(floor((point.x-minX)/resolution)),
+                                z:Int(floor((point.z-minZ)/resolution)))
         return contains(value) ? value:nil
     }
     func point(_ cell:V15IndoorCell)->V15IndoorPoint{
-        .init(x:minX+(Double(cell.x)+0.5)*Self.step,
-              z:minZ+(Double(cell.z)+0.5)*Self.step)
+        .init(x:minX+(Double(cell.x)+0.5)*resolution,
+              z:minZ+(Double(cell.z)+0.5)*resolution)
     }
     func segment(_ a:V15IndoorPoint,_ b:V15IndoorPoint,clear:(Double,Double)->Bool)->Bool{
         guard a.valid,b.valid else{return false}

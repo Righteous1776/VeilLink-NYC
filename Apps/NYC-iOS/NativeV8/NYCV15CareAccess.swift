@@ -10,8 +10,12 @@ enum V15CareAccess {
     static let mountHeight:Float = 1.10
     static let radius=0.38
     static let recovery=25
-    static func near(room:Int,layout:Int?,x:Double,z:Double)->Bool{
-        room==0 && layout==15 && x.isFinite && z.isFinite &&
+    static func near(room:Int,layout:Int?,x:Double,z:Double,hospitalRoom:V15HospitalRoom?=nil)->Bool{
+        if let hospitalRoom{
+            guard hospitalRoom == .ward,room==0,layout==15,let grid=V15HospitalCatalogue.installed?.grid(.ward) else{return false}
+            return grid.near(.init(x,z),grid.exit)
+        }
+        return room==0 && layout==15 && x.isFinite && z.isFinite &&
         hypot(x-approachX,z-approachZ)<=radius
     }
 }
@@ -21,9 +25,10 @@ struct V15CareObservation:Equatable{
     let layout:Int?
     let x,z:Double
     let observedAt:Double
+    var hospitalRoom:V15HospitalRoom?=nil
     var valid:Bool{
         epoch>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
-        V15CareAccess.near(room:room,layout:layout,x:x,z:z)
+        V15CareAccess.near(room:room,layout:layout,x:x,z:z,hospitalRoom:hospitalRoom)
     }
     func fresh(now:Double,epoch:UInt64)->Bool{
         valid && self.epoch==epoch && now.isFinite && now>=observedAt &&

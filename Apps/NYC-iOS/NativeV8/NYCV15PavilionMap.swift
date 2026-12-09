@@ -44,6 +44,10 @@ struct V15PavilionMap:View {
                 if state.room == .lobby && state.sourceLayout==15 && state.hospitalRoom==nil{
                     let reception=project(V15LodgingLayout.reception.x,V15LodgingLayout.reception.y)
                     context.fill(Path(ellipseIn:CGRect(x:reception.x-3,y:reception.y-3,width:6,height:6)),with:.color(.yellow))
+                    if V15HospitalAccess.available && state.lodging==nil{
+                        let p=project(V15HospitalAccess.lobby.x,V15HospitalAccess.lobby.y)
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(.mint))
+                    }
                     for door in V15LodgingLayout.doors{
                         let p=project(door.approach.x,door.approach.y)
                         context.fill(Path(ellipseIn:CGRect(x:p.x-2,y:p.y-2,width:4,height:4)),with:.color(.cyan))
@@ -51,6 +55,10 @@ struct V15PavilionMap:View {
                 }
                 if state.lodgingRoom{
                     let p=project(V15LodgingLayout.rest.x,V15LodgingLayout.rest.y)
+                    context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(.mint))
+                }
+                if let grid=state.hospitalGrid,let end=grid.exit{
+                    let p=project(end.x,end.y)
                     context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(.mint))
                 }
                 if let route,let first=route.points.first{

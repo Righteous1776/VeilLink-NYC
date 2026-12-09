@@ -128,7 +128,7 @@ struct V15HospitalGrid:Decodable{
             for rect in walkable{quad(rect.minX,rect.minY,rect.width,rect.height,0.012,0x35444e)}
         }
         if let p=entry{quad(p.x-0.10,p.y-0.10,0.20,0.20,0.027,0xe4bf70)}
-        if let p=exit{quad(p.x-0.10,p.y-0.10,0.20,0.20,0.027,0x62b7ad)}
+        if let p=exit{quad(p.x-0.10,p.y-0.10,0.20,0.20,0.027,id == .ward ? 0x82c6a0:0x62b7ad)}
         return output
     }
 }
@@ -166,6 +166,12 @@ enum V15HospitalAction:Equatable{
 }
 enum V15HospitalAccess{
     static let lobby=SIMD2<Double>(-0.125,2.625)
+    static var available:Bool{V15HospitalCatalogue.installed != nil}
+    static func lobbyMarker()->[SIMD4<Float>]{
+        guard available else{return []}
+        let x=Float(lobby.x),z=Float(lobby.y),w:Float=0.115,y:Float=0.025,c=Float(0x62b7ad)
+        return [.init(x-w,y,z-w,c),.init(x+w,y,z-w,c),.init(x+w,y,z+w,c),.init(x-w,y,z-w,c),.init(x+w,y,z+w,c),.init(x-w,y,z+w,c)]
+    }
     static func nearLobby(x:Double,z:Double)->Bool{
         x.isFinite && z.isFinite && hypot(x-lobby.x,z-lobby.y)<=0.30
     }

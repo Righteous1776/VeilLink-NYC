@@ -1511,6 +1511,7 @@ struct V13InteriorState:Codable,Equatable{
             }
             if sourceLayout==15,room == .lobby || lodgingRoom{
                 vertices.append(contentsOf:V15LodgingLayout.markers(inRoom:lodgingRoom))
+                if room == .lobby{vertices.append(contentsOf:V15HospitalAccess.lobbyMarker())}
             }
             return vertices
         }

@@ -391,8 +391,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let care:V15CareObservation? = {
-            guard Self.candidateEnabled,careReady,let state else{return nil}
-            let observation=V15CareObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,observedAt:ProcessInfo.processInfo.systemUptime)
+            guard Self.candidateEnabled,let state,careReady || (hospitalReady && state.hospitalRoom == .ward) else{return nil}
+            let observation=V15CareObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,observedAt:ProcessInfo.processInfo.systemUptime,hospitalRoom:state.hospitalRoom)
             return observation.valid ? observation:nil
         }()
         qualifiedCare=care
@@ -1103,7 +1103,7 @@ private struct NYCV8SessionScreen: View {
                         VStack(alignment:.leading,spacing:4){
                             V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
                                            width:layout.mapWidth,height:layout.mapHeight,route:indoorGuide.route)
-                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
+                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,careRoom:inside.hospitalRoom,careEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15HospitalAccess.available,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
                         }
                     }else{
                         Button{openMap()}label:{
@@ -2156,7 +2156,7 @@ private struct NYCV8SessionScreen: View {
         if let sample=model.qualifiedCare{
             guard !paused,!photoMode,!environmentOpen,walking,model.requestedMode==nil,
                   let state=model.pavilionMapState,
-                  V15CareAccess.near(room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z) else{return}
+                  V15CareAccess.near(room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,hospitalRoom:state.hospitalRoom) else{return}
             cityPlay.recoverCare(sample,epoch:model.journal.scope())
         }else if let state=model.pavilionMapState,case .hospital(let action)=state.interaction{
             guard let evidence=model.qualifiedHospital,evidence.action==action,evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()),!paused else{return}
