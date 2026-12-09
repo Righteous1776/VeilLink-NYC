@@ -126,11 +126,11 @@ final class V12SimulationHost {
         pendingPlayerRestore=state;restoreToken=model.inputSnapshot().generation
         return true
     }
-    func configure(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil,failure:@escaping(String)->Void){
+    func configure(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil,roadMask:UInt32=0,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
         if let status=physics.configureLandmarks(directory:directory){model.journal.record("landmarkCollision",status)}
         retailAssetAvailable=FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json").path)
-        self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate,reserve:reserve)
+        self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate,reserve:reserve,roadMask:roadMask)
     }
     // Retire on the owner queue after any current native step has returned.
     // No other thread destroys the candidate world or actor core.

@@ -91,23 +91,28 @@ final class V8ActorRenderer {
         let value=V14VehicleDrawPlan.trafficBrake(previousSpeed:old?.speed,speed:speed,elapsed:elapsed-(old?.time ?? elapsed),previousBrake:old?.brake ?? 0)
         samples[id]=(abs(speed),elapsed,value);return value
     }
-    func prepareAuthoredTraffic(presentation:V12ActorPresentation,stats:NYCWorldStats,ready:Set<V8CellID>,params:SIMD4<Float>,taxi:Bool,bus:Bool,sedan:Bool,suv:Bool)->(taxis:[TrafficInstance],buses:[TrafficInstance],sedans:[TrafficInstance],suvs:[TrafficInstance]){
-        guard let assets,taxi || bus || sedan || suv else{return ([],[],[],[])}
+    func prepareAuthoredTraffic(presentation:V12ActorPresentation,stats:NYCWorldStats,ready:Set<V8CellID>,params:SIMD4<Float>,taxi:Bool,bus:Bool,sedan:Bool,suv:Bool,road:Set<UInt32>=[])->(taxis:[TrafficInstance],buses:[TrafficInstance],sedans:[TrafficInstance],suvs:[TrafficInstance],roads:[UInt32:[TrafficInstance]]){
+        guard let assets,taxi || bus || sedan || suv || !road.isEmpty else{return ([],[],[],[],[:])}
         let live=Set(presentation.traffic.map(\.id))
         authoredPhases=authoredPhases.filter{live.contains($0.key)}
         var taxis=[(instance:TrafficInstance,distance:Double)](),buses=[(instance:TrafficInstance,distance:Double)](),sedans=[(instance:TrafficInstance,distance:Double)](),suvs=[(instance:TrafficInstance,distance:Double)]()
+        var roads=[UInt32:[(instance:TrafficInstance,distance:Double)]]()
         for p in presentation.traffic{
             let kind=nyc_traffic_vehicle_kind(p.id,assets.busMesh != nil ? 1:0)
             guard kind<=3 else{continue}
             let old=authoredPhases[p.id],elapsed=presentation.elapsed
-            let phase=V14VehicleDrawPlan.trafficWheelPhase(previous:old?.angle ?? 0,speed:p.speed,elapsed:elapsed-(old?.time ?? elapsed),radius:kind==3 ? 0.48:kind==2 ? 0.355:kind==1 ? 0.335:0.334)
+            let family=presentation.roadFamilies[p.id]
+            var profile=NYCRoadDriveProfile()
+            let radius:Float=family.map{nyc_road_drive_profile($0,&profile) != 0 ? Float(profile.wheelRadius):0.334} ?? (kind==3 ? 0.48:kind==2 ? 0.355:kind==1 ? 0.335:0.334)
+            let phase=V14VehicleDrawPlan.trafficWheelPhase(previous:old?.angle ?? 0,speed:p.speed,elapsed:elapsed-(old?.time ?? elapsed),radius:radius)
             authoredPhases[p.id]=(elapsed,phase)
             let cell=V8CellID(x:Int32(floor(Double(p.x)/64)),z:Int32(floor(Double(p.z)/64)))
             guard ready.contains(cell) else{continue}
             let distance=hypot(Double(p.x)-stats.x,Double(p.z)-stats.z)
             let instance=TrafficInstance(id:p.id,pose:SIMD4(p.x-params.x,presentation.renderGroundY(for:p.id)+0.03,p.z-params.y,Float.pi-p.heading),phase:phase,brake:sampleBrake(p.id,p.speed,elapsed),paint:V14VehiclePaint.traffic(p.id),surfaceAngles:presentation.renderAngles(for:p.id))
             if suv && kind==2 && assets.suvMesh != nil && distance>=20 && distance<=65{suvs.append((instance,distance))}
-            if sedan && kind==0 && distance>=20 && distance<=65{sedans.append((instance,distance))}
+            if let family,road.contains(family),distance<=175{roads[family,default:[]].append((instance,distance))}
+            else if sedan && kind==0 && distance>=20 && distance<=65{sedans.append((instance,distance))}
             if taxi && kind==1 && distance>=18 && distance<=70{taxis.append((instance,distance))}
             if bus && kind==3 && distance>=50 && distance<=90 && (presentation.busDoors[p.id] ?? 0)==0 && (presentation.busIndicators[p.id] ?? 0)==0{buses.append((instance,distance))}
         }
@@ -115,7 +120,8 @@ final class V8ActorRenderer {
             let ids=V14VehicleDrawPlan.selectTraffic(entries.map{($0.instance.id,$0.distance)},limit:limit)
             return entries.filter{ids.contains($0.instance.id)}.map{$0.instance}
         }
-        return (select(taxis,8),select(buses,2),select(sedans,6),select(suvs,4))
+        let selectedRoad=roads.mapValues{select($0,V14VehicleDrawPlan.trafficBatchLimit)}
+        return (select(taxis,8),select(buses,2),select(sedans,6),select(suvs,4),selectedRoad)
     }
     func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,stats:NYCWorldStats,drive:NYCDriveStats,dynamics:NYCDriveDynamics,
               driving:Bool,firstPersonSedan:Bool=false,externalPlayerSedan:Bool=false,parked:V12ParkedSedan?,presentation:V12ActorPresentation,ready:Set<V8CellID>,params:SIMD4<Float>,mode:SIMD4<Float>,showSignals:Bool=true,playerPaint:Int=5,reserveGPU:((Int)->(() -> Void)?)?=nil,authoredTaxiIDs:Set<UInt32>=[],authoredBusIDs:Set<UInt32>=[],authoredSedanIDs:Set<UInt32>=[],authoredSUVIDs:Set<UInt32>=[]) -> Int {

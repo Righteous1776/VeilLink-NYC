@@ -75,9 +75,15 @@ struct V12TrafficCheckpoint:Codable,Equatable {
     let nextID,junctionCursor,target:UInt32
     let cars:[Car]
     var tripWords:[UInt32]? = nil
+    // Optional schema preserves decoding of the pre-V15 actor checkpoint.
+    struct RoadPolicy:Codable,Equatable{
+        let schema,legacyFleetEnabled,roadFamilyMask:UInt32
+        var valid:Bool{schema==1 && legacyFleetEnabled<=1 && roadFamilyMask != 0 && (roadFamilyMask & ~UInt32(62))==0}
+    }
+    var roadPolicy:RoadPolicy? = nil
     var valid:Bool {
         guard tick<=316_224_000,cursor<=100_000,nextID>0,nextID<UInt32.max-48,junctionCursor<48,target<=48,cars.count<=48,(tripWords.map{$0.count>=3 && $0.count<=26000} ?? true) else{return false}
-        return Set(cars.map(\.id)).count==cars.count && Set(cars.map(\.slot)).count==cars.count && cars.allSatisfy{$0.valid && $0.id<nextID}
+        return (roadPolicy?.valid ?? true) && Set(cars.map(\.id)).count==cars.count && Set(cars.map(\.slot)).count==cars.count && cars.allSatisfy{$0.valid && $0.id<nextID}
     }
 }
 struct V12ActorCheckpoint:Codable,Equatable {

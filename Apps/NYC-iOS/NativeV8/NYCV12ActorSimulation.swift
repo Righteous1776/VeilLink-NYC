@@ -308,6 +308,7 @@ final class V12ActorSimulation {
     private var pendingMeshes:V12ActorMeshes?
     private var pendingRestore:V12ActorCheckpoint?
     private let capturesCheckpoint:Bool
+    private let requestedRoadMask:UInt32
     private(set) var checkpoint:V12ActorCheckpoint?
     private(set) var restoreRejected=false
     func takeMeshes()->V12ActorMeshes? {
@@ -437,8 +438,8 @@ final class V12ActorSimulation {
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
     private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
     private(set) var error:String?
-    init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false,reserve:((Int)->V8StreamPermit?)?=nil){
-        pendingRestore=restore;self.capturesCheckpoint=capturesCheckpoint
+    init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false,reserve:((Int)->V8StreamPermit?)?=nil,roadMask:UInt32=0){
+        pendingRestore=restore;self.capturesCheckpoint=capturesCheckpoint;requestedRoadMask=roadMask
         let permit=reserve?(0)
         if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
         DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
@@ -451,9 +452,15 @@ final class V12ActorSimulation {
     private func capture(core:V12ActorCore)->V12ActorCheckpoint?{
         var meta=NYCTrafficCheckpointMeta()
         var rows=[NYCTrafficCheckpointCar](repeating:NYCTrafficCheckpointCar(),count:Int(NYC_TRAFFIC_CAPACITY))
-        let count=rows.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture(core.traffic,&meta,$0.baseAddress,UInt32($0.count)))}
+        let mask=nyc_traffic_road_family_mask(core.traffic)
+        var policy=NYCTrafficFleetPolicy()
+        let count=rows.withUnsafeMutableBufferPointer{buffer in
+            Int(mask==0 ? nyc_traffic_capture(core.traffic,&meta,buffer.baseAddress,UInt32(buffer.count)) : nyc_traffic_capture_fleet(core.traffic,&policy,&meta,buffer.baseAddress,UInt32(buffer.count)))
+        }
+        if mask != 0 && (policy.schema != 1 || policy.roadFamilyMask != mask){return nil}
         let cars=rows.prefix(count).map{V12TrafficCheckpoint.Car(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
         var traffic=V12TrafficCheckpoint(tick:meta.tick,turns:meta.turns,cursor:meta.cursor,nextID:meta.nextID,junctionCursor:meta.junctionCursor,target:meta.target,cars:cars)
+        if mask != 0{traffic.roadPolicy = .init(schema:policy.schema,legacyFleetEnabled:policy.legacyFleetEnabled,roadFamilyMask:policy.roadFamilyMask)}
         var words=[UInt32](repeating:0,count:Int(NYC_TRAFFIC_TRIP_WORD_CAPACITY))
         let tripCount=words.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture_trips(core.traffic,$0.baseAddress,UInt32($0.count)))}
         guard tripCount>=3 else{return nil}
@@ -469,12 +476,18 @@ final class V12ActorSimulation {
         let t=saved.traffic
         var meta=NYCTrafficCheckpointMeta(tick:t.tick,turns:t.turns,cursor:t.cursor,nextID:t.nextID,junctionCursor:t.junctionCursor,target:t.target)
         let rows=t.cars.map{NYCTrafficCheckpointCar(slot:$0.slot,id:$0.id,lane:$0.lane,terminalTicks:$0.terminalTicks,link:$0.link,s:$0.s,speed:$0.speed,progress:$0.progress)}
-        guard rows.withUnsafeBufferPointer({nyc_traffic_restore(core.traffic,&meta,$0.baseAddress,UInt32($0.count))}) != 0 else{return false}
+        let mask=nyc_traffic_road_family_mask(core.traffic)
+        guard (t.roadPolicy?.roadFamilyMask ?? 0)==mask else{return false}
+        var policy=NYCTrafficFleetPolicy(schema:1,legacyFleetEnabled:t.roadPolicy?.legacyFleetEnabled ?? 0,roadFamilyMask:mask)
+        guard rows.withUnsafeBufferPointer({buffer in
+            mask==0 ? nyc_traffic_restore(core.traffic,&meta,buffer.baseAddress,UInt32(buffer.count)) : nyc_traffic_restore_fleet(core.traffic,&policy,&meta,buffer.baseAddress,UInt32(buffer.count))
+        }) != 0 else{return false}
         if let words=t.tripWords {
             guard words.withUnsafeBufferPointer({nyc_traffic_restore_trips(core.traffic,$0.baseAddress,UInt32($0.count))}) != 0 else{
                 // Reject the continuation without retaining a partial actor restore.
                 var empty=NYCTrafficCheckpointMeta(tick:0,turns:0,cursor:0,nextID:1,junctionCursor:0,target:0)
-                _ = nyc_traffic_restore(core.traffic,&empty,nil,0)
+                if mask==0{_ = nyc_traffic_restore(core.traffic,&empty,nil,0)}
+                else{_ = nyc_traffic_restore_fleet(core.traffic,&policy,&empty,nil,0)}
                 return false
             }
         }
@@ -489,6 +502,9 @@ final class V12ActorSimulation {
             switch received {
             case .success(let value):
                 assets=value.core;pendingMeshes=value.meshes;simulatedStops=value.meshes.simulatedStops;hasBusInterior=value.meshes.hasBusInterior;fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
+                if nyc_traffic_configure_road_families(value.core.traffic,requestedRoadMask)==0{
+                    error="V15 road family policy rejected";restoreRejected=true;return []
+                }
                 if let saved=pendingRestore {
                     restored=restore(saved,core:value.core)
                     restoreRejected = !restored

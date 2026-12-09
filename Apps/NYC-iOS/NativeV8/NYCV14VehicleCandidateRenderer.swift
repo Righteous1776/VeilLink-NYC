@@ -20,6 +20,7 @@ final class V14VehicleCandidateRenderer {
     private let textures:[V14VehicleDrawPlan.Binding:MTLTexture]
     private let candidate:V14IndexedVehicle.Candidate
     private let plan:V14VehicleDrawPlan.Plan
+    private let rootFit:V14VehicleDrawPlan.Matrix
     var residentBytes:Int{plan.residentBytes+12}
     var cpuBytes:Int{candidate.geometry.count+candidate.indexData.count}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{
@@ -69,9 +70,9 @@ final class V14VehicleCandidateRenderer {
         return result
     }
     init(device:MTLDevice,library:MTLLibrary,color:MTLPixelFormat,depth:MTLPixelFormat,
-         candidate:V14IndexedVehicle.Candidate,textureRoot:URL,textureManifest:V14GPUTexture.Manifest,budget:Int)throws{
+         candidate:V14IndexedVehicle.Candidate,textureRoot:URL,textureManifest:V14GPUTexture.Manifest,budget:Int,rootFit:V14VehicleDrawPlan.Matrix = .identity)throws{
         let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:textureManifest,budget:budget)
-        self.plan=plan;self.candidate=candidate
+        self.plan=plan;self.candidate=candidate;self.rootFit=rootFit
         guard let vs=library.makeFunction(name:"nycV14VehicleVertex"),let fs=library.makeFunction(name:"nycV14VehicleFragment") else{throw V14VehicleDrawPlan.Fault.invalid("candidate shader")}
         let desc=MTLRenderPipelineDescriptor()
         desc.vertexFunction=vs;desc.fragmentFunction=fs
@@ -123,7 +124,7 @@ final class V14VehicleCandidateRenderer {
         var draws=[(V14VehicleDrawPlan.Draw,simd_float4x4)]()
         for draw in plan.opaque where plan.materials[draw.material].castsOpaqueShadow{
             guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("shadow node")}
-            let model=pose*matrix(local),det=simd_determinant(model)
+            let model=pose*matrix(rootFit*local),det=simd_determinant(model)
             guard det.isFinite && abs(det)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("shadow transform")}
             draws.append((draw,model))
         }
@@ -150,13 +151,19 @@ final class V14VehicleCandidateRenderer {
         }
         states.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:11)}}
     }
+    private func fittedTrafficPivot(_ node:Int)->SIMD4<Float>{
+        let raw=V14VehicleDrawPlan.trafficWheelPivot(node:node,nodes:plan.nodes)
+        guard raw.w>0 else{return .zero}
+        let p=rootFit.transform([Double(raw.x),Double(raw.y),Double(raw.z)])
+        return SIMD4(Float(p[0]),Float(p[1]),Float(p[2]),1)
+    }
     func drawTrafficShadow(encoder:MTLRenderCommandEncoder,instances:[V14VehicleDrawPlan.TrafficInstance])throws{
         guard !instances.isEmpty else{return}
         try bindTraffic(instances,encoder:encoder)
         encoder.setRenderPipelineState(instancedShadow);encoder.setCullMode(.none)
         for draw in plan.opaque where plan.materials[draw.material].castsOpaqueShadow{
             guard let node=plan.nodes[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("traffic shadow node")}
-            var model=matrix(node.world),pivot=V14VehicleDrawPlan.trafficWheelPivot(node:draw.node,nodes:plan.nodes)
+            var model=matrix(rootFit*node.world),pivot=fittedTrafficPivot(draw.node)
             let det=simd_determinant(model)
             guard det.isFinite && abs(det)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("traffic shadow transform")}
             encoder.setVertexBytes(&model,length:MemoryLayout<simd_float4x4>.stride,index:5)
@@ -174,7 +181,7 @@ final class V14VehicleCandidateRenderer {
         if transparent{
             func distance(_ draw:V14VehicleDrawPlan.Draw)->Float{
                 guard let local=matrices[draw.node] else{return 0}
-                let p=pose*matrix(local)*SIMD4<Float>(0,0,0,1)
+                let p=pose*matrix(rootFit*local)*SIMD4<Float>(0,0,0,1)
                 return simd_length_squared(SIMD3<Float>(p.x,p.y,p.z)-camera)
             }
             draws.sort{distance($0)>distance($1)}
@@ -182,7 +189,7 @@ final class V14VehicleCandidateRenderer {
         // Reject every invalid transform before any draw is submitted.
         for draw in draws{
             guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("draw node")}
-            let determinant=simd_determinant(pose*matrix(local))
+            let determinant=simd_determinant(pose*matrix(rootFit*local))
             guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
         }
         encoder.setRenderPipelineState(instances.isEmpty ? (transparent ? blend:solid):instancedSolid)
@@ -192,7 +199,7 @@ final class V14VehicleCandidateRenderer {
         var count=0
         for draw in draws{
             guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("draw node")}
-            let model=pose*matrix(local)
+            let model=pose*matrix(rootFit*local)
             let determinant=simd_determinant(model)
             guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
             let m=plan.materials[draw.material]
@@ -228,7 +235,7 @@ final class V14VehicleCandidateRenderer {
             encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:5)
             encoder.setFragmentBytes(&u,length:MemoryLayout<Uniform>.stride,index:5)
             if !instances.isEmpty{
-                var pivot=V14VehicleDrawPlan.trafficWheelPivot(node:draw.node,nodes:plan.nodes)
+                var pivot=fittedTrafficPivot(draw.node)
                 encoder.setVertexBytes(&pivot,length:16,index:10)
             }
             let p=draw.primitive,j=candidate.index

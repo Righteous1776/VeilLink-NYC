@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Build the qualified low-LOD road runtime from existing converted artifacts."""
+import hashlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SELECTED = {"electric-gt": 1, "formula-car": 4}
+CAP = 8 * 1024 * 1024
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def read(path, extent, digest):
+    require(path.is_file() and not path.is_symlink(), f"regular file {path}")
+    require(0 < extent <= CAP and path.stat().st_size == extent, f"extent {path}")
+    data = path.read_bytes()
+    require(sha(data) == digest, f"digest {path}")
+    return data
+
+def write(root, name, data):
+    file = root / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    require(not file.exists(), f"duplicate output {name}")
+    file.write_bytes(data)
+    return {"path": name, "bytes": len(data), "sha256": sha(data)}
+
+def stage(source, evidence, output):
+    require(not output.exists(), "fresh output")
+    lock = json.loads((ROOT / "v15-transport-lock.json").read_text())
+    converted = json.loads((source / "CONVERSION_MANIFEST.json").read_text())
+    texture = json.loads((source / "GPU/GPU_TEXTURE_MANIFEST.json").read_text())
+    report = json.loads((evidence / "V15RoadBindingReport.json").read_text())
+    catalogue = {x["sourceSHA256"]: x for x in texture["textures"]}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        dest = Path(tmp) / "pack"
+        dest.mkdir()
+        rows = []
+        copied = set()
+        total = 0
+        for asset, family in SELECTED.items():
+            pinned = next(a for arch in lock["archives"] for a in arch["assets"] if a["id"] == asset)
+            variant = next(v for v in pinned["variants"] if v["lod"] == 2)
+            record = next(x for x in converted["records"] if x["id"] == asset and x["lod"] == 2)
+            fit = next(x for x in report if x["id"] == asset and x["lod"] == 2)
+            require(record["sourceSHA256"] == fit["sourceSHA256"] == variant["sha256"], "source lock")
+            require(fit["fit"]["bodyFits"] and fit["fit"]["axlesFit"] and fit["fit"]["forwardVerified"], "body/axle gate")
+            require(fit["materialPlan"].startswith("existing native draw plan accepted "), "material gate")
+            name = f"{asset}/lod2"
+            require(record["index"] == name + ".json" and record["geometry"] == name + ".meshbin", "source path")
+            index = source / record["index"]
+            raw = read(index, index.stat().st_size, record["indexSHA256"])
+            geo = read(source / record["geometry"], record["geometryBytes"], record["geometrySHA256"])
+            parsed = json.loads(raw)
+            require(parsed["sourceSHA256"] == variant["sha256"] and parsed["triangles"] == record["triangles"], "index identity")
+            files = set(i["sha256"] for i in parsed["images"])
+            entries = []
+            for digest in sorted(files):
+                entry = catalogue[digest]
+                require(entry["path"] == digest + ".gpu", "texture path")
+                data = read(source / "GPU" / entry["path"], entry["bytes"], entry["sha256"])
+                if digest not in copied:
+                    write(dest, "GPU/" + entry["path"], data)
+                    copied.add(digest)
+                    total += len(data)
+                entries.append(entry)
+            local = {"schema": texture["schema"], "status": texture["status"], "textures": entries}
+            manifest = write(dest, asset + "/GPU_TEXTURE_MANIFEST.json",
+                             (json.dumps(local, sort_keys=True, separators=(",", ":")) + "\n").encode())
+            idx = write(dest, name + ".json", raw)
+            geom = write(dest, name + ".meshbin", geo)
+            total += len(raw) + len(geo) + manifest["bytes"]
+            require(total <= CAP, "aggregate staging budget")
+            rows.append({"family": family, "asset": asset, "lod": 2, "sourceSHA256": variant["sha256"],
+                         "index": idx, "geometry": geom, "textureManifest": manifest})
+        receipt = {"schema": 1, "sourceCommit": lock["stagingCommit"],
+                   "conversionRun": 48207647807, "bindingRun": 48309739251, "rows": rows}
+        write(dest, "ROAD_RUNTIME.json", (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode())
+        dest.rename(output)
+    print("V15_ROAD_RUNTIME PASS", len(rows), "qualified low LOD assets", total, "bytes")
+if __name__ == "__main__":
+    stage(*(Path(x) for x in sys.argv[1:4]))
