@@ -9,6 +9,7 @@ final class V15FrozenUrbanSource{
     static let budgetRevision="548a3fbc58758c6c752d49b1e5b808f81fdd430e1634357169190a6f7e6eb828"
     static let obstacleRevision="cfcad40278ebffb01cef4ca93c21ccd2ea1a15352f20552dfe9824a390cd5d0e"
     static let payloadBytes=47565984
+    static let pinnedStagingRevision="1ef383432449bc47873cb43f647696b49a917c844770959700b74c25cf596a06"
     private struct Parent:Decodable{
         let schema,status:String
         let cells:[Row]
@@ -46,6 +47,7 @@ final class V15FrozenUrbanSource{
     let budget:V15CombinedVisualBudget
     let rows:[V8CellID:Row]
     let stagingRevision:String
+    let requestLimits:[V8CellID:Int]
     let maximumRequest:Int
     let maximumHalo:Int
 
@@ -70,7 +72,7 @@ final class V15FrozenUrbanSource{
         let b=try V15CombinedVisualBudget(data:read(compact.appendingPathComponent("Budget/receipt.json"),8*1024*1024),
             expectedRevision:Self.budgetRevision,verify:verify)
         let check=verify ?? V15CombinedVisualBudget.check
-        guard stagingData.count<=8*1024*1024,V15CombinedVisualBudget.validHash(stagingRevision),
+        guard stagingData.count<=8*1024*1024,stagingRevision==Self.pinnedStagingRevision,
               check(stagingData,stagingRevision) else{throw Invalid.identity}
         let stage=try JSONDecoder().decode(Staging.self,from:stagingData)
         guard stage.schema=="nyc-v15-entropy-staging-model.v1",stage.status=="diagnostic-only",
@@ -79,6 +81,7 @@ final class V15FrozenUrbanSource{
               stage.requestBudgetBytes==V15CombinedVisualBudget.requestLimit,stage.columnScratchBytes==131072,
               stage.zlibScratchBytes==262144,stage.controlBytes==65536,stage.scenarios.count==9 else{throw Invalid.budget}
         var seen=Set<String>(),maxRequest=0,maxHalo=0
+        var selectedLimits=[V8CellID:Int]()
         for s in stage.scenarios{
             guard [4096,16384,65536].contains(s.alignmentBytes),[64,96,128].contains(s.keyAllowanceBytes),
                   seen.insert("\(s.alignmentBytes):\(s.keyAllowanceBytes)").inserted,
@@ -100,12 +103,20 @@ final class V15FrozenUrbanSource{
                       max(c.finalBytes,phases.max()!)==c.requestBytes else{throw Invalid.budget}
                 if s.alignmentBytes==65536 && s.keyAllowanceBytes==128{
                     guard let old=b.cells[c.id],old.finalBytes==c.finalBytes,
-                          old.requestBytes==c.requestBytes,old.nativeMeasured==c.nativeMeasured,
-                          old.gpuBufferModel==c.gpuBufferModel else{throw Invalid.budget}
+                          old.requestBytes==c.originalRequestBytes,old.nativeMeasured==c.nativeMeasured,
+                          old.gpuBufferModel==c.gpuBufferModel,c.requestBytes>=old.requestBytes else{throw Invalid.budget}
+                    selectedLimits[c.id]=c.requestBytes
                 }
             }
             guard ids==Set(b.cells.keys),s.cells.map(\.requestBytes).max()==s.maximumCellRequest else{throw Invalid.budget}
             maxRequest=max(maxRequest,s.maximumCellRequest);maxHalo=max(maxHalo,s.maximumHaloPeak)
+        }
+        guard selectedLimits.count==81 else{throw Invalid.budget}
+        for center in b.halos.keys{
+            let ids=V15CombinedVisualBudget.demand(center)
+            let total=ids.reduce(0){$0+b.cells[$1]!.finalBytes}
+            let scratch=ids.map{selectedLimits[$0]!-b.cells[$0]!.finalBytes}.max()!
+            guard total+scratch<=V15CombinedVisualBudget.globalLimit else{throw Invalid.budget}
         }
         let m=try JSONDecoder().decode(Parent.self,from:read(complete,8*1024*1024))
         guard m.schema=="nyc-v15-complete-urban.v1",m.status=="diagnostic-only",m.cells.count==81 else{throw Invalid.identity}
@@ -126,7 +137,7 @@ final class V15FrozenUrbanSource{
             expectedRevision:Self.obstacleRevision,verify:verify,resourceRead:read)
         guard f.cellCount==81,Set(l.ids)==Set(cells.keys),Set(o.ids)==Set(cells.keys) else{throw Invalid.identity}
         entropy=e;face=f;flat=l;obstacles=o;budget=b;rows=cells
-        self.stagingRevision=stagingRevision;maximumRequest=maxRequest;maximumHalo=maxHalo
+        self.stagingRevision=stagingRevision;requestLimits=selectedLimits;maximumRequest=maxRequest;maximumHalo=maxHalo
     }
     func native(id:V8CellID,receipt:V15FaceRoadReceipt,contact:Data,foundation:V15FlatLayer,
                 contextTriangles:Int)throws->V15CompleteUrbanNativeCell{

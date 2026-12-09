@@ -116,7 +116,7 @@ private struct V15CompleteUrbanPrepared {
          color:MTLPixelFormat,depth:MTLPixelFormat,ticket:V15RoadStreamLedger.Load)throws{
         let id=ticket.key.cell
         guard let row=frozen.budget.cells[id],row.finalBytes==ticket.finalLimit,
-              row.requestBytes==ticket.reservation else{throw V15CompleteUrbanGPUCell.Invalid.budget}
+              frozen.requestLimits[id]==ticket.reservation else{throw V15CompleteUrbanGPUCell.Invalid.budget}
         let road=try V15FaceRoadGPU(pack:frozen.face,id:id,device:device,color:color,depth:depth,
             limit:row.gpuBufferModel,deriveContact:true)
         guard let contact=road.takeDerivedContact() else{throw V15CompleteUrbanGPUCell.Invalid.geometry}
@@ -349,8 +349,8 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
             for id in ids{
                 let spec:V15CompleteUrbanPack.RuntimeSpec
                 if let frozen{
-                    guard let row=frozen.budget.cells[id],let identity=frozen.rows[id] else{throw Invalid.pack}
-                    spec = .init(residentLimit:row.finalBytes,requestLimit:row.requestBytes,terrainRevision:identity.terrainSHA256)
+                    guard let row=frozen.budget.cells[id],let identity=frozen.rows[id],let request=frozen.requestLimits[id] else{throw Invalid.pack}
+                    spec = .init(residentLimit:row.finalBytes,requestLimit:request,terrainRevision:identity.terrainSHA256)
                 }else if let compact{
                     guard let row=compact.budget.cells[id],let revision=p?.terrainIdentity(id) else{throw Invalid.pack}
                     spec = .init(residentLimit:row.finalBytes,requestLimit:row.requestBytes,terrainRevision:revision)
