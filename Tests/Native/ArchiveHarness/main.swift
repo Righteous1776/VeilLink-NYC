@@ -69,4 +69,13 @@ try Data([1]).write(to:impossible)
 let blocked=try V15ArchiveRuntime(catalog:catalogue,store:.init(url:impossible.appendingPathComponent("child")))
 do{try blocked.claim("plasma-art");fatalError("write failure accepted")}catch{}
 check(blocked.profile.collected.isEmpty,"failed write not published")
+let freshPlan=V15ArchiveCuration.build(catalog:catalogue,profile:.init())
+check(freshPlan.suggested.count==3,"initial family suggestions")
+check(freshPlan.nextThreshold==1,"next threshold")
+var allOwned=V15ArchiveProfile()
+allOwned.acknowledge(8)
+for item in catalogue.entries{try allOwned.claim(item)}
+let fullPlan=V15ArchiveCuration.build(catalog:catalogue,profile:allOwned)
+check(fullPlan.series.allSatisfy{$0.complete},"full series")
+check(fullPlan.suggested.isEmpty && fullPlan.nextThreshold==nil,"no unfinished")
 print("V15 concept art archive regression passed")

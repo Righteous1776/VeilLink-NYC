@@ -77,7 +77,7 @@ jobs:
           /tmp/v15-gallery
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryWorld.swift Apps/NYC-iOS/NativeV8/NYCV15GallerySimulation.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryMesh.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryCamera.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryExperience.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryAudioWave.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryAnimation.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryDiagnostics.swift Tests/Native/GalleryExperienceHarness/main.swift -o /tmp/v15-gallery-experience
           /tmp/v15-gallery-experience
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveProfile.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveGeometry.swift Tests/Native/ArchiveHarness/main.swift -o /tmp/v15-archive
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveProfile.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveGeometry.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveCuration.swift Tests/Native/ArchiveHarness/main.swift -o /tmp/v15-archive
           /tmp/v15-archive
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure

@@ -35,6 +35,7 @@ struct V15ArchivePanel:View {
                 case .compare:
                     compare(profile:profile)
                 case .shelf:
+                    V15ArchiveCurationView(plan:V15ArchiveCuration.build(catalog:catalog,profile:profile),chinese:chinese,select:{model.select($0)})
                     shelf(profile:profile,catalog:catalog,summary:summary)
                 }
                 if let item=model.selected{
