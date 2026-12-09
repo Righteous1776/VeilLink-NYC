@@ -75,6 +75,20 @@ NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 enum { NYC_ACTOR_GROUND_UNKNOWN=0, NYC_ACTOR_GROUND_LEGACY=1, NYC_ACTOR_GROUND_SURVEYED=2 };
 uint32_t nyc_world_has_surveyed_ground(const NYCWorld *world);
 uint32_t nyc_world_actor_ground(const NYCWorld *world,double x,double z,double *height);
+// Shared game-road contact receipt, independent of vehicle ownership.
+// All five probes must be from the same surveyed domain for a graded fit.
+// The output is untouched for missing/invalid input.
+enum {
+    NYC_ROAD_SURFACE_UNKNOWN=0, NYC_ROAD_SURFACE_LEGACY=1,
+    NYC_ROAD_SURFACE_SURVEYED=2, NYC_ROAD_SURFACE_REVIEW=3
+};
+enum { NYC_ROAD_SEDAN=0, NYC_ROAD_BICYCLE=1, NYC_ROAD_MOTORCYCLE=2, NYC_ROAD_BUS=3 };
+typedef struct {
+    double centerY,supportY,forwardGrade,crossGrade,residual;
+    double normalFactor;
+    uint32_t mode,contacts;
+} NYCRoadSurface;
+uint32_t nyc_world_road_surface(const NYCWorld *world,double x,double z,double heading,uint32_t vehicle,NYCRoadSurface *out);
 // Shared bus support frame: world coordinates in metres, model +Z forward.
 // A surveyed frame is admitted from four contacts and center; legacy and
 // supported-but-nonplanar surfaces use an explicitly classified level frame.

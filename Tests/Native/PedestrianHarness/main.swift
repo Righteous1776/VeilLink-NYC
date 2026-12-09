@@ -99,6 +99,7 @@ check(middle.count==1 && abs(middle[0].z-0.5)<0.001,"continuous boarding interpo
 check(V13TransitMotion.compose(street:[],motions:transit.transitMotions,tick:26,fraction:0).isEmpty,"boarding visual retires")
 let out=V13TransitMotion.compose(street:restoredTransit.poses,motions:restoredTransit.transitMotions,tick:148,fraction:0)
 check(out.count==1 && out[0].id==3 && out[0].z==1 && out[0].elevation==0.62,"alighting starts at elevated door without duplicate actor")
+check(out[0].supportBusID != nil && out[0].supportBlend==1,"alighting carries full cabin support at the start")
 let finished=V13TransitMotion.compose(street:restoredTransit.poses,motions:restoredTransit.transitMotions,tick:156,fraction:0)
 check(finished.count==1 && finished[0].z==0 && finished[0].elevation==0,"alighting finishes on sidewalk")
 print("V13 transit render-only motion and duplicate suppression PASS")

@@ -49,7 +49,7 @@ struct V13TransitMotion {
             let dx=bx-m.ax,dz=bz-m.az
             let length=hypot(dx,dz)
             let blend=m.boarding ? max(0,(t-0.65)/0.35):max(0,1-t/0.35)
-            let rise=blend*0.49
+            let rise=blend*0.62
             let pose=V12PedestrianPose(id:m.id,x:m.ax+dx*t,z:m.az+dz*t,
                 heading:atan2(dx,-dz),speed:min(1.6,length/0.8),distance:m.distance+length*t,elevation:rise,inTransit:true,
                 supportBusID:blend>0 ? m.bus:nil,supportBlend:blend)
