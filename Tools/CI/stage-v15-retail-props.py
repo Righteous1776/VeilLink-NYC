@@ -79,7 +79,14 @@ def stage(root,out):
         for m in j["materials"]+[{}]:
             p=m.get("pbrMetallicRoughness",{})
             ext=m.get("extensions",{})
-            check(set(ext)<= {"KHR_materials_emissive_strength","KHR_materials_transmission","KHR_materials_ior","KHR_materials_clearcoat"},"unsupported material")
+            known={"KHR_materials_emissive_strength","KHR_materials_transmission","KHR_materials_ior",
+                   "KHR_materials_clearcoat","KHR_materials_specular","KHR_materials_anisotropy",
+                   "KHR_materials_sheen","KHR_materials_volume","KHR_materials_unlit",
+                   "KHR_materials_iridescence","KHR_materials_dispersion"}
+            check(set(ext)<=known,"unsupported material "+str(sorted(ext)))
+            approximated=set(ext)-{"KHR_materials_emissive_strength","KHR_materials_transmission"}
+            if approximated:
+                print("V15_RETAIL_MATERIAL_APPROXIMATION",name,sorted(approximated),flush=True)
             maps=[binding(p.get("baseColorTexture")),binding(m.get("normalTexture")),binding(p.get("metallicRoughnessTexture"))]
             check(m.get("alphaMode","OPAQUE") in ("OPAQUE","BLEND"),"unsupported alpha")
             materials.append({"color":p.get("baseColorFactor",[1,1,1,1]),
@@ -87,7 +94,7 @@ def stage(root,out):
                 "emission":m.get("emissiveFactor",[0,0,0]),
                 "strength":ext.get("KHR_materials_emissive_strength",{}).get("emissiveStrength",1),
                 "transmission":ext.get("KHR_materials_transmission",{}).get("transmissionFactor",0),
-                "blend":m.get("alphaMode")=="BLEND","maps":maps})
+                "blend":m.get("alphaMode")=="BLEND","maps":maps,"sourceExtensions":ext})
         geometry=bytearray()
         parts=[]
         lo=[math.inf]*3
