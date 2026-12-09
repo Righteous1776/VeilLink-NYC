@@ -1,0 +1,89 @@
+name: V15 compact complete urban integrated Metal and native (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15CombinedVisualBudget.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15CompleteUrbanScreen.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15CompleteUrbanPack.swift'
+      - 'Tests/Native/CombinedVisualHarness/main.swift'
+      - 'Tests/Native/UITests/V15CompactUrbanUITests.swift'
+      - '.github/workflows/v15-compact-complete-urban.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-combined-lossless-residency-model
+          run-id: 48201554307
+          github-token: ${{ github.token }}
+          path: Build/Combined
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15CombinedVisualBudget.swift" Tests/Native/CombinedVisualHarness/main.swift -o /tmp/nyc-combined
+          DIGEST=$(sha256sum Build/Combined/receipt.json | cut -d' ' -f1)
+          echo "Combined model revision $DIGEST"
+          /tmp/nyc-combined Build/Combined/receipt.json "$DIGEST"
+  simulator:
+    needs: budget
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15CompleteUrban
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-face-constant-roads-candidate
+          run-id: 48199839707
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15CompactUrban/FaceRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-lossless-flat-layer-candidate
+          run-id: 48201360283
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15CompactUrban/FlatLayers
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-combined-lossless-residency-model
+          run-id: 48201554307
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15CompactUrban/Budget
+      - run: |
+          set -euo pipefail
+          cd Build/NativeWorld/V15CompactUrban/Budget
+          shasum -a 256 receipt.json | cut -d' ' -f1 > receipt.sha256
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/CompactUrbanDerived -resultBundlePath Build/CompactUrban.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15CompactUrbanUITests/testCompactHaloTraversal test
+      - if: always()
+        run: |
+          mkdir -p Build/CompactUrbanEvidence
+          if [ -d Build/CompactUrban.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/CompactUrban.xcresult > Build/CompactUrbanEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/CompactUrban.xcresult --output-path Build/CompactUrbanEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-compact-complete-urban-evidence
+          path: Build/CompactUrbanEvidence/
+          if-no-files-found: warn
+          retention-days: 14

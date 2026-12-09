@@ -5,7 +5,9 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-complete-urban"){
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-compact-urban"){
+                V15CompleteUrbanScreen(useCompact:true)
+            }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-complete-urban"){
                 V15CompleteUrbanScreen()
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-road-stream"){
                 V15RoadStreamScreen()

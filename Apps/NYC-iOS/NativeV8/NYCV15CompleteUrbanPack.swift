@@ -34,6 +34,17 @@ struct V15CompleteUrbanStreamCell{
     var remainingCPUBytes:Int{contact.count + context.count + foundation.count +
         boxes.count*MemoryLayout<V15UrbanBox>.stride + air.count*MemoryLayout<V15UrbanAirBox>.stride}
 }
+/// Verified native source and layer counts, without retained render data.
+struct V15CompleteUrbanNativeCell{
+    let id:V8CellID
+    let terrainRevision:String
+    let contact:Data
+    let contactTriangles,roadTriangles,contextTriangles,foundationTriangles,buildingTriangles,padTriangles:Int
+    let boxes:[V15UrbanBox]
+    let air:[V15UrbanAirBox]
+    let groupIDs:[Int]
+    var stagingBytes:Int{contact.count+boxes.count*MemoryLayout<V15UrbanBox>.stride+air.count*MemoryLayout<V15UrbanAirBox>.stride}
+}
 final class V15CompleteUrbanPack {
     enum Invalid:Error{case manifest,digest,extent,geometry,obstacle,contact,identity,budget}
     private struct Manifest:Decodable{
@@ -302,6 +313,36 @@ final class V15CompleteUrbanPack {
             foundation:layers.foundation,contextTriangles:ct,foundationTriangles:ft,buildingTriangles:bt,
             padTriangles:pt,boxes:layers.boxes,air:layers.air,groupIDs:groups,
             residentModelBytes:resident,requestModelBytes:request,terrainRevision:terrain)
+    }
+    /// Compact road reader has already verified exact world and contact
+    /// hashes. Validate the immutable native sidecar and original layer
+    /// metadata before returning a collision-only staging value. The
+    /// original expanded visual Data dies before compact layer decoding.
+    func loadCompactNative(_ id:V8CellID,roadRevision:String,contactRevision:String,
+                           roadTriangles:Int,contactTriangles:Int,pageCount:Int)throws->V15CompleteUrbanNativeCell?{
+        guard let row=rows[id] else{throw Invalid.manifest}
+        if row.status=="review"{return nil}
+        guard roadRevision==row.roadGeometrySHA256,
+              contactRevision==row.contactSHA256,roadTriangles==row.roadTriangles,
+              contactTriangles==row.contactTriangles,pageCount==row.roadPages,
+              let cd=row.contactSHA256,let cn=row.contactBytes,let cf=row.contactFile,
+              let ff=row.foundationFile,let fd=row.foundationSHA256,let fb=row.foundationBytes,
+              let xf=row.contextFile,let xd=row.contextSHA256,let xb=row.contextBytes,
+              let ft=row.foundationTriangles,let ct=row.contextTriangles,
+              let bt=row.buildingTriangles,let pt=row.padTriangles,let g=row.groundBoxes,
+              let a=row.airBoxes,let groups=row.groupIDs,let terrain=row.terrainSHA256 else{throw Invalid.identity}
+        let native=try verified("Contact",cf,cn,cd)
+        let source=try loadLayers(id:id,native:native,ff:ff,fd:fd,fb:fb,
+            xf:xf,xd:xd,xb:xb,ft:ft,ct:ct,bt:bt,pt:pt,g:g,a:a)
+        return .init(id:id,terrainRevision:terrain,contact:source.contact,
+            contactTriangles:contactTriangles,roadTriangles:roadTriangles,
+            contextTriangles:ct,foundationTriangles:ft,buildingTriangles:bt,padTriangles:pt,
+            boxes:source.boxes,air:source.air,groupIDs:groups)
+    }
+    /// Returns source identity even for a cell held by the old memory model.
+    func terrainIdentity(_ id:V8CellID)->String?{
+        guard let row=rows[id],row.status=="admitted" else{return nil}
+        return row.terrainSHA256
     }
     private func loadLayers(id:V8CellID,native:Data,ff:String,fd:String,fb:Int,
                             xf:String,xd:String,xb:Int,ft:Int,ct:Int,bt:Int,pt:Int,
