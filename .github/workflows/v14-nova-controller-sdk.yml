@@ -32,6 +32,7 @@ on:
       - 'Tests/Native/MobilityHarness/main.swift'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: v14-nova-sdk-${{ github.ref }}
   cancel-in-progress: true
@@ -48,6 +49,21 @@ jobs:
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
         run: mkdir -p Build/NativeWorld Build/V15TransportRuntime
+      - name: Reuse qualified V15 road runtime artifact when retained
+        id: road-runtime
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: NYC-V15-Road-Runtime
+          path: Build/NativeWorld/V15RoadRuntime
+          run-id: 48329052619
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify staged road runtime receipt
+        if: steps.road-runtime.outcome == 'success'
+        run: python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime
+      - name: Remove partial optional resource after expired artifact
+        if: steps.road-runtime.outcome != 'success'
+        run: rm -rf Build/NativeWorld/V15RoadRuntime
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml
       - name: Actual Apple GameController SwiftUI and Metal compilation only
@@ -55,3 +71,6 @@ jobs:
           set -o pipefail
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14NovaSDK build
           python3 Tests/Native/check-rc-plist.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+      - name: Verify actual simulator app resource membership
+        if: steps.road-runtime.outcome == 'success'
+        run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
