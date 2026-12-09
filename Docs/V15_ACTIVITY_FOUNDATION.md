@@ -1,0 +1,3 @@
+# V15 Batch 03 — Activity and HP foundation
+
+Independent activity catalog, ordered qualified scene receipts, once-only rewards, abstract gameplay HP/recovery/restart, versioned bounded local save sidecar and SwiftUI status presentation. No modifications to transit, terrain, existing saves, population or default renderer. No real-world weapon simulation or dangerous procedures. The scene owner must still supply verified authored points, qualified epoch and receipts, actual UI placement, contextual audio and asset readiness. The SwiftUI view is not mounted in the production HUD. No claim of playable integration, SDK or physical acceptance. No IPA. Native Development Checks compiles the Foundation harness and parses SwiftUI source.

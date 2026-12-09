@@ -1,0 +1,57 @@
+import Foundation
+func check(_ condition: @autoclosure () -> Bool, _ name: String) {
+    precondition(condition(), name)
+}
+let p = V15ActivityPoint(id:"gallery",domain:"fictional-exhibition",x:0,z:0,radius:5)
+let q = V15ActivityPoint(id:"garden",domain:"fictional-exhibition",x:20,z:0,radius:5)
+let d = V15ActivityDefinition(id:"museum-tour",kind:.exhibition,points:[p,q],reward:80)
+let catalog = try V15ActivityCatalog([d])
+var e = try V15ActivityEngine(catalog:catalog)
+func receipt(_ sequence:UInt64,_ x:Double=0,epoch:UInt64=1,domain:String="fictional-exhibition",speed:Double=0,qualified:Bool=true,menu:Bool=false,paused:Bool=false,action:V15ActivityReceipt.Action = .interact)->V15ActivityReceipt {
+    .init(epoch:epoch,sequence:sequence,domain:domain,x:x,z:0,speed:speed,qualified:qualified,menuOpen:menu,paused:paused,action:action)
+}
+check(e.begin("museum-tour"),"begin")
+check(!e.begin("museum-tour"),"no duplicate active")
+check(e.openEpoch(1),"epoch")
+check(!e.openEpoch(1),"no epoch reset")
+check(e.observe(receipt(1,qualified:false)) == .rejected,"unqualified")
+check(e.observe(receipt(1,menu:true)) == .rejected,"menu")
+check(e.observe(receipt(1,paused:true)) == .rejected,"paused")
+check(e.observe(receipt(1,epoch:2)) == .rejected,"wrong epoch")
+check(e.observe(receipt(1,domain:"other")) == .ignored,"domain")
+check(e.observe(receipt(2,20)) == .ignored,"stage order")
+check(e.observe(receipt(3,speed:2)) == .ignored,"moving")
+check(e.observe(receipt(4,action:.photograph)) == .ignored,"action")
+check(e.observe(receipt(5)) == .advanced(1),"advance")
+check(e.observe(receipt(5,20)) == .rejected,"replay")
+check(e.observe(receipt(6,20)) == .completed("museum-tour",80),"complete")
+check(e.state.credits == 80 && e.state.active == nil,"reward")
+check(!e.begin("museum-tour"),"once")
+check(e.openEpoch(2),"new epoch")
+check(e.observe(receipt(7)) == .rejected,"old epoch")
+var hp = V15Wellbeing()
+check(!hp.applyStatus(0),"zero status")
+check(hp.applyStatus(30) && hp.hp == 70,"status")
+check(hp.recover(99) && hp.hp == 100,"recovery clamp")
+check(hp.applyStatus(100) && hp.requiresRestart,"restart state")
+check(!hp.recover(10),"explicit restart")
+hp.restart()
+check(hp.hp == 100 && hp.fraction == 1,"restart")
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at:root) }
+let url = root.appendingPathComponent("activity.json")
+let store = V15ActivityStore(url:url)
+let empty = try store.load(catalog:catalog)
+check(empty == V15ActivityState(),"new sidecar")
+try store.save(e.state,catalog:catalog)
+let loaded = try V15ActivityStore(url:url).load(catalog:catalog)
+check(loaded == e.state,"roundtrip")
+try Data("{\"schema\":99}".utf8).write(to:url)
+let corrupt = V15ActivityStore(url:url)
+do { _ = try corrupt.load(catalog:catalog); fatalError("accepted corruption") } catch {}
+check(corrupt.readProtected,"protected")
+do { try corrupt.save(e.state,catalog:catalog); fatalError("overwrote corruption") } catch {}
+do { _ = try V15ActivityCatalog([d,d]); fatalError("duplicate definition") } catch {}
+let invalid = V15ActivityDefinition(id:"bad",kind:.photo,points:[p,p],reward:1)
+do { _ = try V15ActivityCatalog([invalid]); fatalError("duplicate point") } catch {}
+print("V15 activity checks passed")
