@@ -1,0 +1,5 @@
+# V15 physical visitor accommodation
+
+The source layout-15 hotel corridor has a reception position and three game-assigned guest doors (201–203). Check in at the reception, approach a door, enter the existing source apartment, rest at its admitted amenity, and return to the same corridor door. Check out at reception or leave the pavilion. No real hotel or business identity is represented. No additional currency system, rewards, or collectibles are introduced.
+
+The room and stay are checkpointed with the existing interior state. The simulation matches each lodging intent to the current physical interaction. UI admission uses a fresh completed source-render receipt. A rest claim can restore at most 25 existing game HP once per stay and is recorded atomically in the existing player profile; the bounded claim list fails closed at its limit. Corridor and apartment use their original collision grids. Existing pavilion activities remain unchanged when no stay is active. All room models are reused; no claim of newly imported hotel assets or device verification.

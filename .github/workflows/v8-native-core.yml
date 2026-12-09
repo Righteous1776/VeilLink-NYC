@@ -36,7 +36,7 @@ jobs:
           swiftc --version
           swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/perf10-governor
           /tmp/perf10-governor
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
@@ -83,9 +83,9 @@ jobs:
           swiftc Apps/NYC-iOS/NativeV8/NYCV12AudioModel.swift Tests/Native/AudioHarness/main.swift -o /tmp/v12-audio-test
           /tmp/v12-audio-test
           swift test --package-path Packages/VeilLinkCoreAdapter
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v12-runtime-early-test
           /tmp/v12-runtime-early-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-early-test
           /tmp/v12-checkpoint-early-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
           /tmp/v13-gameplay-test
@@ -159,9 +159,9 @@ jobs:
           /tmp/v14-block-test Build/NativeWorld Build/V14Packed Build/V14PackReport.json
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/v8-pressure-test
           /tmp/v8-pressure-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v8-runtime-test
           /tmp/v8-runtime-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v12-checkpoint-test
           /tmp/v12-checkpoint-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Tests/Native/GameplayHarness/main.swift -o /tmp/v13-gameplay-test
           /tmp/v13-gameplay-test
@@ -180,7 +180,7 @@ jobs:
           swiftc Apps/NYC-iOS/NativeV8/NYCV9Time.swift Tests/Native/TimeHarness/main.swift -o /tmp/v9-time-test
           /tmp/v9-time-test
           clang++ -std=c++20 -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v8-core.o
-          swiftc -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift -import-objc-header Engine/Native/Interop/NYCNativeCore.h Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift Tests/Native/PhysicsHarness/main.swift /tmp/v8-core.o -lc++ -o /tmp/v8-physics-test
           /tmp/v8-physics-test Build/NativeWorld
       - run: brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py

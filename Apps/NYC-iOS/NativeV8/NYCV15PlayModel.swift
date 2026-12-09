@@ -78,6 +78,11 @@ final class V15PlayModel: ObservableObject {
         try runtime.useRetail(id,catalog:catalog)
         publish(.retailUsed,runtime:runtime)
     }
+    func claimLodgingRest(_ id:String){
+        guard let runtime else{return}
+        do{if let event=try runtime.claimLodgingRest(id){publish(event,runtime:runtime)}}
+        catch{self.error=(error as? V15PlayError) ?? .protectedSave}
+    }
     func clearNotice() { notice = nil }
 }
 
@@ -86,6 +91,7 @@ enum V15PlayCopy {
         switch event {
         case .retailPurchased(let cost):return chinese ? "购买完成 · -\(cost) 积分":"Purchase completed · -\(cost) credits"
         case .retailRefunded(let amount):return chinese ? "已退货 · +\(amount) 积分":"Returned · +\(amount) credits"
+        case .lodgingRested:return chinese ? "客房休息完成":"Guest room rest complete"
         case .retailUsed:return chinese ? "游戏状态已恢复":"Game status recovered"
         case .tourStarted: return chinese ? "探索已开始" : "Tour started"
         case .tourCancelled: return chinese ? "探索已取消" : "Tour cancelled"

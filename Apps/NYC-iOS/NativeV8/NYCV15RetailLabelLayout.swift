@@ -65,6 +65,18 @@ struct V15RetailLabelLayout{
             }
         }
     }
+    static func lodgingCorridor()->Self?{
+        var b=Builder()
+        for door in V15LodgingLayout.doors{
+            b.sign(title:"GUEST ROOM "+String(door.id),detail:"VISITOR ACCOMMODATION",
+                   color:0x354955,center:door.sign,right:.init(0,0,1),width:0.64,height:0.14)
+        }
+        b.sign(title:"RECEPTION",detail:"CHECK IN / CHECK OUT",color:0x68563d,
+               center:.init(-1.17,1.60,Float(V15LodgingLayout.reception.y)),
+               right:.init(0,0,-1),width:0.78,height:0.18)
+        let result=Self(tiles:b.tiles,vertices:b.vertices)
+        return result.valid ? result:nil
+    }
     static func build(catalog:V15RetailCatalog)->Self?{
         var b=Builder()
         for fixture in V15RetailLayout.fixtures{

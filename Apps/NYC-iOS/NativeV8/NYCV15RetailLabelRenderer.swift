@@ -15,9 +15,12 @@ final class V15RetailLabelRenderer{
          .init(object:atlas as AnyObject,bytes:max(atlas.allocatedSize,
             V15RetailLabelTile.atlasWidth*V15RetailLabelTile.atlasHeight*4))]
     }
-    init(device:MTLDevice,catalog:V15RetailCatalog,budget:Int)throws{
-        guard let layout=V15RetailLabelLayout.build(catalog:catalog),
-              MemoryLayout<V15RetailLabelVertex>.stride==32 else{
+    convenience init(device:MTLDevice,catalog:V15RetailCatalog,budget:Int)throws{
+        guard let layout=V15RetailLabelLayout.build(catalog:catalog) else{throw V8PackError.invalid("retail label layout")}
+        try self.init(device:device,layout:layout,budget:budget)
+    }
+    init(device:MTLDevice,layout:V15RetailLabelLayout,budget:Int)throws{
+        guard layout.valid,MemoryLayout<V15RetailLabelVertex>.stride==32 else{
             throw V8PackError.invalid("retail label geometry")
         }
         let width=V15RetailLabelTile.atlasWidth,height=V15RetailLabelTile.atlasHeight

@@ -193,4 +193,5 @@ struct V15RetailEntranceEvidence:Equatable{
 struct V15InteriorActionIntent:Equatable{
     let generation:UInt64
     let portalID:String?
+    var lodgingToken:String?=nil
 }

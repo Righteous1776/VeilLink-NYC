@@ -379,6 +379,13 @@ final class V12SimulationHost {
                 walkDistance:walk.distance,lean:0,wheel:0,crank:0,pitch:0,roll:0,rotor:0)
             func clearAnchor()->Bool{walk.ready != 0 && nyc_world_restore_motion(world,&anchor,0)==NYC_DRIVE_CLEAR}
             if var space=interior{
+                if case .lodging(let action)=space.interaction,
+                   interiorAction.lodgingToken != action.token{
+                    interiorNotice="Guest service unavailable · wait for room render"
+                }else if interiorAction.lodgingToken != nil,
+                         {if case .lodging=space.interaction{return false};return true}(){
+                    interiorNotice="Guest service changed · retry"
+                }else{
                 let action=space.interact()
                 if action == .exit{
                     if clearAnchor(){
@@ -390,8 +397,10 @@ final class V12SimulationHost {
                     }else{interiorNotice="Return area occupied · retry";model.journal.record("interior","return anchor obstructed; retained indoor state")}
                 }else if action != .none && model.commitInteriorAction(generation:intent.generation,occupied:true){
                     interior=space;changedInterior=true
-                    interiorNotice=action == .amenity ? space.room.actionFeedback:nil
+                    if case .lodging(let service)=action{interiorNotice=service.title(chinese:false)}
+                    else{interiorNotice=action == .amenity ? space.room.actionFeedback:nil}
                     model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")
+                }
                 }
             }else if let portalID=interiorAction.portalID{
                 if let portal=qualifiedMarket(world:world,requested:portalID),clearAnchor(){

@@ -5,6 +5,10 @@ enum V15IndoorGuideTarget:Equatable{
     case shelf(V15RetailDepartment)
     case checkout
     case exit
+    case reception
+    case guestDoor(Int)
+    case guestRest
+    case guestReturn
     var symbol:String{
         switch self{
         case .pavilion:return "mappin"
@@ -17,6 +21,10 @@ enum V15IndoorGuideTarget:Equatable{
             }
         case .checkout:return "creditcard"
         case .exit:return "door.left.hand.open"
+        case .reception:return "person.crop.rectangle"
+        case .guestDoor:return "door.left.hand.closed"
+        case .guestRest:return "bed.double"
+        case .guestReturn:return "arrow.uturn.backward"
         }
     }
     func title(chinese:Bool)->String{
@@ -25,6 +33,10 @@ enum V15IndoorGuideTarget:Equatable{
         case .shelf(let department):return chinese ? department.chinese:department.title
         case .checkout:return chinese ? "收银柜台":"Checkout"
         case .exit:return chinese ? "出口":"Exit"
+        case .reception:return chinese ? "访客接待":"Reception"
+        case .guestDoor(let number):return (chinese ? "客房 ":"Room ")+String(number)
+        case .guestRest:return chinese ? "休息区":"Rest area"
+        case .guestReturn:return chinese ? "返回走廊":"Return to corridor"
         }
     }
 }
@@ -33,6 +45,7 @@ final class V15IndoorGuideModel:ObservableObject{
         let room:V13InteriorRoom
         let layout:Int?
         let portal:String?
+        let lodgingRoom:Bool
     }
     @Published private(set) var route:V15IndoorPath?
     @Published private(set) var target:V15IndoorGuideTarget?
@@ -55,7 +68,7 @@ final class V15IndoorGuideModel:ObservableObject{
     }
     func update(state:V13InteriorState?,completed:UInt32,basket:Int){
         guard let state,state.valid else{clear();return}
-        let nextKey=Key(room:state.room,layout:state.sourceLayout,portal:state.retailPortalID)
+        let nextKey=Key(room:state.room,layout:state.sourceLayout,portal:state.retailPortalID,lodgingRoom:state.lodgingRoom)
         if nextKey != key{
             key=nextKey
             grid=try? V15IndoorRouteGrid(bounds:state.floorPlan().bounds,clear:state.clear)
@@ -65,7 +78,11 @@ final class V15IndoorGuideModel:ObservableObject{
         if retail && basket>lastBasket{manual=nil;lastGoal=nil}
         lastBasket=basket
         let chosen:V15IndoorGuideTarget
-        if retail{
+        if state.lodgingRoom{
+            chosen=state.lodging?.rested==true ? .guestReturn:.guestRest
+        }else if state.room == .lobby,let stay=state.lodging{
+            chosen=stay.rested ? .reception:.guestDoor(stay.room ?? 202)
+        }else if retail{
             chosen=manual ?? (basket>0 ? .checkout:state.directRetail ? .exit:.pavilion)
         }else{chosen = .pavilion}
         if target != chosen{target=chosen}
@@ -80,6 +97,14 @@ final class V15IndoorGuideModel:ObservableObject{
             goal=V15RetailLayout.position(.shelf(department)).map{.init(x:$0.x,z:$0.z)}
         case .exit:
             goal=state.navigation.map{.init(x:$0.entry.x,z:$0.entry.y)}
+        case .reception:
+            goal = .init(x:V15LodgingLayout.reception.x,z:V15LodgingLayout.reception.y)
+        case .guestDoor(let n):
+            goal=V15LodgingLayout.door(n).map{.init(x:$0.approach.x,z:$0.approach.y)}
+        case .guestRest:
+            goal = .init(x:V15LodgingLayout.rest.x,z:V15LodgingLayout.rest.y)
+        case .guestReturn:
+            goal = .init(x:V15LodgingLayout.roomEntry.x,z:V15LodgingLayout.roomEntry.y)
         }
         guard let goal,let grid else{
             if route != nil{route=nil}

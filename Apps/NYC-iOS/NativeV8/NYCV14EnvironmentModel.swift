@@ -253,6 +253,8 @@ final class V14InteriorScene {
         sites=plan;assets=loaded;vertices=count
         if key.layout==15 && key.room == .cafe,let catalog=try? V15RetailCatalog.standard(){
             retailLabels=try? V15RetailLabelRenderer(device:device,catalog:catalog,budget:48*1024*1024-resident)
+        }else if key.layout==15,key.room == .lobby,let layout=V15RetailLabelLayout.lodgingCorridor(){
+            retailLabels=try? V15RetailLabelRenderer(device:device,layout:layout,budget:48*1024*1024-resident)
         }else{retailLabels=nil}
     }
     func drawRetailLabels(encoder:MTLRenderCommandEncoder,depth:MTLDepthStencilState,params:SIMD4<Float>,mode:SIMD4<Float>)->Int{

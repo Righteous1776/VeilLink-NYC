@@ -8,6 +8,7 @@ enum V15PlayEvent: Equatable {
     case retailPurchased(Int)
     case retailUsed
     case retailRefunded(Int)
+    case lodgingRested
 }
 
 struct V15PlaySnapshot: Equatable {
@@ -149,6 +150,16 @@ final class V15PlayRuntime {
         try account.consume(id,catalog:catalog)
         next.retail=account
         try commit(next)
+    }
+    func claimLodgingRest(_ id:String)throws->V15PlayEvent?{
+        guard UUID(uuidString:id)?.uuidString.lowercased()==id else{throw V15PlayError.invalidProfile}
+        var next=profile
+        var claims=next.lodgingRestClaims ?? []
+        guard !claims.contains(id),claims.count<256 else{return nil}
+        claims.append(id);next.lodgingRestClaims=claims
+        _=next.activity.wellbeing.recover(25)
+        try commit(next)
+        return .lodgingRested
     }
     func invalidateScene(epoch: UInt64) {
         closedEpoch = max(closedEpoch, epoch)

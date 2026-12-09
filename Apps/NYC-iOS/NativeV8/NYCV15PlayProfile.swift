@@ -9,6 +9,7 @@ struct V15PlayProfile: Codable, Equatable {
     var lifetimeSpent = 0
     var visits = 0
     var retail:V15RetailAccount?=nil
+    var lodgingRestClaims:[String]?=nil
 
     init(catalog: V15PlayCatalog) {
         catalogSignature = catalog.signature
@@ -27,9 +28,13 @@ struct V15PlayProfile: Codable, Equatable {
         (0...1_000_000).contains(lifetimeSpent) &&
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
-        (0...10000).contains(visits) && retailValid
+        (0...10000).contains(visits) && retailValid && lodgingClaimsValid
     }
 
+    private var lodgingClaimsValid:Bool{
+        let values=lodgingRestClaims ?? []
+        return values.count<=256 && Set(values).count==values.count && values.allSatisfy{UUID(uuidString:$0)?.uuidString.lowercased()==$0}
+    }
     private var retailValid:Bool{
         guard let retail else{return true}
         guard let catalog=try? V15RetailCatalog.standard() else{return false}

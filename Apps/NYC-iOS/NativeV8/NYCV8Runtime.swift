@@ -1211,7 +1211,7 @@ struct V15PavilionTour {
     }
 
     func mapTarget(in state:V13InteriorState)->SIMD2<Double>?{
-        guard state.room==room,!state.directRetail else{return nil}
+        guard state.room==room,!state.directRetail,state.lodging==nil else{return nil}
         let point:SIMD2<Double>
         let expected:V13InteriorState.Interaction
         let grid=state.navigation
@@ -1333,18 +1333,21 @@ enum V14InteriorNavigation {
 }
 
 struct V13InteriorState:Codable,Equatable{
-    enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,none}
+    enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,lodging(V15LodgingAction),none}
     var room:V13InteriorRoom = .lobby
     var x:Double=0,z:Double=4.8
     var visited:UInt32=1
     var used:UInt32=0
     var sourceLayout:Int?=nil
     var retailPortalID:String?=nil
+    var lodging:V15LodgingStay?=nil
+    var lodgingRoom:Bool{room == .gallery && lodging != nil}
     var directRetail:Bool{retailPortalID != nil}
     var navigation:V14InteriorNavigation.Grid?{V14InteriorNavigation.grid(room,layout:sourceLayout)}
     private static let halfWidth=4.53,halfDepth=5.65
     private static let furnitureClearance=0.30
     var valid:Bool{
+        (lodging.map{$0.valid && sourceLayout==15 && retailPortalID==nil && (room == .lobby || (room == .gallery && $0.room != nil))} ?? true) &&
         (retailPortalID.map{V15RetailID.valid($0) && $0.hasPrefix("market-") && room == .cafe && sourceLayout==15} ?? true) &&
         (sourceLayout==nil || sourceLayout==14 || sourceLayout==15) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
@@ -1390,8 +1393,15 @@ struct V13InteriorState:Codable,Equatable{
     }
     var interaction:Interaction{
         if let g=navigation{
+            if lodgingRoom,let lodging{
+                return V15LodgingLayout.roomAction(.init(x,z),stay:lodging).map{.lodging($0)} ?? .none
+            }
             if g.near(x,z,g.entry,radius:0.4){return room == .lobby || directRetail ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
             if directRetail{return g.near(x,z,g.amenity,radius:0.45) ? .amenity:.none}
+            if room == .lobby,sourceLayout==15{
+                if let action=V15LodgingLayout.corridorAction(.init(x,z),stay:lodging){return .lodging(action)}
+                if lodging != nil{return .none}
+            }
             if g.near(x,z,g.exit,radius:0.55),let next=V13InteriorRoom(rawValue:room.rawValue+1){return .door(next)}
             if g.near(x,z,g.amenity,radius:0.45){return .amenity}
             return .none
@@ -1408,7 +1418,8 @@ struct V13InteriorState:Codable,Equatable{
         case .exit:return "Return outdoors"
         case .door(let target):return target.floor==room.floor ? "Enter "+target.title:"Change level · "+target.title
         case .amenity:return room.actionName
-        case .none:return "Walk to a marked door or exhibit"
+        case .lodging(let action):return action.title(chinese:false)
+        case .none:return lodgingRoom ? "Walk to rest area or door":lodging != nil ? "Walk to guest room or reception":"Walk to a marked door or exhibit"
         }
     }
     mutating func interact()->Interaction{
@@ -1421,6 +1432,33 @@ struct V13InteriorState:Codable,Equatable{
             else{x=0;z=forward ? 4.8:-4.8}
             visited |= 1<<UInt32(target.rawValue)
         case .amenity:used |= 1<<UInt32(room.rawValue)
+        case .lodging(let intent):
+            var next=self
+            switch intent{
+            case .checkIn:
+                guard lodging==nil,room == .lobby,
+                      V15LodgingLayout.validate(corridor:V14InteriorNavigation.hotel.clear,room:V14InteriorNavigation.apartment.clear)
+                else{return .none}
+                next.lodging=V15LodgingStay()
+            case .checkOut:
+                guard room == .lobby,lodging != nil else{return .none}
+                next.lodging=nil
+            case .enter(let number):
+                guard room == .lobby,var stay=lodging,stay.assign(number) else{return .none}
+                next.lodging=stay
+                next.room = .gallery
+                next.x=V15LodgingLayout.roomEntry.x;next.z=V15LodgingLayout.roomEntry.y
+                next.visited |= 1<<UInt32(V13InteriorRoom.gallery.rawValue)
+            case .leave(let number):
+                guard lodgingRoom,lodging?.room==number,let door=V15LodgingLayout.door(number) else{return .none}
+                next.room = .lobby
+                next.x=door.approach.x;next.z=door.approach.y
+            case .rest:
+                guard lodgingRoom,var stay=lodging,stay.markRested() else{return .none}
+                next.lodging=stay
+            }
+            guard next.valid else{return .none}
+            self=next
         case .exit,.none:break
         }
         return action
@@ -1439,13 +1477,16 @@ struct V13InteriorState:Codable,Equatable{
     }
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
-    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false,retailStock:V15RetailDisplayStock?=nil)->[SIMD4<Float>]{
+    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false,retailStock:V15RetailDisplayStock?=nil,lodgingRoom:Bool=false)->[SIMD4<Float>]{
         if let g=V14InteriorNavigation.grid(room,layout:sourceLayout){
             var vertices=g.mesh(floorY:room.floor,sourceReady:sourceReady)
             if room == .cafe,sourceLayout==15,
                let catalogue=try? V15RetailCatalog.standard(),
                let retail=V15RetailMesh.build(catalog:catalogue,display:retailStock){
                 vertices.append(contentsOf:retail.vertices)
+            }
+            if sourceLayout==15,room == .lobby || lodgingRoom{
+                vertices.append(contentsOf:V15LodgingLayout.markers(inRoom:lodgingRoom))
             }
             return vertices
         }

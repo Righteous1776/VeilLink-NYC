@@ -9,7 +9,7 @@ struct V15PavilionMap:View {
 
     var body:some View{
         VStack(alignment:.leading,spacing:4){
-            Text(state.directRetail ? (language == .simplifiedChinese ? "城市商店":"CITY MARKET"):language.text(state.room.title))
+            Text(state.lodgingRoom ? "ROOM "+String(state.lodging?.room ?? 0):state.directRetail ? (language == .simplifiedChinese ? "城市商店":"CITY MARKET"):language.text(state.room.title))
                 .font(.system(size:11,weight:.bold)).lineLimit(1)
                 .frame(width:width,alignment:.leading)
             Canvas{context,size in
@@ -40,6 +40,18 @@ struct V15PavilionMap:View {
                     let checkout=project(V15RetailLayout.checkout.x,V15RetailLayout.checkout.z)
                     let marker=CGRect(x:checkout.x-3,y:checkout.y-3,width:6,height:6)
                     context.fill(Path(ellipseIn:marker),with:.color(.yellow))
+                }
+                if state.room == .lobby && state.sourceLayout==15{
+                    let reception=project(V15LodgingLayout.reception.x,V15LodgingLayout.reception.y)
+                    context.fill(Path(ellipseIn:CGRect(x:reception.x-3,y:reception.y-3,width:6,height:6)),with:.color(.yellow))
+                    for door in V15LodgingLayout.doors{
+                        let p=project(door.approach.x,door.approach.y)
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-2,y:p.y-2,width:4,height:4)),with:.color(.cyan))
+                    }
+                }
+                if state.lodgingRoom{
+                    let p=project(V15LodgingLayout.rest.x,V15LodgingLayout.rest.y)
+                    context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(.mint))
                 }
                 if let route,let first=route.points.first{
                     var line=Path();line.move(to:project(first.x,first.z))
