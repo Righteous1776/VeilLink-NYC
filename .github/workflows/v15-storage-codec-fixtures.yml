@@ -1,0 +1,28 @@
+name: V15 storage codec cross-language fixtures (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/make_v15_storage_codec_fixtures.py'
+      - 'Tools/WorldCompiler/v15_column_storage_codec.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ColumnStorageCodec.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15EntropyInstallPack.swift'
+      - 'Engine/Native/Interop/StorageZlib/**'
+      - 'Tests/Native/StorageCodecFixtures/main.swift'
+      - '.github/workflows/v15-storage-codec-fixtures.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3'
+      - run: python3 Tools/WorldCompiler/make_v15_storage_codec_fixtures.py Build/StorageFixtures
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O -I Engine/Native/Interop/StorageZlib "$SRC/NYCV15ColumnStorageCodec.swift" "$SRC/NYCV15ColumnInstallPack.swift" "$SRC/NYCV15EntropyInstallPack.swift" Tests/Native/StorageCodecFixtures/main.swift -o /tmp/v15-storage-fixtures
+          /tmp/v15-storage-fixtures Build/StorageFixtures
