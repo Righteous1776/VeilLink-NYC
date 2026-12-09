@@ -67,7 +67,7 @@ private struct V15CompleteUrbanPrepared {
     let air:[NYCAirObstacle]
     let contactTriangles:Int
     var stagingBytes:Int{
-        contact.count+ground.count*MemoryLayout<NYCObstacle>.stride+
+        contact.count + ground.count*MemoryLayout<NYCObstacle>.stride +
             air.count*MemoryLayout<NYCAirObstacle>.stride
     }
 

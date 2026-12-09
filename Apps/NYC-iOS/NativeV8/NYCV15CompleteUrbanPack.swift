@@ -31,8 +31,8 @@ struct V15CompleteUrbanStreamCell{
     let groupIDs:[Int]
     let residentModelBytes,requestModelBytes:Int
     let terrainRevision:String
-    var remainingCPUBytes:Int{contact.count+context.count+foundation.count+
-        boxes.count*MemoryLayout<V15UrbanBox>.stride+air.count*MemoryLayout<V15UrbanAirBox>.stride}
+    var remainingCPUBytes:Int{contact.count + context.count + foundation.count +
+        boxes.count*MemoryLayout<V15UrbanBox>.stride + air.count*MemoryLayout<V15UrbanAirBox>.stride}
 }
 final class V15CompleteUrbanPack {
     enum Invalid:Error{case manifest,digest,extent,geometry,obstacle,contact,identity,budget}

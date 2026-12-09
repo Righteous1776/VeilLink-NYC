@@ -65,9 +65,10 @@ for row in rows{
                 let k=Int(UInt16(p.indices[i])|UInt16(p.indices[i+1])<<8)*16
                 for (axis,offset) in [(0,Float(id.x)*64),(4,0),(8,Float(id.z)*64)]{
                     let at=k+axis
-                    let bits=UInt32(p.positions[at])|UInt32(p.positions[at+1])<<8|
-                        UInt32(p.positions[at+2])<<16|UInt32(p.positions[at+3])<<24
-                    var value=(Float(bitPattern:bits)+offset).bitPattern.littleEndian
+                    let bits=UInt32(p.positions[at]) | (UInt32(p.positions[at+1])<<8) |
+                        (UInt32(p.positions[at+2])<<16) | (UInt32(p.positions[at+3])<<24)
+                    let coordinate=Float(bitPattern:bits)
+                    var value=(axis==4 ? coordinate:coordinate+offset).bitPattern.littleEndian
                     withUnsafeBytes(of:&value){expectedContact.append(contentsOf:$0)}
                 }
             }
