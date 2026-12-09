@@ -31,6 +31,7 @@ struct V15PlayPanel: View {
     @State private var multiStopOnly = false
     @State private var itemKind: V15PlayItemKind?
     @State private var showCancel = false
+    @State private var showRailDistrict = false
 
     private var accent: Color {
         guard let id = model.snapshot?.profile.equippedTheme,
@@ -78,6 +79,7 @@ struct V15PlayPanel: View {
         .background(Color(white: 0.09).ignoresSafeArea())
         .foregroundColor(.white)
         .accessibilityIdentifier("nyc.v15.play.panel")
+        .fullScreenCover(isPresented:$showRailDistrict){V15RailPanel(chinese:chinese)}
         .confirmationDialog(tr("Cancel current exploration?", "取消当前探索？"),
                             isPresented: $showCancel, titleVisibility: .visible) {
             Button(tr("Cancel exploration", "取消探索"), role: .destructive) {
@@ -106,6 +108,10 @@ struct V15PlayPanel: View {
                     .foregroundColor(accent)
                     .accessibilityIdentifier("nyc.v15.play.balance")
             }
+            Button{showRailDistrict=true}label:{
+                Label(tr("Rail lab","铁路试验区"),systemImage:"tram.fill")
+                    .font(.caption.bold()).padding(8)
+            }.buttonStyle(.bordered).accessibilityIdentifier("nyc.v15.rail.open")
             Button(action: close) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title2)
