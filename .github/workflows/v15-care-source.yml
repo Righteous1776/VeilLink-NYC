@@ -1,0 +1,29 @@
+name: V15 Care Source Assets
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/stage-v15-retail-props.py'
+      - '.github/workflows/v15-care-source.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  care-source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/V15CareProps care
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Care-Source
+          path: Build/V15CareProps/
+          if-no-files-found: error

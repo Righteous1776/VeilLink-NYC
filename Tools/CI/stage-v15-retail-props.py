@@ -43,7 +43,15 @@ def normal(m,n):
     length=math.sqrt(sum(v*v for v in p))
     check(length>1e-10 and math.isfinite(length),"normal extent")
     return [v/length for v in p]
-def stage(root,out):
+CARE_PINS={
+    "first-aid-kit":"6ab3bca60737f897f6e171154341c72e3c806e661e6407a47833927645be59e8",
+    "hospital-corridor-end-doors":"80527a9c4601329bd17647d88a01c776223ef1a58f0ea03379ad725eb64a9466",
+    "hospital-corridor-straight":"93cb8c6f47a20de0de51df5cd74ba995d270b0bb058494a2b4398dc2e283cba2",
+    "hospital-ward":"673fcc743fcb84cb1fd01253526902b4067a4711f2b7e7a194d0cca4a1ecfcf2",
+}
+def stage(root,out,profile="retail"):
+    check(profile in ("retail","care"),"profile")
+    pins=PINS if profile=="retail" else CARE_PINS
     report=json.loads((root/"CONVERSION_MANIFEST.json").read_text())
     gpu=json.loads((root/"GPU/GPU_TEXTURE_MANIFEST.json").read_text())
     textures={t["sourceSHA256"]:t for t in gpu["textures"]}
@@ -51,7 +59,7 @@ def stage(root,out):
     (out/"GPU").mkdir()
     selected={}
     rows=[]
-    for name,pin in PINS.items():
+    for name,pin in pins.items():
         record=next(x for x in report["records"] if x["id"]==name and x["lod"]==0)
         check(record["sourceSHA256"]==pin,"source pin")
         j=json.loads(checked(root/name/"lod0.json",record["indexSHA256"],4*1024*1024))
@@ -88,7 +96,7 @@ def stage(root,out):
             if approximated:
                 print("V15_RETAIL_MATERIAL_APPROXIMATION",name,sorted(approximated),flush=True)
             maps=[binding(p.get("baseColorTexture")),binding(m.get("normalTexture")),binding(p.get("metallicRoughnessTexture"))]
-            check(m.get("alphaMode","OPAQUE") in ("OPAQUE","BLEND"),"unsupported alpha")
+            check(m.get("alphaMode","OPAQUE") in ("OPAQUE","BLEND"),"unsupported alpha "+name)
             materials.append({"color":p.get("baseColorFactor",[1,1,1,1]),
                 "roughness":p.get("roughnessFactor",1),"metallic":p.get("metallicFactor",1),
                 "emission":m.get("emissiveFactor",[0,0,0]),
@@ -116,7 +124,7 @@ def stage(root,out):
                         for k in range(3):
                             lo[k]=min(lo[k],pos[k]);hi[k]=max(hi[k],pos[k])
                         geometry.extend(struct.pack("<8f",*pos,*norm,*uv))
-                    parts.append({"first":first,"count":p["indexCount"],"material":p["material"] if p["material"] is not None else len(materials)-1})
+                    parts.append({"first":first,"count":p["indexCount"],"material":p["material"] if p["material"] is not None else len(materials)-1,"node":n.get("name","")})
             for child in n.get("children",[]):
                 visit(child,matrix)
         for i in j["sceneRoots"]:
@@ -127,10 +135,10 @@ def stage(root,out):
         (out/path).write_bytes(geometry)
         rows.append({"id":name,"sourceSHA256":pin,"path":path,"sha256":sha(geometry),"bytes":len(geometry),
                      "vertices":len(geometry)//32,"min":lo,"max":hi,"parts":parts,"materials":materials})
-    check(sum(t["bytes"] for t in selected.values())+sum(r["bytes"] for r in rows)<=48*1024*1024,"pack budget")
+    check(sum(t["bytes"] for t in selected.values())+sum(r["bytes"] for r in rows)<=(48 if profile=="retail" else 96)*1024*1024,"pack budget")
     gpu["textures"]=list(selected.values())
     (out/"GPU/GPU_TEXTURE_MANIFEST.json").write_text(json.dumps(gpu))
     (out/"PROPS.json").write_text(json.dumps({"schema":1,"sourceRun":48213389101,"rows":rows}))
     print("V15_RETAIL_SOURCE_PROPS PASS",[(x["id"],x["vertices"]//3,x["min"],x["max"]) for x in rows])
 if __name__=="__main__":
-    stage(Path(sys.argv[1]),Path(sys.argv[2]))
+    stage(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3] if len(sys.argv)>3 else "retail")
