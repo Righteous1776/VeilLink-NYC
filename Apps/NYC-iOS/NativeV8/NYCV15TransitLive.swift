@@ -1,5 +1,41 @@
 import Foundation
 
+/// Diagnostic contact sample copied from the installed surveyed native
+/// surface. A missing probe or a mixed legacy/survey edge is not flat ground.
+struct V15TransitGround: Equatable {
+    let center: Double
+    let forwardGrade: Double?
+    let crossGrade: Double?
+
+    var valid: Bool {
+        center.isFinite && abs(center) <= 10_000 &&
+        [forwardGrade, crossGrade].allSatisfy { value in
+            value.map { $0.isFinite && abs($0) <= 10_000 } ?? true
+        }
+    }
+
+    static func sample(position: SIMD2<Double>, heading: Double,
+                       contact: (SIMD2<Double>) -> Double?) -> Self? {
+        guard V15JourneyNetwork.valid(position), heading.isFinite else { return nil }
+        func checked(_ point: SIMD2<Double>) -> Double? {
+            guard let height = contact(point), height.isFinite, abs(height) <= 10_000 else { return nil }
+            return height
+        }
+        guard let center = checked(position) else { return nil }
+        // Traffic heading uses the same forward convention as the bus door transform.
+        let forward = SIMD2(sin(heading), -cos(heading))
+        let right = SIMD2(cos(heading), sin(heading))
+        func grade(_ axis: SIMD2<Double>, _ distance: Double) -> Double? {
+            guard let a = checked(position - axis * distance),
+                  let b = checked(position + axis * distance) else { return nil }
+            return (b - a) / (2 * distance)
+        }
+        let value = Self(center: center, forwardGrade: grade(forward, 2),
+                         crossGrade: grade(right, 0.75))
+        return value.valid ? value : nil
+    }
+}
+
 /// Copy-only snapshot from the authoritative native traffic owner.
 struct V15TransitVehicle: Identifiable, Equatable {
     let id:UInt32
@@ -13,13 +49,15 @@ struct V15TransitVehicle: Identifiable, Equatable {
     let routeCount:Int
     let dwell:UInt32
     let door:Double
+    var surveyedGround:V15TransitGround? = nil
 
     var valid:Bool{
         guard id>0,V15JourneyNetwork.valid(position),heading.isFinite,
               speed.isFinite,speed>=0,speed<=100,
               originLane>=0,destinationLane>=0,currentLane>=0,originLane != destinationLane,
               (2...512).contains(routeCount),(0..<routeCount).contains(routeCursor),
-              dwell<=80,door.isFinite,(0...1).contains(door) else{return false}
+              dwell<=80,door.isFinite,(0...1).contains(door),
+              surveyedGround?.valid != false else{return false}
         if routeCursor==0 && currentLane != originLane{return false}
         if routeCursor==routeCount-1 && currentLane != destinationLane{return false}
         return true

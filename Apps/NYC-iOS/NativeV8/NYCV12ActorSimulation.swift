@@ -217,7 +217,18 @@ struct V12ActorPresentation {
             }
             return q
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,transitVehicles:transitVehicles.filter{heights[$0.id] != nil})
+        let surveyedTransit=transitVehicles.compactMap { vehicle -> V15TransitVehicle? in
+            guard heights[vehicle.id] != nil else { return nil }
+            var result=vehicle
+            result.surveyedGround=V15TransitGround.sample(position:vehicle.position,heading:vehicle.heading) { point in
+                var height=0.0
+                // A legacy cell may render normally but must not produce a
+                // surveyed slope receipt. Never extrapolate into a missing cell.
+                return nyc_world_actor_ground(world,point.x,point.y,&height)==2 ? height:nil
+            }
+            return result
+        }
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,transitVehicles:surveyedTransit)
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     var audioSources:[V12AudioSource] {

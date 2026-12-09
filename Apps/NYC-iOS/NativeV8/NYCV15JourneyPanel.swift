@@ -108,8 +108,8 @@ struct V15JourneyPanel: View {
                             }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.map.journey.start")
                         }
                         }
-                        Text(tr("Fictional lines. Access and transfers are straight-line estimates, not walking routes. Pilot rides advance only with native exit evidence. No live timetable.",
-                                "虚构游戏线路。接驳与换乘距离为直线估算，不代表步行路线。乘车试验仅凭原生下车证据推进，不提供实时班次。"))
+                        Text(tr("Fictional lines. Default access distances are straight-line estimates; checked sidewalk routes are shown separately. Pilot rides advance only with native exit evidence. No live timetable.",
+                                "虚构游戏线路。默认接驳距离为直线估算；经核算的人行道路线单独显示。乘车试验仅凭原生下车证据推进，不提供实时班次。"))
                             .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                     }
                 }.frame(maxHeight:280)
@@ -226,6 +226,15 @@ struct V15JourneyPanel: View {
             station(row.destination.position,marker:"B",title:tr("Arrival","到达站"))
             Text(liveStatus(row)).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                 .accessibilityIdentifier("nyc.map.journey.live")
+            if let vehicle=observation?.vehicles(for:row).first(where:{$0.surveyedGround != nil}),
+               let ground=vehicle.surveyedGround{
+                Text(tr("Bus contact height","公交接触面高程")+" · "+String(format:"%.2f m",ground.center))
+                    .font(.caption2).foregroundColor(.mint)
+                if let grade=ground.forwardGrade{
+                    Text(tr("Local sampled grade","局部接触面采样坡度")+" · "+String(format:"%+.1f%%",grade*100))
+                        .font(.caption2)
+                }
+            }
         }.padding(7).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
     }
 
