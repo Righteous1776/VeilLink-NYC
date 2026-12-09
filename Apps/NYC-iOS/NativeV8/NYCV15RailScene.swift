@@ -12,6 +12,10 @@ final class V15RailScene {
     private let rolling=SCNNode()
     private let materials:Palette
     private var cars=[Car]()
+    private var importedCars=[V15RailImportedModel.Instance]()
+    private var importedTrack:V15RailImportedModel?
+    private(set) var usesImportedModels=false
+    private(set) var assetNotice="Original procedural preview"
     private var lastCamera:V15RailCameraMode?
     private var lastTick:UInt64=0
     private var lastDoor=false
@@ -54,11 +58,26 @@ final class V15RailScene {
         scene.fogColor=UIColor(red:0.44,green:0.60,blue:0.72,alpha:1)
         setupLights()
         setupCamera()
+        if let root=V15RailImportedModel.bundledRoot(){
+            do{
+                let train=try V15RailImportedModel(root:root,id:"metro-train-car")
+                let track=try V15RailImportedModel(root:root,id:"rail-track-straight")
+                let instances=try (0..<district.source.vehicle.cars).map{_ in try train.instantiate(length:district.source.vehicle.carLength)}
+                importedCars=instances
+                importedTrack=track
+                usesImportedModels=true
+                assetNotice="Tevy imported metro + track"
+            }catch{assetNotice="Imported model rejected: "+String(describing:error)}
+        }
         buildDistrict()
+        if usesImportedModels{
+            for car in importedCars{rolling.addChildNode(car.root)}
+        }else{
         for index in 0..<district.source.vehicle.cars {
             let car=makeCar(index:index,length:district.source.vehicle.carLength)
             rolling.addChildNode(car.root)
             cars.append(car)
+        }
         }
     }
     static func material(_ color:UIColor,metal:CGFloat=0,glow:CGFloat=0)->SCNMaterial {
@@ -152,13 +171,17 @@ final class V15RailScene {
     }
     private func buildTrack(_ root:SCNNode,length:Double,layer:V15RailLayer) {
         piece(root,0,-0.27,0,3.9,0.48,length+0.03,materials.ballast)
-        for side in [-1.0,1.0] {
-            piece(root,side*0.73,0.02,0,0.10,0.16,length+0.02,materials.rail)
-        }
-        let count=max(1,Int(ceil(length/0.85)))
-        for i in 0..<count {
-            let z=length/2-(Double(i)+0.5)*length/Double(count)
-            piece(root,0,-0.1,z,2.5,0.13,0.22,materials.ties)
+        if let model=importedTrack,let track=try? model.instantiate(length:length){
+            root.addChildNode(track.root)
+        }else{
+            for side in [-1.0,1.0] {
+                piece(root,side*0.73,0.02,0,0.10,0.16,length+0.02,materials.rail)
+            }
+            let count=max(1,Int(ceil(length/0.85)))
+            for i in 0..<count {
+                let z=length/2-(Double(i)+0.5)*length/Double(count)
+                piece(root,0,-0.1,z,2.5,0.13,0.22,materials.ties)
+            }
         }
         switch layer {
         case .surface:
@@ -334,6 +357,22 @@ final class V15RailScene {
     func update(_ frame:V15RailGameFrame) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration=0
+        for pose in frame.rail.cars where importedCars.indices.contains(pose.index){
+            let car=importedCars[pose.index]
+            car.root.position=vector(pose.front.mix(pose.rear,0.5))
+            car.root.eulerAngles=SCNVector3(Float(pose.pitch),Float(-pose.heading),0)
+            let side=district.platform(frame.rail.nextStop)?.info.side ?? 0
+            for (name,node) in car.joints{
+                guard let rest=car.rest[name] else{continue}
+                if name.hasPrefix("door_"){
+                    // Source forward +Z is rotated into scene -Z. Retain the
+                    // authored rest transform and move only the named leaves.
+                    let onSide=(name.hasPrefix("door_L") && side==1)||(name.hasPrefix("door_R") && side == -1)
+                    let travel:Float=name.hasSuffix("a") ? -0.45:0.45
+                    node.position=SCNVector3(rest.x,rest.y,rest.z+(frame.rail.doorsOpen && onSide ? travel:0))
+                }
+            }
+        }
         for pose in frame.rail.cars where cars.indices.contains(pose.index) {
             let car=cars[pose.index]
             // Use the bogie chord midpoint so the rendered rigid shell

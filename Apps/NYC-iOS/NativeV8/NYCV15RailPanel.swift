@@ -230,7 +230,7 @@ struct V15RailPanel:View {
                 Label(tr("NYC / RAIL LAB","NYC / 铁路试验区"),systemImage:"tram.fill")
                     .font(.system(size:13,weight:.bold))
                     .foregroundColor(accent)
-                Text(tr("Original fictional district · offline","原创虚构场景 · 完全离线"))
+                Text(model.renderer?.usesImportedModels == true ? tr("Tevy models · offline","Tevy 模型 · 完全离线"):tr("Procedural preview · offline","程序化预览 · 完全离线"))
                     .font(.system(size:9,weight:.medium))
                     .foregroundColor(.white.opacity(0.70))
             }

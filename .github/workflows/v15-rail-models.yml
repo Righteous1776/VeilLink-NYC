@@ -1,0 +1,35 @@
+name: V15 Imported Rail Runtime Pack
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-rail-models.yml'
+      - 'Tools/CI/stage-v15-rail-models.mjs'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RailImportedModel.swift'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V15-Transport-Converted
+          path: Build/V15Transport
+          run-id: 48207647807
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node Tools/CI/stage-v15-rail-models.mjs Build/V15Transport Build/V15TransportRuntime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Imported-Rail-Runtime
+          path: Build/V15TransportRuntime/
+          if-no-files-found: error
+          retention-days: 7
