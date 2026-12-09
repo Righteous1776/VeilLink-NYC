@@ -3668,14 +3668,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         encoder.setVertexBuffer(buffer,offset:0,index:0)
         encoder.setVertexBytes(&params,length:16,index:1);encoder.setVertexBytes(&origin,length:8,index:2);encoder.setVertexBytes(&mode,length:16,index:3)
         let extra=authored ? (cafeCounter?.vertices ?? 0)/3:0
-        let expected=interiorVertexCount/3+extra
+        let expected=interiorVertexCount/3+extra+(authored ? (cafeCounter?.retailLabelTriangles ?? 0):0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:interiorVertexCount)
-        var submittedSource=0
+        var submittedSource=0,submittedLabels=0
         if authored,let counter=cafeCounter,let p=environmentInteriorPipeline,let glass=environmentGlassPipeline,let glassDepth=environmentGlassDepth{
             submittedSource=counter.draw(encoder:encoder,pipeline:p,glass:glass,depth:depth,glassDepth:glassDepth,params:params,mode:mode)
+            submittedLabels=counter.drawRetailLabels(encoder:encoder,depth:depth,params:params,mode:mode)
         }
         encoder.endEncoding()
-        let encoded=interiorVertexCount/3+submittedSource
+        let encoded=interiorVertexCount/3+submittedSource+submittedLabels
+        let labelTriangles=submittedLabels
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true) else{fatal("Indoor HDR composite failed");return false}
         let journal=model.journal,semaphore=frames
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
@@ -3720,7 +3722,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false,generation:cadence.generation)
             journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
             if sample || newEpoch{
-                journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) exteriorDraws=0")
+                journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) labels=\(labelTriangles) exteriorDraws=0")
                 self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}

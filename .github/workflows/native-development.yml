@@ -66,6 +66,8 @@ jobs:
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/perf10-runtime
           /tmp/perf10-runtime
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RetailSpaceHarness/main.swift -o /tmp/v15-retail-space
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailLabelLayout.swift Tests/Native/RetailLabelHarness/main.swift -o /tmp/v15-retail-label
+          /tmp/v15-retail-label
           /tmp/v15-retail-space
           swiftc Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailEntrance.swift Tests/Native/RetailEntranceHarness/main.swift -o /tmp/v15-retail-entrance
           /tmp/v15-retail-entrance

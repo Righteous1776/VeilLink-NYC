@@ -201,7 +201,9 @@ final class V14InteriorScene {
     }
     let key:Key,vertices:Int
     private let sites:[Site],assets:[V14InteriorAsset.Kind:V14InteriorAsset]
-    var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}}
+    private let retailLabels:V15RetailLabelRenderer?
+    var retailLabelTriangles:Int{retailLabels?.triangles ?? 0}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])}
     init(device:MTLDevice,world:URL,key:Key)throws{
         self.key=key
         var plan=[Site]()
@@ -249,6 +251,12 @@ final class V14InteriorScene {
         let count=plan.reduce(0){$0+$1.kind.vertices}
         guard count%3==0,count/3<=32768 else{throw V8PackError.invalid("interior assembly triangle cap")}
         sites=plan;assets=loaded;vertices=count
+        if key.layout==15 && key.room == .cafe,let catalog=try? V15RetailCatalog.standard(){
+            retailLabels=try? V15RetailLabelRenderer(device:device,catalog:catalog,budget:48*1024*1024-resident)
+        }else{retailLabels=nil}
+    }
+    func drawRetailLabels(encoder:MTLRenderCommandEncoder,depth:MTLDepthStencilState,params:SIMD4<Float>,mode:SIMD4<Float>)->Int{
+        retailLabels?.draw(encoder:encoder,depth:depth,params:params,mode:mode) ?? 0
     }
     func draw(encoder:MTLRenderCommandEncoder,pipeline:MTLRenderPipelineState,glass:MTLRenderPipelineState,depth:MTLDepthStencilState,glassDepth:MTLDepthStencilState,params:SIMD4<Float>,mode:SIMD4<Float>)->Int{
         var count=0

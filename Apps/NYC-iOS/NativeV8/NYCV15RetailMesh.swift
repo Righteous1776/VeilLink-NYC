@@ -125,6 +125,12 @@ struct V15RetailMesh {
             mesh.shelf(fixture,products:products,display:display)
             mesh.marker(fixture.approach,color:fixture.department.color)
         }
+        mesh.box(x:-1.9,y:1.00,z:-2,width:0.32,height:0.08,depth:0.26,color:0x353D43)
+        mesh.box(x:-1.9,y:1.14,z:-2,width:0.10,height:0.23,depth:0.10,color:0x444B4F)
+        mesh.box(x:-1.9,y:1.32,z:-2,width:0.09,height:0.29,depth:0.42,color:0x252D32)
+        mesh.box(x:-1.852,y:1.32,z:-2,width:0.004,height:0.23,depth:0.36,color:0x63828B)
+        mesh.box(x:-1.9,y:1.00,z:-1.68,width:0.19,height:0.08,depth:0.16,color:0xC2C7C5)
+        mesh.box(x:-1.34,y:1.45,z:-2,width:0.10,height:0.21,depth:0.70,color:0x33424B)
         mesh.marker(V15RetailLayout.checkout,color:0xD5A64B)
         return mesh.valid ? mesh:nil
     }
