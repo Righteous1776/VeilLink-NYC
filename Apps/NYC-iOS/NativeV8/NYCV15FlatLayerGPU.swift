@@ -11,7 +11,7 @@ final class V15FlatLayerGPU{
     let mode:V15FlatLayer.Mode
     let id:V8CellID
     let kind:V15FlatLayer.Kind
-    var bytes:Int{(vertices?.allocatedSize ?? 0)+(indices?.allocatedSize ?? 0)}
+    var bytes:Int{V15MetalBufferCharge.bytes(vertices)+V15MetalBufferCharge.bytes(indices)}
 
     init(layer:V15FlatLayer,device:MTLDevice,limit:Int)throws{
         guard limit>=0,layer.renderBytes<=limit else{throw Invalid.budget}

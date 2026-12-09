@@ -74,6 +74,7 @@ for row in rows{
 precondition(cells==face.cellCount && cells==81 && pages==359 && triangles==5146427)
 precondition(vertices==2772831 && vertices==face.vertexCount && contact==3250896)
 precondition(bytes==face.renderBytes && bytes==137799452 && originalBytes==400004744)
+print("V15 face all 81 source cells decoded; entering negative fixtures")
 guard let (id,file)=fixture else{fatalError("missing negative fixture")}
 enum Stop:Error{case callback}
 var visits=0
@@ -94,7 +95,7 @@ for f in try fm.contentsOfDirectory(atPath:root.path){
         var data=try Data(contentsOf:src)
         data[data.count-1]^=1
         try data.write(to:dst)
-    }else{try fm.createSymbolicLink(at:dst,withDestinationURL:src)}
+    }else{try fm.linkItem(at:src,to:dst)}
 }
 let corrupt=try V15FaceRoadPack(root:damaged,complete:complete,expectedComplete:expectedComplete,
                               expectedCompact:expectedCompact,verify:verify)

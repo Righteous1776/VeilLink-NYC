@@ -17,7 +17,7 @@ private final class V15CompleteUrbanGPUCell {
     let terrainRevision:String
     let contextTriangles,foundationTriangles,buildingTriangles,padTriangles:Int
     var triangles:Int{road.triangles+contextTriangles+foundationTriangles}
-    var bytes:Int{road.allocatedBytes+(context?.allocatedSize ?? 0)+(foundation?.allocatedSize ?? 0)}
+    var bytes:Int{road.allocatedBytes+V15MetalBufferCharge.bytes(context)+V15MetalBufferCharge.bytes(foundation)}
 
     init(cell:V15CompleteUrbanStreamCell,road:V15IndexedRoadGPU,device:MTLDevice,limit:Int)throws{
         id=cell.id;terrainRevision=cell.terrainRevision
@@ -500,7 +500,7 @@ struct V15CompleteUrbanScreen:View{
                 metric("Building triangles",r.buildings,"buildings")
                 metric("Foundation triangles",r.pads,"pads")
                 metric("Contact triangles",r.contacts,"contacts")
-                metric("GPU allocation bytes",r.gpuBytes,"gpu")
+                metric("GPU charged buffer bytes",r.gpuBytes,"gpu")
                 metric("Native allocation bytes",r.nativeBytes,"native")
                 metric("Charged peak bytes",r.peakBytes,"peak")
                 metric("Install count",r.installs,"installs")

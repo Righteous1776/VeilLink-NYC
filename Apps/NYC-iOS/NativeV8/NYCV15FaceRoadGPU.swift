@@ -9,8 +9,8 @@ final class V15FaceRoadGPU {
         let vertices,indices,faces,materials:MTLBuffer
         let triangles:Int
         var allocatedBytes:Int{
-            vertices.allocatedSize + indices.allocatedSize +
-                faces.allocatedSize + materials.allocatedSize
+            V15MetalBufferCharge.bytes(vertices) + V15MetalBufferCharge.bytes(indices) +
+                V15MetalBufferCharge.bytes(faces) + V15MetalBufferCharge.bytes(materials)
         }
     }
     private struct Uniform{

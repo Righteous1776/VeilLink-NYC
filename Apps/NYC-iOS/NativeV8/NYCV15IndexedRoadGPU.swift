@@ -2,6 +2,16 @@ import Foundation
 import Metal
 import simd
 
+/// Some Metal simulator implementations report zero allocatedSize for a
+/// valid shared buffer. Charge at least the actual logical buffer length.
+/// This remains a buffer-level receipt, not process RSS or driver overhead.
+enum V15MetalBufferCharge{
+    static func bytes(_ buffer:MTLBuffer?)->Int{
+        guard let buffer else{return 0}
+        return max(buffer.length,buffer.allocatedSize)
+    }
+}
+
 /// Upload ownership transfers to Metal. This object retains no decoded
 /// Swift Data or expanded triangle list. No production material migration.
 final class V15IndexedRoadGPU{
@@ -9,7 +19,8 @@ final class V15IndexedRoadGPU{
         let positions,attributes,indices,materials:MTLBuffer
         let triangles:Int
         var allocatedBytes:Int{
-            positions.allocatedSize+attributes.allocatedSize+indices.allocatedSize+materials.allocatedSize
+            V15MetalBufferCharge.bytes(positions) + V15MetalBufferCharge.bytes(attributes) +
+                V15MetalBufferCharge.bytes(indices) + V15MetalBufferCharge.bytes(materials)
         }
     }
     struct Uniform{
