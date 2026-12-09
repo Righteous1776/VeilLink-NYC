@@ -137,8 +137,10 @@ final class V14VehicleCandidateRenderer {
     }
     private static let paints:[SIMD3<Float>]=[.init(0.80,0.77,0.72),.init(0.12,0.19,0.25),.init(0.47,0.13,0.10),.init(0.24,0.28,0.30),.init(0.75,0.65,0.19),.init(0.17,0.37,0.69),.init(0.17,0.34,0.25),.init(0.91,0.90,0.85),.init(0.58,0.31,0.19),.init(0.35,0.20,0.38),.init(0.35,0.45,0.53),.init(0.055,0.065,0.075)]
     private func bindTraffic(_ instances:[V14VehicleDrawPlan.TrafficInstance],encoder:MTLRenderCommandEncoder)throws{
-        guard !instances.isEmpty,instances.count<=V14VehicleDrawPlan.trafficBatchLimit,instances.allSatisfy({$0.pose.x.isFinite && $0.pose.y.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.phase.isFinite && $0.brake.isFinite}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic motion extent")}
+        guard !instances.isEmpty,instances.count<=V14VehicleDrawPlan.trafficBatchLimit,instances.allSatisfy({$0.pose.x.isFinite && $0.pose.y.isFinite && $0.pose.z.isFinite && $0.pose.w.isFinite && $0.phase.isFinite && $0.brake.isFinite && $0.surfaceAngles.x.isFinite && $0.surfaceAngles.y.isFinite && abs($0.surfaceAngles.x)<=0.43 && abs($0.surfaceAngles.y)<=0.43}) else{throw V14VehicleDrawPlan.Fault.invalid("traffic motion extent")}
         let poses=instances.map{$0.pose},phases=instances.map{$0.phase}
+        let surfaces=instances.map{$0.surfaceAngles}
+        surfaces.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*8,index:12)}}
         poses.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*16,index:8)}}
         phases.withUnsafeBufferPointer{p in if let base=p.baseAddress{encoder.setVertexBytes(base,length:p.count*4,index:9)}}
         let states=instances.map{item -> SIMD4<Float> in

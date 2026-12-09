@@ -190,6 +190,10 @@ struct V12ActorPresentation {
     let elapsed:Double
     var fleetEnabled=false
     var trafficGround:[UInt32:Float]=[:]
+    var trafficSurface:[UInt32:V15TrafficSurface]=[:]
+    var surveyedDomain=false
+    var simulatedStops:[V14SimulatedBusStop]=[]
+    var stopGround:[Int:Float]=[:]
     var transitVehicles:[V15TransitVehicle]=[]
     /// Only the simulation owner samples native cells. A legacy world does
     /// not execute actor height queries. In mixed domains, missing surveyed
@@ -202,9 +206,19 @@ struct V12ActorPresentation {
             return result != 0 && y.isFinite ? y:nil
         }
         var heights=[UInt32:Float]()
+        var supports=[UInt32:V15TrafficSurface]()
         let visibleTraffic=traffic.filter{p in
             guard let y=sample(Double(p.x),Double(p.z)) else{return false}
-            heights[p.id]=Float(y);return true
+            heights[p.id]=Float(y)
+            let kind=nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)
+            if let footprint=V15TrafficSurface.Footprint.source(kind:kind){
+                let fit=V15TrafficSurface.assess(position:SIMD2(Double(p.x),Double(p.z)),heading:Double(p.heading),footprint:footprint){point in
+                    var h=0.0
+                    return nyc_world_actor_ground(world,point.x,point.y,&h)==2 ? h:nil
+                }
+                if case .supported(let support)=fit{supports[p.id]=support}
+            }
+            return true
         }
         let visiblePeople=pedestrians.compactMap{p -> V12PedestrianPose? in
             var q=p
@@ -228,9 +242,18 @@ struct V12ActorPresentation {
             }
             return result
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,transitVehicles:surveyedTransit)
+        var stopHeights=[Int:Float]()
+        for stop in simulatedStops {
+            if let h=sample(stop.position.x,stop.position.y){stopHeights[stop.lane]=Float(h)}
+        }
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:simulatedStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
+    func renderGroundY(for id:UInt32)->Float{
+        trafficSurface[id].map{Float($0.supportHeight)} ?? groundY(for:id)
+    }
+    func renderAngles(for id:UInt32)->SIMD2<Float>{trafficSurface[id]?.shaderAngles ?? .zero}
+    func stopHeight(lane:Int)->Float?{surveyedDomain ? stopGround[lane]:0}
     var audioSources:[V12AudioSource] {
         let vehicles=traffic.map{p in V12AudioSource(id:p.id,x:Double(p.x),y:Double(groundY(for:p.id))+0.6,z:Double(p.z),speed:Double(p.speed),kind:nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)==3 ? .bus:.car)}
         let people=pedestrians.filter{abs($0.elevation)<0.2}.map{p in V12AudioSource(id:p.id,x:p.x,y:p.groundOffset+0.15,z:p.z,speed:p.speed,kind:.pedestrian)}
@@ -273,12 +296,13 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,transitVehicles:transitVehicles)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,simulatedStops:simulatedStops,transitVehicles:transitVehicles)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
     private var onboardPassengers:[V12PedestrianCheckpoint.Passenger]=[]
     private var hasBusInterior=false
+    private var simulatedStops:[V14SimulatedBusStop]=[]
     private var fleetEnabled=false
     private var observer=SIMD2<Double>.zero
     var populationMetrics:(target:Int,scheduled:Int,trips:UInt64,arrivals:UInt64) {
@@ -426,7 +450,7 @@ final class V12ActorSimulation {
         if let received {
             switch received {
             case .success(let value):
-                assets=value.core;pendingMeshes=value.meshes;hasBusInterior=value.meshes.hasBusInterior;fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
+                assets=value.core;pendingMeshes=value.meshes;simulatedStops=value.meshes.simulatedStops;hasBusInterior=value.meshes.hasBusInterior;fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
                 if let saved=pendingRestore {
                     restored=restore(saved,core:value.core)
                     restoreRejected = !restored

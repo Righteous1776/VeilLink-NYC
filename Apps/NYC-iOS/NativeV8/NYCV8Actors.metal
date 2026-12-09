@@ -1,6 +1,7 @@
 #include "NYCV9Environment.h"
 #include "NYCV10Camera.h"
 #include "NYCV9Lamps.h"
+#include "NYCV15TrafficSurface.h"
 using namespace metal;
 inline float3 v14Paint(float4 state){
     const float3 paints[12]={float3(.80,.77,.72),float3(.12,.19,.25),float3(.47,.13,.10),float3(.24,.28,.30),float3(.75,.65,.19),float3(.17,.37,.69),float3(.17,.34,.25),float3(.91,.90,.85),float3(.58,.31,.19),float3(.35,.20,.38),float3(.35,.45,.53),float3(.055,.065,.075)};
@@ -10,7 +11,8 @@ struct ActorOut {float4 position [[position]];float3 color;float3 normal;float3 
 vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
     const device float4 *mesh [[buffer(0)]],constant float4 &u [[buffer(1)]],
     constant float4 *poses [[buffer(2)]],constant float4 &mode [[buffer(3)]],constant float4 &suspension [[buffer(4)]]) {
-    float4 v=mesh[vid*3],normal=mesh[vid*3+1],pose=poses[iid*2],state=poses[iid*2+1];
+    float4 v=mesh[vid*3],normal=mesh[vid*3+1],pose=poses[iid*3],state=poses[iid*3+1];
+    float2 surface=poses[iid*3+2].xy;
     float3 model=v.xyz,mn=normal.xyz;
     if(state.w>1.5f&&(uint(v.w)==7u||uint(v.w)==8u)){
         float z0=model.z<0?-3.6f:3.6f;
@@ -56,6 +58,8 @@ vertex ActorOut nycV8ActorVertex(uint vid [[vertex_id]],uint iid [[instance_id]]
             ny=mn.y;mn.y=ny*cr+mn.x*sr;mn.x=mn.x*cr-ny*sr;
         }
     }
+    model=v15TrafficSurfaceRotate(model,surface);
+    mn=v15TrafficSurfaceRotate(mn,surface);
     float c=cos(pose.w),s=sin(pose.w);
     float3 p=float3(model.x*c+model.z*s,model.y,-model.x*s+model.z*c)+pose.xyz-float3(u.x,0,u.y);
     float3 n=float3(mn.x*c+mn.z*s,mn.y,-mn.x*s+mn.z*c);
@@ -432,7 +436,8 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      uint part=vid/36;
      const float3 centers[5]={float3(0,1.55,0),float3(0,3.05,0),float3(0,3.27,.18),float3(0,3.05,.18),float3(0,2.83,.18)};
      const float3 halfSizes[5]={float3(.055,1.55,.055),float3(.18,.36,.16),float3(.115,.085,.035),float3(.115,.085,.035),float3(.115,.085,.035)};
-     float4 signal=signals[iid];
+     float4 signal=signals[iid*2];
+     float ground=signals[iid*2+1].x;
      bool transit=uint(signal.w)==4u;
      // Slim roadside signpost with cyan, double-sided sign and white bus glyph.
      // Same 180-vertex bounded instance ABI as signal heads, not a new asset.
@@ -440,7 +445,7 @@ fragment float4 nycV13BusGlassFragment(ActorOut in [[stage_in]],constant V9Envir
      const float3 stopSizes[5]={float3(.038,1.35,.038),float3(.24,.32,.045),float3(.14,.095,.018),float3(.14,.095,.018),float3(.19,.035,.052)};
      float3 v=transit?stopCenters[part]+corners[indices[vid%36]]*stopSizes[part]:centers[part]+corners[indices[vid%36]]*halfSizes[part];
      float c=cos(signal.z),s=sin(signal.z);
-     float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+float3(signal.x-u.x,.03,signal.y-u.y);
+     float3 p=float3(v.x*c+v.z*s,v.y,-v.x*s+v.z*c)+float3(signal.x-u.x,ground+.03,signal.y-u.y);
      float3 camera=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
      float3 forward=normalize(target-camera),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
      float3 rel=p-camera;

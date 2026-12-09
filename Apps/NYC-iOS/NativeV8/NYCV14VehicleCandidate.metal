@@ -1,5 +1,6 @@
 #include "NYCV9Environment.h"
 #include "NYCV10Camera.h"
+#include "NYCV15TrafficSurface.h"
 using namespace metal;
 // Isolated candidate pipeline. Same camera and environment convention as V8.
 // UV derivatives produce a tangent basis without discarding quantized normals.
@@ -45,11 +46,13 @@ vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_
     const device packed_float3 *normals [[buffer(1)]],
     const device packed_float2 *uv [[buffer(2)]],
     constant V14DrawUniform& d [[buffer(5)]],
-    constant float4 *instances [[buffer(8)]],constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]],constant float4 *states [[buffer(11)]]){
+    constant float4 *instances [[buffer(8)]],constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]],constant float4 *states [[buffer(11)]],constant float2 *surface [[buffer(12)]]){
     V14DrawOut out;
     float3 local=(d.model*float4(float3(positions[id]),1)).xyz;
     float3 normal=normalize((d.normalMatrix*float4(float3(normals[id]),0)).xyz);
     if(pivot.w>.5f){local=v14TrafficRotateX(local-pivot.xyz,phases[iid])+pivot.xyz;normal=v14TrafficRotateX(normal,phases[iid]);}
+    local=v15TrafficSurfaceRotate(local,surface[iid]);
+    normal=v15TrafficSurfaceRotate(normal,surface[iid]);
     float4 a=instances[iid];float c=cos(a.w),s=sin(a.w);
     float3 p=v14TrafficWorld(local,a);
     float3 n=float3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
@@ -63,10 +66,10 @@ vertex V14DrawOut nycV14TrafficVertex(uint id [[vertex_id]],uint iid [[instance_
 vertex float4 nycV14TrafficShadowVertex(uint id [[vertex_id]],uint iid [[instance_id]],
     const device packed_float3 *positions [[buffer(0)]],constant float4x4 &model [[buffer(5)]],
     constant V9Environment &e [[buffer(6)]],constant float4 *instances [[buffer(8)]],
-    constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]]){
+    constant float *phases [[buffer(9)]],constant float4 &pivot [[buffer(10)]],constant float2 *surface [[buffer(12)]]){
     float3 p=(model*float4(float3(positions[id]),1)).xyz;
     if(pivot.w>.5f)p=v14TrafficRotateX(p-pivot.xyz,phases[iid])+pivot.xyz;
-    return v9ShadowClip(v14TrafficWorld(p,instances[iid]),e);
+    return v9ShadowClip(v14TrafficWorld(v15TrafficSurfaceRotate(p,surface[iid]),instances[iid]),e);
 }
 vertex float4 nycV14VehicleShadowVertex(uint id [[vertex_id]],
     const device packed_float3 *positions [[buffer(0)]],

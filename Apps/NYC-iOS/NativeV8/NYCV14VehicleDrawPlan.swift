@@ -161,6 +161,7 @@ enum V14VehicleDrawPlan {
     /// Near/cockpit retains LOD1; pressure 1 selects LOD2 outside cockpit.
     struct TrafficInstance{
         let id:UInt32,pose:SIMD4<Float>,phase:Float,brake:Float,paint:Int
+        var surfaceAngles:SIMD2<Float> = .zero
     }
     static func trafficBrake(previousSpeed:Float?,speed:Float,elapsed:Double,previousBrake:Float)->Float{
         guard speed.isFinite,elapsed.isFinite else{return 0}

@@ -1,5 +1,6 @@
 #include "NYCV9Environment.h"
 #include "NYCV10Camera.h"
+#include "NYCV15TrafficSurface.h"
 using namespace metal;
 struct V13ContactOut {float4 position [[position]];float2 uv;};
 vertex V13ContactOut nycV13ContactVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
@@ -9,7 +10,8 @@ vertex V13ContactOut nycV13ContactVertex(uint vid [[vertex_id]],uint iid [[insta
     float2 q=corners[vid],local=q*size.xy;
     float c=cos(pose.w),s=sin(pose.w);
     // Source offset above the authoritative vehicle ground pose.
-    float3 p=float3(local.x*c+local.y*s+pose.x-u.x,pose.y+.018f,-local.x*s+local.y*c+pose.z-u.y);
+    float3 surface=v15TrafficSurfaceRotate(float3(local.x,0,local.y),size.zw);
+    float3 p=float3(surface.x*c+surface.z*s+pose.x-u.x,pose.y+surface.y+.018f,-surface.x*s+surface.z*c+pose.z-u.y);
     float3 eye=v10CameraEye(u.w,mode),target=v10CameraTarget(u.w,mode);
     float3 forward=normalize(target-eye),right=normalize(cross(forward,float3(0,1,0))),up=cross(right,forward);
     float3 rel=p-eye;
@@ -53,7 +55,8 @@ vertex V13FlareOut nycV13FlareVertex(uint vid [[vertex_id]],uint iid [[instance_
     float fade=saturate((distance-40.0f)/80.0f)/(1+pow(distance/2000.0f,2.0f));
     float size=max(.6f,distance*pixelScale*3.0f)*step(.000001f,fade);
     float2 q=corners[vid%6u];
-    float3 center=origin+float3(lx*c+lz*s,ly,-lx*s+lz*c);
+    float3 lamp=v15TrafficSurfaceRotate(float3(lx,ly,lz),variant.yz);
+    float3 center=origin+float3(lamp.x*c+lamp.z*s,lamp.y,-lamp.x*s+lamp.z*c);
     float3 rel=center-eye+(right*q.x+up*q.y)*size;
     float z=dot(rel,forward),f=1.7320508f,nearZ=v10NearPlane(mode),farZ=1600.0f;
     V13FlareOut o;
