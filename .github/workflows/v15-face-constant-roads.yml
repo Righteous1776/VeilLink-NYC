@@ -1,0 +1,48 @@
+name: V15 face-constant road lossless GPU resource candidate (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_face_constant_road_pages.py'
+      - 'Tools/WorldCompiler/package_v15_face_constant_roads.py'
+      - 'Tools/WorldCompiler/verify_v15_face_constant_roads.py'
+      - 'Tools/WorldCompiler/test_v15_face_constant_roads.py'
+      - '.github/workflows/v15-face-constant-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_face_constant_roads.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-stream-residency-model
+          run-id: 48199046340
+          github-token: ${{ github.token }}
+          path: Build/PriorResidency
+      - run: python3 Tools/WorldCompiler/package_v15_face_constant_roads.py Build/Complete Build/FaceRoads
+      - run: python3 Tools/WorldCompiler/verify_v15_face_constant_roads.py Build/Complete Build/FaceRoads Build/PriorResidency/model.json Build/FaceReceipt/verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-face-constant-roads-verification
+          path: Build/FaceReceipt/verification.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-face-constant-roads-candidate
+          path: Build/FaceRoads/
+          if-no-files-found: error
+          retention-days: 14
