@@ -43,15 +43,16 @@ def normal(m,n):
     length=math.sqrt(sum(v*v for v in p))
     check(length>1e-10 and math.isfinite(length),"normal extent")
     return [v/length for v in p]
-CARE_PINS={
-    "first-aid-kit":"6ab3bca60737f897f6e171154341c72e3c806e661e6407a47833927645be59e8",
-    "hospital-corridor-end-doors":"80527a9c4601329bd17647d88a01c776223ef1a58f0ea03379ad725eb64a9466",
-    "hospital-corridor-straight":"93cb8c6f47a20de0de51df5cd74ba995d270b0bb058494a2b4398dc2e283cba2",
-    "hospital-ward":"673fcc743fcb84cb1fd01253526902b4067a4711f2b7e7a194d0cca4a1ecfcf2",
-}
+CARE_IDS={"first-aid-kit","hospital-corridor-end-doors","hospital-corridor-straight","hospital-ward"}
+def source_pins(ids):
+    lock=json.loads(Path(__file__).with_name("v15-scenes-lock.json").read_text())
+    pins={a["path"].split("/")[0]:a["sha256"] for archive in lock["archives"]
+          for a in archive["assets"] if a["path"].endswith("/lod0.glb") and a["path"].split("/")[0] in ids}
+    check(set(pins)==ids,"complete locked source IDs")
+    return pins
 def stage(root,out,profile="retail"):
-    check(profile in ("retail","care"),"profile")
-    pins=PINS if profile=="retail" else CARE_PINS
+    check(profile in ("retail","care","aid"),"profile")
+    pins=source_pins(set(PINS) if profile=="retail" else {"first-aid-kit"} if profile=="aid" else CARE_IDS)
     report=json.loads((root/"CONVERSION_MANIFEST.json").read_text())
     gpu=json.loads((root/"GPU/GPU_TEXTURE_MANIFEST.json").read_text())
     textures={t["sourceSHA256"]:t for t in gpu["textures"]}

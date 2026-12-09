@@ -9,6 +9,7 @@ enum V15PlayEvent: Equatable {
     case retailUsed
     case retailRefunded(Int)
     case lodgingRested
+    case careRecovered(Int)
 }
 
 struct V15PlaySnapshot: Equatable {
@@ -33,6 +34,7 @@ final class V15PlayRuntime {
     private var lastEpoch: UInt64 = 0
     private var lastFrame: UInt64 = 0
     private var closedEpoch: UInt64 = 0
+    private var careAdmission=V15CareAdmission()
 
     init(catalog: V15PlayCatalog, store: V15PlayStore) throws {
         self.catalog = catalog
@@ -150,6 +152,14 @@ final class V15PlayRuntime {
         try account.consume(id,catalog:catalog)
         next.retail=account
         try commit(next)
+    }
+    func recoverCare(_ sample:V15CareObservation,now:Double,epoch:UInt64)throws->V15PlayEvent?{
+        guard epoch>closedEpoch,careAdmission.accept(sample,now:now,currentEpoch:epoch,eligible:true) else{return nil}
+        var next=profile
+        let old=next.activity.wellbeing.hp
+        guard next.activity.wellbeing.recover(V15CareAccess.recovery) else{return nil}
+        try commit(next)
+        return .careRecovered(next.activity.wellbeing.hp-old)
     }
     func claimLodgingRest(_ id:String)throws->V15PlayEvent?{
         guard UUID(uuidString:id)?.uuidString.lowercased()==id else{throw V15PlayError.invalidProfile}

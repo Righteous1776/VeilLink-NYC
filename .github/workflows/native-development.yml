@@ -85,8 +85,10 @@ jobs:
           /tmp/v13-gameplay-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Tests/Native/ActivityHarness/main.swift -o /tmp/v15-activity-test
           /tmp/v15-activity-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15PlayCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15PlayProfile.swift Apps/NYC-iOS/NativeV8/NYCV15PlayRuntime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailLedger.swift Apps/NYC-iOS/NativeV8/NYCV15RetailOutlet.swift Tests/Native/CityPlayHarness/main.swift -o /tmp/v15-city-play
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15PlayCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15PlayProfile.swift Apps/NYC-iOS/NativeV8/NYCV15CareAccess.swift Apps/NYC-iOS/NativeV8/NYCV15PlayRuntime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailLedger.swift Apps/NYC-iOS/NativeV8/NYCV15RetailOutlet.swift Tests/Native/CityPlayHarness/main.swift -o /tmp/v15-city-play
           /tmp/v15-city-play
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15CareAccess.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Tests/Native/CareAccessHarness/main.swift -o /tmp/v15-care
+          /tmp/v15-care
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
           swiftc Apps/NYC-iOS/NativeV8/NYCV15RailRuntime.swift Tests/Native/RailRuntimeHarness/main.swift -o /tmp/nyc-v15-rail-runtime

@@ -204,7 +204,8 @@ final class V14InteriorScene {
     private let sites:[Site],assets:[V14InteriorAsset.Kind:V14InteriorAsset]
     private let retailLabels:V15RetailLabelRenderer?
     private let sourceProp:V15RetailSourceProp?
-    var replacesRetailEquipment:Bool{sourceProp != nil}
+    var replacesRetailEquipment:Bool{sourceProp?.kind == .checkout || sourceProp?.kind == .espresso}
+    var hasCareFixture:Bool{sourceProp?.kind == .aid}
     var retailLabelTriangles:Int{retailLabels?.triangles ?? 0}
     var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])+(sourceProp?.resources ?? [])}
     init(device:MTLDevice,world:URL,key:Key)throws{
@@ -252,8 +253,14 @@ final class V14InteriorScene {
             loaded[site.kind]=asset
         }
         let candidate:V15RetailSourceProp? = {
-            guard key.layout==15,key.room == .cafe else{return nil}
-            return try? V15RetailSourceProp(device:device,world:world,kind:key.directRetail ? .checkout:.espresso,budget:48*1024*1024-resident-3*1024*1024)
+            guard key.layout==15 else{return nil}
+            let kind:V15RetailSourceProp.Kind
+            switch key.room{
+            case .cafe:kind=key.directRetail ? .checkout:.espresso
+            case .lobby:kind = .aid
+            default:return nil
+            }
+            return try? V15RetailSourceProp(device:device,world:world,kind:kind,budget:48*1024*1024-resident-3*1024*1024)
         }()
         if let candidate,candidate.vertices/3+plan.reduce(0,{$0+$1.kind.vertices})/3<=32768{
             sourceProp=candidate

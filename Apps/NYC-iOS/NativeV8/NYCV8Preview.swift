@@ -385,9 +385,16 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedRetailEntrance:V15RetailEntranceEvidence?
     @Published private(set) var qualifiedRetailDiscovery:V15RetailDiscoveryEvidence?
     @Published private(set) var qualifiedLodging:V15LodgingObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[])->Bool{
+    @Published private(set) var qualifiedCare:V15CareObservation?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
-        let prompt=state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
+        let care:V15CareObservation? = {
+            guard Self.candidateEnabled,careReady,let state else{return nil}
+            let observation=V15CareObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,observedAt:ProcessInfo.processInfo.systemUptime)
+            return observation.valid ? observation:nil
+        }()
+        qualifiedCare=care
+        let prompt=care != nil ? "Restore game HP":state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
         if indoorRoom != state?.room{indoorRoom=state?.room}
@@ -1127,7 +1134,7 @@ private struct NYCV8SessionScreen: View {
                         }
                     }else if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
-                        if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{requestContextualInterior()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
+                        if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{requestContextualInterior()}label:{Text(model.qualifiedCare != nil && language == .simplifiedChinese ? "恢复游戏 HP":model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
                         if let stay=model.pavilionMapState?.lodging{
                             Text(stay.room.map{"ROOM "+String($0)} ?? "CHECKED IN · CHOOSE ROOM").font(.caption2)
                             if stay.rested{Text(language == .simplifiedChinese ? "已休息":"Rest complete").font(.caption2).foregroundColor(.mint)}
@@ -2139,7 +2146,12 @@ private struct NYCV8SessionScreen: View {
     private func updateIndoorGuide(){indoorGuide.update(state:model.pavilionMapState,completed:map.profile.pavilionActivities,basket:retail.basketUnits)}
     private func requestContextualInterior(){
         resetInput()
-        if let state=model.pavilionMapState,case .lodging(let action)=state.interaction{
+        if let sample=model.qualifiedCare{
+            guard !paused,!photoMode,!environmentOpen,walking,model.requestedMode==nil,
+                  let state=model.pavilionMapState,
+                  V15CareAccess.near(room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z) else{return}
+            cityPlay.recoverCare(sample,epoch:model.journal.scope())
+        }else if let state=model.pavilionMapState,case .lodging(let action)=state.interaction{
             guard let evidence=model.qualifiedLodging,evidence.action==action,
                   evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()) else{return}
             model.requestInteriorAction(lodgingToken:action.token)
@@ -3708,6 +3720,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let authored=pressure==0 && desired != nil && cafeCounter?.key==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
         let retailStock=indoor.room == .cafe && indoor.sourceLayout==15 ? model.retailStockSnapshot():nil
         let sourceRetail=authored && cafeCounter?.replacesRetailEquipment==true
+        let careFixture=authored && cafeCounter?.hasCareFixture==true
         if interiorSourceRetail != sourceRetail || interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorLodgingRoom != indoor.lodgingRoom || interiorBuffer==nil || interiorAuthored != authored{
             let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock,lodgingRoom:indoor.lodgingRoom,sourceRetail:sourceRetail)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
@@ -3802,7 +3815,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
-                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds,lodgingReady:authored && submittedSource>0){
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds,lodgingReady:authored && submittedSource>0,careReady:careFixture && submittedSource>0){
                         model.speedKPH=0
                         model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)
                     }

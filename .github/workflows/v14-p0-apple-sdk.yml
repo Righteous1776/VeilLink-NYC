@@ -82,6 +82,8 @@ jobs:
           path: Build/V15SceneConverted
       - name: Stage verified source checkout counter and espresso machine
         run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15RetailProps
+      - name: Stage source first-aid fixture
+        run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15AidProps aid
       - name: Latest runtime resource lifecycle regression
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime

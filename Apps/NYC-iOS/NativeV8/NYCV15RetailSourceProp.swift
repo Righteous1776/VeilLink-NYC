@@ -6,17 +6,24 @@ import CryptoKit
 /// existing room shader, and are admitted within its resource budget.
 final class V15RetailSourceProp {
     enum Kind:String {
-        case checkout="checkout-counter",espresso="espresso-machine"
+        case checkout="checkout-counter",espresso="espresso-machine",aid="first-aid-kit"
         var pin:String{
             switch self{
             case .checkout:return "ff14ef70d30827703197525d0917a03e88b2cff07de6559e04b99f77cb21bd92"
             case .espresso:return "b306a8822cbe9ef4017a9007906843e89586aacd6824324103317428defd991d"
+            case .aid:return "6ab3bca60737f897f6e671154341c72e3c806e661e6407a47833927645be59e8"
             }
         }
         var envelope:SIMD3<Float>{
-            self == .checkout ? .init(1.20,0.958,0.772):.init(0.48,0.58,0.48)
+            switch self{
+            case .checkout:return .init(1.20,0.958,0.772)
+            case .espresso:return .init(0.48,0.58,0.48)
+            case .aid:return .init(0.38,0.30,0.18)
+            }
         }
-        var base:Float{self == .espresso ? 0.958:0}
+        var base:Float{self == .aid ? V15CareAccess.mountHeight:self == .espresso ? 0.958:0}
+        var yaw:Float{self == .aid ? .pi/2:0}
+        var center:SIMD2<Float>{self == .aid ? .init(V15CareAccess.wallX,V15CareAccess.wallZ):.init(-1.9,-2)}
     }
     private struct Part:Decodable{
         let first,count,material:Int
@@ -64,9 +71,9 @@ final class V15RetailSourceProp {
     }
     init(device:MTLDevice,world:URL,kind:Kind,budget:Int)throws{
         self.kind=kind
-        let root=world.appendingPathComponent("V15RetailProps",isDirectory:true)
+        let root=world.appendingPathComponent(kind == .aid ? "V15AidProps":"V15RetailProps",isDirectory:true)
         let manifest=try JSONDecoder().decode(Catalogue.self,from:Self.read(root.appendingPathComponent("PROPS.json"),cap:256*1024))
-        guard manifest.schema==1,manifest.sourceRun==48213389101,manifest.rows.count==2,
+        guard manifest.schema==1,manifest.sourceRun==48213389101,manifest.rows.count==(kind == .aid ? 1:2),
               let row=manifest.rows.first(where:{$0.id==kind.rawValue}),
               row.sourceSHA256==kind.pin,row.path==kind.rawValue+".meshbin",
               row.vertices>0,row.vertices%3==0,row.vertices<=393216,row.bytes==row.vertices*32,
@@ -79,9 +86,12 @@ final class V15RetailSourceProp {
             throw V8PackError.invalid("V15 prop source bounds")
         }
         let fit=kind.envelope/extent
-        scale=Swift.min(1,Swift.min(fit.x,Swift.min(fit.y,fit.z)))
-        guard scale>=0.30 else{throw V8PackError.invalid("V15 prop incompatible physical envelope")}
-        origin=SIMD3(-1.9,kind.base,-2)-SIMD3((low.x+high.x)/2,low.y,(low.z+high.z)/2)*scale
+        let fitted=Swift.min(1,Swift.min(fit.x,Swift.min(fit.y,fit.z)))
+        guard fitted >= (kind == .aid ? 0.15:0.30) else{throw V8PackError.invalid("V15 prop incompatible physical envelope")}
+        scale=fitted
+        let cx=(low.x+high.x)/2*fitted,cz=(low.z+high.z)/2*fitted
+        let c=cos(kind.yaw),sn=sin(kind.yaw)
+        origin=SIMD3(kind.center.x-cx*c-cz*sn,kind.base-low.y*fitted,kind.center.y+cx*sn-cz*c)
         var cursor=0
         for p in row.parts{
             guard p.first==cursor,p.count>0,p.count%3==0,p.count<=row.vertices-cursor,row.materials.indices.contains(p.material) else{
@@ -145,7 +155,7 @@ final class V15RetailSourceProp {
     }
     func draw(encoder:MTLRenderCommandEncoder,pipeline:MTLRenderPipelineState,glass:MTLRenderPipelineState,
               depth:MTLDepthStencilState,glassDepth:MTLDepthStencilState,params:SIMD4<Float>,mode:SIMD4<Float>)->Int{
-        var p=params,m=mode,placement=SIMD4(origin.x,origin.y+mode.y,origin.z,scale),yaw:Float=0
+        var p=params,m=mode,placement=SIMD4(origin.x,origin.y+mode.y,origin.z,scale),yaw:Float=kind.yaw
         encoder.setVertexBuffer(buffer,offset:0,index:0)
         encoder.setVertexBytes(&p,length:16,index:1)
         encoder.setVertexBytes(&placement,length:16,index:2)
