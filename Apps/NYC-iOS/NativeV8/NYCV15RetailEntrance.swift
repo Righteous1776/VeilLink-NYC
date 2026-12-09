@@ -157,6 +157,31 @@ struct V15RetailPortalIndex {
             cells[source.cell] = .init(revision:source.revision,portals:portals.sorted{$0.id<$1.id})
         }
     }
+    /// Discovery markers are not an entry authorization or a route proof.
+    func nearby(x:Double,z:Double,installed:Set<V15RetailPortalCell>,radius:Double=48,limit:Int=12)->[V15RetailPortal]{
+        guard let cell=V15RetailPortalCell.at(x:x,z:z),
+              radius.isFinite,(1...64).contains(radius),(1...24).contains(limit) else{return []}
+        var byID=[String:V15RetailPortal]()
+        for dx in Int32(-1)...1{
+            for dz in Int32(-1)...1{
+                let key=V15RetailPortalCell(x:cell.x+dx,z:cell.z+dz)
+                guard installed.contains(key),let entry=cells[key] else{continue}
+                for portal in entry.portals{
+                    guard let approach=portal.approachCell,installed.contains(approach),
+                          portal.distance(x:x,z:z)<=radius else{continue}
+                    if let previous=byID[portal.id]{
+                        if previous.cell.x<portal.cell.x ||
+                           (previous.cell.x==portal.cell.x && previous.cell.z<=portal.cell.z){continue}
+                    }
+                    byID[portal.id]=portal
+                }
+            }
+        }
+        return Array(byID.values.sorted{
+            let a=$0.distance(x:x,z:z),b=$1.distance(x:x,z:z)
+            return a==b ? $0.id<$1.id:a<b
+        }.prefix(limit))
+    }
     func candidates(x:Double,z:Double,ground:Double,installed:Set<V15RetailPortalCell>)->[V15RetailPortal]{
         guard let cell=V15RetailPortalCell.at(x:x,z:z),ground.isFinite else{return []}
         var seen=Set<String>()
@@ -194,4 +219,40 @@ struct V15InteriorActionIntent:Equatable{
     let generation:UInt64
     let portalID:String?
     var lodgingToken:String?=nil
+}
+
+struct V15RetailDiscoveryEvidence:Equatable{
+    let portals:[V15RetailPortal]
+    let epoch,frame:UInt64
+    let observedAt:Double
+    var valid:Bool{
+        epoch>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
+        !portals.isEmpty && portals.count<=8 &&
+        Set(portals.map{$0.id}).count==portals.count &&
+        portals.allSatisfy{$0.valid}
+    }
+    func fresh(now:Double,epoch:UInt64)->Bool{
+        valid && self.epoch==epoch && now.isFinite && now>=observedAt &&
+        now-observedAt<=1.5
+    }
+    func nearest(x:Double,z:Double)->V15RetailPortal?{
+        guard x.isFinite,z.isFinite else{return nil}
+        return portals.filter{$0.distance(x:x,z:z)<=64}.min{
+            let a=$0.distance(x:x,z:z),b=$1.distance(x:x,z:z)
+            return a==b ? $0.id<$1.id:a<b
+        }
+    }
+}
+struct V15RetailBearing:Equatable{
+    let meters:Double
+    let radians:Double
+    init?(portal:V15RetailPortal,x:Double,z:Double,heading:Double){
+        guard portal.valid,x.isFinite,z.isFinite,heading.isFinite else{return nil}
+        let dx=portal.approachX-x,dz=portal.approachZ-z
+        let length=hypot(dx,dz)
+        guard length.isFinite,length<=64 else{return nil}
+        meters=length
+        let angle=length<0.05 ? 0:atan2(dx,-dz)-heading
+        radians=atan2(sin(angle),cos(angle))
+    }
 }

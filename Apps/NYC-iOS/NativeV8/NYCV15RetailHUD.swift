@@ -124,3 +124,32 @@ struct V15RetailWalletView:View{
         .background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:8))
     }
 }
+
+struct V15RetailNearbyHUD:View{
+    let portal:V15RetailPortal
+    let pose:V10MapPose
+    let chinese:Bool
+    var body:some View{
+        if let direction=V15RetailBearing(portal:portal,x:pose.x,z:pose.z,heading:pose.heading){
+            HStack(spacing:5){
+                Image(systemName:"arrow.up")
+                    .font(.system(size:17,weight:.semibold))
+                    .rotationEffect(.radians(direction.radians))
+                    .foregroundColor(.mint)
+                    .frame(width:24,height:28)
+                VStack(alignment:.leading,spacing:2){
+                    Text(chinese ? "附近商店":"Nearby market")
+                        .font(.caption2.bold())
+                    Text(String(Int(direction.meters.rounded()))+" m")
+                        .font(.caption.monospacedDigit()).foregroundColor(.mint)
+                    Text(chinese ? "直线距离":"Direct distance")
+                        .font(.system(size:8)).foregroundColor(.secondary)
+                }
+            }
+            .padding(6)
+            .background(Color.black.opacity(0.72),in:RoundedRectangle(cornerRadius:8))
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("nyc.v15.retail.nearby")
+        }
+    }
+}

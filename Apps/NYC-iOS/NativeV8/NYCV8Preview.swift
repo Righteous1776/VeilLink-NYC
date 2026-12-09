@@ -383,8 +383,9 @@ final class NYCV8PreviewModel: ObservableObject {
     func retailStockSnapshot()->V15RetailDisplayStock?{lock.lock();defer{lock.unlock()};return retailStockVisual}
     @Published private(set) var qualifiedRetail:V15RetailObservation?
     @Published private(set) var qualifiedRetailEntrance:V15RetailEntranceEvidence?
+    @Published private(set) var qualifiedRetailDiscovery:V15RetailDiscoveryEvidence?
     @Published private(set) var qualifiedLodging:V15LodgingObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false)->Bool{
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[])->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let prompt=state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
@@ -397,6 +398,8 @@ final class NYCV8PreviewModel: ObservableObject {
         if Self.candidateEnabled{
             if pavilionMapState != state{pavilionMapState=state}
             if let portal=retailEntrance,state==nil,portal.valid{qualifiedRetailEntrance=V15RetailEntranceEvidence(portal:portal,epoch:receipt.epoch,frame:receipt.id,observedAt:ProcessInfo.processInfo.systemUptime)}else{qualifiedRetailEntrance=nil}
+            let discovery=V15RetailDiscoveryEvidence(portals:retailNearby,epoch:receipt.epoch,frame:receipt.id,observedAt:ProcessInfo.processInfo.systemUptime)
+            qualifiedRetailDiscovery=state==nil && discovery.valid ? discovery:nil
             if let state,lodgingReady,state.sourceLayout==15{
                 let action:V15LodgingAction?
                 if case .lodging(let value)=state.interaction{action=value}else{action=nil}
@@ -854,6 +857,13 @@ private struct NYCV8SessionScreen: View {
         }
     }
     private func padHint(_ key:String,_ label:String)->some View{V14ConsoleHint(key:key,label:label)}
+    private var visibleRetailPortals:[V15RetailPortal]{
+        guard walking,!paused,!photoMode,!environmentOpen,model.indoorRoom==nil,
+              !model.passengerView.aboard,model.requestedMode==nil,
+              let evidence=model.qualifiedRetailDiscovery,
+              evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()) else{return []}
+        return evidence.portals
+    }
     private var pavilionTourStatus:String?{
         guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom,model.pavilionMapState?.directRetail != true,model.pavilionMapState?.lodging==nil else{return nil}
         let tour=V15PavilionTour(completed:map.profile.pavilionActivities,room:room)
@@ -1090,7 +1100,7 @@ private struct NYCV8SessionScreen: View {
                                     if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
                                     Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
                                 }
-                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34)
+                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34,retailPortals:visibleRetailPortals)
                                     .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                             }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
@@ -1100,6 +1110,11 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if let portal=visibleRetailPortals.min(by:{a,b in
+                        a.distance(x:model.mapPose.x,z:model.mapPose.z)<b.distance(x:model.mapPose.x,z:model.mapPose.z)
+                    }),model.qualifiedRetailEntrance==nil{
+                        V15RetailNearbyHUD(portal:portal,pose:model.mapPose,chinese:language == .simplifiedChinese)
+                    }
                     if let station=retail.station,retailEligible{
                         V15RetailPrompt(station:station,units:retail.basketUnits,chinese:language == .simplifiedChinese,controller:controllerModeActive,key:novaMapping.physicalLabel(for:0),open:{openRetail()})
                     }else if model.indoorRoom == .cafe && !retailOpen{
@@ -1133,7 +1148,7 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
-                if controllerModeActive && walking && !model.passengerView.aboard && (model.indoorTitle != nil || model.indoorNotice != nil){
+                if controllerModeActive && walking && !model.passengerView.aboard && (model.indoorTitle != nil || model.indoorNotice != nil || model.qualifiedRetailEntrance != nil){
                     VStack(spacing:3){
                         if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
                         padHint(novaMapping.physicalLabel(for:0),tr(model.indoorPrompt))
@@ -3575,7 +3590,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                       readyActorCells.contains(V8CellID(x:approach.x,z:approach.z)) else{return nil}
                                 return portal
                             }()
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance)
+                            let nearby:[V15RetailPortal] = !self.libertyCapture && !facadeComparison && walking && !frame.passenger.aboard ? frame.retailNearby.filter{portal in
+                                guard let approach=portal.approachCell else{return false}
+                                return readyActorCells.contains(V8CellID(x:portal.cell.x,z:portal.cell.z)) &&
+                                       readyActorCells.contains(V8CellID(x:approach.x,z:approach.z))
+                            }:[]
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

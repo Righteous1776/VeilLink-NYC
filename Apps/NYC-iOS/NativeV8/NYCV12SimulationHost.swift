@@ -39,6 +39,7 @@ struct V12SimulationFrame {
     let continuation:V12CheckpointState?
     var passenger:V15PassengerViewState = .disabled
     var retailEntrance:V15RetailPortal?=nil
+    var retailNearby:[V15RetailPortal]=[]
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -82,6 +83,8 @@ final class V12SimulationHost {
     private var interior:V13InteriorState?
     private var retailPortals=V15RetailPortalIndex()
     private var retailAssetAvailable=false
+    private var retailNearbyCache:[V15RetailPortal]=[]
+    private var retailNearbySample:Double = -1
     private var interiorNotice:String?
     private var previousTimeMode:V9TimeMode = .golden
     private var cameraRig=V10CameraRig()
@@ -108,7 +111,7 @@ final class V12SimulationHost {
         precondition(timer==nil)
         guard let world else{return false}
         guard nyc_world_restore_observer(world,x,z) != 0 else{return false}
-        physics.resetAfterWorldRestore();retailPortals.clear()
+        physics.resetAfterWorldRestore();retailPortals.clear();retailNearbyCache=[];retailNearbySample = -1
         control.lock();inbox.reset();control.unlock()
         physicsError=nil
         return true
@@ -200,7 +203,7 @@ final class V12SimulationHost {
             if retailAssetAvailable,physicsError==nil{
                 let sources=batch.massing.map{V15RetailPortalSource(cell:.init(x:$0.id.x,z:$0.id.z),revision:$0.revision,vertices:$0.vertices)}
                 retailPortals.reconcile(sources,installed:retailInstalled())
-            }else{retailPortals.clear()}
+            }else{retailPortals.clear();retailNearbyCache=[];retailNearbySample = -1}
         }
         guard model.journal.accepts(epoch) else{return}
         let admitted=model.journal.waitingForResumeProof() ? 0:dt
@@ -274,6 +277,28 @@ final class V12SimulationHost {
         return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase,pitch:cameraRig.samplePitch(viewPitch,dt:dt))
     }
     private func retailInstalled()->Set<V15RetailPortalCell>{Set(physics.installed.map{.init(x:$0.x,z:$0.z)})}
+    private func nearbyMarkets(world:OpaquePointer,now:Double,eligible:Bool)->[V15RetailPortal]{
+        guard eligible,candidate,retailAssetAvailable,physicsError==nil,interior==nil else{
+            retailNearbyCache=[];retailNearbySample = -1;return []
+        }
+        let stats=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
+        guard walk.ready != 0 else{return []}
+        let installed=retailInstalled()
+        if retailNearbySample<0 || now<retailNearbySample || now-retailNearbySample>=0.5{
+            retailNearbySample=now
+            let nearby=retailPortals.nearby(x:stats.x,z:stats.z,installed:installed)
+            retailNearbyCache=Array(nearby.filter{portal in
+                var ground:Double=0
+                return nyc_world_actor_ground(world,portal.approachX,portal.approachZ,&ground) != 0 &&
+                       abs(ground-portal.base)<=0.60
+            }.prefix(8))
+        }
+        return retailNearbyCache.filter{portal in
+            guard let approach=portal.approachCell else{return false}
+            return installed.contains(portal.cell) && installed.contains(approach) &&
+                portal.distance(x:stats.x,z:stats.z)<=48
+        }
+    }
     private func qualifiedMarket(world:OpaquePointer,requested:String?=nil)->V15RetailPortal?{
         guard candidate,retailAssetAvailable,physicsError==nil,interior==nil else{return nil}
         let stats=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
@@ -661,7 +686,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !passengerOccupied && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,passenger:passengerPilot?.state ?? .disabled,retailEntrance:active == .walk && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil ? qualifiedMarket(world:world):nil)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,passenger:passengerPilot?.state ?? .disabled,retailEntrance:active == .walk && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil ? qualifiedMarket(world:world):nil,retailNearby:nearbyMarkets(world:world,now:now,eligible:active == .walk && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil))
     }
 
 

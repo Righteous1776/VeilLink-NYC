@@ -276,6 +276,7 @@ struct V10MapCanvas:View {
     var shuttleDirection:V15TransitGuide.Direction?
     var journeyPreview:V15JourneyPlan?
     var walkingPreview:V15WalkItinerary?
+    var retailPortals:[V15RetailPortal]=[]
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
@@ -397,6 +398,14 @@ struct V10MapCanvas:View {
                         context.stroke(path,with:.color(.white.opacity(0.75)),style:StrokeStyle(lineWidth:2,dash:[4,4]))
                     }
                 }
+            }
+            for portal in retailPortals.prefix(8){
+                let p=point(SIMD2(portal.approachX,portal.approachZ))
+                guard p.x>=8,p.y>=8,p.x<=size.width-8,p.y<=size.height-8 else{continue}
+                let marker=Path(roundedRect:CGRect(x:p.x-5,y:p.y-5,width:10,height:10),cornerRadius:2)
+                context.fill(marker,with:.color(.mint))
+                context.stroke(marker,with:.color(.black),lineWidth:1)
+                context.draw(Text("S").font(.system(size:7,weight:.bold)).foregroundColor(.black),at:p)
             }
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
