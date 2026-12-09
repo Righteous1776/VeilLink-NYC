@@ -30,6 +30,25 @@ struct Sedan {
             (wheelbase*(1+std::abs(speed)*steeringDamping));
     }
 };
+// Responsive fictional aircraft movement profile; not flight mechanics.
+struct Helicopter {
+    static constexpr double forwardLimit=48;
+    static constexpr double backwardLimit=28;
+    static constexpr double lateralLimit=20;
+    static constexpr double verticalLimit=20;
+    static constexpr double forwardResponse=32;
+    static constexpr double verticalResponse=28;
+    static constexpr double yawRate=2.0;
+    static constexpr double ceiling=380;
+    static constexpr double sweepStep=.25;
+    static double axis(double value,double input,double response,double negative,double positive,double damping,double dt){
+        return input!=0?std::clamp(value+input*response*dt,-negative,positive):
+            value*std::max(0.0,1-damping*dt);
+    }
+    static double pitch(double speed){
+        return std::clamp(speed/forwardLimit*.24,-.24,.24);
+    }
+};
 struct TwoWheel {
     double maximum,acceleration,taper,rolling,drag,coast,brake;
     double yawLimit,yawGain,yawDamping;

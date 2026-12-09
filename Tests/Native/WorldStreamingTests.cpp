@@ -254,6 +254,12 @@ int main(){
     }
     auto pitch=nyc_world_drive_dynamics(dry);
     assert(pitch.contacts==15&&pitch.pitch>0&&pitch.grip>.9&&std::abs(pitch.wheel)>0.01);
+    assert(nyc_world_drive_stats(dry).speed>nyc_world_drive_stats(wet).speed);
+    // Compare wet/dry braking from equal speed, rather than conflating
+    // the stronger dry launch with the subsequent braking measurement.
+    NYCPlayerMotion equalBrake{};equalBrake.mode=1;equalBrake.speed=8;
+    assert(nyc_world_restore_motion(dry,&equalBrake,1)==NYC_DRIVE_CLEAR);
+    assert(nyc_world_restore_motion(wet,&equalBrake,1)==NYC_DRIVE_CLEAR);
     for(int i=0;i<30;++i){
         nyc_world_drive_surface(dry,.6,0,1,0,0,1.0/60);
         nyc_world_drive_surface(wet,.6,0,1,0,1,1.0/60);
@@ -345,7 +351,7 @@ int main(){
     assert(nyc_world_restore_motion(strafe,&hovering,1)==NYC_DRIVE_CLEAR);
     for(int i=0;i<30;++i)nyc_world_flight_controls(strafe,0,0,1,0,1.0/60);
     auto right=nyc_world_stats(strafe);
-    assert(std::abs(right.x-6)<1e-7&&std::abs(right.z)<1e-7&&right.vx>11);
+    assert(std::abs(right.x-10)<1e-7&&std::abs(right.z)<1e-7&&right.vx>19);
     assert(std::abs(nyc_world_flight_stats(strafe).heading)<1e-9);
     for(int i=0;i<30;++i)nyc_world_flight_controls(strafe,0,0,-1,0,1.0/60);
     assert(std::abs(nyc_world_stats(strafe).x)<1e-7);

@@ -18,7 +18,7 @@ struct V12PlayerMotionState:Codable,Equatable {
     var sedan:V13SedanContinuation? = nil
     var valid:Bool {
         guard [viewYaw,look,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor].allSatisfy({$0.isFinite}) else{return false}
-        guard abs(viewYaw)<=Double.pi+0.001,abs(look)<=1.551,abs(verticalSpeed)<=16.001,
+        guard abs(viewYaw)<=Double.pi+0.001,abs(look)<=1.551,abs(verticalSpeed)<=20.001,
               (0.0...100_000_000.0).contains(walkDistance),abs(lean)<=0.481,abs(pitch)<=0.25,abs(roll)<=0.281 else{return false}
         return [wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} && (sedan?.valid ?? true)
     }

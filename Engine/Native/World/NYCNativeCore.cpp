@@ -791,7 +791,8 @@ extern "C" void nyc_world_flight_controls(NYCWorld*w,double turn,double forward,
     if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     turn=safe(turn);forward=safe(forward);lateral=safe(lateral);lift=safe(lift);
     // The lateral game input is transient, never persisted as a held control.
-    const double sideSpeed=lateral*12.0;
+    using H=nyc15handling::Helicopter;
+    const double sideSpeed=lateral*H::lateralLimit;
     w->flightAccumulator+=std::min(dt,.1);
     for(int i=0;i<6&&w->flightAccumulator>=step-1e-12;++i){
         w->flightAccumulator=std::max(0.0,w->flightAccumulator-step);
@@ -799,30 +800,42 @@ extern "C" void nyc_world_flight_controls(NYCWorld*w,double turn,double forward,
         const double oldX=s.x,oldZ=s.z;
         f.blocked=flightClear(w,s.x,s.z,f.altitude);f.ready=f.blocked==NYC_DRIVE_CLEAR;
         if(f.ready){
-            f.heading=std::remainder(f.heading+turn*1.45*step,6.283185307179586);
-            f.speed=forward!=0?std::clamp(f.speed+forward*24*step,-19.2,32.0):f.speed*std::max(0.0,1-step*1.8);
-            f.verticalSpeed=lift!=0?std::clamp(f.verticalSpeed+lift*22*step,-16.0,16.0):f.verticalSpeed*std::max(0.0,1-step*3.5);
+            f.heading=std::remainder(f.heading+turn*H::yawRate*step,6.283185307179586);
+            f.speed=H::axis(f.speed,forward,H::forwardResponse,H::backwardLimit,H::forwardLimit,1.8,step);
+            f.verticalSpeed=H::axis(f.verticalSpeed,lift,H::verticalResponse,H::verticalLimit,H::verticalLimit,3.5,step);
             // No ground taxi: climb first, then translate. Independent axial checks allow hover.
-            const double y=std::clamp(f.altitude+f.verticalSpeed*step,.25,380.0);
-            auto status=flightClear(w,s.x,s.z,y);
-            // Block descending into occupied ground footprints. Existing
-            // overlap may escape upward; never trap a vehicle below the cap.
-            if(status==NYC_DRIVE_CLEAR&&y<4&&y<f.altitude&&flightDynamicOccupied(w,s.x,s.z))
-                status=NYC_DRIVE_COLLISION;
-            if(status==NYC_DRIVE_CLEAR){f.altitude=y;if(y<=.25||y>=380)f.verticalSpeed=0;}
-            else{f.verticalSpeed=0;f.blocked=status;}
-            if(f.altitude>1){
-                const double dx=std::sin(f.heading)*f.speed+std::cos(f.heading)*sideSpeed;
-                const double dz=-std::cos(f.heading)*f.speed+std::sin(f.heading)*sideSpeed;
-                const double x=std::clamp(s.x+dx*step,-worldLimit,worldLimit);
-                const double z=std::clamp(s.z+dz*step,-worldLimit,worldLimit);
-                status=flightClear(w,x,z,f.altitude);
-                if(status==NYC_DRIVE_CLEAR&&f.altitude<4&&!w->dynamicClear(s.x,s.z,x,z,6.5))
+            const double y=std::clamp(f.altitude+f.verticalSpeed*step,.25,H::ceiling);
+            const double deltaY=y-f.altitude;
+            const int verticalSlices=std::max(1,int(std::ceil(std::abs(deltaY)/H::sweepStep)));
+            for(int k=0;k<verticalSlices;++k){
+                const double next=std::clamp(f.altitude+deltaY/verticalSlices,.25,H::ceiling);
+                auto status=flightClear(w,s.x,s.z,next);
+                // Preserve ground actor clearance and allow upward escape.
+                if(status==NYC_DRIVE_CLEAR&&next<4&&next<f.altitude&&flightDynamicOccupied(w,s.x,s.z))
                     status=NYC_DRIVE_COLLISION;
-                if(status==NYC_DRIVE_CLEAR){s.x=x;s.z=z;}else{f.speed=0;f.blocked=status;}
+                if(status!=NYC_DRIVE_CLEAR){f.verticalSpeed=0;f.blocked=status;break;}
+                f.altitude=next;
+            }
+            if(f.altitude<=.25||f.altitude>=H::ceiling)f.verticalSpeed=0;
+            if(f.altitude>1){
+                const double rawX=std::sin(f.heading)*f.speed+std::cos(f.heading)*sideSpeed;
+                const double rawZ=-std::cos(f.heading)*f.speed+std::sin(f.heading)*sideSpeed;
+                const double magnitude=std::hypot(rawX,rawZ);
+                const double scale=magnitude>H::forwardLimit?H::forwardLimit/magnitude:1;
+                const double dx=rawX*scale*step,dz=rawZ*scale*step;
+                const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/H::sweepStep)));
+                for(int k=0;k<slices;++k){
+                    const double x=std::clamp(s.x+dx/slices,-worldLimit,worldLimit);
+                    const double z=std::clamp(s.z+dz/slices,-worldLimit,worldLimit);
+                    auto status=flightClear(w,x,z,f.altitude);
+                    if(status==NYC_DRIVE_CLEAR&&f.altitude<4&&!w->dynamicClear(s.x,s.z,x,z,6.5))
+                        status=NYC_DRIVE_COLLISION;
+                    if(status!=NYC_DRIVE_CLEAR){f.speed=0;f.blocked=status;break;}
+                    s.x=x;s.z=z;
+                }
             }else f.speed=0;
         }else{f.speed=0;f.verticalSpeed=0;}
-        f.pitch+=(f.speed/32*.24-f.pitch)*std::min(1.0,step*5);
+        f.pitch+=(H::pitch(f.speed)-f.pitch)*std::min(1.0,step*5);
         f.roll+=(std::clamp(lateral*.28+turn*.08,-.28,.28)-f.roll)*std::min(1.0,step*5);
         f.rotor=std::remainder(f.rotor+35*step,6.283185307179586);
         s.vx=(s.x-oldX)/step;s.vz=(s.z-oldZ)/step;
@@ -1058,11 +1071,11 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
        std::abs(m->lean)>.481||std::abs(m->wheel)>pi+.001||std::abs(m->crank)>pi+.001||
        std::abs(m->pitch)>.25||std::abs(m->roll)>.281||std::abs(m->rotor)>pi+.001)
         return NYC_DRIVE_COLLISION;
-    const double minSpeed[]={0,-nyc15handling::Sedan::reverseLimit,0,0,0,-19.2};
-    const double maxSpeed[]={44.445,nyc15handling::Sedan::forwardLimit,4.201,nyc15handling::TwoWheel::profile(false).maximum,nyc15handling::TwoWheel::profile(true).maximum,32};
+    const double minSpeed[]={0,-nyc15handling::Sedan::reverseLimit,0,0,0,-nyc15handling::Helicopter::backwardLimit};
+    const double maxSpeed[]={44.445,nyc15handling::Sedan::forwardLimit,4.201,nyc15handling::TwoWheel::profile(false).maximum,nyc15handling::TwoWheel::profile(true).maximum,nyc15handling::Helicopter::forwardLimit};
     if(m->speed<minSpeed[m->mode]-.0001||m->speed>maxSpeed[m->mode]+.0001)return NYC_DRIVE_COLLISION;
     if(m->mode==5){
-        if(m->altitude<.25||m->altitude>380||std::abs(m->verticalSpeed)>16.0001)return NYC_DRIVE_COLLISION;
+        if(m->altitude<.25||m->altitude>nyc15handling::Helicopter::ceiling||std::abs(m->verticalSpeed)>nyc15handling::Helicopter::verticalLimit+.0001)return NYC_DRIVE_COLLISION;
     }else if(m->altitude!=0||m->verticalSpeed!=0)return NYC_DRIVE_COLLISION;
     const double radii[]={0,1.05,.30,.65,1.15,6.5};
     const double radius=radii[m->mode],x=w->stats.x,z=w->stats.z;
