@@ -374,7 +374,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil)->Bool{
+    @Published private(set) var qualifiedStreetSocial:V15StreetSocialObservation?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,streetSocial:V15StreetSocialObservation?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
@@ -386,6 +387,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if indoorNotice != notice{indoorNotice=notice}
         if Self.candidateEnabled{
             if pavilionMapState != state{pavilionMapState=state}
+            if let streetSocial,streetSocial.valid,streetSocial.epoch==receipt.epoch,streetSocial.frame==receipt.id{qualifiedStreetSocial=streetSocial}else{qualifiedStreetSocial=nil}
             if let visit{
                 qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
                 qualifiedVisit=visit
@@ -781,6 +783,11 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var map=V10OfflineMap()
     @StateObject private var cityPlay=V15PlayModel()
     @State private var cityPlayOpen=false
+    @StateObject private var streetSocial=V15StreetSocialModel()
+    @State private var streetSocialOpen=false
+    private var streetSocialEligible:Bool{
+        V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard && !model.passengerView.canInteract && !controllerModeActive
+    }
     private var mode: V10MobilityMode { model.activeMode }
     private var driving: Bool { mode == .sedan }
     private var walking: Bool { mode == .walk }
@@ -1000,7 +1007,7 @@ private struct NYCV8SessionScreen: View {
     @State private var gyroAvailable=false
     @State private var gyroReady=false
     @State private var gyroReadout=SIMD2<Double>.zero
-    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || exporting || exportingPhoto}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || streetSocialOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -1070,6 +1077,7 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if streetSocial.available && streetSocialEligible{V15StreetSocialPrompt(chinese:language == .simplifiedChinese,open:{openStreetSocial()})}
                     if walking && (model.passengerView.aboard || model.passengerView.canInteract || model.passengerView.notice != nil){
                         V15PassengerHUD(state:model.passengerView,chinese:language == .simplifiedChinese,
                             controller:controllerModeActive,key:novaMapping.physicalLabel(for:0)){
@@ -1180,15 +1188,22 @@ private struct NYCV8SessionScreen: View {
                 }
             }
         }
+        .onChange(of:model.qualifiedStreetSocial){sample in
+            if let sample{streetSocial.observe(sample,now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible)}else{streetSocial.invalidate()}
+        }
+        .onChange(of:streetSocialEligible){eligible in
+            if !eligible{streetSocial.invalidate()}
+        }
         .onChange(of:model.qualifiedTransit){sample in
             if !paused,let sample{map.acceptTransit(sample)}
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
-            if value != .active{environmentOpen=false;cityPlayOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
+            if value != .active{environmentOpen=false;cityPlayOpen=false;streetSocial.close();streetSocialOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
+            streetSocial.refresh(now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
@@ -1210,6 +1225,7 @@ private struct NYCV8SessionScreen: View {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
+            if streetSocialOpen{V15StreetSocialView(model:streetSocial,chinese:language == .simplifiedChinese,close:{closeStreetSocial()},openMap:{closeStreetSocial();openMap()}).zIndex(5)}
             if cityPlayOpen {
                 V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},navigate:{point in
                     map.choose(SIMD2(point.x,point.z),pose:model.mapPose);closeCityPlay()
@@ -1218,7 +1234,7 @@ private struct NYCV8SessionScreen: View {
         }
         // Touch settings own their UIKit/SwiftUI controls. The gameplay
         // zero-distance drag must not participate in their button/slider taps.
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen ? .none:.all)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen || streetSocialOpen ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -2043,6 +2059,14 @@ private struct NYCV8SessionScreen: View {
         let shoulder=held.contains(.lb)==held.contains(.rb) ? 0.0:held.contains(.rb) ? 1.0:-1.0
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
+    }
+    private func openStreetSocial(){
+        guard streetSocial.begin(now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible) else{return}
+        resetInput(cancel:true);streetSocialOpen=true;model.journal.setSurfacePaused(true)
+    }
+    private func closeStreetSocial(){
+        streetSocial.close();streetSocialOpen=false;resetInput(cancel:true)
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || cityPlayOpen || exporting || exportingPhoto)
     }
     private func closeCityPlay(){
         resetInput(cancel:true);cityPlayOpen=false
@@ -3471,7 +3495,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence)
+                            let observedAt=ProcessInfo.processInfo.systemUptime
+                            // A conversation opportunity is not a target or a second actor simulation.
+                            let nearbyActor:UInt32? = walking && !frame.passenger.aboard && speed<=0.8 &&
+                                pedestrianTriangles>0 && !self.libertyCapture && !facadeComparison ?
+                                frame.actors.pedestrians.first(where:{person in
+                                    guard !person.inTransit,person.x.isFinite,person.z.isFinite,
+                                          person.speed.isFinite,person.speed<=0.8,
+                                          abs(person.x)<=100000,abs(person.z)<=100000,
+                                          abs(person.elevation)<0.001 else{return false}
+                                    return readyActorCells.contains(V8CellID(x:Int32(floor(person.x/64)),z:Int32(floor(person.z/64)))) &&
+                                        hypot(person.x-stats.x,person.z-stats.z)<=2.5
+                                })?.id:nil
+                            let socialCandidate=nearbyActor.map{V15StreetSocialCandidate(actor:$0,epoch:frameEpoch,frame:receipt.id,observedAt:observedAt)}
+                            let socialObservation=V15StreetSocialObservation(epoch:frameEpoch,frame:receipt.id,candidate:socialCandidate,observedAt:observedAt)
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,streetSocial:socialObservation)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +
