@@ -1,0 +1,48 @@
+name: V15 combined lossless visual residency audit (no IPA)
+on:
+  workflow_run:
+    workflows: ["V15 complete urban lossless flat layer indexing (no IPA)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      flat_run:
+        description: Successful flat layer run
+        required: true
+        default: '48200940282'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  combined:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_combined_visual_residency.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-lossless-flat-layer-candidate
+          run-id: ${{ inputs.flat_run || github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: Build/FlatLayers
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-face-constant-roads-verification
+          run-id: 48199839707
+          github-token: ${{ github.token }}
+          path: Build/FaceReceipt
+      - run: python3 Tools/WorldCompiler/audit_v15_combined_visual_residency.py Build/Complete Build/FlatLayers Build/FaceReceipt/verification.json Build/Combined/receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-combined-lossless-residency-model
+          path: Build/Combined/receipt.json
+          if-no-files-found: error
+          retention-days: 14
