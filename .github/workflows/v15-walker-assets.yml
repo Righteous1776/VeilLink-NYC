@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Tools/CI/convert-v15-walker.mjs'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15WalkerMotion.swift'
+      - 'Tests/Native/WalkerHarness/main.swift'
       - '.github/workflows/v15-walker-assets.yml'
 permissions:
   contents: read
@@ -27,6 +29,10 @@ jobs:
           path: Build/V15SceneConverted
       - run: node Tools/CI/convert-v15-walker.mjs Build/V15SceneConverted/V15SceneIntake/RiggedSource Build/V15Walker
       - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Walker
+      - name: Verify original motion catalogue and state transitions
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15WalkerMotion.swift Tests/Native/WalkerHarness/main.swift -o /tmp/v15-walker
+          /tmp/v15-walker Build/V15Walker
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Walker

@@ -22,6 +22,7 @@ private final class V10PersonAssets{
     let index:V10PersonIndex.Person
     let authoredGait:V14GaitCurves?
     let authoredTurns:V14TurnCurves?
+    let walker:V15WalkerAsset?
     init(device:MTLDevice,directory:URL)throws{
         let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
         let idx=decoded.person,ri=decoded.ride
@@ -49,6 +50,7 @@ private final class V10PersonAssets{
         guard hi.vertices>0,hi.vertices<=200_000,hi.vertices%3==0,hi.bytes==hi.vertices*48 else{throw V8PackError.invalid("Helicopter layout")}
         helicopter=try load("helicopter.bin",hi.bytes,hi.sha256);helicopterVertices=hi.vertices
         index=idx;rideIndex=ri
+        walker=try? V15WalkerAsset(device:device,root:directory.appendingPathComponent("V15Walker",isDirectory:true))
         let root=directory.appendingPathComponent("V14Motion",isDirectory:true)
         let gaitURL=root.appendingPathComponent("GAIT.json")
         if FileManager.default.fileExists(atPath:gaitURL.path){
@@ -81,6 +83,7 @@ final class V10PersonRenderer{
     private let pipeline:MTLRenderPipelineState
     private let ridePipeline:MTLRenderPipelineState
     private let crowdPipeline,crowdIKPipeline:MTLRenderPipelineState
+    private let sourceWalker:V15WalkerRenderer?
     private var crowdRigs=[UInt32:V13PlantedRig]()
     private let flightPipeline,flightCockpitPipeline:MTLRenderPipelineState
     private let loader:V13BootstrapLoader<V10PersonAssets>
@@ -93,12 +96,13 @@ final class V10PersonRenderer{
     private(set) var landedGain:Float=0
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
-    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length}
+    var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length+(a.walker?.bytes ?? 0)}
     init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV13DetailedActorFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
+        sourceWalker=try? V15WalkerRenderer(device:device,library:library,depth:depth)
         guard let crowdVS=library.makeFunction(name:"nycV12CrowdVertex") else{throw V8PackError.invalid("Crowd shader")}
         d.vertexFunction=crowdVS;crowdPipeline=try device.makeRenderPipelineState(descriptor:d)
         guard let liveVS=library.makeFunction(name:"nycV13CrowdIKVertex") else{throw V8PackError.invalid("Crowd IK shader")}
@@ -119,7 +123,10 @@ final class V10PersonRenderer{
             }
         }else{admission=nil}
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
-            Result{try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])}
+            Result{
+                let base=try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])
+                return base+(FileManager.default.fileExists(atPath:directory.appendingPathComponent("V15Walker/WALKER.json").path) ? V15WalkerAsset.budget*2:0)
+            }
         },admit:nil,trackedAdmit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
         _=loader.poll()
     }
@@ -176,11 +183,16 @@ final class V10PersonRenderer{
         var instances:[SIMD4<Float>]=[],liveOrigins:[SIMD4<Float>]=[],liveBones:[SIMD4<Float>]=[]
         var identities:[UInt32]=[],liveIDs:[UInt32]=[]
         var seen=Set<UInt32>()
-        let eligible=poses.filter{p in
+        let resident=poses.filter{p in
             guard [p.x,p.z,p.heading,p.speed,p.distance,p.elevation,p.groundOffset].allSatisfy({$0.isFinite}),
                   abs(p.x)<=100000,abs(p.z)<=100000,p.speed>=0,p.distance>=0 else{return false}
             return ready.contains(V8CellID(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))) && seen.insert(p.id).inserted
         }
+        let replacement:(Set<UInt32>,Int)
+        if let walker=a.walker,let sourceWalker,mode.w<0.5{
+            replacement=sourceWalker.draw(asset:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt)
+        }else{replacement=([],0)}
+        let eligible=resident.filter{!replacement.0.contains($0.id)}
         // Elevated boarding/onboard actors retain the existing clip path;
         // their surface moves with the bus, not the world-space sidewalk.
         let candidates=eligible.filter{!$0.inTransit && abs($0.elevation)<0.001}.map{p in
@@ -210,7 +222,7 @@ final class V10PersonRenderer{
             instances.append(SIMD4(Float(p.x),Float(0.16+p.groundOffset+p.elevation),Float(p.z),Float.pi-Float(p.heading)))
             instances.append(SIMD4(Float(start+i),Float(start+(i+1)%count),Float(frame-Double(i)),Float(min(1,p.speed/0.85))))
         }
-        guard !instances.isEmpty || !liveIDs.isEmpty else{return 0}
+        guard !instances.isEmpty || !liveIDs.isEmpty else{return replacement.1}
         var u=params,m=mode
         encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
@@ -246,7 +258,7 @@ final class V10PersonRenderer{
                 }
             }
         }
-        return a.index.vertices/3*(instances.count/2+liveIDs.count)
+        return replacement.1+a.index.vertices/3*(instances.count/2+liveIDs.count)
     }
     func drawRide(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,ride:NYCRideStats,motor:Bool,visible:Bool,paint:Int=5,externalVehicle:Bool=false)->Int{
         guard let a=assets,visible else{return 0}
