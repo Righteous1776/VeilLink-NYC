@@ -3,7 +3,9 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
-const [root,out]=process.argv.slice(2);
+const [root,out,profile='transport']=process.argv.slice(2);
+if(!['transport','scenes'].includes(profile))throw Error('conversion profile');
+const expected=profile==='scenes'?{records:38,models:18}:{records:28,models:10};
 checkArgs();
 function checkArgs(){if(!root||!out||path.resolve(root)===path.resolve(out))throw Error('source/output arguments');}
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -99,7 +101,7 @@ for(const entry of selection.entries.filter(x=>x.tier==='A'&&x.category==='vehic
   records.push({id:entry.id,lod:evidence.lod,source:chosen.path,sourceBytes:raw.length,sourceSHA256:chosen.sha256,geometry:stem+'.meshbin',index:stem+'.json',geometryBytes:geometry.length,geometrySHA256:sha(geometry),indexSHA256:sha(Buffer.from(json)),triangles,requiredNodes:required,nodeNames,authoredMotionCandidates,textureRefs:images.length,streams:streams.length,materials:index.materials.length});
  }
 }
-check(records.length===28&&new Set(records.map(r=>r.id)).size===10,'incomplete conversion');
+check(records.length===expected.records&&new Set(records.map(r=>r.id)).size===expected.models,'incomplete conversion');
 const textures=[...textureFiles.values()];
 const report={schema:1,status:'indexed_geometry_converted_texture_transcode_pending',runtimeIntegrated:false,records,textures,totals:{sourceBytes:records.reduce((s,x)=>s+x.sourceBytes,0),geometryBytes:records.reduce((s,x)=>s+x.geometryBytes,0),uniqueTextureBytes:textures.reduce((s,x)=>s+x.bytes,0),uniqueTextures:textures.length,triangles:records.reduce((s,x)=>s+x.triangles,0)}};
 await writeFile(path.join(out,'CONVERSION_MANIFEST.json'),JSON.stringify(report,null,2)+'\n');

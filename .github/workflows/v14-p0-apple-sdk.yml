@@ -54,6 +54,18 @@ jobs:
         run: |
           python3 Tools/CI/v14-release-vehicle-packs.py install Build/V14VehiclePacks Build/NativeWorld
           python3 Tools/CI/v14-release-vehicle-packs.py verify Build/NativeWorld
+      - uses: actions/checkout@v4
+        with:
+          ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
+          path: scene-audio-staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AUDIO.zip
+          sparse-checkout-cone-mode: false
+      - name: Install pinned cafe field recording (no network at runtime)
+        run: |
+          python3 Tools/CI/prepare-v15-scenes.py scene-audio-staging/third_party/asset_staging Build/V15SceneAudioIntake audio
+          mv Build/V15SceneAudioIntake/Audio Build/NativeWorld/V15SceneAudio
+          cp Build/V15SceneAudioIntake/INTAKE.json Build/NativeWorld/V15SceneAudio/INTAKE.json
       - name: Latest runtime resource lifecycle regression
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime

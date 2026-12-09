@@ -1,0 +1,47 @@
+name: V15 Scene Asset Conversion
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-scene-assets.yml'
+      - 'Tools/CI/*v15-scenes*'
+permissions:
+  contents: read
+jobs:
+  scenes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AVIATION.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_SPACE.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_CITY_LIFE.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AUDIO.zip
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 Tools/CI/prepare-v15-scenes.py staging/third_party/asset_staging Build/V15SceneIntake
+      - run: node Tools/CI/convert-v15-transport.mjs Build/V15SceneIntake/StaticSource Build/V15Scenes scenes
+      - name: Native validation of all static converted variants
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Tests/Native/TransportAssetHarness/main.swift -o /tmp/v15-scenes
+          /tmp/v15-scenes Build/V15Scenes scenes
+      - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Scenes
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Scenes-Converted
+          path: |
+            Build/V15Scenes/
+            Build/V15SceneIntake/RiggedSource/
+            Build/V15SceneIntake/Audio/
+            Build/V15SceneIntake/INTAKE.json
+          if-no-files-found: error
+          retention-days: 7

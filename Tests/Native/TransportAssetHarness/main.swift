@@ -23,7 +23,8 @@ func digest(_ url:URL)throws->String {
 }
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
 let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:root.appendingPathComponent("CONVERSION_MANIFEST.json")))
-precondition(manifest.records.count==28 && Set(manifest.records.map(\.id)).count==10)
+let sceneMode=CommandLine.arguments.dropFirst(2).first=="scenes"
+precondition(manifest.records.count==(sceneMode ? 38:28) && Set(manifest.records.map(\.id)).count==(sceneMode ? 18:10))
 for record in manifest.records {
     let i=root.appendingPathComponent(record.index)
     let g=root.appendingPathComponent(record.geometry)
@@ -39,4 +40,4 @@ for record in manifest.records {
     precondition(candidate.index.triangles==record.triangles && candidate.index.sourceSHA256==record.sourceSHA256)
     print("V15_TRANSPORT_NATIVE",record.id,record.lod,record.triangles,"triangles",record.authoredMotionCandidates)
 }
-print("V15_TRANSPORT_NATIVE PASS 28 variants")
+print("V15_INDEXED_NATIVE PASS",manifest.records.count,"variants")

@@ -1,0 +1,5 @@
+# V15 scene asset reuse
+
+Source staging commit: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2. Four archives, 41 GLBs and one FLAC; the source manifest declares CC0-1.0. No source models re-downloaded from external providers. The build verifies locked archives, member digests, embedded GLB dependencies, counts, named nodes and animation names. 38 static LOD variants use the existing indexed geometry and ETC2 transcode pipeline. Three casual-walker variants are retained intact because the static converter cannot preserve skins/animations. Static conversion is not runtime scene binding; animation retargeting and actual scene integration remain pending. No placeholder is counted as finished.
+
+The cafe recording (Joseph Sardin, Brest, France, BigSoundBank) is admitted to the existing serial audio engine only in the cafe zone, using existing effects preference, pause/interruption teardown and procedural room fallback. It is not a NYC field recording. Source-check workflow embeds the verified FLAC without runtime network. The future authorized release pipeline must include the same resource. No IPA build authorized. GPU/Apple playback acceptance pending.

@@ -29,6 +29,7 @@ final class V12CityAudio {
     private var musicNode:AVAudioPlayerNode?
     private var authoredMusic:[AVAudioPlayer]=[]
     private var fieldAudio:[AVAudioPlayer]=[]
+    private var cafeAmbience:AVAudioPlayer?
     private var selectedMusic:Int?,activeField:Int?
     private var lastZone:V13AcousticZone?
     private var fieldVisit=0
@@ -147,6 +148,7 @@ final class V12CityAudio {
         rotor?.pitch.rate=0.95+frame.playerRate*0.08
         if beds.count==4{beds[0].volume=frame.wind*effects;beds[1].volume=frame.rain*effects;beds[2].volume=frame.traffic*effects;beds[3].volume=frame.roomGain*effects}
         updateAuthoredBeds(frame:frame,effects:effects)
+        updateCafeAmbience(zone:frame.zone,effects:effects)
         if packet.step>0,let foot,let footBuffer {
             foot.volume=packet.step*effects
             foot.scheduleBuffer(footBuffer,at:nil,options:.interrupts,completionHandler:nil)
@@ -180,18 +182,30 @@ final class V12CityAudio {
         }
         if let activeField{fieldAudio[activeField].volume=effects*0.22}
     }
+    private func updateCafeAmbience(zone:V13AcousticZone,effects:Float){
+        guard let cafeAmbience else{return}
+        if zone == .cafe && effects>0{
+            cafeAmbience.volume=effects*0.20
+            if beds.count==4{beds[3].volume=0}
+            if !cafeAmbience.isPlaying{cafeAmbience.play()}
+        }else{
+            if cafeAmbience.isPlaying{cafeAmbience.stop()}
+            cafeAmbience.currentTime=0
+        }
+    }
+    private static let sceneAudioRoot=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15SceneAudio",isDirectory:true)
     private static let authoredRoot=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V14StreetAudio/audio",isDirectory:true)
-    private func verified(_ path:String,bytes:Int,sha:String)throws->URL{
-        let url=Self.authoredRoot.appendingPathComponent(path)
+    private func verified(_ path:String,bytes:Int,sha:String,root:URL=V12CityAudio.authoredRoot)throws->URL{
+        let url=root.appendingPathComponent(path)
         let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard v.isRegularFile==true,v.isSymbolicLink != true,v.fileSize==bytes else{throw AudioError.format}
         let data=try Data(contentsOf:url,options:.mappedIfSafe)
         guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==sha else{throw AudioError.format}
         return url
     }
-    private func recording(_ path:String,bytes:Int,sha:String,loop:Bool)->AVAudioPlayer?{
+    private func recording(_ path:String,bytes:Int,sha:String,loop:Bool,root:URL=V12CityAudio.authoredRoot)->AVAudioPlayer?{
         do{
-            let p=try AVAudioPlayer(contentsOf:verified(path,bytes:bytes,sha:sha))
+            let p=try AVAudioPlayer(contentsOf:verified(path,bytes:bytes,sha:sha,root:root))
             p.numberOfLoops=loop ? -1:0;p.volume=0
             guard p.prepareToPlay() else{throw AudioError.format}
             journal.record("v14AudioAsset","verified "+path);return p
@@ -225,6 +239,7 @@ final class V12CityAudio {
         journal.deviceTrace.audio(.init(epoch:journal.scope(),outputTypes:outputs.map{$0.portType.rawValue},routeSpatial:outputs.contains{$0.isSpatialAudioEnabled},headTrackingRequested:tracking,engineRunning:engine?.isRunning==true,wanted:isWanted,interrupted:interrupted))
     }
     private func teardown(){
+        cafeAmbience?.stop();cafeAmbience=nil
         for p in authoredMusic+fieldAudio{p.stop()}
         authoredMusic=[];fieldAudio=[];selectedMusic=nil;activeField=nil;lastZone=nil
         engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil;musicNode=nil
@@ -265,6 +280,7 @@ final class V12CityAudio {
             if let rain=rainBuffer(format:format){buffers[.rain]=rain}
             authoredMusic=[recording("bgm/eat.m4a",bytes:3107381,sha:"b3e3f02fae299e987930924e63e4462382532fe8c32a7f0f37279a15136487dc",loop:true),recording("bgm/synth-wave.m4a",bytes:3144215,sha:"04b9eec501498fa766ae206a10da568269a3b2f6a6740cfa36a2de3a1fcceb8e",loop:true)].compactMap{$0}
             fieldAudio=[recording("subway/r160-approach-and-stop.m4a",bytes:367534,sha:"83561a446d8881218dfa8beda6bf62c5990deadd248e5f0fc5ed93eea26256fe",loop:false),recording("subway/nyc-subway-field-recording.m4a",bytes:29103,sha:"251834068e75dc3a434002f7844c9bdb486b13fffd2f8bc89bcb1dc66b0eb7eb",loop:false)].compactMap{$0}
+            cafeAmbience=recording("coffee-shop-at-the-capucins-first-60s.flac",bytes:11701510,sha:"958e1553006f075991584fee7892a914c0145d9e6340913363efebba0b444b19",loop:true,root:Self.sceneAudioRoot)
             graph.attach(env);graph.connect(env,to:graph.mainMixerNode,format:nil)
             env.distanceAttenuationParameters.distanceAttenuationModel = .inverse
             env.distanceAttenuationParameters.referenceDistance=5
