@@ -4,11 +4,10 @@
 #include "NYCV9Road.h"
 using namespace metal;
 struct StaticOut {float4 position [[position]];float3 color;float3 normal;float3 localPosition;float3 viewVector;float legacy [[flat]];uint rgb [[flat]];float2 uv;float uvValid;float3 worldPosition;uint materialID [[flat]];};
-inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
+// Shared projection, face-normal and color computation: both expanded
+// geometry and the frozen indexed representation use this exact function.
+inline StaticOut staticVertexFromCorners(float4 v,float3 a,float3 b,float3 c,
     constant float4 &u,constant float2 &origin,constant float4 &mode) {
-    const float4 v=vertices[vid];
-    const uint first=(vid/3)*3;
-    float3 a=vertices[first].xyz,b=vertices[first+1].xyz,c=vertices[first+2].xyz;
     float3 raw=cross(b-a,c-a);
     float3 n=raw/max(length(raw),1e-8f);
     float3 p=v.xyz+float3(origin.x-u.x,0,origin.y-u.y);
@@ -28,21 +27,30 @@ inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
     out.normal=n;out.localPosition=p;out.viewVector=camera-p;out.legacy=mode.w;out.uv=float2(0);out.uvValid=0;out.worldPosition=v.xyz+float3(origin.x,0,origin.y);out.materialID=0;
     return out;
 }
+inline StaticOut staticVertexBase(uint vid,const device float4 *vertices,
+    constant float4 &u,constant float2 &origin,constant float4 &mode) {
+    const uint first=(vid/3)*3;
+    return staticVertexFromCorners(vertices[vid],vertices[first].xyz,
+        vertices[first+1].xyz,vertices[first+2].xyz,u,origin,mode);
+}
 vertex StaticOut nycV8StaticVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
     constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]]) {
     return staticVertexBase(vid,vertices,u,origin,mode);
 }
 inline float v11SNorm10(uint x){int v=int(x&1023u);return float(v>=512?v-1024:v)/511.0f;}
-inline StaticOut attributeVertexBase(uint vid,const device float4 *vertices,
-    constant float4 &u,constant float2 &origin,constant float4 &mode,const device uint *attributes) {
-    StaticOut o=staticVertexBase(vid,vertices,u,origin,mode);
-    uint n=attributes[vid*3];
+inline StaticOut staticApplyAttributes(StaticOut o,uint n,float2 uv,constant float4 &mode) {
     if((n&0x40000000u)!=0u&&mode.w<.5f){
         float3 source=float3(v11SNorm10(n),v11SNorm10(n>>10),v11SNorm10(n>>20));
         if(length(source)>1e-5f)o.normal=source;
     }
-    if((n&0x80000000u)!=0u){o.uv=float2(as_type<float>(attributes[vid*3+1]),as_type<float>(attributes[vid*3+2]));o.uvValid=1;}
+    if((n&0x80000000u)!=0u){o.uv=uv;o.uvValid=1;}
     return o;
+}
+inline StaticOut attributeVertexBase(uint vid,const device float4 *vertices,
+    constant float4 &u,constant float2 &origin,constant float4 &mode,const device uint *attributes) {
+    StaticOut o=staticVertexBase(vid,vertices,u,origin,mode);
+    return staticApplyAttributes(o,attributes[vid*3],
+        float2(as_type<float>(attributes[vid*3+1]),as_type<float>(attributes[vid*3+2])),mode);
 }
 vertex StaticOut nycV11AttributeVertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
     constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]],
@@ -54,6 +62,39 @@ vertex StaticOut nycV11MaterialVertex(uint vid [[vertex_id]],const device float4
     const device uint *attributes [[buffer(4)]],const device ushort *ids [[buffer(5)]]) {
     StaticOut o=attributeVertexBase(vid,vertices,u,origin,mode,attributes);
     o.materialID=ids[vid/3];return o;
+}
+// The primary material pipeline receives its original StaticOut. Compact
+// face-road input is manually gathered so per-face colors, fallback
+// normals, UV validity and material indices are identical to expanded ABI.
+struct V15PrimaryRoadVertex{packed_float3 xyz;packed_float2 uv;};
+static_assert(sizeof(V15PrimaryRoadVertex)==20,"primary compact road vertex stride");
+vertex StaticOut nycV15PrimaryRoadVertex(uint vid [[vertex_id]],
+    const device V15PrimaryRoadVertex *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+    const device ushort *indices [[buffer(4)]],const device ushort *materials [[buffer(5)]],
+    const device uint2 *faces [[buffer(6)]]){
+    const uint first=(vid/3u)*3u;
+    const V15PrimaryRoadVertex v=vertices[indices[vid]];
+    const uint2 face=faces[vid/3u];
+    StaticOut o=staticVertexFromCorners(float4(float3(v.xyz),as_type<float>(face.x)),
+        float3(vertices[indices[first]].xyz),float3(vertices[indices[first+1u]].xyz),
+        float3(vertices[indices[first+2u]].xyz),u,origin,mode);
+    o=staticApplyAttributes(o,face.y,float2(v.uv),mode);
+    o.materialID=materials[vid/3u];return o;
+}
+vertex StaticOut nycV15PrimaryFlat16Vertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+    const device ushort *indices [[buffer(4)]]){
+    const uint first=(vid/3u)*3u;
+    return staticVertexFromCorners(vertices[indices[vid]],vertices[indices[first]].xyz,
+        vertices[indices[first+1u]].xyz,vertices[indices[first+2u]].xyz,u,origin,mode);
+}
+vertex StaticOut nycV15PrimaryFlat32Vertex(uint vid [[vertex_id]],const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],constant float4 &mode [[buffer(3)]],
+    const device uint *indices [[buffer(4)]]){
+    const uint first=(vid/3u)*3u;
+    return staticVertexFromCorners(vertices[indices[vid]],vertices[indices[first]].xyz,
+        vertices[indices[first+1u]].xyz,vertices[indices[first+2u]].xyz,u,origin,mode);
 }
 fragment float4 nycV8StaticFragment(StaticOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]]) {
     bool lens=in.rgb>=0xfefdf1&&in.rgb<=0xfefdf3;
