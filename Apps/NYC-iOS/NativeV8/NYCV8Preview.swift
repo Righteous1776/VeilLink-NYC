@@ -1907,7 +1907,7 @@ private struct NYCV8SessionScreen: View {
         // Keep the same connected input owner if another controller joins.
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
-            if controllerIdentity != nil{model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
+            if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
             controllerModeActive=false;controllerWakeArmed=false
             if controllerBatteryText != "—"{controllerBatteryText="—"}
@@ -1923,6 +1923,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
+            retail.resetController()
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;controllerCapabilityTime=0;controllerPeakLT=0;controllerPeakRT=0;novaButtonAudit=V14NovaButtonAudit();novaPhysicalKeys="";stopControllerMotion()
             model.novaTiming=V14NovaTiming();novaTimingText="—";novaCalibrationRun=V14NovaCalibrationRun()
@@ -1931,7 +1932,7 @@ private struct NYCV8SessionScreen: View {
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
-            model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
+            retail.resetController();model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
         if !controllerConnected || controllerName != name{controllerConnected=true;controllerName=name}
