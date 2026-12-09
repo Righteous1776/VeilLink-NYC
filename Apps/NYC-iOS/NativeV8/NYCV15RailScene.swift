@@ -377,7 +377,7 @@ struct V15RailSceneView:UIViewRepresentable {
         let view=SCNView()
         view.scene=renderer.scene
         view.pointOfView=renderer.camera
-        view.backgroundColor=.black
+        view.backgroundColor = .black
         view.allowsCameraControl=false
         view.autoenablesDefaultLighting=false
         view.antialiasingMode = .multisampling2X

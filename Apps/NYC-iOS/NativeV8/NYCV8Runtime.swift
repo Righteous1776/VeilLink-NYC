@@ -1347,7 +1347,10 @@ struct V13InteriorState:Codable,Equatable{
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
-        if let navigation{return navigation.clear(px,pz)}
+        if let navigation{
+            guard navigation.clear(px,pz) else{return false}
+            return room != .cafe || sourceLayout != 15 || V15RetailLayout.clear(px,pz)
+        }
         return abs(px)<=Self.halfWidth && abs(pz)<=Self.halfDepth &&
             !room.furniture.contains{$0.blocks(px,pz,radius:Self.furnitureClearance)}
     }
@@ -1368,7 +1371,8 @@ struct V13InteriorState:Codable,Equatable{
                                        width:Double(col-start)*cell,height:cell))
                 }
             }
-            return .init(bounds:bounds,walkable:runs,obstacles:[])
+            let fixtures=room == .cafe && sourceLayout==15 ? V15RetailLayout.obstacleRects:[]
+            return .init(bounds:bounds,walkable:runs,obstacles:fixtures)
         }
         let obstacles=room.furniture.map{box in
             let hx=box.hx+Self.furnitureClearance,hz=box.hz+Self.furnitureClearance
@@ -1432,7 +1436,15 @@ struct V13InteriorState:Codable,Equatable{
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
     static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false)->[SIMD4<Float>]{
-        if let g=V14InteriorNavigation.grid(room,layout:sourceLayout){return g.mesh(floorY:room.floor,sourceReady:sourceReady)}
+        if let g=V14InteriorNavigation.grid(room,layout:sourceLayout){
+            var vertices=g.mesh(floorY:room.floor,sourceReady:sourceReady)
+            if room == .cafe,sourceLayout==15,
+               let catalogue=try? V15RetailCatalog.standard(),
+               let retail=V15RetailMesh.build(catalog:catalogue){
+                vertices.append(contentsOf:retail.vertices)
+            }
+            return vertices
+        }
         func replaceCafe(_ b:V13InteriorBox)->Bool{authoredCafe && room == .cafe && b.x == -2.7 && b.z == -2.0}
         var out=[SIMD4<Float>]()
         func box(_ b:V13InteriorBox){
