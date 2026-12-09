@@ -13,7 +13,7 @@ void near(double a,double b,double tolerance=1e-6){assert(std::abs(a-b)<=toleran
 World fixture(double grade=0,bool surveyed=false,const NYCObstacle*wall=nullptr){
     World w(nyc_world_create(),nyc_world_destroy);
     assert(w&&nyc_world_restore_observer(w.get(),16,16));
-    for(int cx=-2;cx<=2;++cx)for(int cz=-10;cz<=2;++cz){
+    for(int cx=-1;cx<=1;++cx)for(int cz=-10;cz<=2;++cz){
         const float a=float(cx*64),b=float(cz*64),c=a+64,d=b+64;
         const auto y=[&](float z){return float(-grade*z);};
         std::array<NYCGroundTriangle,2> floor{{{a,y(b),b,c,y(d),d,c,y(b),b},

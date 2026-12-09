@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Controller native regression
         run: |
-          swiftc Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-nova
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-nova
           /tmp/v14-nova
       - run: brew install xcodegen
       - run: mkdir -p Build/NativeWorld
