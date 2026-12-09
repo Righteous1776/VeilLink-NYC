@@ -5,14 +5,6 @@ enum V15PlayEvent: Equatable {
     case tourCancelled
     case stopReached(Int)
     case tourCompleted(Int)
-    case itemPurchased
-    case equipmentChanged
-    case puzzleStarted
-    case puzzleReview
-    case puzzleCorrect
-    case puzzleIncorrect
-    case puzzleCompleted(Int)
-    case puzzleClosed
 }
 
 struct V15PlaySnapshot: Equatable {
@@ -125,76 +117,4 @@ final class V15PlayRuntime {
         closedEpoch = max(closedEpoch, epoch)
     }
 
-    func purchase(_ id: String) throws -> V15PlayEvent {
-        guard let item = catalog.item(id) else { throw V15PlayError.unavailable }
-        var next = profile
-        try next.buy(item)
-        try commit(next)
-        return .itemPurchased
-    }
-
-    func equip(_ id: String) throws -> V15PlayEvent {
-        guard let item = catalog.item(id) else { throw V15PlayError.unavailable }
-        var next = profile
-        try next.equip(item)
-        try commit(next)
-        return .equipmentChanged
-    }
-
-    func startPattern(_ id: String) throws -> V15PlayEvent {
-        guard let level = V15PatternLevel.find(id),
-              profile.patternUnlocked(level),
-              profile.puzzle == nil else { throw V15PlayError.unavailable }
-        var next = profile
-        next.puzzle = .init(levelID: id)
-        try commit(next)
-        return .puzzleStarted
-    }
-
-    func beginPatternAnswer() throws -> V15PlayEvent {
-        guard var puzzle = profile.puzzle, puzzle.start() else {
-            throw V15PlayError.unavailable
-        }
-        var next = profile
-        next.puzzle = puzzle
-        try commit(next)
-        return .puzzleStarted
-    }
-
-    func reviewPattern() throws -> V15PlayEvent {
-        guard var puzzle = profile.puzzle, puzzle.review() else {
-            throw V15PlayError.unavailable
-        }
-        var next = profile
-        next.puzzle = puzzle
-        try commit(next)
-        return .puzzleReview
-    }
-
-    func answerPattern(_ symbol: V15PatternSymbol) throws -> V15PlayEvent {
-        guard var puzzle = profile.puzzle else { throw V15PlayError.unavailable }
-        var next = profile
-        let answer = puzzle.answer(symbol)
-        next.puzzle = puzzle
-        let event: V15PlayEvent
-        switch answer {
-        case .ignored: throw V15PlayError.unavailable
-        case .incorrect: event = .puzzleIncorrect
-        case .correct: event = .puzzleCorrect
-        case .finished:
-            // Completion and reward commit atomically. A reopened completed
-            // session cannot claim again, even after a process restart.
-            event = .puzzleCompleted(next.recordPattern(puzzle))
-        }
-        try commit(next)
-        return event
-    }
-
-    func closePattern() throws -> V15PlayEvent {
-        guard profile.puzzle != nil else { throw V15PlayError.unavailable }
-        var next = profile
-        next.puzzle = nil
-        try commit(next)
-        return .puzzleClosed
-    }
 }

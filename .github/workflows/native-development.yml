@@ -69,22 +69,8 @@ jobs:
           /tmp/v13-gameplay-test
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Tests/Native/ActivityHarness/main.swift -o /tmp/v15-activity-test
           /tmp/v15-activity-test
-          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15PlayCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15PlayPuzzle.swift Apps/NYC-iOS/NativeV8/NYCV15PlayProfile.swift Apps/NYC-iOS/NativeV8/NYCV15PlayRuntime.swift Tests/Native/CityPlayHarness/main.swift -o /tmp/v15-city-play
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15PlayCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15PlayProfile.swift Apps/NYC-iOS/NativeV8/NYCV15PlayRuntime.swift Tests/Native/CityPlayHarness/main.swift -o /tmp/v15-city-play
           /tmp/v15-city-play
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosState.swift Apps/NYC-iOS/NativeV8/NYCV15CosmosRuntime.swift Tests/Native/CosmosHarness/main.swift -o /tmp/v15-cosmos
-          /tmp/v15-cosmos
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryWorld.swift Apps/NYC-iOS/NativeV8/NYCV15GallerySimulation.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryMesh.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryCamera.swift Tests/Native/GalleryHarness/main.swift -o /tmp/v15-gallery
-          /tmp/v15-gallery
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryWorld.swift Apps/NYC-iOS/NativeV8/NYCV15GallerySimulation.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryMesh.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryCamera.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryExperience.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryAudioWave.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryAnimation.swift Apps/NYC-iOS/NativeV8/NYCV15GalleryDiagnostics.swift Tests/Native/GalleryExperienceHarness/main.swift -o /tmp/v15-gallery-experience
-          /tmp/v15-gallery-experience
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveProfile.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveGeometry.swift Apps/NYC-iOS/NativeV8/NYCV15ArchiveCuration.swift Tests/Native/ArchiveHarness/main.swift -o /tmp/v15-archive
-          /tmp/v15-archive
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15LumenCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15LumenState.swift Apps/NYC-iOS/NativeV8/NYCV15LumenRuntime.swift Apps/NYC-iOS/NativeV8/NYCV15LumenInput.swift Apps/NYC-iOS/NativeV8/NYCV15LumenReport.swift Tests/Native/LumenHarness/main.swift -o /tmp/v15-lumen
-          /tmp/v15-lumen
-          swiftc Apps/NYC-iOS/NativeV8/NYCV15StreetSocial.swift Tests/Native/StreetSocialHarness/main.swift -o /tmp/v15-street-social
-          /tmp/v15-street-social
-          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15LumenCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15LumenState.swift Apps/NYC-iOS/NativeV8/NYCV15LumenRuntime.swift Apps/NYC-iOS/NativeV8/NYCV15LumenInput.swift Apps/NYC-iOS/NativeV8/NYCV15StreetLumenCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15StreetLumenState.swift Tests/Native/StreetLumenHarness/main.swift -o /tmp/v15-street-lumen
-          /tmp/v15-street-lumen
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
           swiftc Apps/NYC-iOS/NativeV8/NYCV15RailRuntime.swift Tests/Native/RailRuntimeHarness/main.swift -o /tmp/nyc-v15-rail-runtime

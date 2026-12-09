@@ -5,8 +5,6 @@ enum V15PlayError: Error, Equatable {
     case invalidProfile
     case incompatibleActivity
     case unavailable
-    case alreadyOwned
-    case insufficientCredits
     case protectedSave
     case oversizedSave
     case revisionLimit
@@ -61,50 +59,8 @@ struct V15PlayTour: Identifiable, Equatable {
     }
 }
 
-enum V15PlayItemKind: String, Codable, CaseIterable {
-    case postcard
-    case badge
-    case theme
-    var title: String {
-        switch self {
-        case .postcard: return "Postcard"
-        case .badge: return "Badge"
-        case .theme: return "Theme"
-        }
-    }
-    var chinese: String {
-        switch self {
-        case .postcard: return "明信片"
-        case .badge: return "徽章"
-        case .theme: return "主题"
-        }
-    }
-}
-
-struct V15PlayItem: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let chinese: String
-    let kind: V15PlayItemKind
-    let cost: Int
-    let symbol: String
-    let colorCode: String
-    let minimumTours: Int
-    let minimumPuzzles: Int
-    var valid: Bool {
-        V15ActivityRules.token(id) &&
-        !title.isEmpty && title.utf8.count <= 96 &&
-        !chinese.isEmpty && chinese.utf8.count <= 96 &&
-        (0...500).contains(cost) &&
-        (0...64).contains(minimumTours) &&
-        (0...16).contains(minimumPuzzles) &&
-        ["blue", "mint", "gold", "violet", "rose", "gray"].contains(colorCode)
-    }
-}
-
 struct V15PlayCatalog {
     let tours: [V15PlayTour]
-    let items: [V15PlayItem]
     let activities: V15ActivityCatalog
     let signature: String
 
@@ -150,13 +106,7 @@ struct V15PlayCatalog {
                                     title: start.title + " / " + path[2].title,
                                     landmarks: path, reward: 80))
         }
-        let items = Self.standardItems
-        guard items.allSatisfy({ $0.valid }),
-              Set(items.map { $0.id }).count == items.count else {
-            throw V15PlayError.invalidCatalog
-        }
         tours = candidates
-        self.items = items
         activities = try V15ActivityCatalog(candidates.map { $0.definition })
         // Compatibility witness includes exact centers, order and rewards.
         // It is not an authentication mechanism.
@@ -176,40 +126,4 @@ struct V15PlayCatalog {
     func tour(_ id: String) -> V15PlayTour? {
         tours.first { $0.id == id }
     }
-    func item(_ id: String) -> V15PlayItem? {
-        items.first { $0.id == id }
-    }
-
-    static let standardItems: [V15PlayItem] = [
-        .init(id: "postcard-skyline", title: "Skyline", chinese: "天际线",
-              kind: .postcard, cost: 20, symbol: "building.2", colorCode: "blue",
-              minimumTours: 0, minimumPuzzles: 0),
-        .init(id: "postcard-night", title: "Night lights", chinese: "城市夜色",
-              kind: .postcard, cost: 40, symbol: "moon.stars", colorCode: "violet",
-              minimumTours: 1, minimumPuzzles: 0),
-        .init(id: "postcard-garden", title: "Urban garden", chinese: "城市花园",
-              kind: .postcard, cost: 40, symbol: "leaf", colorCode: "mint",
-              minimumTours: 1, minimumPuzzles: 0),
-        .init(id: "postcard-rail", title: "City transit", chinese: "城市交通",
-              kind: .postcard, cost: 60, symbol: "tram", colorCode: "gray",
-              minimumTours: 2, minimumPuzzles: 0),
-        .init(id: "badge-explorer", title: "Explorer", chinese: "探索者",
-              kind: .badge, cost: 60, symbol: "location.north.circle", colorCode: "gold",
-              minimumTours: 2, minimumPuzzles: 0),
-        .init(id: "badge-curator", title: "Curator", chinese: "收藏家",
-              kind: .badge, cost: 80, symbol: "books.vertical", colorCode: "rose",
-              minimumTours: 3, minimumPuzzles: 1),
-        .init(id: "badge-puzzle", title: "Pattern maker", chinese: "图案大师",
-              kind: .badge, cost: 60, symbol: "square.grid.2x2", colorCode: "mint",
-              minimumTours: 0, minimumPuzzles: 2),
-        .init(id: "theme-ocean", title: "Ocean blue", chinese: "海洋蓝",
-              kind: .theme, cost: 40, symbol: "paintpalette", colorCode: "blue",
-              minimumTours: 0, minimumPuzzles: 0),
-        .init(id: "theme-sunset", title: "Sunset gold", chinese: "落日金",
-              kind: .theme, cost: 80, symbol: "sunset", colorCode: "gold",
-              minimumTours: 2, minimumPuzzles: 0),
-        .init(id: "theme-violet", title: "Violet hour", chinese: "紫色时刻",
-              kind: .theme, cost: 80, symbol: "sparkles", colorCode: "violet",
-              minimumTours: 0, minimumPuzzles: 3)
-    ]
 }

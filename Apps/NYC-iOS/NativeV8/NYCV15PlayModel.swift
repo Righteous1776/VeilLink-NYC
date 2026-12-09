@@ -61,13 +61,6 @@ final class V15PlayModel: ObservableObject {
 
     func beginTour(_ id: String) { perform { try $0.beginTour(id) } }
     func cancelTour() { perform { try $0.cancelTour() } }
-    func buy(_ id: String) { perform { try $0.purchase(id) } }
-    func equip(_ id: String) { perform { try $0.equip(id) } }
-    func startPattern(_ id: String) { perform { try $0.startPattern(id) } }
-    func beginAnswer() { perform { try $0.beginPatternAnswer() } }
-    func review() { perform { try $0.reviewPattern() } }
-    func answer(_ symbol: V15PatternSymbol) { perform { try $0.answerPattern(symbol) } }
-    func closePattern() { perform { try $0.closePattern() } }
     func clearNotice() { notice = nil }
 }
 
@@ -80,15 +73,6 @@ enum V15PlayCopy {
             return chinese ? "已到达第 \(index) 站" : "Stop \(index) reached"
         case .tourCompleted(let reward):
             return chinese ? "探索完成 · +\(reward) 积分" : "Tour complete · +\(reward) credits"
-        case .itemPurchased: return chinese ? "收藏品已兑换" : "Collectible redeemed"
-        case .equipmentChanged: return chinese ? "展示设置已更新" : "Display updated"
-        case .puzzleStarted: return chinese ? "图案挑战已开始" : "Pattern started"
-        case .puzzleReview: return chinese ? "重新查看图案" : "Review the pattern"
-        case .puzzleCorrect: return chinese ? "正确" : "Correct"
-        case .puzzleIncorrect: return chinese ? "再试一次" : "Try again"
-        case .puzzleCompleted(let reward):
-            return chinese ? "图案完成 · +\(reward) 积分" : "Pattern complete · +\(reward) credits"
-        case .puzzleClosed: return chinese ? "图案挑战已关闭" : "Pattern closed"
         }
     }
     static func error(_ error: V15PlayError, chinese: Bool) -> String {
@@ -98,21 +82,9 @@ enum V15PlayCopy {
         case .incompatibleActivity:
             return chinese ? "存档与当前地图不兼容，已保护原文件" : "Map changed; original save protected"
         case .unavailable: return chinese ? "当前不可用" : "Unavailable"
-        case .alreadyOwned: return chinese ? "已拥有" : "Already owned"
-        case .insufficientCredits: return chinese ? "积分不足" : "Not enough credits"
         case .protectedSave: return chinese ? "存档受保护或写入失败" : "Save protected or write failed"
         case .oversizedSave: return chinese ? "存档大小异常" : "Save size rejected"
         case .revisionLimit: return chinese ? "存档达到版本上限" : "Save revision limit reached"
-        }
-    }
-    static func color(_ code: String) -> Color {
-        switch code {
-        case "blue": return .blue
-        case "mint": return .mint
-        case "gold": return .yellow
-        case "violet": return .purple
-        case "rose": return .pink
-        default: return .gray
         }
     }
 }

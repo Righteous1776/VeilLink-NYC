@@ -1,3 +1,0 @@
-# V15 Batch 03 — Lumen abstract contest
-
-Offline turn-based pattern competition with five authored challenges, four abstract mechanical art partners, six cosmetic light instruments, three optional hint-energy units, separate score/record save, resumable rounds, reduced motion, touch and standard extended-controller directional selection. No firing, targeting, human attacks, projectiles, ammunition, realistic weapon operation or combat simulation. Energy is used only to reveal the next symbol. Integrated in Cosmos, separate from NYC world. Native regression and source parsing are registered; Apple SDK and device validation pending. No IPA.
