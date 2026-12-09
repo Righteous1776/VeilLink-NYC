@@ -5,6 +5,30 @@ enum V15JourneyPhase:String,Codable{
     case access,waiting,transfer,exit,completed
 }
 
+/// Copied evidence from the native passenger owner. Proximity and map
+/// commands cannot synthesize a completed ride.
+struct V15JourneyPassengerEvidence:Equatable{
+    enum Kind:Equatable{case attached,exited}
+    let kind:Kind
+    let token:UInt64
+    let bus:UInt32
+    let originLane:Int
+    let destinationLane:Int
+    let atDestination:Bool
+
+    var valid:Bool{
+        token>0 && bus>0 && originLane>=0 && destinationLane>=0 &&
+        originLane != destinationLane
+    }
+    func matches(_ leg:V15JourneyLeg)->Bool{
+        valid && originLane==leg.origin.lane && destinationLane==leg.destination.lane
+    }
+    func sameRide(as other:Self)->Bool{
+        token==other.token && bus==other.bus && originLane==other.originLane &&
+        destinationLane==other.destinationLane
+    }
+}
+
 struct V15JourneyProgress:Equatable{
     let plan:V15JourneyPlan
     private(set) var index=0
@@ -12,6 +36,8 @@ struct V15JourneyProgress:Equatable{
     private(set) var position:SIMD2<Double>?
     private(set) var epoch:UInt64?
     private(set) var frame:UInt64=0
+    private(set) var activePassenger:V15JourneyPassengerEvidence?
+    var riding:Bool{activePassenger != nil}
 
     var leg:V15JourneyLeg?{
         plan.legs.indices.contains(index) ? plan.legs[index]:nil
@@ -19,7 +45,8 @@ struct V15JourneyProgress:Equatable{
 
     var target:SIMD2<Double>?{
         switch phase{
-        case .access,.waiting,.transfer:return leg?.origin.position
+        case .access,.transfer:return leg?.origin.position
+        case .waiting:return riding ? nil:leg?.origin.position
         case .exit:return plan.to
         case .completed:return nil
         }
@@ -35,16 +62,48 @@ struct V15JourneyProgress:Equatable{
     /// Only qualified slow outdoor walking observations can advance a guide.
     @discardableResult
     mutating func observe(epoch:UInt64,frame:UInt64,position:SIMD2<Double>,
-                          mode:String,indoors:Bool,speed:Double)->Bool{
+                          mode:String,indoors:Bool,speed:Double,
+                          passenger:V15JourneyPassengerEvidence?=nil)->Bool{
         guard plan.valid,V15JourneyNetwork.valid(position),
               speed.isFinite,speed>=0,frame>0 else{return false}
         if let previous=self.epoch{
             guard epoch>previous || (epoch==previous && frame>self.frame) else{return false}
+            if epoch != previous{activePassenger=nil}
         }
         self.epoch=epoch
         self.frame=frame
         self.position=nil
-        guard !indoors,mode=="walk",speed<=1.5 else{return false}
+        if indoors{
+            activePassenger=nil
+            return false
+        }
+        if phase == .waiting,let leg{
+            if mode=="busPassenger"{
+                if let passenger,passenger.kind == .attached,passenger.matches(leg){
+                    if let activePassenger{
+                        if !activePassenger.sameRide(as:passenger){self.activePassenger=nil}
+                    }else if !passenger.atDestination,
+                              V15TransitGuide.distance(position,leg.origin.position)<=35{
+                        activePassenger=passenger
+                    }
+                }else if passenger != nil{
+                    activePassenger=nil
+                }
+                return false
+            }
+            if let ride=activePassenger{
+                activePassenger=nil
+                if mode=="walk",speed<=1.5,let passenger,
+                   passenger.kind == .exited,passenger.matches(leg),
+                   passenger.sameRide(as:ride),passenger.atDestination,
+                   V15TransitGuide.distance(position,leg.destination.position)<=35{
+                    self.position=position
+                    advanceLeg()
+                    return true
+                }
+            }
+        }
+        guard mode=="walk",speed<=1.5 else{return false}
         self.position=position
         guard let target,V15TransitGuide.distance(position,target)<=12 else{return false}
         switch phase{
@@ -61,14 +120,19 @@ struct V15JourneyProgress:Equatable{
     /// Explicit confirmation near the far stop is not a completed bus ride.
     @discardableResult
     mutating func confirmArrival(epoch:UInt64,frame:UInt64,position:SIMD2<Double>)->Bool{
-        guard phase == .waiting,let leg,self.epoch==epoch,self.frame==frame,
+        guard phase == .waiting,!riding,let leg,self.epoch==epoch,self.frame==frame,
               self.position==position,V15JourneyNetwork.valid(position),
               V15TransitGuide.distance(position,leg.destination.position)<=12 else{return false}
+        advanceLeg()
+        return true
+    }
+
+    private mutating func advanceLeg(){
+        activePassenger=nil
         if index+1<plan.legs.count{
             index+=1
             phase = .transfer
         }else{phase = .exit}
-        return true
     }
 
     mutating func restore(index:Int,phase:V15JourneyPhase)->Bool{
@@ -81,6 +145,7 @@ struct V15JourneyProgress:Equatable{
         position=nil
         epoch=nil
         frame=0
+        activePassenger=nil
         return true
     }
 }

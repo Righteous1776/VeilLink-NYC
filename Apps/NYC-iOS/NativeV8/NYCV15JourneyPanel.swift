@@ -106,8 +106,8 @@ struct V15JourneyPanel: View {
                             }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.map.journey.start")
                         }
                         }
-                        Text(tr("Fictional lines. Access and transfers are straight-line estimates, not walking routes. Boarding and live timetables are not part of this planner.",
-                                "虚构游戏线路。接驳与换乘距离为直线估算，不代表步行路线。本规划器不执行乘车或提供实时班次。"))
+                        Text(tr("Fictional lines. Access and transfers are straight-line estimates, not walking routes. Pilot rides advance only with native exit evidence. No live timetable.",
+                                "虚构游戏线路。接驳与换乘距离为直线估算，不代表步行路线。乘车试验仅凭原生下车证据推进，不提供实时班次。"))
                             .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                     }
                 }.frame(maxHeight:280)
@@ -177,7 +177,7 @@ struct V15JourneyPanel: View {
 
     private func active(_ value:V15JourneyProgress)->some View{
         VStack(alignment:.leading,spacing:7){
-            Text(phaseTitle(value.phase)).font(.caption.bold()).foregroundColor(.cyan)
+            Text(value.riding ? tr("On planned bus","正在乘坐规划线路"):phaseTitle(value.phase)).font(.caption.bold()).foregroundColor(.cyan)
             Text(tr("Segment \(value.index+1)/\(value.plan.legs.count)","第 \(value.index+1)/\(value.plan.legs.count) 段"))
                 .font(.caption2)
             if value.phase != .completed{
@@ -188,9 +188,12 @@ struct V15JourneyPanel: View {
                             .frame(maxWidth:.infinity,minHeight:44)
                     }.buttonStyle(V10HUDButtonStyle())
                 }
-                if value.phase == .waiting,let row=value.leg{
+                if value.riding{
+                    Text(tr("Exit at the planned arrival stop when doors open. The guide advances after native exit confirmation.","请在规划到达站开门时下车，导览在原生下车确认后推进。"))
+                        .font(.caption2).foregroundColor(.cyan)
+                }else if value.phase == .waiting,let row=value.leg{
                     if let observation,observation.boardingCandidate(for:row,player:SIMD2(pose.x,pose.z)) != nil{
-                        Text(tr("At an open door; player boarding not enabled","已接近开门公交，尚未启用玩家乘车"))
+                        Text(tr("At an open door; use the passenger HUD when the pilot is enabled","已接近开门公交；启用乘车试验后可使用乘客操作栏"))
                             .font(.caption2).foregroundColor(.cyan)
                     }
                     Button{navigate(row.destination.position)}label:{

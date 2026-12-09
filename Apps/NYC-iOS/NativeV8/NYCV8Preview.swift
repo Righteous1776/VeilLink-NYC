@@ -372,8 +372,9 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     private var domainReceipts=V13DomainReceiptGate()
     @Published private(set) var qualifiedVisit:V13VisitSample?
+    private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[])->Bool{
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
@@ -386,6 +387,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if Self.candidateEnabled{
             if pavilionMapState != state{pavilionMapState=state}
             if let visit{
+                qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
                 qualifiedVisit=visit
                 if !visit.indoors{
                     let observation=V15TransitObservation(epoch:visit.epoch,frame:visit.frame,vehicles:transit)
@@ -1152,7 +1154,11 @@ private struct NYCV8SessionScreen: View {
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:model.qualifiedVisit){sample in
-            if !paused,let sample{map.observe(sample)}
+            if !paused,let sample{
+                let pair=model.qualifiedRideEvidence
+                let evidence=pair?.epoch==sample.epoch && pair?.frame==sample.frame ? pair?.evidence:nil
+                map.observe(sample,passenger:evidence)
+            }
         }
         .onChange(of:model.qualifiedTransit){sample in
             if !paused,let sample{map.acceptTransit(sample)}
@@ -3433,7 +3439,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles)
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

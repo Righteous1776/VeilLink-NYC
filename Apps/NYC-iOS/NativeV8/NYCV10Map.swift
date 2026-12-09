@@ -108,10 +108,10 @@ final class V10OfflineMap:ObservableObject {
         catch{journeyError="Transit guide: "+String(describing:error)}
     }
 
-    private func observeJourney(_ sample:V13VisitSample){
+    private func observeJourney(_ sample:V13VisitSample,passenger:V15JourneyPassengerEvidence?){
         guard var progress=journeyProgress else{return}
         let changed=progress.observe(epoch:sample.epoch,frame:sample.frame,position:SIMD2(sample.x,sample.z),
-                                    mode:sample.mode,indoors:sample.indoors,speed:sample.speed)
+                                    mode:sample.mode,indoors:sample.indoors,speed:sample.speed,passenger:passenger)
         if changed{
             do{try journeyStore.save(progress);journeyError=nil}
             catch{journeyError="Transit guide: "+String(describing:error);return}
@@ -151,10 +151,10 @@ final class V10OfflineMap:ObservableObject {
         do{try profileStore.save(next);profile=next;profileError=nil;return true}
         catch{profileError="Player profile: "+String(describing:error);return false}
     }
-    func observe(_ sample:V13VisitSample){
+    func observe(_ sample:V13VisitSample,passenger:V15JourneyPassengerEvidence?=nil){
         if let last=lastQualified,(sample.epoch<last.epoch || (sample.epoch==last.epoch && sample.frame<=last.frame)){return}
         lastQualified=sample
-        observeJourney(sample)
+        observeJourney(sample,passenger:passenger)
         var next=profile
         if sample.indoors{
             guard sample.mode=="walk" else{return}

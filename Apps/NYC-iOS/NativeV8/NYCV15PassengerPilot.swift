@@ -13,6 +13,7 @@ struct V15PassengerViewState:Equatable{
     let speed:Double
     let atDestination:Bool
     let notice:String?
+    let rideEvidence:V15JourneyPassengerEvidence?
 
     static let disabled=Self(phase:.disabled,bus:nil,seat:nil,originLane:nil,
                              destinationLane:nil,speed:0,atDestination:false,notice:nil)
@@ -24,7 +25,7 @@ struct V15PassengerViewState:Equatable{
     var canInteract:Bool{phase == .available || phase == .exitReady}
 
     init(phase:Phase,bus:UInt32?,seat:Int?,originLane:Int?,destinationLane:Int?,
-         speed:Double,atDestination:Bool,notice:String?){
+         speed:Double,atDestination:Bool,notice:String?,rideEvidence:V15JourneyPassengerEvidence?=nil){
         self.phase=phase
         self.bus=bus
         self.seat=seat
@@ -33,6 +34,7 @@ struct V15PassengerViewState:Equatable{
         self.speed=speed
         self.atDestination=atDestination
         self.notice=notice
+        self.rideEvidence=rideEvidence
     }
 }
 
@@ -50,13 +52,18 @@ final class V15PassengerPilot{
     private(set) var holdTraffic=false
     private(set) var fatalReason:String?
     private var notice:String?
+    private var lastExit:V15JourneyPassengerEvidence?
 
     var occupied:Bool{token != nil}
 
     private func makeState(_ phase:V15PassengerViewState.Phase,pose:NYCTransitPassengerPose)->V15PassengerViewState{
         .init(phase:phase,bus:pose.actor,seat:Int(pose.seat),originLane:Int(pose.originLane),
               destinationLane:Int(pose.destinationLane),speed:pose.speed,
-              atDestination:pose.atDestination != 0,notice:notice)
+              atDestination:pose.atDestination != 0,notice:notice,
+              rideEvidence:phase == .riding || phase == .exitReady ?
+                .init(kind:.attached,token:pose.token,bus:pose.actor,
+                      originLane:Int(pose.originLane),destinationLane:Int(pose.destinationLane),
+                      atDestination:pose.atDestination != 0):nil)
     }
 
     private func clearState(){
@@ -111,11 +118,11 @@ final class V15PassengerPilot{
         guard walking,outdoors,walk.ready != 0,walk.speed<=1.5,
               let candidate=actors?.playerBoardCandidate(x:p.x,z:p.z) else{
             state = .init(phase:.searching,bus:nil,seat:nil,originLane:nil,
-                          destinationLane:nil,speed:0,atDestination:false,notice:notice)
+                          destinationLane:nil,speed:0,atDestination:false,notice:notice,rideEvidence:lastExit)
             return
         }
         state = .init(phase:.available,bus:candidate.id,seat:nil,originLane:candidate.originLane,
-                      destinationLane:candidate.destinationLane,speed:0,atDestination:false,notice:notice)
+                      destinationLane:candidate.destinationLane,speed:0,atDestination:false,notice:notice,rideEvidence:lastExit)
     }
 
     /// The model has already claimed the input generation. No async work or
@@ -144,6 +151,10 @@ final class V15PassengerPilot{
                     fail("Passenger traffic release mismatch")
                     return false
                 }
+                // Both the world exit and traffic release have committed.
+                lastExit = .init(kind:.exited,token:pose.token,bus:pose.actor,
+                                 originLane:Int(pose.originLane),destinationLane:Int(pose.destinationLane),
+                                 atDestination:pose.atDestination != 0)
                 clearState()
                 notice="Passenger left at an admitted sidewalk"
                 refresh(world:world,actors:actors,walking:walking,outdoors:outdoors)
@@ -177,6 +188,7 @@ final class V15PassengerPilot{
             fail("Passenger attach commit mismatch")
             return false
         }
+        lastExit=nil
         token=lease.token
         state=makeState(.riding,pose:lease)
         refresh(world:world,actors:actors,walking:walking,outdoors:outdoors)
