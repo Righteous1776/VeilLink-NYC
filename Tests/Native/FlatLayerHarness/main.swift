@@ -53,6 +53,7 @@ for id in pack.ids{
 precondition(pack.ids.count==81 && context==1301631 && foundation==87739)
 precondition(bytes==pack.renderBytes && bytes<pack.originalBytes)
 precondition(rawCount+index16+index32==162)
+print("V15 flat all 162 original layers decoded; entering negative fixtures")
 func reject(_ error:V15FlatLayerPack.Invalid,_ body:()throws->Void){
     do{try body();fatalError("tampered layer admitted")}
     catch let e as V15FlatLayerPack.Invalid{precondition(e==error,"unexpected \(e)")}
@@ -61,19 +62,18 @@ func reject(_ error:V15FlatLayerPack.Invalid,_ body:()throws->Void){
 reject(.digest){_=try V15FlatLayerPack(root:root,completeManifest:parent,expectedRevision:String(repeating:"0",count:64),verify:verify)}
 let fixture=scratch.appendingPathComponent("pack",isDirectory:true)
 try fm.createDirectory(at:fixture,withIntermediateDirectories:true)
-for file in try fm.contentsOfDirectory(atPath:root.path){
-    try fm.createSymbolicLink(at:fixture.appendingPathComponent(file),withDestinationURL:root.appendingPathComponent(file))
-}
+// Use regular files for the tamper fixture. Foundation fileSizeKey on
+// Linux reports symlink metadata rather than the target's payload extent.
+try fm.copyItem(at:root.appendingPathComponent("flat-layers.json"),to:fixture.appendingPathComponent("flat-layers.json"))
 let first=pack.ids[0],name="\(first.x)_\(first.z)_context.flt"
 let dst=fixture.appendingPathComponent(name)
-try fm.removeItem(at:dst)
 var data=try Data(contentsOf:root.appendingPathComponent(name))
 data[data.count-1]^=1
 try data.write(to:dst)
 let bad=try V15FlatLayerPack(root:fixture,completeManifest:parent,expectedRevision:expected,verify:verify)
 reject(.digest){_=try bad.load(first,.context)}
 try fm.removeItem(at:dst)
-try fm.createSymbolicLink(at:dst,withDestinationURL:root.appendingPathComponent(name))
+try fm.copyItem(at:root.appendingPathComponent(name),to:dst)
 let recovered=try bad.load(first,.context),original=try pack.load(first,.context)
 precondition(recovered.expand()==original.expand())
 print("V15 flat layers actual Swift exact expansion cells=81 layers=162 context=\(context) foundation=\(foundation) originalBytes=\(pack.originalBytes) compactBytes=\(bytes) raw=\(rawCount) index16=\(index16) index32=\(index32) revision and tamper PASS")
