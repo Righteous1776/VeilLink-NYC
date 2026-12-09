@@ -30,6 +30,16 @@ struct V15PavilionMap:View {
                     context.fill(Path(projectRect(obstacle)),with:.color(.black.opacity(0.75)))
                 }
 
+                if state.room == .cafe && state.sourceLayout==15{
+                    for fixture in V15RetailLayout.fixtures{
+                        let marker=project(fixture.approach.x,fixture.approach.z)
+                        let rect=CGRect(x:marker.x-3,y:marker.y-3,width:6,height:6)
+                        context.fill(Path(ellipseIn:rect),with:.color(V15RetailCopy.color(fixture.department.color)))
+                    }
+                    let checkout=project(V15RetailLayout.checkout.x,V15RetailLayout.checkout.z)
+                    let marker=CGRect(x:checkout.x-3,y:checkout.y-3,width:6,height:6)
+                    context.fill(Path(ellipseIn:marker),with:.color(.yellow))
+                }
                 let player=project(state.x,state.z)
                 context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))
 

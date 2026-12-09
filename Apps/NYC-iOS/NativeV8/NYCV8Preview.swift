@@ -374,7 +374,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil)->Bool{
+    @Published private(set) var qualifiedRetail:V15RetailObservation?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let prompt=state?.prompt ?? "Enter city pavilion"
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
@@ -386,6 +387,9 @@ final class NYCV8PreviewModel: ObservableObject {
         if indoorNotice != notice{indoorNotice=notice}
         if Self.candidateEnabled{
             if pavilionMapState != state{pavilionMapState=state}
+            if let state{
+                qualifiedRetail=V15RetailObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,sourceReady:retailReady,time:ProcessInfo.processInfo.systemUptime)
+            }else{qualifiedRetail=nil}
             if let visit{
                 qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
                 qualifiedVisit=visit
@@ -781,6 +785,11 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var map=V10OfflineMap()
     @StateObject private var cityPlay=V15PlayModel()
     @State private var cityPlayOpen=false
+    @StateObject private var retail=V15RetailModel()
+    private var retailOpen:Bool{retail.active != nil}
+    private var retailEligible:Bool{
+        V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorRoom == .cafe && !model.passengerView.aboard
+    }
     private var mode: V10MobilityMode { model.activeMode }
     private var driving: Bool { mode == .sedan }
     private var walking: Bool { mode == .walk }
@@ -1000,7 +1009,7 @@ private struct NYCV8SessionScreen: View {
     @State private var gyroAvailable=false
     @State private var gyroReady=false
     @State private var gyroReadout=SIMD2<Double>.zero
-    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || exporting || exportingPhoto}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -1070,6 +1079,11 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
+                    if let station=retail.station,retailEligible{
+                        V15RetailPrompt(station:station,units:retail.basketUnits,chinese:language == .simplifiedChinese,controller:controllerModeActive,key:novaMapping.physicalLabel(for:0),open:{openRetail()})
+                    }else if model.indoorRoom == .cafe && !retailOpen{
+                        V15RetailBasketHUD(units:retail.basketUnits,total:retail.basketTotal,chinese:language == .simplifiedChinese)
+                    }
                     if walking && (model.passengerView.aboard || model.passengerView.canInteract || model.passengerView.notice != nil){
                         V15PassengerHUD(state:model.passengerView,chinese:language == .simplifiedChinese,
                             controller:controllerModeActive,key:novaMapping.physicalLabel(for:0)){
@@ -1166,7 +1180,7 @@ private struct NYCV8SessionScreen: View {
         }
         }
         .background(Color.black)
-        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks)}}
+        .onAppear{retail.connect(cityPlay);map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks)}}
         .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
@@ -1180,15 +1194,27 @@ private struct NYCV8SessionScreen: View {
                 }
             }
         }
+        .onChange(of:model.qualifiedRetail){sample in
+            if let sample{retail.observe(sample,eligible:retailEligible)}
+            else{retail.invalidate(dropCart:true)}
+        }
+        .onChange(of:cityPlay.snapshot){_ in retail.sync()}
+        .onChange(of:retailOpen){open in
+            if !open{
+                resetInput(cancel:true)
+                model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || cityPlayOpen || exporting || exportingPhoto)
+            }
+        }
         .onChange(of:model.qualifiedTransit){sample in
             if !paused,let sample{map.acceptTransit(sample)}
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
-            if value != .active{environmentOpen=false;cityPlayOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
+            if value != .active{environmentOpen=false;cityPlayOpen=false;retail.invalidate(dropCart:true);model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
+            retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
@@ -1205,11 +1231,12 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
+        .onDisappear{retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
+            if retailOpen{V15RetailPanel(model:retail,chinese:language == .simplifiedChinese,controller:controllerModeActive,close:{closeRetail()}).zIndex(5)}
             if cityPlayOpen {
                 V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},navigate:{point in
                     map.choose(SIMD2(point.x,point.z),pose:model.mapPose);closeCityPlay()
@@ -1218,7 +1245,7 @@ private struct NYCV8SessionScreen: View {
         }
         // Touch settings own their UIKit/SwiftUI controls. The gameplay
         // zero-distance drag must not participate in their button/slider taps.
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen ? .none:.all)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen || retailOpen ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -1924,6 +1951,19 @@ private struct NYCV8SessionScreen: View {
             return
         }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
         if interrupted{return}
+        if retailOpen{
+            model.releaseController();model.setVehicleHapticController(nil)
+            var buttons=Set<V15RetailButton>()
+            if held.contains(.left){buttons.insert(.left)}
+            if held.contains(.right){buttons.insert(.right)}
+            if held.contains(.up){buttons.insert(.up)}
+            if held.contains(.down){buttons.insert(.down)}
+            if held.contains(.a){buttons.insert(.confirm)}
+            if held.contains(.b){buttons.insert(.back)}
+            if held.contains(.x){buttons.insert(.remove)}
+            retail.poll(buttons,eligible:phase == .active && !touchInputActive)
+            controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();return
+        }
         let inputContext:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         if novaLastContext != inputContext{model.resetNovaEvents();controllerEdges.reset();model.resetNovaEvents();novaLastContext=inputContext}
         let tuning=novaScenes.apply(novaTuning,mode:mode,photo:inputContext == .photo)
@@ -2034,6 +2074,7 @@ private struct NYCV8SessionScreen: View {
                 if mode == .walk && (model.passengerView.aboard || model.passengerView.canInteract){
                     resetInput();model.requestPassengerAction();return
                 }
+                if mode == .walk && retail.station != nil && retailEligible{openRetail();return}
                 if mode == .walk{resetInput();model.requestInteriorAction();return}
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
             default:break
@@ -2044,6 +2085,11 @@ private struct NYCV8SessionScreen: View {
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
     }
+    private func openRetail(){
+        guard retail.begin(eligible:retailEligible) else{return}
+        resetInput(cancel:true);model.journal.setSurfacePaused(true)
+    }
+    private func closeRetail(){retail.close();resetInput(cancel:true)}
     private func closeCityPlay(){
         resetInput(cancel:true);cityPlayOpen=false
         model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
@@ -3651,7 +3697,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
-                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit){
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15){
                         model.speedKPH=0
                         model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)
                     }
