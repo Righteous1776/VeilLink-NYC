@@ -1,0 +1,52 @@
+{
+  "asset": "Futuristic Electric Pickup",
+  "category": "Cybertruck-style electric pickup",
+  "provider": "Mint",
+  "source": "https://mint.gg/free-3d-models/futuristic-electric-pickup",
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "stage": "source asset",
+  "archive": {
+    "file": "V15_CYBERTRUCK_STYLE_PICKUP.zip",
+    "bytes": 1448808,
+    "sha256": "973a379eb9cdb890d63f658e6eb6be0da9bfe50720314ccda4b977b5c08e5972"
+  },
+  "glb": {
+    "file": "futuristic-electric-pickup.glb",
+    "bytes": 1448008,
+    "sha256": "304caa308fcedf3650eb9786ebf9274ff86e3f2333f102a3322c7c12a7076a9c",
+    "triangles": 19618,
+    "meshCount": 1,
+    "materialCount": 1,
+    "embeddedJpegTextures": [
+      {
+        "role": "diffuse",
+        "width": 2048,
+        "height": 2048
+      },
+      {
+        "role": "orm",
+        "width": 2048,
+        "height": 2048
+      },
+      {
+        "role": "normal",
+        "width": 2048,
+        "height": 2048
+      }
+    ],
+    "requiredExtensions": [],
+    "boundsXYZMetersAsDelivered": [
+      0.800147,
+      0.652402,
+      1.895575
+    ],
+    "animationCount": 0
+  },
+  "integrationNotes": [
+    "Publisher ZIP and GLB retained byte-for-byte. No external runtime resources.",
+    "One combined static mesh. Wheels and doors have no separate nodes. Single detail level.",
+    "There is no emissive texture or nonzero emissive factor. Light bars are part of the visual asset only.",
+    "Scale during runtime import for the target vehicle footprint. No gameplay or in-engine render validation has been performed."
+  ]
+}
