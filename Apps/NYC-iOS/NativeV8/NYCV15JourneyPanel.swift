@@ -15,6 +15,7 @@ struct V15JourneyPanel: View {
     let confirm: () -> Void
     let cancel: () -> Void
     let preview: (V15JourneyPlan?) -> Void
+    let walkingPreview: (V15WalkItinerary?) -> Void
     let navigate: (SIMD2<Double>) -> Void
     let close: () -> Void
 
@@ -100,6 +101,7 @@ struct V15JourneyPanel: View {
                         }
                         if choices.indices.contains(selected){
                             itinerary(choices[selected])
+                            V15WalkAccessPanel(plan:choices[selected],chinese:chinese,preview:walkingPreview)
                             Button{start(choices[selected])}label:{
                                 Label(tr("Start station guide","开始站点导览"),systemImage:"location.fill")
                                     .frame(maxWidth:.infinity,minHeight:44)

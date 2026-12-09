@@ -275,6 +275,7 @@ struct V10MapCanvas:View {
     var terrainMode:V15TerrainMapMode = .street
     var shuttleDirection:V15TransitGuide.Direction?
     var journeyPreview:V15JourneyPlan?
+    var walkingPreview:V15WalkItinerary?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     var body:some View {
@@ -361,9 +362,40 @@ struct V10MapCanvas:View {
                     }
                 }
                 let links=[(journeyPreview.from,journeyPreview.legs[0].origin.position)]+zip(journeyPreview.legs,journeyPreview.legs.dropFirst()).map{($0.0.destination.position,$0.1.origin.position)}+[(journeyPreview.legs[journeyPreview.legs.count-1].destination.position,journeyPreview.to)]
-                for (a,b) in links{
-                    var path=Path();path.move(to:point(a));path.addLine(to:point(b))
-                    context.stroke(path,with:.color(.white.opacity(0.75)),style:StrokeStyle(lineWidth:2,dash:[4,4]))
+                if let walkingPreview,walkingPreview.matches(journeyPreview){
+                    for access in walkingPreview.access{
+                        switch access.outcome{
+                        case .routed(let walking):
+                            var sidewalk=Path(),crossing=Path()
+                            for section in walking.sections{
+                                if section.kind == .crossing{
+                                    crossing.move(to:point(section.a))
+                                    crossing.addLine(to:point(section.b))
+                                }else{
+                                    sidewalk.move(to:point(section.a))
+                                    sidewalk.addLine(to:point(section.b))
+                                }
+                            }
+                            context.stroke(sidewalk,with:.color(.mint),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
+                            context.stroke(crossing,with:.color(.orange),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
+                            var connector=Path()
+                            connector.move(to:point(walking.from));connector.addLine(to:point(walking.start.point))
+                            connector.move(to:point(walking.end.point));connector.addLine(to:point(walking.to))
+                            context.stroke(connector,with:.color(.gray),style:StrokeStyle(lineWidth:2,dash:[3,4]))
+                        case .sameLocation:
+                            break
+                        case .unavailable:
+                            var estimated=Path()
+                            estimated.move(to:point(access.from))
+                            estimated.addLine(to:point(access.to))
+                            context.stroke(estimated,with:.color(.gray),style:StrokeStyle(lineWidth:2,dash:[3,4]))
+                        }
+                    }
+                }else{
+                    for (a,b) in links{
+                        var path=Path();path.move(to:point(a));path.addLine(to:point(b))
+                        context.stroke(path,with:.color(.white.opacity(0.75)),style:StrokeStyle(lineWidth:2,dash:[4,4]))
+                    }
                 }
             }
             let player=point(SIMD2(pose.x,pose.z))
@@ -420,6 +452,7 @@ struct V10FullMap:View{
     @State private var shuttleReversed=false
     @State private var journeyDestination:SIMD2<Double>?
     @State private var journeyPreview:V15JourneyPlan?
+    @State private var walkingPreview:V15WalkItinerary?
     @StateObject private var terrain=V15TerrainMapModel()
     @State private var panStart:SIMD2<Double>?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
@@ -446,7 +479,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -539,10 +572,15 @@ struct V10FullMap:View{
                         start:{map.startJourney($0)},confirm:{map.confirmJourney()},cancel:{map.cancelJourney()},
                         preview:{plan in
                             journeyPreview=plan
+                            if walkingPreview?.journey != plan{walkingPreview=nil}
                             if let plan,let bounds=V15JourneyBounds(plan){
                                 center=bounds.center
                                 if let fit=bounds.scale(viewWidth:Double(g.size.width),viewHeight:Double(g.size.height)){scale=fit}
                             }
+                        },
+                        walkingPreview:{result in
+                            if let result,let plan=journeyPreview,result.matches(plan){walkingPreview=result}
+                            else{walkingPreview=nil}
                         },
                         navigate:{map.choose($0,pose:pose);center=$0},
                         close:{journeyDestination=nil;journeyPreview=nil})
