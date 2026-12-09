@@ -122,7 +122,7 @@ struct V15LumenPanel:View {
                 .background(Color.cyan.opacity(0.1),in:RoundedRectangle(cornerRadius:9))
             VStack(alignment:.leading,spacing:4){
                 Text(chinese ? challenge.chinese:challenge.title).font(.subheadline.bold())
-                Text("\(challenge.rounds.count) "+tr("rounds","回合")+" · "+
+                Text("\(challenge.rounds.count) "+tr("rounds","回合") + " · " +
                      (chinese ? challenge.partner.chinese:challenge.partner.title))
                     .font(.caption2).foregroundColor(.secondary)
                 if let record=profile.records.first(where:{$0.id==challenge.id}){

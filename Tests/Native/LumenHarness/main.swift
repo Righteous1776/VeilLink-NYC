@@ -30,6 +30,11 @@ for i in challenge.rounds.indices{
 check(runtime.snapshot.profile.session?.phase == .complete,"complete")
 check(runtime.profile.records.first?.score==challenge.maximum,"score")
 check(runtime.profile.records.first?.completions==1,"record once")
+let report=V15LumenReport.build(session:runtime.profile.session!,challenge:challenge)!
+check(report.fraction==1 && report.perfectRounds==challenge.rounds.count,"perfect review")
+check(report.glyphs.reduce(0){$0+$1.appearances}==report.total,"symbol accounting")
+check(report.hintsUsed==1 && report.reviews==1,"review counts")
+check(report.playerScore==challenge.maximum && report.partnerScore==challenge.partnerTotal,"score comparison")
 expect(.phase){try runtime.apply(.reveal)}
 let resumed=try V15LumenRuntime(catalog:catalog,store:.init(url:url))
 check(resumed.profile==runtime.profile,"resume")

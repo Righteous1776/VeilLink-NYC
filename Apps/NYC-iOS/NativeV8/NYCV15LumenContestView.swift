@@ -105,6 +105,9 @@ struct V15LumenContestView:View{
                 Spacer()
                 Text("\(session.score)/\(challenge.maximum)").font(.title3.monospacedDigit().bold())
             }
+            if let report=V15LumenReport.build(session:session,challenge:challenge){
+                V15LumenReportView(report:report,chinese:chinese)
+            }
             Button(tr("Return to lobby","返回大厅"),action:finish)
                 .buttonStyle(.borderedProminent).tint(.mint)
         }
