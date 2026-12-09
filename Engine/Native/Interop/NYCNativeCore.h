@@ -174,6 +174,21 @@ void nyc_traffic_set_target(NYCTraffic *traffic,uint32_t target);
 // 0 sedan, 1 taxi, 2 SUV, 3 bus. Stable ID-derived type, no checkpoint ABI change.
 void nyc_traffic_enable_fleet(NYCTraffic *traffic,uint32_t enabled);
 uint32_t nyc_traffic_vehicle_kind(uint32_t id,uint32_t enabled);
+// The legacy traffic kind remains the bus/taxi/SUV dispatch contract.
+// Road family is a distinct stable identity, shared with the player profile.
+// Non-road legacy kinds report UINT32_MAX in family; no fake sedan identity.
+typedef struct {
+    uint32_t kind,family;
+    double halfX,halfZ,halfTrack,halfWheelbase,wheelRadius;
+    double radius,speedLimit;
+} NYCTrafficVehicleSpec;
+// A family bit is legal only after the caller qualifies the corresponding
+// visual and physics assets. This experimental opt-in is immutable once
+// a traffic world has started. Zero mask preserves historical behaviour.
+uint32_t nyc_traffic_configure_road_families(NYCTraffic *traffic,uint32_t admittedMask);
+uint32_t nyc_traffic_road_family_mask(const NYCTraffic *traffic);
+uint32_t nyc_traffic_road_family_for_id(uint32_t id,uint32_t fleetEnabled,uint32_t admittedMask);
+uint32_t nyc_traffic_vehicle_spec(const NYCTraffic *traffic,uint32_t actor,NYCTrafficVehicleSpec *out);
 float nyc_traffic_vehicle_radius(const NYCTraffic *traffic,uint32_t id);
 // Directed lane OD query; returns lane count including origin and destination.
 // Zero = unreachable, expansion bound or output capacity exceeded; no partial path.
@@ -262,6 +277,13 @@ typedef struct {uint64_t tick,turns,cursor;uint32_t nextID,junctionCursor,target
 typedef struct {uint32_t slot,id,lane,terminalTicks;int32_t link;double s,speed,progress;} NYCTrafficCheckpointCar;
 uint32_t nyc_traffic_capture(const NYCTraffic *traffic,NYCTrafficCheckpointMeta *meta,NYCTrafficCheckpointCar *out,uint32_t capacity);
 int nyc_traffic_restore(NYCTraffic *traffic,const NYCTrafficCheckpointMeta *meta,const NYCTrafficCheckpointCar *cars,uint32_t count);
+// Separate versioned policy envelope: never restore experimental road
+// families through a legacy checkpoint without the original admission mask.
+typedef struct {uint32_t schema,legacyFleetEnabled,roadFamilyMask;} NYCTrafficFleetPolicy;
+uint32_t nyc_traffic_capture_fleet(const NYCTraffic *traffic,NYCTrafficFleetPolicy *policy,
+    NYCTrafficCheckpointMeta *meta,NYCTrafficCheckpointCar *out,uint32_t capacity);
+int nyc_traffic_restore_fleet(NYCTraffic *traffic,const NYCTrafficFleetPolicy *policy,
+    const NYCTrafficCheckpointMeta *meta,const NYCTrafficCheckpointCar *rows,uint32_t count);
 #ifdef __cplusplus
 }
 #endif

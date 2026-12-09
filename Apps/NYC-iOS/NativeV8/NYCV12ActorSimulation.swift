@@ -189,6 +189,7 @@ struct V12ActorPresentation {
     let busIndicators:[UInt32:UInt32]
     let elapsed:Double
     var fleetEnabled=false
+    var roadFamilies:[UInt32:UInt32]=[:]
     var trafficGround:[UInt32:Float]=[:]
     var trafficSurface:[UInt32:V15TrafficSurface]=[:]
     var surveyedDomain=false
@@ -221,7 +222,13 @@ struct V12ActorPresentation {
                 return true
             }
             heights[p.id]=Float(y)
-            if let footprint=V15TrafficSurface.Footprint.source(kind:kind){
+            var profile=NYCRoadDriveProfile()
+            let family=roadFamilies[p.id]
+            let footprint:V15TrafficSurface.Footprint? = family.flatMap{value in
+                guard nyc_road_drive_profile(value,&profile) != 0 else{return nil}
+                return .init(halfTrack:profile.halfTrack,halfWheelbase:profile.halfWheelbase)
+            } ?? V15TrafficSurface.Footprint.source(kind:kind)
+            if let footprint{
                 let fit=V15TrafficSurface.assess(position:SIMD2(Double(p.x),Double(p.z)),heading:Double(p.heading),footprint:footprint){point in
                     var h=0.0
                     return nyc_world_actor_ground(world,point.x,point.y,&h)==2 ? h:nil
@@ -276,7 +283,7 @@ struct V12ActorPresentation {
         for stop in localStops {
             if let h=sample(stop.position.x,stop.position.y){stopHeights[stop.lane]=Float(h)}
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:localStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:localStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     func renderGroundY(for id:UInt32)->Float{
@@ -326,7 +333,7 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,simulatedStops:simulatedStops,transitVehicles:transitVehicles)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]
@@ -425,6 +432,7 @@ final class V12ActorSimulation {
     func resetFraction(){actorAccumulator=0;previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
     private(set) var dynamicVehicles:[NYCObstacle]=[]
+    private var roadFamilies:[UInt32:UInt32]=[:]
     private(set) var trafficStats=NYCTrafficStats()
     private(set) var pedestrianPoses:[V12PedestrianPose]=[]
     private(set) var pedestrianMetrics=(spawned:0,retired:0,transitions:0)
@@ -591,14 +599,20 @@ final class V12ActorSimulation {
         observations.removeAll(keepingCapacity:true)
         dynamicCircles.removeAll(keepingCapacity:true)
         dynamicVehicles.removeAll(keepingCapacity:true)
+        roadFamilies.removeAll(keepingCapacity:true)
         for p in poses {
             observations.append(.init(key:.init(kind:.traffic,id:p.id),x:Double(p.x),z:Double(p.z)))
-            dynamicCircles.append(.init(x:p.x,z:p.z,radius:nyc_traffic_vehicle_radius(assets.traffic,p.id)))
-            // Source BODY_SPECS and BUS_SPEC dimensions, modest mirror allowance.
-            let kind=nyc_traffic_vehicle_kind(p.id,1)
-            let halfX:Float=kind==3 ? 1.34:kind==2 ? 1.08:1.04
-            let halfZ:Float=kind==3 ? 5.78:kind==2 ? 2.30:2.25
-            dynamicVehicles.append(.init(x:p.x,z:p.z,halfX:halfX,halfZ:halfZ,yaw:Float.pi-p.heading))
+            var spec=NYCTrafficVehicleSpec()
+            // The traffic simulation, not a second Swift ID heuristic, owns
+            // the actual footprint and admitted family for this snapshot.
+            if nyc_traffic_vehicle_spec(assets.traffic,p.id,&spec) != 0 {
+                dynamicCircles.append(.init(x:p.x,z:p.z,radius:Float(spec.radius)))
+                dynamicVehicles.append(.init(x:p.x,z:p.z,halfX:Float(spec.halfX),halfZ:Float(spec.halfZ),yaw:Float.pi-p.heading))
+                if spec.family != UInt32.max && spec.family != 0 {roadFamilies[p.id]=spec.family}
+            }else{
+                dynamicCircles.append(.init(x:p.x,z:p.z,radius:2.2))
+                dynamicVehicles.append(.init(x:p.x,z:p.z,halfX:1.04,halfZ:2.25,yaw:Float.pi-p.heading))
+            }
         }
         for p in pedestrianPoses {
             observations.append(.init(key:.init(kind:.pedestrian,id:p.id),x:p.x,z:p.z))

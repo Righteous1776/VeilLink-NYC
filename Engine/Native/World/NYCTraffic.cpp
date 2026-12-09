@@ -1,4 +1,5 @@
 #include "../Interop/NYCNativeCore.h"
+#include "NYCV15RoadFleet.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,6 +49,7 @@ struct NYCTraffic {
     std::array<NYCDynamicCircle,NYC_TRAFFIC_OBSTACLE_CAPACITY> obstacles{};
     uint32_t obstacleCount=0;
     bool fleet=false;
+    uint32_t roadFamilyMask=0;
     struct PassengerLease {
         uint32_t actor=0,seat=0,origin=0,destination=0;
         uint64_t token=0;
@@ -159,9 +161,28 @@ struct NYCTraffic {
         }
     }
     uint32_t kind(uint32_t id)const{return nyc_traffic_vehicle_kind(id,fleet?1:0);}
-    double radius(uint32_t id)const{return kind(id)==3?6.1:kind(id)==2?2.65:2.2;}
+    uint32_t family(uint32_t id)const{return nyc_traffic_road_family_for_id(id,fleet?1:0,roadFamilyMask);}
+    NYCTrafficVehicleSpec spec(uint32_t id)const{
+        const uint32_t k=kind(id),f=family(id);
+        if(k==3)return {k,UINT32_MAX,1.34,5.78,1.05,3.6,.49,6.1,8.5};
+        if(k==2)return {k,UINT32_MAX,1.08,2.30,.85,1.4,.38,2.65,10.5};
+        if(k==1)return {k,UINT32_MAX,1.04,2.25,.83,1.38,.35,2.2,11.0};
+        const auto&p=nyc15fleet::get(f);
+        // Preserve old sedan spacing exactly; use a conservative circumscribed
+        // radius for wider or longer newly admitted authored bodies.
+        const double radius=f==NYC_FLEET_SEDAN?2.2:p.extent();
+        return {k,f,p.halfX,p.halfZ,p.halfTrack,p.halfWheelbase,p.wheelRadius,radius,11.0};
+    }
+    double radius(uint32_t id)const{return spec(id).radius;}
     double gap(uint32_t a,uint32_t b)const{return std::max(spacing,radius(a)+radius(b)+3.0);}
-    double limit(uint32_t id)const{return kind(id)==3?8.5:kind(id)==2?10.5:11.0;}
+    double limit(uint32_t id)const{return spec(id).speedLimit;}
+    double accelerate(uint32_t id)const{
+        if(kind(id)==3)return .11;
+        const auto f=family(id);
+        if(f==UINT32_MAX||f==NYC_FLEET_SEDAN)return .2;
+        // NPCs remain city traffic, regardless of the player response cap.
+        return std::clamp(nyc15fleet::get(f).acceleration*.025,.14,.24);
+    }
     struct Crossing {double minX,maxX,minZ,maxZ;};
     std::array<Crossing,96> crossings{};
     size_t crossingCount=0;
@@ -281,7 +302,7 @@ struct NYCTraffic {
                 }
             }
             const double desired=std::min(limit(c.id),std::sqrt(2.0*(kind(c.id)==3?2.0:3.0)*gap));
-            velocities[i]=std::clamp(desired,c.v-.45,c.v+(kind(c.id)==3?.11:.2));
+            velocities[i]=std::clamp(desired,c.v-.45,c.v+accelerate(c.id));
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
             const auto p=pose(c);
             advances[i]*=clearFraction(p.x,p.z,p.x+l.dx*advances[i],p.z+l.dz*advances[i],radius(c.id));
@@ -721,7 +742,34 @@ extern "C" uint32_t nyc_traffic_vehicle_kind(uint32_t id,uint32_t enabled){
     return 0;
 }
 extern "C" void nyc_traffic_enable_fleet(NYCTraffic*t,uint32_t enabled){
-    if(t&&std::none_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))t->fleet=enabled!=0;
+    if(t&&t->roadFamilyMask==0&&std::none_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))t->fleet=enabled!=0;
+}
+namespace {
+constexpr uint32_t roadMask=(1u<<NYC_FLEET_GT)|(1u<<NYC_FLEET_MUSCLE)|
+    (1u<<NYC_FLEET_SUPERCAR)|(1u<<NYC_FLEET_FORMULA)|(1u<<NYC_FLEET_PICKUP);
+uint32_t stableMix(uint32_t value){
+    value ^= value>>16;value*=0x7feb352du;value^=value>>15;
+    value*=0x846ca68bu;return value^(value>>16);
+}
+}
+extern "C" uint32_t nyc_traffic_road_family_for_id(uint32_t id,uint32_t fleetEnabled,uint32_t admittedMask){
+    if(id==0||nyc_traffic_vehicle_kind(id,fleetEnabled)!=0)return UINT32_MAX;
+    // Model diversity substitutes a subset of the existing sedan pool.
+    // No increase in traffic density; taxis, SUVs and bus IDs are unchanged.
+    const uint32_t hash=stableMix(id);
+    if(hash%4!=0)return NYC_FLEET_SEDAN;
+    const uint32_t preferred=NYC_FLEET_GT+(hash/4)%5;
+    return (admittedMask&roadMask&(1u<<preferred))?preferred:uint32_t(NYC_FLEET_SEDAN);
+}
+extern "C" uint32_t nyc_traffic_configure_road_families(NYCTraffic*t,uint32_t admittedMask){
+    if(!t||(admittedMask&~roadMask)||t->stats.tick!=0||t->nextID!=1||
+       std::any_of(t->cars.begin(),t->cars.end(),[](const Car&c){return c.used;}))return 0;
+    t->roadFamilyMask=admittedMask;return 1;
+}
+extern "C" uint32_t nyc_traffic_road_family_mask(const NYCTraffic*t){return t?t->roadFamilyMask:0;}
+extern "C" uint32_t nyc_traffic_vehicle_spec(const NYCTraffic*t,uint32_t id,NYCTrafficVehicleSpec*out){
+    if(!t||!out||id==0)return 0;
+    *out=t->spec(id);return 1;
 }
 extern "C" float nyc_traffic_vehicle_radius(const NYCTraffic*t,uint32_t id){return t?float(t->radius(id)):2.2f;}
 extern "C" uint32_t nyc_traffic_route(const NYCTraffic*t,uint32_t from,uint32_t to,uint32_t*out,uint32_t capacity){
@@ -872,7 +920,7 @@ extern "C" int nyc_traffic_restore_trips(NYCTraffic*t,const uint32_t*w,uint32_t 
         t->trips=std::move(next);t->routeOwner=w[1];return 1;
     }catch(...){return 0;}
 }
-extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
+static uint32_t captureTraffic(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
     if(!t||!m||!out||capacity<cap)return 0;
     *m={t->stats.tick,t->turns,uint64_t(t->cursor),t->nextID,uint32_t(t->junctionCursor),t->stats.target};
     uint32_t n=0;
@@ -881,7 +929,7 @@ extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointM
     }
     return n;
 }
-extern "C" int nyc_traffic_restore(NYCTraffic*t,const NYCTrafficCheckpointMeta*m,const NYCTrafficCheckpointCar*rows,uint32_t n){
+static int restoreTraffic(NYCTraffic*t,const NYCTrafficCheckpointMeta*m,const NYCTrafficCheckpointCar*rows,uint32_t n){
     if(!t||!m||(!rows&&n)||n>cap||m->nextID==0||m->nextID>UINT32_MAX-cap||
        m->target>cap||m->junctionCursor>=cap||m->cursor>100000||m->tick>316224000)return 0;
     std::array<Car,cap> next{};
@@ -913,4 +961,25 @@ extern "C" int nyc_traffic_restore(NYCTraffic*t,const NYCTrafficCheckpointMeta*m
     t->stats={};t->stats.tick=m->tick;t->stats.active=n;t->stats.target=m->target;t->stats.signalizedLanes=signals;
     t->peakConcurrent=0;for(const auto&c:next)if(c.used&&c.link>=0)++t->peakConcurrent;
     return 1;
+}
+
+extern "C" uint32_t nyc_traffic_capture(const NYCTraffic*t,NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
+    if(!t||t->roadFamilyMask!=0)return 0;
+    return captureTraffic(t,m,out,capacity);
+}
+extern "C" int nyc_traffic_restore(NYCTraffic*t,const NYCTrafficCheckpointMeta*m,const NYCTrafficCheckpointCar*rows,uint32_t n){
+    if(!t||t->roadFamilyMask!=0)return 0;
+    return restoreTraffic(t,m,rows,n);
+}
+extern "C" uint32_t nyc_traffic_capture_fleet(const NYCTraffic*t,NYCTrafficFleetPolicy*policy,
+    NYCTrafficCheckpointMeta*m,NYCTrafficCheckpointCar*out,uint32_t capacity){
+    if(!t||!policy||!m||!out||capacity<cap)return 0;
+    *policy={1,t->fleet?1u:0u,t->roadFamilyMask};
+    return captureTraffic(t,m,out,capacity);
+}
+extern "C" int nyc_traffic_restore_fleet(NYCTraffic*t,const NYCTrafficFleetPolicy*policy,
+    const NYCTrafficCheckpointMeta*m,const NYCTrafficCheckpointCar*rows,uint32_t n){
+    if(!t||!policy||policy->schema!=1||policy->legacyFleetEnabled!=(t->fleet?1u:0u)||
+       policy->roadFamilyMask!=t->roadFamilyMask)return 0;
+    return restoreTraffic(t,m,rows,n);
 }
