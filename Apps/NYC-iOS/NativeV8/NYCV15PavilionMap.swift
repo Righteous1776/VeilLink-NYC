@@ -8,7 +8,7 @@ struct V15PavilionMap:View {
 
     var body:some View{
         VStack(alignment:.leading,spacing:4){
-            Text(language.text(state.room.title))
+            Text(state.directRetail ? (language == .simplifiedChinese ? "城市商店":"CITY MARKET"):language.text(state.room.title))
                 .font(.system(size:11,weight:.bold)).lineLimit(1)
                 .frame(width:width,alignment:.leading)
             Canvas{context,size in
@@ -44,7 +44,7 @@ struct V15PavilionMap:View {
                 context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))
 
                 let tour=V15PavilionTour(completed:completed,room:state.room)
-                if let target=tour.mapTarget(in:state){
+                if let target=state.directRetail ? state.navigation?.entry:tour.mapTarget(in:state){
                     let p=project(target.x,target.y)
                     let ring=Path(ellipseIn:CGRect(x:p.x-6,y:p.y-6,width:12,height:12))
                     context.stroke(ring,with:.color(.black),lineWidth:4)

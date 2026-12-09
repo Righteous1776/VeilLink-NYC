@@ -38,6 +38,7 @@ struct V12SimulationFrame {
     let camera:V12CameraSnapshot?
     let continuation:V12CheckpointState?
     var passenger:V15PassengerViewState = .disabled
+    var retailEntrance:V15RetailPortal?=nil
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -79,6 +80,8 @@ final class V12SimulationHost {
     private var weather=V12Weather()
     private var surfaceWater=V13SurfaceWater()
     private var interior:V13InteriorState?
+    private var retailPortals=V15RetailPortalIndex()
+    private var retailAssetAvailable=false
     private var interiorNotice:String?
     private var previousTimeMode:V9TimeMode = .golden
     private var cameraRig=V10CameraRig()
@@ -105,7 +108,7 @@ final class V12SimulationHost {
         precondition(timer==nil)
         guard let world else{return false}
         guard nyc_world_restore_observer(world,x,z) != 0 else{return false}
-        physics.resetAfterWorldRestore()
+        physics.resetAfterWorldRestore();retailPortals.clear()
         control.lock();inbox.reset();control.unlock()
         physicsError=nil
         return true
@@ -123,6 +126,7 @@ final class V12SimulationHost {
     func configure(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil,failure:@escaping(String)->Void){
         precondition(timer==nil && actorSimulation==nil)
         if let status=physics.configureLandmarks(directory:directory){model.journal.record("landmarkCollision",status)}
+        retailAssetAvailable=FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Environment/GPU/GPU_TEXTURE_MANIFEST.json").path)
         self.failure=failure;actorSimulation=V12ActorSimulation(directory:directory,restore:candidate ? model.continuation?.actors:nil,capturesCheckpoint:candidate,reserve:reserve)
     }
     // Retire on the owner queue after any current native step has returned.
@@ -191,7 +195,13 @@ final class V12SimulationHost {
         control.lock()
         let batch=inbox.take(epoch:epoch),p=pressure
         control.unlock()
-        if let batch {physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)}
+        if let batch {
+            physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)
+            if retailAssetAvailable,physicsError==nil{
+                let sources=batch.massing.map{V15RetailPortalSource(cell:.init(x:$0.id.x,z:$0.id.z),revision:$0.revision,vertices:$0.vertices)}
+                retailPortals.reconcile(sources,installed:retailInstalled())
+            }else{retailPortals.clear()}
+        }
         guard model.journal.accepts(epoch) else{return}
         let admitted=model.journal.waitingForResumeProof() ? 0:dt
         let frame=stepSimulation(world:world,now:now,dt:admitted,intent:model.inputSnapshot(),
@@ -262,6 +272,18 @@ final class V12SimulationHost {
         }
         let chase=cameraRig.sampleDistance(limit:distance,dt:dt)
         return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase,pitch:cameraRig.samplePitch(viewPitch,dt:dt))
+    }
+    private func retailInstalled()->Set<V15RetailPortalCell>{Set(physics.installed.map{.init(x:$0.x,z:$0.z)})}
+    private func qualifiedMarket(world:OpaquePointer,requested:String?=nil)->V15RetailPortal?{
+        guard candidate,retailAssetAvailable,physicsError==nil,interior==nil else{return nil}
+        let stats=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
+        guard walk.ready != 0,abs(walk.speed)<=0.8 else{return nil}
+        let candidates=retailPortals.candidates(x:stats.x,z:stats.z,ground:walk.groundY,installed:retailInstalled())
+        return candidates.first{portal in
+            guard requested==nil || requested==portal.id else{return false}
+            var ground:Double=0
+            return nyc_world_actor_ground(world,portal.approachX,portal.approachZ,&ground) != 0 && abs(ground-walk.groundY)<=0.4
+        }
     }
     private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,
         canMove:Bool,pressureLevel:UInt32,facadeComparison:Bool)->V12SimulationFrame? {
@@ -349,7 +371,7 @@ final class V12SimulationHost {
         // at its verified return anchor and continues streaming.
         var changedInterior=false
         if canMove,!facadeComparison,!passengerOccupied,!changedPassenger,pendingPlayerRestore==nil,active == .walk,intent.pending==nil,
-           model.takeInteriorAction(generation:intent.generation){
+           let interiorAction=model.takeInteriorAction(generation:intent.generation){
             // Existing native restore preflight includes dynamic actors, unlike
             // the simpler static spawn probe. Outdoor position stays unchanged.
             let walk=nyc_world_walk_stats(world)
@@ -371,6 +393,16 @@ final class V12SimulationHost {
                     interiorNotice=action == .amenity ? space.room.actionFeedback:nil
                     model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")
                 }
+            }else if let portalID=interiorAction.portalID{
+                if let portal=qualifiedMarket(world:world,requested:portalID),clearAnchor(){
+                    let entry=V14InteriorNavigation.mall.entry
+                    let market=V13InteriorState(room:.cafe,x:entry.x,z:entry.y,visited:4,sourceLayout:15,retailPortalID:portal.id)
+                    if market.valid,model.commitInteriorAction(generation:intent.generation,occupied:true){
+                        guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Market entry commit mismatch");return nil}
+                        interior=market;interiorNotice="City market entered";changedInterior=true
+                        model.journal.record("interior","game-assigned market portal entered with verified outdoor return anchor")
+                    }
+                }else{interiorNotice="Market entrance unavailable · approach the frontage"}
             }else if clearAnchor(){
                 if model.commitInteriorAction(generation:intent.generation,occupied:true){
                     guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior entry commit mismatch");return nil}
@@ -620,7 +652,7 @@ final class V12SimulationHost {
         let continuation:V12CheckpointState? = candidate && !passengerOccupied && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
             stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,passenger:passengerPilot?.state ?? .disabled)
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,parked:parkedSedan,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,passenger:passengerPilot?.state ?? .disabled,retailEntrance:active == .walk && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil ? qualifiedMarket(world:world):nil)
     }
 
 

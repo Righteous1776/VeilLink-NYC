@@ -283,7 +283,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     private var mobility = V10MobilityState()
     private var interiorOccupied=false
-    private var interiorRequest:UInt64?
+    private var interiorRequest:V15InteriorActionIntent?
     private var passengerRequest:UInt64?
     private var passengerTransaction=false
     private var passengerOccupied=false
@@ -349,21 +349,21 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     @Published private(set) var pavilionMapState:V13InteriorState?
     @Published private(set) var indoorRoom:V13InteriorRoom?
-    var indoorTitle:String?{indoorRoom?.title}
+    var indoorTitle:String?{pavilionMapState?.directRetail==true ? "CITY MARKET":indoorRoom?.title}
     @Published private(set) var indoorPrompt="Enter city pavilion"
     @Published private(set) var indoorVisited=0
     @Published private(set) var indoorUsed=0
     @Published private(set) var indoorNotice:String?
-    func requestInteriorAction(){
+    func requestInteriorAction(portalID:String?=nil){
         lock.lock();defer{lock.unlock()}
         guard mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction else{return}
-        passengerRequest=nil;interiorRequest=mobility.generation;mobility.release()
+        passengerRequest=nil;interiorRequest=V15InteriorActionIntent(generation:mobility.generation,portalID:portalID);mobility.release()
     }
-    func takeInteriorAction(generation:UInt64)->Bool{
+    func takeInteriorAction(generation:UInt64)->V15InteriorActionIntent?{
         lock.lock();defer{lock.unlock()}
-        guard let request=interiorRequest else{return false}
+        guard let request=interiorRequest else{return nil}
         interiorRequest=nil
-        return request==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil
+        return request.generation==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil ? request:nil
     }
     func commitInteriorAction(generation:UInt64,occupied:Bool)->Bool{
         lock.lock();defer{lock.unlock()}
@@ -375,9 +375,10 @@ final class NYCV8PreviewModel: ObservableObject {
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
     @Published private(set) var qualifiedRetail:V15RetailObservation?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false)->Bool{
+    @Published private(set) var qualifiedRetailEntrance:V15RetailEntranceEvidence?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
-        let prompt=state?.prompt ?? "Enter city pavilion"
+        let prompt=state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
         if indoorRoom != state?.room{indoorRoom=state?.room}
@@ -387,6 +388,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if indoorNotice != notice{indoorNotice=notice}
         if Self.candidateEnabled{
             if pavilionMapState != state{pavilionMapState=state}
+            if let portal=retailEntrance,state==nil,portal.valid{qualifiedRetailEntrance=V15RetailEntranceEvidence(portal:portal,epoch:receipt.epoch,frame:receipt.id,observedAt:ProcessInfo.processInfo.systemUptime)}else{qualifiedRetailEntrance=nil}
             if let state{
                 qualifiedRetail=V15RetailObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,sourceReady:retailReady,time:ProcessInfo.processInfo.systemUptime)
             }else{qualifiedRetail=nil}
@@ -837,7 +839,7 @@ private struct NYCV8SessionScreen: View {
     }
     private func padHint(_ key:String,_ label:String)->some View{V14ConsoleHint(key:key,label:label)}
     private var pavilionTourStatus:String?{
-        guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom else{return nil}
+        guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom,model.pavilionMapState?.directRetail != true else{return nil}
         let tour=V15PavilionTour(completed:map.profile.pavilionActivities,room:room)
         let progress=tr("Pavilion tour")+" \(tour.completedCount)/\(V15PavilionTour.activityCount)"
         switch tour.nextStep{
@@ -1091,7 +1093,7 @@ private struct NYCV8SessionScreen: View {
                         }
                     }else if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
-                        if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{resetInput();model.requestInteriorAction()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
+                        if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{requestContextualInterior()}label:{Text(model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
                         if let tour=pavilionTourStatus{
                             if !controllerModeActive{pavilionTourReadout(tour)}
                         }else if model.indoorTitle != nil{Text("Rooms \(model.indoorVisited)/5 · Activities \(model.indoorUsed)/5").font(.caption2).accessibilityIdentifier("nyc.interior.progress")}
@@ -2075,7 +2077,7 @@ private struct NYCV8SessionScreen: View {
                     resetInput();model.requestPassengerAction();return
                 }
                 if mode == .walk && retail.station != nil && retailEligible{openRetail();return}
-                if mode == .walk{resetInput();model.requestInteriorAction();return}
+                if mode == .walk{requestContextualInterior();return}
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
             default:break
             }
@@ -2084,6 +2086,13 @@ private struct NYCV8SessionScreen: View {
         let shoulder=held.contains(.lb)==held.contains(.rb) ? 0.0:held.contains(.rb) ? 1.0:-1.0
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
+    }
+    private func requestContextualInterior(){
+        resetInput()
+        if model.indoorRoom==nil,let evidence=model.qualifiedRetailEntrance,
+           evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()){
+            model.requestInteriorAction(portalID:evidence.portal.id)
+        }else{model.requestInteriorAction()}
     }
     private func openRetail(){
         guard retail.begin(eligible:retailEligible) else{return}
@@ -3517,7 +3526,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence)
+                            let entrance:V15RetailPortal? = {
+                                guard !self.libertyCapture,!facadeComparison,walking,!frame.passenger.aboard,
+                                      let portal=frame.retailEntrance,let approach=portal.approachCell,
+                                      readyActorCells.contains(V8CellID(x:portal.cell.x,z:portal.cell.z)),
+                                      readyActorCells.contains(V8CellID(x:approach.x,z:approach.z)) else{return nil}
+                                return portal
+                            }()
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

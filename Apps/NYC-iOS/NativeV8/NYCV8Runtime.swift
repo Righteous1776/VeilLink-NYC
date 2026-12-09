@@ -1211,7 +1211,7 @@ struct V15PavilionTour {
     }
 
     func mapTarget(in state:V13InteriorState)->SIMD2<Double>?{
-        guard state.room==room else{return nil}
+        guard state.room==room,!state.directRetail else{return nil}
         let point:SIMD2<Double>
         let expected:V13InteriorState.Interaction
         let grid=state.navigation
@@ -1339,10 +1339,13 @@ struct V13InteriorState:Codable,Equatable{
     var visited:UInt32=1
     var used:UInt32=0
     var sourceLayout:Int?=nil
+    var retailPortalID:String?=nil
+    var directRetail:Bool{retailPortalID != nil}
     var navigation:V14InteriorNavigation.Grid?{V14InteriorNavigation.grid(room,layout:sourceLayout)}
     private static let halfWidth=4.53,halfDepth=5.65
     private static let furnitureClearance=0.30
     var valid:Bool{
+        (retailPortalID.map{V15RetailID.valid($0) && $0.hasPrefix("market-") && room == .cafe && sourceLayout==15} ?? true) &&
         (sourceLayout==nil || sourceLayout==14 || sourceLayout==15) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
@@ -1387,7 +1390,8 @@ struct V13InteriorState:Codable,Equatable{
     }
     var interaction:Interaction{
         if let g=navigation{
-            if g.near(x,z,g.entry,radius:0.4){return room == .lobby ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
+            if g.near(x,z,g.entry,radius:0.4){return room == .lobby || directRetail ? .exit:.door(V13InteriorRoom(rawValue:room.rawValue-1)!)}
+            if directRetail{return g.near(x,z,g.amenity,radius:0.45) ? .amenity:.none}
             if g.near(x,z,g.exit,radius:0.55),let next=V13InteriorRoom(rawValue:room.rawValue+1){return .door(next)}
             if g.near(x,z,g.amenity,radius:0.45){return .amenity}
             return .none
