@@ -137,17 +137,42 @@ for(const source of variants.sort((a,b)=>a.lod-b.lod)){
   for(let k=0;k<3;k++){const x=point.getComponent(k);low[k]=Math.min(low[k],x);high[k]=Math.max(high[k],x);}
  }
  check(high[1]-low[1]>=0.5&&high[1]-low[1]<=3.5&&high.every((x,k)=>Number.isFinite(x)&&x-low[k]<=4),'source character bounds '+JSON.stringify({low,high}));
- const material=g.materials[p.material??0],tex=material.pbrMetallicRoughness?.baseColorTexture;
- check(tex&&(tex.texCoord??0)===0&&!tex.extensions,'base texture binding');
- const ref=g.textures[tex.index],img=g.images[ref.extensions?.KHR_texture_basisu?.source??ref.source];
- check(img.mimeType==='image/ktx2'&&img.uri===undefined,'embedded base texture');
- const image=views[img.bufferView],hash=sha(image),file='textures/'+hash+'.ktx2';
- if(!textures.has(hash)){await writeFile(path.join(out,file),image);textures.set(hash,{path:file,sha256:hash,bytes:image.length,mimeType:img.mimeType});}
+ // Measure animated support using the actual skinned mesh; no physics
+ // changes. A bounded vertical presentation adjustment is applied at runtime.
+ const floorSamples=[];
+ for(let f=0;f<frames;f++){
+  let bottom=Infinity;
+  const y=new Float32Array(jointCount*4);
+  for(let j=0;j<jointCount;j++)for(let k=0;k<4;k++)y[j*4+k]=palette.readFloatLE((f*jointCount+j)*64+(k*4+1)*4);
+  for(let i=0;i<pos.length;i++){
+   const [x,v,z]=pos[i],sum=weights[i].reduce((a,b)=>a+b,0);let height=0;
+   for(let k=0;k<4;k++){
+    const j=joints[i][k]*4,w=weights[i][k]/sum;
+    height+=(y[j]*x+y[j+1]*v+y[j+2]*z+y[j+3])*w;
+   }
+   bottom=Math.min(bottom,height);
+  }
+  check(Number.isFinite(bottom)&&Math.abs(bottom)<=0.5,'animated floor extent '+bottom);
+  floorSamples.push(bottom);
+ }
+ const material=g.materials[p.material??0],pbr=material.pbrMetallicRoughness??{};
+ async function texture(binding,required=false){
+  if(!binding){check(!required,'missing base texture');return null;}
+  check((binding.texCoord??0)===0&&!binding.extensions,'material UV binding');
+  const ref=g.textures[binding.index],img=g.images[ref.extensions?.KHR_texture_basisu?.source??ref.source];
+  check(img.mimeType==='image/ktx2'&&img.uri===undefined,'embedded material texture');
+  const image=views[img.bufferView],hash=sha(image),file='textures/'+hash+'.ktx2';
+  if(!textures.has(hash)){await writeFile(path.join(out,file),image);textures.set(hash,{path:file,sha256:hash,bytes:image.length,mimeType:img.mimeType});}
+  return hash;
+ }
+ const baseTexture=await texture(pbr.baseColorTexture,true),normalTexture=await texture(material.normalTexture),surfaceTexture=await texture(pbr.metallicRoughnessTexture);
+ const roughness=pbr.roughnessFactor??1,metallic=pbr.metallicFactor??1,normalScale=material.normalTexture?.scale??1;
+ check([roughness,metallic,normalScale].every(Number.isFinite),'material factors');
  const stem='lod'+source.lod;
  async function write(suffix,data){const name=stem+suffix;await writeFile(path.join(out,name),data);return {path:name,bytes:data.length,sha256:sha(data)};}
- const record={lod:source.lod,sourceSHA256:source.sha256,jointCount,frames,vertices:pos.length,indices:ids.length,clips,mesh:await write('.meshbin',mesh),index:await write('.indices',index),palette:await write('.palette',palette),baseTexture:hash,baseColor:material.pbrMetallicRoughness?.baseColorFactor??[1,1,1,1],min:low,max:high};
+ const record={lod:source.lod,sourceSHA256:source.sha256,jointCount,frames,vertices:pos.length,indices:ids.length,clips,mesh:await write('.meshbin',mesh),index:await write('.indices',index),palette:await write('.palette',palette),baseTexture,normalTexture,surfaceTexture,roughness,metallic,normalScale,floorSamples,baseColor:pbr.baseColorFactor??[1,1,1,1],min:low,max:high};
  records.push(record);
- console.log('V15_WALKER_RIG',JSON.stringify({lod:source.lod,jointCount,frames,triangles:ids.length/3,clips,low,high}));
+ console.log('V15_WALKER_RIG',JSON.stringify({lod:source.lod,jointCount,frames,triangles:ids.length/3,clips,low,high,normal:!!normalTexture,surface:!!surfaceTexture,floorRange:[Math.min(...floorSamples),Math.max(...floorSamples)]}));
 }
 await writeFile(path.join(out,'WALKER.json'),JSON.stringify({schema:1,records},null,2));
 await writeFile(path.join(out,'CONVERSION_MANIFEST.json'),JSON.stringify({textures:[...textures.values()]},null,2));

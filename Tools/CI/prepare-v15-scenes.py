@@ -44,7 +44,7 @@ def glb(raw, evidence):
 def extract(staging, output, mode):
     lock=json.loads(LOCK.read_text())
     require(lock["schema"]==1 and len(lock["archives"])==4, "lock schema")
-    require(mode in ("all","audio"), "mode")
+    require(mode in ("all","audio","walker"), "mode")
     require(not output.exists(), "new output required")
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -55,6 +55,8 @@ def extract(staging, output, mode):
         total=0
         for archive in lock["archives"]:
             if mode=="audio" and not archive["file"].endswith("_AUDIO.zip"):
+                continue
+            if mode=="walker" and not archive["file"].endswith("_CITY_LIFE.zip"):
                 continue
             src=staging/archive["file"]
             require(src.is_file() and not src.is_symlink(), "source archive")
@@ -71,6 +73,8 @@ def extract(staging, output, mode):
                     names.add(item.filename)
                 for asset in archive["assets"]:
                     name=asset["path"]
+                    if mode=="walker" and not name.startswith("casual-walker/"):
+                        continue
                     require(asset["license"]=="CC0-1.0","license")
                     matches=[x for x in entries if not x.is_dir() and (x.filename==name or x.filename.endswith("/"+name))]
                     require(len(matches)==1,"exact member "+name)
@@ -101,7 +105,7 @@ def extract(staging, output, mode):
                     require(not dest.exists(),"duplicate output")
                     dest.write_bytes(raw)
                     records.append({"path":str(dest.relative_to(root)),"sha256":asset["sha256"],"bytes":len(raw),"classification":classification,"license":asset["license"],"sourcePage":asset["sourcePage"]})
-        require(len(records)==(42 if mode=="all" else 1), "complete intake")
+        require(len(records)==(42 if mode=="all" else 3 if mode=="walker" else 1), "complete intake")
         if mode=="all":
             require(len(static)==18 and sum(len(a["variants"]) for a in static.values())==38,"static catalogue")
             require(sum(x["classification"]=="rigged-source-preserved" for x in records)==3,"rigged variants")

@@ -22,7 +22,7 @@ private final class V10PersonAssets{
     let index:V10PersonIndex.Person
     let authoredGait:V14GaitCurves?
     let authoredTurns:V14TurnCurves?
-    let walker:V15WalkerAsset?
+    let walker:V15WalkerFamily?
     init(device:MTLDevice,directory:URL)throws{
         let decoded=try JSONDecoder().decode(V10PersonIndex.self,from:Data(contentsOf:directory.appendingPathComponent("actors.index.json")))
         let idx=decoded.person,ri=decoded.ride
@@ -50,7 +50,7 @@ private final class V10PersonAssets{
         guard hi.vertices>0,hi.vertices<=200_000,hi.vertices%3==0,hi.bytes==hi.vertices*48 else{throw V8PackError.invalid("Helicopter layout")}
         helicopter=try load("helicopter.bin",hi.bytes,hi.sha256);helicopterVertices=hi.vertices
         index=idx;rideIndex=ri
-        walker=try? V15WalkerAsset(device:device,root:directory.appendingPathComponent("V15Walker",isDirectory:true))
+        walker=try? V15WalkerFamily(device:device,root:directory.appendingPathComponent("V15Walker",isDirectory:true))
         let root=directory.appendingPathComponent("V14Motion",isDirectory:true)
         let gaitURL=root.appendingPathComponent("GAIT.json")
         if FileManager.default.fileExists(atPath:gaitURL.path){
@@ -125,7 +125,7 @@ final class V10PersonRenderer{
         loader=V13BootstrapLoader(candidate:reserve != nil,estimate:{
             Result{
                 let base=try V13BootstrapBudget.estimate(directory:directory,files:[("actors.index.json",4),("person-mesh.bin",2),("person-poses.bin",2),("bike.bin",2),("motorcycle.bin",2),("rider-poses.bin",2),("helicopter.bin",2)])
-                return base+(FileManager.default.fileExists(atPath:directory.appendingPathComponent("V15Walker/WALKER.json").path) ? V15WalkerAsset.budget*2:0)
+                return base+(FileManager.default.fileExists(atPath:directory.appendingPathComponent("V15Walker/WALKER.json").path) ? V15WalkerFamily.budget*2:0)
             }
         },admit:nil,trackedAdmit:admission,load:{Result{try V10PersonAssets(device:device,directory:directory)}})
         _=loader.poll()
@@ -190,7 +190,7 @@ final class V10PersonRenderer{
         }
         let replacement:(Set<UInt32>,Int)
         if let walker=a.walker,let sourceWalker,mode.w<0.5{
-            replacement=sourceWalker.draw(asset:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt)
+            replacement=sourceWalker.draw(family:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt)
         }else{replacement=([],0)}
         let eligible=resident.filter{!replacement.0.contains($0.id)}
         // Elevated boarding/onboard actors retain the existing clip path;

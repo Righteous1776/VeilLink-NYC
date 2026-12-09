@@ -6,8 +6,10 @@ final class V15WalkerAsset{
     let record:V15WalkerRecord
     let mesh,index,palette:MTLBuffer
     let texture:MTLTexture
-    var bytes:Int{mesh.length+index.length+palette.length+texture.allocatedSize}
-    static let budget=12*1024*1024
+    let normal:MTLTexture?
+    let surface:MTLTexture?
+    let bytes:Int
+    static let maximumPayload=16*1024*1024
     static func read(_ url:URL,cap:Int)throws->Data{
         let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard v.isRegularFile==true,v.isSymbolicLink != true,let n=v.fileSize,n>0,n<=cap else{throw V8PackError.invalid("walker resource extent")}
@@ -15,12 +17,11 @@ final class V15WalkerAsset{
         guard data.count==n else{throw V8PackError.invalid("walker resource size")}
         return data
     }
-    init(device:MTLDevice,root:URL)throws{
-        let manifest=try JSONDecoder().decode(V15WalkerCatalogue.self,from:Self.read(root.appendingPathComponent("WALKER.json"),cap:65536))
-        guard manifest.valid,let row=manifest.records.first(where:{$0.lod==2}) else{throw V8PackError.invalid("walker catalogue")}
+    init(device:MTLDevice,root:URL,row:V15WalkerRecord,textures:V14GPUTexture.Manifest,budget:Int)throws{
+        guard row.valid,budget>0 else{throw V8PackError.invalid("walker row budget")}
         record=row
         func verified(_ p:V15WalkerPayload)throws->Data{
-            let d=try Self.read(root.appendingPathComponent(p.path),cap:Self.budget)
+            let d=try Self.read(root.appendingPathComponent(p.path),cap:Self.maximumPayload)
             guard d.count==p.bytes,SHA256.hash(data:d).map({String(format:"%02x",$0)}).joined()==p.sha256 else{throw V8PackError.invalid("walker payload digest")}
             return d
         }
@@ -46,23 +47,61 @@ final class V15WalkerAsset{
         }
         guard checked,indicesValid,matricesValid else{throw V8PackError.invalid("walker binary ABI")}
         let gpu=root.appendingPathComponent("GPU")
-        let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Self.read(gpu.appendingPathComponent("GPU_TEXTURE_MANIFEST.json"),cap:2*1024*1024))
-        try V14GPUTexture.validate(textures)
         guard let entry=textures.textures.first(where:{$0.sourceSHA256==row.baseTexture}),
-              v.count+i.count+p.count+entry.bytes<=Self.budget else{throw V8PackError.invalid("walker texture budget")}
+              v.count+i.count+p.count+entry.bytes<=budget else{throw V8PackError.invalid("walker texture budget")}
         func buffer(_ bytes:Data)throws->MTLBuffer{
             guard let result=bytes.withUnsafeBytes({raw in raw.baseAddress.flatMap{device.makeBuffer(bytes:$0,length:bytes.count,options:.storageModeShared)}}) else{throw V8PackError.invalid("walker buffer")}
             return result
         }
         let vb=try buffer(v),ib=try buffer(i),pb=try buffer(p)
-        let t=try V14GPUTexture.makeTexture(root:gpu,entry:entry,device:device,sRGB:true,byteBudget:Self.budget-vb.length-ib.length-pb.length)
-        guard vb.length+ib.length+pb.length+max(t.allocatedSize,entry.bytes)<=Self.budget else{throw V8PackError.invalid("walker allocated budget")}
-        mesh=vb;index=ib;palette=pb;texture=t
+        var resident=vb.length+ib.length+pb.length
+        let t=try V14GPUTexture.makeTexture(root:gpu,entry:entry,device:device,sRGB:true,byteBudget:budget-resident)
+        resident+=max(t.allocatedSize,entry.bytes)
+        guard resident<=budget else{throw V8PackError.invalid("walker allocated budget")}
+        func optional(_ key:String?)throws->MTLTexture?{
+            guard let key else{return nil}
+            guard let e=textures.textures.first(where:{$0.sourceSHA256==key}) else{throw V8PackError.invalid("walker material map")}
+            guard e.bytes<=budget-resident else{return nil}
+            let tex=try V14GPUTexture.makeTexture(root:gpu,entry:e,device:device,sRGB:false,byteBudget:budget-resident)
+            let count=max(tex.allocatedSize,e.bytes)
+            guard count<=budget-resident else{return nil}
+            resident+=count
+            return tex
+        }
+        let n=try optional(row.normalTexture),s=try optional(row.surfaceTexture)
+        mesh=vb;index=ib;palette=pb;texture=t;normal=n;surface=s;bytes=resident
+    }
+}
+/// Admit the lowest LOD first and only add higher variants if the same
+/// aggregate budget permits. Missing or invalid optional tiers never block
+/// the original actor renderer. No upload occurs inside draw().
+final class V15WalkerFamily{
+    static let budget=24*1024*1024
+    let variants:[Int:V15WalkerAsset]
+    let bytes:Int
+    init(device:MTLDevice,root:URL)throws{
+        let manifest=try JSONDecoder().decode(V15WalkerCatalogue.self,from:V15WalkerAsset.read(root.appendingPathComponent("WALKER.json"),cap:256*1024))
+        guard manifest.valid else{throw V8PackError.invalid("walker catalogue")}
+        let gpu=root.appendingPathComponent("GPU")
+        let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:V15WalkerAsset.read(gpu.appendingPathComponent("GPU_TEXTURE_MANIFEST.json"),cap:2*1024*1024))
+        try V14GPUTexture.validate(textures)
+        var used=0,loaded=[Int:V15WalkerAsset]()
+        for lod in [2,1,0]{
+            guard let row=manifest.records.first(where:{$0.lod==lod}) else{continue}
+            do{
+                let variant=try V15WalkerAsset(device:device,root:root,row:row,textures:textures,budget:Self.budget-used)
+                used+=variant.bytes;loaded[lod]=variant
+            }catch{print("V15_WALKER_LOD_REJECTED",lod,error)}
+        }
+        guard loaded[2] != nil,used<=Self.budget else{throw V8PackError.invalid("walker mandatory LOD")}
+        variants=loaded;bytes=used
+        print("V15_WALKER_RESIDENT",loaded.keys.sorted(),used)
     }
 }
 final class V15WalkerRenderer{
     private let pipeline:MTLRenderPipelineState
     private var motion=[UInt32:V15WalkerMotion]()
+    private var previousLOD=[UInt32:Int]()
     init(device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let v=library.makeFunction(name:"nycV15WalkerVertex"),let f=library.makeFunction(name:"nycV15WalkerFragment") else{throw V8PackError.invalid("walker shader")}
@@ -70,23 +109,35 @@ final class V15WalkerRenderer{
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
     }
-    func draw(asset:V15WalkerAsset,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],dt:Double)->(Set<UInt32>,Int){
+    func draw(family:V15WalkerFamily,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],dt:Double)->(Set<UInt32>,Int){
         let eligible=poses.filter{!$0.inTransit && abs($0.elevation)<0.001 && $0.speed<2.4}
-        let selection=V15WalkerSelection.choose(eligible.map{($0.id,hypot($0.x-Double(params.x),$0.z-Double(params.y)))},previous:Set(motion.keys))
-        motion=motion.filter{selection.contains($0.key)}
-        var instances=[SIMD4<Float>]()
-        var rendered=Set<UInt32>()
-        for pose in eligible where selection.contains(pose.id) && rendered.insert(pose.id).inserted{
+        let requests=eligible.map{V15WalkerLODPolicy.Request(id:$0.id,distance:hypot($0.x-Double(params.x),$0.z-Double(params.y)))}
+        let plan=V15WalkerLODPolicy.build(requests,previous:previousLOD,available:Set(family.variants.keys))
+        previousLOD=plan.byID
+        motion=motion.filter{plan.ids.contains($0.key)}
+        var instances=[Int:[SIMD4<Float>]](),rendered=Set<UInt32>()
+        for pose in eligible{
+            guard let lod=previousLOD[pose.id],let asset=family.variants[lod],rendered.insert(pose.id).inserted else{continue}
             var state=motion[pose.id] ?? V15WalkerMotion()
             let pair=state.sample(record:asset.record,id:pose.id,speed:pose.speed,distance:pose.distance,dt:dt)
             motion[pose.id]=state
-            instances.append(.init(Float(pose.x),Float(0.16+pose.groundOffset),Float(pose.z),Float.pi-Float(pose.heading)))
-            instances.append(pair.0);instances.append(pair.1)
+            let ground=asset.record.floor(pair)
+            let origin=SIMD4(Float(pose.x),Float(0.16+pose.groundOffset),Float(pose.z),Float.pi-Float(pose.heading))
+            instances[lod,default:[]].append(contentsOf:[origin,pair.0,.init(pair.1.x,pair.1.y,pair.1.z,ground)])
         }
-        guard !rendered.isEmpty else{return ([],0)}
-        let row=asset.record
-        var u=params,m=mode,config=SIMD4<Float>(Float(row.jointCount),row.min[1],0,0)
+        var triangles=0
+        for lod in [0,1,2]{
+            guard let asset=family.variants[lod],let batch=instances[lod],!batch.isEmpty else{continue}
+            triangles+=drawBatch(asset:asset,encoder:encoder,params:params,mode:mode,instances:batch)
+        }
+        return (rendered,triangles)
+    }
+    private func drawBatch(asset:V15WalkerAsset,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,instances:[SIMD4<Float>])->Int{
+        let row=asset.record,count=instances.count/3
+        guard count>0,count<=V15WalkerLODPolicy.maximumActors else{return 0}
+        var u=params,m=mode,config=SIMD4<Float>(Float(row.jointCount),0,0,0)
         var color=SIMD4(row.baseColor[0],row.baseColor[1],row.baseColor[2],row.baseColor[3])
+        var surface=SIMD4<Float>(row.roughness ?? 1,row.metallic ?? 0,asset.normal == nil ? 0:(row.normalScale ?? 1),asset.surface == nil ? 0:1)
         encoder.setRenderPipelineState(pipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(asset.mesh,offset:0,index:0)
         encoder.setVertexBuffer(asset.palette,offset:0,index:2)
@@ -94,13 +145,16 @@ final class V15WalkerRenderer{
         encoder.setVertexBytes(&m,length:16,index:3)
         encoder.setVertexBytes(&config,length:16,index:5)
         encoder.setFragmentTexture(asset.texture,index:0)
+        encoder.setFragmentTexture(asset.normal ?? asset.texture,index:1)
+        encoder.setFragmentTexture(asset.surface ?? asset.texture,index:2)
         encoder.setFragmentBytes(&color,length:16,index:0)
+        encoder.setFragmentBytes(&surface,length:16,index:1)
         instances.withUnsafeBufferPointer{p in
             if let base=p.baseAddress{
                 encoder.setVertexBytes(base,length:p.count*16,index:4)
-                encoder.drawIndexedPrimitives(type:.triangle,indexCount:row.indices,indexType:.uint32,indexBuffer:asset.index,indexBufferOffset:0,instanceCount:rendered.count)
+                encoder.drawIndexedPrimitives(type:.triangle,indexCount:row.indices,indexType:.uint32,indexBuffer:asset.index,indexBufferOffset:0,instanceCount:count)
             }
         }
-        return (rendered,row.triangles*rendered.count)
+        return row.triangles*count
     }
 }

@@ -25,6 +25,12 @@ struct V15WalkerRecord:Decodable{
     let lod,jointCount,frames,vertices,indices:Int
     let sourceSHA256,baseTexture:String
     let baseColor,min,max:[Float]
+    var normalTexture:String?=nil
+    var surfaceTexture:String?=nil
+    var roughness:Float?=nil
+    var metallic:Float?=nil
+    var normalScale:Float?=nil
+    var floorSamples:[Float]?=nil
     let clips:[V15WalkerClipRecord]
     let mesh,index,palette:V15WalkerPayload
     var triangles:Int{indices/3}
@@ -41,6 +47,11 @@ struct V15WalkerRecord:Decodable{
               baseColor.count==4,baseColor.allSatisfy({$0.isFinite && (0...1).contains($0)}),
               min.count==3,max.count==3,(0..<3).allSatisfy({min[$0].isFinite && max[$0].isFinite && max[$0]>min[$0] && max[$0]-min[$0]<=4}),
               (1.7...1.9).contains(max[1]-min[1]),clips.count==4,Set(clips.map{$0.name})==Set(V15WalkerClip.allCases) else{return false}
+        for value in [normalTexture,surfaceTexture].compactMap({$0}){
+            guard value.utf8.count==64,value.utf8.allSatisfy({(48...57).contains($0)||(97...102).contains($0)}) else{return false}
+        }
+        guard (0...1).contains(roughness ?? 1),(0...1).contains(metallic ?? 0),
+              (0...4).contains(normalScale ?? 1),floorSamples.map({$0.count==frames && $0.allSatisfy{$0.isFinite && abs($0)<=0.5}}) ?? true else{return false}
         var cursor=0
         for c in clips{
             guard c.start==cursor,c.count>=2,c.count<=frames-cursor,c.duration.isFinite,
@@ -49,12 +60,27 @@ struct V15WalkerRecord:Decodable{
         }
         return cursor==frames
     }
+    func floor(_ pair:(SIMD4<Float>,SIMD4<Float>))->Float{
+        guard let floorSamples else{return min[1]}
+        func at(_ p:SIMD4<Float>)->Float{
+            let a=Int(p.x),b=Int(p.y)
+            guard floorSamples.indices.contains(a),floorSamples.indices.contains(b) else{return min[1]}
+            return floorSamples[a]+(floorSamples[b]-floorSamples[a])*p.z
+        }
+        let value=at(pair.0)+(at(pair.1)-at(pair.0))*pair.0.w
+        return min[1]+Swift.max(-0.08,Swift.min(0.08,value-min[1]))
+    }
     func clip(_ name:V15WalkerClip)->V15WalkerClipRecord?{clips.first{$0.name==name}}
 }
 struct V15WalkerCatalogue:Decodable{
     let schema:Int
     let records:[V15WalkerRecord]
-    var valid:Bool{schema==1 && records.count==3 && Set(records.map{$0.lod})==[0,1,2] && records.allSatisfy{$0.valid}}
+    var valid:Bool{
+        guard schema==1,records.count==3,Set(records.map{$0.lod})==[0,1,2],records.allSatisfy({$0.valid}),let first=records.first else{return false}
+        return records.allSatisfy{row in
+            zip(row.clips,first.clips).allSatisfy{a,b in a.name==b.name && a.start==b.start && a.count==b.count && abs(a.duration-b.duration)<0.0001}
+        }
+    }
 }
 struct V15WalkerMotion {
     private(set) var current:V15WalkerClip = .idle

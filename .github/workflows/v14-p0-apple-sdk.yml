@@ -88,13 +88,19 @@ jobs:
         run: |
           python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CareProps care
           python3 Tools/CI/analyze-v15-care-navigation.py Build/NativeWorld/V15CareProps
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          artifact-ids: 16290380471
-          run-id: 48311773145
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/NativeWorld/V15Walker
+          ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
+          path: walker-staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_CITY_LIFE.zip
+          sparse-checkout-cone-mode: false
+      - name: Regenerate original three-tier walker from pinned source
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          python3 Tools/CI/prepare-v15-scenes.py walker-staging/third_party/asset_staging Build/V15WalkerIntake walker
+          node Tools/CI/convert-v15-walker.mjs Build/V15WalkerIntake/RiggedSource Build/NativeWorld/V15Walker
+          node Tools/CI/transcode-v15-transport.mjs Build/NativeWorld/V15Walker
       - name: Latest runtime resource lifecycle regression
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Hospital.swift Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime
