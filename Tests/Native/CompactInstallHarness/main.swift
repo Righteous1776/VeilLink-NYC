@@ -27,6 +27,7 @@ struct Install:Decodable{
     }
     let schema,status,sourceCompleteSHA256,sourceFaceSHA256,sourceFlatSHA256,sourceBudgetSHA256:String
     let sourceContactStorageSHA256,sourceObstacleSHA256:String
+    let contactStorageMode:String?
     let baselineDiagnosticPayloadBytes,candidatePayloadBytes,sourceVisualPayloadOmittedBytes,rawContactPayloadOmittedBytes:Int
     let categoryBytes:[String:Int]
     let files:[File]
@@ -74,13 +75,21 @@ let face=try V15FaceRoadPack(root:compact.appendingPathComponent("FaceRoads"),co
     expectedComplete:install.sourceCompleteSHA256,expectedCompact:install.sourceFaceSHA256,verify:verify)
 let flat=try V15FlatLayerPack(root:compact.appendingPathComponent("FlatLayers"),
     completeManifest:parent,expectedRevision:install.sourceFlatSHA256,verify:verify)
-let contact=try V15ContactStoragePack(root:compact.appendingPathComponent("Contacts"),
-    completeManifest:parent,expectedRevision:install.sourceContactStorageSHA256,verify:verify)
+let contact:V15ContactStoragePack?
+if install.contactStorageMode=="derived-from-road"{
+    precondition(!fm.fileExists(atPath:compact.appendingPathComponent("Contacts").path))
+    contact=nil
+}else{
+    precondition(install.contactStorageMode==nil || install.contactStorageMode=="stored")
+    contact=try V15ContactStoragePack(root:compact.appendingPathComponent("Contacts"),
+        completeManifest:parent,expectedRevision:install.sourceContactStorageSHA256,verify:verify)
+}
 let obstacles=try V15CompactNativeObstaclePack(root:compact.appendingPathComponent("Native"),
     completeManifest:parent,expectedRevision:install.sourceObstacleSHA256,verify:verify)
 let modelData=try Data(contentsOf:compact.appendingPathComponent("Budget/receipt.json"))
 let budget=try V15CombinedVisualBudget(data:modelData,expectedRevision:install.sourceBudgetSHA256,verify:verify)
-precondition(Set(flat.ids)==Set(contact.ids) && Set(contact.ids)==Set(obstacles.ids))
+precondition(Set(flat.ids)==Set(obstacles.ids))
+if let contact{precondition(Set(flat.ids)==Set(contact.ids))}
 precondition(Set(flat.ids)==Set(budget.cells.keys))
 let original=try JSONSerialization.jsonObject(with:Data(contentsOf:parent)) as! [String:Any]
 let records=original["cells"] as! [[String:Any]]
@@ -94,25 +103,31 @@ func append(_ word:UInt32,to bytes:inout Data){
 var roadCount=0,contactCount=0,flatCount=0,ground=0,air=0
 for id in flat.ids{
     var pages=0
-    guard let road=try face.visit(id,{page in
+    guard let derived=try face.deriveContact(id,receive:{page in
         precondition(page.triangles>0);pages+=1
     }) else{fatalError("compact road missing")}
-    let c=try contact.load(id)
-    precondition(road.id==id && c.id==id && road.pageCount==pages)
-    precondition(road.sourceRoadRevision==c.roadRevision && road.sourceContactRevision==c.contactRevision)
-    precondition(road.contactTriangles==c.triangles)
+    let road=derived.receipt
+    let old=source[id]!
+    precondition(road.id==id && road.pageCount==pages)
+    precondition(derived.bytes.count==road.contactTriangles*36)
+    precondition(verify(derived.bytes,old["contactSHA256"] as! String))
+    precondition(road.sourceRoadRevision==old["roadGeometrySHA256"] as! String)
+    if let contact{
+        let stored=try contact.load(id)
+        precondition(stored.id==id && stored.bytes==derived.bytes)
+        precondition(stored.roadRevision==road.sourceRoadRevision && stored.contactRevision==road.sourceContactRevision)
+    }
     let background=try flat.load(id,.context)
     let foundation=try flat.load(id,.foundation)
     let native=try obstacles.load(id,foundation:foundation)
-    precondition(native.terrainRevision==c.terrainRevision)
-    let old=source[id]!
+    precondition(native.terrainRevision==old["terrainSHA256"] as! String)
     var context=Data("NYCCTX01".utf8)
     append(UInt32(bitPattern:id.x),to:&context)
     append(UInt32(bitPattern:id.z),to:&context)
     append(UInt32(background.triangles),to:&context)
     context.append(background.expand())
     precondition(verify(context,old["contextSHA256"] as! String))
-    roadCount+=road.triangles;contactCount+=c.triangles
+    roadCount+=road.triangles;contactCount+=road.contactTriangles
     flatCount+=background.triangles+foundation.triangles
     ground+=native.ground.count;air+=native.air.count
 }
@@ -144,4 +159,11 @@ try originalObstacle.write(to:nativeFixture.appendingPathComponent(name))
 let repaired=try negative.load(first,foundation:foundation)
 let expected=try obstacles.load(first,foundation:foundation)
 precondition(repaired.originalPayload==expected.originalPayload && repaired.ground==expected.ground && repaired.air==expected.air)
+enum PageCancellation:Error{case deliberate}
+var visited=0
+rejects{_=try face.deriveContact(first,receive:{_ in visited+=1;throw PageCancellation.deliberate})}
+precondition(visited==1)
+let retry=try face.deriveContact(first)
+precondition(retry != nil && verify(retry!.bytes,source[first]!["contactSHA256"] as! String))
+print("V15 contact derivation exact all 81 cells; mode=\(install.contactStorageMode ?? "stored"), cancellation/retry PASS")
 print("V15 standalone compact install Swift verification cells=81 files=\(files.count) road=\(roadCount) contact=\(contactCount) flat=\(flatCount) groundMemberships=\(ground) airMemberships=\(air) sourceDiagnosticBytes=\(install.baselineDiagnosticPayloadBytes) candidateBytes=\(size) raw visual and contact files absent; source SHA256 reconstruction and tamper PASS")

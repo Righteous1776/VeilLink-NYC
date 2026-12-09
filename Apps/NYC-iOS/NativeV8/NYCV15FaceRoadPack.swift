@@ -286,9 +286,36 @@ final class V15FaceRoadPack{
         return p
     }
 
+    struct DerivedContact {
+        let receipt:V15FaceRoadReceipt
+        let bytes:Data
+    }
+
+    /// Reuse the exact per-page contact bytes already produced for the
+    /// source hash check. No separate contact payload is read from disk.
+    /// Neither the accumulated bytes nor the final receipt escape if a
+    /// later page/hash check or consumer callback fails.
+    func deriveContact(_ id:V8CellID,receive:(V15FaceRoadPage)throws->Void = {_ in})throws->DerivedContact?{
+        guard let row=rows[id] else{throw Invalid.manifest}
+        if row.status=="review"{return nil}
+        guard let count=row.contactTriangles,(1...131072).contains(count) else{throw Invalid.contact}
+        var bytes=Data(capacity:count*36)
+        let receipt=try readPages(id,receive:receive,contactPage:{page in
+            guard page.count%36==0,page.count<=count*36-bytes.count else{throw Invalid.contact}
+            bytes.append(page)
+        })
+        guard let receipt,receipt.contactTriangles==count,bytes.count==count*36 else{throw Invalid.contact}
+        return .init(receipt:receipt,bytes:bytes)
+    }
+
     /// Only a final receipt admits the staged page list. Callback failure,
     /// later hash failure or incomplete contact invalidates the entire cell.
     func visit(_ id:V8CellID,_ receive:(V15FaceRoadPage)throws->Void)throws->V15FaceRoadReceipt?{
+        try readPages(id,receive:receive,contactPage:{_ in})
+    }
+
+    private func readPages(_ id:V8CellID,receive:(V15FaceRoadPage)throws->Void,
+                           contactPage:(Data)throws->Void)throws->V15FaceRoadReceipt?{
         guard let row=rows[id] else{throw Invalid.manifest}
         if row.status=="review"{return nil}
         guard let list=row.pages,let geometry=row.sourceRoadGeometrySHA256,
@@ -316,6 +343,7 @@ final class V15FaceRoadPack{
                 }
             }
             worldHash.update(world);contactHash.update(ground)
+            try contactPage(ground)
             try receive(p)
             triangles+=p.triangles;vertices+=p.vertexCount;bytes+=p.bytes
         }
