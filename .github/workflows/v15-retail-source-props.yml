@@ -1,0 +1,29 @@
+name: V15 Retail Source Props
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/stage-v15-retail-props.py'
+      - '.github/workflows/v15-retail-source-props.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retail-source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/V15RetailProps
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Retail-Source-Props
+          path: Build/V15RetailProps/
+          if-no-files-found: error

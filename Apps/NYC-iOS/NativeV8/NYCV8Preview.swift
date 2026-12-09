@@ -2292,6 +2292,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var interiorLayout:Int?
     private var interiorRetailStock:V15RetailDisplayStock?
     private var interiorLodgingRoom=false
+    private var interiorSourceRetail=false
     private var cafeRetired=Set<ObjectIdentifier>()
     private var cafeReloadAfter:Double=0
     private func releaseCafe(){
@@ -3680,7 +3681,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard model.journal.accepts(epoch) else{return nil}
             return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
-        let key=V14InteriorScene.Key(room:indoor.room,layout:indoor.sourceLayout)
+        let key=V14InteriorScene.Key(room:indoor.room,layout:indoor.sourceLayout,directRetail:indoor.directRetail)
         let desired=key.active ? key:nil
         if pressure>0 || desired != requestedInterior{releaseCafe()}
         if let desired,pressure==0,environmentInteriorPipeline != nil,environmentGlassPipeline != nil,environmentGlassDepth != nil,
@@ -3706,8 +3707,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let authored=pressure==0 && desired != nil && cafeCounter?.key==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
         let retailStock=indoor.room == .cafe && indoor.sourceLayout==15 ? model.retailStockSnapshot():nil
-        if interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorLodgingRoom != indoor.lodgingRoom || interiorBuffer==nil || interiorAuthored != authored{
-            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock,lodgingRoom:indoor.lodgingRoom)
+        let sourceRetail=authored && cafeCounter?.replacesRetailEquipment==true
+        if interiorSourceRetail != sourceRetail || interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorLodgingRoom != indoor.lodgingRoom || interiorBuffer==nil || interiorAuthored != authored{
+            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock,lodgingRoom:indoor.lodgingRoom,sourceRetail:sourceRetail)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
             guard vertices.count%3==0,vertices.count/3>0,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}
@@ -3715,7 +3717,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
             }) else{model.requestTrim();return false}
-            interiorBuffer=buffer;interiorRoom=indoor.room;interiorLayout=indoor.sourceLayout;interiorRetailStock=retailStock;interiorLodgingRoom=indoor.lodgingRoom;interiorVertexCount=vertices.count;interiorAuthored=authored
+            interiorBuffer=buffer;interiorRoom=indoor.room;interiorLayout=indoor.sourceLayout;interiorRetailStock=retailStock;interiorLodgingRoom=indoor.lodgingRoom;interiorSourceRetail=sourceRetail;interiorVertexCount=vertices.count;interiorAuthored=authored
         }
         guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
               let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else{model.requestTrim();return false}

@@ -66,6 +66,22 @@ jobs:
           python3 Tools/CI/prepare-v15-scenes.py scene-audio-staging/third_party/asset_staging Build/V15SceneAudioIntake audio
           mv Build/V15SceneAudioIntake/Audio Build/NativeWorld/V15SceneAudio
           cp Build/V15SceneAudioIntake/INTAKE.json Build/NativeWorld/V15SceneAudio/INTAKE.json
+      - name: Verify converted scene artifact identity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16241322543 > /tmp/v15-scene-props.json
+          python3 -c 'import json; a=json.load(open("/tmp/v15-scene-props.json")); assert not a["expired"] and a["workflow_run"]["id"]==48213389101 and a["name"]=="NYC-V15-Scenes-Converted"'
+          gh api repos/${{ github.repository }}/actions/runs/48213389101 --jq .conclusion | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - name: Stage verified source checkout counter and espresso machine
+        run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15RetailProps
       - name: Latest runtime resource lifecycle regression
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime

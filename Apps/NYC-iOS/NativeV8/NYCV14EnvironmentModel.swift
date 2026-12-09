@@ -193,6 +193,7 @@ final class V14InteriorScene {
     struct Key:Equatable{
         let room:V13InteriorRoom
         let layout:Int?
+        var directRetail:Bool=false
         var active:Bool{layout==15 || V14InteriorAsset.Kind.choose(room,layout:layout) != nil}
     }
     private struct Site{
@@ -202,8 +203,10 @@ final class V14InteriorScene {
     let key:Key,vertices:Int
     private let sites:[Site],assets:[V14InteriorAsset.Kind:V14InteriorAsset]
     private let retailLabels:V15RetailLabelRenderer?
+    private let sourceProp:V15RetailSourceProp?
+    var replacesRetailEquipment:Bool{sourceProp != nil}
     var retailLabelTriangles:Int{retailLabels?.triangles ?? 0}
-    var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])}
+    var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])+(sourceProp?.resources ?? [])}
     init(device:MTLDevice,world:URL,key:Key)throws{
         self.key=key
         var plan=[Site]()
@@ -248,7 +251,16 @@ final class V14InteriorScene {
             guard resident<=48*1024*1024 else{throw V8PackError.invalid("interior assembly resident cap")}
             loaded[site.kind]=asset
         }
-        let count=plan.reduce(0){$0+$1.kind.vertices}
+        let candidate:V15RetailSourceProp? = {
+            guard key.layout==15,key.room == .cafe else{return nil}
+            return try? V15RetailSourceProp(device:device,world:world,kind:key.directRetail ? .checkout:.espresso,budget:48*1024*1024-resident-3*1024*1024)
+        }()
+        if let candidate,candidate.vertices/3+plan.reduce(0,{$0+$1.kind.vertices})/3<=32768{
+            sourceProp=candidate
+            resident+=candidate.resources.reduce(0){$0+$1.bytes}
+            if candidate.kind == .checkout{plan.removeAll{$0.kind == .coffee};loaded.removeValue(forKey:.coffee)}
+        }else{sourceProp=nil}
+        let count=plan.reduce(0){$0+$1.kind.vertices}+(sourceProp?.vertices ?? 0)
         guard count%3==0,count/3<=32768 else{throw V8PackError.invalid("interior assembly triangle cap")}
         sites=plan;assets=loaded;vertices=count
         if key.layout==15 && key.room == .cafe,let catalog=try? V15RetailCatalog.standard(){
@@ -266,6 +278,7 @@ final class V14InteriorScene {
             guard let asset=assets[site.kind] else{continue}
             count+=asset.draw(encoder:encoder,pipeline:pipeline,glass:glass,depth:depth,glassDepth:glassDepth,params:params,mode:mode,at:site.at,heading:site.yaw)
         }
+        count += sourceProp?.draw(encoder:encoder,pipeline:pipeline,glass:glass,depth:depth,glassDepth:glassDepth,params:params,mode:mode) ?? 0
         return count
     }
 }
