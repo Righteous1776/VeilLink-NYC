@@ -110,12 +110,15 @@ struct V15GalleryPanel:View {
             V15GalleryMetalView(layout:layout,snapshot:snapshot,failure:{
                 running=false
                 model.failRenderer()
-            })
+            },receipt:{model.acceptFrame($0)})
             .accessibilityIdentifier("nyc.v15.gallery.metal")
             VStack(alignment:.leading,spacing:4) {
                 Text(tr("GALLERY 01","展馆 01")).font(.caption.bold())
                 Text(tr("Scene tick","场景帧") + " \(snapshot.tick)")
                     .font(.system(size:9,design:.monospaced))
+                Text(model.hasCompletedFrame ? tr("GPU frame complete","GPU 已完成帧"):tr("Awaiting GPU frame","等待 GPU 帧"))
+                    .font(.system(size:9)).foregroundColor(model.hasCompletedFrame ? .mint:.orange)
+                    .accessibilityIdentifier("nyc.v15.gallery.gpuReceipt")
                 if let exhibit=snapshot.nearby {
                     Text(chinese ? exhibit.chinese:exhibit.title)
                         .font(.caption.bold())
@@ -180,7 +183,7 @@ struct V15GalleryPanel:View {
                     .font(.caption2).foregroundColor(.secondary)
             }
             if let near=snapshot.nearby {
-                Label((chinese ? near.chinese:near.title)+" · "+
+                Label((chinese ? near.chinese:near.title) + " · " +
                       (snapshot.complete ? tr("Collected","已收藏"):tr("Nearby","附近")),
                       systemImage:snapshot.complete ? "checkmark.seal.fill":"sparkle")
                     .font(.caption)

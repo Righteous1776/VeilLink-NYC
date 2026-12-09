@@ -15,6 +15,8 @@ final class V15GalleryModel:ObservableObject {
     private var identity:ObjectIdentifier?
     private var collectHeld=false
     private var renderFailed=false
+    private var frameLedger=V15GalleryFrameLedger()
+    @Published private(set) var hasCompletedFrame=false
     func load() {
         guard !attempted else{return}
         attempted=true
@@ -35,12 +37,20 @@ final class V15GalleryModel:ObservableObject {
     }
     func activate(_ value:Bool) {
         active=value && !renderFailed
+        frameLedger.reset()
+        hasCompletedFrame=false
         input.reset()
         collectHeld=false
         lastTime=nil
         runtime?.pause(!active)
         snapshot=runtime?.snapshot
         if !active {checkpoint()}
+    }
+    func acceptFrame(_ receipt:V15GalleryFrameReceipt) {
+        guard active else{return}
+        if frameLedger.consume(receipt) && !hasCompletedFrame {
+            hasCompletedFrame=true
+        }
     }
     func failRenderer() {
         renderFailed=true

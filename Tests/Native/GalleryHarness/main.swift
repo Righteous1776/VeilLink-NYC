@@ -32,6 +32,20 @@ sim.setPaused(true)
 check(sim.velocity == .zero,"pause clears input")
 sim.returnToStart()
 check(sim.profile.pose.position==layout.spawn,"return")
+for x in [-17.0,0,17.0] {
+    for z in [-25.0,0,12.0] {
+        for yaw in [-Double.pi,0,Double.pi] {
+            let camera=V15GalleryCamera.frame(pose:.init(position:.init(x:x,y:2,z:z),yaw:yaw),layout:layout)
+            check(camera.valid,"camera finite")
+        }
+    }
+}
+var ledger=V15GalleryFrameLedger()
+check(!ledger.consume(.init(submission:1,simulationTick:1,completed:false)),"failed GPU receipt")
+check(ledger.consume(.init(submission:2,simulationTick:2,completed:true)),"GPU completion")
+check(!ledger.consume(.init(submission:1,simulationTick:1,completed:true)),"stale GPU receipt")
+ledger.reset()
+check(ledger.accepted==nil,"GPU ledger reset")
 let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer {try? FileManager.default.removeItem(at:root)}
 let url=root.appendingPathComponent("gallery.json")

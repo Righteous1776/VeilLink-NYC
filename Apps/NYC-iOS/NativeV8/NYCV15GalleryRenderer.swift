@@ -20,9 +20,11 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
     private let environmentCount:Int
     private let craftCount:Int
     private var snapshot:V15GallerySnapshot
+    private let layout:V15GalleryLayout
+    private let receipt:(V15GalleryFrameReceipt)->Void
     private let flight=DispatchSemaphore(value:2)
     private(set) var drawCount:UInt64=0
-    init(view:MTKView,layout:V15GalleryLayout,snapshot:V15GallerySnapshot)throws {
+    init(view:MTKView,layout:V15GalleryLayout,snapshot:V15GallerySnapshot,receipt:@escaping(V15GalleryFrameReceipt)->Void)throws {
         guard let device=view.device,
               let queue=device.makeCommandQueue(),
               let library=device.makeDefaultLibrary(),
@@ -62,6 +64,8 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
         environmentCount=scene.vertices.count
         craftCount=vehicle.vertices.count
         self.snapshot=snapshot
+        self.layout=layout
+        self.receipt=receipt
         super.init()
     }
     func update(_ value:V15GallerySnapshot) {
@@ -69,11 +73,9 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
     }
     func mtkView(_ view:MTKView,drawableSizeWillChange size:CGSize) {}
     private func uniform(aspect:Float)->V15GalleryUniform {
-        let position=V15GalleryMesh.vector(snapshot.pose.position)
-        let yaw=Float(snapshot.pose.yaw)
-        let direction=SIMD3<Float>(sin(yaw),0,-cos(yaw))
-        let eye=position-direction*4.2+SIMD3(0,2.5,0)
-        let target=position+direction*2.4+SIMD3(0,0.2,0)
+        let camera=V15GalleryCamera.frame(pose:snapshot.pose,layout:layout)
+        let eye=V15GalleryMesh.vector(camera.eye)
+        let target=V15GalleryMesh.vector(camera.target)
         let forward=simd_normalize(target-eye)
         let right=simd_normalize(simd_cross(forward,SIMD3<Float>(0,1,0)))
         let up=simd_normalize(simd_cross(right,forward))
@@ -111,15 +113,25 @@ final class V15GalleryRenderer:NSObject,MTKViewDelegate {
         encoder.endEncoding()
         command.present(drawable)
         let gate=flight
-        command.addCompletedHandler { _ in gate.signal() }
-        command.commit()
         drawCount &+= 1
+        let submission=drawCount
+        let tick=snapshot.tick
+        let publish=receipt
+        command.addCompletedHandler { result in
+            gate.signal()
+            let finished=V15GalleryFrameReceipt(submission:submission,
+                                                simulationTick:tick,
+                                                completed:result.status == .completed)
+            DispatchQueue.main.async {publish(finished)}
+        }
+        command.commit()
     }
 }
 struct V15GalleryMetalView:UIViewRepresentable {
     let layout:V15GalleryLayout
     let snapshot:V15GallerySnapshot
     let failure:()->Void
+    let receipt:(V15GalleryFrameReceipt)->Void
     final class Coordinator {
         var renderer:V15GalleryRenderer?
     }
@@ -135,7 +147,7 @@ struct V15GalleryMetalView:UIViewRepresentable {
         view.enableSetNeedsDisplay=true
         view.framebufferOnly=true
         do {
-            let renderer=try V15GalleryRenderer(view:view,layout:layout,snapshot:snapshot)
+            let renderer=try V15GalleryRenderer(view:view,layout:layout,snapshot:snapshot,receipt:receipt)
             context.coordinator.renderer=renderer
             view.delegate=renderer
         } catch {

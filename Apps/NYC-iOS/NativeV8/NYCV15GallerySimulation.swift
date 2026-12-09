@@ -143,18 +143,18 @@ struct V15GallerySimulation {
         if yaw < -Double.pi {yaw+=2*Double.pi}
         let forward=V15GalleryVector(x:sin(yaw),y:0,z:-cos(yaw))
         let right=V15GalleryVector(x:cos(yaw),y:0,z:sin(yaw))
-        let desired=forward*input.depth+right*input.horizontal+
+        let desired=forward * input.depth + right * input.horizontal +
             V15GalleryVector(x:0,y:input.vertical,z:0)
         let target=desired.normalized*min(1,desired.length)*4.5
         velocity=velocity+(target-velocity)*min(1,dt*8)
         var position=profile.pose.position
         // Bounded axis motion; fixed step is much smaller than the thinnest pillar.
         let delta=velocity*dt
-        let px=layout.bounds.clamp(position+.init(x:delta.x,y:0,z:0))
+        let px=layout.bounds.clamp(position + .init(x:delta.x,y:0,z:0))
         if layout.clear(px) {position=px} else {velocity.x=0}
-        let py=layout.bounds.clamp(position+.init(x:0,y:delta.y,z:0))
+        let py=layout.bounds.clamp(position + .init(x:0,y:delta.y,z:0))
         if layout.clear(py) {position=py} else {velocity.y=0}
-        let pz=layout.bounds.clamp(position+.init(x:0,y:0,z:delta.z))
+        let pz=layout.bounds.clamp(position + .init(x:0,y:0,z:delta.z))
         if layout.clear(pz) {position=pz} else {velocity.z=0}
         profile.pose = .init(position:position,yaw:yaw)
         tick &+= 1
