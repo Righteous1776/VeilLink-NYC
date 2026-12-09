@@ -99,8 +99,8 @@ struct V15RetailMesh {
             box(x:x,y:y,z:z,width:width-0.045,height:0.035,depth:depth-0.06,color:board)
             box(x:front,y:y+0.01,z:z,width:0.024,height:0.058,depth:depth-0.03,color:trim)
             let product=products[level%products.count]
-            // Three display facings on each level; not an exact stock counter.
-            for dz in [-0.38,0.0,0.38]{
+            // Two display facings on each level; not an exact stock counter.
+            for dz in [-0.30,0.30]{
                 package(product,x:x,z:z+dz,base:y+0.018,facesRight:fixture.facesRight)
             }
         }
