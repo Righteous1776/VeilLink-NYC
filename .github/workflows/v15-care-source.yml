@@ -6,6 +6,7 @@ on:
     paths:
       - 'Tools/CI/stage-v15-retail-props.py'
       - '.github/workflows/v15-care-source.yml'
+      - 'Tools/CI/analyze-v15-care-navigation.py'
 permissions:
   contents: read
   actions: read
@@ -22,6 +23,7 @@ jobs:
           merge-multiple: true
           path: Build/V15SceneConverted
       - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/V15CareProps care
+      - run: python3 Tools/CI/analyze-v15-care-navigation.py Build/V15CareProps
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Care-Source
