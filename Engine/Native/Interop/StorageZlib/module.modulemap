@@ -1,0 +1,5 @@
+module NYCZlib [system] {
+    header "NYCZlib.h"
+    link "z"
+    export *
+}
