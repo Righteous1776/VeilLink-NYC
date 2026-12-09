@@ -776,6 +776,8 @@ private struct NYCV8SessionScreen: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @StateObject private var map=V10OfflineMap()
+    @StateObject private var cityPlay=V15PlayModel()
+    @State private var cityPlayOpen=false
     private var mode: V10MobilityMode { model.activeMode }
     private var driving: Bool { mode == .sedan }
     private var walking: Bool { mode == .walk }
@@ -995,7 +997,7 @@ private struct NYCV8SessionScreen: View {
     @State private var gyroAvailable=false
     @State private var gyroReady=false
     @State private var gyroReadout=SIMD2<Double>.zero
-    private var paused:Bool {phase != .active || mapOpen || settingsOpen || exporting || exportingPhoto}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -1059,6 +1061,9 @@ private struct NYCV8SessionScreen: View {
                                     .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                             }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
+                    }
+                    if V12RuntimeComposition.candidateEnabled,let snapshot=cityPlay.snapshot,!controllerModeActive{
+                        V15PlayReadout(snapshot:snapshot,catalog:cityPlay.catalog,chinese:language == .simplifiedChinese)
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
@@ -1133,8 +1138,8 @@ private struct NYCV8SessionScreen: View {
                 }
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || photoMode || environmentOpen)
-            if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !environmentOpen{
+             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen)
+            if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !cityPlayOpen && !environmentOpen{
                 // One right-edge layout reserves distinct vertical space for
                 // the ride rail and readout, including short phone landscapes.
                 VStack(alignment:.trailing,spacing:4){
@@ -1150,7 +1155,8 @@ private struct NYCV8SessionScreen: View {
         }
         }
         .background(Color.black)
-        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration()}
+        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks)}}
+        .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:model.qualifiedVisit){sample in
@@ -1158,6 +1164,9 @@ private struct NYCV8SessionScreen: View {
                 let pair=model.qualifiedRideEvidence
                 let evidence=pair?.epoch==sample.epoch && pair?.frame==sample.frame ? pair?.evidence:nil
                 map.observe(sample,passenger:evidence)
+                if V12RuntimeComposition.candidateEnabled{
+                    cityPlay.observe(sample,paused:paused,blocked:environmentOpen || photoMode || model.requestedMode != nil)
+                }
             }
         }
         .onChange(of:model.qualifiedTransit){sample in
@@ -1165,7 +1174,7 @@ private struct NYCV8SessionScreen: View {
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
-            if value != .active{environmentOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
+            if value != .active{environmentOpen=false;cityPlayOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
@@ -1190,10 +1199,15 @@ private struct NYCV8SessionScreen: View {
             if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
+            if cityPlayOpen {
+                V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},navigate:{point in
+                    map.choose(SIMD2(point.x,point.z),pose:model.mapPose);closeCityPlay()
+                }).zIndex(4)
+            }
         }
         // Touch settings own their UIKit/SwiftUI controls. The gameplay
         // zero-distance drag must not participate in their button/slider taps.
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:settingsOpen && !controllerModeActive ? .none:.all)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -1500,6 +1514,9 @@ private struct NYCV8SessionScreen: View {
                             }.accessibilityIdentifier("nyc.runtime.nextLaunch")
                         }
                         if V12RuntimeComposition.candidateEnabled{
+                             settingsAction(language == .simplifiedChinese ? "城市活动":"City activities",icon:"location.north.circle"){
+                                 resetInput(cancel:true);settingsOpen=false;model.journal.setSurfacePaused(true);cityPlayOpen=true
+                             }.accessibilityIdentifier("nyc.settings.cityPlay")
                              settingsAction("Photo mode",icon:"camera"){settingsOpen=false;resetInput(cancel:true);photoMode=true}.accessibilityIdentifier("nyc.settings.photo")
                          }
                         settingsAction("Resume saved observer",icon:"arrow.clockwise"){
@@ -2015,6 +2032,10 @@ private struct NYCV8SessionScreen: View {
         let shoulder=held.contains(.lb)==held.contains(.rb) ? 0.0:held.contains(.rb) ? 1.0:-1.0
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
+    }
+    private func closeCityPlay(){
+        resetInput(cancel:true);cityPlayOpen=false
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
     }
     private func openMap(){
         resetInput(cancel:true);V10HUDMotion.feedback()
