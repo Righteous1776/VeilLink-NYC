@@ -512,6 +512,81 @@ extern "C" uint32_t nyc_world_actor_ground(const NYCWorld*w,double x,double z,do
     if(w->groundAt(x,z,y)!=NYC_DRIVE_CLEAR)return NYC_ACTOR_GROUND_UNKNOWN;
     *height=y;return NYC_ACTOR_GROUND_SURVEYED;
 }
+namespace {
+constexpr double busFramePi=3.14159265358979323846;
+constexpr double busHalfTrack=1.05,busHalfWheelbase=3.6;
+constexpr double busMaxGrade=.45,busMaxResidual=.18;
+
+bool busFrameValid(const NYCBusFrame&frame){
+    if(frame.mode<NYC_BUS_FRAME_LEGACY||frame.mode>NYC_BUS_FRAME_LEVEL)return false;
+    for(double v:{frame.x,frame.y,frame.z,frame.heading,frame.pitch,frame.roll,frame.residual})
+        if(!std::isfinite(v))return false;
+    if(std::abs(frame.x)>worldLimit||std::abs(frame.z)>worldLimit||
+       std::abs(frame.y)>10000||std::abs(frame.heading)>busFramePi+.001||
+       std::abs(frame.pitch)>std::atan(busMaxGrade)||std::abs(frame.roll)>std::atan(busMaxGrade)||
+       frame.residual<0||frame.residual>busMaxResidual)return false;
+    if(frame.mode!=NYC_BUS_FRAME_SURVEYED&&(frame.pitch!=0||frame.roll!=0||frame.residual!=0))return false;
+    if(frame.mode==NYC_BUS_FRAME_LEGACY&&frame.y!=0)return false;
+    return true;
+}
+
+NYCBusPoint busTransform(const NYCBusFrame&frame,double x,double y,double z){
+    const double cp=std::cos(frame.pitch),sp=std::sin(frame.pitch);
+    const double cr=std::cos(frame.roll),sr=std::sin(frame.roll);
+    const double py=y*cp+z*sp,pz=z*cp-y*sp;
+    const double rx=x*cr-py*sr,ry=py*cr+x*sr;
+    const double yaw=busFramePi-frame.heading,cs=std::cos(yaw),sn=std::sin(yaw);
+    return {frame.x+rx*cs+pz*sn,frame.y+ry,frame.z-rx*sn+pz*cs};
+}
+}
+extern "C" uint32_t nyc_world_bus_frame(const NYCWorld*w,double x,double z,double heading,NYCBusFrame*out){
+    if(!w||!out||!std::isfinite(heading)||std::abs(heading)>busFramePi+.001)
+        return NYC_BUS_FRAME_UNKNOWN;
+    double center=0;
+    const auto domain=nyc_world_actor_ground(w,x,z,&center);
+    if(domain==NYC_ACTOR_GROUND_UNKNOWN)return NYC_BUS_FRAME_UNKNOWN;
+    NYCBusFrame frame{x,center,z,heading,0,0,0,
+        domain==NYC_ACTOR_GROUND_LEGACY?NYC_BUS_FRAME_LEGACY:NYC_BUS_FRAME_LEVEL};
+    if(domain==NYC_ACTOR_GROUND_SURVEYED){
+        const double a=busFramePi-heading,cs=std::cos(a),sn=std::sin(a);
+        auto contact=[&](double lx,double lz,double&y){
+            return nyc_world_actor_ground(w,x+lx*cs+lz*sn,z-lx*sn+lz*cs,&y)==NYC_ACTOR_GROUND_SURVEYED;
+        };
+        double lf=0,rf=0,lr=0,rr=0;
+        if(!contact(-busHalfTrack,busHalfWheelbase,lf)||
+           !contact(busHalfTrack,busHalfWheelbase,rf)||
+           !contact(-busHalfTrack,-busHalfWheelbase,lr)||
+           !contact(busHalfTrack,-busHalfWheelbase,rr))
+            return NYC_BUS_FRAME_UNKNOWN;
+        const double mean=(lf+rf+lr+rr)/4;
+        const double forward=(lf+rf-lr-rr)/(4*busHalfWheelbase);
+        const double lateral=(rf+rr-lf-lr)/(4*busHalfTrack);
+        const double p=forward*busHalfWheelbase,q=lateral*busHalfTrack;
+        const double residual=std::max({std::abs(center-mean),
+            std::abs(lf-(mean+p-q)),std::abs(rf-(mean+p+q)),
+            std::abs(lr-(mean-p-q)),std::abs(rr-(mean-p+q))});
+        if(std::abs(forward)<=busMaxGrade&&std::abs(lateral)<=busMaxGrade&&residual<=busMaxResidual){
+            frame.y=mean;
+            frame.pitch=std::atan(forward);
+            frame.roll=std::atan(lateral);
+            frame.residual=residual;
+            frame.mode=NYC_BUS_FRAME_SURVEYED;
+        }
+    }
+    if(!busFrameValid(frame))return NYC_BUS_FRAME_UNKNOWN;
+    *out=frame;
+    return frame.mode;
+}
+extern "C" uint32_t nyc_bus_frame_point(const NYCBusFrame*frame,double x,double y,double z,NYCBusPoint*out){
+    if(!frame||!out||!busFrameValid(*frame)||
+       !std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||
+       std::abs(x)>16||std::abs(y)>16||std::abs(z)>16)return 0;
+    const auto point=busTransform(*frame,x,y,z);
+    if(std::abs(point.x)>worldLimit||std::abs(point.z)>worldLimit||std::abs(point.y)>10016)return 0;
+    *out=point;
+    return 1;
+}
+
 extern "C" NYCDriveStats nyc_world_probe_drive(const NYCWorld*w,double x,double z){
     NYCDriveStats result{};
     result.blocked=NYC_DRIVE_WAITING;
@@ -841,26 +916,31 @@ uint32_t passengerGroundPath(const NYCWorld*w,double ax,double az,double bx,doub
     }
     return NYC_DRIVE_CLEAR;
 }
-uint32_t passengerFloor(const NYCWorld*w,const NYCTransitPassengerPose*p,double&floor){
+struct PassengerAnchors {
+    NYCBusFrame frame{};
+    NYCBusPoint seat{},door{};
+};
+uint32_t passengerAnchors(const NYCWorld*w,const NYCTransitPassengerPose*p,PassengerAnchors&anchors){
+    if(nyc_world_bus_frame(w,p->x,p->z,p->heading,&anchors.frame)==NYC_BUS_FRAME_UNKNOWN)
+        return NYC_DRIVE_WAITING;
+    const double sx=p->seat%2==0?-.10:.10,sz=-4.55+.70*p->seat;
+    if(!nyc_bus_frame_point(&anchors.frame,sx,cabinFloor,sz,&anchors.seat)||
+       !nyc_bus_frame_point(&anchors.frame,-1.45,cabinFloor,4.86,&anchors.door))
+        return NYC_DRIVE_NO_GROUND;
     double surface=0,seatGround=0;
-    const auto status=w->check(p->seatX,p->seatZ,seatGround,passengerRadius);
+    const auto status=w->check(anchors.seat.x,anchors.seat.z,seatGround,passengerRadius);
     if(status!=NYC_DRIVE_CLEAR)return status;
     if(w->groundAt(p->x,p->z,surface)!=NYC_DRIVE_CLEAR)return NYC_DRIVE_WAITING;
-    // The bus mesh uses the actor center's contact height; keep the
-    // passenger's cabin floor in that same vertical reference.
-    double actorY=0;
-    const auto ground=nyc_world_actor_ground(w,p->x,p->z,&actorY);
-    if(ground==NYC_ACTOR_GROUND_UNKNOWN)return NYC_DRIVE_NO_GROUND;
-    if(std::abs(surface-seatGround)>2.0)return NYC_DRIVE_NO_GROUND;
-    floor=actorY+cabinFloor;
+    if(std::abs(surface-seatGround)>2.0||
+       std::abs(anchors.seat.y-seatGround)>2.0)return NYC_DRIVE_NO_GROUND;
     return NYC_DRIVE_CLEAR;
 }
-void installPassenger(NYCWorld*w,const NYCTransitPassengerPose*p,double floor){
+void installPassenger(NYCWorld*w,const NYCTransitPassengerPose*p,const PassengerAnchors&anchors){
     w->passenger={p->token,p->tick,p->actor,p->seat,p->originLane,p->destinationLane,p->x,p->z,p->heading};
-    w->stats.x=p->seatX;w->stats.z=p->seatZ;
+    w->stats.x=anchors.seat.x;w->stats.z=anchors.seat.z;
     w->stats.vx=std::sin(p->heading)*p->speed;
     w->stats.vz=-std::cos(p->heading)*p->speed;
-    w->walk.heading=p->heading;w->walk.groundY=floor;
+    w->walk.heading=p->heading;w->walk.groundY=anchors.seat.y;
     w->walk.speed=0;w->walk.ready=1;w->walk.blocked=NYC_DRIVE_CLEAR;
     w->walkAccumulator=0;
     w->plan();
@@ -876,31 +956,34 @@ extern "C" uint32_t nyc_world_passenger_attach(NYCWorld*w,const NYCTransitPassen
         return NYC_DRIVE_COLLISION;
     const int bus=ownBus(w,p);
     if(bus<0)return NYC_DRIVE_WAITING;
+    PassengerAnchors anchors;
+    auto status=passengerAnchors(w,p,anchors);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    if(std::hypot(w->stats.x-anchors.door.x,w->stats.z-anchors.door.z)>2.0)return NYC_DRIVE_COLLISION;
     double y=0;
-    auto status=passengerGroundPath(w,w->stats.x,w->stats.z,p->doorX,p->doorZ,bus,true,y);
+    status=passengerGroundPath(w,w->stats.x,w->stats.z,anchors.door.x,anchors.door.z,bus,true,y);
     if(status!=NYC_DRIVE_CLEAR)return status;
-    status=passengerGroundPath(w,p->doorX,p->doorZ,p->seatX,p->seatZ,bus,false,y);
+    status=passengerGroundPath(w,anchors.door.x,anchors.door.z,anchors.seat.x,anchors.seat.z,bus,false,y);
     if(status!=NYC_DRIVE_CLEAR)return status;
-    double floor=0;
-    status=passengerFloor(w,p,floor);
-    if(status!=NYC_DRIVE_CLEAR)return status;
-    if(apply)installPassenger(w,p,floor);
+    if(apply)installPassenger(w,p,anchors);
     return NYC_DRIVE_CLEAR;
 }
 extern "C" uint32_t nyc_world_passenger_follow(NYCWorld*w,const NYCTransitPassengerPose*p,uint32_t apply){
     if(!w||!passengerPoseValid(p)||apply>1||!supportMatches(w,p)||p->tick<w->passenger.tick)
         return NYC_DRIVE_COLLISION;
     const auto elapsed=p->tick-w->passenger.tick;
-    const double distance=std::hypot(p->seatX-w->stats.x,p->seatZ-w->stats.z);
+    if(elapsed>2||std::hypot(p->x-w->passenger.centerX,p->z-w->passenger.centerZ)>4.0*double(elapsed)+.001)
+        return NYC_DRIVE_COLLISION;
+    PassengerAnchors anchors;
+    const auto status=passengerAnchors(w,p,anchors);
+    if(status!=NYC_DRIVE_CLEAR)return status;
+    const double distance=std::hypot(anchors.seat.x-w->stats.x,anchors.seat.z-w->stats.z);
     // Native traffic advances in 0.1s quanta. No stale jump or teleport.
     // Same-tick readbacks must agree with the installed seat position.
     if((elapsed==0&&distance>.001)||elapsed>2||distance>4.0*double(elapsed)+.001)
         return NYC_DRIVE_COLLISION;
-    double floor=0;
-    const auto status=passengerFloor(w,p,floor);
-    if(status!=NYC_DRIVE_CLEAR)return status;
     if(apply){
-        installPassenger(w,p,floor);
+        installPassenger(w,p,anchors);
         w->stats.tick+=elapsed;
     }
     return NYC_DRIVE_CLEAR;
@@ -909,17 +992,22 @@ extern "C" uint32_t nyc_world_passenger_exit(NYCWorld*w,const NYCTransitPassenge
     if(!w||!passengerPoseValid(p)||apply>1||!supportMatches(w,p)||
        p->tick!=w->passenger.tick||!passengerOpen(p)||
        !std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit||
-       std::hypot(x-p->doorX,z-p->doorZ)>2.5||
-       std::hypot(w->stats.x-p->seatX,w->stats.z-p->seatZ)>.001)
+       std::hypot(x-p->doorX,z-p->doorZ)>2.5)
+        return NYC_DRIVE_COLLISION;
+    PassengerAnchors anchors;
+    const auto admission=passengerAnchors(w,p,anchors);
+    if(admission!=NYC_DRIVE_CLEAR)return admission;
+    if(std::hypot(x-anchors.door.x,z-anchors.door.z)>2.5||
+       std::hypot(w->stats.x-anchors.seat.x,w->stats.z-anchors.seat.z)>.001)
         return NYC_DRIVE_COLLISION;
     if(pointBoxGap(x,z,p->x,p->z,piPassenger-p->heading,bodyHalfX,bodyHalfZ)<passengerRadius)
         return NYC_DRIVE_COLLISION;
     const int bus=ownBus(w,p);
     if(bus<0)return NYC_DRIVE_WAITING;
     double y=0;
-    auto status=passengerGroundPath(w,p->seatX,p->seatZ,p->doorX,p->doorZ,bus,false,y);
+    auto status=passengerGroundPath(w,anchors.seat.x,anchors.seat.z,anchors.door.x,anchors.door.z,bus,false,y);
     if(status!=NYC_DRIVE_CLEAR)return status;
-    status=passengerGroundPath(w,p->doorX,p->doorZ,x,z,bus,true,y);
+    status=passengerGroundPath(w,anchors.door.x,anchors.door.z,x,z,bus,true,y);
     if(status!=NYC_DRIVE_CLEAR)return status;
     if(apply){
         w->passenger={};

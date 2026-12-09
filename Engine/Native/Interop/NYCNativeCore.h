@@ -75,6 +75,20 @@ NYCDriveStats nyc_world_probe_drive(const NYCWorld *world,double x,double z);
 enum { NYC_ACTOR_GROUND_UNKNOWN=0, NYC_ACTOR_GROUND_LEGACY=1, NYC_ACTOR_GROUND_SURVEYED=2 };
 uint32_t nyc_world_has_surveyed_ground(const NYCWorld *world);
 uint32_t nyc_world_actor_ground(const NYCWorld *world,double x,double z,double *height);
+// Shared bus support frame: world coordinates in metres, model +Z forward.
+// A surveyed frame is admitted from four contacts and center; legacy and
+// supported-but-nonplanar surfaces use an explicitly classified level frame.
+enum {
+    NYC_BUS_FRAME_UNKNOWN=0, NYC_BUS_FRAME_LEGACY=1,
+    NYC_BUS_FRAME_SURVEYED=2, NYC_BUS_FRAME_LEVEL=3
+};
+typedef struct {
+    double x,y,z,heading,pitch,roll,residual;
+    uint32_t mode;
+} NYCBusFrame;
+typedef struct {double x,y,z;} NYCBusPoint;
+uint32_t nyc_world_bus_frame(const NYCWorld *world,double x,double z,double heading,NYCBusFrame *out);
+uint32_t nyc_bus_frame_point(const NYCBusFrame *frame,double localX,double localY,double localZ,NYCBusPoint *out);
 // Check current observer position, including helicopter rotor clearance.
 uint32_t nyc_world_probe_spawn(const NYCWorld *world,uint32_t helicopter,double radius);
 typedef struct { double heading,speed,groundY,distance; uint32_t blocked,ready; } NYCWalkStats;

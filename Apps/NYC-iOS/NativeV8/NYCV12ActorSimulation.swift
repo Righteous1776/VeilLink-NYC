@@ -207,10 +207,20 @@ struct V12ActorPresentation {
         }
         var heights=[UInt32:Float]()
         var supports=[UInt32:V15TrafficSurface]()
+        var busFrames=[UInt32:NYCBusFrame]()
         let visibleTraffic=traffic.filter{p in
             guard let y=sample(Double(p.x),Double(p.z)) else{return false}
-            heights[p.id]=Float(y)
             let kind=nyc_traffic_vehicle_kind(p.id,fleetEnabled ? 1:0)
+            if kind==3{
+                var frame=NYCBusFrame()
+                guard nyc_world_bus_frame(world,Double(p.x),Double(p.z),Double(p.heading),&frame) != 0 else{return false}
+                busFrames[p.id]=frame
+                heights[p.id]=Float(frame.y)
+                let support=V15TrafficSurface(center:y,pitch:frame.pitch,roll:frame.roll,residual:frame.residual,supportHeight:frame.y)
+                if support.valid{supports[p.id]=support}
+                return true
+            }
+            heights[p.id]=Float(y)
             if let footprint=V15TrafficSurface.Footprint.source(kind:kind){
                 let fit=V15TrafficSurface.assess(position:SIMD2(Double(p.x),Double(p.z)),heading:Double(p.heading),footprint:footprint){point in
                     var h=0.0
@@ -223,8 +233,23 @@ struct V12ActorPresentation {
         let visiblePeople=pedestrians.compactMap{p -> V12PedestrianPose? in
             var q=p
             if let bus=p.supportBusID {
-                guard let h=heights[bus] else{return nil}
-                q.groundOffset=Double(h)
+                guard var frame=busFrames[bus] else{return nil}
+                let yaw=Double.pi-frame.heading,cs=cos(yaw),sn=sin(yaw)
+                let dx=p.x-frame.x,dz=p.z-frame.z
+                let lx=dx*cs-dz*sn,lz=dx*sn+dz*cs
+                var point=NYCBusPoint()
+                guard nyc_bus_frame_point(&frame,lx,0.49,lz,&point) != 0 else{return nil}
+                let blend=max(0,min(1,p.supportBlend))
+                let ground:Double
+                if blend>=1{ground=point.y}
+                else{
+                    guard let base=sample(p.x,p.z) else{return nil}
+                    ground=base+(point.y-base)*blend
+                }
+                q = .init(id:p.id,x:p.x+(point.x-p.x)*blend,z:p.z+(point.z-p.z)*blend,
+                          heading:p.heading,speed:p.speed,distance:p.distance,
+                          elevation:p.elevation,inTransit:p.inTransit,
+                          groundOffset:ground-p.elevation,supportBusID:bus,supportBlend:blend)
             }else{
                 guard let h=sample(p.x,p.z) else{return nil}
                 q.groundOffset=h

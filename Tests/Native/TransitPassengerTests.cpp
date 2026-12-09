@@ -105,9 +105,20 @@ void installDynamics(NYCWorld*w,const NYCTrafficPose&p,const std::vector<NYCDyna
 void verifyGroundedSeat(NYCWorld*w,const NYCTransitPassengerPose&p,bool slope){
     const auto stats=nyc_world_stats(w);
     const auto walk=nyc_world_walk_stats(w);
-    assert(std::abs(stats.x-p.seatX)<1e-7);
-    assert(std::abs(stats.z-p.seatZ)<1e-7);
-    assert(std::abs(walk.groundY-(height(p.x,p.z,slope)+.49))<.0001);
+    NYCBusFrame frame{};
+    const auto mode=nyc_world_bus_frame(w,p.x,p.z,p.heading,&frame);
+    assert(mode==(slope?NYC_BUS_FRAME_SURVEYED:NYC_BUS_FRAME_LEGACY));
+    NYCBusPoint seat{};
+    assert(nyc_bus_frame_point(&frame,p.seat%2==0?-.10:.10,.49,-4.55+.70*p.seat,&seat));
+    assert(std::abs(stats.x-seat.x)<1e-7);
+    assert(std::abs(stats.z-seat.z)<1e-7);
+    assert(std::abs(walk.groundY-seat.y)<.0001);
+    if(!slope)assert(std::abs(seat.y-.49)<1e-7);
+    else{
+        assert(std::abs(frame.pitch)+std::abs(frame.roll)>.01);
+        assert(std::abs(frame.y-height(p.x,p.z,true))<.0001);
+        assert(std::abs(seat.y-(frame.y+.49))>.00001);
+    }
     assert(walk.speed==0&&walk.ready==1&&walk.blocked==NYC_DRIVE_CLEAR);
     assert(std::abs(std::hypot(stats.vx,stats.vz)-p.speed)<.0001);
     assert(nyc_world_passenger_token(w)==p.token);
@@ -159,7 +170,11 @@ void boardAndRide(bool slope,uint32_t slot){
         const auto actualSeat=anchor(actual,slot%2==0?-.10:.10,-4.55+.70*slot);
         assert(a.distance(actualSeat)<1e-6);
         installDynamics(world.get(),actual);
-        const int cx=int(std::floor(lease.seatX/64)),cz=int(std::floor(lease.seatZ/64));
+        NYCBusFrame frame{};
+        NYCBusPoint seat{};
+        assert(nyc_world_bus_frame(world.get(),lease.x,lease.z,lease.heading,&frame));
+        assert(nyc_bus_frame_point(&frame,slot%2==0?-.10:.10,.49,-4.55+.70*slot,&seat));
+        const int cx=int(std::floor(seat.x/64)),cz=int(std::floor(seat.z/64));
         traversed.emplace(cx,cz);
         if(lease.speed>2&&!heldMissingGround){
             // Stop the native simulation while a cell is unavailable.
@@ -222,6 +237,45 @@ void boardAndRide(bool slope,uint32_t slot){
              <<" slot="<<slot<<" cells="<<traversed.size()<<" PASS\n";
 }
 
+void busFrameContract(){
+    World world(nyc_world_create(),nyc_world_destroy);
+    assert(world);
+    NYCBusFrame sentinel{123,456,789,0,0,0,0,NYC_BUS_FRAME_LEGACY};
+    assert(nyc_world_bus_frame(world.get(),10,10,0,&sentinel)==NYC_BUS_FRAME_UNKNOWN);
+    assert(sentinel.x==123&&sentinel.y==456);
+    installDistrict(world.get(),true);
+    for(double heading=-pi;heading<=pi;heading+=.05){
+        NYCBusFrame frame{};
+        assert(nyc_world_bus_frame(world.get(),20,30,heading,&frame)==NYC_BUS_FRAME_SURVEYED);
+        const double angle=pi-heading;
+        assert(std::abs(std::tan(frame.pitch)-(.015*std::sin(angle)+.04*std::cos(angle)))<.00001);
+        assert(std::abs(std::tan(frame.roll)-(.015*std::cos(angle)-.04*std::sin(angle)))<.00001);
+        assert(std::abs(frame.y-height(20,30,true))<.0001);
+        for(unsigned i=0;i<12;++i){
+            const double x=i%2==0?-.10:.10,z=-4.55+.70*i;
+            NYCBusPoint point{},center{};
+            assert(nyc_bus_frame_point(&frame,x,.49,z,&point));
+            assert(nyc_bus_frame_point(&frame,0,0,0,&center));
+            const double d2=(point.x-center.x)*(point.x-center.x)+(point.y-center.y)*(point.y-center.y)+(point.z-center.z)*(point.z-center.z);
+            assert(std::abs(d2-(x*x+.49*.49+z*z))<1e-8);
+        }
+        NYCBusPoint invalid{1,2,3};
+        assert(!nyc_bus_frame_point(&frame,17,0,0,&invalid));
+        assert(invalid.x==1&&invalid.y==2&&invalid.z==3);
+    }
+    // A center inside a surveyed cell cannot borrow missing front-wheel data.
+    nyc_world_remove_physics_cell(world.get(),1,0);
+    NYCBusFrame frame{};
+    assert(nyc_world_bus_frame(world.get(),63,32,pi/2,&frame)==NYC_BUS_FRAME_UNKNOWN);
+    installCell(world.get(),1,0,true);
+    assert(nyc_world_bus_frame(world.get(),63,32,pi/2,&frame)==NYC_BUS_FRAME_SURVEYED);
+    auto malformed=frame;
+    malformed.pitch=std::numeric_limits<double>::quiet_NaN();
+    NYCBusPoint point{};
+    assert(!nyc_bus_frame_point(&malformed,0,0,0,&point));
+    std::cout<<"V15 shared bus frame: signed slopes, rigid local anchors and streamed edge PASS\n";
+}
+
 void rollbackAndRestore(){
     auto traffic=makeLoop();
     const auto departure=waitForOpenDeparture(traffic.get(),0);
@@ -273,6 +327,7 @@ void legacyDenied(){
 int main(){
     boardAndRide(false,11);
     boardAndRide(true,0);
+    busFrameContract();
     rollbackAndRestore();
     legacyDenied();
     std::cout<<"V15 native traffic/world passenger combined regression PASS\n";
