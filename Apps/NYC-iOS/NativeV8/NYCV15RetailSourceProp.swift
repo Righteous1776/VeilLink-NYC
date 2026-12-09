@@ -7,11 +7,14 @@ import CryptoKit
 final class V15RetailSourceProp {
     enum Kind:String {
         case checkout="checkout-counter",espresso="espresso-machine",aid="first-aid-kit"
+        case corridor="hospital-corridor-straight",junction="hospital-corridor-end-doors",ward="hospital-ward"
+        var hospital:V15HospitalRoom?{V15HospitalRoom(rawValue:rawValue)}
         var pin:String{
             switch self{
             case .checkout:return "ff14ef70d30827703197525d0917a03e88b2cff07de6559e04b99f77cb21bd92"
             case .espresso:return "b306a8822cbe9ef4017a9007906843e89586aacd6824324103317428defd991d"
             case .aid:return "6ab3bca60737f897f6e671154341c72e3c806e661e6407a47833927645be59e8"
+            case .corridor,.junction,.ward:return hospital!.pin
             }
         }
         var envelope:SIMD3<Float>{
@@ -19,6 +22,7 @@ final class V15RetailSourceProp {
             case .checkout:return .init(1.20,0.958,0.772)
             case .espresso:return .init(0.48,0.58,0.48)
             case .aid:return .init(0.38,0.30,0.18)
+            case .corridor,.junction,.ward:return .init(20,20,20)
             }
         }
         var base:Float{self == .aid ? V15CareAccess.mountHeight:self == .espresso ? 0.958:0}
@@ -71,14 +75,17 @@ final class V15RetailSourceProp {
     }
     init(device:MTLDevice,world:URL,kind:Kind,budget:Int)throws{
         self.kind=kind
-        let root=world.appendingPathComponent(kind == .aid ? "V15AidProps":"V15RetailProps",isDirectory:true)
+        let root=world.appendingPathComponent(kind.hospital != nil ? "V15CareProps":kind == .aid ? "V15AidProps":"V15RetailProps",isDirectory:true)
         let manifest=try JSONDecoder().decode(Catalogue.self,from:Self.read(root.appendingPathComponent("PROPS.json"),cap:256*1024))
-        guard manifest.schema==1,manifest.sourceRun==48213389101,manifest.rows.count==(kind == .aid ? 1:2),
+        guard manifest.schema==1,manifest.sourceRun==48213389101,manifest.rows.count==(kind.hospital != nil ? 4:kind == .aid ? 1:2),
               let row=manifest.rows.first(where:{$0.id==kind.rawValue}),
               row.sourceSHA256==kind.pin,row.path==kind.rawValue+".meshbin",
               row.vertices>0,row.vertices%3==0,row.vertices<=393216,row.bytes==row.vertices*32,
               row.min.count==3,row.max.count==3,!row.parts.isEmpty,row.parts.count<=256,
               !row.materials.isEmpty,row.materials.count<=64 else{throw V8PackError.invalid("V15 prop manifest")}
+        if let hospital=kind.hospital{
+            guard let grid=V15HospitalCatalogue.installed?.grid(hospital),grid.geometrySHA256==row.sha256,row.vertices==hospital.triangles*3 else{throw V8PackError.invalid("hospital geometry/navigation identity")}
+        }
         self.row=row
         let low=SIMD3(row.min[0],row.min[1],row.min[2]),high=SIMD3(row.max[0],row.max[1],row.max[2])
         let extent=high-low
@@ -91,7 +98,7 @@ final class V15RetailSourceProp {
         scale=fitted
         let cx=(low.x+high.x)/2*fitted,cz=(low.z+high.z)/2*fitted
         let c=cos(kind.yaw),sn=sin(kind.yaw)
-        origin=SIMD3(kind.center.x-cx*c-cz*sn,kind.base-low.y*fitted,kind.center.y+cx*sn-cz*c)
+        origin=kind.hospital != nil ? .zero:SIMD3(kind.center.x-cx*c-cz*sn,kind.base-low.y*fitted,kind.center.y+cx*sn-cz*c)
         var cursor=0
         for p in row.parts{
             guard p.first==cursor,p.count>0,p.count%3==0,p.count<=row.vertices-cursor,row.materials.indices.contains(p.material) else{

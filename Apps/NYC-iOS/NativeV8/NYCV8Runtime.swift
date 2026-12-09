@@ -1211,7 +1211,7 @@ struct V15PavilionTour {
     }
 
     func mapTarget(in state:V13InteriorState)->SIMD2<Double>?{
-        guard state.room==room,!state.directRetail,state.lodging==nil else{return nil}
+        guard state.room==room,!state.directRetail,state.lodging==nil,state.hospitalRoom==nil else{return nil}
         let point:SIMD2<Double>
         let expected:V13InteriorState.Interaction
         let grid=state.navigation
@@ -1333,7 +1333,7 @@ enum V14InteriorNavigation {
 }
 
 struct V13InteriorState:Codable,Equatable{
-    enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,lodging(V15LodgingAction),none}
+    enum Interaction:Equatable{case exit,door(V13InteriorRoom),amenity,lodging(V15LodgingAction),hospital(V15HospitalAction),none}
     var room:V13InteriorRoom = .lobby
     var x:Double=0,z:Double=4.8
     var visited:UInt32=1
@@ -1341,18 +1341,22 @@ struct V13InteriorState:Codable,Equatable{
     var sourceLayout:Int?=nil
     var retailPortalID:String?=nil
     var lodging:V15LodgingStay?=nil
+    var hospitalRoom:V15HospitalRoom?=nil
+    var hospitalGrid:V15HospitalGrid?{hospitalRoom.flatMap{V15HospitalCatalogue.installed?.grid($0)}}
     var lodgingRoom:Bool{room == .gallery && lodging != nil}
     var directRetail:Bool{retailPortalID != nil}
     var navigation:V14InteriorNavigation.Grid?{V14InteriorNavigation.grid(room,layout:sourceLayout)}
     private static let halfWidth=4.53,halfDepth=5.65
     private static let furnitureClearance=0.30
     var valid:Bool{
+        (hospitalRoom==nil || (room == .lobby && sourceLayout==15 && lodging==nil && retailPortalID==nil && hospitalGrid != nil)) &&
         (lodging.map{$0.valid && sourceLayout==15 && retailPortalID==nil && (room == .lobby || (room == .gallery && $0.room != nil))} ?? true) &&
         (retailPortalID.map{V15RetailID.valid($0) && $0.hasPrefix("market-") && room == .cafe && sourceLayout==15} ?? true) &&
         (sourceLayout==nil || sourceLayout==14 || sourceLayout==15) && x.isFinite && z.isFinite && visited>0 && visited<32 && used<32 &&
         visited & (1<<UInt32(room.rawValue)) != 0 && used & ~visited == 0 && clear(x,z)
     }
     func clear(_ px:Double,_ pz:Double)->Bool{
+        if hospitalRoom != nil{return hospitalGrid?.clear(px,pz) ?? false}
         if let navigation{
             guard navigation.clear(px,pz) else{return false}
             return room != .cafe || sourceLayout != 15 || V15RetailLayout.clear(px,pz)
@@ -1363,6 +1367,7 @@ struct V13InteriorState:Codable,Equatable{
     // Uses the same center bounds, furniture clearance and quarter-metre
     // cells as movement. Merge runs so Canvas can fill one path.
     func floorPlan()->FloorPlan{
+        if let grid=hospitalGrid{return .init(bounds:grid.bounds,walkable:grid.walkable,obstacles:[])}
         if let grid=navigation{
             let cell=0.25
             let bounds=CGRect(x:grid.minX,y:grid.minZ,width:Double(grid.width)*cell,height:Double(grid.rows.count)*cell)
@@ -1392,6 +1397,9 @@ struct V13InteriorState:Codable,Equatable{
         let walkable,obstacles:[CGRect]
     }
     var interaction:Interaction{
+        if let hospitalRoom,let grid=hospitalGrid{return V15HospitalAccess.action(room:hospitalRoom,grid:grid,x:x,z:z).map{.hospital($0)} ?? .none}
+        if hospitalRoom != nil{return .none}
+        if room == .lobby,sourceLayout==15,lodging==nil,V15HospitalCatalogue.installed != nil,V15HospitalAccess.nearLobby(x:x,z:z){return .hospital(.enter)}
         if let g=navigation{
             if lodgingRoom,let lodging{
                 return V15LodgingLayout.roomAction(.init(x,z),stay:lodging).map{.lodging($0)} ?? .none
@@ -1419,6 +1427,7 @@ struct V13InteriorState:Codable,Equatable{
         case .door(let target):return target.floor==room.floor ? "Enter "+target.title:"Change level · "+target.title
         case .amenity:return room.actionName
         case .lodging(let action):return action.title(chinese:false)
+        case .hospital(let action):return action.title
         case .none:return lodgingRoom ? "Walk to rest area or door":lodging != nil ? "Walk to guest room or reception":"Walk to a marked door or exhibit"
         }
     }
@@ -1457,6 +1466,21 @@ struct V13InteriorState:Codable,Equatable{
                 guard lodgingRoom,var stay=lodging,stay.markRested() else{return .none}
                 next.lodging=stay
             }
+            guard next.valid else{return .none}
+            self=next
+        case .hospital(let intent):
+            var next=self
+            switch intent{
+            case .enter:next.hospitalRoom = .corridor
+            case .forward:
+                guard let target=hospitalRoom?.next else{return .none}
+                next.hospitalRoom=target
+            case .back:next.hospitalRoom=hospitalRoom?.previous
+            }
+            if let target=next.hospitalRoom{
+                guard let grid=V15HospitalCatalogue.installed?.grid(target),let p=intent == .back ? grid.exit:grid.entry else{return .none}
+                next.x=p.x;next.z=p.y
+            }else{next.x=V15HospitalAccess.lobby.x;next.z=V15HospitalAccess.lobby.y}
             guard next.valid else{return .none}
             self=next
         case .exit,.none:break

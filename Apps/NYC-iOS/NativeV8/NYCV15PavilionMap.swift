@@ -9,7 +9,7 @@ struct V15PavilionMap:View {
 
     var body:some View{
         VStack(alignment:.leading,spacing:4){
-            Text(state.lodgingRoom ? "ROOM "+String(state.lodging?.room ?? 0):state.directRetail ? (language == .simplifiedChinese ? "城市商店":"CITY MARKET"):language.text(state.room.title))
+            Text(state.hospitalRoom.map{language == .simplifiedChinese ? $0.chinese:$0.title} ?? (state.lodgingRoom ? "ROOM "+String(state.lodging?.room ?? 0):state.directRetail ? (language == .simplifiedChinese ? "城市商店":"CITY MARKET"):language.text(state.room.title)))
                 .font(.system(size:11,weight:.bold)).lineLimit(1)
                 .frame(width:width,alignment:.leading)
             Canvas{context,size in
@@ -41,7 +41,7 @@ struct V15PavilionMap:View {
                     let marker=CGRect(x:checkout.x-3,y:checkout.y-3,width:6,height:6)
                     context.fill(Path(ellipseIn:marker),with:.color(.yellow))
                 }
-                if state.room == .lobby && state.sourceLayout==15{
+                if state.room == .lobby && state.sourceLayout==15 && state.hospitalRoom==nil{
                     let reception=project(V15LodgingLayout.reception.x,V15LodgingLayout.reception.y)
                     context.fill(Path(ellipseIn:CGRect(x:reception.x-3,y:reception.y-3,width:6,height:6)),with:.color(.yellow))
                     for door in V15LodgingLayout.doors{
@@ -63,7 +63,7 @@ struct V15PavilionMap:View {
                 context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))
 
                 let tour=V15PavilionTour(completed:completed,room:state.room)
-                if let target=state.directRetail ? state.navigation?.entry:tour.mapTarget(in:state){
+                if let target=state.hospitalGrid?.entry ?? (state.hospitalRoom==nil ? (state.directRetail ? state.navigation?.entry:tour.mapTarget(in:state)):nil){
                     let p=project(target.x,target.y)
                     let ring=Path(ellipseIn:CGRect(x:p.x-6,y:p.y-6,width:12,height:12))
                     context.stroke(ring,with:.color(.black),lineWidth:4)

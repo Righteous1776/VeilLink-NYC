@@ -7,6 +7,8 @@ on:
       - 'Tools/CI/stage-v15-retail-props.py'
       - '.github/workflows/v15-care-source.yml'
       - 'Tools/CI/analyze-v15-care-navigation.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Hospital.swift'
+      - 'Tests/Native/HospitalHarness/main.swift'
 permissions:
   contents: read
   actions: read
@@ -24,6 +26,10 @@ jobs:
           path: Build/V15SceneConverted
       - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/V15CareProps care
       - run: python3 Tools/CI/analyze-v15-care-navigation.py Build/V15CareProps
+      - name: Validate hospital navigation in native Swift
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15Hospital.swift Tests/Native/HospitalHarness/main.swift -o /tmp/v15-hospital
+          /tmp/v15-hospital Build/V15CareProps
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Care-Source

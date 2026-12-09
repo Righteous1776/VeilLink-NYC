@@ -404,11 +404,13 @@ final class V12SimulationHost {
                 walkDistance:walk.distance,lean:0,wheel:0,crank:0,pitch:0,roll:0,rotor:0)
             func clearAnchor()->Bool{walk.ready != 0 && nyc_world_restore_motion(world,&anchor,0)==NYC_DRIVE_CLEAR}
             if var space=interior{
-                if case .lodging(let action)=space.interaction,
-                   interiorAction.lodgingToken != action.token{
+                let token:String? = {
+                    switch space.interaction{case .lodging(let action):return action.token;case .hospital(let action):return action.token;default:return nil}
+                }()
+                if token != nil,interiorAction.lodgingToken != token{
                     interiorNotice="Guest service unavailable · wait for room render"
                 }else if interiorAction.lodgingToken != nil,
-                         {if case .lodging=space.interaction{return false};return true}(){
+                         token==nil{
                     interiorNotice="Guest service changed · retry"
                 }else{
                 let action=space.interact()
@@ -423,6 +425,7 @@ final class V12SimulationHost {
                 }else if action != .none && model.commitInteriorAction(generation:intent.generation,occupied:true){
                     interior=space;changedInterior=true
                     if case .lodging(let service)=action{interiorNotice=service.title(chinese:false)}
+                    else if case .hospital(let service)=action{interiorNotice=service.title}
                     else{interiorNotice=action == .amenity ? space.room.actionFeedback:nil}
                     model.journal.record("interior","interaction room=\(space.room.rawValue) used=\(space.used)")
                 }
@@ -455,7 +458,7 @@ final class V12SimulationHost {
         // portal, then execute the same domain interaction as gameplay.
         // This is source-render qualification, not continuous walk QA.
         if canMove,!changedInterior,active == .walk,pendingPlayerRestore==nil,
-           var space=interior,space.sourceLayout==15,let g=space.navigation,
+           var space=interior,space.sourceLayout==15,space.hospitalRoom==nil,let g=space.navigation,
            space.room != .platform,model.takeInteriorProbeDoor(generation:intent.generation){
             space.x=g.exit.x;space.z=g.exit.y
             if case .door=space.interact(),space.valid,model.commitInteriorAction(generation:intent.generation,occupied:true){

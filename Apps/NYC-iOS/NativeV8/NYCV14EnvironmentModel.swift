@@ -194,6 +194,7 @@ final class V14InteriorScene {
         let room:V13InteriorRoom
         let layout:Int?
         var directRetail:Bool=false
+        var hospitalRoom:V15HospitalRoom?=nil
         var active:Bool{layout==15 || V14InteriorAsset.Kind.choose(room,layout:layout) != nil}
     }
     private struct Site{
@@ -210,6 +211,13 @@ final class V14InteriorScene {
     var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])+(sourceProp?.resources ?? [])}
     init(device:MTLDevice,world:URL,key:Key)throws{
         self.key=key
+        if let room=key.hospitalRoom{
+            guard let kind=V15RetailSourceProp.Kind(rawValue:room.rawValue) else{throw V8PackError.invalid("hospital room kind")}
+            let asset=try V15RetailSourceProp(device:device,world:world,kind:kind,budget:48*1024*1024)
+            guard asset.vertices/3<=room.triangleBudget else{throw V8PackError.invalid("hospital room triangle cap")}
+            sites=[];assets=[:];vertices=asset.vertices;sourceProp=asset;retailLabels=nil
+            return
+        }
         var plan=[Site]()
         if key.layout==15{
             switch key.room{
