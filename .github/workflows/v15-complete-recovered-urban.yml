@@ -1,0 +1,59 @@
+name: V15 complete recovered urban cells (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_complete_road_clipping.py'
+      - 'Tools/WorldCompiler/test_v15_complete_road_clipping.py'
+      - 'Tools/WorldCompiler/compile_v15_complete_urban.py'
+      - 'Tools/WorldCompiler/verify_v15_complete_urban.py'
+      - '.github/workflows/v15-complete-recovered-urban.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_complete_road_clipping.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-ground-authority
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Authority
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Roads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundations
+      - run: python3 Tools/WorldCompiler/compile_v15_complete_urban.py Build/Authority Build/Roads Build/Foundations Build/Complete
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -shared -fPIC Engine/Native/World/NYCNativeCore.cpp -o /tmp/libnyc-complete.so
+          python3 Tools/WorldCompiler/verify_v15_complete_urban.py Build/Complete Build/Foundations /tmp/libnyc-complete.so Build/CompleteReceipt/native.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-complete-urban-diagnostics
+          path: |
+            Build/Complete/complete.json
+            Build/CompleteReceipt/native.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          path: Build/Complete/
+          if-no-files-found: error
+          retention-days: 14
