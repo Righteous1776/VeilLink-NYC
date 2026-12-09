@@ -82,7 +82,7 @@ struct V15RetailMesh {
         box(x:x+sign*(d/2+0.001),y:base+h*0.48,z:z,width:0.002,
             height:h*0.36,depth:w*0.77,color:product.label)
     }
-    private mutating func shelf(_ fixture:V15RetailFixture,products:[V15RetailProduct]){
+    private mutating func shelf(_ fixture:V15RetailFixture,products:[V15RetailProduct],display:V15RetailDisplayStock?){
         let rect=fixture.footprint,center=rect.center
         let x=center.x,z=center.z,depth=rect.depth,width=rect.width
         let frame:UInt32=0x606B6C,board:UInt32=0xADB2AC,trim=fixture.department.color
@@ -100,7 +100,8 @@ struct V15RetailMesh {
             box(x:front,y:y+0.01,z:z,width:0.024,height:0.058,depth:depth-0.03,color:trim)
             let product=products[level%products.count]
             // Two display facings on each level; not an exact stock counter.
-            for dz in [-0.30,0.30]{
+            let facings=display?.count(product.id) ?? 2
+            for dz in [-0.30,0.30].prefix(facings){
                 package(product,x:x,z:z+dz,base:y+0.018,facesRight:fixture.facesRight)
             }
         }
@@ -116,12 +117,12 @@ struct V15RetailMesh {
                  .init(cx+dx+wx,y,cz+dz+wz),.init(cx+dx-wx,y,cz+dz+wz),color)
         }
     }
-    static func build(catalog:V15RetailCatalog)->Self?{
+    static func build(catalog:V15RetailCatalog,display:V15RetailDisplayStock?=nil)->Self?{
         var mesh=Self()
         for fixture in V15RetailLayout.fixtures{
             let products=catalog.products(in:fixture.department)
             guard !products.isEmpty else{return nil}
-            mesh.shelf(fixture,products:products)
+            mesh.shelf(fixture,products:products,display:display)
             mesh.marker(fixture.approach,color:fixture.department.color)
         }
         mesh.marker(V15RetailLayout.checkout,color:0xD5A64B)

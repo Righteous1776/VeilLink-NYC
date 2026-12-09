@@ -374,6 +374,9 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
+    private var retailStockVisual:V15RetailDisplayStock?
+    func setRetailStockVisual(_ stock:V15RetailDisplayStock?){lock.lock();retailStockVisual=stock;lock.unlock()}
+    func retailStockSnapshot()->V15RetailDisplayStock?{lock.lock();defer{lock.unlock()};return retailStockVisual}
     @Published private(set) var qualifiedRetail:V15RetailObservation?
     @Published private(set) var qualifiedRetailEntrance:V15RetailEntranceEvidence?
     @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil)->Bool{
@@ -788,6 +791,7 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var cityPlay=V15PlayModel()
     @State private var cityPlayOpen=false
     @StateObject private var retail=V15RetailModel()
+    @StateObject private var indoorGuide=V15IndoorGuideModel()
     private var retailOpen:Bool{retail.active != nil}
     private var retailEligible:Bool{
         V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorRoom == .cafe && !model.passengerView.aboard
@@ -1062,8 +1066,11 @@ private struct NYCV8SessionScreen: View {
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
                     if let inside=model.pavilionMapState{
-                        V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
-                                       width:layout.mapWidth,height:layout.mapHeight)
+                        VStack(alignment:.leading,spacing:4){
+                            V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
+                                           width:layout.mapWidth,height:layout.mapHeight,route:indoorGuide.route)
+                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
+                        }
                     }else{
                         Button{openMap()}label:{
                             VStack(alignment:.leading,spacing:4){
@@ -1200,7 +1207,14 @@ private struct NYCV8SessionScreen: View {
             if let sample{retail.observe(sample,eligible:retailEligible)}
             else{retail.invalidate(dropCart:true)}
         }
-        .onChange(of:cityPlay.snapshot){_ in retail.sync()}
+        .onChange(of:cityPlay.snapshot){snapshot in
+            retail.sync()
+            model.setRetailStockVisual(snapshot?.profile.retail.map{V15RetailDisplayStock(rows:$0.stock.map{($0.id,$0.quantity)})})
+            updateIndoorGuide()
+        }
+        .onChange(of:model.pavilionMapState){_ in updateIndoorGuide()}
+        .onChange(of:retail.cart){_ in updateIndoorGuide()}
+        .onChange(of:map.profile.pavilionActivities){_ in updateIndoorGuide()}
         .onChange(of:retailOpen){open in
             if !open{
                 resetInput(cancel:true)
@@ -2087,10 +2101,11 @@ private struct NYCV8SessionScreen: View {
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
     }
+    private func updateIndoorGuide(){indoorGuide.update(state:model.pavilionMapState,completed:map.profile.pavilionActivities,basket:retail.basketUnits)}
     private func requestContextualInterior(){
         resetInput()
-        if model.indoorRoom==nil,let evidence=model.qualifiedRetailEntrance,
-           evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()){
+        if model.indoorRoom==nil,let evidence=model.qualifiedRetailEntrance{
+            guard evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()) else{return}
             model.requestInteriorAction(portalID:evidence.portal.id)
         }else{model.requestInteriorAction()}
     }
@@ -2234,6 +2249,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var requestedInterior:V14InteriorScene.Key?
     private var failedInterior=[V14InteriorScene.Key]()
     private var interiorAuthored=false
+    private var interiorLayout:Int?
+    private var interiorRetailStock:V15RetailDisplayStock?
     private var cafeRetired=Set<ObjectIdentifier>()
     private var cafeReloadAfter:Double=0
     private func releaseCafe(){
@@ -3621,8 +3638,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }}
         }
         let authored=pressure==0 && desired != nil && cafeCounter?.key==desired && environmentInteriorPipeline != nil && environmentGlassPipeline != nil && environmentGlassDepth != nil
-        if interiorRoom != indoor.room || interiorBuffer==nil || interiorAuthored != authored{
-            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored)
+        let retailStock=indoor.room == .cafe && indoor.sourceLayout==15 ? model.retailStockSnapshot():nil
+        if interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorBuffer==nil || interiorAuthored != authored{
+            let vertices=V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
             guard vertices.count%3==0,vertices.count/3>0,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}
@@ -3630,7 +3648,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
             }) else{model.requestTrim();return false}
-            interiorBuffer=buffer;interiorRoom=indoor.room;interiorVertexCount=vertices.count;interiorAuthored=authored
+            interiorBuffer=buffer;interiorRoom=indoor.room;interiorLayout=indoor.sourceLayout;interiorRetailStock=retailStock;interiorVertexCount=vertices.count;interiorAuthored=authored
         }
         guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
               let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else{model.requestTrim();return false}

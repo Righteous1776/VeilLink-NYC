@@ -154,3 +154,18 @@ struct V15RetailCatalog {
         ])
     }
 }
+
+/// Only display facings are passed to the renderer; the authoritative stock
+/// remains in the player's atomic profile. Quantization prevents pointless
+/// buffer rebuilds when a shelf still has the same visible occupancy.
+struct V15RetailDisplayStock:Equatable{
+    private let facings:[String:Int]
+    init(rows:[(String,Int)]){
+        var map=[String:Int]()
+        for (id,count) in rows where V15RetailID.valid(id) && (0...99).contains(count){
+            map[id]=min(2,count)
+        }
+        facings=map
+    }
+    func count(_ id:String)->Int{facings[id] ?? 0}
+}

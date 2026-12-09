@@ -5,6 +5,7 @@ struct V15PavilionMap:View {
     let completed:UInt32
     let language:V14Language
     let width,height:Double
+    var route:V15IndoorPath?=nil
 
     var body:some View{
         VStack(alignment:.leading,spacing:4){
@@ -39,6 +40,12 @@ struct V15PavilionMap:View {
                     let checkout=project(V15RetailLayout.checkout.x,V15RetailLayout.checkout.z)
                     let marker=CGRect(x:checkout.x-3,y:checkout.y-3,width:6,height:6)
                     context.fill(Path(ellipseIn:marker),with:.color(.yellow))
+                }
+                if let route,let first=route.points.first{
+                    var line=Path();line.move(to:project(first.x,first.z))
+                    for point in route.points.dropFirst(){line.addLine(to:project(point.x,point.z))}
+                    context.stroke(line,with:.color(.black.opacity(0.85)),style:StrokeStyle(lineWidth:4,lineCap:.round,lineJoin:.round))
+                    context.stroke(line,with:.color(.yellow),style:StrokeStyle(lineWidth:2,lineCap:.round,lineJoin:.round,dash:[4,2]))
                 }
                 let player=project(state.x,state.z)
                 context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))

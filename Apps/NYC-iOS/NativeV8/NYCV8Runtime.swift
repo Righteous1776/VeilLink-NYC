@@ -1439,12 +1439,12 @@ struct V13InteriorState:Codable,Equatable{
     }
     // Box faces with explicit winding; RGB is exact in Float32. One room
     // mesh is resident at a time and contains no external dependencies.
-    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false)->[SIMD4<Float>]{
+    static func mesh(_ room:V13InteriorRoom,authoredCafe:Bool=false,sourceLayout:Int?=nil,sourceReady:Bool=false,retailStock:V15RetailDisplayStock?=nil)->[SIMD4<Float>]{
         if let g=V14InteriorNavigation.grid(room,layout:sourceLayout){
             var vertices=g.mesh(floorY:room.floor,sourceReady:sourceReady)
             if room == .cafe,sourceLayout==15,
                let catalogue=try? V15RetailCatalog.standard(),
-               let retail=V15RetailMesh.build(catalog:catalogue){
+               let retail=V15RetailMesh.build(catalog:catalogue,display:retailStock){
                 vertices.append(contentsOf:retail.vertices)
             }
             return vertices
