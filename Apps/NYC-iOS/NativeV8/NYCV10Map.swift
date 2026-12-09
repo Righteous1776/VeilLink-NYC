@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Foundation
 import simd
 
@@ -278,6 +279,7 @@ struct V10MapCanvas:View {
     var walkingPreview:V15WalkItinerary?
     var retailPortals:[V15RetailPortal]=[]
     var explorationStops:[V15PlayStop]=[]
+    var explorationWalk:V15WalkRoute?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
     private func drawExplorationStops(in context:GraphicsContext,size:CGSize,point:(SIMD2<Double>)->CGPoint){
@@ -292,6 +294,24 @@ struct V10MapCanvas:View {
             context.draw(Text(String(stop.number)).font(.system(size:detailed ? 11:9,weight:.bold))
                 .foregroundColor(stop.state == .visited ? .black:.white),at:p)
         }
+    }
+    private func drawWalk(_ walking:V15WalkRoute,in context:GraphicsContext,point:(SIMD2<Double>)->CGPoint){
+        var sidewalk=Path(),crossing=Path()
+        for section in walking.sections{
+            if section.kind == .crossing{
+                crossing.move(to:point(section.a))
+                crossing.addLine(to:point(section.b))
+            }else{
+                sidewalk.move(to:point(section.a))
+                sidewalk.addLine(to:point(section.b))
+            }
+        }
+        context.stroke(sidewalk,with:.color(.mint),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
+        context.stroke(crossing,with:.color(.orange),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
+        var connector=Path()
+        connector.move(to:point(walking.from));connector.addLine(to:point(walking.start.point))
+        connector.move(to:point(walking.end.point));connector.addLine(to:point(walking.to))
+        context.stroke(connector,with:.color(.gray),style:StrokeStyle(lineWidth:2,dash:[3,4]))
     }
     var body:some View {
         Canvas {context,size in
@@ -382,22 +402,7 @@ struct V10MapCanvas:View {
                     for access in walkingPreview.access{
                         switch access.outcome{
                         case .routed(let walking):
-                            var sidewalk=Path(),crossing=Path()
-                            for section in walking.sections{
-                                if section.kind == .crossing{
-                                    crossing.move(to:point(section.a))
-                                    crossing.addLine(to:point(section.b))
-                                }else{
-                                    sidewalk.move(to:point(section.a))
-                                    sidewalk.addLine(to:point(section.b))
-                                }
-                            }
-                            context.stroke(sidewalk,with:.color(.mint),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
-                            context.stroke(crossing,with:.color(.orange),style:StrokeStyle(lineWidth:2.5,lineCap:.round))
-                            var connector=Path()
-                            connector.move(to:point(walking.from));connector.addLine(to:point(walking.start.point))
-                            connector.move(to:point(walking.end.point));connector.addLine(to:point(walking.to))
-                            context.stroke(connector,with:.color(.gray),style:StrokeStyle(lineWidth:2,dash:[3,4]))
+                            drawWalk(walking,in:context,point:point)
                         case .sameLocation:
                             break
                         case .unavailable:
@@ -433,6 +438,7 @@ struct V10MapCanvas:View {
                 }
                 context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.yellow))
             }
+            if let explorationWalk{drawWalk(explorationWalk,in:context,point:point)}
             drawExplorationStops(in:context,size:size,point:point)
             var arrow=Path()
             let direction=SIMD2(sin(pose.heading),-cos(pose.heading)),right=SIMD2(-direction.y,direction.x)
@@ -459,22 +465,55 @@ struct V10FullMap:View{
     let controllerCommand:V14PadMapCommand
     let controllerConnected:Bool
     let explorationStops:[V15PlayStop]
+    let startExplorationWalk:Bool
+    let canPreviewExplorationWalk:Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var explorationWalk=V15WalkPreviewModel<V15WalkRoute>()
     @State private var controllerLandmarkIndex:Int?
     @State private var controllerMissionIndex:Int?
     private var explorationStop:V15PlayStop?{explorationStops.first{$0.state == .current}}
     private var focusExplorationTitle:String{
         language == .simplifiedChinese ? "定位探索当前站":"Center on exploration stop"
     }
+    private var explorationWalkTitle:String{
+        switch explorationWalk.state {
+        case .idle,.failed:
+            return language == .simplifiedChinese ? "预览当前站步行路线":"Preview walk to exploration stop"
+        case .working,.result:
+            return language == .simplifiedChinese ? "关闭步行预览":"Close walking preview"
+        }
+    }
+    private var explorationWalkRoute:V15WalkRoute?{
+        guard case .result(let route)=explorationWalk.state else{return nil}
+        return route
+    }
     private var missionActions:[String]{
         let existing=map.missionTitle != nil ? [tr("Navigate to current stop"),tr("Cancel mission")] : [tr("Start taxi service"),tr("Start city tour")]
-        return explorationStop == nil ? existing : existing+[focusExplorationTitle]
+        guard explorationStop != nil else{return existing}
+        return existing+[focusExplorationTitle]+(canPreviewExplorationWalk ? [explorationWalkTitle]:[])
+    }
+    private func toggleExplorationWalk(){
+        switch explorationWalk.state {
+        case .working,.result:explorationWalk.cancel()
+        case .idle,.failed:requestExplorationWalk()
+        }
+    }
+    private func requestExplorationWalk(){
+        guard canPreviewExplorationWalk,let stop=explorationStop else{return}
+        journeyDestination=nil;journeyPreview=nil;walkingPreview=nil;shuttleServiceID=nil
+        let from=SIMD2(pose.x,pose.z),to=SIMD2(stop.landmark.x,stop.landmark.z)
+        explorationWalk.request { graph,_,token in
+            try graph.route(from:from,to:to,cancellation:token)
+        }
     }
     private func centerOnExplorationStop(_ stop:V15PlayStop){
         center=SIMD2(stop.landmark.x,stop.landmark.z)
     }
     private func activateMissionAction(_ index:Int){
         guard missionActions.indices.contains(index) else{return}
-        if index==2,let stop=explorationStop{
+        if index==3{
+            toggleExplorationWalk()
+        }else if index==2,let stop=explorationStop{
             centerOnExplorationStop(stop)
         }else if map.missionTitle != nil{
             if index==0{map.resumeMission(pose:pose)}else{map.cancelMission()}
@@ -498,6 +537,7 @@ struct V10FullMap:View{
     private var selectedShuttleIndex:Int?{shuttleServices.firstIndex{$0.id==shuttleServiceID}}
 
     private func showShuttle(_ service:V15TransitGuide.Service,reversed:Bool){
+        explorationWalk.cancel()
         journeyDestination=nil;journeyPreview=nil
         shuttleServiceID=service.id
         shuttleReversed=reversed
@@ -509,10 +549,32 @@ struct V10FullMap:View{
         center=stop.position
     }
     init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),
-         controllerConnected:Bool=false,explorationStops:[V15PlayStop]=[],close:@escaping()->Void){
+         controllerConnected:Bool=false,explorationStops:[V15PlayStop]=[],
+         startExplorationWalk:Bool=false,canPreviewExplorationWalk:Bool=false,close:@escaping()->Void){
         self.map=map;self.pose=pose;self.controllerCommand=controllerCommand
         self.controllerConnected=controllerConnected;self.explorationStops=explorationStops;self.close=close
+        self.startExplorationWalk=startExplorationWalk;self.canPreviewExplorationWalk=canPreviewExplorationWalk
         _center=State(initialValue:SIMD2(pose.x,pose.z))
+    }
+    @ViewBuilder private var explorationWalkReadout:some View{
+        let chinese=language == .simplifiedChinese
+        switch explorationWalk.state{
+        case .idle:EmptyView()
+        case .working:
+            Text(chinese ? "正在核算步行路线…":"Calculating walking route…")
+        case .result(let route):
+            Text(chinese
+                 ? "步行路网 \(Int(route.networkMeters.rounded())) 米 · 未验证接驳 \(Int(route.connectorMeters.rounded())) 米（灰色虚线）"
+                 : "Walking network \(Int(route.networkMeters.rounded())) m · Unverified access \(Int(route.connectorMeters.rounded())) m (gray dashes)")
+                .foregroundColor(.mint)
+                .accessibilityIdentifier("nyc.map.exploration.walk.result")
+        case .failed(let fault):
+            Text(fault == .missingSource
+                 ? (chinese ? "未安装人行道路网":"Sidewalk network unavailable")
+                 : (chinese ? "无法核算到站步行路线":"No checked walking route to this stop"))
+                .foregroundColor(.orange)
+                .accessibilityIdentifier("nyc.map.exploration.walk.error")
+        }
     }
     var body:some View{
         GeometryReader{g in
@@ -520,7 +582,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -562,7 +624,7 @@ struct V10FullMap:View{
                     if map.transitGuide != nil,let target=map.journeyProgress?.plan.to ?? map.waypoint{
                         Button{
                             if journeyDestination != nil{journeyDestination=nil;journeyPreview=nil}
-                            else{journeyDestination=target;shuttleServiceID=nil}
+                            else{explorationWalk.cancel();journeyDestination=target;shuttleServiceID=nil}
                         }label:{Image(systemName:"point.topleft.down.curvedto.point.bottomright.up")}
                         .accessibilityLabel(language == .simplifiedChinese ? "公交行程规划":"Transit journey planner")
                         .accessibilityIdentifier("nyc.map.journey.open")
@@ -584,6 +646,11 @@ struct V10FullMap:View{
                             Button{centerOnExplorationStop(stop)}label:{
                                 Label(focusExplorationTitle,systemImage:"location.circle.fill")
                             }.accessibilityIdentifier("nyc.map.exploration.focus")
+                            if canPreviewExplorationWalk{
+                                Button(action:toggleExplorationWalk){
+                                    Label(explorationWalkTitle,systemImage:"figure.walk")
+                                }.accessibilityIdentifier("nyc.map.exploration.walk")
+                            }
                         }
                         if map.landmarks.isEmpty{Text(tr("No source landmarks available"))}
                         ForEach(map.landmarks){landmark in
@@ -669,6 +736,7 @@ struct V10FullMap:View{
                         Text("\(label) \(stop.number)/\(explorationStops.count) · \(stop.landmark.title)")
                             .fontWeight(.semibold)
                             .accessibilityIdentifier("nyc.map.exploration.current")
+                        explorationWalkReadout
                     }
                     if controllerConnected{
                         HStack(spacing:10){
@@ -682,9 +750,23 @@ struct V10FullMap:View{
                     HStack{Text("NYC Open Data · © OpenStreetMap contributors");Spacer();Text("\(map.profile.credits) CR · \(map.profile.visited.count) discovered").accessibilityIdentifier("nyc.profile.summary");if map.waypoint != nil{Text(tr(map.navigationText));if let meters=map.remainingMeters{Text("\(meters) m")}}}
                 }.font(.caption2).padding(8).background(.black.opacity(0.7))}.allowsHitTesting(false)
             }
-            .onAppear{terrain.update(request)}
+            .onAppear{
+                terrain.update(request)
+                if startExplorationWalk{requestExplorationWalk()}
+            }
             .onChange(of:request){terrain.update($0)}
-            .onDisappear{terrain.update(nil)}
+            .onChange(of:explorationWalkRoute){route in
+                guard let route,let bounds=V15JourneyBounds(points:route.points+[route.from,route.to]) else{return}
+                center=bounds.center
+                if let fit=bounds.scale(viewWidth:Double(g.size.width),viewHeight:Double(g.size.height)){scale=fit}
+            }
+            .onChange(of:explorationStop){_ in explorationWalk.cancel();controllerMissionIndex=nil}
+            .onChange(of:canPreviewExplorationWalk){allowed in
+                if !allowed{explorationWalk.cancel();controllerMissionIndex=nil}
+            }
+            .onChange(of:scenePhase){phase in if phase != .active{explorationWalk.cancel()}}
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in explorationWalk.cancel()}
+            .onDisappear{terrain.update(nil);explorationWalk.cancel()}
         }.foregroundColor(.white).preferredColorScheme(.dark)
         .onChange(of:controllerConnected){active in if !active{controllerMissionIndex=nil;controllerLandmarkIndex=nil}}
         .onChange(of:controllerCommand){command in

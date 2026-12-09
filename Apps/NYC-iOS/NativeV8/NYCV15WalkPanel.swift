@@ -2,57 +2,42 @@ import Foundation
 import SwiftUI
 import UIKit
 
-final class V15WalkPreviewModel: ObservableObject {
+// Keep one temporary graph in memory when switching between map previews.
+private let walkPreviewQueue = DispatchQueue(label: "nyc.v15.walk.preview", qos: .utility)
+
+final class V15WalkPreviewModel<Output: Equatable>: ObservableObject {
     enum State: Equatable {
         case idle
         case working
-        case result(V15WalkItinerary)
+        case result(Output)
         case failed(V15WalkFault)
     }
 
     @Published private(set) var state: State = .idle
-    @Published private(set) var elevation: V15JourneyElevationReport?
-    private let queue = DispatchQueue(label: "nyc.v15.walk.preview", qos: .utility)
-    private var generation: UInt64 = 0
     private var cancellation: V15WalkCancellation?
 
-    func request(_ plan: V15JourneyPlan, avoidCrossings: Bool,
-                 completion: @escaping (V15WalkItinerary?) -> Void) {
+    func request(completion: @escaping (Output?) -> Void = { _ in },
+                 build: @escaping (V15WalkGraph, URL, V15WalkCancellation) throws -> Output) {
         cancel()
         let token = V15WalkCancellation()
         cancellation = token
-        let requestID = generation
         state = .working
         completion(nil)
         let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld", isDirectory: true)
-        queue.async { [weak self] in
+        walkPreviewQueue.async { [weak self] in
             let outcome: State
-            var terrain: V15JourneyElevationReport?
             do {
                 try token.check()
-                // Temporary graph only: no second persistent simulation graph.
                 let graph = try V15WalkAsset.load(directory: directory, cancellation: token)
-                let result = try V15WalkItinerary.build(journey: plan, graph: graph,
-                                                        avoidCrossings: avoidCrossings,
-                                                        cancellation: token)
-                // Optional survey diagnostics do not block the existing
-                // horizontal route when the elevation pack is not installed.
-                terrain = try? V15JourneyElevationReport.load(
-                    itinerary: result, directory: directory.appendingPathComponent("Elevation", isDirectory: true),
-                    cancellation: token)
-                outcome = .result(result)
+                outcome = .result(try build(graph, directory, token))
             } catch let fault as V15WalkFault {
                 outcome = .failed(fault)
             } catch {
                 outcome = .failed(.missingSource)
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == requestID,
-                      self.cancellation === token, !token.cancelled else {
-                    return
-                }
+                guard let self, self.cancellation === token, !token.cancelled else { return }
                 self.cancellation = nil
-                self.elevation = terrain
                 self.state = outcome
                 if case .result(let result) = outcome {
                     completion(result)
@@ -66,9 +51,7 @@ final class V15WalkPreviewModel: ObservableObject {
     func cancel() {
         cancellation?.cancel()
         cancellation = nil
-        generation &+= 1
         state = .idle
-        elevation = nil
     }
 
     deinit {
@@ -76,11 +59,16 @@ final class V15WalkPreviewModel: ObservableObject {
     }
 }
 
+private struct V15WalkJourneyPreview: Equatable {
+    let itinerary: V15WalkItinerary
+    let elevation: V15JourneyElevationReport?
+}
+
 struct V15WalkAccessPanel: View {
     let plan: V15JourneyPlan
     let chinese: Bool
     let preview: (V15WalkItinerary?) -> Void
-    @StateObject private var model = V15WalkPreviewModel()
+    @StateObject private var model = V15WalkPreviewModel<V15WalkJourneyPreview>()
     @State private var avoidCrossings = false
 
     private func tr(_ en: String, _ zh: String) -> String {
@@ -158,8 +146,8 @@ struct V15WalkAccessPanel: View {
                     .foregroundColor(.orange)
                 requestButton(tr("Retry walking paths", "重新核算步行路线"))
             case .result(let result):
-                report(result)
-                elevationReport(model.elevation)
+                report(result.itinerary)
+                elevationReport(result.elevation)
                 requestButton(tr("Recalculate walking paths", "重新计算步行路线"))
             }
             Text(tr("Mint: authored sidewalk. Orange: crossing. Dashed gray: unverified endpoint access.",
@@ -190,7 +178,14 @@ struct V15WalkAccessPanel: View {
 
     private func requestButton(_ title: String) -> some View {
         Button {
-            model.request(plan, avoidCrossings: avoidCrossings, completion: preview)
+            model.request(completion: { preview($0?.itinerary) }) { [plan, avoidCrossings] graph, directory, token in
+                let itinerary = try V15WalkItinerary.build(journey: plan, graph: graph,
+                                                           avoidCrossings: avoidCrossings, cancellation: token)
+                let elevation = try? V15JourneyElevationReport.load(
+                    itinerary: itinerary, directory: directory.appendingPathComponent("Elevation", isDirectory: true),
+                    cancellation: token)
+                return V15WalkJourneyPreview(itinerary: itinerary, elevation: elevation)
+            }
         } label: {
             Label(title, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
                 .font(.caption.bold())

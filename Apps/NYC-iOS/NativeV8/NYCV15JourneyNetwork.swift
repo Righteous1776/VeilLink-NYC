@@ -164,19 +164,22 @@ struct V15JourneyBounds: Equatable {
     let height: Double
 
     init?(_ plan: V15JourneyPlan) {
-        guard plan.valid else{return nil}
-        var minX=min(plan.from.x,plan.to.x),maxX=max(plan.from.x,plan.to.x)
-        var minZ=min(plan.from.y,plan.to.y),maxZ=max(plan.from.y,plan.to.y)
-        for leg in plan.legs {
-            for point in leg.points+[leg.origin.position,leg.destination.position] {
-                guard V15JourneyNetwork.valid(point) else{return nil}
-                minX=min(minX,point.x);maxX=max(maxX,point.x)
-                minZ=min(minZ,point.y);maxZ=max(maxZ,point.y)
-            }
+        guard plan.valid else { return nil }
+        let points = plan.legs.flatMap { $0.points + [$0.origin.position, $0.destination.position] }
+        self.init(points: [plan.from, plan.to] + points)
+    }
+
+    init?(points: [SIMD2<Double>]) {
+        guard let first = points.first, V15JourneyNetwork.valid(first) else { return nil }
+        var minX = first.x, maxX = first.x, minZ = first.y, maxZ = first.y
+        for point in points.dropFirst() {
+            guard V15JourneyNetwork.valid(point) else { return nil }
+            minX = min(minX, point.x); maxX = max(maxX, point.x)
+            minZ = min(minZ, point.y); maxZ = max(maxZ, point.y)
         }
-        center=SIMD2((minX+maxX)/2,(minZ+maxZ)/2)
-        width=max(1,maxX-minX)
-        height=max(1,maxZ-minZ)
+        center = SIMD2((minX + maxX) / 2, (minZ + maxZ) / 2)
+        width = max(1, maxX - minX)
+        height = max(1, maxZ - minZ)
     }
 
     func scale(viewWidth:Double,viewHeight:Double,padding:Double=60)->Double?{

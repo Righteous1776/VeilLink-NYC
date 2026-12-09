@@ -817,6 +817,8 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var map=V10OfflineMap()
     @StateObject private var cityPlay=V15PlayModel()
     @State private var cityPlayOpen=false
+    @State private var startExplorationWalk=false
+    private var canPreviewExplorationWalk:Bool{model.indoorRoom==nil && !model.passengerView.aboard}
     @StateObject private var retail=V15RetailModel()
     @StateObject private var indoorGuide=V15IndoorGuideModel()
     private var retailOpen:Bool{retail.active != nil}
@@ -1299,14 +1301,19 @@ private struct NYCV8SessionScreen: View {
         .overlay {
             if mapOpen {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
-                           controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.stops ?? []){closeMap()}
+                           controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.stops ?? [],
+                           startExplorationWalk:startExplorationWalk,canPreviewExplorationWalk:canPreviewExplorationWalk){closeMap()}
                     .background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)
             }
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
             if retailOpen{V15RetailPanel(model:retail,chinese:language == .simplifiedChinese,controller:controllerModeActive,close:{closeRetail()}).zIndex(5)}
             if cityPlayOpen {
-                V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},navigate:{point in
+                V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},
+                             canPreviewWalk:canPreviewExplorationWalk,showWalk:{
+                    openMap(explorationWalk:true)
+                    closeCityPlay()
+                },navigate:{point in
                     map.choose(SIMD2(point.x,point.z),pose:model.mapPose);closeCityPlay()
                 }).zIndex(4)
             }
@@ -2183,12 +2190,14 @@ private struct NYCV8SessionScreen: View {
         resetInput(cancel:true);cityPlayOpen=false
         model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
     }
-    private func openMap(){
+    private func openMap(explorationWalk:Bool=false){
+        startExplorationWalk=explorationWalk
         resetInput(cancel:true);V10HUDMotion.feedback()
         model.journal.setSurfacePaused(true)
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}
     }
     private func closeMap(){
+        startExplorationWalk=false
         resetInput(cancel:true)
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
         // Explicit modal boundary even if SwiftUI coalesces representable

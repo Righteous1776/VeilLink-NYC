@@ -55,6 +55,16 @@ near(offset.networkMeters, 80)
 near(offset.connectorMeters, 2)
 near(offset.totalEstimate, 82)
 
+// Full-map framing includes route bends and the original off-network endpoints.
+let reverseBounds = V15JourneyBounds(points: reverse.points + [reverse.from, reverse.to])
+precondition(reverseBounds?.center == SIMD2(50, 10))
+precondition(reverseBounds?.width == 100 && reverseBounds?.height == 20)
+let offsetBounds = V15JourneyBounds(points: offset.points + [offset.from, offset.to])
+precondition(offsetBounds?.center == SIMD2(50, -0.5))
+precondition(offsetBounds?.width == 80 && offsetBounds?.height == 1)
+precondition(V15JourneyBounds(points: []) == nil)
+precondition(V15JourneyBounds(points: [.zero, SIMD2(Double.nan, 0)]) == nil)
+
 let zero = try graph.route(from: SIMD2(25, 0), to: SIMD2(25, 0), limits: strict)
 near(zero.networkMeters, 0)
 precondition(zero.valid)

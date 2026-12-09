@@ -4,6 +4,8 @@ struct V15PlayPanel: View {
     @ObservedObject var model: V15PlayModel
     let chinese: Bool
     let close: () -> Void
+    let canPreviewWalk: Bool
+    let showWalk: () -> Void
     let navigate: (V15PlayLandmark) -> Void
     @State private var multiStopOnly = false
     @State private var showCancel = false
@@ -148,14 +150,16 @@ struct V15PlayPanel: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                 HStack {
-                    Button {
-                        navigate(next)
-                    } label: {
-                        Label(tr("Navigate", "导航"), systemImage: "location.fill")
+                    Button(action: showWalk) {
+                        Label(tr("Preview walk", "预览步行路线"), systemImage: "figure.walk")
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accent)
-                    .accessibilityIdentifier("nyc.v15.play.navigate")
+                    .disabled(!canPreviewWalk)
+                    .accessibilityIdentifier("nyc.v15.play.walk")
+                    Button(tr("Set road waypoint", "设置车行路点")) { navigate(next) }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("nyc.v15.play.navigate")
                     Button(tr("Cancel", "取消")) { showCancel = true }
                         .buttonStyle(.bordered)
                 }
