@@ -1,0 +1,61 @@
+name: V15 recovered terrain foundation transition (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_authority_terrain_field.py'
+      - 'Tools/WorldCompiler/test_v15_authority_terrain_field.py'
+      - 'Tools/WorldCompiler/reconcile_v15_foundation_authority.py'
+      - 'Tools/WorldCompiler/test_v15_foundation_authority.py'
+      - '.github/workflows/v15-authority-foundations.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  foundations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_authority_terrain_field.py
+          python3 Tools/WorldCompiler/test_v15_foundation_authority.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-ground-authority
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Authority
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/Urban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/Domains
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/Slope
+      - run: python3 Tools/WorldCompiler/reconcile_v15_foundation_authority.py Build/Authority Build/Urban Build/Original Build/Domains/audit.json Build/Slope/audit.json Build/Foundations
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          path: Build/Foundations/
+          if-no-files-found: error
+          retention-days: 14
