@@ -10,7 +10,8 @@ import {area} from './v15-adaptive-surface.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const args=process.argv.slice(2);
 const [base,world,adaptive,out]=args.slice(0,4).map(p=>resolve(p));
-const priorRoot=args.length===6&&args[4]==='--recover'?resolve(args[5]):null;
+const sourceBounded=args.length===6&&args[4]==='--source-bounded';
+const priorRoot=args.length===6&&(args[4]==='--recover'||sourceBounded)?resolve(args[5]):null;
 if(args.length!==4&&!priorRoot)throw Error('invalid recovery arguments');
 const visualLimit=priorRoot?262144:TRIANGLE_LIMIT;
 if(!base||!world||!adaptive||!out||new Set([base,world,adaptive,out]).size!==4)throw Error('BASE WORLD ADAPTIVE OUT');
@@ -23,7 +24,9 @@ const [pilot,urban,ad,si,sb,mb,ab]=await Promise.all([
 ]);
 const pi=JSON.parse(pilot),ui=JSON.parse(urban);
 const STATIC='9e250ad9df8f09d21c7c22cbdb5fc83332cd85ff83a4140b9b8491c34c2218b6';
-if(!['nyc-v15-adaptive-smooth.v2','nyc-v15-adaptive-smooth.v3','nyc-v15-adaptive-smooth.v4'].includes(ad.schema)||ad.status!=='candidate-not-active'||ad.sourcePilotSHA256!==sha(pilot)||ad.sourceElevationIndexSHA256!==pi.elevationIndexSHA256||ad.sourceElevationBinarySHA256!==pi.elevationBinarySHA256||ad.cells.length!==81||ui.sourceStaticSHA256!==STATIC)throw Error('curve parent identity');
+const expectedSchema=sourceBounded?['nyc-v15-road-ground-authority.v1']:['nyc-v15-adaptive-smooth.v2','nyc-v15-adaptive-smooth.v3','nyc-v15-adaptive-smooth.v4'];
+if(sourceBounded&&(ad.sourceDisplacementLimit!==.12||ad.exactSeams!==144||!(ad.maximumContinuousDisplacement<=.12)))throw Error('source-bounded terrain certificate');
+if(!expectedSchema.includes(ad.schema)||ad.status!=='candidate-not-active'||ad.sourcePilotSHA256!==sha(pilot)||ad.sourceElevationIndexSHA256!==pi.elevationIndexSHA256||ad.sourceElevationBinarySHA256!==pi.elevationBinarySHA256||ad.cells.length!==81||ui.sourceStaticSHA256!==STATIC)throw Error('curve parent identity');
 if(si.schema!=='nyc-native-static.v1'||si.cellMeters!==64||si.recordBytes!==48||si.bytes!==sb.length||si.binarySHA256!==STATIC||sha(sb)!==STATIC||sha(mb)!==si.materialProtocol.sha256||sha(ab)!==si.attributeProtocol.sha256||mb.length!==si.fragments*2||ab.length!==si.fragments*36)throw Error('curve original source');
 const mats=si.materialProtocol.materials;
 const rows=new Map(si.chunks.map(r=>[r.x+','+r.z,r]));
@@ -42,7 +45,10 @@ const priorRows=new Map();
 if(priorRoot){
     const previous=await json(priorRoot,'curve-roads.json');
     if(previous.schema!==report.schema||previous.status!==report.status||previous.cells.length!==81||previous.triangleLimit!==TRIANGLE_LIMIT)throw Error('recovery previous manifest');
-    for(const k of ['sourcePilotSHA256','sourceUrbanSHA256','sourceAdaptiveSHA256','sourceStaticSHA256','sourceMaterialSHA256','sourceAttributesSHA256']){
+    if(sourceBounded&&(ad.sourcePriorRoadSHA256!==sha(await read(priorRoot,'curve-roads.json'))||ad.sourceGradeSHA256!==previous.sourceAdaptiveSHA256))throw Error('source-bounded prior road identity');
+    const identities=['sourcePilotSHA256','sourceUrbanSHA256','sourceStaticSHA256','sourceMaterialSHA256','sourceAttributesSHA256'];
+    if(!sourceBounded)identities.push('sourceAdaptiveSHA256');
+    for(const k of identities){
         if(previous[k]!==report[k])throw Error('recovery previous identity '+k);
     }
     for(const row of previous.cells){
@@ -54,6 +60,11 @@ if(priorRoot){
     report.visualTriangleLimit=visualLimit;
     report.reusedCells=0;
     report.recoveredCells=0;
+    if(sourceBounded){
+        report.sourceBoundedAuthority=true;
+        report.sourceRecoverySHA256=ad.sourceRecoverySHA256;
+        report.sourceDisplacementLimit=ad.sourceDisplacementLimit;
+    }
 }
 async function reuseRow(stage,row){
     const stem=row.x+'_'+row.z;
@@ -63,7 +74,7 @@ async function reuseRow(stage,row){
         await writeFile(resolve(stage,name),b);
     }
     const n=row.triangles;
-    if(!Number.isInteger(n)||n<=0||n>TRIANGLE_LIMIT)throw Error('recovery reused extent');
+    if(!Number.isInteger(n)||n<=0||n>visualLimit)throw Error('recovery reused extent');
     await copy(stem+'.tri',n*36,row.geometrySHA256);
     await copy(stem+'.source',n*4,row.sourceIDsSHA256);
     await copy(stem+'.relative',n*12,row.relativeSHA256);
@@ -101,7 +112,17 @@ try{
         if(!r||!parent)throw Error('curve source cell missing');
         const receipt={x:mesh.x,z:mesh.z,sourceUrbanCellSHA256:parent.sha256,sourceMeshSHA256:mesh.sha256??null};
         const previous=priorRows.get(key);
-        if(priorRoot){
+        if(sourceBounded){
+            if(!previous||previous.sourceUrbanCellSHA256!==receipt.sourceUrbanCellSHA256)throw Error('source-bounded road row parent');
+            if(mesh.status!=='source-bounded-admitted'||!mesh.file||!(mesh.continuousSourceDisplacementBound<=.12))throw Error('source-bounded row certificate');
+            const reusable=previous.status==='classified-candidate'&&previous.sourceMeshSHA256===receipt.sourceMeshSHA256;
+            if(reusable!==mesh.priorRoadReusable)throw Error('source-bounded reuse receipt');
+            if(reusable){
+                await reuseRow(stage,previous);
+                continue;
+            }
+            if(previous.status!=='review'&&previous.status!=='classified-candidate')throw Error('source-bounded prior row status');
+        }else if(priorRoot){
             if(!previous||previous.sourceUrbanCellSHA256!==receipt.sourceUrbanCellSHA256||previous.sourceMeshSHA256!==receipt.sourceMeshSHA256)throw Error('recovery row parent');
             if(previous.status==='classified-candidate'){
                 await reuseRow(stage,previous);
@@ -113,7 +134,7 @@ try{
                 report.cells.push(previous);continue;
             }
         }
-        if(mesh.status!=='within-analytic-mesh-bound'||!mesh.file){
+        if(mesh.status!==(sourceBounded?'source-bounded-admitted':'within-analytic-mesh-bound')||!mesh.file){
             report.reviewCells++;inc(report.reviewReasons,'terrain-review');
             report.cells.push({...receipt,status:'review',reason:'terrain-review'});continue;
         }

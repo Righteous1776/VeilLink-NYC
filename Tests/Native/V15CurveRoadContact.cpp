@@ -6,10 +6,12 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <string_view>
 #include <vector>
 using World=std::unique_ptr<NYCWorld,decltype(&nyc_world_destroy)>;
 int main(int argc,char**argv){
-    assert(argc==2);
+    assert(argc==2 || (argc==3 && std::string_view(argv[2])=="--require-all"));
+    const bool strict=argc==3;
     size_t cells=0,accepted=0,rejected=0,probes=0,peak=0;
     for(const auto& entry:std::filesystem::directory_iterator(argv[1])){
         auto p=entry.path();if(p.extension()!=".tri")continue;
@@ -38,6 +40,10 @@ int main(int argc,char**argv){
         }
     }
     assert(cells>0&&accepted>0&&accepted+rejected==cells&&probes>0);
+    if(strict && (cells!=81 || accepted!=81 || rejected!=0)){
+        std::cerr<<"V15 strict road contact rejected: expected 81 admitted cells, got "<<accepted<<" of "<<cells<<"\n";
+        return 2;
+    }
     std::cout<<"V15 curve road diagnostic cells="<<cells<<" nativeAccepted="<<accepted<<" nativeReview="<<rejected
         <<" heightProbes="<<probes<<" peakContactTriangles="<<peak<<" PASS (diagnostic only)\n";
 }

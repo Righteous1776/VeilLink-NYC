@@ -118,7 +118,17 @@ def run(base,world,adaptive,root,out):
     srcattr=np.frombuffer(attributes,dtype=np.dtype([("bits","<u4"),("u","<f4"),("v","<f4")])).reshape(-1,3)
     family=np.array([t["family"] for t in table])
     cells={(r["x"],r["z"]):r for r in manifest["cells"]}
-    refined={(r["x"],r["z"]):r for r in read_json(adaptive/"adaptive.json")["cells"]}
+    authority=read_json(adaptive/"adaptive.json")
+    source_bounded=authority["schema"]=="nyc-v15-road-ground-authority.v1"
+    if source_bounded:
+        require(manifest.get("sourceBoundedAuthority") is True and
+                manifest["sourceRecoverySHA256"]==authority["sourceRecoverySHA256"] and
+                manifest["sourceDisplacementLimit"]==authority["sourceDisplacementLimit"]==.12 and
+                authority["exactSeams"]==144 and authority["maximumContinuousDisplacement"]<=.12,
+                "road source-bounded authority")
+    else:
+        require(not manifest.get("sourceBoundedAuthority"),"road mismatched authority")
+    refined={(r["x"],r["z"]):r for r in authority["cells"]}
     old_ground={(r["x"],r["z"]):r for r in read_json(base/"Ground/alignment-index.json")["tiles"]}
     world_rows={(r["x"],r["z"]):r for r in si["chunks"]}
     old_urban={(r["x"],r["z"]):r for r in read_json(base/"Urban/urban.json")["cells"]}
@@ -142,7 +152,11 @@ def run(base,world,adaptive,root,out):
             require(r["status"]=="review" and not (root/f"{x}_{z}.tri").exists(),"road review publication")
             continue
         n=r["triangles"];stem=f"{x}_{z}"
-        require(0<n<=visual_limit and refined[key]["status"]=="within-analytic-mesh-bound","road capacity")
+        require(0<n<=visual_limit and refined[key]["status"]==("source-bounded-admitted" if source_bounded else "within-analytic-mesh-bound"),"road capacity")
+        if source_bounded:
+            require(refined[key]["continuousSourceDisplacementBound"]<=.12 and
+                    bool(r.get("reused",False))==refined[key]["priorRoadReusable"],
+                    "road source-bounded row receipt")
         geom,ids,uv=pages(root,r,table)
         src=np.frombuffer(payload(root/(stem+".source"),n*4,r["sourceIDsSHA256"]),dtype="<u4")
         relative=np.frombuffer(payload(root/(stem+".relative"),n*12,r["relativeSHA256"]),dtype="<f4").reshape(n,3)

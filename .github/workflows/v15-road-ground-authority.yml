@@ -1,0 +1,99 @@
+name: V15 unified recovered terrain and classified streets (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/assemble_v15_road_ground_authority.py'
+      - 'Tools/WorldCompiler/test_v15_road_ground_authority.py'
+      - 'Tools/WorldCompiler/compile-v15-curve-roads.mjs'
+      - 'Tools/WorldCompiler/verify_v15_curve_roads.py'
+      - 'Tests/Native/V15CurveRoadContact.cpp'
+      - '.github/workflows/v15-road-ground-authority.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  streets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_road_ground_authority.py
+          node Tools/WorldCompiler/test-v15-curve-roads.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-terrain-candidate
+          run-id: 48081677748
+          github-token: ${{ github.token }}
+          path: Build/Recovery
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-native-contact
+          run-id: 48082176945
+          github-token: ${{ github.token }}
+          path: Build/NativeReceipt
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-grade-safe-terrain
+          run-id: 48027568671
+          github-token: ${{ github.token }}
+          path: Build/Grade
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-recovered-grade-roads
+          run-id: 48030233937
+          github-token: ${{ github.token }}
+          path: Build/PriorRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-urban-street
+          run-id: 48004214857
+          github-token: ${{ github.token }}
+          path: Build/Urban
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - run: python3 Tools/WorldCompiler/assemble_v15_road_ground_authority.py Build/Recovery Build/NativeReceipt/contact.json Build/Grade Build/PriorRoads Build/Authority
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-road-ground-authority
+          path: Build/Authority/
+          if-no-files-found: error
+          retention-days: 14
+      - run: node Tools/WorldCompiler/compile-v15-curve-roads.mjs Build/Urban Build/Original Build/Authority Build/Roads --source-bounded Build/PriorRoads
+      - run: python3 Tools/WorldCompiler/verify_v15_curve_roads.py Build/Urban Build/Original Build/Authority Build/Roads Build/RoadVerification
+      - run: |
+          set -euo pipefail
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15CurveRoadContact.cpp -o /tmp/v15-curve-contact
+          /tmp/v15-curve-contact Build/RoadVerification/Contact --require-all | tee Build/RoadVerification/native.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-road-ground-verification
+          path: |
+            Build/RoadVerification/*.json
+            Build/RoadVerification/native.txt
+            Build/Roads/curve-roads.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          path: Build/Roads/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-source-bounded-road-contact
+          path: Build/RoadVerification/Contact/
+          if-no-files-found: error
+          retention-days: 14
