@@ -10,6 +10,7 @@ final class V14VehicleCandidateRenderer {
     private struct Uniform {
         var model,normalMatrix:simd_float4x4
         var cameraParams,mode,baseColor,emissive,brdf,coat,glass,flags:SIMD4<Float>
+        var uvBase0,uvBase1,uvMR0,uvMR1,uvNormal0,uvNormal1,uvAO0,uvAO1,uvEmissive0,uvEmissive1:SIMD4<Float>
     }
     private let solid,blend,shadowPipeline,instancedSolid,instancedShadow:MTLRenderPipelineState
     private let writeDepth,readDepth:MTLDepthStencilState
@@ -197,12 +198,13 @@ final class V14VehicleCandidateRenderer {
             let m=plan.materials[draw.material]
             var flags:UInt32=0
             for (i,key) in keys.enumerated(){
-                let texture=m.textures[key].flatMap{textures[$0]}
+                let texture=m.textures[key].flatMap{textures[.init(hash:$0.hash,sRGB:$0.sRGB,texCoord:0)]}
                 if texture != nil{flags |= 1 << UInt32(i)}
                 encoder.setFragmentTexture(texture ?? dummyTexture,index:i+1)
             }
             func vec(_ x:[Double],_ w:Float)->SIMD4<Float>{.init(Float(x[0]),Float(x[1]),Float(x[2]),w)}
-            let hasUV=draw.primitive.attributes["TEXCOORD_0"] != nil
+            let uvMask:Float=(draw.primitive.attributes["TEXCOORD_0"] != nil ? 1:0)+(draw.primitive.attributes["TEXCOORD_1"] != nil ? 2:0)
+            let uv=keys.map{m.uvMappings[$0] ?? .identity}
             var baseColor=vec(m.baseColor,Float(m.baseColor[3]))
             if let paint,["paint","paint_body"].contains(m.name){
                 let c=Self.paints[max(0,min(11,paint))]
@@ -217,7 +219,10 @@ final class V14VehicleCandidateRenderer {
                 brdf:.init(Float(m.metallic),Float(m.roughness),Float(m.normalScale),Float(m.occlusionStrength)),
                 coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),fittedLamp ? 4:(instances.isEmpty ? 0:V14VehicleDrawPlan.trafficLampKind(m.name)),!instances.isEmpty && (candidate.index.source=="family-sedan/lod2.glb" || candidate.index.source=="suv/lod2.glb") && m.name=="paint" ? 1:0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),
-                flags:.init(hasUV ? 1:0,Float(flags),m.alphaMode=="MASK" ? 1:0,m.alphaMode=="BLEND" ? 1:0))
+                flags:.init(uvMask,Float(flags),m.alphaMode=="MASK" ? 1:0,m.alphaMode=="BLEND" ? 1:0),
+                uvBase0:uv[0].row0,uvBase1:uv[0].row1,uvMR0:uv[1].row0,uvMR1:uv[1].row1,
+                uvNormal0:uv[2].row0,uvNormal1:uv[2].row1,uvAO0:uv[3].row0,uvAO1:uv[3].row1,
+                uvEmissive0:uv[4].row0,uvEmissive1:uv[4].row1)
             encoder.setCullMode(m.doubleSided ? .none:.back)
             encoder.setFrontFacing(determinant>0 ? .counterClockwise:.clockwise)
             encoder.setVertexBytes(&u,length:MemoryLayout<Uniform>.stride,index:5)
@@ -227,7 +232,7 @@ final class V14VehicleCandidateRenderer {
                 encoder.setVertexBytes(&pivot,length:16,index:10)
             }
             let p=draw.primitive,j=candidate.index
-            for (semantic,slot) in [("POSITION",0),("NORMAL",1),("TEXCOORD_0",2)]{
+            for (semantic,slot) in [("POSITION",0),("NORMAL",1),("TEXCOORD_0",2),("TEXCOORD_1",3)]{
                 if let id=p.attributes[semantic]{encoder.setVertexBuffer(geometry,offset:j.streams[id].offset,index:slot)}
                 else{encoder.setVertexBuffer(dummyUV,offset:0,index:slot)}
             }

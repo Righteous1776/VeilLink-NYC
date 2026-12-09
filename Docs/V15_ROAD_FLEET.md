@@ -9,3 +9,7 @@ Use the previously verified conversion artifact without downloading new models. 
 ## Shared player and NPC road family identity
 
 Native traffic can opt in a qualified family mask before first simulation tick. New family assignments replace a stable subset of ordinary sedan IDs, preserve taxi, bus and SUV identity, use the same dimensions and wheel footprint as the player controller, and retain the existing ordinary city traffic speed cap. No traffic density increase. Swift collision and surveyed support snapshots now consume the actual native family/footprint receipt. Legacy checkpoints cannot capture/restore a nonzero mask; the new policy envelope binds schema, legacy fleet mode and mask. Default mask remains zero until a qualified renderer and saved-family player/parking handoff exist; this is real native NPC motion, not a claim of visible new-model gameplay. No IPA.
+
+## Shared texture-coordinate material adapter
+
+Support the original per-texture KHR_texture_transform and TEXCOORD_0/1 in the existing player and NPC Metal paths, independently for base color, packed metallic/roughness, normal, ambient occlusion and emission. Keep image residency deduplicated by source hash and color-space view. Transform normal-map UV derivatives consistently. Reject unsupported UV streams/extensions, malformed values and unsupported sampler policies. Re-run actual road source binding; this is not proof of a visual or production admission, and pickup JPEG still needs its own offline texture conversion. No IPA.

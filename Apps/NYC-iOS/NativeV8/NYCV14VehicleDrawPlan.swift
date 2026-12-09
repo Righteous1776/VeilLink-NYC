@@ -47,6 +47,58 @@ enum V14VehicleDrawPlan {
         let sRGB:Bool
         let texCoord:Int
     }
+    // glTF KHR_texture_transform is per material texture slot, not per
+    // image. Residency remains keyed by image and color-space view.
+    struct UVMapping:Equatable{
+        let texCoord:Int
+        let row0,row1:SIMD4<Float>
+        static let identity=Self(texCoord:0,row0:SIMD4(1,0,0,0),row1:SIMD4(0,1,0,0))
+        static func decode(_ info:[String:Any])throws->Self{
+            func coordinate(_ value:Any?,fallback:Int)throws->Int{
+                guard let value else{return fallback}
+                guard let index=value as? Int,(0...1).contains(index) else{throw Fault.invalid("unsupported texture coordinate")}
+                return index
+            }
+            func pair(_ value:Any?,fallback:[Double])throws->[Double]{
+                guard let value else{return fallback}
+                guard let result=value as? [Double],result.count==2,
+                      result.allSatisfy({$0.isFinite && abs($0)<=1024}) else{throw Fault.invalid("UV transform vector")}
+                return result
+            }
+            let initial=try coordinate(info["texCoord"],fallback:0)
+            var ext=[String:Any]()
+            if let raw=info["extensions"]{
+                guard let table=raw as? [String:Any],Set(table.keys).isSubset(of:["KHR_texture_transform"]) else{
+                    throw Fault.invalid("unsupported texture extension")
+                }
+                if let transform=table["KHR_texture_transform"]{
+                    guard let fields=transform as? [String:Any],
+                          Set(fields.keys).isSubset(of:["offset","rotation","scale","texCoord"]) else{
+                        throw Fault.invalid("UV transform fields")
+                    }
+                    ext=fields
+                }
+            }
+            let coord=try coordinate(ext["texCoord"],fallback:initial)
+            let offset=try pair(ext["offset"],fallback:[0,0])
+            let scale=try pair(ext["scale"],fallback:[1,1])
+            let angle:Double
+            if let raw=ext["rotation"]{
+                guard let value=raw as? Double,value.isFinite,abs(value)<=1024 else{
+                    throw Fault.invalid("UV rotation")
+                }
+                angle=value
+            }else{angle=0}
+            let c=cos(angle),s=sin(angle)
+            return .init(texCoord:coord,
+                row0:SIMD4(Float(c*scale[0]),Float(-s*scale[1]),Float(offset[0]),Float(coord)),
+                row1:SIMD4(Float(s*scale[0]),Float(c*scale[1]),Float(offset[1]),0))
+        }
+        func sample(_ uv0:SIMD2<Float>,_ uv1:SIMD2<Float>)->SIMD2<Float>{
+            let p=texCoord==1 ? uv1:uv0
+            return SIMD2(row0.x*p.x+row0.y*p.y+row0.z,row1.x*p.x+row1.y*p.y+row1.z)
+        }
+    }
     struct Material {
         let name:String
         let baseColor:[Double],emissive:[Double]
@@ -54,6 +106,7 @@ enum V14VehicleDrawPlan {
         let doubleSided:Bool
         let alphaMode:String
         let textures:[String:Binding]
+        var uvMappings:[String:UVMapping]=[:]
         var transparent:Bool{alphaMode=="BLEND" || transmission>0}
         var castsOpaqueShadow:Bool{V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:alphaMode,transmission:transmission)}
     }
@@ -264,11 +317,10 @@ enum V14VehicleDrawPlan {
               let samplers=raw["samplers"] as? [[String:Any]] else{throw Fault.invalid("material tables")}
         let catalogue=Dictionary(uniqueKeysWithValues:textures.textures.map{($0.sourceSHA256,$0)})
         let supported=Set(["KHR_materials_clearcoat","KHR_materials_transmission","KHR_materials_ior","KHR_materials_emissive_strength"])
-        func binding(_ value:Any?,_ color:Bool)throws->Binding?{
+        func binding(_ value:Any?,_ color:Bool)throws->(Binding,UVMapping)?{
             guard value != nil else{return nil}
             guard let v=value as? [String:Any],let ti=v["index"] as? Int,tex.indices.contains(ti) else{throw Fault.invalid("texture index")}
-            let uv=v["texCoord"] as? Int ?? 0
-            try require(uv==0 && v["extensions"]==nil,"unsupported texture transform/UV")
+            let mapping=try UVMapping.decode(v)
             let tx=tex[ti]
             if let si=tx["sampler"] as? Int{
                 try require(samplers.indices.contains(si),"sampler index")
@@ -278,7 +330,7 @@ enum V14VehicleDrawPlan {
             let ext=(tx["extensions"] as? [String:Any])?["KHR_texture_basisu"] as? [String:Any]
             guard let ii=(ext?["source"] ?? tx["source"]) as? Int,images.indices.contains(ii),
                   let hash=images[ii]["sha256"] as? String,catalogue[hash] != nil else{throw Fault.invalid("texture source")}
-            return .init(hash:hash,sRGB:color,texCoord:uv)
+            return (.init(hash:hash,sRGB:color,texCoord:mapping.texCoord),mapping)
         }
         var materials=[Material]()
         for m in sourceMaterials{
@@ -291,13 +343,13 @@ enum V14VehicleDrawPlan {
             let emission=ext["KHR_materials_emissive_strength"] as? [String:Any] ?? [:]
             let normal=m["normalTexture"] as? [String:Any] ?? [:],ao=m["occlusionTexture"] as? [String:Any] ?? [:]
             try require(coat["clearcoatTexture"]==nil && coat["clearcoatRoughnessTexture"]==nil && coat["clearcoatNormalTexture"]==nil && transmission["transmissionTexture"]==nil,"unsupported extension texture")
-            var bindings=[String:Binding]()
+            var bindings=[String:Binding](),mappings=[String:UVMapping]()
             for (key,value,color) in [("baseColor",p["baseColorTexture"],true),("metallicRoughness",p["metallicRoughnessTexture"],false),("normal",m["normalTexture"],false),("occlusion",m["occlusionTexture"],false),("emissive",m["emissiveTexture"],true)]{
-                bindings[key]=try binding(value,color)
+                if let (texture,mapping)=try binding(value,color){bindings[key]=texture;mappings[key]=mapping}
             }
             let alpha=m["alphaMode"] as? String ?? "OPAQUE"
             try require(["OPAQUE","MASK","BLEND"].contains(alpha),"alpha mode")
-            materials.append(try .init(name:m["name"] as? String ?? "",baseColor:vector(p["baseColorFactor"],[1,1,1,1]),emissive:vector(m["emissiveFactor"],[0,0,0]),metallic:number(p["metallicFactor"],1,0...1),roughness:number(p["roughnessFactor"],1,0...1),normalScale:number(normal["scale"],1,0...16),occlusionStrength:number(ao["strength"],1,0...1),clearcoat:number(coat["clearcoatFactor"],0,0...1),clearcoatRoughness:number(coat["clearcoatRoughnessFactor"],0,0...1),transmission:number(transmission["transmissionFactor"],0,0...1),ior:number(ior["ior"],1.5,1...4),emissiveStrength:number(emission["emissiveStrength"],1,0...10000),alphaCutoff:number(m["alphaCutoff"],0.5,0...1),doubleSided:m["doubleSided"] as? Bool ?? false,alphaMode:alpha,textures:bindings))
+            materials.append(try .init(name:m["name"] as? String ?? "",baseColor:vector(p["baseColorFactor"],[1,1,1,1]),emissive:vector(m["emissiveFactor"],[0,0,0]),metallic:number(p["metallicFactor"],1,0...1),roughness:number(p["roughnessFactor"],1,0...1),normalScale:number(normal["scale"],1,0...16),occlusionStrength:number(ao["strength"],1,0...1),clearcoat:number(coat["clearcoatFactor"],0,0...1),clearcoatRoughness:number(coat["clearcoatRoughnessFactor"],0,0...1),transmission:number(transmission["transmissionFactor"],0,0...1),ior:number(ior["ior"],1.5,1...4),emissiveStrength:number(emission["emissiveStrength"],1,0...10000),alphaCutoff:number(m["alphaCutoff"],0.5,0...1),doubleSided:m["doubleSided"] as? Bool ?? false,alphaMode:alpha,textures:bindings,uvMappings:mappings))
         }
         let defaultIndex=materials.count
         materials.append(.init(name:"default",baseColor:[1,1,1,1],emissive:[0,0,0],metallic:1,roughness:1,normalScale:1,occlusionStrength:1,clearcoat:0,clearcoatRoughness:0,transmission:0,ior:1.5,emissiveStrength:1,alphaCutoff:0.5,doubleSided:false,alphaMode:"OPAQUE",textures:[:]))
@@ -309,8 +361,8 @@ enum V14VehicleDrawPlan {
             if let mi=n.mesh{
                 for primitive in j.meshes[mi].primitives{
                     let material=primitive.material ?? defaultIndex,m=materials[material]
-                    if !m.textures.isEmpty{
-                        guard let uv=primitive.attributes["TEXCOORD_0"],j.streams[uv].components==2 else{throw Fault.invalid("textured primitive UV")}
+                    for mapping in m.uvMappings.values{
+                        guard let uv=primitive.attributes["TEXCOORD_\(mapping.texCoord)"],j.streams[uv].components==2 else{throw Fault.invalid("textured primitive UV\(mapping.texCoord)")}
                     }
                     guard let normal=primitive.attributes["NORMAL"],j.streams[normal].components==3 else{throw Fault.invalid("primitive normal")}
                     used.formUnion(m.textures.values)

@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/v15-road-asset-binding.yml'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadAssetBinding.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidateRenderer.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidate.metal'
       - 'Engine/Native/World/NYCV15RoadFleet.h'
       - 'Tests/Native/RoadFleetProfileDump.cpp'
       - 'Tests/Native/RoadAssetBindingHarness/**'

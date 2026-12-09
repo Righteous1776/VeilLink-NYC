@@ -2,6 +2,32 @@ import Foundation
 // Real-pack mode uses preverified file hashes from the independent Python
 // verifier and checks every authored material, hierarchy and residency plan.
 let args=CommandLine.arguments
+// Independent source texture mapping and unchanged identity fallback.
+do{
+    let plain=try V14VehicleDrawPlan.UVMapping.decode([:])
+    precondition(plain == .identity)
+    let uv0=SIMD2<Float>(0.25,0.5),uv1=SIMD2<Float>(0.5,0.25)
+    precondition(plain.sample(uv0,uv1)==uv0)
+    let transformed=try V14VehicleDrawPlan.UVMapping.decode([
+        "texCoord":0,"extensions":["KHR_texture_transform":[
+            "texCoord":1,"offset":[0.1,0.2],"scale":[2.0,3.0],"rotation":Double.pi/2
+        ]]
+    ])
+    let value=transformed.sample(uv0,uv1)
+    precondition(transformed.texCoord==1 && abs(value.x-(-0.65))<1e-6 && abs(value.y-1.2)<1e-6)
+    let mirror=try V14VehicleDrawPlan.UVMapping.decode(["extensions":["KHR_texture_transform":["scale":[-1.0,1.0]]]])
+    precondition(mirror.sample(uv0,uv1)==SIMD2(-0.25,0.5))
+    for invalid:[String:Any] in [
+        ["texCoord":2],
+        ["extensions":["unsupported":[:]]],
+        ["extensions":["KHR_texture_transform":["scale":[Double.nan,1.0]]]],
+        ["extensions":["KHR_texture_transform":["offset":[0.0]]]]
+    ]{
+        do{_ = try V14VehicleDrawPlan.UVMapping.decode(invalid);fatalError("invalid UV transform accepted")}
+        catch V14VehicleDrawPlan.Fault.invalid{}
+    }
+    print("V15 per-map UV0/UV1, transform order, mirror and rejection PASS")
+}
 if args.count==4 && args[1]=="--sedan"{
     let root=URL(fileURLWithPath:args[2],isDirectory:true)
     let lock=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:args[3]))) as! [String:Any]
