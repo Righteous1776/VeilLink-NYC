@@ -83,6 +83,8 @@ jobs:
           /tmp/v15-lumen
           swiftc Apps/NYC-iOS/NativeV8/NYCV15StreetSocial.swift Tests/Native/StreetSocialHarness/main.swift -o /tmp/v15-street-social
           /tmp/v15-street-social
+          swiftc Apps/NYC-iOS/NativeV8/NYCV13Gameplay.swift Apps/NYC-iOS/NativeV8/NYCV15Activity.swift Apps/NYC-iOS/NativeV8/NYCV15LumenCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15LumenState.swift Apps/NYC-iOS/NativeV8/NYCV15LumenRuntime.swift Apps/NYC-iOS/NativeV8/NYCV15LumenInput.swift Apps/NYC-iOS/NativeV8/NYCV15StreetLumenCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15StreetLumenState.swift Tests/Native/StreetLumenHarness/main.swift -o /tmp/v15-street-lumen
+          /tmp/v15-street-lumen
           swiftc Apps/NYC-iOS/NativeV8/NYCV8Pressure.swift Tests/Native/PressureHarness/main.swift -o /tmp/perf10-pressure
           /tmp/perf10-pressure
           swiftc Apps/NYC-iOS/NativeV8/NYCV15RailRuntime.swift Tests/Native/RailRuntimeHarness/main.swift -o /tmp/nyc-v15-rail-runtime

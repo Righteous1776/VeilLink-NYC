@@ -785,6 +785,10 @@ private struct NYCV8SessionScreen: View {
     @State private var cityPlayOpen=false
     @StateObject private var streetSocial=V15StreetSocialModel()
     @State private var streetSocialOpen=false
+    @StateObject private var streetLumen=V15StreetLumenModel()
+    private var streetLumenEligible:Bool{
+        V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard && !model.passengerView.canInteract
+    }
     private var streetSocialEligible:Bool{
         V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard && !model.passengerView.canInteract && !controllerModeActive
     }
@@ -1017,6 +1021,7 @@ private struct NYCV8SessionScreen: View {
                 .gesture(DragGesture(minimumDistance:4).onChanged{value in
                     let translation=Float(value.translation.width)
                     let vertical=Float(value.translation.height)
+                    guard !streetLumen.active else{return}
                     model.lookDelta(-(translation-lastLookTranslation)*0.006,pitch:(vertical-lastPitchTranslation)*0.004,mode:mode)
                     lastLookTranslation=translation;lastPitchTranslation=vertical
                 }.onEnded{_ in lastLookTranslation=0;lastPitchTranslation=0})
@@ -1077,7 +1082,10 @@ private struct NYCV8SessionScreen: View {
                     }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
-                    if streetSocial.available && streetSocialEligible{V15StreetSocialPrompt(chinese:language == .simplifiedChinese,open:{openStreetSocial()})}
+                    if let site=streetLumen.site,streetLumenEligible && !streetSocial.available{
+                        V15StreetLumenPrompt(site:site,chinese:language == .simplifiedChinese,controller:controllerModeActive,key:novaMapping.physicalLabel(for:0),open:{openStreetLumen()})
+                    }
+                    if streetSocial.available && streetSocialEligible && !streetLumen.active{V15StreetSocialPrompt(chinese:language == .simplifiedChinese,open:{openStreetSocial()})}
                     if walking && (model.passengerView.aboard || model.passengerView.canInteract || model.passengerView.notice != nil){
                         V15PassengerHUD(state:model.passengerView,chinese:language == .simplifiedChinese,
                             controller:controllerModeActive,key:novaMapping.physicalLabel(for:0)){
@@ -1157,7 +1165,7 @@ private struct NYCV8SessionScreen: View {
                 }
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen)
+             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen && !streetLumen.active).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen)
             if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !cityPlayOpen && !environmentOpen{
                 // One right-edge layout reserves distinct vertical space for
                 // the ride rail and readout, including short phone landscapes.
@@ -1170,12 +1178,16 @@ private struct NYCV8SessionScreen: View {
                  .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.trailing)
                  .allowsHitTesting(false)
             }
+            if streetLumen.active && streetLumenEligible{
+                V15StreetLumenView(model:streetLumen,chinese:language == .simplifiedChinese,controller:controllerModeActive,close:{closeStreetLumen()})
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.center)
+            }
             if photoMode{photoControls}
         }
         }
         .background(Color.black)
-        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks)}}
-        .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
+        .onAppear{map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks);streetLumen.configure(landmarks:map.landmarks)}}
+        .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks);streetLumen.configure(landmarks:map.landmarks)}}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:model.qualifiedVisit){sample in
@@ -1185,12 +1197,14 @@ private struct NYCV8SessionScreen: View {
                 map.observe(sample,passenger:evidence)
                 if V12RuntimeComposition.candidateEnabled{
                     cityPlay.observe(sample,paused:paused,blocked:environmentOpen || photoMode || model.requestedMode != nil)
+                    streetLumen.observe(sample,eligible:streetLumenEligible)
                 }
             }
         }
         .onChange(of:model.qualifiedStreetSocial){sample in
             if let sample{streetSocial.observe(sample,now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible)}else{streetSocial.invalidate()}
         }
+        .onChange(of:streetLumenEligible){eligible in if !eligible{streetLumen.invalidate()}}
         .onChange(of:streetSocialEligible){eligible in
             if !eligible{streetSocial.invalidate()}
         }
@@ -1199,11 +1213,12 @@ private struct NYCV8SessionScreen: View {
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
-            if value != .active{environmentOpen=false;cityPlayOpen=false;streetSocial.close();streetSocialOpen=false;model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
+            if value != .active{environmentOpen=false;cityPlayOpen=false;streetSocial.close();streetSocialOpen=false;streetLumen.invalidate();model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
             streetSocial.refresh(now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible)
+            streetLumen.refresh(eligible:streetLumenEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
             model.sampleDeviceRecording(active:!paused)
@@ -1234,7 +1249,7 @@ private struct NYCV8SessionScreen: View {
         }
         // Touch settings own their UIKit/SwiftUI controls. The gameplay
         // zero-distance drag must not participate in their button/slider taps.
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen || streetSocialOpen ? .none:.all)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen || streetSocialOpen || streetLumen.active ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -1940,6 +1955,19 @@ private struct NYCV8SessionScreen: View {
             return
         }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
         if interrupted{return}
+        if streetLumen.active{
+            model.releaseController();model.setVehicleHapticController(nil)
+            var buttons=Set<V15LumenButton>()
+            if held.contains(.left){buttons.insert(.left)}
+            if held.contains(.right){buttons.insert(.right)}
+            if held.contains(.up){buttons.insert(.up)}
+            if held.contains(.down){buttons.insert(.down)}
+            if held.contains(.a){buttons.insert(.confirm)}
+            if held.contains(.b){buttons.insert(.back)}
+            if held.contains(.x){buttons.insert(.option)}
+            streetLumen.poll(buttons,eligible:streetLumenEligible && !touchInputActive)
+            controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();return
+        }
         let inputContext:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         if novaLastContext != inputContext{model.resetNovaEvents();controllerEdges.reset();model.resetNovaEvents();novaLastContext=inputContext}
         let tuning=novaScenes.apply(novaTuning,mode:mode,photo:inputContext == .photo)
@@ -2050,6 +2078,7 @@ private struct NYCV8SessionScreen: View {
                 if mode == .walk && (model.passengerView.aboard || model.passengerView.canInteract){
                     resetInput();model.requestPassengerAction();return
                 }
+                if mode == .walk && streetLumen.site != nil && !streetSocial.available && streetLumenEligible{openStreetLumen();return}
                 if mode == .walk{resetInput();model.requestInteriorAction();return}
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
             default:break
@@ -2060,6 +2089,11 @@ private struct NYCV8SessionScreen: View {
         let look=input.rx
         model.sampleController(.init(x:input.lx,z:-input.ly,gas:input.rt,brake:input.lt,look:abs(look)>0.12 ? look:shoulder,pitch:input.ry*pitchSign,cameraGain:gain,gyroYaw:gyro.y,gyroPitch:gyro.x*pitchSign),dt:dt,mode:mode)
     }
+    private func openStreetLumen(){
+        guard streetLumenEligible,streetLumen.begin() else{return}
+        resetInput(cancel:true);streetSocial.invalidate()
+    }
+    private func closeStreetLumen(){streetLumen.close();resetInput(cancel:true)}
     private func openStreetSocial(){
         guard streetSocial.begin(now:ProcessInfo.processInfo.systemUptime,eligible:streetSocialEligible) else{return}
         resetInput(cancel:true);streetSocialOpen=true;model.journal.setSurfacePaused(true)
