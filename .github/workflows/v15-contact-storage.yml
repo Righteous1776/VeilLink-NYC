@@ -1,0 +1,43 @@
+name: V15 native contact lossless storage (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_contact_storage_codec.py'
+      - 'Tools/WorldCompiler/package_v15_contact_storage.py'
+      - 'Tools/WorldCompiler/test_v15_contact_storage.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ContactStoragePack.swift'
+      - 'Tests/Native/ContactStorageHarness/main.swift'
+      - '.github/workflows/v15-contact-storage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_contact_storage.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - run: python3 Tools/WorldCompiler/package_v15_contact_storage.py Build/Complete Build/Contacts
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15ContactStoragePack.swift" Tests/Native/ContactStorageHarness/main.swift -o /tmp/nyc-contact-storage
+          DIGEST=$(sha256sum Build/Contacts/contacts.json | cut -d' ' -f1)
+          echo "V15 contact storage revision $DIGEST"
+          /tmp/nyc-contact-storage "$(realpath Build/Complete)" "$(realpath Build/Contacts)" "$DIGEST"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-lossless-contact-storage-candidate
+          path: Build/Contacts/
+          if-no-files-found: error
+          retention-days: 14
