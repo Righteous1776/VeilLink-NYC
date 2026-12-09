@@ -120,6 +120,7 @@ final class V15FaceRoadPack{
     private let rows:[V8CellID:Row]
     private let check:(Data,String)->Bool
     private let incremental:Bool
+    private let resourceRead:(URL,Int)throws->Data
     let completeRevision,compactRevision:String
     let materialTable:[V11MaterialDescriptor]
     let cellCount,triangleCount,vertexCount,renderBytes:Int
@@ -151,11 +152,12 @@ final class V15FaceRoadPack{
     }
 
     init(root:URL,complete:URL,expectedComplete:String,expectedCompact:String,
-         verify:((Data,String)->Bool)?=nil)throws{
+         verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
         guard Self.validHash(expectedComplete),Self.validHash(expectedCompact) else{throw Invalid.digest}
         let check=verify ?? Self.hash
-        let completeData=try Self.read(complete.appendingPathComponent("complete.json"),8*1024*1024)
-        let manifestData=try Self.read(root.appendingPathComponent("face-roads.json"),8*1024*1024)
+        let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,limit)}
+        let completeData=try read(complete.appendingPathComponent("complete.json"),8*1024*1024)
+        let manifestData=try read(root.appendingPathComponent("face-roads.json"),8*1024*1024)
         guard check(completeData,expectedComplete),check(manifestData,expectedCompact) else{throw Invalid.digest}
         let decoder=JSONDecoder()
         let c=try decoder.decode(Complete.self,from:completeData)
@@ -165,9 +167,9 @@ final class V15FaceRoadPack{
               f.sourceCompleteSHA256==expectedComplete,f.sourceIndexedSHA256==c.roadIndexSHA256,
               f.sourceParentSHA256==c.roadParentSHA256,f.materialTableSHA256==c.materialTableSHA256,
               f.vertexBytes==20,f.triangleSidecarBytes==16 else{throw Invalid.manifest}
-        let index=try Self.read(complete.appendingPathComponent("Roads/indexed.json"),8*1024*1024)
-        let originalMat=try Self.read(complete.appendingPathComponent("Roads/materials.json"),8*1024*1024)
-        let compactMat=try Self.read(root.appendingPathComponent("materials.json"),8*1024*1024)
+        let index=try read(complete.appendingPathComponent("Roads/indexed.json"),8*1024*1024)
+        let originalMat=try read(complete.appendingPathComponent("Roads/materials.json"),8*1024*1024)
+        let compactMat=try read(root.appendingPathComponent("materials.json"),8*1024*1024)
         guard check(index,c.roadIndexSHA256),check(originalMat,c.materialTableSHA256),
               compactMat==originalMat else{throw Invalid.digest}
         let source=try decoder.decode(Source.self,from:index)
@@ -221,7 +223,7 @@ final class V15FaceRoadPack{
         guard values.allSatisfy({f.totals[$0.key]==$0.value}),n==c.totals["roadTriangles"],
               admitted==c.totals["admittedCells"],oldBytes==c.totals["roadEncodedBytes"],
               bytes<oldBytes else{throw Invalid.manifest}
-        self.root=root;rows=compactMap;self.check=check;materialTable=table
+        self.root=root;rows=compactMap;self.check=check;materialTable=table;self.resourceRead=read
         completeRevision=expectedComplete;compactRevision=expectedCompact
         cellCount=admitted;triangleCount=n;vertexCount=k;renderBytes=bytes-pages*32
         #if canImport(CryptoKit)
@@ -324,7 +326,7 @@ final class V15FaceRoadPack{
         var triangles=0,vertices=0,bytes=0,contacts=0
         let ox=Float(id.x)*64,oz=Float(id.z)*64
         for e in list{
-            let raw=try Self.read(root.appendingPathComponent(e.file),2*1024*1024)
+            let raw=try resourceRead(root.appendingPathComponent(e.file),2*1024*1024)
             let p=try decode(raw,e,id)
             var world=Data(capacity:p.triangles*36),ground=Data(capacity:p.triangles*36)
             for t in 0..<p.triangles{

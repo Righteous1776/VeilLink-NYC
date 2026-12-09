@@ -65,6 +65,7 @@ final class V15CompactNativeObstaclePack{
     private let rows:[V8CellID:Entry]
     private let parents:[V8CellID:ParentCell]
     private let verify:(Data,String)->Bool
+    private let resourceRead:(URL,Int)throws->Data
     let revision:String
     let ids:[V8CellID]
     let groundMemberships,airMemberships:Int
@@ -90,11 +91,12 @@ final class V15CompactNativeObstaclePack{
         var word=value.littleEndian
         withUnsafeBytes(of:&word){data.append(contentsOf:$0)}
     }
-    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil)throws{
+    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
         let check=verify ?? Self.hash
+        let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,max:limit)}
         guard Self.validHash(expectedRevision) else{throw Invalid.digest}
-        let complete=try Self.read(completeManifest,max:8*1024*1024)
-        let data=try Self.read(root.appendingPathComponent("obstacles.json"),max:8*1024*1024)
+        let complete=try read(completeManifest,8*1024*1024)
+        let data=try read(root.appendingPathComponent("obstacles.json"),8*1024*1024)
         guard check(complete,V15ContactStoragePack.completeRevision),check(data,expectedRevision) else{throw Invalid.digest}
         let p=try JSONDecoder().decode(Parent.self,from:complete)
         let m=try JSONDecoder().decode(Manifest.self,from:data)
@@ -127,14 +129,14 @@ final class V15CompactNativeObstaclePack{
         }
         guard m.totals["cells"]==81,m.totals["bytes"]==bytes,
               m.totals["groundBoxes"]==ground,m.totals["airBoxes"]==air else{throw Invalid.manifest}
-        self.root=root;self.rows=rows;self.parents=parents;self.verify=check
+        self.root=root;self.rows=rows;self.parents=parents;self.verify=check;self.resourceRead=read
         revision=expectedRevision;ids=rows.keys.sorted{$0.x==$1.x ? $0.z<$1.z:$0.x<$1.x}
         groundMemberships=ground;airMemberships=air
     }
     func load(_ id:V8CellID,foundation:V15FlatLayer)throws->Cell{
         guard let row=rows[id],let old=parents[id],foundation.id==id,foundation.kind == .foundation,
               foundation.triangles==old.foundationTriangles else{throw Invalid.identity}
-        let raw=try Self.read(root.appendingPathComponent(row.file),max:32+8000*56)
+        let raw=try resourceRead(root.appendingPathComponent(row.file),32+8000*56)
         guard raw.count==row.bytes,verify(raw,row.sha256) else{throw Invalid.digest}
         guard raw.prefix(8)==Data("NYCOBS01".utf8) else{throw Invalid.identity}
         var cursor=Cursor(data:raw,offset:8)

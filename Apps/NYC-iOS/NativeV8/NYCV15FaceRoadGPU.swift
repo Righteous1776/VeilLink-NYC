@@ -21,9 +21,11 @@ final class V15FaceRoadGPU {
     let receipt:V15FaceRoadReceipt
     let pipeline:MTLRenderPipelineState
     let allocatedBytes:Int
+    private var derivedContact:Data?
+    func takeDerivedContact()->Data?{let value=derivedContact;derivedContact=nil;return value}
 
     init(pack:V15FaceRoadPack,id:V8CellID,device:MTLDevice,
-         color:MTLPixelFormat,depth:MTLPixelFormat,limit:Int)throws{
+         color:MTLPixelFormat,depth:MTLPixelFormat,limit:Int,deriveContact:Bool=false)throws{
         guard limit>0,let library=device.makeDefaultLibrary(),
               let v=library.makeFunction(name:"nycV15FaceRoadVertex"),
               let f=library.makeFunction(name:"nycV15FaceRoadFragment") else{throw Invalid.pipeline}
@@ -42,13 +44,21 @@ final class V15FaceRoadGPU {
         }
         // The exact source geometry and contact hashes are verified while
         // pages are streamed. A late failure drops every staged buffer.
-        guard let r=try pack.visit(id,{p in
+        let receive:(V15FaceRoadPage)throws->Void={p in
             guard p.bytes<=limit-charge else{throw Invalid.budget}
             let page=try Page(vertices:upload(p.vertices),indices:upload(p.indices),
                 faces:upload(p.faces),materials:upload(p.materials),triangles:p.triangles)
             guard page.allocatedBytes<=limit-charge else{throw Invalid.budget}
             charge+=page.allocatedBytes;staged.append(page)
-        }),r.id==id,!staged.isEmpty,r.pageCount==staged.count,
+        }
+        let verified:V15FaceRoadReceipt?
+        if deriveContact{
+            let result=try pack.deriveContact(id,receive:receive)
+            verified=result?.receipt;derivedContact=result?.bytes
+        }else{
+            verified=try pack.visit(id,receive);derivedContact=nil
+        }
+        guard let r=verified,r.id==id,!staged.isEmpty,r.pageCount==staged.count,
               r.triangles==staged.reduce(0,{$0+$1.triangles}) else{throw Invalid.receipt}
         pipeline=state;receipt=r;pages=staged;allocatedBytes=charge
     }

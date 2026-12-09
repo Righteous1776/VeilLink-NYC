@@ -112,6 +112,43 @@ private struct V15CompleteUrbanPrepared {
             air.count*MemoryLayout<NYCAirObstacle>.stride
     }
 
+    init(frozen:V15FrozenUrbanSource,terrainRevision:String,device:MTLDevice,
+         color:MTLPixelFormat,depth:MTLPixelFormat,ticket:V15RoadStreamLedger.Load)throws{
+        let id=ticket.key.cell
+        guard let row=frozen.budget.cells[id],row.finalBytes==ticket.finalLimit,
+              row.requestBytes==ticket.reservation else{throw V15CompleteUrbanGPUCell.Invalid.budget}
+        let road=try V15FaceRoadGPU(pack:frozen.face,id:id,device:device,color:color,depth:depth,
+            limit:row.gpuBufferModel,deriveContact:true)
+        guard let contact=road.takeDerivedContact() else{throw V15CompleteUrbanGPUCell.Invalid.geometry}
+        let remaining=row.gpuBufferModel-road.allocatedBytes
+        func stageContext()throws->V15FlatLayerGPU{
+            let source=try frozen.flat.load(id,.context)
+            return try V15FlatLayerGPU(layer:source,device:device,limit:remaining)
+        }
+        let context=try stageContext()
+        // Native reconstruction needs the same verified foundation view.
+        // Scope it to this closure so its CPU payload is not retained.
+        func stageFoundation()throws->(V15FlatLayerGPU,V15CompleteUrbanNativeCell){
+            let source=try frozen.flat.load(id,.foundation)
+            let native=try frozen.native(id:id,receipt:road.receipt,contact:contact,foundation:source,
+                contextTriangles:context.triangles)
+            let gpu=try V15FlatLayerGPU(layer:source,device:device,limit:remaining-context.bytes)
+            return (gpu,native)
+        }
+        let (foundation,native)=try stageFoundation()
+        guard native.terrainRevision==terrainRevision else{throw V15CompleteUrbanGPUCell.Invalid.geometry}
+        gpu=try V15CompleteUrbanGPUCell(native:native,road:road,context:context,foundation:foundation,
+            limit:row.gpuBufferModel)
+        self.contact=native.contact;contactTriangles=native.contactTriangles
+        ground=native.boxes.map{NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw)}
+        air=native.air.map{NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
+            halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY)}
+        guard contactTriangles>0,contact.count==contactTriangles*36,
+              gpu.bytes+native.stagingBytes+stagingBytes-contact.count<=ticket.reservation else{
+            throw V15CompleteUrbanGPUCell.Invalid.budget
+        }
+    }
+
     init(pack:V15CompleteUrbanPack,compact:V15CompleteUrbanCompactSource,
          terrainRevision:String,device:MTLDevice,color:MTLPixelFormat,depth:MTLPixelFormat,
          ticket:V15RoadStreamLedger.Load)throws{
@@ -199,6 +236,9 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
         var centerCount=0
         var currentCenter=""
         var compact=false
+        var frozen=false
+        var visitedCenters=0
+        var heightMillimeters=0
     }
     private struct Resident{
         let gpu:V15CompleteUrbanGPUCell
@@ -223,7 +263,10 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
     private var state=Report()
     private var pack:V15CompleteUrbanPack?
     private var compact:V15CompleteUrbanCompactSource?
+    private var frozen:V15FrozenUrbanSource?
     private let useCompact:Bool
+    private let useFrozen:Bool
+    private var visited=Set<V8CellID>()
     private var ledger:V15RoadStreamLedger?
     private var specs=[V8CellID:V15CompleteUrbanPack.RuntimeSpec]()
     private var resources=[UInt64:Resident]()
@@ -239,7 +282,7 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
     private var observer:SIMD3<Double>?
     private var lastReport:Double=0
 
-    init(useCompact:Bool,report:@escaping(Report)->Void){self.useCompact=useCompact;self.report=report}
+    init(useCompact:Bool,useFrozen:Bool,report:@escaping(Report)->Void){self.useCompact=useCompact;self.useFrozen=useFrozen;self.report=report}
     deinit{worker.close();if let world{nyc_world_destroy(world)}}
 
     func setTarget(_ n:Int){
@@ -284,19 +327,35 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
             guard let ds=device.makeDepthStencilState(descriptor:dd) else{throw Invalid.device}
             depth=ds;queue=q
             let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15CompleteUrban",isDirectory:true)
-            let p=try V15CompleteUrbanPack(root:root,expectedRevision:Self.revision)
-            if useCompact{
-                let compactRoot=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15CompactUrban",isDirectory:true)
-                compact=try V15CompleteUrbanCompactSource(root:compactRoot,complete:root)
+            let p:V15CompleteUrbanPack?
+            if useFrozen{
+                let resources=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15FrozenUrban",isDirectory:true)
+                let staging=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15FrozenStaging",isDirectory:true)
+                let raw=try V15CombinedVisualBudget.read(staging.appendingPathComponent("receipt.json"),limit:8*1024*1024)
+                let pin=try V15CombinedVisualBudget.read(staging.appendingPathComponent("receipt.sha256"),limit:128)
+                guard let digest=String(data:pin,encoding:.utf8) else{throw Invalid.pack}
+                frozen=try V15FrozenUrbanSource(root:resources,stagingData:raw,
+                    stagingRevision:digest.trimmingCharacters(in:.whitespacesAndNewlines))
+                p=nil
+            }else{
+                p=try V15CompleteUrbanPack(root:root,expectedRevision:Self.revision)
+                if useCompact{
+                    let compactRoot=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15CompactUrban",isDirectory:true)
+                    compact=try V15CompleteUrbanCompactSource(root:compactRoot,complete:root)
+                }
             }
             var catalog=[V15RoadResourceKey:V15RoadResourceSpec]()
-            for id in p.admittedIDs{
+            let ids=frozen.map{Array($0.rows.keys)} ?? p?.admittedIDs ?? []
+            for id in ids{
                 let spec:V15CompleteUrbanPack.RuntimeSpec
-                if let compact{
-                    guard let row=compact.budget.cells[id],let revision=p.terrainIdentity(id) else{throw Invalid.pack}
+                if let frozen{
+                    guard let row=frozen.budget.cells[id],let identity=frozen.rows[id] else{throw Invalid.pack}
+                    spec = .init(residentLimit:row.finalBytes,requestLimit:row.requestBytes,terrainRevision:identity.terrainSHA256)
+                }else if let compact{
+                    guard let row=compact.budget.cells[id],let revision=p?.terrainIdentity(id) else{throw Invalid.pack}
                     spec = .init(residentLimit:row.finalBytes,requestLimit:row.requestBytes,terrainRevision:revision)
                 }else{
-                    guard let value=p.runtimeSpec(id) else{continue}
+                    guard let value=p?.runtimeSpec(id) else{continue}
                     spec=value
                 }
                 specs[id]=spec
@@ -307,7 +366,7 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
             var candidates=[V8CellID]()
             for z in Int32(-3)...3{for x in Int32(-3)...3{
                 let id=V8CellID(x:x,z:z)
-                if p.modeledHaloReady(id) && Self.demand(id).allSatisfy({catalog[$0] != nil}){
+                if p?.modeledHaloReady(id)==true && Self.demand(id).allSatisfy({catalog[$0] != nil}){
                     candidates.append(id)
                 }
             }}
@@ -315,7 +374,11 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
                 let a=Self.distance($0,origin),b=Self.distance($1,origin)
                 return a==b ? ($0.x==$1.x ? $0.z<$1.z:$0.x<$1.x):a<b
             }
-            if let compact{
+            if let frozen{
+                guard catalog.count==81 else{throw Invalid.pack}
+                candidates=frozen.budget.route
+                centers=candidates
+            }else if let compact{
                 guard catalog.count==81 else{throw Invalid.pack}
                 candidates=compact.budget.route
                 centers=candidates
@@ -325,13 +388,13 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
                 centers=[a,b]
             }
             guard let a=centers.first,centers.count>=2,
-                  let l=V15RoadStreamLedger(budget:p.residentBudgetBytes,catalog:catalog),
+                  let l=V15RoadStreamLedger(budget:p?.residentBudgetBytes ?? V15CombinedVisualBudget.globalLimit,catalog:catalog),
                   let w=nyc_world_create() else{throw Invalid.pack}
             let b=centers[1]
             pack=p;ledger=l;world=w
             state.centerA="\(a.x), \(a.z)";state.centerB="\(b.x), \(b.z)"
             state.rejectedCenters=49-candidates.count
-            state.centerCount=centers.count;state.compact=useCompact
+            state.centerCount=centers.count;state.compact=useCompact || useFrozen;state.frozen=useFrozen
             state.status="Preparing complete urban halo"
         }catch{stop(error)}
         publish(force:true)
@@ -360,10 +423,15 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
     }
 
     private func prepare(_ ticket:V15RoadStreamLedger.Load,device:MTLDevice,view:MTKView)throws{
-        guard let pack,let spec=specs[ticket.key.cell] else{throw Invalid.pack}
+        guard let spec=specs[ticket.key.cell] else{throw Invalid.pack}
         let color=view.colorPixelFormat,depth=view.depthStencilPixelFormat
-        let source=compact
+        let source=compact,archive=frozen,original=pack
         guard worker.begin(token:ticket.token,work:{
+            if let archive{
+                return try V15CompleteUrbanPrepared(frozen:archive,terrainRevision:spec.terrainRevision,
+                    device:device,color:color,depth:depth,ticket:ticket)
+            }
+            guard let pack=original else{throw Invalid.pack}
             if let source{
                 return try V15CompleteUrbanPrepared(pack:pack,compact:source,terrainRevision:spec.terrainRevision,
                     device:device,color:color,depth:depth,ticket:ticket)
@@ -452,6 +520,7 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
         if !receipt.completeHalo{state.loadingFrames+=1}
         if receipt.completeHalo && receipt.generation==state.generation && l.ready{
             state.renderedGeneration=receipt.generation;state.ready=true
+            if centers.indices.contains(selected){visited.insert(centers[selected]);state.visitedCenters=visited.count}
         }
     }
 
@@ -470,7 +539,7 @@ private final class V15CompleteUrbanRenderer:NSObject,MTKViewDelegate{
             guard nyc_world_probe_drive(world,x,z).ready != 0 else{continue}
             var height=0.0
             if nyc_world_actor_ground(world,x,z,&height)==2,height.isFinite{
-                observer=SIMD3(x,height,z);state.height=height
+                observer=SIMD3(x,height,z);state.height=height;state.heightMillimeters=Int((height*1000).rounded())
                 return
             }
         }
@@ -571,8 +640,9 @@ private final class V15CompleteUrbanModel:ObservableObject{
 private struct V15CompleteUrbanMetalView:UIViewRepresentable{
     @ObservedObject var model:V15CompleteUrbanModel
     let useCompact:Bool
+    let useFrozen:Bool
     func makeCoordinator()->V15CompleteUrbanRenderer{
-        V15CompleteUrbanRenderer(useCompact:useCompact){[weak model] report in model?.report=report}
+        V15CompleteUrbanRenderer(useCompact:useCompact,useFrozen:useFrozen){[weak model] report in model?.report=report}
     }
     func makeUIView(context:Context)->MTKView{
         let view=MTKView();context.coordinator.configure(view)
@@ -587,6 +657,7 @@ private struct V15CompleteUrbanMetalView:UIViewRepresentable{
 struct V15CompleteUrbanScreen:View{
     @StateObject private var model=V15CompleteUrbanModel()
     var useCompact:Bool=false
+    var useFrozen:Bool=false
     private func metric(_ name:String,_ value:Int,_ key:String)->some View{
         HStack{Text(name);Spacer();Text(value.formatted()).monospacedDigit()}
             .accessibilityElement(children:.ignore)
@@ -596,9 +667,9 @@ struct V15CompleteUrbanScreen:View{
     var body:some View{
         let r=model.report
         ZStack(alignment:.topLeading){
-            V15CompleteUrbanMetalView(model:model,useCompact:useCompact).ignoresSafeArea()
+            V15CompleteUrbanMetalView(model:model,useCompact:useCompact,useFrozen:useFrozen).ignoresSafeArea()
             VStack(alignment:.leading,spacing:5){
-                Text(r.compact ? "V15 · Compact urban lab":"V15 · Recovered urban lab").font(.headline)
+                Text(r.frozen ? "V15 · Frozen urban lab":r.compact ? "V15 · Compact urban lab":"V15 · Recovered urban lab").font(.headline)
                 Text(r.status).accessibilityIdentifier("v15-complete-status")
                 Text("Diagnostic · no production activation").font(.caption2)
                 metric("Generation",r.generation,"generation")
@@ -615,7 +686,11 @@ struct V15CompleteUrbanScreen:View{
                 metric("Release count",r.releases,"releases")
                 metric("Completed frames",r.frames,"frames")
                 metric("Loading frames",r.loadingFrames,"loading-frames")
-                if useCompact{
+                if useFrozen{
+                    metric("Verified centers",r.visitedCenters,"visited")
+                    metric("Ground elevation (mm)",r.heightMillimeters,"height-mm")
+                }
+                if useCompact || useFrozen{
                     Text(r.currentCenter).accessibilityIdentifier("v15-compact-center")
                     HStack{
                         Button("Previous"){model.target=max(0,model.target-1)}

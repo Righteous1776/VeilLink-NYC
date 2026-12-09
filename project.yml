@@ -37,6 +37,7 @@ targets:
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Engine/Native/Interop/NYCNativeCore.h
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/Engine/Native/Interop/StorageZlib"
         PRODUCT_BUNDLE_IDENTIFIER: com.zeostudio.VeilLinkNYC
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

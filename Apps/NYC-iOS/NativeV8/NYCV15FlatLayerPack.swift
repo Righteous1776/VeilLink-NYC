@@ -109,6 +109,7 @@ final class V15FlatLayerPack{
     private let rows:[V8CellID:Row]
     private let verify:(Data,String)->Bool
     private let incrementalHash:Bool
+    private let resourceRead:(URL,Int)throws->Data
 
     private static func validHash(_ s:String)->Bool{
         s.utf8.count==64 && s.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
@@ -148,11 +149,12 @@ final class V15FlatLayerPack{
                   r.renderBytes<r.sourceVisualBytes else{throw Invalid.manifest}
         }
     }
-    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil)throws{
+    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
         let check=verify ?? Self.hash
+        let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,limit)}
         guard Self.validHash(expectedRevision) else{throw Invalid.revision}
-        let parentBytes=try Self.read(completeManifest,8*1024*1024)
-        let manifestBytes=try Self.read(root.appendingPathComponent("flat-layers.json"),8*1024*1024)
+        let parentBytes=try read(completeManifest,8*1024*1024)
+        let manifestBytes=try read(root.appendingPathComponent("flat-layers.json"),8*1024*1024)
         guard check(parentBytes,Self.sourceRevision),check(manifestBytes,expectedRevision) else{throw Invalid.digest}
         let decoder=JSONDecoder()
         let parent=try decoder.decode(Parent.self,from:parentBytes)
@@ -180,7 +182,7 @@ final class V15FlatLayerPack{
         guard m.totals["layers"]==162,m.totals["contextTriangles"]==context,
               m.totals["foundationTriangles"]==foundation,m.totals["sourceVisualBytes"]==original,
               m.totals["renderBytes"]==render,m.totals["encodedBytes"]==encoded,render<original else{throw Invalid.manifest}
-        self.root=root;self.rows=result;self.verify=check
+        self.root=root;self.rows=result;self.verify=check;self.resourceRead=read
         incrementalHash=verify==nil;revision=expectedRevision
         ids=result.keys.sorted{$0.x==$1.x ? $0.z<$1.z:$0.x<$1.x}
         originalBytes=original;renderBytes=render
@@ -237,7 +239,7 @@ final class V15FlatLayerPack{
     func load(_ id:V8CellID,_ kind:V15FlatLayer.Kind)throws->V15FlatLayer{
         guard let r=rows[id] else{throw Invalid.identity}
         let entry=kind == .context ? r.context:r.foundation
-        let raw=try Self.read(root.appendingPathComponent(entry.file),32+131072*48)
+        let raw=try resourceRead(root.appendingPathComponent(entry.file),32+131072*48)
         guard raw.count==entry.bytes,verify(raw,entry.sha256) else{throw Invalid.digest}
         guard raw.prefix(8)==Data("NYCFLAT1".utf8) else{throw Invalid.identity}
         var c=Cursor(data:raw,offset:8)
