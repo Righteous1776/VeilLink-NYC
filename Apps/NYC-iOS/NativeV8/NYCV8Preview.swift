@@ -692,6 +692,9 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock(); defer { lock.unlock() }
         mobility.pedal(accelerator, held:held, mode:mode)
     }
+    func flightStick(_ stick:V15FlightTouchAxes.Stick,x:Double,y:Double,held:Bool){
+        lock.lock();defer{lock.unlock()};mobility.flightStick(stick,x:x,y:y,held:held)
+    }
     func flightYaw(right:Bool,held:Bool){
         lock.lock();defer{lock.unlock()};mobility.flightYaw(right:right,held:held)
     }
@@ -1086,10 +1089,8 @@ private struct NYCV8SessionScreen: View {
                     }}}
                     if poweredControls && !controllerModeActive{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving && controllerModeActive{padHint("X",tr(model.reverseSelected ? "R · Reverse":"D · Drive"))};if driving && !controllerModeActive {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
-                                if !controllerModeActive{HStack(spacing:4){
-                                    V10TouchPedal(title:"YAW L",icon:"arrow.counterclockwise",width:44,height:44){model.flightYaw(right:false,held:$0)}
-                                    V10TouchPedal(title:"YAW R",icon:"arrow.clockwise",width:44,height:44){model.flightYaw(right:true,held:$0)}
-                                }.disabled(model.requestedMode != nil || paused)}
+                                Text(language == .simplifiedChinese ? "双摇杆 · 松手悬停":"DUAL STICK · RELEASE TO HOVER")
+                                    .font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).lineLimit(1)
                             }
                         }}}
                 }
@@ -1121,7 +1122,13 @@ private struct NYCV8SessionScreen: View {
                 }
                 if !controllerModeActive{
                 HStack(alignment:.bottom,spacing:layout.spacing){
-                    V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    if mode == .helicopter{
+                        V15FlightTouchStick(orientation:false,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
+                            model.flightStick(.translation,x:x,y:y,held:held)
+                        }.id("flight-move-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    }else{
+                        V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    }
                     Spacer(minLength:0)
                     V10Glass{
                         LazyVGrid(columns:Array(repeating:GridItem(.fixed(layout.modeSize),spacing:4),count:layout.modeColumns),spacing:4){
@@ -1131,9 +1138,13 @@ private struct NYCV8SessionScreen: View {
                         }.frame(width:layout.modeWidth)
                     }
                     Spacer(minLength:0)
-                    if poweredControls {
-                        V10TouchPedal(title:rideMode==3 ? "DOWN":"BRAKE",icon:rideMode==3 ? "arrow.down":"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
-                        V10TouchPedal(title:rideMode==3 ? "UP":rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id("gas-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    if mode == .helicopter{
+                        V15FlightTouchStick(orientation:true,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
+                            model.flightStick(.orientation,x:x,y:y,held:held)
+                        }.id("flight-turn-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                    }else if poweredControls {
+                        V10TouchPedal(title:"BRAKE",icon:"stop.fill",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:false,held:$0,mode:mode) }.id("brake-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
+                        V10TouchPedal(title:rideMode==1 ? "PEDAL":"GAS",icon:"arrow.up",width:layout.pedalWidth,height:layout.pedalHeight){ [mode] in model.pedal(accelerator:true,held:$0,mode:mode) }.id("gas-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     }else{Color.clear.frame(width:2*layout.pedalWidth+layout.spacing,height:1).allowsHitTesting(false)}
                 }
                 }

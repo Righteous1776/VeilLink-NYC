@@ -26,4 +26,8 @@ struct V10HUDLayout {
     }
     var modeWidth:Double {Double(modeColumns)*modeSize+Double(modeColumns-1)*4}
     var minimumBottomWidth:Double {stick+modeWidth+2*pedalWidth+18+4*spacing+2*padding}
+    // Symmetric flight controls use the existing safe-area footprint; no
+    // tall pedal row or floating yaw button strip is needed.
+    var flightStick:Double{stick}
+    var minimumFlightBottomWidth:Double{2*flightStick+modeWidth+4*spacing+2*padding}
 }

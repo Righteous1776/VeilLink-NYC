@@ -51,3 +51,7 @@ Increase native game-only player sedan surface-controller speed cap from 32 to 4
 ## V15 fictional helicopter controller response
 
 Increase game translation and yaw response, cap combined horizontal motion, sweep vertical/horizontal movement in bounded increments with existing air-cell and dynamic occupancy checks. Preserve 380 m game ceiling, no-ground-taxi behavior, collision envelope, and current terrain altitude semantics; do not claim surveyed terrain takeoff/landing integration. Restore accepts the revised game speed bounds. Correct dry/wet sedan braking regression to compare equal starting speeds while independently checking launch difference. No IPA or world asset rebuild.
+
+## V15 touch-only fictional helicopter controls
+
+Owner reports touch controls awkward while the physical controller is acceptable. Replace scattered touch yaw and lift pedals with two independently owned radial thumb pads: left planar translation, right game yaw and vertical input. Both support concurrent gestures, independent release, finite input sanitization, radial deadzone, neutral touch ownership and controller neutral rearm; existing lifecycle and mobility generation release remain. Free-screen camera drag remains separate. Controller mapping, native motion profile, ground vehicle touch UI and density remain unchanged. Compact pad dimensions follow existing HUD layout. Native harness validates input and geometry budget, not physical multi-touch device behavior; iOS SDK and device acceptance remain separate. No IPA.

@@ -412,6 +412,32 @@ struct V13DriveCommand {
     var steer=0.0, gas=0.0, brake=0.0
     var reverse=false
 }
+// Touch-only flight command ownership. The two independent gestures can
+// remain active at neutral; a controller cannot seize one half of the input.
+struct V15FlightTouchAxes {
+    enum Stick {case translation,orientation}
+    private(set) var translation=SIMD2<Double>.zero
+    private(set) var orientation=SIMD2<Double>.zero
+    private(set) var translationHeld=false
+    private(set) var orientationHeld=false
+    var owns:Bool{translationHeld || orientationHeld}
+    static func normalized(_ x:Double,_ y:Double)->SIMD2<Double>{
+        guard x.isFinite,y.isFinite else{return .zero}
+        let point=SIMD2(max(-1,min(1,x)),max(-1,min(1,y)))
+        let magnitude=hypot(point.x,point.y)
+        guard magnitude>0.10 else{return .zero}
+        let amount=(min(1,magnitude)-0.10)/0.90
+        return point/magnitude*amount
+    }
+    mutating func update(_ stick:Stick,x:Double,y:Double,held:Bool){
+        let value=held ? Self.normalized(x,y):.zero
+        switch stick{
+        case .translation:translation=value;translationHeld=held
+        case .orientation:orientation=value;orientationHeld=held
+        }
+    }
+    mutating func reset(){self=Self()}
+}
 struct V10MobilityState {
     private(set) var active: V10MobilityMode = .orbit
     private(set) var pending: V10MobilityMode?
@@ -428,9 +454,15 @@ struct V10MobilityState {
     private var pad=V13ControllerSample()
     private var padArmed=false
     private var yawLeft=false,yawRight=false
-    private var touchOwns:Bool {input != .zero || accelerator || brake || yawLeft || yawRight}
+    private var flightTouch=V15FlightTouchAxes()
+    private var touchOwns:Bool {input != .zero || accelerator || brake || yawLeft || yawRight || flightTouch.owns}
     mutating func releaseController(){pad = .init();padArmed=false}
-    mutating func release() { input = .zero; accelerator = false; brake = false; yawLeft=false;yawRight=false;releaseController() }
+    mutating func release() { input = .zero; accelerator = false; brake = false; yawLeft=false;yawRight=false;flightTouch.reset();releaseController() }
+    mutating func flightStick(_ stick:V15FlightTouchAxes.Stick,x:Double,y:Double,held:Bool){
+        guard active == .helicopter,pending==nil else{return}
+        if held{releaseController();input = .zero;accelerator=false;brake=false;yawLeft=false;yawRight=false}
+        flightTouch.update(stick,x:x,y:y,held:held)
+    }
     mutating func flightYaw(right:Bool,held:Bool){
         guard active == .helicopter,pending==nil else{return}
         if held{releaseController()}
@@ -438,6 +470,7 @@ struct V10MobilityState {
     }
     var effectiveFlightYaw:Double {
         guard active == .helicopter else{return 0}
+        if flightTouch.owns{return flightTouch.orientation.x}
         return touchOwns ? (yawLeft == yawRight ? 0:yawRight ? 1:-1):pad.look
     }
     mutating func sampleController(_ sample:V13ControllerSample?,mode:V10MobilityMode,dt:Double){
@@ -458,11 +491,15 @@ struct V10MobilityState {
     mutating func pitchDelta(_ value:Float){guard value.isFinite,pending==nil else{return};viewPitch=V14CameraPitch.limit(viewPitch+value)}
     mutating func resetViewPitch(){viewPitch=0}
     var effectiveInput:SIMD2<Double>{
+        if active == .helicopter && flightTouch.owns{return flightTouch.translation}
         if touchOwns{return input}
         if active.groundVehicle{return .init(pad.x,pad.brake>0 ? pad.brake : -pad.gas)}
         return .init(pad.x,pad.z)
     }
-    var effectiveLift:Double{touchOwns ? lift:pad.gas-pad.brake}
+    var effectiveLift:Double{
+        if active == .helicopter && flightTouch.owns{return -flightTouch.orientation.y}
+        return touchOwns ? lift:pad.gas-pad.brake
+    }
     var driveCommand:V13DriveCommand {
         .init(steer:touchOwns ? input.x:pad.x,
               gas:touchOwns ? (accelerator && !brake ? 1:0):(pad.brake>0 ? 0:pad.gas),

@@ -68,6 +68,70 @@ struct V10TouchStick:View{
         .accessibilityIdentifier("nyc.control.stick")
     }
 }
+// Two independent, self-centering flight gestures. The label and directional
+// glyphs are inside the pad footprint so compact layouts retain world view.
+struct V15FlightTouchStick:View {
+    let orientation:Bool
+    let size:Double
+    let chinese:Bool
+    let action:(Double,Double,Bool)->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState private var tracking=false
+    @State private var knob=CGSize.zero
+    private var radius:Double{size*0.33}
+    private var title:String{orientation ? (chinese ? "转向 / 升降":"TURN / LIFT"):(chinese ? "平面移动":"MOVE")}
+    private var top:String{orientation ? (chinese ? "升":"UP"):(chinese ? "前":"FWD")}
+    private var bottom:String{orientation ? (chinese ? "降":"DOWN"):(chinese ? "后":"BACK")}
+    private var left:String{orientation ? "arrow.counterclockwise":"arrow.left"}
+    private var right:String{orientation ? "arrow.clockwise":"arrow.right"}
+    private func release(){
+        action(0,0,false)
+        withAnimation(V10HUDMotion.selection(reduced)){knob = .zero}
+    }
+    var body:some View{
+        ZStack{
+            Circle().fill(Color.black.opacity(0.56))
+            Circle().strokeBorder(Color.white.opacity(tracking ? 0.72:0.32),lineWidth:1.2)
+            Circle().strokeBorder(Color.white.opacity(0.12),lineWidth:1).padding(size*0.17)
+            VStack(spacing:0){
+                Text(top).font(.system(size:9,weight:.semibold)).lineLimit(1)
+                Spacer(minLength:0)
+                Text(bottom).font(.system(size:9,weight:.semibold)).lineLimit(1)
+            }.padding(.vertical,5)
+            HStack{
+                Image(systemName:left).font(.system(size:12,weight:.semibold))
+                Spacer(minLength:0)
+                Image(systemName:right).font(.system(size:12,weight:.semibold))
+            }.padding(.horizontal,7)
+            Circle().fill(Color.white.opacity(tracking ? 0.90:0.66))
+                .frame(width:size*0.32,height:size*0.32)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.20),lineWidth:1))
+                .offset(knob)
+            if !tracking{
+                Text(title).font(.system(size:9,weight:.bold)).lineLimit(1)
+                    .padding(.horizontal,4).padding(.vertical,2)
+                    .background(Color.black.opacity(0.72),in:Capsule())
+                    .offset(y:size*0.28)
+            }
+        }
+        .foregroundColor(.white)
+        .frame(width:size,height:size)
+        .contentShape(Circle())
+        .gesture(DragGesture(minimumDistance:0)
+            .updating($tracking){_,state,_ in state=true}
+            .onChanged{value in
+                let scale=max(1,hypot(value.translation.width,value.translation.height)/radius)
+                knob=CGSize(width:value.translation.width/scale,height:value.translation.height/scale)
+                action(Double(knob.width/radius),Double(knob.height/radius),true)
+            }
+            .onEnded{_ in release()})
+        .onChange(of:tracking){if !$0{release()}}
+        .onDisappear{release()}
+        .accessibilityLabel(title)
+        .accessibilityHint(orientation ? (chinese ? "左右转向，上下升降":"Horizontal yaw, vertical lift"):(chinese ? "前后移动，左右平移":"Forward, backward and lateral movement"))
+        .accessibilityIdentifier(orientation ? "nyc.control.flight.orientation":"nyc.control.flight.translation")
+    }
+}
 struct V10TouchPedal:View {
     let title:String;let icon:String
     var width:Double=64
