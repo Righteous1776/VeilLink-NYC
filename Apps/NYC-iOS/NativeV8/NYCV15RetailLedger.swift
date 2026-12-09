@@ -18,13 +18,16 @@ struct V15RetailReceipt:Codable,Equatable,Identifiable {
     let id:UInt64
     let lines:[V15RetailLine]
     let total:Int
+    var outlet:String?=nil
+    var period:UInt64?=nil
     var units:Int{lines.reduce(0){$0+$1.quantity}}
     var valid:Bool{
         id>0 && id<=1_000_000_000 &&
         (1...16).contains(lines.count) && lines.allSatisfy{$0.valid} &&
         Set(lines.map{$0.id}).count==lines.count &&
         units<=30 && total==lines.reduce(0,{$0+$1.total}) &&
-        (1...3000).contains(total)
+        (1...3000).contains(total) &&
+        ((outlet==nil && period==nil) || (outlet.flatMap{id in period.map{V15RetailStockContext(outlet:id,period:$0).valid}} ?? false))
     }
 }
 struct V15RetailAccount:Codable,Equatable {
@@ -36,6 +39,7 @@ struct V15RetailAccount:Codable,Equatable {
     private(set) var soldUnits=0
     private(set) var consumedUnits=0
     private(set) var spent=0
+    private(set) var outletBook:V15RetailOutletBook?=nil
     static let maxReceipts=24
     static let maxUnits=60
     static let maxCumulative=1_000_000
@@ -46,6 +50,9 @@ struct V15RetailAccount:Codable,Equatable {
         return result
     }
     func available(_ id:String)->Int{stock.first{$0.id==id}?.quantity ?? 0}
+    func available(_ id:String,context:V15RetailStockContext,catalog:V15RetailCatalog)->Int{
+        context.isPavilion ? available(id):(outletBook ?? .init()).available(id,context:context,catalog:catalog)
+    }
     func owned(_ id:String)->Int{inventory.first{$0.id==id}?.quantity ?? 0}
     var ownedUnits:Int{inventory.reduce(0){$0+$1.quantity}}
     func valid(catalog:V15RetailCatalog)->Bool{
@@ -75,7 +82,8 @@ struct V15RetailAccount:Codable,Equatable {
         }
         let initial=catalog.products.reduce(0){$0+$1.stock}
         let remaining=stock.reduce(0){$0+$1.quantity}
-        return initial-remaining==soldUnits
+        let book=outletBook ?? .init()
+        return book.valid(catalog:catalog) && initial-remaining+book.lifetimeSold==soldUnits
     }
     private static func setting(_ list:[V15RetailQuantity],id:String,count:Int)->[V15RetailQuantity]{
         var rows=list.filter{$0.id != id}
@@ -94,15 +102,20 @@ struct V15RetailAccount:Codable,Equatable {
             guard let product=catalog.product(line.id),product.price==line.unitPrice else{
                 throw V15RetailError.catalog
             }
-            guard line.quantity<=available(line.id) else{throw V15RetailError.stock}
+            guard line.quantity<=available(line.id,context:quote.context,catalog:catalog) else{throw V15RetailError.stock}
             guard owned(line.id)+line.quantity<=product.maxOwned else{throw V15RetailError.capacity}
-            next.stock=Self.setting(next.stock,id:line.id,count:available(line.id)-line.quantity)
+            if quote.context.isPavilion{next.stock=Self.setting(next.stock,id:line.id,count:available(line.id)-line.quantity)}
             next.inventory=Self.setting(next.inventory,id:line.id,count:owned(line.id)+line.quantity)
+        }
+        if !quote.context.isPavilion{
+            var book=next.outletBook ?? .init()
+            try book.deduct(quote.lines,context:quote.context,catalog:catalog)
+            next.outletBook=book
         }
         next.revision+=1
         next.soldUnits+=quote.units
         next.spent+=quote.total
-        let receipt=V15RetailReceipt(id:next.revision,lines:quote.lines,total:quote.total)
+        let receipt=V15RetailReceipt(id:next.revision,lines:quote.lines,total:quote.total,outlet:quote.context.isPavilion ? nil:quote.context.outlet,period:quote.context.isPavilion ? nil:quote.context.period)
         next.receipts.append(receipt)
         if next.receipts.count>Self.maxReceipts{next.receipts.removeFirst()}
         guard next.valid(catalog:catalog) else{throw V15RetailError.invalid}
@@ -126,10 +139,11 @@ struct V15RetailAccount:Codable,Equatable {
 struct V15RetailQuote:Equatable {
     let revision:UInt64
     let lines:[V15RetailLine]
+    var context:V15RetailStockContext = .pavilion
     var total:Int{lines.reduce(0){$0+$1.total}}
     var units:Int{lines.reduce(0){$0+$1.quantity}}
     var valid:Bool{
-        revision<=1_000_000_000 && (1...16).contains(lines.count) &&
+        context.valid && revision<=1_000_000_000 && (1...16).contains(lines.count) &&
         lines.allSatisfy{$0.valid} && Set(lines.map{$0.id}).count==lines.count &&
         units<=30 && (1...3000).contains(total)
     }
@@ -143,9 +157,10 @@ struct V15RetailCart:Equatable {
     func price(catalog:V15RetailCatalog)->Int{
         entries.reduce(0){$0+(catalog.product($1.id)?.price ?? 0)*$1.quantity}
     }
-    mutating func add(_ product:V15RetailProduct,account:V15RetailAccount)throws{
+    mutating func add(_ product:V15RetailProduct,account:V15RetailAccount,context:V15RetailStockContext = .pavilion,catalog:V15RetailCatalog?=nil)throws{
         let count=quantity(product.id)
-        guard count<account.available(product.id) else{throw V15RetailError.stock}
+        let stock=catalog.map{account.available(product.id,context:context,catalog:$0)} ?? account.available(product.id)
+        guard context.valid,(context.isPavilion || catalog != nil),count<stock else{throw V15RetailError.stock}
         guard units<Self.maxUnits,account.ownedUnits+units<V15RetailAccount.maxUnits,
               account.owned(product.id)+count<product.maxOwned else{throw V15RetailError.capacity}
         var next=entries.filter{$0.id != product.id}
@@ -159,16 +174,16 @@ struct V15RetailCart:Equatable {
         if count>1{entries.append(.init(id:id,quantity:count-1));entries.sort{$0.id<$1.id}}
     }
     mutating func clear(){entries=[]}
-    func quote(catalog:V15RetailCatalog,account:V15RetailAccount)throws->V15RetailQuote{
+    func quote(catalog:V15RetailCatalog,account:V15RetailAccount,context:V15RetailStockContext = .pavilion)throws->V15RetailQuote{
         guard !empty,account.valid(catalog:catalog) else{throw V15RetailError.unavailable}
         var lines=[V15RetailLine]()
         for entry in entries{
             guard let product=catalog.product(entry.id) else{throw V15RetailError.catalog}
-            guard entry.quantity<=account.available(entry.id) else{throw V15RetailError.stock}
+            guard entry.quantity<=account.available(entry.id,context:context,catalog:catalog) else{throw V15RetailError.stock}
             guard entry.quantity+account.owned(entry.id)<=product.maxOwned else{throw V15RetailError.capacity}
             lines.append(.init(id:entry.id,quantity:entry.quantity,unitPrice:product.price))
         }
-        let value=V15RetailQuote(revision:account.revision,lines:lines)
+        let value=V15RetailQuote(revision:account.revision,lines:lines,context:context)
         guard value.valid,account.ownedUnits+value.units<=V15RetailAccount.maxUnits else{
             throw V15RetailError.capacity
         }

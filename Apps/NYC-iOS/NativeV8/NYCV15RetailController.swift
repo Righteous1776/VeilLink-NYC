@@ -46,12 +46,12 @@ struct V15RetailControlRow:Equatable,Identifiable{
 }
 enum V15RetailControls{
     static func rows(station:V15RetailStation,catalog:V15RetailCatalog,
-                     account:V15RetailAccount,cart:V15RetailCart,credits:Int)->[V15RetailControlRow]{
+                     account:V15RetailAccount,cart:V15RetailCart,credits:Int,context:V15RetailStockContext = .pavilion)->[V15RetailControlRow]{
         switch station{
         case .shelf(let department):
             return catalog.products(in:department).map{product in
                 let quantity=cart.quantity(product.id)
-                let enabled=quantity<account.available(product.id) &&
+                let enabled=quantity<account.available(product.id,context:context,catalog:catalog) &&
                     account.owned(product.id)+quantity<product.maxOwned &&
                     cart.units<V15RetailCart.maxUnits &&
                     account.ownedUnits+cart.units<V15RetailAccount.maxUnits

@@ -379,7 +379,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func retailStockSnapshot()->V15RetailDisplayStock?{lock.lock();defer{lock.unlock()};return retailStockVisual}
     @Published private(set) var qualifiedRetail:V15RetailObservation?
     @Published private(set) var qualifiedRetailEntrance:V15RetailEntranceEvidence?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil)->Bool{
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let prompt=state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
@@ -393,7 +393,7 @@ final class NYCV8PreviewModel: ObservableObject {
             if pavilionMapState != state{pavilionMapState=state}
             if let portal=retailEntrance,state==nil,portal.valid{qualifiedRetailEntrance=V15RetailEntranceEvidence(portal:portal,epoch:receipt.epoch,frame:receipt.id,observedAt:ProcessInfo.processInfo.systemUptime)}else{qualifiedRetailEntrance=nil}
             if let state{
-                qualifiedRetail=V15RetailObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,sourceReady:retailReady,time:ProcessInfo.processInfo.systemUptime)
+                qualifiedRetail=V15RetailObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,sourceReady:retailReady,time:ProcessInfo.processInfo.systemUptime,context:.make(portal:state.retailPortalID,seconds:retailSeconds))
             }else{qualifiedRetail=nil}
             if let visit{
                 qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
@@ -1209,11 +1209,12 @@ private struct NYCV8SessionScreen: View {
         }
         .onChange(of:cityPlay.snapshot){snapshot in
             retail.sync()
-            model.setRetailStockVisual(snapshot?.profile.retail.map{V15RetailDisplayStock(rows:$0.stock.map{($0.id,$0.quantity)})})
+            model.setRetailStockVisual(retail.visualStock)
             updateIndoorGuide()
         }
         .onChange(of:model.pavilionMapState){_ in updateIndoorGuide()}
         .onChange(of:retail.cart){_ in updateIndoorGuide()}
+        .onChange(of:retail.context){_ in model.setRetailStockVisual(retail.visualStock)}
         .onChange(of:map.profile.pavilionActivities){_ in updateIndoorGuide()}
         .onChange(of:retailOpen){open in
             if !open{
@@ -3731,7 +3732,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
-                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15){
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds){
                         model.speedKPH=0
                         model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)
                     }

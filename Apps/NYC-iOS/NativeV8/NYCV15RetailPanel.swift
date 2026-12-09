@@ -98,7 +98,7 @@ struct V15RetailShelfPanel:View{
                     VStack(alignment:.leading,spacing:3){
                         Text(chinese ? product.chinese:product.title).font(.subheadline.bold())
                         Text((chinese ? product.chineseUnit:product.unit) + " · " +
-                             tr("Stock","库存")+" \(account.available(product.id))")
+                             tr("Stock","库存")+" \(account.available(product.id,context:model.context,catalog:catalog))")
                             .font(.caption2).foregroundColor(.secondary)
                         Text(tr("Owned","已持有")+" \(account.owned(product.id))/\(product.maxOwned)")
                             .font(.caption2).foregroundColor(.secondary)

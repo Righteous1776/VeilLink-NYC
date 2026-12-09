@@ -12,6 +12,7 @@ final class V15RetailModel:ObservableObject {
     @Published private(set) var error:V15RetailError?
     @Published private(set) var lastReceipt:V15RetailReceipt?
     @Published private(set) var wellbeing=100
+    @Published private(set) var context:V15RetailStockContext = .pavilion
     let catalog:V15RetailCatalog?=try? .standard()
     private var session=V15RetailSession()
     private var controller=V15RetailController()
@@ -19,11 +20,15 @@ final class V15RetailModel:ObservableObject {
     private var activeEligible=false
     var rows:[V15RetailControlRow]{
         guard let catalog,let account,let active else{return []}
-        return V15RetailControls.rows(station:active,catalog:catalog,account:account,cart:cart,credits:credits)
+        return V15RetailControls.rows(station:active,catalog:catalog,account:account,cart:cart,credits:credits,context:context)
     }
     var basketTotal:Int{catalog.map{cart.price(catalog:$0)} ?? 0}
     var basketUnits:Int{cart.units}
     var ownedUnits:Int{account?.ownedUnits ?? 0}
+    var visualStock:V15RetailDisplayStock?{
+        guard let account,let catalog else{return nil}
+        return .init(rows:catalog.products.map{($0.id,account.available($0.id,context:context,catalog:catalog))})
+    }
     func connect(_ play:V15PlayModel){
         self.play=play
         sync()
@@ -54,6 +59,7 @@ final class V15RetailModel:ObservableObject {
         if station != next{station=next}
         if cart != session.cart{cart=session.cart}
         if active != session.station{active=session.station}
+        if context != session.context{context=session.context}
     }
     func begin(eligible:Bool)->Bool{
         sync()
@@ -109,7 +115,7 @@ final class V15RetailModel:ObservableObject {
             }
             error=nil
         }catch let failure as V15RetailError{error=failure}
-        catch{error = .protectedSave}
+        catch{self.error = .protectedSave}
         sync()
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
         controller.normalize(rows.count)

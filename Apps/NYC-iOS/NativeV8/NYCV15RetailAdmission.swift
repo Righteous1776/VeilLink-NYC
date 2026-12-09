@@ -11,8 +11,9 @@ struct V15RetailObservation:Equatable {
     let x,z:Double
     let sourceReady:Bool
     let time:Double
+    var context:V15RetailStockContext = .pavilion
     var valid:Bool{
-        epoch>0 && frame>0 && (0...4).contains(room) &&
+        context.valid && epoch>0 && frame>0 && (0...4).contains(room) &&
         x.isFinite && z.isFinite && abs(x)<=100 && abs(z)<=100 &&
         time.isFinite && time>=0
     }
@@ -25,11 +26,13 @@ struct V15RetailLease:Equatable {
     let epoch:UInt64
     let frame:UInt64
     let station:V15RetailStation
+    let context:V15RetailStockContext
     let generation:UInt64
-    fileprivate init(epoch:UInt64,frame:UInt64,station:V15RetailStation,generation:UInt64){
+    fileprivate init(epoch:UInt64,frame:UInt64,station:V15RetailStation,context:V15RetailStockContext,generation:UInt64){
         self.epoch=epoch
         self.frame=frame
         self.station=station
+        self.context=context
         self.generation=generation
     }
 }
@@ -43,7 +46,7 @@ struct V15RetailAdmission {
     mutating func observe(_ value:V15RetailObservation)->Bool{
         guard value.valid,value.epoch>=epoch else{return false}
         if value.epoch==epoch && value.frame<=frame{return false}
-        if let lease,lease.epoch != value.epoch || value.station != lease.station{
+        if let lease,lease.epoch != value.epoch || value.station != lease.station || value.context != lease.context{
             self.lease=nil
         }
         epoch=value.epoch
@@ -61,7 +64,7 @@ struct V15RetailAdmission {
               let observation,generation<UInt64.max else{return nil}
         generation+=1
         let lease=V15RetailLease(epoch:observation.epoch,frame:observation.frame,
-                                 station:station,generation:generation)
+                                 station:station,context:observation.context,generation:generation)
         self.lease=lease
         return lease
     }
@@ -83,12 +86,14 @@ struct V15RetailSession {
     private(set) var admission=V15RetailAdmission()
     private(set) var cart=V15RetailCart()
     private(set) var lease:V15RetailLease?
+    private(set) var context:V15RetailStockContext = .pavilion
     var station:V15RetailStation?{lease?.station}
     mutating func observe(_ value:V15RetailObservation){
         guard admission.observe(value) else{return}
         if admission.lease != lease{lease=nil}
         // Leaving the actual retail room drops unpaid basket items.
-        if value.room != 2 || value.layout != 15{cart.clear()}
+        if value.room != 2 || value.layout != 15 || value.context.outlet != context.outlet{cart.clear()}
+        context=value.context
     }
     func available(now:Double,eligible:Bool)->V15RetailStation?{
         admission.available(now:now,eligible:eligible)
@@ -105,7 +110,7 @@ struct V15RetailSession {
     mutating func add(_ id:String,catalog:V15RetailCatalog,account:V15RetailAccount,eligible:Bool)throws{
         guard let product=catalog.product(id),
               permits(.shelf(product.department),eligible:eligible) else{throw V15RetailError.unavailable}
-        try cart.add(product,account:account)
+        try cart.add(product,account:account,context:context,catalog:catalog)
     }
     mutating func remove(_ id:String,catalog:V15RetailCatalog,eligible:Bool)throws{
         guard let product=catalog.product(id),
@@ -120,7 +125,7 @@ struct V15RetailSession {
     }
     func checkout(catalog:V15RetailCatalog,account:V15RetailAccount,eligible:Bool)throws->V15RetailQuote{
         guard permits(.checkout,eligible:eligible) else{throw V15RetailError.unavailable}
-        return try cart.quote(catalog:catalog,account:account)
+        return try cart.quote(catalog:catalog,account:account,context:context)
     }
     func canConsume(eligible:Bool)->Bool{permits(.checkout,eligible:eligible)}
     mutating func didCheckout(){cart.clear()}
