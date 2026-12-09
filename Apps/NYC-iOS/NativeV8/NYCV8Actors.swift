@@ -276,7 +276,7 @@ final class V8ActorRenderer {
             // Do not spawn duplicate lane-offset black posts in the roadway.
             // Distinct state 4 draws the simulated transit stop sign.
             // It never changes traffic signal state or participates in merging.
-            for stop in assets.simulatedStops{
+            for stop in (presentation.surveyedDomain ? presentation.simulatedStops:assets.simulatedStops){
                 let x=stop.position.x,z=stop.position.y
                 guard hypot(x-stats.x,z-stats.z)<=175,
                       ready.contains(V8CellID(x:Int32(floor(x/64)),z:Int32(floor(z/64)))) else{continue}

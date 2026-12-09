@@ -8,6 +8,13 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV10Map.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15TrafficSurface.*'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Actors.*'
+      - 'Apps/NYC-iOS/NativeV8/NYCV12ActorSimulation.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV13Contact.metal'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidate.*'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidateRenderer.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift'
       - 'Tests/Native/MobilityHarness/main.swift'
 permissions:
   contents: read

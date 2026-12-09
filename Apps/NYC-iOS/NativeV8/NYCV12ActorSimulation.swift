@@ -243,10 +243,15 @@ struct V12ActorPresentation {
             return result
         }
         var stopHeights=[Int:Float]()
-        for stop in simulatedStops {
+        let observer=nyc_world_stats(world)
+        let localStops=simulatedStops.filter{
+            abs($0.position.x-observer.x)<=175 && abs($0.position.y-observer.z)<=175 &&
+            hypot($0.position.x-observer.x,$0.position.y-observer.z)<=175
+        }
+        for stop in localStops {
             if let h=sample(stop.position.x,stop.position.y){stopHeights[stop.lane]=Float(h)}
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:simulatedStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:localStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     func renderGroundY(for id:UInt32)->Float{
