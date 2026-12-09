@@ -13,13 +13,29 @@ final class V15GalleryModel:ObservableObject {
     private var active=false
     private var attempted=false
     private var identity:ObjectIdentifier?
-    private var collectHeld=false
+    private var buttonGate=V15GalleryButtonGate()
+    private var touchMixer=V15GalleryTouchMixer()
+    private var feedback=V15GalleryFeedback()
+    private let audio=V15GalleryAudioPlayer()
+    @Published var preferences=V15GalleryPreferences() {didSet {savePreferences()}}
+    @Published private(set) var caption:V15GalleryCueEvent?
+    @Published var selectedGuide:String?
+    private let preferenceKey="nyc.v15.gallery.experience.v1"
+    private func savePreferences(){
+        guard let bytes=V15GalleryPreferenceCodec.encode(preferences) else{return}
+        UserDefaults.standard.set(bytes,forKey:preferenceKey)
+        audio.configure(preferences)
+    }
     private var renderFailed=false
-    private var frameLedger=V15GalleryFrameLedger()
+    private var renderLease=V15GalleryRenderLease()
+    private var diagnostics=V15GalleryDiagnostics()
+    @Published private(set) var timing:V15GalleryTimingReport?
+    var renderGeneration:UInt64{renderLease.generation}
     @Published private(set) var hasCompletedFrame=false
     func load() {
         guard !attempted else{return}
         attempted=true
+        preferences=V15GalleryPreferenceCodec.decode(UserDefaults.standard.data(forKey:preferenceKey))
         do {
             let layout=try V15GalleryLayout.standard()
             guard let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else {
@@ -37,44 +53,62 @@ final class V15GalleryModel:ObservableObject {
     }
     func activate(_ value:Bool) {
         active=value && !renderFailed
-        frameLedger.reset()
+        renderLease.begin(active)
+        if active{diagnostics.reset();timing=nil}else{timing=diagnostics.report()}
         hasCompletedFrame=false
         input.reset()
-        collectHeld=false
+        buttonGate.reset()
+        touchMixer.reset()
         lastTime=nil
         runtime?.pause(!active)
         snapshot=runtime?.snapshot
-        if !active {checkpoint()}
-    }
-    func acceptFrame(_ receipt:V15GalleryFrameReceipt) {
-        guard active else{return}
-        if frameLedger.consume(receipt) && !hasCompletedFrame {
-            hasCompletedFrame=true
+        audio.activate(active)
+        if active,let snapshot {
+            feedback.start(now:ProcessInfo.processInfo.systemUptime,snapshot:snapshot)
+            flushFeedback()
+        }else{
+            feedback.reset();caption=nil;checkpoint()
         }
+    }
+    func acceptFrame(_ receipt:V15GalleryFrameReceipt,generation:UInt64) {
+        guard active,generation==renderLease.generation else{return}
+        let accepted=renderLease.accept(receipt,generation:generation)
+        diagnostics.receipt(receipt,accepted:accepted)
+        if accepted && !hasCompletedFrame {hasCompletedFrame=true}
     }
     func failRenderer() {
         renderFailed=true
         activate(false)
         error = .renderer
     }
-    func setTouch(_ value:V15GalleryInput,active:Bool) {
+    func setTouch(_ channel:V15GalleryTouchChannel,_ value:V15GalleryInput,active:Bool) {
         guard self.active else{return}
-        input.setTouch(value,active:active)
+        touchMixer.set(channel,input:value,active:active)
+        input.setTouch(touchMixer.value,active:touchMixer.active)
     }
+    private func flushFeedback(){
+        let events=feedback.drain()
+        if caption != feedback.caption{caption=feedback.caption}
+        audio.play(events)
+    }
+    func trimAudio(){audio.trim()}
     func pulse(_ now:Double) {
         guard active,let runtime,now.isFinite else{return}
         let previous=lastTime ?? now
         lastTime=now
         sampleController()
-        runtime.advance(max(0,now-previous),input:input.value)
+        runtime.advance(max(0,now-previous),input:preferences.conditioned(input.value))
         snapshot=runtime.snapshot
+        diagnostics.pulse(now:now,tick:runtime.snapshot.tick,owner:input.owner)
+        if let report=diagnostics.publish(now:now){timing=report}
+        if let snapshot,let layout{feedback.sample(now:now,snapshot:snapshot,total:layout.exhibits.count);flushFeedback()}
     }
     private func sampleController() {
         let device=GCController.controllers().first{ $0.extendedGamepad != nil }
         guard let device,let pad=device.extendedGamepad else {
             if controller {controller=false}
             identity=nil
-            collectHeld=false
+            buttonGate.reset()
             input.setController(.neutral,connected:false)
             return
         }
@@ -82,7 +116,7 @@ final class V15GalleryModel:ObservableObject {
         if identity != next {
             identity=next
             input.reset()
-            collectHeld=true
+            buttonGate.reset()
         }
         if !controller {controller=true}
         let sample=V15GalleryInput(horizontal:Double(pad.leftThumbstick.xAxis.value),
@@ -91,18 +125,16 @@ final class V15GalleryModel:ObservableObject {
                                   yaw:Double(pad.rightThumbstick.xAxis.value))
         input.setController(sample,connected:true)
         let pressed=pad.buttonA.isPressed
-        if pressed && !collectHeld && input.owner != .touch && sample.idle {
-            collectNearby()
-        }
-        collectHeld=pressed
+        if buttonGate.sample(pressed:pressed,eligible:input.owner != .touch && sample.idle && hasCompletedFrame){collectNearby()}
     }
     func collectNearby() {
-        guard active,let runtime,let exhibit=runtime.snapshot.nearby else{return}
+        guard active,hasCompletedFrame,let runtime,let exhibit=runtime.snapshot.nearby else{return}
         do {
             try runtime.collect(exhibit.id)
             snapshot=runtime.snapshot
             notice=exhibit.id
             error=nil
+            if let snapshot,let layout{feedback.sample(now:ProcessInfo.processInfo.systemUptime,snapshot:snapshot,total:layout.exhibits.count);flushFeedback()}
         } catch {
             self.error=error as? V15GalleryError ?? .writeFailed
         }
@@ -115,6 +147,7 @@ final class V15GalleryModel:ObservableObject {
             snapshot=runtime.snapshot
             notice=nil
             error=nil
+            feedback.mark(.returnHome,now:ProcessInfo.processInfo.systemUptime);flushFeedback()
         } catch {
             self.error=error as? V15GalleryError ?? .writeFailed
         }
