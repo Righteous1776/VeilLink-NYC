@@ -1,0 +1,48 @@
+name: V15 actual native seam movement acceptance (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tests/Native/V15FrozenSeamMovement.cpp'
+      - '.github/workflows/v15-frozen-seam-movement.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  seam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - run: |
+          set -euo pipefail
+          echo 'bb35e394a71106fbab149810c341e348379b21506b9f53230c355f8c8f5e763d  Build/Complete/complete.json' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path("Build/Complete")
+          m=json.loads((root/"complete.json").read_bytes())
+          assert len(m["cells"])==81
+          for c in m["cells"]:
+              assert c["status"]=="admitted"
+              for label,folder in (("contact","Contact"),("foundation","Foundation")):
+                  data=(root/folder/c[label+"File"]).read_bytes()
+                  assert len(data)==c[label+"Bytes"]
+                  assert hashlib.sha256(data).hexdigest()==c[label+"SHA256"]
+          PY
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15FrozenSeamMovement.cpp -o /tmp/v15-frozen-seams
+          mkdir -p Build/SeamEvidence
+          /tmp/v15-frozen-seams Build/Complete | tee Build/SeamEvidence/seams.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-frozen-native-seam-evidence
+          path: Build/SeamEvidence/
+          if-no-files-found: warn
+          retention-days: 14

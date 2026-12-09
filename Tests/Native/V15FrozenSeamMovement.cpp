@@ -1,0 +1,249 @@
+#include "../../Engine/Native/Interop/NYCNativeCore.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <queue>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using World=std::unique_ptr<NYCWorld,decltype(&nyc_world_destroy)>;
+using Key=std::pair<int,int>;
+struct Point{double x,z;};
+struct Cell{
+    Key id;
+    std::vector<NYCGroundTriangle> contact;
+    std::vector<NYCObstacle> boxes;
+    std::vector<NYCAirObstacle> air;
+};
+void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+struct Reader{
+    std::vector<uint8_t> data;
+    size_t at=0;
+    explicit Reader(const std::filesystem::path& path){
+        std::ifstream f(path,std::ios::binary|std::ios::ate);
+        require(bool(f),"fixture file open");
+        auto n=f.tellg();
+        require(n>0&&n<=16*1024*1024,"fixture extent");
+        data.resize(static_cast<size_t>(n));f.seekg(0);
+        require(bool(f.read(reinterpret_cast<char*>(data.data()),n)),"fixture read");
+    }
+    uint32_t word(){
+        require(at+4<=data.size(),"fixture truncated");
+        const uint32_t value=uint32_t(data[at])|uint32_t(data[at+1])<<8|
+            uint32_t(data[at+2])<<16|uint32_t(data[at+3])<<24;
+        at+=4;return value;
+    }
+    float scalar(){
+        float v;auto bits=word();std::memcpy(&v,&bits,4);
+        require(std::isfinite(v),"fixture finite");return v;
+    }
+    void skip(size_t n){require(n<=data.size()-at,"fixture skip");at+=n;}
+    void end(){require(at==data.size(),"fixture trailing bytes");}
+};
+Cell load(const std::filesystem::path& root,Key id){
+    const auto stem=std::to_string(id.first)+"_"+std::to_string(id.second);
+    Reader t(root/"Contact"/(stem+".tri")),f(root/"Foundation"/(stem+".fnd"));
+    require(t.data.size()%36==0&&t.data.size()/36<=131072,"contact extent");
+    Cell c{id,{},{},{}};
+    c.contact.reserve(t.data.size()/36);
+    while(t.at<t.data.size()){
+        NYCGroundTriangle g{t.scalar(),t.scalar(),t.scalar(),t.scalar(),t.scalar(),t.scalar(),t.scalar(),t.scalar(),t.scalar()};
+        c.contact.push_back(g);
+    }
+    require(f.data.size()>=36&&std::memcmp(f.data.data(),"NYCFND01",8)==0,"foundation header");
+    f.at=8;
+    require(int32_t(f.word())==id.first&&int32_t(f.word())==id.second,"foundation identity");
+    const auto n=f.word(),g=f.word(),a=f.word(),b=f.word(),p=f.word();
+    require(n<=131072&&g<=a&&a<=8000&&b+p==n,"foundation counts");
+    require(f.data.size()==36+size_t(n)*48+size_t(g)*24+size_t(a)*32,"foundation extent");
+    f.skip(size_t(n)*48);
+    for(uint32_t i=0;i<g;i++){
+        const auto key=f.word();require(key<1000000,"obstacle identity");
+        c.boxes.push_back({f.scalar(),f.scalar(),f.scalar(),f.scalar(),f.scalar()});
+    }
+    for(uint32_t i=0;i<a;i++){
+        const auto key=f.word();require(key<1000000,"air identity");
+        c.air.push_back({f.scalar(),f.scalar(),f.scalar(),f.scalar(),f.scalar(),f.scalar(),f.scalar()});
+    }
+    f.end();return c;
+}
+World worldAt(Point p){
+    World w(nyc_world_create(),nyc_world_destroy);
+    require(bool(w),"world allocation");
+    require(nyc_world_restore_observer(w.get(),p.x,p.z)!=0,"world start");
+    return w;
+}
+uint64_t install(NYCWorld* w,const Cell& c){
+    const auto [x,z]=c.id;
+    require(nyc_world_set_complete_physics_cell(w,x,z,c.boxes.data(),uint32_t(c.boxes.size()),
+        c.contact.data(),uint32_t(c.contact.size()),c.air.data(),uint32_t(c.air.size()),1)!=0,"native cell install");
+    const auto r=nyc_world_physics_memory(w,x,z);
+    require(r.present&&r.groundCount==c.contact.size(),"native receipt");
+    return r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes;
+}
+void remove(NYCWorld* w,const Cell& c){
+    nyc_world_remove_physics_cell(w,c.id.first,c.id.second);
+    require(nyc_world_physics_memory(w,c.id.first,c.id.second).present==0,"native release");
+}
+struct Edge{
+    Key a,b;
+    bool acrossX;
+    double seam;
+    double along;
+    Point point(double delta,double tangent)const{
+        return acrossX?Point{seam+delta,along+tangent}:Point{along+tangent,seam+delta};
+    }
+    double side(NYCWorldStats s)const{return (acrossX?s.x:s.z)-seam;}
+    Point axis(double sign)const{return acrossX?Point{sign,0}:Point{0,sign};}
+};
+Edge edge(Key a,Key b){
+    require((b.first==a.first+1&&b.second==a.second)||(b.second==a.second+1&&b.first==a.first),"cardinal edge");
+    const bool x=a.first!=b.first;
+    return {a,b,x,double(x?b.first:b.second)*64,double(x?a.second:a.first)*64};
+}
+struct Scan{
+    int supported=0,blocked=0,missing=0;
+    double maxJump=0;
+    double best=0;
+    double bestJump=1e9;
+};
+Scan scan(NYCWorld* w,const Edge& e){
+    Scan out;
+    // A conservative car-radius probe at each sample identifies
+    // sufficient walking clearance, not a claim of road lane connectivity.
+    for(double tangent=2;tangent<=62;tangent+=.5){
+        bool good=true;double last=0,jump=0;
+        bool have=false;
+        for(int i=0;i<=16;i++){
+            auto p=e.point(-2+double(i)*.25,tangent);
+            const auto r=nyc_world_probe_drive(w,p.x,p.z);
+            if(!r.ready){
+                if(r.blocked==NYC_DRIVE_COLLISION)++out.blocked;else ++out.missing;
+                good=false;break;
+            }
+            if(have)jump=std::max(jump,std::abs(r.groundY-last));
+            last=r.groundY;have=true;
+        }
+        if(!good||jump>.35)continue;
+        ++out.supported;out.maxJump=std::max(out.maxJump,jump);
+        if(jump<out.bestJump){out.best=tangent;out.bestJump=jump;}
+    }
+    return out;
+}
+struct WalkResult{double distance,deltaHeight;uint64_t peak;};
+WalkResult cross(const Edge& e,double tangent,const Cell& from,const Cell& to,double sign){
+    auto start=e.point(-2*sign,tangent);
+    auto direction=e.axis(sign*.65);
+    auto w=worldAt(start);
+    auto first=install(w.get(),from);
+    // The target is genuinely absent. Motion may approach its boundary
+    // but must not move a footprint into an uninstalled cell.
+    nyc_world_reset_walk(w.get(),0);
+    for(int i=0;i<240;i++)nyc_world_walk_step(w.get(),direction.x,direction.z,1.0/60.0);
+    const auto stopped=nyc_world_stats(w.get());
+    require(e.side(stopped)*sign<=-.299999,"walk entered missing cell");
+    double beforeY=0;
+    require(nyc_world_actor_ground(w.get(),stopped.x,stopped.z,&beforeY)==2,"held walk lost surveyed support");
+    const auto second=install(w.get(),to);
+    double last=beforeY,maxJump=0;
+    bool crossed=false;
+    for(int i=0;i<300;i++){
+        nyc_world_walk_step(w.get(),direction.x,direction.z,1.0/60.0);
+        const auto p=nyc_world_stats(w.get());
+        double y=0;
+        require(nyc_world_actor_ground(w.get(),p.x,p.z,&y)==2,"walk lost surveyed support");
+        const auto stats=nyc_world_walk_stats(w.get());
+        require(stats.ready&&std::abs(stats.groundY-y)<.001,"walk ground mismatch");
+        maxJump=std::max(maxJump,std::abs(y-last));last=y;
+        require(maxJump<=.350001,"walk exceeded native height step");
+        if(e.side(p)*sign>=1.5){crossed=true;break;}
+    }
+    require(crossed,"admitted walk failed seam crossing");
+    const auto finish=nyc_world_stats(w.get());
+    const auto distance=std::hypot(finish.x-start.x,finish.z-start.z);
+    require(distance>=3.5,"walk distance");
+    remove(w.get(),from);
+    require(nyc_world_physics_memory(w.get(),to.id.first,to.id.second).present!=0,"retire removed active neighbor");
+    double h=0;
+    require(nyc_world_actor_ground(w.get(),finish.x,finish.z,&h)==2,"retire lost active support");
+    remove(w.get(),to);
+    return {distance,maxJump,first+second};
+}
+size_t largestComponent(const std::map<Key,std::set<Key>>& graph){
+    std::set<Key> visited;size_t largest=0;
+    for(const auto& [k,neighbors]:graph){
+        (void)neighbors;
+        if(visited.contains(k))continue;
+        std::queue<Key> pending;pending.push(k);visited.insert(k);
+        size_t count=0;
+        while(!pending.empty()){
+            auto id=pending.front();pending.pop();++count;
+            for(auto next:graph.at(id))if(visited.insert(next).second)pending.push(next);
+        }
+        largest=std::max(largest,count);
+    }
+    return largest;
+}
+}
+
+int main(int argc,char**argv){
+    try{
+        require(argc==2,"complete resource root");
+        const std::filesystem::path root=argv[1];
+        std::map<Key,std::set<Key>> graph;
+        for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)graph[{x,z}]={};
+        int tested=0,supported=0,held=0,walks=0;
+        double distance=0,maxJump=0;
+        uint64_t peak=0;
+        for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++){
+            Key a{x,z};
+            for(Key b:{Key{x+1,z},Key{x,z+1}}){
+                if(!graph.contains(b))continue;
+                ++tested;
+                const auto e=edge(a,b);
+                auto first=load(root,a),second=load(root,b);
+                auto w=worldAt(e.point(0,32));
+                install(w.get(),first);install(w.get(),second);
+                const auto scanResult=scan(w.get(),e);
+                w.reset();
+                if(!scanResult.supported){
+                    ++held;
+                    std::cout<<"SEAM "<<x<<" "<<z<<" "<<b.first<<" "<<b.second
+                             <<" REVIEW no sampled continuous clear corridor; blocked="<<scanResult.blocked
+                             <<" missing="<<scanResult.missing<<"\n";
+                    continue;
+                }
+                auto forward=cross(e,scanResult.best,first,second,1);
+                auto reverse=cross(e,scanResult.best,second,first,-1);
+                ++supported;walks+=2;
+                graph[a].insert(b);graph[b].insert(a);
+                peak=std::max({peak,forward.peak,reverse.peak});
+                distance+=forward.distance+reverse.distance;
+                maxJump=std::max({maxJump,forward.deltaHeight,reverse.deltaHeight});
+                std::cout<<"SEAM "<<x<<" "<<z<<" "<<b.first<<" "<<b.second
+                         <<" PASS samples="<<scanResult.supported<<" maxSampleJump="<<scanResult.maxJump
+                         <<" walkBothDirections=2 missingCellStop=2\n";
+            }
+        }
+        require(tested==144&&supported+held==144&&supported>0&&walks==supported*2,"seam coverage");
+        std::cout<<"V15 frozen equivalent native seam acceptance edges="<<tested<<" crossedEdges="<<supported
+                 <<" reviewEdges="<<held<<" actualWalks="<<walks<<" missingCellStops="<<walks
+                 <<" meters="<<distance<<" largestLocalSeamComponent="<<largestComponent(graph)
+                 <<" maxStepHeight="<<maxJump<<" peakTwoCellNativeCapacity="<<peak<<" PASS\n";
+        std::cout<<"RECEIPT LIMIT: clear local seam corridors do not prove complete intra-cell navigation, full NYC coverage or device render performance.\n";
+        return 0;
+    }catch(const std::exception& error){
+        std::cerr<<"V15 seam acceptance FAIL "<<error.what()<<"\n";
+        return 1;
+    }
+}
