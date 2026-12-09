@@ -130,7 +130,19 @@ struct V15PlayPanel: View {
                 ProgressView(value: Double(snapshot.currentStep - 1),
                              total: Double(tour.landmarks.count))
                     .tint(accent)
-                Text(next.title).font(.subheadline.bold())
+                ForEach(snapshot.stops) { stop in
+                    let status = stop.state == .visited ? tr("Visited", "已到访") :
+                        stop.state == .current ? tr("Current stop", "当前站") : tr("Upcoming", "待到访")
+                    HStack(spacing: 8) {
+                        Image(systemName: stop.symbol)
+                            .foregroundColor(stop.state == .current ? accent : .secondary)
+                        Text("\(stop.number). \(stop.landmark.title)").lineLimit(1)
+                        Spacer()
+                        Text(status).font(.caption).foregroundColor(.secondary)
+                    }
+                    .font(.subheadline)
+                    .accessibilityElement(children: .combine)
+                }
                 Text(tr("Walk to the marked landmark and stop nearby. This is an outdoor discovery zone, not a building entrance.",
                         "步行前往标记地标并在附近停下。这里是室外探索区域，并非建筑入口。"))
                     .font(.caption)

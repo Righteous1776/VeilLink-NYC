@@ -277,8 +277,22 @@ struct V10MapCanvas:View {
     var journeyPreview:V15JourneyPlan?
     var walkingPreview:V15WalkItinerary?
     var retailPortals:[V15RetailPortal]=[]
+    var explorationStops:[V15PlayStop]=[]
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private func tr(_ value:String)->String{(V14Language(rawValue:languageRaw) ?? .english).text(value)}
+    private func drawExplorationStops(in context:GraphicsContext,size:CGSize,point:(SIMD2<Double>)->CGPoint){
+        for stop in explorationStops where detailed || stop.state == .current{
+            let p=point(SIMD2(stop.landmark.x,stop.landmark.z))
+            let radius:CGFloat=detailed ? 10:8
+            guard p.x>=radius,p.y>=radius,p.x<=size.width-radius,p.y<=size.height-radius else{continue}
+            let marker=Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:2*radius,height:2*radius))
+            let color:Color=stop.state == .current ? .purple : stop.state == .visited ? .green : Color(white:0.32)
+            context.fill(marker,with:.color(color))
+            context.stroke(marker,with:.color(.white),lineWidth:stop.state == .current ? 2:1)
+            context.draw(Text(String(stop.number)).font(.system(size:detailed ? 11:9,weight:.bold))
+                .foregroundColor(stop.state == .visited ? .black:.white),at:p)
+        }
+    }
     var body:some View {
         Canvas {context,size in
             let w=Double(size.width),h=Double(size.height),s=max(0.015,scale)
@@ -316,7 +330,8 @@ struct V10MapCanvas:View {
                 }
             }
             if detailed{
-                for landmark in map.landmarks{
+                let explorationIDs=Set(explorationStops.map(\.id))
+                for landmark in map.landmarks where !explorationIDs.contains(landmark.id){
                     let p=point(SIMD2(landmark.x,landmark.z))
                     guard p.x>=0,p.y>=0,p.x<=size.width,p.y<=size.height else{continue}
                     let discovered=map.profile.visited.contains(landmark.id)
@@ -418,6 +433,7 @@ struct V10MapCanvas:View {
                 }
                 context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.yellow))
             }
+            drawExplorationStops(in:context,size:size,point:point)
             var arrow=Path()
             let direction=SIMD2(sin(pose.heading),-cos(pose.heading)),right=SIMD2(-direction.y,direction.x)
             func a(_ forward:Double,_ side:Double)->CGPoint{CGPoint(x:Double(player.x)+direction.x*forward+right.x*side,y:Double(player.y)+direction.y*forward+right.y*side)}
@@ -442,14 +458,25 @@ struct V10FullMap:View{
     let close:()->Void
     let controllerCommand:V14PadMapCommand
     let controllerConnected:Bool
+    let explorationStops:[V15PlayStop]
     @State private var controllerLandmarkIndex:Int?
     @State private var controllerMissionIndex:Int?
+    private var explorationStop:V15PlayStop?{explorationStops.first{$0.state == .current}}
+    private var focusExplorationTitle:String{
+        language == .simplifiedChinese ? "定位探索当前站":"Center on exploration stop"
+    }
     private var missionActions:[String]{
-        map.missionTitle != nil ? [tr("Navigate to current stop"),tr("Cancel mission")] : [tr("Start taxi service"),tr("Start city tour")]
+        let existing=map.missionTitle != nil ? [tr("Navigate to current stop"),tr("Cancel mission")] : [tr("Start taxi service"),tr("Start city tour")]
+        return explorationStop == nil ? existing : existing+[focusExplorationTitle]
+    }
+    private func centerOnExplorationStop(_ stop:V15PlayStop){
+        center=SIMD2(stop.landmark.x,stop.landmark.z)
     }
     private func activateMissionAction(_ index:Int){
         guard missionActions.indices.contains(index) else{return}
-        if map.missionTitle != nil{
+        if index==2,let stop=explorationStop{
+            centerOnExplorationStop(stop)
+        }else if map.missionTitle != nil{
             if index==0{map.resumeMission(pose:pose)}else{map.cancelMission()}
         }else{map.beginMission(index==0 ? .taxi:.tour,pose:pose)}
         controllerMissionIndex=nil
@@ -481,14 +508,19 @@ struct V10FullMap:View{
         map.choose(stop.position,pose:pose)
         center=stop.position
     }
-    init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),controllerConnected:Bool=false,close:@escaping()->Void){self.map=map;self.pose=pose;self.controllerCommand=controllerCommand;self.controllerConnected=controllerConnected;self.close=close;_center=State(initialValue:SIMD2(pose.x,pose.z))}
+    init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),
+         controllerConnected:Bool=false,explorationStops:[V15PlayStop]=[],close:@escaping()->Void){
+        self.map=map;self.pose=pose;self.controllerCommand=controllerCommand
+        self.controllerConnected=controllerConnected;self.explorationStops=explorationStops;self.close=close
+        _center=State(initialValue:SIMD2(pose.x,pose.z))
+    }
     var body:some View{
         GeometryReader{g in
             let request=terrainMode == .street ? nil:V15TerrainMapRequest(x:center.x,z:center.y,width:Double(g.size.width),height:Double(g.size.height),scale:scale)
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -548,6 +580,11 @@ struct V10FullMap:View{
                         V14ConsoleHint(key:"B",label:language == .simplifiedChinese ? "返回":"Back")
                     }else{
                     Menu{
+                        if let stop=explorationStop{
+                            Button{centerOnExplorationStop(stop)}label:{
+                                Label(focusExplorationTitle,systemImage:"location.circle.fill")
+                            }.accessibilityIdentifier("nyc.map.exploration.focus")
+                        }
                         if map.landmarks.isEmpty{Text(tr("No source landmarks available"))}
                         ForEach(map.landmarks){landmark in
                             Button{map.selectLandmark(landmark,pose:pose);center=SIMD2(landmark.x,landmark.z)}label:{Label(landmark.title,systemImage:map.profile.visited.contains(landmark.id) ? "checkmark.circle.fill":"mappin.circle")}
@@ -627,6 +664,12 @@ struct V10FullMap:View{
                     }
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
+                    if let stop=explorationStop{
+                        let label=language == .simplifiedChinese ? "探索":"Exploration"
+                        Text("\(label) \(stop.number)/\(explorationStops.count) · \(stop.landmark.title)")
+                            .fontWeight(.semibold)
+                            .accessibilityIdentifier("nyc.map.exploration.current")
+                    }
                     if controllerConnected{
                         HStack(spacing:10){
                             V14ConsoleHint(key:"LS",label:language == .simplifiedChinese ? "平移":"Pan")

@@ -1,3 +1,5 @@
 # V15 city exploration — retained scope
 
 Offline geographic landmark tours using the existing city atlas, qualified outdoor walking receipts, ordered visits, local profile and HP readout. Rail lab entry remains owned by Batch 02. Pattern challenges, collectible redemption and cosmetic inventory, plus all connected substitute fictional arcade systems, were removed at Owner direction on 2026-12-09. Existing CityPlay-v1.json records retain exploration, credits and legacy ledger balances; retired keys are ignored on decode and omitted on the next normal atomic save. Other retired feature sidecars are left untouched on devices; no destructive migration. Native regression covers old-key decoding, qualified visits, replay rejection, save protection and persistence. No IPA.
+
+An active walking tour shows numbered stops on the full city map. The outdoor minimap marks the current stop when it is in view. The activity panel lists the same stops and statuses. Open Landmarks on touch or the map's mission actions on gamepad to center on the current stop. Centering leaves the player's chosen waypoint in place. Completion and cancellation clear the tour markers.

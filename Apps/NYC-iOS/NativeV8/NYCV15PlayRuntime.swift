@@ -12,16 +12,46 @@ enum V15PlayEvent: Equatable {
     case careRecovered(Int)
 }
 
+struct V15PlayStop: Identifiable, Equatable {
+    enum State: Equatable { case visited, current, upcoming }
+
+    let number: Int
+    let landmark: V15PlayLandmark
+    let state: State
+    var id: String { landmark.sourceID }
+
+    var symbol: String {
+        switch state {
+        case .visited: return "checkmark.circle.fill"
+        case .current: return "location.circle.fill"
+        case .upcoming: return "circle"
+        }
+    }
+}
+
 struct V15PlaySnapshot: Equatable {
     let profile: V15PlayProfile
     let tour: V15PlayTour?
-    var nextLandmark: V15PlayLandmark? {
-        guard let tour, let progress = profile.activity.active,
+
+    private var activeIndex: Int? {
+        guard let tour, let progress = profile.activity.active, progress.id == tour.id,
               tour.landmarks.indices.contains(progress.next) else { return nil }
-        return tour.landmarks[progress.next]
+        return progress.next
+    }
+
+    var nextLandmark: V15PlayLandmark? {
+        guard let tour, let index = activeIndex else { return nil }
+        return tour.landmarks[index]
     }
     var currentStep: Int {
-        (profile.activity.active?.next ?? 0) + 1
+        (activeIndex ?? 0) + 1
+    }
+    var stops: [V15PlayStop] {
+        guard let tour, let index = activeIndex else { return [] }
+        return tour.landmarks.enumerated().map { offset, landmark in
+            let state: V15PlayStop.State = offset == index ? .current : offset < index ? .visited : .upcoming
+            return V15PlayStop(number: offset + 1, landmark: landmark, state: state)
+        }
     }
 }
 

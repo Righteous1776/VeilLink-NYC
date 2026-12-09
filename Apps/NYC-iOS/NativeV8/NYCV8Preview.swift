@@ -1112,7 +1112,7 @@ private struct NYCV8SessionScreen: View {
                                     if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
                                     Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
                                 }
-                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34,retailPortals:visibleRetailPortals)
+                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34,retailPortals:visibleRetailPortals,explorationStops:cityPlay.snapshot?.stops ?? [])
                                     .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                             }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
@@ -1297,7 +1297,11 @@ private struct NYCV8SessionScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
         .onDisappear{retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
-            if mapOpen {V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,controllerConnected:controllerModeActive){closeMap()}.background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)}
+            if mapOpen {
+                V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
+                           controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.stops ?? []){closeMap()}
+                    .background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)
+            }
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
             if environmentOpen {environmentPanel.zIndex(3)}
             if retailOpen{V15RetailPanel(model:retail,chinese:language == .simplifiedChinese,controller:controllerModeActive,close:{closeRetail()}).zIndex(5)}

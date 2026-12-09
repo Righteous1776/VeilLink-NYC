@@ -34,8 +34,11 @@ let single = catalog.tours.first { $0.landmarks.count == 1 }!
 let multi = catalog.tours.first { $0.landmarks.count == 3 }!
 check(runtime.profile.balance == 0, "fresh credits")
 check(runtime.profile.valid, "fresh profile")
+check(runtime.snapshot.stops.isEmpty, "no markers without a tour")
 _ = try runtime.beginTour(single.id)
 check(runtime.snapshot.nextLandmark == single.landmarks[0], "active target")
+check(runtime.snapshot.stops == [V15PlayStop(number: 1, landmark: single.landmarks[0], state: .current)],
+      "one current marker for a single-stop exploration")
 expect(.unavailable) { _ = try runtime.beginTour(multi.id) }
 func sample(_ frame: UInt64, point: V15PlayLandmark, epoch: UInt64 = 1,
             speed: Double = 0, mode: String = "walk", indoors: Bool = false,
@@ -65,17 +68,23 @@ check(done == .tourCompleted(20), "qualified outdoor receipt")
 check(runtime.profile.balance == 20, "earned")
 check(runtime.profile.lifetimeEarned == 20, "ledger earned")
 check(runtime.profile.visits == 1, "one site")
+check(runtime.snapshot.stops.isEmpty, "completion clears markers")
 expect(.unavailable) { _ = try runtime.beginTour(single.id) }
 _ = try runtime.beginTour(multi.id)
+check(runtime.snapshot.stops.map(\.number) == [1, 2, 3], "stable itinerary numbers")
+check(runtime.snapshot.stops.map(\.id) == multi.landmarks.map(\.sourceID), "same atlas landmarks in tour order")
+check(runtime.snapshot.stops.map(\.state) == [.current, .upcoming, .upcoming], "initial tour markers")
 let a = try runtime.observe(sample(8,point:multi.landmarks[0]),paused:false,blocked:false)
 check(a == .stopReached(1), "multistop stage one")
 let wrong = try runtime.observe(sample(9,point:multi.landmarks[2]),paused:false,blocked:false)
 check(wrong == nil, "no skip")
+check(runtime.snapshot.stops.map(\.state) == [.visited, .current, .upcoming], "next marker only advances after a qualified stop")
 let b = try runtime.observe(sample(10,point:multi.landmarks[1]),paused:false,blocked:false)
 check(b == .stopReached(2), "multistop stage two")
 let restored = try V15PlayRuntime(catalog: catalog, store: .init(url:url))
 check(restored.profile == runtime.profile, "resume ordered progress")
 check(restored.snapshot.nextLandmark == multi.landmarks[2], "resume target")
+check(restored.snapshot.stops.map(\.state) == [.visited, .visited, .current], "resume map progress from disk")
 restored.invalidateScene(epoch:1)
 let old = try restored.observe(sample(11,point:multi.landmarks[2]),paused:false,blocked:false)
 check(old == nil, "retired epoch")
@@ -83,6 +92,11 @@ let c = try restored.observe(sample(1,point:multi.landmarks[2],epoch:2),paused:f
 check(c == .tourCompleted(80), "new qualified epoch")
 check(restored.profile.balance == 100, "tour credits")
 check(restored.profile.visits == 4, "site count")
+check(restored.snapshot.stops.isEmpty, "final stop clears itinerary")
+let cancelled = try V15PlayRuntime(catalog: catalog, store: .init(url: root.appendingPathComponent("cancelled.json")))
+_ = try cancelled.beginTour(multi.id)
+_ = try cancelled.cancelTour()
+check(cancelled.snapshot.stops.isEmpty, "cancel clears itinerary")
 // Removed feature keys in legacy JSON must not break real exploration records.
 let legacy = try JSONEncoder().encode(restored.profile)
 var legacyObject = try JSONSerialization.jsonObject(with:legacy) as! [String:Any]
