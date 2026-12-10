@@ -71,11 +71,41 @@ for row in manifest.records{
     results.append(.init(id:row.id,lod:row.lod,triangles:row.triangles,sourceSHA256:row.sourceSHA256,
                          measurement:measurement,fit:fit,materialPlan:material,fittedWheels:wheels,
                          readyForProduction:false))
+    if let front=fit.frontTrack,let rear=fit.rearTrack,let base=fit.wheelbase{
+        print("V15_ROAD_AXLES",row.id,row.lod,"front",front,"rear",rear,"base",base,
+              "longError",fit.longitudinalError ?? -1,"latError",fit.lateralError ?? -1)
+    }
+    if let raw=try JSONSerialization.jsonObject(with:index) as? [String:Any],
+       let mats=raw["materials"] as? [[String:Any]]{
+        var seen=Set<String>()
+        for mat in mats{
+            guard let ext=mat["extensions"] as? [String:Any] else{continue}
+            for key in ext.keys.sorted(){
+                if seen.insert(key).inserted{
+                    let fields=(ext[key] as? [String:Any] ?? [:]).keys.sorted()
+                    print("V15_ROAD_MATERIAL_EXTENSION",row.id,row.lod,key,fields)
+                }
+            }
+        }
+    }
     print("V15_ROAD_SOURCE_BINDING",row.id,row.lod,
           "bounds",measurement.bounds.width,measurement.bounds.height,measurement.bounds.length,
           "fit",fit.scale,"issues",fit.issues,"material",material)
 }
 precondition(results.count==13 && Set(results.map(\.id)).count==5)
+for profile in profiles where profile.asset=="muscle-car"{
+    let source=results.filter{$0.id==profile.asset}.sorted{$0.lod<$1.lod}.map(\.measurement)
+    do{
+        let proposal=try Binding.consensus(source,profile:profile)
+        print("V15_MUSCLE_CALIBRATION",proposal.halfTrack,proposal.halfWheelbase)
+        let calibration=JSONEncoder()
+        calibration.outputFormatting=[.prettyPrinted,.sortedKeys]
+        let destination=URL(fileURLWithPath:args[3]).deletingLastPathComponent().appendingPathComponent("V15MuscleCalibration.json")
+        try calibration.encode(proposal).write(to:destination,options:.atomic)
+    }catch{
+        print("V15_MUSCLE_CALIBRATION HELD",error)
+    }
+}
 let encoder=JSONEncoder()
 encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
 try encoder.encode(results).write(to:URL(fileURLWithPath:args[3]),options:.atomic)

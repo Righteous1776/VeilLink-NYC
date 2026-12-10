@@ -200,6 +200,45 @@ enum V15RoadAssetBinding {
                      frontTrack:front,rearTrack:rear,wheelbase:wheelbase,longitudinalError:le,lateralError:te,
                      bodyFits:body,axlesFit:axles,forwardVerified:source.forwardVerified,issues:issues)
     }
+    /// Derive a candidate geometry-only calibration from the original
+    /// fitted source axles. It is never installed implicitly. Keep original
+    /// collision envelope, game mass and wheel radius; require both axles
+    /// and all LODs to agree before a maintainer changes the native profile.
+    static func axleCalibration(_ source:Measurement,profile:Profile)throws->Profile{
+        let current=try fit(source,profile:profile)
+        try require(current.bodyFits && source.forwardVerified && source.wheels.count==4,"calibration source")
+        guard let front=current.frontTrack,let rear=current.rearTrack,let base=current.wheelbase else{
+            throw Fault.invalid("missing source axles")
+        }
+        let halfTrack=(front+rear)/4
+        let halfWheelbase=base/2
+        try require([halfTrack,halfWheelbase].allSatisfy{$0.isFinite && $0>0},"calibration dimensions")
+        try require(abs(front-rear)/max(front,rear)<=0.12,"asymmetric axle width needs separate tracks")
+        let proposed=Profile(id:profile.id,asset:profile.asset,halfX:profile.halfX,halfZ:profile.halfZ,
+                             halfTrack:halfTrack,halfWheelbase:halfWheelbase,wheelRadius:profile.wheelRadius,mass:profile.mass)
+        try require(proposed.valid,"calibration outside body")
+        let corrected=try fit(source,profile:proposed)
+        try require(corrected.animationCandidate,"calibration did not close source fit")
+        return proposed
+    }
+    static func consensus(_ sources:[Measurement],profile:Profile)throws->Profile{
+        try require(sources.count==3,"three LOD measurements required")
+        let values=try sources.map{try axleCalibration($0,profile:profile)}
+        let tracks=values.map(\.halfTrack),bases=values.map(\.halfWheelbase)
+        let track=tracks.reduce(0,+)/3,base=bases.reduce(0,+)/3
+        try require(tracks.allSatisfy{abs($0-track)<=0.025} &&
+                    bases.allSatisfy{abs($0-base)<=0.025},"LOD axle disagreement")
+        let result=Profile(id:profile.id,asset:profile.asset,halfX:profile.halfX,halfZ:profile.halfZ,
+                           halfTrack:track,halfWheelbase:base,wheelRadius:profile.wheelRadius,mass:profile.mass)
+        try require(result.valid,"consensus profile")
+        for source in sources{
+            try require(tryFit(source,profile:result),"consensus failed fit")
+        }
+        return result
+    }
+    private static func tryFit(_ source:Measurement,profile:Profile)->Bool{
+        (try? fit(source,profile:profile).animationCandidate) == true
+    }
     // Apply the same transform to the authored pivot as to the geometry.
     // This is a visual contract, not an animation or collision override.
     static func fittedPivot(_ joint:Joint,fit:Fit)->Point {
