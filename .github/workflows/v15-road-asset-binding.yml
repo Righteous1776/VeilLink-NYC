@@ -48,11 +48,11 @@ jobs:
             Build/V15RoadBindingReport.json
             Build/V15MuscleCalibration.json
             Build/V15Transport/GPU/GPU_TEXTURE_MANIFEST.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Transport-GPU-Extended
           path: Build/V15Transport/GPU/
-          if-no-files-found: error
-          retention-days: 7
           if-no-files-found: error
           retention-days: 7
