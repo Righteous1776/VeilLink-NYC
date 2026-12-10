@@ -1,0 +1,45 @@
+name: V15 final-surface street alignment (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/align_v15_primary_street.py'
+      - 'Tools/WorldCompiler/test_v15_primary_street.py'
+      - '.github/workflows/v15-primary-street.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  align:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_street.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - run: python3 Tools/WorldCompiler/align_v15_primary_street.py Build/Original Build/Complete Build/Ownership/ownership.json Build/PrimaryStreet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-street-alignment
+          path: Build/PrimaryStreet/
+          if-no-files-found: error
+          retention-days: 14
