@@ -28,3 +28,24 @@ fragment float4 nycV9ShadowProbeFragment(float4 frag [[position]],depth2d<float>
     float visibility=v9ShadowVisibility(shadow,p,sun,e);
     return float4(visibility,visibility,visibility,1);
 }
+
+struct V15ShadowRoadVertex{packed_float3 xyz;packed_float2 uv;};
+static_assert(sizeof(V15ShadowRoadVertex)==20,"compact shadow vertex stride");
+vertex float4 nycV15PrimaryRoadShadow(uint vid [[vertex_id]],
+    const device V15ShadowRoadVertex *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],
+    const device ushort *indices [[buffer(4)]],constant V9Environment &e [[buffer(6)]]){
+    return v9ShadowClip(float3(vertices[indices[vid]].xyz)+float3(origin.x-u.x,0,origin.y-u.y),e);
+}
+vertex float4 nycV15PrimaryFlat16Shadow(uint vid [[vertex_id]],
+    const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],
+    const device ushort *indices [[buffer(4)]],constant V9Environment &e [[buffer(6)]]){
+    return v9ShadowClip(vertices[indices[vid]].xyz+float3(origin.x-u.x,0,origin.y-u.y),e);
+}
+vertex float4 nycV15PrimaryFlat32Shadow(uint vid [[vertex_id]],
+    const device float4 *vertices [[buffer(0)]],
+    constant float4 &u [[buffer(1)]],constant float2 &origin [[buffer(2)]],
+    const device uint *indices [[buffer(4)]],constant V9Environment &e [[buffer(6)]]){
+    return v9ShadowClip(vertices[indices[vid]].xyz+float3(origin.x-u.x,0,origin.y-u.y),e);
+}
