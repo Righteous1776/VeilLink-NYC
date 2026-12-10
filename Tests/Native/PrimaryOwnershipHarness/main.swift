@@ -118,11 +118,12 @@ for row in massIndex.chunks{
 }
 precondition(translated==294 && seen==Set(contract.components.keys) && unchanged>0)
 rejects{_=try V15PrimaryOwnership(data:raw,expectedRevision:String(repeating:"0",count:64),verify:verify)}
-for (a,b,limit) in [
+let invalidPartitions:[([V15PrimaryOwnership.Span],[V15PrimaryOwnership.Span],Int)] = [
     ([V15PrimaryOwnership.Span(first:0,count:2)],[.init(first:1,count:1)],3),
     ([.init(first:1,count:1)],[.init(first:2,count:1)],2),
     ([.init(first:0,count:Int.max)],[],1)
-]{
+]
+for (a,b,limit) in invalidPartitions{
     rejects{try V15PrimaryOwnership.partition(a,b,limit:limit,firstCount:2,secondCount:1)}
 }
 precondition(contract.blockers(for:cells).contains("unclassified-static"))
