@@ -65,6 +65,10 @@ typedef struct {
 uint32_t nyc_road_drive_profile(uint32_t family,NYCRoadDriveProfile *out);
 uint32_t nyc_world_drive_family(const NYCWorld *world);
 uint32_t nyc_world_select_drive_family(NYCWorld *world,uint32_t family,uint32_t apply);
+// Simulation-owner entry transaction. Probe may target a nearby parked
+// location, commit only after the existing transfer moved to that location.
+uint32_t nyc_world_enter_drive_family(NYCWorld *world,uint32_t family,double x,double z,double heading,uint32_t apply);
+uint32_t nyc_world_leave_drive_family(NYCWorld *world);
 void nyc_world_reset_drive(NYCWorld *world,double heading);
 void nyc_world_drive_step(NYCWorld *world,double steer,double throttle,double seconds);
 // Separate analog gas/brake and explicit gear; legacy API retained.

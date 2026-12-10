@@ -43,6 +43,22 @@ final class V14VehicleCandidateRenderer {
     func mobilityOverrides(asset:V14VehicleDrawPlan.MobilityAsset,wheel:Double,crank:Double,rotor:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
         try V14VehicleDrawPlan.mobilityOverrides(asset:asset,nodes:plan.nodes,wheel:wheel,crank:crank,rotor:rotor)
     }
+    // These source models have four named wheel leaves but no separately
+    // qualified steer nodes. Keep the authored hierarchy and wheel roll;
+    // do not apply the family-sedan-specific suspension node contract.
+    func roadWheelOverrides(wheel:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
+        guard wheel.isFinite else{throw V14VehicleDrawPlan.Fault.invalid("road wheel phase")}
+        var result=[Int:V14VehicleDrawPlan.Matrix]()
+        for (id,node) in plan.nodes{
+            guard ["wheel_FL","wheel_FR","wheel_RL","wheel_RR"].contains(node.name) else{continue}
+            let angle=node.name.hasSuffix("L") ? wheel:-wheel
+            let c=cos(angle),s=sin(angle)
+            let rotation=V14VehicleDrawPlan.Matrix(v:[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1])
+            result[id]=node.local*rotation
+        }
+        guard result.count==4 else{throw V14VehicleDrawPlan.Fault.invalid("road wheel bindings")}
+        return result
+    }
     func sedanOverrides(steering:Float,wheel:Float,pitch:Double,roll:Double,heave:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
         guard steering.isFinite && wheel.isFinite else{throw V14VehicleDrawPlan.Fault.invalid("nonfinite drive state")}
         typealias M=V14VehicleDrawPlan.Matrix

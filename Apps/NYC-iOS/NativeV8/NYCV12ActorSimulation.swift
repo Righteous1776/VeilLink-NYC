@@ -527,7 +527,7 @@ final class V12ActorSimulation {
             actorAccumulator=max(0,actorAccumulator-quantum)
             var obstacles=[NYCDynamicCircle]()
             if playerRadius>0 {obstacles.append(.init(x:Float(stats.x),z:Float(stats.z),radius:Float(playerRadius)))}
-            if let parked,parked.valid {obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:2.35))}
+            if let parked,parked.valid {obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:Float(parked.radius)))}
             for p in parkedVehicles where p.valid{obstacles.append(.init(x:Float(p.x),z:Float(p.z),radius:Float(p.radius)))}
             let accepted=obstacles.withUnsafeBufferPointer{nyc_traffic_set_obstacles(assets.traffic,$0.baseAddress,UInt32($0.count))}
             // Single simulation owner: restore active crossing leases, advance

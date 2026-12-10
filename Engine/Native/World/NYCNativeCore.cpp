@@ -345,16 +345,15 @@ extern "C" uint32_t nyc_road_drive_profile(uint32_t family,NYCRoadDriveProfile*o
 extern "C" uint32_t nyc_world_drive_family(const NYCWorld*w){
     return w?w->driveFamily:NYC_FLEET_SEDAN;
 }
-extern "C" uint32_t nyc_world_select_drive_family(NYCWorld*w,uint32_t family,uint32_t apply){
-    if(!w||!nyc15fleet::find(family)||apply>1||w->passenger.token||
-       std::abs(w->drive.speed)>.001||std::hypot(w->stats.vx,w->stats.vz)>.001)
-        return NYC_DRIVE_COLLISION;
+namespace {
+// Temporarily select the candidate footprint and heading only for the
+// bounded probe. No externally observable mutation on rejection.
+uint32_t familyPlacement(NYCWorld*w,uint32_t family,double x,double z,double h,double&y){
     const auto old=w->driveFamily;
-    w->driveFamily=family;
-    const double x=w->stats.x,z=w->stats.z,h=w->drive.heading;
+    const auto oldHeading=w->drive.heading;
+    w->driveFamily=family;w->drive.heading=h;
     const double extent=w->profile().extent();
     uint32_t status=NYC_DRIVE_CLEAR;
-    double y=0;
     for(int cx=tileIndex(x-extent);cx<=tileIndex(x+extent)&&status==NYC_DRIVE_CLEAR;++cx){
         for(int cz=tileIndex(z-extent);cz<=tileIndex(z+extent);++cz){
             const auto cell=w->physics.find({cx,cz});
@@ -367,7 +366,14 @@ extern "C" uint32_t nyc_world_select_drive_family(NYCWorld*w,uint32_t family,uin
     }
     if(status==NYC_DRIVE_CLEAR){
         for(uint32_t i=0;i<w->dynamicCount;++i){
-            if(w->dynamicDistance(i,x,z,true)<carRadius){status=NYC_DRIVE_COLLISION;break;}
+            if(i<w->dynamicVehicleCount){
+                if(w->vehicleGap(i,x,z,h)<0){status=NYC_DRIVE_COLLISION;break;}
+            }else{
+                const auto&p=w->dynamic[i];
+                if(std::hypot(x-p.x,z-p.z)<extent+p.radius){
+                    status=NYC_DRIVE_COLLISION;break;
+                }
+            }
         }
     }
     if(status==NYC_DRIVE_CLEAR)status=w->groundAt(x,z,y);
@@ -377,10 +383,35 @@ extern "C" uint32_t nyc_world_select_drive_family(NYCWorld*w,uint32_t family,uin
         if(nyc15road::sampleFootprint(w,x,z,h,{p.halfTrack,p.halfWheelbase},road)==NYC_ROAD_SURFACE_UNKNOWN)
             status=NYC_DRIVE_NO_GROUND;
     }
-    if(status!=NYC_DRIVE_CLEAR||!apply){w->driveFamily=old;return status;}
-    w->resetDynamics();w->driveAccumulator=0;
-    w->drive.groundY=y;w->drive.blocked=NYC_DRIVE_CLEAR;w->drive.ready=1;
+    w->driveFamily=old;w->drive.heading=oldHeading;
     return status;
+}
+}
+extern "C" uint32_t nyc_world_enter_drive_family(NYCWorld*w,uint32_t family,double x,double z,double h,uint32_t apply){
+    if(!w||!nyc15fleet::find(family)||apply>1||w->passenger.token||
+       !std::isfinite(x)||!std::isfinite(z)||!std::isfinite(h)||
+       std::abs(x)>worldLimit||std::abs(z)>worldLimit||std::abs(h)>3.142||
+       std::hypot(x-w->stats.x,z-w->stats.z)>(apply?.001:4.00001))
+        return NYC_DRIVE_COLLISION;
+    double y=0;
+    const auto status=familyPlacement(w,family,x,z,h,y);
+    if(status!=NYC_DRIVE_CLEAR||!apply)return status;
+    w->driveFamily=family;
+    w->drive={h,0,y,NYC_DRIVE_CLEAR,1};
+    w->resetDynamics();w->driveAccumulator=0;
+    w->stats.vx=w->stats.vz=0;
+    return NYC_DRIVE_CLEAR;
+}
+extern "C" uint32_t nyc_world_select_drive_family(NYCWorld*w,uint32_t family,uint32_t apply){
+    if(!w||std::abs(w->drive.speed)>.001||std::hypot(w->stats.vx,w->stats.vz)>.001)
+        return NYC_DRIVE_COLLISION;
+    return nyc_world_enter_drive_family(w,family,w->stats.x,w->stats.z,w->drive.heading,apply);
+}
+extern "C" uint32_t nyc_world_leave_drive_family(NYCWorld*w){
+    if(!w||w->passenger.token||std::abs(w->drive.speed)>.800001)return 0;
+    w->driveFamily=NYC_FLEET_SEDAN;
+    w->drive={};w->resetDynamics();w->driveAccumulator=0;
+    return 1;
 }
 extern "C" void nyc_world_reset_drive(NYCWorld*w,double heading){
     if(!w||w->passenger.token)return;

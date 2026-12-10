@@ -74,5 +74,33 @@ int main(){
     assert(nyc_world_restore_motion(gt.get(),&legacy,0)==NYC_DRIVE_COLLISION);
     assert(nyc_world_restore_observer(gt.get(),16,16));
     assert(nyc_world_drive_family(gt.get())==NYC_FLEET_SEDAN);
+    // A nearby entry probe must not teleport or change the active family.
+    for(const uint32_t family:{uint32_t(NYC_FLEET_GT),uint32_t(NYC_FLEET_FORMULA)}){
+        auto car=fixture();
+        auto pos=nyc_world_stats(car.get());
+        assert(nyc_world_enter_drive_family(car.get(),family,pos.x+2,pos.z,.4,0)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_drive_family(car.get())==NYC_FLEET_SEDAN);
+        assert(nyc_world_stats(car.get()).x==pos.x);
+        assert(nyc_world_enter_drive_family(car.get(),family,pos.x+2,pos.z,.4,1)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_park_transfer(car.get(),pos.x+2,pos.z,.35,0,1)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_enter_drive_family(car.get(),family,pos.x+2,pos.z,.4,1)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_drive_family(car.get())==family);
+        assert(std::abs(nyc_world_drive_stats(car.get()).heading-.4)<1e-9);
+        step(car.get(),90,0,.3);
+        assert(!nyc_world_leave_drive_family(car.get()));
+        step(car.get(),480,0,0,1);
+        assert(nyc_world_leave_drive_family(car.get()));
+        assert(nyc_world_drive_family(car.get())==NYC_FLEET_SEDAN);
+        const auto stopped=nyc_world_stats(car.get());
+        assert(nyc_world_enter_drive_family(car.get(),family,stopped.x,stopped.z,.4,0)==NYC_DRIVE_CLEAR);
+        NYCDynamicCircle blocker{float(stopped.x),float(stopped.z),.35f};
+        assert(nyc_world_set_dynamic(car.get(),&blocker,1));
+        assert(nyc_world_enter_drive_family(car.get(),family,stopped.x,stopped.z,.4,1)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_drive_family(car.get())==NYC_FLEET_SEDAN);
+        assert(nyc_world_set_dynamic(car.get(),nullptr,0));
+        assert(nyc_world_enter_drive_family(car.get(),family,stopped.x,stopped.z,.4,1)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_drive_family(car.get())==family);
+    }
+    std::cout<<"V15_FLEET_PLAYER_ENTRY PASS two source-qualified families; probe, transfer, exit, occupancy and re-entry\n";
     std::cout<<"V15_FLEET_GATE PASS\n";
 }

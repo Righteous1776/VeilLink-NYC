@@ -5,8 +5,24 @@ import CoreGraphics
 
 struct V12ParkedSedan: Codable, Equatable {
     let x,z,y,heading:Double
-    var valid:Bool {x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
-        abs(x)<=1_000_000 && abs(z)<=1_000_000 && y >= -0.1 && y<=0.5 && abs(heading)<=Double.pi+0.001}
+    // Optional only for the experimental session. Older observer records
+    // decode as the ordinary sedan. Nondefault sessions are not persisted.
+    var family:UInt32? = nil
+    var roadFamily:UInt32{family ?? 0}
+    var radius:Double{
+        switch roadFamily{
+        case 1:return hypot(1.06,2.42)+0.03
+        case 4:return hypot(1.08,2.72)+0.03
+        default:return 2.35
+        }
+    }
+    var valid:Bool {
+        x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
+        abs(x)<=1_000_000 && abs(z)<=1_000_000 &&
+        [UInt32(0),1,4].contains(roadFamily) &&
+        (roadFamily==0 ? (-0.1...0.5).contains(y):(-10000...10000).contains(y)) &&
+        abs(heading)<=Double.pi+0.001
+    }
 }
 struct V13ParkedVehicle:Codable,Equatable {
     let mode:String
@@ -32,7 +48,7 @@ struct V8ObserverCheckpoint: Codable, Equatable {
         guard schema==1,x.isFinite,z.isFinite,yaw.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,abs(yaw)<=Double.pi+0.001,
               (parked?.valid ?? true),slots.count<=3,Set(slots.map{$0.mode}).count==slots.count,slots.allSatisfy({$0.valid}) else{return false}
         var circles=slots.map{($0.x,$0.z,$0.radius)}
-        if let parked{circles.append((parked.x,parked.z,2.35))}
+        if let parked{circles.append((parked.x,parked.z,parked.radius))}
         for i in circles.indices {for j in circles.indices where j>i {
             if hypot(circles[i].0-circles[j].0,circles[i].1-circles[j].1)<circles[i].2+circles[j].2{return false}
         }}

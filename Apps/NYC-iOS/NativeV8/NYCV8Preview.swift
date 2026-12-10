@@ -452,6 +452,28 @@ final class NYCV8PreviewModel: ObservableObject {
     private var weatherMode:V12WeatherMode = .automatic
     @Published private(set) var weatherLabel="Automatic weather"
     @Published private(set) var renderedWeatherPhase="pending"
+    @Published private(set) var roadFamilyOptions:[UInt32]=[]
+    @Published private(set) var roadFamilyChoice:UInt32=0
+    private var roadFamilyMask:UInt32=0
+    private var roadFamilySelection:UInt32=0
+    func installRoadFamilyMask(_ mask:UInt32){
+        lock.lock();roadFamilyMask=mask
+        if roadFamilySelection>=32 || (mask & (1<<roadFamilySelection))==0{roadFamilySelection=0}
+        let selected=roadFamilySelection;lock.unlock()
+        DispatchQueue.main.async{[weak self] in
+            self?.roadFamilyOptions=[UInt32(1),4].filter{mask & (1<<$0) != 0}
+            self?.roadFamilyChoice=selected
+        }
+    }
+    func selectRoadFamily(_ family:UInt32){
+        lock.lock()
+        guard family==0 || (family<32 && roadFamilyMask & (1<<family) != 0) else{lock.unlock();return}
+        roadFamilySelection=family;lock.unlock()
+        roadFamilyChoice=family
+    }
+    func selectedRoadFamily()->UInt32{
+        lock.lock();defer{lock.unlock()};return roadFamilySelection
+    }
     @Published private(set) var vehiclePaints=V14PaintSettings.load()
     private var paintSnapshot=V14PaintSettings.load()
     func setVehiclePaint(_ paint:V14VehiclePaint,mode:V14PaintVehicle){
@@ -1647,6 +1669,16 @@ private struct NYCV8SessionScreen: View {
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
+                        if !model.roadFamilyOptions.isEmpty{
+                            Picker("Next new road car",selection:Binding(get:{model.roadFamilyChoice},set:{model.selectRoadFamily($0)})){
+                                Text("Sedan").tag(UInt32(0))
+                                ForEach(model.roadFamilyOptions,id:\.self){family in
+                                    Text(family==1 ? "Electric GT":"Formula").tag(family)
+                                }
+                            }.accessibilityIdentifier("nyc.settings.roadFamily")
+                            Text("Trial: an existing parked car retains its model. New-family session changes are not saved.")
+                                .font(.caption2).foregroundColor(.secondary)
+                        }
                         Picker(tr("Vehicle type"),selection:$paintVehicle){
                             ForEach(V14PaintVehicle.allCases,id:\.rawValue){item in Text(tr(item.label)).tag(item)}
                         }.pickerStyle(.segmented).accessibilityIdentifier("nyc.settings.paintMode")
@@ -2749,6 +2781,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }else{roadMask=loaded}
                 model.journal.record("v15RoadFleet","qualified NPC mask \(roadMask)")
             }
+            model.installRoadFamilyMask(roadMask)
             simulation.configure(directory:directory,reserve:reserve,roadMask:roadMask){[weak self] message in self?.fatal(message)}
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
@@ -3076,7 +3109,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let cameraDistance=camera.distance
         if active.powered{reconcileDynamicVehicle(active:active,distance:cameraDistance,firstPerson:firstPerson,pressure:pressureLevel,now:now,device:device,depthFormat:view.depthStencilPixelFormat)}
         var cameraMode=SIMD4<Float>(flying ? 3:walking || riding ? 2:driving ? 1:0,Float(flying ? flight.altitude:riding ? ride.groundY:walking ? walk.groundY:drive.groundY),cameraDistance,V14CameraPitch.encode(camera.pitch,legacy:ProcessInfo.processInfo.arguments.contains("--nyc-v8-legacy-facade")))
-        let usePilotCockpit=driving && firstPerson && cameraDistance<0 && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 && sedanPilot != nil && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.cockpitArgument)
+        let usePilotCockpit=frame.roadFamily==0 && driving && firstPerson && cameraDistance<0 && drive.ready != 0 && !facadeComparison && !libertyCapture && cameraMode.w<0.5 && sedanPilot != nil && ProcessInfo.processInfo.arguments.contains(V14SedanPilot.cockpitArgument)
         if driving && firstPerson{cameraMode.x=V13SedanCamera.encode(heading:drive.heading)}
         if usePilotCockpit{cameraMode.z = -V13SedanCamera.pilotEyeHeight}
         if libertyCapture {
@@ -3120,22 +3153,27 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // The same simulation snapshot and authored joint overrides feed both
         // the caster and the visible mesh; never publish a mismatched frame.
         let pilotAllowed = !facadeComparison && !libertyCapture && cameraMode.w<0.5
-        let sedanFramePilot=driving && (!firstPerson || usePilotCockpit) && drive.ready != 0 && pilotAllowed ? sedanPilot:nil
+        let roadPlayer=frame.roadFamily==0 ? nil:roadFleetRenderers[frame.roadFamily]?.renderer
+        if frame.roadFamily != 0 && roadPlayer==nil{fatal("Active road trial model unavailable");return}
+        let sedanFramePilot=driving && (!firstPerson || usePilotCockpit) && drive.ready != 0 && pilotAllowed ? (roadPlayer ?? sedanPilot):nil
         let selectedMobility=mobilityPilot?.asset
         let mobilityMatches=(selectedMobility == .bicycle && active == .bicycle && ride.ready != 0) || (selectedMobility == .motorcycle && active == .motorcycle && ride.ready != 0) || (selectedMobility == .helicopter && flying && flight.ready != 0)
         let mobilityFramePilot=pilotAllowed && !firstPerson && mobilityMatches ? mobilityPilot?.renderer:nil
         let pilot=sedanFramePilot ?? mobilityFramePilot
         let pilotIsMobility=mobilityFramePilot != nil
-        let pilotPose=pilotIsMobility ? (flying ? V14MobilityPilot.pose(heading:flight.heading,y:flight.altitude,roll:flight.roll,pitch:flight.pitch):V14MobilityPilot.pose(heading:ride.heading,y:ride.groundY,roll:-ride.lean)):V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
+        let ordinaryPilotPose=pilotIsMobility ? (flying ? V14MobilityPilot.pose(heading:flight.heading,y:flight.altitude,roll:flight.roll,pitch:flight.pitch):V14MobilityPilot.pose(heading:ride.heading,y:ride.groundY,roll:-ride.lean)):V14SedanPilot.pose(heading:drive.heading,groundY:drive.groundY)
+        let pilotPose=roadPlayer != nil ? V14MobilityPilot.pose(heading:drive.heading,y:drive.groundY+frame.driveDynamics.heave,roll:frame.driveDynamics.roll,pitch:frame.driveDynamics.pitch):ordinaryPilotPose
         var pilotJoints=[Int:V14VehicleDrawPlan.Matrix]()
         func disablePilot(_ reason:String){
-            if dynamicVehicleRoot != nil{dynamicVehicleSlot.failCurrent();dropDynamicVehicle();model.journal.record("v14DynamicVehicle",reason)}
+            if roadPlayer != nil{fatal("Road trial model: "+reason)}
+            else if dynamicVehicleRoot != nil{dynamicVehicleSlot.failCurrent();dropDynamicVehicle();model.journal.record("v14DynamicVehicle",reason)}
             else if pilotIsMobility{mobilityPilot=nil;model.journal.record("v14MobilityPilot",reason)}
             else{sedanPilot=nil;model.journal.record("v14SedanPilot",reason)}
         }
         if let pilot{
             do{
-                if pilotIsMobility,let asset=selectedMobility{
+                if roadPlayer != nil{pilotJoints=try pilot.roadWheelOverrides(wheel:frame.driveDynamics.wheel)}
+                else if pilotIsMobility,let asset=selectedMobility{
                     pilotJoints=try pilot.mobilityOverrides(asset:asset,wheel:ride.wheel,crank:ride.crank,rotor:flight.rotor)
                 }else{
                     pilotJoints=try pilot.sedanOverrides(steering:Float(frame.driveDynamics.steering),wheel:Float(frame.driveDynamics.wheel),pitch:Double(frame.driveDynamics.pitch),roll:Double(frame.driveDynamics.roll),heave:Double(frame.driveDynamics.heave))
@@ -3155,6 +3193,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         trafficBatches.append(contentsOf:newRoadBatches)
         let replacedRoadIDs=Set(newRoadBatches.flatMap{$0.1.map(\.id)})
+        var authoredParked=false
+        if let parked=frame.parked,parked.roadFamily != 0,pilotAllowed,
+           readyActorCells.contains(V8CellID(x:Int32(floor(parked.x/64)),z:Int32(floor(parked.z/64)))),
+           hypot(parked.x-stats.x,parked.z-stats.z)<=175{
+            guard let loaded=roadFleetRenderers[parked.roadFamily] else{fatal("Parked road trial model unavailable");return}
+            let item=V14VehicleDrawPlan.TrafficInstance(id:UInt32.max-1,
+                pose:SIMD4(Float(parked.x)-params.x,Float(parked.y),Float(parked.z)-params.y,Float.pi-Float(parked.heading)),
+                phase:0,brake:0,paint:model.selectedPaints()[.sedan].rawValue,surfaceAngles:.zero)
+            trafficBatches.append((loaded.renderer,[item]))
+            authoredParked=true
+        }
         // Bounded low-beam approximation uses the same immutable traffic poses.
         var roadLightCandidates=[(pose:SIMD4<Float>,front:Float)]()
         for v in preparedTraffic?.taxis ?? []{roadLightCandidates.append((v.pose,2.5))}
@@ -3241,7 +3290,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison ? nil:frame.parked,presentation:frame.actors,
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison || authoredParked ? nil:frame.parked,presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation,authoredTaxiIDs:Set(preparedTraffic?.taxis.map{$0.id} ?? []),authoredBusIDs:Set(preparedTraffic?.buses.map{$0.id} ?? []),authoredSedanIDs:Set(preparedTraffic?.sedans.map{$0.id} ?? []).union(replacedRoadIDs),authoredSUVIDs:Set(preparedTraffic?.suvs.map{$0.id} ?? [])) ?? 0
         // Two bounded instance batches; transparent draws are deferred until
         // after the world opaque queue. No per-vehicle asset or physics state.
@@ -3461,7 +3510,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
-        if driving && firstPerson && !usePilotCockpit && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
+        if frame.roadFamily==0 && driving && firstPerson && !usePilotCockpit && !facadeComparison{actorRenderer?.drawCockpitGlazing(encoder:encoder,params:params,mode:cameraMode,drive:drive,dynamics:frame.driveDynamics)}
         if !facadeComparison{streetTriangles+=actorRenderer?.drawLampFlares(encoder:encoder,params:params,mode:cameraMode,height:scene.texture.height,night:environment.state.x) ?? 0}
         let steamPuffs=facadeComparison ? 0:(steamRenderer?.draw(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0)
         streetTriangles+=steamPuffs*2
@@ -3652,7 +3701,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(reportedGPUBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint? = !frame.passenger.aboard && !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint? = !frame.roadTrialUnsaved && !frame.passenger.aboard && !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
                         if resourcesReady && issue==nil{model?.publishRenderedWeather(weatherPhase,epoch:frameEpoch)}
@@ -3856,7 +3905,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.persist(checkpoint:observer,scope:epoch)
+                    model.persist(checkpoint:frame.roadTrialUnsaved ? nil:observer,scope:epoch)
                     if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt)}
                 }
             }
