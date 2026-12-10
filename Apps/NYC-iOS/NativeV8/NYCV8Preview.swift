@@ -350,6 +350,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var pavilionMapState:V13InteriorState?
     @Published private(set) var indoorRoom:V13InteriorRoom?
     var indoorTitle:String?{
+        if pavilionMapState?.courtActive==true{return "RECREATION COURT"}
         if let room=pavilionMapState?.hospitalRoom{return room.title}
         if pavilionMapState?.directRetail==true{return "CITY MARKET"}
         if let state=pavilionMapState,state.lodgingRoom,let number=state.lodging?.room{return "GUEST ROOM "+String(number)}
@@ -388,7 +389,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedLodging:V15LodgingObservation?
     @Published private(set) var qualifiedCare:V15CareObservation?
     @Published private(set) var qualifiedHospital:V15HospitalEvidence?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false)->Bool{
+    @Published private(set) var qualifiedCourt:V15CourtEvidence?
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let care:V15CareObservation? = {
             guard Self.candidateEnabled,let state,careReady || (hospitalReady && state.hospitalRoom == .ward) else{return nil}
@@ -399,6 +401,9 @@ final class NYCV8PreviewModel: ObservableObject {
         if let state,case .hospital(let action)=state.interaction,(hospitalReady || (state.hospitalRoom != nil && action == .back)){
             qualifiedHospital=V15HospitalEvidence(action:action,epoch:receipt.epoch,frame:receipt.id,time:ProcessInfo.processInfo.systemUptime)
         }else{qualifiedHospital=nil}
+        if let state,case .court(let action)=state.interaction,(courtReady || (state.courtActive && action == .leave)){
+            qualifiedCourt=V15CourtEvidence(action:action,epoch:receipt.epoch,frame:receipt.id,time:ProcessInfo.processInfo.systemUptime)
+        }else{qualifiedCourt=nil}
         let prompt=care != nil ? "Restore game HP":state?.prompt ?? (retailEntrance != nil ? "Enter city market":"Enter city pavilion")
         let visited=state.map{$0.visited.nonzeroBitCount} ?? 0
         let used=state.map{$0.used.nonzeroBitCount} ?? 0
@@ -901,7 +906,7 @@ private struct NYCV8SessionScreen: View {
         return evidence.portals
     }
     private var pavilionTourStatus:String?{
-        guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom,model.pavilionMapState?.directRetail != true,model.pavilionMapState?.lodging==nil,model.pavilionMapState?.hospitalRoom==nil else{return nil}
+        guard V12RuntimeComposition.candidateEnabled,let room=model.indoorRoom,model.pavilionMapState?.directRetail != true,model.pavilionMapState?.lodging==nil,model.pavilionMapState?.hospitalRoom==nil,model.pavilionMapState?.courtActive != true else{return nil}
         let tour=V15PavilionTour(completed:map.profile.pavilionActivities,room:room)
         let progress=tr("Pavilion tour")+" \(tour.completedCount)/\(V15PavilionTour.activityCount)"
         switch tour.nextStep{
@@ -1127,7 +1132,7 @@ private struct NYCV8SessionScreen: View {
                         VStack(alignment:.leading,spacing:4){
                             V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
                                            width:layout.mapWidth,height:layout.mapHeight,route:indoorGuide.route)
-                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,careRoom:inside.hospitalRoom,careEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15HospitalAccess.available,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
+                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,careRoom:inside.hospitalRoom,courtActive:inside.courtActive,courtEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15CivicCourt.installed != nil,careEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15HospitalAccess.available,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
                         }
                     }else{
                         Button{openMap()}label:{
@@ -1164,7 +1169,9 @@ private struct NYCV8SessionScreen: View {
                     }else if walking && (!controllerModeActive || model.interiorGPUProbeEnabled){V10Glass{VStack(alignment:.trailing,spacing:3){
                         Text(model.indoorTitle ?? tr("PEDESTRIAN")).font(.caption2).accessibilityLabel(model.indoorTitle ?? "PEDESTRIAN").accessibilityIdentifier("nyc.interior.room")
                         if controllerModeActive{padHint("A",model.indoorPrompt)}else{Button{requestContextualInterior()}label:{Text(model.qualifiedCare != nil && language == .simplifiedChinese ? "恢复游戏 HP":model.indoorPrompt).font(.caption2.bold()).frame(minHeight:44)}.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.interior.interact")}
-                        if let room=model.pavilionMapState?.hospitalRoom{
+                        if model.pavilionMapState?.courtActive==true{
+                            Text(language == .simplifiedChinese ? "公共活动场地":"Recreation court").font(.caption2).foregroundColor(.mint)
+                        }else if let room=model.pavilionMapState?.hospitalRoom{
                             Text(language == .simplifiedChinese ? room.chinese:room.title).font(.caption2).foregroundColor(.mint)
                         }else if let stay=model.pavilionMapState?.lodging{
                             Text(stay.room.map{"ROOM "+String($0)} ?? "CHECKED IN · CHOOSE ROOM").font(.caption2)
@@ -2201,6 +2208,9 @@ private struct NYCV8SessionScreen: View {
                   let state=model.pavilionMapState,
                   V15CareAccess.near(room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,hospitalRoom:state.hospitalRoom) else{return}
             cityPlay.recoverCare(sample,epoch:model.journal.scope())
+        }else if let state=model.pavilionMapState,case .court(let action)=state.interaction{
+            guard let evidence=model.qualifiedCourt,evidence.action==action,evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()),!paused else{return}
+            model.requestInteriorAction(lodgingToken:action.token)
         }else if let state=model.pavilionMapState,case .hospital(let action)=state.interaction{
             guard let evidence=model.qualifiedHospital,evidence.action==action,evidence.fresh(now:ProcessInfo.processInfo.systemUptime,epoch:model.journal.scope()),!paused else{return}
             model.requestInteriorAction(lodgingToken:action.token)
@@ -2360,6 +2370,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var interiorRetailStock:V15RetailDisplayStock?
     private var interiorLodgingRoom=false
     private var interiorHospitalRoom:V15HospitalRoom?
+    private var interiorCourt=false
     private var interiorSourceRetail=false
     private var cafeRetired=Set<ObjectIdentifier>()
     private var cafeReloadAfter:Double=0
@@ -3791,7 +3802,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard model.journal.accepts(epoch) else{return nil}
             return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
         }
-        let key=V14InteriorScene.Key(room:indoor.room,layout:indoor.sourceLayout,directRetail:indoor.directRetail,hospitalRoom:indoor.hospitalRoom)
+        let key=V14InteriorScene.Key(room:indoor.room,layout:indoor.sourceLayout,directRetail:indoor.directRetail,hospitalRoom:indoor.hospitalRoom,court:indoor.courtActive)
         let desired=key.active ? key:nil
         if pressure>0 || desired != requestedInterior{releaseCafe()}
         if let desired,pressure==0,environmentInteriorPipeline != nil,environmentGlassPipeline != nil,environmentGlassDepth != nil,
@@ -3819,8 +3830,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let retailStock=indoor.room == .cafe && indoor.sourceLayout==15 ? model.retailStockSnapshot():nil
         let sourceRetail=authored && cafeCounter?.replacesRetailEquipment==true
         let careFixture=authored && cafeCounter?.hasCareFixture==true
-        if interiorHospitalRoom != indoor.hospitalRoom || interiorSourceRetail != sourceRetail || interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorLodgingRoom != indoor.lodgingRoom || interiorBuffer==nil || interiorAuthored != authored{
-            let vertices=indoor.hospitalGrid?.markers(fallback:!authored) ?? V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock,lodgingRoom:indoor.lodgingRoom,sourceRetail:sourceRetail)
+        if interiorCourt != indoor.courtActive || interiorHospitalRoom != indoor.hospitalRoom || interiorSourceRetail != sourceRetail || interiorRoom != indoor.room || interiorLayout != indoor.sourceLayout || interiorRetailStock != retailStock || interiorLodgingRoom != indoor.lodgingRoom || interiorBuffer==nil || interiorAuthored != authored{
+            let vertices=indoor.courtGrid?.markers(fallback:!authored) ?? indoor.hospitalGrid?.markers(fallback:!authored) ?? V13InteriorState.mesh(indoor.room,authoredCafe:authored && indoor.room == .cafe,sourceLayout:indoor.sourceLayout,sourceReady:authored,retailStock:retailStock,lodgingRoom:indoor.lodgingRoom,sourceRetail:sourceRetail)
             let bytes=vertices.count*MemoryLayout<SIMD4<Float>>.stride
             guard vertices.count%3==0,vertices.count/3>0,vertices.count/3<=4096,let finish=reserveAllocation(bytes) else{model.requestTrim();return false}
             defer{finish()}
@@ -3828,7 +3839,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
             }) else{model.requestTrim();return false}
-            interiorBuffer=buffer;interiorHospitalRoom=indoor.hospitalRoom;interiorRoom=indoor.room;interiorLayout=indoor.sourceLayout;interiorRetailStock=retailStock;interiorLodgingRoom=indoor.lodgingRoom;interiorSourceRetail=sourceRetail;interiorVertexCount=vertices.count;interiorAuthored=authored
+            interiorBuffer=buffer;interiorCourt=indoor.courtActive;interiorHospitalRoom=indoor.hospitalRoom;interiorRoom=indoor.room;interiorLayout=indoor.sourceLayout;interiorRetailStock=retailStock;interiorLodgingRoom=indoor.lodgingRoom;interiorSourceRetail=sourceRetail;interiorVertexCount=vertices.count;interiorAuthored=authored
         }
         guard let buffer=interiorBuffer,buffer.length==interiorVertexCount*16,
               let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else{model.requestTrim();return false}
@@ -3913,7 +3924,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
-                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds,lodgingReady:authored && submittedSource>0,careReady:careFixture && submittedSource>0,hospitalReady:authored && submittedSource>0){
+                    if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds,lodgingReady:authored && submittedSource>0,careReady:careFixture && submittedSource>0,hospitalReady:authored && submittedSource>0,courtReady:authored && submittedSource>0){
                         model.speedKPH=0
                         model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)
                     }

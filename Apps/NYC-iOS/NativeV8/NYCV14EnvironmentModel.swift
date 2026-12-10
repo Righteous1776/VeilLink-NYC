@@ -195,6 +195,7 @@ final class V14InteriorScene {
         let layout:Int?
         var directRetail:Bool=false
         var hospitalRoom:V15HospitalRoom?=nil
+        var court:Bool=false
         var active:Bool{layout==15 || V14InteriorAsset.Kind.choose(room,layout:layout) != nil}
     }
     private struct Site{
@@ -211,6 +212,12 @@ final class V14InteriorScene {
     var resources:[V12ResourceAuthority.TrackedGPUResource]{assets.values.flatMap{$0.resources}+(retailLabels?.resources ?? [])+(sourceProp?.resources ?? [])}
     init(device:MTLDevice,world:URL,key:Key)throws{
         self.key=key
+        if key.court{
+            let asset=try V15RetailSourceProp(device:device,world:world,kind:.court,budget:48*1024*1024)
+            guard asset.vertices/3==V15CivicCourt.sourceTriangles else{throw V8PackError.invalid("court triangle parity")}
+            sites=[];assets=[:];vertices=asset.vertices;sourceProp=asset;retailLabels=nil
+            return
+        }
         if let room=key.hospitalRoom{
             guard let kind=V15RetailSourceProp.Kind(rawValue:room.rawValue) else{throw V8PackError.invalid("hospital room kind")}
             let asset=try V15RetailSourceProp(device:device,world:world,kind:kind,budget:48*1024*1024)

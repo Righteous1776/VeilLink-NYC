@@ -159,7 +159,9 @@ final class NYCV10UITests:XCTestCase {
         let next=app.buttons["nyc.qa.interiorDoor"]
         // Compute exact source triangle totals from scene assembly, not
         // fallback room mesh counts. All five require completed GPU receipts.
-        let expected=[14812,17484,5118,9108,7512]
+        // The V15 authored first-aid fixture contributes exactly 10,570
+        // source triangles. The cafe espresso machine contributes 12,656.
+        let expected=[14812+10570,17484,5118+12656,9108,7512]
         for (room,triangles) in expected.enumerated(){
             let receipt=NSPredicate{_,_ in
                 evidence.exists && evidence.label.hasPrefix("room=\(room) source=\(triangles) frame=")

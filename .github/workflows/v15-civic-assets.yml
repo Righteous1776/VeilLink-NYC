@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Tools/CI/analyze-v15-civic.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15CivicCourt.swift'
+      - 'Tests/Native/CivicCourtHarness/main.swift'
       - '.github/workflows/v15-civic-assets.yml'
 permissions:
   contents: read
@@ -32,6 +34,10 @@ jobs:
       - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Scenes
       - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15Scenes Build/V15CivicProps civic
       - run: python3 Tools/CI/analyze-v15-civic.py Build/V15CivicProps
+      - name: Verify exact native court geometry and routes
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15CivicCourt.swift Apps/NYC-iOS/NativeV8/NYCV15IndoorRoute.swift Tests/Native/CivicCourtHarness/main.swift -o /tmp/v15-court
+          /tmp/v15-court Build/V15CivicProps
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Civic-Geometry

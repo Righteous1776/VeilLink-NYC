@@ -38,7 +38,7 @@ struct V15IndoorRouteGrid {
     let width,height:Int
     private let walkable:[Bool]
     init(bounds:CGRect,resolution:Double=Self.step,clear:(Double,Double)->Bool)throws{
-        guard resolution==0.125 || resolution==Self.step else{throw V15IndoorRouteFailure.invalidGrid}
+        guard resolution==0.125 || resolution==Self.step || resolution==0.5 else{throw V15IndoorRouteFailure.invalidGrid}
         self.resolution=resolution
         guard [bounds.minX,bounds.minY,bounds.width,bounds.height].allSatisfy({$0.isFinite}),
               bounds.width>0,bounds.height>0,bounds.width<=40,bounds.height<=40,
