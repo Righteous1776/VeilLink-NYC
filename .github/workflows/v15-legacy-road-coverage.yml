@@ -36,7 +36,13 @@ jobs:
           run-id: 48569880328
           github-token: ${{ github.token }}
           path: Build/Ownership
-      - run: python3 Tools/WorldCompiler/build_v15_legacy_road_coverage.py Build/Original Build/Roads Build/Ownership/ownership.json Build/LegacyRoadCoverage
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - run: python3 Tools/WorldCompiler/build_v15_legacy_road_coverage.py Build/Original Build/Roads Build/Ownership/ownership.json Build/Complete Build/LegacyRoadCoverage
       - uses: actions/upload-artifact@v4
         with:
           name: v15-legacy-road-coverage

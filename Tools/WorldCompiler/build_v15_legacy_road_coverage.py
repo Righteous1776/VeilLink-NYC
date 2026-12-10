@@ -8,22 +8,28 @@ Sidewalks, parks, curbs, raised geometry and approximate matches cannot qualify.
 import argparse
 from collections import Counter, defaultdict
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
 import tempfile
 
 import numpy as np
+import shapely
+from shapely.strtree import STRtree
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from build_v15_primary_ownership import (
-    EXTENT, DOMAIN, classify_static, expand_runs, verify_projected_source,
+    COMPLETE_SHA, EXTENT, DOMAIN, classify_static, expand_runs, verify_projected_source,
 )
 from v15_urban_sources import Mass, MASS_SHA, STATIC_SHA, pack_rows, read_bytes, sha
 
 OWNERSHIP_SHA = "d53a7cec22f464e7e531705e7cf49ce3ab91352e7b8cd0574df48ea924fde8f5"
-SCHEMA = "nyc-v15-legacy-road-coverage.v1"
+from v15_indexed_road_pages import decode
+from v15_complete_road_clipping import Page
+
+SCHEMA = "nyc-v15-legacy-road-coverage.v2"
 
 
 def require(condition, reason):
@@ -38,7 +44,141 @@ def ordered_rows(rows):
     return result
 
 
-def authenticated_coverage(world, roads, ownership):
+def verify_cell_ancestry(source, receipt, prior, final):
+    require(source["sha256"] == receipt["legacyStaticSHA256"] and
+            source["offset"] == receipt["legacyStaticOffset"] and
+            source["count"] == receipt["legacyStaticTriangles"],
+            "coverage original static ancestry")
+    # The complete composer clips original projected roads around foundations.
+    # The prior and final road hashes are different identities by design.
+    require(final["status"] == "admitted" and
+            prior["geometrySHA256"] == final["sourceRoadGeometrySHA256"] and
+            final["roadGeometrySHA256"] == receipt["sourceRoadSHA256"] and
+            final["contactSHA256"] == receipt["sourceContactSHA256"] and
+            final["terrainSHA256"] == receipt["terrainSHA256"],
+            "coverage prior/final geometry ancestry")
+
+
+class FinalRoadCoverage:
+    """Authenticate indexed render pages and matching native contact.
+
+    Only road-surface faces contribute to the replacement proof. Foundation
+    masks may have removed part of the original road; source area alone is
+    insufficient. Keep processing cell-local and only decode cells needed by
+    an interior source-qualified strip.
+    """
+    def __init__(self, root, ownership):
+        self.root = root
+        raw = (root / "complete.json").read_bytes()
+        require(sha(raw) == COMPLETE_SHA == ownership["sourceCompleteSHA256"],
+                "final complete receipt pin")
+        manifest = json.loads(raw)
+        require(manifest["schema"] == "nyc-v15-complete-urban.v1" and
+                manifest["status"] == "diagnostic-only" and
+                manifest["sourceRoadSHA256"] == ownership["sourceRoadSHA256"],
+                "final complete identity")
+        folder = root / "Roads"
+        parent_raw = (folder / "curve-roads.json").read_bytes()
+        index_raw = (folder / "indexed.json").read_bytes()
+        materials_raw = (folder / "materials.json").read_bytes()
+        require(sha(parent_raw) == manifest["roadParentSHA256"] and
+                sha(index_raw) == manifest["roadIndexSHA256"] and
+                sha(materials_raw) == manifest["materialTableSHA256"],
+                "final submanifest hashes")
+        parent, index, self.table = map(json.loads, (parent_raw, index_raw, materials_raw))
+        require(parent["sourceRoadSHA256"] == ownership["sourceRoadSHA256"] and
+                index["sourceRoadSHA256"] == sha(parent_raw) and
+                index["materialTableSHA256"] == sha(materials_raw),
+                "final submanifest ancestry")
+        self.rows = ordered_rows(manifest["cells"])
+        self.parents = ordered_rows(parent["cells"])
+        self.indexes = ordered_rows(index["cells"])
+        self.family = np.asarray([m["family"] for m in self.table])
+        self.decoded = set()
+
+    def geometry(self, key):
+        x, z = key
+        row, parent, index = self.rows[key], self.parents[key], self.indexes[key]
+        require(row["status"] == "admitted" and
+                parent["status"] == "classified-candidate" and
+                index["status"] == "indexed-candidate" and
+                row["sourceRoadGeometrySHA256"] == parent["sourcePriorGeometrySHA256"] and
+                row["roadGeometrySHA256"] == parent["geometrySHA256"] == index["sourceGeometrySHA256"] and
+                row["terrainSHA256"] == parent["sourceMeshSHA256"] and
+                len(index["pages"]) == len(parent["pages"]) == row["roadPages"],
+                "final indexed cell identity")
+        cursor = 0
+        geometry_hash = hashlib.sha256()
+        contact_hash = hashlib.sha256()
+        contact_count = 0
+        selected = []
+        for j, (q, p) in enumerate(zip(index["pages"], parent["pages"])):
+            name = f"{x}_{z}_p{j}.idx"
+            require(q["file"] == name and q["page"] == p["page"] == j and
+                    q["firstTriangle"] == p["firstTriangle"] == cursor and
+                    0 < q["triangles"] == p["triangles"] <= 16000,
+                    "final indexed page ordering")
+            raw = read_bytes(self.root / "Roads" / name, q["bytes"], q["sha256"], 2*1024*1024)
+            g, a, m, n = decode(raw, x, z, j)
+            require(n == q["vertices"] and
+                    sha(g) == q["sourceGeometrySHA256"] == p["geometrySHA256"] and
+                    sha(a) == q["sourceAttributeSHA256"] == p["attributeSHA256"] and
+                    sha(m) == q["sourceMaterialSHA256"] == p["materialSHA256"],
+                    "final indexed page expansion")
+            page = Page.read(g, a, m)
+            page.validate(self.table)
+            require(len(page) == q["triangles"], "final indexed triangle count")
+            xyz = page.world_xyz(x,z)
+            families = self.family[page.materials]
+            contact = xyz[families != "curb"]
+            geometry_hash.update(xyz.tobytes())
+            contact_hash.update(contact.tobytes())
+            contact_count += len(contact)
+            cursor += len(page)
+            selected.append(xyz[families == "road-surface"][:, :, [0,2]].astype(np.float64))
+        require(cursor == row["roadTriangles"] and contact_count == row["contactTriangles"] and
+                geometry_hash.hexdigest() == row["roadGeometrySHA256"] and
+                contact_hash.hexdigest() == row["contactSHA256"],
+                "final geometry/contact digest")
+        require(row["contactFile"] == f"{x}_{z}.tri" and row["contactBytes"] == contact_count*36,
+                "final contact file identity")
+        read_bytes(self.root / "Contact" / row["contactFile"], row["contactBytes"],
+                   row["contactSHA256"], 131072*36)
+        coords = np.concatenate(selected)
+        polys = shapely.polygons(coords)
+        require(bool(shapely.is_valid(polys).all()) and bool((shapely.area(polys)>0).all()),
+                "final road polygons")
+        self.decoded.add(key)
+        return polys
+
+    def qualify(self, candidates, masses):
+        """Build one spatial index at a time, reusing it for all relevant strips."""
+        by_cell = defaultdict(list)
+        for row in candidates:
+            for x,z in row["members"]:
+                by_cell[x,z].append(row["id"])
+        pieces = defaultdict(dict)
+        for key, ids in sorted(by_cell.items()):
+            polys = self.geometry(key)
+            tree = STRtree(polys)
+            for ident in ids:
+                footprint = masses[ident].footprint()
+                selected = tree.query(footprint, predicate="intersects")
+                pieces[ident][key] = unary_union(polys[selected])
+        for row in candidates:
+            ident = row["id"]
+            final = classify_strip(masses[ident].footprint(),
+                                   {tuple(k) for k in row["members"]},
+                                   pieces[ident])
+            require(final is not None and final["status"] != "boundary-review",
+                    "final qualified strip extent")
+            row["finalCoverage"] = final
+            row["status"] = ("final-horizontal-candidate"
+                             if final["status"] == "horizontal-replacement-candidate"
+                             else "final-coverage-gap")
+
+
+def authenticated_coverage(world, roads, ownership, final):
     """Reconstruct horizontal road coverage from exact admitted source IDs.
 
     The already verified projection ledger preserves each source ordinal.
@@ -65,11 +205,7 @@ def authenticated_coverage(world, roads, ownership):
     for key in sorted(EXTENT):
         x, z = key
         row, receipt, road = source[key], receipts[key], rows[key]
-        require(row["sha256"] == receipt["legacyStaticSHA256"] and
-                row["offset"] == receipt["legacyStaticOffset"] and
-                row["count"] == receipt["legacyStaticTriangles"] and
-                road["geometrySHA256"] == receipt["sourceRoadSHA256"],
-                "coverage source ancestry")
+        verify_cell_ancestry(row, receipt, road, final.rows[key])
         selected, _, _ = classify_static(row, geometry, materials, table)
         require(selected == expand_runs(receipt["replaceStaticRuns"], row["count"]),
                 "coverage source partition")
@@ -97,7 +233,8 @@ def authenticated_coverage(world, roads, ownership):
         coverage[key] = merged
         details[key] = dict(x=x, z=z, sourceOrdinals=ordinals,
                             sourceArea=merged.area,
-                            sourceRoadSHA256=receipt["sourceRoadSHA256"])
+                            sourceRoadSHA256=receipt["sourceRoadSHA256"],
+                            sourcePriorRoadSHA256=road["geometrySHA256"])
     return coverage, details
 
 
@@ -171,7 +308,7 @@ def classify_strip(footprint, members, coverage, domain=DOMAIN):
                 outsideArea=outside.area, members=[list(k) for k in sorted(members)])
 
 
-def build(world, roads, ownership_path, out):
+def build(world, roads, ownership_path, complete, out):
     raw = ownership_path.read_bytes()
     require(0 < len(raw) <= 8*1024*1024 and sha(raw) == OWNERSHIP_SHA,
             "primary ownership receipt pin")
@@ -181,7 +318,8 @@ def build(world, roads, ownership_path, out):
             ownership["sourceLegacyStaticSHA256"] == STATIC_SHA and
             ownership["sourceLegacyMassingSHA256"] == MASS_SHA,
             "primary ownership identity")
-    coverage, details = authenticated_coverage(world, roads, ownership)
+    final = FinalRoadCoverage(complete, ownership)
+    coverage, details = authenticated_coverage(world, roads, ownership, final)
     strips, memberships = read_strips(world)
     rows, totals = [], Counter()
     for ident, mass in sorted(strips.items()):
@@ -194,15 +332,21 @@ def build(world, roads, ownership_path, out):
                          sourceMaterial=mass.material, center=[mass.x,mass.y,mass.z],
                          dimensions=[mass.width,mass.height,mass.depth],
                          yaw=mass.yaw, **candidate))
+    candidates = [r for r in rows if r["status"] == "horizontal-replacement-candidate"]
+    final.qualify(candidates, strips)
+    totals = Counter({"outside": totals["outside"]})
+    totals.update(r["status"] for r in rows)
     require(sum(totals.values()) == len(strips), "strip accounting")
     result = dict(schema=SCHEMA, status="candidate-not-active",
                   sourceOwnershipSHA256=OWNERSHIP_SHA,
                   sourceRoadSHA256=ownership["sourceRoadSHA256"],
                   sourceMassingSHA256=MASS_SHA, sourceStaticSHA256=STATIC_SHA,
+                  sourceCompleteSHA256=COMPLETE_SHA, finalVerifiedCells=len(final.decoded),
+                  sourceQualifiedStrips=len(candidates),
                   sourceStripCount=len(strips), intersectingStrips=len(rows),
                   counts=dict(totals), cells=list(details.values()), strips=rows,
                   canActivateDefaultWorld=False,
-                  limitations=["Horizontal source footprint evidence only",
+                  limitations=["Horizontal source and final indexed-render footprint evidence only",
                                "Vertical structure, semantic ownership, original renderer and boundary acceptance remain required",
                                "No runtime suppression or IPA"])
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +364,7 @@ def build(world, roads, ownership_path, out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for name in ("world", "roads", "ownership", "out"):
+    for name in ("world", "roads", "ownership", "complete", "out"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    build(args.world, args.roads, args.ownership, args.out)
+    build(args.world, args.roads, args.ownership, args.complete, args.out)

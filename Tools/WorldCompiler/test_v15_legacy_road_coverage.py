@@ -1,6 +1,6 @@
 import unittest
 from shapely.geometry import Polygon, box
-from build_v15_legacy_road_coverage import classify_strip, ordered_rows
+from build_v15_legacy_road_coverage import classify_strip, ordered_rows, verify_cell_ancestry
 
 
 class LegacyRoadCoverageTests(unittest.TestCase):
@@ -68,6 +68,31 @@ class LegacyRoadCoverageTests(unittest.TestCase):
         result = self.classify(box(8, 8, 12, 12), {(0, 0)}, {(0, 0): road})
         self.assertEqual(result["status"], "coverage-gap")
         self.assertEqual(result["uncoveredArea"], 1)
+
+    def test_distinct_prior_and_final_road_ancestry(self):
+        source = dict(sha256="static", offset=48, count=2)
+        receipt = dict(legacyStaticSHA256="static", legacyStaticOffset=48,
+                       legacyStaticTriangles=2, sourceRoadSHA256="final",
+                       sourceContactSHA256="contact", terrainSHA256="terrain")
+        prior = dict(geometrySHA256="prior")
+        final = dict(status="admitted", sourceRoadGeometrySHA256="prior",
+                     roadGeometrySHA256="final", contactSHA256="contact",
+                     terrainSHA256="terrain")
+        verify_cell_ancestry(source, receipt, prior, final)
+        for key in ("sourceRoadGeometrySHA256", "roadGeometrySHA256",
+                    "contactSHA256", "terrainSHA256"):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    verify_cell_ancestry(source, receipt, prior, dict(final, **{key:"bad"}))
+
+    def test_final_foundation_gap_is_not_source_coverage(self):
+        shape = box(8, 8, 16, 12)
+        source = self.classify(shape, {(0,0)})
+        final = self.classify(shape, {(0,0)},
+                              {(0,0): self.coverage[(0,0)].difference(box(9,9,10,10))})
+        self.assertEqual(source["status"], "horizontal-replacement-candidate")
+        self.assertEqual(final["status"], "coverage-gap")
+        self.assertEqual(final["uncoveredArea"], 1)
 
     def test_receipt_cell_extent(self):
         rows = [dict(x=x, z=z) for x in range(-4, 5) for z in range(-4, 5)]
