@@ -1,0 +1,272 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+/// Candidate migration contract. This file deliberately does not grant
+/// production activation merely because a source chunk was verified.
+final class V15PrimaryOwnership{
+    enum Invalid:Error,Equatable{case digest,schema,extent,identity,partition,geometry,unresolved}
+    static let completeRevision="bb35e394a71106fbab149810c341e348379b21506b9f53230c355f8c8f5e763d"
+    static let staticRevision="9e250ad9df8f09d21c7c22cbdb5fc83332cd85ff83a4140b9b8491c34c2218b6"
+    static let massRevision="bc8ebcdac956814e853dc72677480abd8b871bc71510843c5ca23dab0dc9da65"
+    static let pinnedRevision="d53a7cec22f464e7e531705e7cf49ce3ab91352e7b8cd0574df48ea924fde8f5"
+    static let maxReceipt=8*1024*1024
+    static let maxTriangles=262144
+    static let requiredBlockers:Set<String>=["legacy-road-strips","street-scene-anchors","outside-domain-transition"]
+    static let allowedBlockers:Set<String>=requiredBlockers.union(["unclassified-static","unresolved-massing"])
+    struct Span:Decodable,Equatable{
+        let first,count:Int
+        init(first:Int,count:Int){self.first=first;self.count=count}
+        init(from decoder:Decoder)throws{
+            var c=try decoder.unkeyedContainer()
+            first=try c.decode(Int.self);count=try c.decode(Int.self)
+            guard c.isAtEnd else{throw Invalid.partition}
+        }
+        var end:Int{first+count}
+    }
+    struct Component:Decodable,Equatable{
+        let id,group,sourceMaterial,faces:Int
+        let offsetY,sourceY,translatedY,yaw,tone,seed:Float
+        let sourceSHA256:String
+        let center,dimensions:[Float]
+        let ground:Bool
+    }
+    struct Cell:Decodable{
+        let x,z:Int32
+        let status,terrainSHA256,sourceRoadSHA256,sourceContactSHA256:String
+        let legacyStaticSHA256,legacyMaterialSHA256,legacyAttributeSHA256:String
+        let legacyStaticOffset,legacyStaticTriangles:Int
+        let replaceStaticRuns,retainStaticRuns:[Span]
+        let replaceStaticTriangles,retainStaticTriangles:Int
+        let retainedReasons:[String:Int]
+        let sourceMassingIDs,unresolvedMassingIDs,groupIDs:[Int]
+        let foundationTriangles,buildingTriangles,padTriangles:Int
+        let foundationVisualSHA256,padVisualSHA256:String
+        let padRuns,buildingRuns:[Span]
+        let groundIDs,airIDs:[Int]
+        let blockers:[String]
+        var id:V8CellID{.init(x:x,z:z)}
+    }
+    private struct Manifest:Decodable{
+        let schema,status,sourceCompleteSHA256,sourceFoundationSHA256,sourceRoadSHA256:String
+        let sourceLegacyStaticSHA256,sourceLegacyMassingSHA256,sourceLegacyMaterialSHA256,sourceLegacyAttributeSHA256:String
+        let groups:Int
+        let components:[Component]
+        let cells:[Cell]
+        let totals,blockerCells:[String:Int]
+    }
+    let revision:String
+    let cells:[V8CellID:Cell]
+    let components:[Int:Component]
+    let groupCount:Int
+    let totals,blockerCells:[String:Int]
+    let materialRevision,attributeRevision:String
+    private let verify:(Data,String)->Bool
+
+    static func validHash(_ s:String)->Bool{
+        s.utf8.count==64 && s.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
+    static func hash(_ data:Data,_ expected:String)->Bool{
+        #if canImport(CryptoKit)
+        return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()==expected
+        #else
+        return false
+        #endif
+    }
+    static func sortedIDs(_ values:[Int],limit:Int=1000000)->Bool{
+        values.count<=8000 && values.allSatisfy{(0..<limit).contains($0)} &&
+            zip(values,values.dropFirst()).allSatisfy{$0.0<$0.1}
+    }
+    static func count(_ ranges:[Span],limit:Int)throws->Int{
+        guard (0...maxTriangles).contains(limit),ranges.count<=limit else{throw Invalid.extent}
+        var end=0,total=0
+        for r in ranges{
+            guard r.first>=end,r.count>0,r.count<=limit,r.first<=limit-r.count else{throw Invalid.partition}
+            end=r.end;total+=r.count
+        }
+        return total
+    }
+    /// Both ordered lists must form an exact disjoint partition.
+    static func partition(_ a:[Span],_ b:[Span],limit:Int,firstCount:Int,secondCount:Int)throws{
+        guard try count(a,limit:limit)==firstCount,try count(b,limit:limit)==secondCount,
+              firstCount+secondCount==limit else{throw Invalid.partition}
+        var ai=0,bi=0,end=0
+        while ai<a.count || bi<b.count{
+            let next:Span
+            if bi==b.count || (ai<a.count && a[ai].first<b[bi].first){next=a[ai];ai+=1}
+            else{next=b[bi];bi+=1}
+            guard next.first==end else{throw Invalid.partition}
+            end=next.end
+        }
+        guard end==limit else{throw Invalid.partition}
+    }
+    private static func valid(_ c:Component)->Bool{
+        (0..<1000000).contains(c.id) && (0..<1000000).contains(c.group) &&
+        (0..<6).contains(c.sourceMaterial) && (0..<4096).contains(c.faces) &&
+        c.center.count==2 && c.dimensions.count==3 && validHash(c.sourceSHA256) &&
+        c.center.allSatisfy{$0.isFinite && abs($0)<=1000000} &&
+        c.dimensions.allSatisfy{$0.isFinite && $0>0 && $0<=10000} &&
+        c.offsetY.isFinite && abs(c.offsetY)<=100 && c.sourceY.isFinite &&
+        abs(c.sourceY)<=10000 && c.translatedY.isFinite &&
+        Float(Double(c.sourceY)+Double(c.offsetY)).bitPattern==c.translatedY.bitPattern &&
+        c.yaw.isFinite && abs(c.yaw)<=7 && c.tone.isFinite && (0...1).contains(c.tone) &&
+        c.seed.isFinite && c.seed>=0 && c.seed<1000
+    }
+    init(data:Data,expectedRevision:String,verify:((Data,String)->Bool)?=nil)throws{
+        let check=verify ?? Self.hash
+        guard !data.isEmpty,data.count<=Self.maxReceipt,expectedRevision==Self.pinnedRevision,
+              check(data,expectedRevision) else{throw Invalid.digest}
+        let m=try JSONDecoder().decode(Manifest.self,from:data)
+        guard m.schema=="nyc-v15-primary-ownership.v1",m.status=="candidate-not-active",
+              m.sourceCompleteSHA256==Self.completeRevision,m.sourceLegacyStaticSHA256==Self.staticRevision,
+              m.sourceLegacyMassingSHA256==Self.massRevision,m.groups==95,
+              m.components.count==294,m.cells.count==81,
+              [m.sourceFoundationSHA256,m.sourceRoadSHA256,m.sourceLegacyMaterialSHA256,m.sourceLegacyAttributeSHA256].allSatisfy(Self.validHash) else{throw Invalid.schema}
+        var map=[Int:Component](),groups=[Int:[Component]]()
+        for c in m.components{
+            guard Self.valid(c),map.updateValue(c,forKey:c.id)==nil else{throw Invalid.identity}
+            groups[c.group,default:[]].append(c)
+        }
+        guard groups.count==95,groups.values.allSatisfy({g in
+            g.contains(where:{$0.ground}) && Set(g.map{$0.offsetY.bitPattern}).count==1
+        }) else{throw Invalid.identity}
+        var cells=[V8CellID:Cell](),totals=[String:Int](),blockers=[String:Int]()
+        var represented=Set<Int>()
+        for c in m.cells{
+            guard (-4...4).contains(c.x),(-4...4).contains(c.z),cells[c.id]==nil,
+                  c.status=="migration-review",c.legacyStaticOffset>=0,c.legacyStaticOffset<=512*1024*1024,
+                  c.legacyStaticOffset%48==0,c.legacyStaticTriangles>0,
+                  (0...Self.maxTriangles).contains(c.legacyStaticTriangles),
+                  (0...131072).contains(c.foundationTriangles),
+                  [c.terrainSHA256,c.sourceRoadSHA256,c.sourceContactSHA256,c.legacyStaticSHA256,
+                   c.legacyMaterialSHA256,c.legacyAttributeSHA256,c.foundationVisualSHA256,c.padVisualSHA256].allSatisfy(Self.validHash),
+                  [c.sourceMassingIDs,c.unresolvedMassingIDs,c.groupIDs,c.groundIDs,c.airIDs].allSatisfy({Self.sortedIDs($0)}),
+                  c.groupIDs.allSatisfy({groups[$0] != nil}),
+                  Set(c.groundIDs).isSubset(of:Set(c.airIDs)),
+                  c.airIDs.allSatisfy({map[$0] != nil}),
+                  c.groundIDs.allSatisfy({map[$0]?.ground==true}),
+                  c.airIDs.allSatisfy({id in map[id].map{c.groupIDs.contains($0.group)}==true}),
+                  Set(c.unresolvedMassingIDs)==Set(c.sourceMassingIDs.filter{map[$0]==nil}),
+                  c.retainedReasons.count<=1000,c.retainedReasons.allSatisfy({!$0.key.isEmpty && (1...Self.maxTriangles).contains($0.value)}),
+                  c.retainedReasons.values.reduce(0,+)==c.retainStaticTriangles else{throw Invalid.identity}
+            try Self.partition(c.replaceStaticRuns,c.retainStaticRuns,limit:c.legacyStaticTriangles,
+                               firstCount:c.replaceStaticTriangles,secondCount:c.retainStaticTriangles)
+            try Self.partition(c.padRuns,c.buildingRuns,limit:c.foundationTriangles,
+                               firstCount:c.padTriangles,secondCount:c.buildingTriangles)
+            let names=Set(c.blockers)
+            var expected=Self.requiredBlockers
+            if c.retainStaticTriangles>0{expected.insert("unclassified-static")}
+            if !c.unresolvedMassingIDs.isEmpty{expected.insert("unresolved-massing")}
+            guard names==expected,c.blockers.count==expected.count else{throw Invalid.unresolved}
+            for n in names{blockers[n,default:0]+=1}
+            for (k,v) in [
+                ("legacyStaticTriangles",c.legacyStaticTriangles),("replaceStaticTriangles",c.replaceStaticTriangles),
+                ("retainStaticTriangles",c.retainStaticTriangles),("buildingTriangles",c.buildingTriangles),
+                ("padTriangles",c.padTriangles),("unresolvedMassingMemberships",c.unresolvedMassingIDs.count)
+            ]{totals[k,default:0]+=v}
+            represented.formUnion(c.airIDs)
+            cells[c.id]=c
+        }
+        guard represented==Set(map.keys),totals==m.totals,blockers==m.blockerCells,
+              totals["padTriangles"]==81215 else{throw Invalid.identity}
+        self.cells=cells;components=map;groupCount=m.groups;self.totals=totals;blockerCells=blockers
+        materialRevision=m.sourceLegacyMaterialSHA256;attributeRevision=m.sourceLegacyAttributeSHA256
+        revision=expectedRevision;verify=check
+    }
+    /// No caller may mistake a verified candidate contract for a release
+    /// approval. The current schema always declares unresolved ownership.
+    var canActivateDefaultWorld:Bool{false}
+    private static func appendWord(_ value:UInt32,to data:inout Data){
+        var v=value.littleEndian
+        withUnsafeBytes(of:&v){data.append(contentsOf:$0)}
+    }
+    static func word(_ d:Data,_ i:Int)->UInt32{
+        UInt32(d[i])|UInt32(d[i+1])<<8|UInt32(d[i+2])<<16|UInt32(d[i+3])<<24
+    }
+    private static func vertexBytes(_ vertices:[SIMD4<Float>])->Data{
+        var data=Data(capacity:vertices.count*16)
+        for v in vertices{for n in [v.x,v.y,v.z,v.w]{appendWord(n.bitPattern,to:&data)}}
+        return data
+    }
+    private static func materialBytes(_ ids:[UInt16])->Data{
+        var data=Data(capacity:ids.count*2)
+        for id in ids{var word=id.littleEndian;withUnsafeBytes(of:&word){data.append(contentsOf:$0)}}
+        return data
+    }
+    /// Validate all source bytes before constructing a retained static chunk.
+    /// No original material descriptors or UV/normal sidecars are rewritten.
+    func retainedStatic(_ chunk:V8LineChunk)throws->V8LineChunk{
+        guard let row=cells[chunk.id],chunk.vertices.count==row.legacyStaticTriangles*3,
+              chunk.materialIDs.count==row.legacyStaticTriangles,
+              chunk.attributes.count==row.legacyStaticTriangles*36,
+              chunk.materialIDs.allSatisfy({Int($0)<chunk.materialTable.count}),
+              verify(Self.vertexBytes(chunk.vertices),row.legacyStaticSHA256),
+              verify(Self.materialBytes(chunk.materialIDs),row.legacyMaterialSHA256),
+              verify(chunk.attributes,row.legacyAttributeSHA256) else{throw Invalid.digest}
+        var vertices=[SIMD4<Float>](),ids=[UInt16](),attrs=Data()
+        vertices.reserveCapacity(row.retainStaticTriangles*3)
+        ids.reserveCapacity(row.retainStaticTriangles)
+        attrs.reserveCapacity(row.retainStaticTriangles*36)
+        for r in row.retainStaticRuns{
+            vertices.append(contentsOf:chunk.vertices[r.first*3..<r.end*3])
+            ids.append(contentsOf:chunk.materialIDs[r.first..<r.end])
+            attrs.append(chunk.attributes[r.first*36..<r.end*36])
+        }
+        guard vertices.count==row.retainStaticTriangles*3,ids.count==row.retainStaticTriangles,
+              attrs.count==row.retainStaticTriangles*36 else{throw Invalid.partition}
+        return .init(id:chunk.id,vertices:vertices,materialIDs:ids,materialTable:chunk.materialTable,
+                     attributes:attrs,revision:"v15-retained:"+revision+":"+chunk.revision)
+    }
+    /// Reconstruct original 48-byte source record from the production
+    /// massing SIMD layout. Never infer its identity from a position match.
+    static func sourceMassBytes(_ a:SIMD4<Float>,_ b:SIMD4<Float>,_ c:SIMD4<Float>)throws->Data{
+        guard [a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w,c.x,c.y,c.z,c.w].allSatisfy(\.isFinite),
+              a.w>=0,a.w<=6,a.w.rounded()==a.w,
+              c.x>=0,c.x<1000000,c.x.rounded()==c.x,
+              c.z>=0,c.z<4096,c.z.rounded()==c.z else{throw Invalid.geometry}
+        var data=Data(capacity:48)
+        appendWord(UInt32(c.x),to:&data);appendWord(UInt32(a.w),to:&data)
+        for v in [a.x,a.y,a.z,b.x,b.y,b.z,b.w,c.y]{appendWord(v.bitPattern,to:&data)}
+        appendWord(UInt32(c.z),to:&data);appendWord(c.w.bitPattern,to:&data)
+        return data
+    }
+    /// Explicit source component conversion, preserving procedural material
+    /// code, facade flags, tone, seed, dimensions, yaw, X/Z and instance ID.
+    func translatedMass(_ a:SIMD4<Float>,_ b:SIMD4<Float>,_ c:SIMD4<Float>)throws->(SIMD4<Float>,SIMD4<Float>,SIMD4<Float>)?{
+        let bytes=try Self.sourceMassBytes(a,b,c)
+        let id=Int(c.x)
+        guard let component=components[id] else{return nil}
+        guard verify(bytes,component.sourceSHA256),a.y.bitPattern==component.sourceY.bitPattern,
+              a.x.bitPattern==component.center[0].bitPattern,a.z.bitPattern==component.center[1].bitPattern,
+              a.w==Float(component.sourceMaterial),b.x.bitPattern==component.dimensions[0].bitPattern,
+              b.y.bitPattern==component.dimensions[1].bitPattern,b.z.bitPattern==component.dimensions[2].bitPattern,
+              b.w.bitPattern==component.yaw.bitPattern,c.y.bitPattern==component.tone.bitPattern,
+              c.z==Float(component.faces),c.w.bitPattern==component.seed.bitPattern else{throw Invalid.identity}
+        var shifted=a;shifted.y=component.translatedY
+        return (shifted,b,c)
+    }
+    /// Return pad-only draw spans after authenticating the full frozen flat
+    /// layer and its exact selected expanded bytes. GPU callers keep the
+    /// indexed source representation; no second resident visual buffer.
+    func foundationPads(_ layer:V15FlatLayer)throws->[Span]{
+        guard layer.kind == .foundation,let row=cells[layer.id],
+              row.foundationTriangles==layer.triangles else{throw Invalid.identity}
+        let all=layer.expand()
+        guard all.count==layer.triangles*48,verify(all,row.foundationVisualSHA256) else{throw Invalid.digest}
+        var pads=Data(capacity:row.padTriangles*48)
+        for r in row.padRuns{pads.append(all[r.first*48..<r.end*48])}
+        guard pads.count==row.padTriangles*48,verify(pads,row.padVisualSHA256) else{throw Invalid.digest}
+        return row.padRuns
+    }
+    /// Main-world migration must be staged separately from its default
+    /// renderer. Report exact unresolved cells instead of silent fallback.
+    func blockers(for ids:Set<V8CellID>)->Set<String>{
+        var result=Set<String>()
+        for id in ids{
+            guard let row=cells[id] else{result.insert("outside-domain-transition");continue}
+            result.formUnion(row.blockers)
+        }
+        return result
+    }
+}

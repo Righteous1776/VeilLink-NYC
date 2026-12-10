@@ -1,0 +1,47 @@
+name: V15 primary-world ownership runtime (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryOwnership.swift'
+      - 'Tests/Native/PrimaryOwnershipHarness/main.swift'
+      - '.github/workflows/v15-primary-ownership-runtime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-entropy-install-candidate
+          run-id: 48207042966
+          github-token: ${{ github.token }}
+          path: Build/Frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-entropy-staging-model
+          run-id: 48207498049
+          github-token: ${{ github.token }}
+          path: Build/Staging
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O -I Engine/Native/Interop/StorageZlib "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" "$SRC/NYCV15UrbanPilotPack.swift" "$SRC/NYCV15IndexedRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15ContactStoragePack.swift" "$SRC/NYCV15CompactNativeObstaclePack.swift" "$SRC/NYCV15CombinedVisualBudget.swift" "$SRC/NYCV15CompleteUrbanPack.swift" "$SRC/NYCV15ColumnStorageCodec.swift" "$SRC/NYCV15ColumnInstallPack.swift" "$SRC/NYCV15EntropyInstallPack.swift" "$SRC/NYCV15FrozenUrbanSource.swift" "$SRC/NYCV15PrimaryOwnership.swift" Tests/Native/PrimaryOwnershipHarness/main.swift -o /tmp/v15-primary-ownership
+          /tmp/v15-primary-ownership Build/Ownership/ownership.json "$(realpath Build/Original)" "$(realpath Build/Frozen)" Build/Staging/receipt.json
