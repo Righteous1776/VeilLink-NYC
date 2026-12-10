@@ -105,21 +105,22 @@ def read_strips(world):
     """Check all duplicated records; retain original IDs and memberships."""
     index, raw = pack_rows(world, "world-massing", "nyc-native-massing.v2", MASS_SHA)
     seen, memberships = {}, defaultdict(set)
-    all_ids = set()
+    all_ids = {}
     for row in index["chunks"]:
         key = row["x"], row["z"]
         for offset in range(row["offset"], row["offset"] + row["bytes"], 48):
             record = raw[offset:offset + 48]
             mass = Mass.decode(record)
-            all_ids.add(mass.id)
+            require(mass.id not in all_ids or all_ids[mass.id] == mass.raw_hash,
+                    "massing source alias")
+            all_ids[mass.id] = mass.raw_hash
             if mass.material != 6:
-                require(mass.id not in seen, "material alias")
                 continue
             require(mass.id not in seen or seen[mass.id] == mass, "strip source alias")
             require(key not in memberships[mass.id], "duplicate strip membership")
             seen[mass.id] = mass
             memberships[mass.id].add(key)
-    require(all_ids == set(range(index["sourceCount"])) and
+    require(set(all_ids) == set(range(index["sourceCount"])) and
             len(seen) == index["counts"]["road"], "strip source completeness")
     # Validate all original AABB memberships, not just the 81-cell crop.
     for ident, mass in seen.items():
@@ -140,25 +141,27 @@ def classify_strip(footprint, members, coverage, domain=DOMAIN):
     in_domain = footprint.intersection(domain)
     if in_domain.area <= 0:
         return None
+    # Union the cell-owned coverage before intersecting the rotated object.
+    # Splitting the object itself at every seam introduces tiny floating
+    # point slivers even when the complete coverage contains it exactly.
     pieces = []
     for key in sorted(members):
         if key not in coverage:
             continue
         x, z = key
         cell = box(x*64, z*64, (x+1)*64, (z+1)*64)
-        portion = footprint.intersection(cell)
-        if portion.area <= 0:
+        if not footprint.intersects(cell):
             continue
-        covered = portion.intersection(coverage[key])
-        pieces.append(covered)
-    covered = unary_union(pieces)
-    uncovered = footprint.difference(covered)
+        pieces.append(coverage[key].intersection(cell))
+    merged = unary_union(pieces)
+    covered = footprint.intersection(merged)
+    uncovered = footprint.difference(merged)
     outside = footprint.difference(domain)
     require(covered.is_valid and uncovered.is_valid and
             math.isfinite(uncovered.area), "strip coverage geometry")
     if not members.issubset(coverage) or not domain.contains_properly(footprint):
         status = "boundary-review"
-    elif not covered.covers(footprint):
+    elif not merged.covers(footprint):
         # A near-zero uncovered area is still not a proof of containment.
         status = "coverage-gap"
     else:

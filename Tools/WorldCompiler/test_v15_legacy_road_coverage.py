@@ -48,6 +48,21 @@ class LegacyRoadCoverageTests(unittest.TestCase):
         result = self.classify(shape, {(0, 0), (1, 0)})
         self.assertEqual(result["status"], "horizontal-replacement-candidate")
 
+    def test_rotated_footprint_with_real_sliver(self):
+        shape = Polygon([(61, 8), (67, 10), (65, 16), (59, 14)])
+        coverage = {(0, 0): box(0, 0, 63.99999, 64),
+                    (1, 0): self.coverage[(1, 0)]}
+        result = self.classify(shape, {(0, 0), (1, 0)}, coverage)
+        self.assertEqual(result["status"], "coverage-gap")
+        self.assertGreater(result["uncoveredArea"], 0)
+
+    def test_outside_cell_coverage_cannot_fill_neighbor_gap(self):
+        coverage = {(0, 0): box(0, 0, 128, 64),
+                    (1, 0): box(65, 0, 128, 64)}
+        result = self.classify(box(60, 8, 70, 12), {(0, 0), (1, 0)}, coverage)
+        self.assertEqual(result["status"], "coverage-gap")
+        self.assertAlmostEqual(result["uncoveredArea"], 4)
+
     def test_coverage_hole(self):
         road = box(0, 0, 64, 64).difference(box(10, 10, 11, 11))
         result = self.classify(box(8, 8, 12, 12), {(0, 0)}, {(0, 0): road})
