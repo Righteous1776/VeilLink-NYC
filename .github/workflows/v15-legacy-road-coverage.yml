@@ -1,0 +1,45 @@
+name: V15 legacy road footprint reconciliation (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_legacy_road_coverage.py'
+      - 'Tools/WorldCompiler/test_v15_legacy_road_coverage.py'
+      - '.github/workflows/v15-legacy-road-coverage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_legacy_road_coverage.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Roads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - run: python3 Tools/WorldCompiler/build_v15_legacy_road_coverage.py Build/Original Build/Roads Build/Ownership/ownership.json Build/LegacyRoadCoverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-legacy-road-coverage
+          path: Build/LegacyRoadCoverage/
+          if-no-files-found: error
+          retention-days: 14
