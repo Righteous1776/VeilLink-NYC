@@ -57,49 +57,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
-          path: scene-audio-staging
+          path: scene-staging
           sparse-checkout: |
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AVIATION.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_SPACE.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_CITY_LIFE.zip
             third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AUDIO.zip
           sparse-checkout-cone-mode: false
-      - name: Install pinned cafe field recording (no network at runtime)
-        run: |
-          python3 Tools/CI/prepare-v15-scenes.py scene-audio-staging/third_party/asset_staging Build/V15SceneAudioIntake audio
-          mv Build/V15SceneAudioIntake/Audio Build/NativeWorld/V15SceneAudio
-          cp Build/V15SceneAudioIntake/INTAKE.json Build/NativeWorld/V15SceneAudio/INTAKE.json
-      - name: Verify converted scene artifact identity
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api repos/${{ github.repository }}/actions/artifacts/16241322543 > /tmp/v15-scene-props.json
-          python3 -c 'import json; a=json.load(open("/tmp/v15-scene-props.json")); assert not a["expired"] and a["workflow_run"]["id"]==48213389101 and a["name"]=="NYC-V15-Scenes-Converted"'
-          gh api repos/${{ github.repository }}/actions/runs/48213389101 --jq .conclusion | grep -x success
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16241322543
-          run-id: 48213389101
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/V15SceneConverted
-      - name: Stage verified source checkout counter and espresso machine
-        run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15RetailProps
-      - name: Stage source first-aid fixture
-        run: python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15AidProps aid
-      - name: Install converted hospital rooms and verified navigation
-        run: |
-          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CareProps care
-          python3 Tools/CI/analyze-v15-care-navigation.py Build/NativeWorld/V15CareProps
-      - uses: actions/checkout@v4
-        with:
-          ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
-          path: walker-staging
-          sparse-checkout: |
-            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_CITY_LIFE.zip
-          sparse-checkout-cone-mode: false
-      - name: Regenerate original three-tier walker from pinned source
+      - name: Rebuild all pinned third-batch source assets
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          python3 Tools/CI/prepare-v15-scenes.py walker-staging/third_party/asset_staging Build/V15WalkerIntake walker
-          node Tools/CI/convert-v15-walker.mjs Build/V15WalkerIntake/RiggedSource Build/NativeWorld/V15Walker
+          python3 Tools/CI/prepare-v15-scenes.py scene-staging/third_party/asset_staging Build/V15SceneIntake
+          node Tools/CI/convert-v15-transport.mjs Build/V15SceneIntake/StaticSource Build/V15Scenes scenes
+          node Tools/CI/transcode-v15-transport.mjs Build/V15Scenes
+          cp -R Build/V15SceneIntake/Audio Build/NativeWorld/V15SceneAudio
+          cp Build/V15SceneIntake/INTAKE.json Build/NativeWorld/V15SceneAudio/INTAKE.json
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15Scenes Build/NativeWorld/V15RetailProps
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15Scenes Build/NativeWorld/V15AidProps aid
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15Scenes Build/NativeWorld/V15CareProps care
+          python3 Tools/CI/analyze-v15-care-navigation.py Build/NativeWorld/V15CareProps
+          node Tools/CI/convert-v15-walker.mjs Build/V15SceneIntake/RiggedSource Build/NativeWorld/V15Walker
           node Tools/CI/transcode-v15-transport.mjs Build/NativeWorld/V15Walker
       - name: Latest runtime resource lifecycle regression
         run: |

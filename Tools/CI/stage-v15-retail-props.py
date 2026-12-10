@@ -51,8 +51,8 @@ def source_pins(ids):
     check(set(pins)==ids,"complete locked source IDs")
     return pins
 def stage(root,out,profile="retail"):
-    check(profile in ("retail","care","aid"),"profile")
-    pins=source_pins(set(PINS) if profile=="retail" else {"first-aid-kit"} if profile=="aid" else CARE_IDS)
+    check(profile in ("retail","care","aid","civic"),"profile")
+    pins=source_pins(set(PINS) if profile=="retail" else {"first-aid-kit"} if profile=="aid" else {"basketball-court","roadside-diner"} if profile=="civic" else CARE_IDS)
     report=json.loads((root/"CONVERSION_MANIFEST.json").read_text())
     gpu=json.loads((root/"GPU/GPU_TEXTURE_MANIFEST.json").read_text())
     textures={t["sourceSHA256"]:t for t in gpu["textures"]}
@@ -131,7 +131,7 @@ def stage(root,out,profile="retail"):
         for i in j["sceneRoots"]:
             visit(i,[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])
         check(len(geometry)==j["triangles"]*3*32 and len(geometry)<=12*1024*1024,"geometry extent")
-        check(all(0.01<hi[i]-lo[i]<20 for i in range(3)),"source bounds")
+        check(all(0.01<hi[i]-lo[i]<(64 if profile=="civic" else 20) for i in range(3)),"source bounds "+name+" "+str((lo,hi)))
         path=name+".meshbin"
         (out/path).write_bytes(geometry)
         rows.append({"id":name,"sourceSHA256":pin,"path":path,"sha256":sha(geometry),"bytes":len(geometry),

@@ -1,0 +1,39 @@
+name: V15 Civic Source Geometry
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/analyze-v15-civic.py'
+      - '.github/workflows/v15-civic-assets.yml'
+permissions:
+  contents: read
+jobs:
+  civic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/checkout@v4
+        with:
+          ref: 855a6482d0bf11d9e63a6c9481b1e281d53dd9d2
+          path: scene-staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AVIATION.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_SPACE.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_CITY_LIFE.zip
+            third_party/asset_staging/V15_SCENES_AND_INTERACTIONS_AUDIO.zip
+          sparse-checkout-cone-mode: false
+      - run: python3 Tools/CI/prepare-v15-scenes.py scene-staging/third_party/asset_staging Build/V15SceneIntake
+      - run: node Tools/CI/convert-v15-transport.mjs Build/V15SceneIntake/StaticSource Build/V15Scenes scenes
+      - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Scenes
+      - run: python3 Tools/CI/stage-v15-retail-props.py Build/V15Scenes Build/V15CivicProps civic
+      - run: python3 Tools/CI/analyze-v15-civic.py Build/V15CivicProps
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Civic-Geometry
+          path: Build/V15CivicProps/
+          if-no-files-found: error
