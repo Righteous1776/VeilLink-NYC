@@ -1,0 +1,51 @@
+name: V15 primary-world source ownership (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_primary_ownership.py'
+      - 'Tools/WorldCompiler/test_v15_primary_ownership.py'
+      - '.github/workflows/v15-primary-ownership.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ownership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_ownership.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Roads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - run: python3 Tools/WorldCompiler/build_v15_primary_ownership.py Build/Original Build/Foundations Build/Roads Build/Complete Build/PrimaryOwnership
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          path: Build/PrimaryOwnership/
+          if-no-files-found: error
+          retention-days: 14
