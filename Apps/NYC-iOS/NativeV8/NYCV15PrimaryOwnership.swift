@@ -172,7 +172,7 @@ final class V15PrimaryOwnership{
               totals["padTriangles"]==81215 else{throw Invalid.identity}
         self.cells=cells;components=map;groupCount=m.groups;self.totals=totals;blockerCells=blockers
         materialRevision=m.sourceLegacyMaterialSHA256;attributeRevision=m.sourceLegacyAttributeSHA256
-        revision=expectedRevision;verify=check
+        revision=expectedRevision;self.verify=check
     }
     /// No caller may mistake a verified candidate contract for a release
     /// approval. The current schema always declares unresolved ownership.
