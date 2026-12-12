@@ -473,3 +473,42 @@ check(V14NovaSceneProfiles("3,9").values.allSatisfy{$0==0},"corrupt profile rest
 check(V14NovaMapping.rear([.l4,.r4,.menu],left:1,right:5)==[.a,.ls,.menu],"independent rear shortcuts")
 check(V14NovaMapping.rear([.l4,.r4,.a],left:0,right:99) == .a,"disabled or invalid rear shortcut ignored")
 print("V14 final event latch, seven scene profiles and rear shortcut PASS")
+
+
+// Radial selector shares the same polar order for touch and controller.
+do{
+    var wheel=V15RideWheel()
+    wheel.begin(admitted:[4,1,3,2,2,99])
+    precondition(wheel.open && wheel.items.count==6 && wheel.selected==nil)
+    for i in 0..<6{
+        let p=V15RideWheel.center(index:i,count:6,radius:100)
+        precondition(V15RideWheel.sector(x:p.x,y:p.y,count:6,dead:20)==i)
+    }
+    precondition(V15RideWheel.sector(x:0,y:0,count:6,dead:20)==nil)
+    precondition(V15RideWheel.sector(x:Double.nan,y:1,count:6,dead:0)==nil)
+    wheel.aim(x:0,y:1)
+    precondition(wheel.selected==nil)
+    wheel.aim(x:0,y:0)
+    wheel.aim(x:0,y:1)
+    precondition(wheel.selected?.mode == .sedan)
+    precondition(wheel.confirm() == .none && wheel.page == .road)
+    precondition(wheel.items.compactMap(\.family)==[0,1,2,3,4])
+    wheel.aim(x:0,y:1)
+    precondition(wheel.selected==nil)
+    wheel.aim(x:0,y:0)
+    let vector=V15RideWheel.center(index:3,count:5,radius:1)
+    wheel.aim(x:vector.x,y:-vector.y)
+    precondition(wheel.selected?.family==3)
+    precondition(wheel.confirm()==.commit(.init(mode:.sedan,family:3)))
+    precondition(!wheel.open)
+    wheel.begin(admitted:[])
+    precondition(wheel.select(0)==.none && wheel.items.count==1)
+    precondition(wheel.back()==.back && wheel.page == .categories)
+    wheel.step(-1)
+    precondition(wheel.selected?.mode == .helicopter)
+    wheel.step(1)
+    precondition(wheel.selected?.mode == .sedan)
+    wheel.cancel()
+    precondition(!wheel.open && wheel.selected==nil)
+    print("V15 ride wheel polar selection, two-page navigation, neutral rearm and cancellation PASS")
+}

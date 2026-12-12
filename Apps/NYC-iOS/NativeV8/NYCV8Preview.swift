@@ -460,6 +460,8 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var renderedWeatherPhase="pending"
     @Published private(set) var roadFamilyOptions:[UInt32]=[]
     @Published private(set) var roadFamilyChoice:UInt32=0
+    @Published private(set) var ownedRoadFamily:UInt32?
+    func publishOwnedRoadFamily(_ family:UInt32?){if ownedRoadFamily != family{ownedRoadFamily=family}}
     private var roadFamilyMask:UInt32=0
     private var roadFamilySelection:UInt32=0
     func installRoadFamilyMask(_ mask:UInt32){
@@ -1005,6 +1007,8 @@ private struct NYCV8SessionScreen: View {
          .accessibilityIdentifier("nyc.controller.telemetry").allowsHitTesting(false)
     }
     @State private var lastControllerTime:Double?
+    @State private var rideWheel=V15RideWheel()
+    @State private var wheelController=false
     @State private var controllerEdges=V14PadEdges()
     @State private var controllerMode:V10MobilityMode = .orbit
     @State private var controllerMenuItem=0
@@ -1116,6 +1120,27 @@ private struct NYCV8SessionScreen: View {
     @State private var gyroAvailable=false
     @State private var gyroReady=false
     @State private var gyroReadout=SIMD2<Double>.zero
+    private var wheelEligible:Bool{
+        !paused && !environmentOpen && !photoMode && !model.retiring &&
+        model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard
+    }
+    private func openRideWheel(controller:Bool){
+        guard wheelEligible,!rideWheel.open else{return}
+        resetInput()
+        wheelController=controller
+        rideWheel.begin(admitted:model.roadFamilyOptions)
+    }
+    private func closeRideWheel(){
+        rideWheel.cancel();wheelController=false
+        resetInput()
+    }
+    private func applyWheel(_ outcome:V15RideWheel.Outcome){
+        guard case .commit(let item)=outcome else{return}
+        wheelController=false;resetInput()
+        guard wheelEligible else{return}
+        if let family=item.family{model.selectRoadFamily(family)}
+        model.requestMode(item.mode)
+    }
     private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto}
     var body:some View {
         GeometryReader{geometry in
@@ -1266,13 +1291,13 @@ private struct NYCV8SessionScreen: View {
                         V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     }
                     Spacer(minLength:0)
-                    V10Glass{
-                        LazyVGrid(columns:Array(repeating:GridItem(.fixed(layout.modeSize),spacing:4),count:layout.modeColumns),spacing:4){
-                            ForEach(V10MobilityMode.allCases,id:\.rawValue){candidate in
-                                modeButton(candidate,selected:mode==candidate,pending:model.requestedMode==candidate){resetInput();model.requestMode(candidate)}
-                            }
-                        }.frame(width:layout.modeWidth)
-                    }
+                    Button{preferTouch();openRideWheel(controller:false)}label:{
+                        VStack(spacing:4){
+                            Image(systemName:"steeringwheel").font(.system(size:23,weight:.semibold))
+                            Text(language == .simplifiedChinese ? "载具轮盘":"VEHICLES").font(.system(size:10,weight:.bold))
+                        }.frame(minWidth:82,minHeight:54)
+                    }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.control.vehicleWheel")
+                     .disabled(!wheelEligible)
                     Spacer(minLength:0)
                     if mode == .helicopter{
                         V15FlightTouchStick(orientation:true,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
@@ -1285,13 +1310,14 @@ private struct NYCV8SessionScreen: View {
                 }
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
-             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen)
+             .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen && !rideWheel.open).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen || rideWheel.open)
             if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !cityPlayOpen && !environmentOpen{
                 // One right-edge layout reserves distinct vertical space for
                 // the ride rail and readout, including short phone landscapes.
                 VStack(alignment:.trailing,spacing:4){
                     Spacer(minLength:0)
                     controllerRideRail(height:geometry.size.height)
+                    padHint("←",language == .simplifiedChinese ? "载具轮盘":"Vehicles")
                     Spacer(minLength:4)
                     if poweredControls{controllerDriveReadout}
                 }.padding(.top,36).padding(.bottom,layout.spacing+4).padding(.trailing,layout.padding+3)
@@ -1299,6 +1325,17 @@ private struct NYCV8SessionScreen: View {
                  .allowsHitTesting(false)
             }
             if photoMode{photoControls}
+            if rideWheel.open{
+                V15RideWheelOverlay(state:rideWheel,chinese:language == .simplifiedChinese,
+                    controller:wheelController,active:mode,roadChoice:model.roadFamilyChoice,
+                    ownedFamily:model.ownedRoadFamily,
+                    onPoint:{x,y,dead in rideWheel.point(x:x,y:y,dead:dead)},
+                    onSelect:{index in applyWheel(rideWheel.select(index))},
+                    onConfirm:{applyWheel(rideWheel.confirm())},
+                    onBack:{let _=rideWheel.back();if !rideWheel.open{closeRideWheel()}},
+                    onCancel:{closeRideWheel()})
+                    .zIndex(20)
+            }
         }
         }
         .background(Color.black)
@@ -1392,6 +1429,7 @@ private struct NYCV8SessionScreen: View {
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
+        .onChange(of:wheelEligible){eligible in if !eligible && rideWheel.open{closeRideWheel()}}
         .onChange(of:performanceSettings){_ in applyPerformanceSettings()}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
@@ -1715,16 +1753,6 @@ private struct NYCV8SessionScreen: View {
                             settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
-                        if !model.roadFamilyOptions.isEmpty{
-                            Picker("Next new road car",selection:Binding(get:{model.roadFamilyChoice},set:{model.selectRoadFamily($0)})){
-                                Text("Sedan").tag(UInt32(0))
-                                ForEach(model.roadFamilyOptions,id:\.self){family in
-                                    Text([UInt32(1):"Electric GT",2:"Muscle",3:"Supercar",4:"Formula"][family] ?? "Road car").tag(family)
-                                }
-                            }.accessibilityIdentifier("nyc.settings.roadFamily")
-                            Text("An existing parked car retains its model. Road fleet progress uses the qualified V3 checkpoint.")
-                                .font(.caption2).foregroundColor(.secondary)
-                        }
                         Picker(tr("Vehicle type"),selection:$paintVehicle){
                             ForEach(V14PaintVehicle.allCases,id:\.rawValue){item in Text(tr(item.label)).tag(item)}
                         }.pickerStyle(.segmented).accessibilityIdentifier("nyc.settings.paintMode")
@@ -2047,6 +2075,7 @@ private struct NYCV8SessionScreen: View {
             cityPadGate.reset();indoorGuide.resetPad()
             if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
+            if wheelController{closeRideWheel()}
             controllerModeActive=false;controllerWakeArmed=false
             if controllerBatteryText != "—"{controllerBatteryText="—"}
             if !controllerCapabilities.isEmpty{controllerCapabilities=""}
@@ -2061,6 +2090,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
+            if wheelController{closeRideWheel()}
             cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController()
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();controllerIdentity=identity
@@ -2071,6 +2101,7 @@ private struct NYCV8SessionScreen: View {
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
+            if wheelController{closeRideWheel()}
             cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController();model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
         }
@@ -2175,6 +2206,19 @@ private struct NYCV8SessionScreen: View {
             if controllerWakeArmed && (!edges.isEmpty || !input.analogNeutral){enterControllerMode()}
             else{stopControllerMotion();return}
         }
+        if rideWheel.open{
+            model.releaseControls();model.setVehicleHapticController(nil);stopControllerMotion()
+            guard wheelEligible else{closeRideWheel();return}
+            if !wheelController{return}
+            if edges.contains(.b) || edges.contains(.menu) || edges.contains(.options){
+                _=rideWheel.back();if !rideWheel.open{closeRideWheel()};return
+            }
+            if edges.contains(.up){rideWheel.step(-1)}
+            else if edges.contains(.down) || edges.contains(.right){rideWheel.step(1)}
+            else{rideWheel.aim(x:raw.rx,y:raw.ry)}
+            if edges.contains(.a){applyWheel(rideWheel.confirm())}
+            return
+        }
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         let indoorRouting=context == .gameplay && walking && model.pavilionMapState != nil &&
             !model.passengerView.aboard && indoorGuide.choices.count>1
@@ -2188,6 +2232,9 @@ private struct NYCV8SessionScreen: View {
         // Do not translate it into a world vehicle selection action.
         let admittedEdges=indoorRouting ? edges.subtracting(directionKeys):edges
         let routedEdges=context == .gameplay ? V14NovaMapping.rear(novaMapping.map(admittedEdges),left:novaRearLeft,right:novaRearRight):admittedEdges
+        if !indoorRouting && context == .gameplay && (edges.contains(.left) || routedEdges.contains(.left)){
+            openRideWheel(controller:true);return
+        }
         let baseAction=V14PadAction.select(routedEdges,context:context,mode:mode)
         let action:V14PadAction? = baseAction == .close ? .close : context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : baseAction
         let analog=controllerAnalogGate.admit(input,context:context)
@@ -2250,7 +2297,9 @@ private struct NYCV8SessionScreen: View {
             case .perspective:model.togglePerspective()
             case .recenter:model.resetLook()
             case .photo:if V12RuntimeComposition.candidateEnabled{resetInput(cancel:true);photoMode=true;return}
-            case .previousMode,.nextMode,.confirmMode,.walk,.exitVehicle:
+            case .previousMode,.nextMode:
+                openRideWheel(controller:true);return
+            case .confirmMode,.walk,.exitVehicle:
                 if let next=V14PadModeSelection.target(action,active:mode,cursor:controllerMode){
                     // A rejected request advances the cycle cursor, but the
                     // active highlight always follows the simulation owner.
@@ -2329,7 +2378,7 @@ private struct NYCV8SessionScreen: View {
     }
     private func resetInput(cancel:Bool=false){
         indoorGuide.resetPad()
-        if cancel{model.cancelPendingControls()}else{model.releaseControls()}
+        if cancel{rideWheel.cancel();wheelController=false;model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
         lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
     }
@@ -4005,6 +4054,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
+                            model.publishOwnedRoadFamily(frame.active == .sedan ? frame.roadFamily:frame.parked?.roadFamily)
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)

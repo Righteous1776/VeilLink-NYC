@@ -930,3 +930,98 @@ struct V14PaintSettings:Equatable {
     }
     func save(_ defaults:UserDefaults = .standard){defaults.set(values,forKey:Self.key)}
 }
+
+
+// Shared selection geometry and input state. Screen Y increases downward;
+// controller Y increases upward. No mode request occurs until confirmation.
+enum V15RideWheelPage:Equatable {case categories,road}
+struct V15RideWheelItem:Equatable,Identifiable{
+    let mode:V10MobilityMode
+    let family:UInt32?
+    var id:String{family.map{"road-"+String($0)} ?? mode.rawValue}
+    var icon:String{mode.icon}
+    func label(chinese:Bool)->String{
+        if let family{
+            let en=["Sedan","Electric GT","Muscle","Supercar","Formula","Pickup"]
+            let zh=["普通轿车","电动 GT","肌肉车","超级跑车","方程式赛车","电动皮卡"]
+            return family<6 ? (chinese ? zh[Int(family)]:en[Int(family)]):"—"
+        }
+        if !chinese{return mode == .sedan ? "Cars":mode.label}
+        switch mode{
+        case .orbit:return "自由观察"
+        case .sedan:return "汽车"
+        case .walk:return "步行"
+        case .bicycle:return "自行车"
+        case .motorcycle:return "摩托车"
+        case .helicopter:return "直升机"
+        }
+    }
+}
+struct V15RideWheel:Equatable{
+    enum Outcome:Equatable{case none,back,commit(V15RideWheelItem)}
+    private(set) var page:V15RideWheelPage = .categories
+    private(set) var highlighted:Int?
+    private(set) var open=false
+    private(set) var roadFamilies:[UInt32]=[0]
+    private var neutralRequired=true
+    static let categories:[V15RideWheelItem]=[.init(mode:.sedan,family:nil),.init(mode:.motorcycle,family:nil),
+        .init(mode:.bicycle,family:nil),.init(mode:.walk,family:nil),.init(mode:.orbit,family:nil),.init(mode:.helicopter,family:nil)]
+    var items:[V15RideWheelItem]{
+        page == .categories ? Self.categories:roadFamilies.map{.init(mode:.sedan,family:$0)}
+    }
+    var selected:V15RideWheelItem?{highlighted.flatMap{items.indices.contains($0) ? items[$0]:nil}}
+    mutating func begin(admitted:[UInt32]){
+        roadFamilies=[0]+Set(admitted.filter{(1...5).contains($0)}).sorted()
+        page = .categories;highlighted=nil;open=true;neutralRequired=true
+    }
+    mutating func cancel(){self=Self()}
+    static func sector(x:Double,y:Double,count:Int,dead:Double)->Int?{
+        guard count>0,count<=8,x.isFinite,y.isFinite,dead.isFinite,dead>=0,
+              hypot(x,y)>=dead else{return nil}
+        let turn=2*Double.pi
+        let angle=atan2(x,-y)
+        let width=turn/Double(count)
+        let positive=(angle+width/2+turn).truncatingRemainder(dividingBy:turn)
+        return min(count-1,Int(floor(positive/width)))
+    }
+    static func center(index:Int,count:Int,radius:Double)->SIMD2<Double>{
+        guard count>0,(0..<count).contains(index),radius.isFinite else{return .zero}
+        let a=Double(index)*2*Double.pi/Double(count)
+        return SIMD2(sin(a)*radius,-cos(a)*radius)
+    }
+    mutating func point(x:Double,y:Double,dead:Double){
+        guard open else{return}
+        highlighted=Self.sector(x:x,y:y,count:items.count,dead:dead)
+    }
+    mutating func aim(x:Double,y:Double){
+        guard open,x.isFinite,y.isFinite else{return}
+        if neutralRequired{
+            if hypot(x,y)<0.22{neutralRequired=false}
+            return
+        }
+        guard hypot(x,y)>=0.48 else{return}
+        highlighted=Self.sector(x:x,y:-y,count:items.count,dead:0.48)
+    }
+    mutating func step(_ delta:Int){
+        guard open,!items.isEmpty,delta == -1 || delta == 1 else{return}
+        highlighted=highlighted.map{($0+delta+items.count)%items.count} ?? (delta==1 ? 0:items.count-1)
+        neutralRequired=false
+    }
+    mutating func select(_ index:Int)->Outcome{
+        guard open,items.indices.contains(index) else{return .none}
+        highlighted=index;return confirm()
+    }
+    mutating func confirm()->Outcome{
+        guard open,let item=selected else{return .none}
+        if page == .categories && item.mode == .sedan{
+            page = .road;highlighted=nil;neutralRequired=true
+            return .none
+        }
+        cancel();return .commit(item)
+    }
+    mutating func back()->Outcome{
+        guard open else{return .none}
+        if page == .road{page = .categories;highlighted=nil;neutralRequired=true;return .back}
+        cancel();return .back
+    }
+}

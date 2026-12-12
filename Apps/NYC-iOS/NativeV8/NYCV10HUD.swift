@@ -205,3 +205,111 @@ struct V14ConsoleFocusRow:View{
          .accessibilityAddTraits(focused ? .isSelected:[])
     }
 }
+
+
+// Compact landscape wheel: stable geometry shared with the controller
+// selector; accessible buttons remain available without drag gestures.
+struct V15RideWheelOverlay:View{
+    let state:V15RideWheel
+    let chinese,controller:Bool
+    let active:V10MobilityMode
+    let roadChoice:UInt32
+    let ownedFamily:UInt32?
+    let onPoint:(Double,Double,Double)->Void
+    let onSelect:(Int)->Void
+    let onConfirm:()->Void
+    let onBack:()->Void
+    let onCancel:()->Void
+    @GestureState private var dragging=false
+    @State private var moved=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var title:String{
+        state.page == .road ? (chinese ? "汽车车型":"ROAD CARS"):(chinese ? "载具选择":"VEHICLE SELECT")
+    }
+    private var hint:String{
+        if state.page == .road,let ownedFamily{
+            let owned=V15RideWheelItem(mode:.sedan,family:ownedFamily).label(chinese:chinese)
+            return chinese ? "自有车辆：\(owned) · 当前仅一个汽车位":"Owned: \(owned) · single road slot"
+        }
+        return controller ? (chinese ? "右摇杆选择 · A 确认 · B 返回":"RIGHT STICK · A SELECT · B BACK"):
+            (chinese ? "滑向选项后松手，或直接点击":"DRAG & RELEASE OR TAP")
+    }
+    private func isActive(_ item:V15RideWheelItem)->Bool{
+        if let family=item.family{return active == .sedan && family==(ownedFamily ?? roadChoice)}
+        return active==item.mode
+    }
+    var body:some View{
+        GeometryReader{g in
+            let diameter=max(156,min(290,min(g.size.width-22,g.size.height-64)))
+            let center=diameter/2
+            let radius=diameter*0.35
+            ZStack{
+                Color.black.opacity(0.57).ignoresSafeArea()
+                    .onTapGesture{onCancel()}
+                VStack(spacing:5){
+                    Text(title).font(.system(size:12,weight:.heavy,design:.monospaced))
+                        .tracking(2).foregroundColor(.white.opacity(0.88))
+                    ZStack{
+                        Circle().fill(.ultraThinMaterial).environment(\.colorScheme,.dark)
+                        Circle().strokeBorder(Color.white.opacity(0.22),lineWidth:1)
+                        Circle().strokeBorder(Color.white.opacity(0.10),lineWidth:1)
+                            .padding(diameter*0.19)
+                        ForEach(state.items.indices,id:\.self){index in
+                            let item=state.items[index]
+                            let offset=V15RideWheel.center(index:index,count:state.items.count,radius:Double(radius))
+                            let selected=state.highlighted==index
+                            Button{onSelect(index)}label:{
+                                VStack(spacing:2){
+                                    Image(systemName:item.icon).font(.system(size:diameter<210 ? 18:24,weight:.semibold))
+                                    Text(item.label(chinese:chinese)).font(.system(size:diameter<210 ? 8:10,weight:.semibold))
+                                        .lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                                .frame(width:diameter<210 ? 52:69,height:diameter<210 ? 44:56)
+                                .foregroundColor(selected ? .black:isActive(item) ? .yellow:.white)
+                                .background(selected ? Color.yellow:Color.black.opacity(0.34),in:RoundedRectangle(cornerRadius:12))
+                                .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(isActive(item) ? Color.yellow.opacity(0.9):Color.white.opacity(0.15),lineWidth:1)}
+                            }.buttonStyle(.plain)
+                            .accessibilityIdentifier("nyc.wheel."+item.id)
+                            .accessibilityAddTraits(selected ? .isSelected:[])
+                            .position(x:center+CGFloat(offset.x),y:center+CGFloat(offset.y))
+                        }
+                        Button(action:onBack){
+                            VStack(spacing:4){
+                                Image(systemName:state.page == .road ? "chevron.left":"xmark").font(.system(size:16,weight:.semibold))
+                                Text(state.page == .road ? (chinese ? "返回":"BACK"):(chinese ? "取消":"CANCEL"))
+                                    .font(.system(size:9,weight:.bold))
+                            }.foregroundColor(.white)
+                            .frame(width:diameter*0.28,height:diameter*0.28)
+                            .background(.black.opacity(0.62),in:Circle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("nyc.wheel.back")
+                    }
+                    .frame(width:diameter,height:diameter)
+                    .contentShape(Circle())
+                    .coordinateSpace(name:"v15RideWheel")
+                    .simultaneousGesture(DragGesture(minimumDistance:12,coordinateSpace:.named("v15RideWheel"))
+                        .updating($dragging){_,flag,_ in flag=true}
+                        .onChanged{value in
+                            moved=true
+                            onPoint(Double(value.location.x-center),Double(value.location.y-center),Double(diameter*0.17))
+                        }
+                        .onEnded{value in
+                            guard moved else{return};moved=false
+                            let x=Double(value.location.x-center),y=Double(value.location.y-center)
+                            if hypot(x,y)>Double(diameter*0.62){onCancel();return}
+                            onPoint(x,y,Double(diameter*0.17))
+                            if hypot(x,y)<Double(diameter*0.17){onBack()}else{onConfirm()}
+                        })
+                    Text(hint).font(.system(size:10,weight:.medium)).foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    if controller{
+                        Text(state.selected?.label(chinese:chinese) ?? (chinese ? "选择一个方向":"Choose a direction"))
+                            .font(.system(size:11,weight:.semibold)).foregroundColor(.yellow)
+                    }
+                }
+                .padding(4)
+            }
+        }
+        .accessibilityIdentifier("nyc.vehicle.wheel")
+        .animation(reduced ? nil:.easeOut(duration:0.12),value:state.page)
+    }
+}
