@@ -25,7 +25,7 @@ def read(root, relative, size, digest):
     data = file.read_bytes()
     require(hashlib.sha256(data).hexdigest() == digest, f"digest: {name}")
     return data
-def verify(root):
+def verify(root, expected_binding_run=None):
     receipt_path = root / "ROAD_RUNTIME.json"
     require(receipt_path.is_file() and 0 < receipt_path.stat().st_size <= 32768, "receipt")
     receipt = json.loads(receipt_path.read_bytes())
@@ -34,7 +34,8 @@ def verify(root):
     rows = receipt["rows"]
     run = receipt["bindingRun"]
     expected_families = {1, 4} if run == 48309739251 else set(PINS)
-    require(run == 48309739251 or run > 48620103929, "binding run")
+    allowed = {48309739251, 48962103468} if expected_binding_run is None else {expected_binding_run}
+    require(run in allowed, "binding run")
     require(len(rows) == len(expected_families) and {x["family"] for x in rows} == expected_families, "families")
     expected = {"ROAD_RUNTIME.json"}
     total = receipt_path.stat().st_size
@@ -67,4 +68,6 @@ def verify(root):
     require(expected == actual, "exact bundle inventory")
     print("V15_ROAD_BUNDLE PASS", len(rows), "families", len(actual), "files", total, "bytes")
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]))
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: verify-v15-road-bundle.py PACK [CI_BINDING_RUN]")
+    verify(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) == 3 else None)

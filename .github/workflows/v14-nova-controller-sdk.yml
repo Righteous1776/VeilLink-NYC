@@ -9,6 +9,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Rail*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
+      - 'Tools/CI/verify-v15-road-bundle.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV12SimulationHost.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
@@ -54,9 +55,9 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: NYC-V15-Road-Runtime
+          name: NYC-V15-Road-Runtime-Expanded
           path: Build/NativeWorld/V15RoadRuntime
-          run-id: 48329052619
+          run-id: 48962103468
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify staged road runtime receipt
         if: steps.road-runtime.outcome == 'success'

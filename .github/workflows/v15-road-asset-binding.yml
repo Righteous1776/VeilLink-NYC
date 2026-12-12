@@ -46,7 +46,7 @@ jobs:
       - name: Stage four source-qualified road families
         run: |
           python3 Tools/CI/stage-v15-road-runtime.py Build/V15Transport Build Build/NativeWorld/V15RoadRuntime "$GITHUB_RUN_ID"
-          python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime
+          python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Road-Runtime-Expanded

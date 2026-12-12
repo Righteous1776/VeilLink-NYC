@@ -1,0 +1,32 @@
+name: V15 Pickup Original Mesh Topology
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-pickup-topology.yml'
+      - 'Tools/CI/analyze-v15-pickup-topology.py'
+      - 'Tests/Native/test-v15-pickup-topology.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  topology:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tests/Native/test-v15-pickup-topology.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V15-Transport-Converted
+          path: Build/V15Transport
+          run-id: 48207647807
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: python3 Tools/CI/analyze-v15-pickup-topology.py Build/V15Transport Build/V15PickupTopology.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Pickup-Topology-Evidence
+          path: Build/V15PickupTopology.json
+          if-no-files-found: error
+          retention-days: 7

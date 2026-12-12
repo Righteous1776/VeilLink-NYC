@@ -65,7 +65,7 @@ enum V15RoadRuntimePack {
             try require(receipt.schema==1 && receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec" &&
                         receipt.conversionRun==48207647807 &&
                         ((receipt.bindingRun==48309739251 && receipt.rows.count==2 && Set(receipt.rows.map(\.family))==Set([UInt32(1),4])) ||
-                         (receipt.bindingRun>48620103929 && receipt.rows.count==4 && Set(receipt.rows.map(\.family))==Set(sourcePins.keys))),"receipt provenance")
+                         (receipt.bindingRun==48962103468 && receipt.rows.count==4 && Set(receipt.rows.map(\.family))==Set(sourcePins.keys))),"receipt provenance")
             var loaded=[UInt32:Loaded](),resident=0
             for row in receipt.rows.sorted(by:{$0.family<$1.family}) where (requested & (1<<row.family)) != 0 {
                 do{
