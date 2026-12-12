@@ -1,0 +1,29 @@
+name: V15 final primary street paint runtime (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PaintOverlay.swift'
+      - 'Tests/Native/PrimaryPaintHarness/main.swift'
+      - '.github/workflows/v15-primary-paint-runtime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-street-alignment
+          run-id: 48571542683
+          github-token: ${{ github.token }}
+          path: Build/V15PrimaryStreet
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" "$SRC/NYCV15PaintOverlay.swift" Tests/Native/PrimaryPaintHarness/main.swift -o /tmp/v15-primary-paint
+          /tmp/v15-primary-paint Build/V15PrimaryStreet

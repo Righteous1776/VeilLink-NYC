@@ -30,6 +30,30 @@ final class V15PaintOverlay{
         let clearanceMeters:Double
         let cells:[Row]
     }
+    private struct FinalManifest:Decodable{
+        struct FileReceipt:Decodable{
+            let file,sha256:String
+            let bytes:Int
+        }
+        let schema,status,sourceCompleteSHA256,sourceOwnershipSHA256,sourceFrozenSHA256,sourceStreetSHA256:String
+        let paintSummary,paintSelection:[String:Int]
+        let paintClearanceMeters:Double
+        let paintTriangles:Int
+        let paintReceipts:FileReceipt
+        let paintCells:[Row]
+    }
+    private struct Admission:Decodable{
+        let id:UInt32
+        let x,z:Int32
+        let rgb:UInt32
+        let status:String
+        let triangles:Int?
+        var cell:V8CellID{.init(x:x,z:z)}
+    }
+    static let finalRevision="9c142bd920357e2caf712b8b6164d5872d36f6e19e3e82abe6da279de1740a30"
+    static let finalCompleteRevision="bb35e394a71106fbab149810c341e348379b21506b9f53230c355f8c8f5e763d"
+    static let finalOwnershipRevision="d53a7cec22f464e7e531705e7cf49ce3ab91352e7b8cd0574df48ea924fde8f5"
+    static let finalFrozenRevision="be4a867239def01ba2ee4353de66fd6558c29f05c7000d9199e78f2c226dd264"
     private struct Cursor{
         let data:Data
         var offset:Int
@@ -50,6 +74,7 @@ final class V15PaintOverlay{
     private let rows:[V8CellID:Row]
     private let verify:(Data,String)->Bool
     private var seen=[UInt32:V8CellID]()
+    private let finalAdmissions:[V8CellID:[UInt32:Admission]]?
     let fragmentCount,triangleCount:Int
     private static func hash(_ data:Data,_ expected:String)->Bool{
         #if canImport(CryptoKit)
@@ -91,7 +116,71 @@ final class V15PaintOverlay{
         }
         guard n==i.triangles,k==i.admittedFragments,n>0 else{throw Invalid.manifest}
         self.folder=folder;rows=map;self.verify=check
-        fragmentCount=k;triangleCount=n
+        fragmentCount=k;triangleCount=n;finalAdmissions=nil
+    }
+    /// Read the actual final frozen-surface marking package, not the older
+    /// pilot's unrelated urban/street revisions. All source admissions are
+    /// validated before any GPU buffer can be created.
+    init(finalRoot:URL,verify:((Data,String)->Bool)?=nil)throws{
+        let check=verify ?? Self.hash
+        let data=try Self.read(finalRoot.appendingPathComponent("alignment.json"),maximum:1024*1024)
+        guard check(data,Self.finalRevision) else{throw Invalid.digest}
+        let m=try JSONDecoder().decode(FinalManifest.self,from:data)
+        guard m.schema=="nyc-v15-primary-street-alignment.v1",m.status=="candidate-not-active",
+              m.sourceCompleteSHA256==Self.finalCompleteRevision,
+              m.sourceOwnershipSHA256==Self.finalOwnershipRevision,
+              m.sourceFrozenSHA256==Self.finalFrozenRevision,
+              Self.digestOK(m.sourceStreetSHA256),m.paintClearanceMeters==0.012,
+              m.paintTriangles==99624,m.paintSummary["admitted"]==3236,
+              m.paintSummary["review"]==320,m.paintSelection["signatureSelected"]==3556,
+              m.paintCells.count==81,m.paintReceipts.file=="paint-admission.json",
+              (1...2*1024*1024).contains(m.paintReceipts.bytes),
+              Self.digestOK(m.paintReceipts.sha256) else{throw Invalid.manifest}
+        let region=V15PilotRegion(minCell:-4,maxCell:4,minMovement:-192,maxMovement:256)!
+        var map=[V8CellID:Row](),n=0,k=0
+        for r in m.paintCells{
+            let id=V8CellID(x:r.x,z:r.z)
+            guard region.contains(id),map[id]==nil,r.file=="\(r.x)_\(r.z).pnt",
+                  Self.digestOK(r.sha256),(0...64000).contains(r.triangles),
+                  (0...min(12000,r.triangles)).contains(r.fragments),
+                  r.bytes==24+r.triangles*48+r.fragments*12,
+                  r.triangles*96+r.fragments*32<=8*1024*1024 else{throw Invalid.manifest}
+            map[id]=r;n+=r.triangles;k+=r.fragments
+        }
+        guard n==m.paintTriangles,k==3236 else{throw Invalid.manifest}
+        let admissionData=try Self.read(finalRoot.appendingPathComponent(m.paintReceipts.file),maximum:2*1024*1024)
+        guard admissionData.count==m.paintReceipts.bytes,
+              check(admissionData,m.paintReceipts.sha256) else{throw Invalid.digest}
+        let admissions=try JSONDecoder().decode([Admission].self,from:admissionData)
+        guard admissions.count==3556 else{throw Invalid.fragment}
+        var ids=Set<UInt32>(),qualified=[V8CellID:[UInt32:Admission]](),held=0
+        for a in admissions{
+            guard region.contains(a.cell),ids.insert(a.id).inserted,
+                  Self.palette.contains(Float(a.rgb)) else{throw Invalid.fragment}
+            switch a.status{
+            case "admitted":
+                guard let t=a.triangles,(1...64000).contains(t) else{throw Invalid.fragment}
+                qualified[a.cell,default:[:]][a.id]=a
+            case "review":
+                guard a.triangles==nil else{throw Invalid.fragment}
+                held+=1
+            default:throw Invalid.fragment
+            }
+        }
+        guard held==320 else{throw Invalid.fragment}
+        for (id,row) in map{
+            let records=qualified[id] ?? [:]
+            guard records.count==row.fragments,
+                  records.values.reduce(0,{$0+($1.triangles ?? 0)})==row.triangles else{throw Invalid.fragment}
+        }
+        folder=finalRoot.appendingPathComponent("Paint",isDirectory:true)
+        rows=map;self.verify=check;fragmentCount=k;triangleCount=n;finalAdmissions=qualified
+    }
+    /// Preflight the conservative per-cell decode/upload charge before
+    /// allocating. This is an upper-bound model, not total process memory.
+    func requestCharge(_ id:V8CellID)throws->Int{
+        guard let r=rows[id] else{throw Invalid.manifest}
+        return r.bytes+r.triangles*96+r.fragments*64+65536
     }
     func load(_ id:V8CellID)throws->V15PaintCell{
         guard let r=rows[id] else{throw Invalid.manifest}
@@ -122,6 +211,10 @@ final class V15PaintOverlay{
             let ident=try c.word(),first=Int(try c.word()),n=Int(try c.word())
             guard previous.map({ident>$0}) != false,first==start,n>0,n<=r.triangles-start,
                   next[ident].map({$0==id}) != false else{throw Invalid.fragment}
+            if let finalAdmissions{
+                guard let a=finalAdmissions[id]?[ident],a.triangles==n,
+                      v[first*3..<(first+n)*3].allSatisfy({$0.w==Float(a.rgb)}) else{throw Invalid.fragment}
+            }
             next[ident]=id;previous=ident;start+=n
             records.append(.init(id:ident,firstTriangle:first,triangles:n))
         }
