@@ -920,6 +920,7 @@ private struct NYCV8SessionScreen: View {
     @GestureState private var touchInputActive=false
     @State private var controllerRestartConfirm:Int?
     private func preferTouch(){
+        indoorGuide.resetPad()
         guard controllerModeActive || controllerWakeArmed else{return}
         controllerModeActive=false;controllerWakeArmed=false
         model.restoreNovaLight();model.releaseController();model.setVehicleHapticController(nil)
@@ -1169,7 +1170,7 @@ private struct NYCV8SessionScreen: View {
                         VStack(alignment:.leading,spacing:4){
                             V15PavilionMap(state:inside,completed:map.profile.pavilionActivities,language:language,
                                            width:layout.mapWidth,height:layout.mapHeight,route:indoorGuide.route)
-                            V15IndoorGuideView(guide:indoorGuide,retail:inside.room == .cafe && inside.sourceLayout==15,careRoom:inside.hospitalRoom,courtActive:inside.courtActive,courtEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15CivicCourt.installed != nil,careEntrance:inside.room == .lobby && inside.sourceLayout==15 && inside.lodging==nil && V15HospitalAccess.available,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
+                            V15IndoorGuideView(guide:indoorGuide,controller:controllerModeActive,chinese:language == .simplifiedChinese,select:{target in indoorGuide.select(target);updateIndoorGuide()})
                         }
                     }else{
                         Button{openMap()}label:{
@@ -2043,7 +2044,7 @@ private struct NYCV8SessionScreen: View {
         // Keep the same connected input owner if another controller joins.
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
-            cityPadGate.reset()
+            cityPadGate.reset();indoorGuide.resetPad()
             if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
             controllerModeActive=false;controllerWakeArmed=false
@@ -2060,7 +2061,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
-            cityPadGate.reset()
+            cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController()
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;controllerCapabilityTime=0;controllerPeakLT=0;controllerPeakRT=0;novaButtonAudit=V14NovaButtonAudit();novaPhysicalKeys="";stopControllerMotion()
@@ -2070,7 +2071,7 @@ private struct NYCV8SessionScreen: View {
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
-            cityPadGate.reset()
+            cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController();model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
@@ -2109,6 +2110,7 @@ private struct NYCV8SessionScreen: View {
         }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
         if interrupted{return}
         if cityPlayOpen{
+            indoorGuide.resetPad()
             model.releaseController();model.setVehicleHapticController(nil)
             controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset()
             var keys=Set<V15TourPadKey>()
@@ -2128,6 +2130,7 @@ private struct NYCV8SessionScreen: View {
         }
         cityPadGate.reset()
         if retailOpen{
+            indoorGuide.resetPad()
             model.releaseController();model.setVehicleHapticController(nil)
             var buttons=Set<V15RetailButton>()
             if held.contains(.left){buttons.insert(.left)}
@@ -2173,7 +2176,18 @@ private struct NYCV8SessionScreen: View {
             else{stopControllerMotion();return}
         }
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
-        let routedEdges=context == .gameplay ? V14NovaMapping.rear(novaMapping.map(edges),left:novaRearLeft,right:novaRearRight):edges
+        let indoorRouting=context == .gameplay && walking && model.pavilionMapState != nil &&
+            !model.passengerView.aboard && indoorGuide.choices.count>1
+        let directionKeys:V14PadButtons=[.left,.right]
+        if indoorGuide.pollPad(left:held.contains(.left),right:held.contains(.right),
+                              other:!held.subtracting(directionKeys).isEmpty,
+                              neutral:held.isEmpty && input.analogNeutral,eligible:indoorRouting){
+            updateIndoorGuide()
+        }
+        // D-pad horizontal input belongs to route selection in these rooms.
+        // Do not translate it into a world vehicle selection action.
+        let admittedEdges=indoorRouting ? edges.subtracting(directionKeys):edges
+        let routedEdges=context == .gameplay ? V14NovaMapping.rear(novaMapping.map(admittedEdges),left:novaRearLeft,right:novaRearRight):admittedEdges
         let baseAction=V14PadAction.select(routedEdges,context:context,mode:mode)
         let action:V14PadAction? = baseAction == .close ? .close : context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : baseAction
         let analog=controllerAnalogGate.admit(input,context:context)
@@ -2314,6 +2328,7 @@ private struct NYCV8SessionScreen: View {
         model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting || exportingPhoto)
     }
     private func resetInput(cancel:Bool=false){
+        indoorGuide.resetPad()
         if cancel{model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
         lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
