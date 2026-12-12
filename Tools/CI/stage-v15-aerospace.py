@@ -149,8 +149,19 @@ def check_gpu(row, image):
             0 < width <= 16384 and 0 < height <= 16384, "GPU dimensions")
     require(isinstance(row["mips"], list) and 0 < len(row["mips"]) <= 16,
             "GPU mip chain")
-    require(row["path"] == PurePosixPath(row["path"]).name, "GPU path")
+    require(row["path"] == image["sha256"] + ".gpu", "GPU path")
     require(HASH.fullmatch(row["sha256"]), "GPU digest")
+    offset = 0
+    for level, mip in enumerate(row["mips"]):
+        w, h = max(1, width >> level), max(1, height >> level)
+        stride = ((w + 3) // 4) * 16
+        count = stride * ((h + 3) // 4)
+        require(mip["level"] == level and mip["width"] == w and
+                mip["height"] == h and mip["offset"] == offset and
+                mip["bytesPerRow"] == stride and mip["bytes"] == count,
+                "GPU mip layout")
+        offset += count
+    require(offset == row["bytes"] and offset <= MAX_IMAGE, "GPU payload size")
 
 
 def stage(root, output, profile):
@@ -241,6 +252,11 @@ def verify(root, profile):
     require(actual == set(inventory) | {"AEROSPACE_MODELS.json"}, "file inventory")
     for path, witness in inventory.items():
         read(root, path, witness["sha256"], witness["bytes"], MAX_GEOMETRY)
+    gpu = json_at(root, "GPU/GPU_TEXTURE_MANIFEST.json")
+    require(gpu["schema"] == "nyc-gpu-textures.v1", "GPU schema")
+    gpu_rows = unique(gpu["textures"], lambda row: row["sourceSHA256"])
+    used_gpu = set()
+    used_paths = {"GPU/GPU_TEXTURE_MANIFEST.json"}
     for identity, row in rows.items():
         source = pins[identity]
         require(row["sourceSHA256"] == source["sha256"] and
@@ -250,6 +266,10 @@ def verify(root, profile):
         for field in ("index", "geometry"):
             reference = row[field]
             require(inventory.get(reference["path"]) == reference, "mesh inventory")
+            used_paths.add(reference["path"])
+        stem = f"{identity[0]}/lod{identity[1]}"
+        require(row["index"]["path"] == stem + ".json" and
+                row["geometry"]["path"] == stem + ".meshbin", "mesh path identity")
         index = json_at(root, row["index"]["path"])
         geometry = read(root, row["geometry"]["path"],
                         row["geometry"]["sha256"], row["geometry"]["bytes"])
@@ -260,9 +280,22 @@ def verify(root, profile):
             require(ref["source"]["sha256"] == image["sha256"] and
                     ref["source"]["path"] == image["path"] and
                     inventory.get(ref["source"]["path"]) == ref["source"], "image linkage")
+            require(ref["mimeType"] == image["mimeType"] and
+                    ref["source"]["bytes"] == image["bytes"], "image metadata")
+            used_paths.add(ref["source"]["path"])
             if image["mimeType"] == "image/ktx2":
-                require("gpu" in ref and inventory.get(ref["gpu"]["path"]) == ref["gpu"],
-                        "GPU linkage")
+                texture = gpu_rows[image["sha256"]]
+                check_gpu(texture, image)
+                expected = {"path": "GPU/" + texture["path"], "bytes": texture["bytes"],
+                            "sha256": texture["sha256"]}
+                require(ref.get("gpu") == expected and
+                        inventory.get(expected["path"]) == expected, "GPU linkage")
+                used_gpu.add(image["sha256"])
+                used_paths.add(expected["path"])
+            else:
+                require("gpu" not in ref, "unexpected GPU binding")
+    require(set(gpu_rows) == used_gpu and set(inventory) == used_paths,
+            "unreferenced payload")
     return receipt
 
 
