@@ -820,12 +820,45 @@ struct NYCV8PreviewScreen: View {
     @State private var identity=UUID()
     @State private var recovery=V12RecoveryBudget()
     var body:some View {
-        NYCV8SessionScreen(checkpoint:checkpoint,recovery:recovery){resume in
-            checkpoint=resume ? NYCV8PreviewModel.savedCheckpoint():nil
-            identity=UUID()
-        }.id(identity)
+        if V15PrimarySurfaceReview.enabled {
+            V15SurveyWalk()
+        } else {
+            NYCV8SessionScreen(checkpoint:checkpoint,recovery:recovery){resume in
+                checkpoint=resume ? NYCV8PreviewModel.savedCheckpoint():nil
+                identity=UUID()
+            }.id(identity)
+        }
     }
 }
+private struct V15SurveyWalk: View {
+    @StateObject private var model = NYCV8PreviewModel(checkpoint:nil)
+    @Environment(\.scenePhase) private var phase
+    @State private var previous = CGSize.zero
+
+    var body: some View {
+        ZStack(alignment:.topLeading) {
+            NYCV8MetalView(model:model,paused:phase != .active).ignoresSafeArea()
+            HStack(spacing:0) {
+                Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0)
+                    .onChanged { g in
+                        model.move(Double(g.translation.width/65),Double(g.translation.height/65),mode:.orbit)
+                    }.onEnded { _ in model.move(0,0,mode:.orbit) })
+                Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0)
+                    .onChanged { g in
+                        model.lookDelta(Float(g.translation.width-previous.width)*0.005,
+                            pitch:Float(previous.height-g.translation.height)*0.004,mode:.orbit)
+                        previous=g.translation
+                    }.onEnded { _ in previous = .zero })
+            }
+            Text(model.status).font(.caption.monospaced()).foregroundColor(.white)
+                .accessibilityIdentifier("v15-primary-walk")
+                .padding(8).background(Color.black.opacity(0.65)).allowsHitTesting(false)
+        }.onChange(of:phase) { state in
+            if state != .active { model.move(0,0,mode:.orbit); previous = .zero }
+        }
+    }
+}
+
 private struct NYCV8SessionScreen: View {
     @StateObject private var model:NYCV8PreviewModel
     let restart:(Bool)->Void
@@ -2690,6 +2723,119 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         report("FAIL: "+message)
         DispatchQueue.main.async{[weak model] in model?.persist()}
     }
+    private var survey: V15PrimarySurfaceReview?
+    private func prepareSurvey(_ root:URL, device:MTLDevice, library:MTLLibrary, depth:MTLPixelFormat) {
+        let ledger = model.journal.resources
+        report("V15 · Preparing surveyed streets…")
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            do {
+                let prepared = try V15PrimarySurfaceReview(root:root,device:device,library:library,depth:depth) {
+                    ledger.reserveAllocation(bytes:$0,headroom:UInt64(os_proc_available_memory()))
+                }
+                guard let self else { return }
+                self.drawLock.lock(); defer { self.drawLock.unlock() }
+                self.survey = prepared
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.fatal("V15 surface preparation: \(error)") }
+            }
+        }
+    }
+
+    /// Use the main HDR targets, facade shader and shadow pass, but never
+    /// certify a review frame as an ordinary full-city gameplay receipt.
+    private func drawSurvey(_ view: MTKView, epoch: UInt64) throws {
+        guard let survey,let queue,let device=view.device,let hdr,let shadows,
+              let geoPipeline,let skyPipeline,let skyDepth,let depth,let streetMaterials,
+              let urbanEnvironment,let sourceArtwork,let waterWave,
+              frames.wait(timeout:.now()) == .success else { return }
+        var sent=false
+        defer { if !sent { frames.signal() } }
+        let journal=model.journal, now=CACurrentMediaTime()
+        func reserve(_ bytes:Int)->(() -> Void)? {
+            journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+        }
+        streetMaterials.reconcile(pressure:0,now:now,ledger:journal.resources,journal:journal)
+        guard let drawable=view.currentDrawable,let pass=view.currentRenderPassDescriptor,
+              let command=queue.makeCommandBuffer(),
+              let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,
+                                    reserve:reserve) else { return }
+        defer { if !sent { hdr.release(scene) } }
+        let aspect=Float(drawable.texture.width)/Float(drawable.texture.height)
+        var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect)
+        lastTime=now
+        var environment=V9Environment.golden
+        let light=environment, camera=params
+        guard let shadow=shadows.encode(device:device,command:command,params:params,
+            buildings:survey.buildings,count:survey.count,staticChunks:[],staticBuffers:[:],
+            sceneryChunks:[],sceneryBuffers:[:],legacy:false,environment:environment,
+            frameSlot:scene.slot,reserve:reserve,additionalCaster:{ encoder in
+                do { try survey.shadow(encoder,params:camera,environment:light); return true }
+                catch { return false }
+            }) else { throw V15PrimaryUrbanPipelines.Invalid.pipeline }
+        pass.colorAttachments[0].texture=scene.texture
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture=scene.depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store
+        pass.depthAttachment.clearDepth=1
+        guard let e=command.makeRenderCommandEncoder(descriptor:pass) else {
+            throw V15PrimaryUrbanPipelines.Invalid.pipeline
+        }
+        do {
+            defer { e.endEncoding() }
+            e.setFragmentTexture(shadow,index:0)
+            e.setFragmentTexture(urbanEnvironment.landUse,index:1)
+            e.setFragmentTexture(sourceArtwork.billboards,index:3)
+            e.setFragmentTexture(waterWave.texture,index:6)
+            streetMaterials.bind(e,enabled:true)
+            var urban=V12Weather.urbanShader(weather:.zero,landUseAvailable:urbanEnvironment.available)
+            var atmosphere=V13Atmosphere.uniform(hour:17.75,pressure:0,enabled:true)
+            e.setFragmentBytes(&urban,length:16,index:9)
+            e.setFragmentBytes(&atmosphere,length:16,index:10)
+            e.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+            e.setVertexBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+            // Unresolved street fixtures and vehicles are not ground anchors.
+            let zeros=[Float](repeating:0,count:V13SurfaceWater.count)
+            zeros.withUnsafeBytes { p in
+                for index in [7,11,13] { e.setFragmentBytes(p.baseAddress!,length:p.count,index:index) }
+            }
+            waterWave.reflection.withUnsafeBytes { p in e.setFragmentBytes(p.baseAddress!,length:p.count,index:12) }
+            e.setDepthStencilState(skyDepth)
+            e.setRenderPipelineState(skyPipeline)
+            e.setFragmentBytes(&params,length:16,index:1)
+            e.setFragmentBytes(&mode,length:16,index:3)
+            e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+            e.setDepthStencilState(depth)
+            e.setRenderPipelineState(geoPipeline)
+            e.setVertexBytes(&params,length:16,index:1)
+            e.setVertexBytes(&mode,length:16,index:3)
+            e.setVertexBuffer(survey.buildings,offset:0,index:0)
+            e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:survey.count)
+            try survey.draw(e,params:params,mode:mode)
+        }
+        guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,
+            legacy:false,params:params,mode:mode,pressure:0) else { throw V15PrimaryUrbanPipelines.Invalid.pipeline }
+        guard let receipt=journal.beginGPUFrame(epoch:epoch) else { return }
+        let semaphore=frames
+        let status = now-lastReport >= 0.25
+        if status { lastReport=now }
+        let elevation=mode.y, localZ=params.y
+        command.addCompletedHandler { [weak self] buffer in
+            defer { hdr.release(scene); semaphore.signal() }
+            guard journal.finishGPUFrame(receipt) else { return }
+            if buffer.status != .completed {
+                DispatchQueue.main.async { [weak self] in self?.fatal("V15 survey GPU failure") }
+                return
+            }
+            if status {
+                self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Left to move / Right to look",elevation,localZ),scope:epoch)
+            }
+        }
+        command.present(drawable)
+        sent=true
+        command.commit()
+    }
+
     func configure(_ view: MTKView) {
         logger.notice("V8_RUNTIME_SESSION session=\(self.model.journal.session,privacy:.public)")
         model.journal.transition(.metal)
@@ -2771,6 +2917,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             streetMaterials=try V14StreetMaterials(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
             waterWave=try V13WaterWave(device:device,directory:directory)
+            if V15PrimarySurfaceReview.enabled {
+                queue=q
+                model.journal.transition(.streaming)
+                prepareSurvey(directory,device:device,library:library,depth:view.depthStencilPixelFormat)
+                view.delegate=self
+                return
+            }
             steamRenderer=try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:view.depthStencilPixelFormat)
             if ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades") {
                 facadeGrades = try V15FacadeGrades(directory: directory)
@@ -2900,6 +3053,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let phase=model.journal.currentPhase()
         let frameEpoch=model.journal.scope()
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
+        if V15PrimarySurfaceReview.enabled {
+            do { try drawSurvey(view,epoch:frameEpoch) }
+            catch { fatal("V15 surface draw: \(error)") }
+            return
+        }
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
               view.drawableSize.width>0,view.drawableSize.height>0 else { return }
         // Asset results own allocation reservations until the render owner

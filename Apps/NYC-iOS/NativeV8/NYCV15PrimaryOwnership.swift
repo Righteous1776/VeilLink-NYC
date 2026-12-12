@@ -270,3 +270,81 @@ final class V15PrimaryOwnership{
         return result
     }
 }
+
+/// Join the actual road/contact pair, original facade records and pad-only
+/// draw ranges before handing any of them to the primary render owner.
+/// This subset does not replace unclassified legacy scenery.
+extension V15PrimaryOwnership {
+    struct Surface {
+        let id: V8CellID
+        let road: V15FaceRoadReceipt
+        let padRuns: [Span]
+        let buildingIDs: [Int]
+        let blockers: [String]
+        fileprivate let owner: ObjectIdentifier
+    }
+
+    struct PreparedSurface {
+        let visual: Surface
+        let physics: V15CompleteUrbanNativeCell
+    }
+
+    func prepareSurface(source: V15FrozenUrbanSource, road: V15FaceRoadReceipt,
+                        contact: Data, context: V15FlatLayer,
+                        foundation: V15FlatLayer) throws -> PreparedSurface {
+        let id = road.id
+        guard let row = cells[id], context.id == id, context.kind == .context,
+              foundation.id == id, foundation.kind == .foundation,
+              row.sourceRoadSHA256 == road.sourceRoadRevision,
+              row.sourceContactSHA256 == road.sourceContactRevision,
+              contact.count == road.contactTriangles * 36,
+              verify(contact, row.sourceContactSHA256) else { throw Invalid.identity }
+        let native = try source.native(id: id, receipt: road, contact: contact,
+                                       foundation: foundation, contextTriangles: context.triangles)
+        guard native.terrainRevision == row.terrainSHA256,
+              native.groupIDs == row.groupIDs,
+              native.boxes.map({ Int($0.id) }) == row.groundIDs,
+              native.air.map({ Int($0.box.id) }) == row.airIDs,
+              native.padTriangles == row.padTriangles,
+              native.buildingTriangles == row.buildingTriangles else { throw Invalid.identity }
+        for obstacle in native.air {
+            let b = obstacle.box
+            guard let c = components[Int(b.id)], b.x == c.center[0], b.z == c.center[1],
+                  b.halfX == c.dimensions[0] * 0.5, b.halfZ == c.dimensions[2] * 0.5,
+                  b.yaw == c.yaw, abs(obstacle.maxY - (c.translatedY + c.dimensions[1] * 0.5)) < 0.001,
+                  obstacle.minY <= c.translatedY - c.dimensions[1] * 0.5 + 0.001 else { throw Invalid.geometry }
+        }
+        let visual = Surface(id: id, road: road, padRuns: try foundationPads(foundation),
+                             buildingIDs: row.airIDs, blockers: row.blockers,
+                             owner: ObjectIdentifier(self))
+        return PreparedSurface(visual: visual, physics: native)
+    }
+
+    /// A building can span several cells. Keep stable IDs on the CPU and
+    /// emit one original 48-byte instance for the entire visible set.
+    func facadeInstances(_ surfaces: [Surface]) throws -> [SIMD4<Float>] {
+        var seen = Set<V8CellID>(), ids = Set<Int>()
+        for cell in surfaces {
+            guard cell.owner == ObjectIdentifier(self), seen.insert(cell.id).inserted else {
+                throw Invalid.identity
+            }
+            ids.formUnion(cell.buildingIDs)
+        }
+        var result = [SIMD4<Float>]()
+        result.reserveCapacity(ids.count * 3)
+        for id in ids.sorted() {
+            guard let c = components[id] else { throw Invalid.identity }
+            let center = SIMD4(c.center[0], c.sourceY, c.center[1], Float(c.sourceMaterial))
+            let size = SIMD4(c.dimensions[0], c.dimensions[1], c.dimensions[2], c.yaw)
+            let info = SIMD4(Float(id), c.tone, Float(c.faces), c.seed)
+            guard let (moved, dims, fields) = try translatedMass(center, size, info) else {
+                throw Invalid.identity
+            }
+            var upload = fields
+            // nycV8MassVertex removes the same group shift for floor indexing.
+            upload.x = -2048 - c.offsetY
+            result.append(contentsOf: [moved, dims, upload])
+        }
+        return result
+    }
+}

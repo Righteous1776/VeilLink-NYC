@@ -14,9 +14,12 @@ func verify(_ data:Data,_ expected:String)->Bool{
         let p=Process(),pipe=Pipe()
         p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
         p.arguments=[hash.path];p.standardOutput=pipe
+        // Avoid the polling latency of waitUntilExit on Linux for thousands of pages.
+        let finished = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in finished.signal() }
         try p.run()
         let result=pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        finished.wait()
         return p.terminationStatus==0 && String(decoding:result,as:UTF8.self).split(separator:" ").first.map(String.init)==expected
     }catch{return false}
 }
@@ -129,3 +132,77 @@ for (a,b,limit) in invalidPartitions{
 precondition(contract.blockers(for:cells).contains("unclassified-static"))
 precondition(contract.blockers(for:[.init(x:100,z:0)]).contains("outside-domain-transition"))
 print("V15 primary-world exact Swift ownership PASS cells=\(cells.count) translatedComponents=\(translated) preservedStatic=\(staticKept) replacedStatic=\(staticRemoved) padFaces=\(pads) diagnosticBuildingFaces=\(buildings) defaultActivation=false")
+
+// Optionally hand the identical assembled bytes to V15FrozenSeamMovement
+// and the local geometry preview. Never install these diagnostics as a pack.
+let export = ProcessInfo.processInfo.environment["NYC_SURFACE_EXPORT"].map {
+    URL(fileURLWithPath: $0, isDirectory: true)
+}
+if let root = export {
+    for folder in ["Contact", "Foundation", "Visual"] {
+        try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+    }
+}
+var surfaces = [V15PrimaryOwnership.Surface]()
+var roadFaces = 0, contactFaces = 0
+for id in cells.sorted(by: { ($0.z, $0.x) < ($1.z, $1.x) }) {
+    let stem = "\(id.x)_\(id.z)"
+    var visual = Data()
+    guard let pair = try frozen.face.deriveContact(id, receive: { page in
+        if export != nil { visual.append(page.expand().positions) }
+    }) else { fatalError("missing road") }
+    let context = try frozen.flat.load(id, .context)
+    let foundation = try frozen.flat.load(id, .foundation)
+    let ready = try contract.prepareSurface(source: frozen, road: pair.receipt, contact: pair.bytes,
+                                            context: context, foundation: foundation)
+    let native = ready.physics
+    precondition(ready.visual.id == native.id && !ready.visual.blockers.isEmpty)
+    precondition(ready.visual.padRuns.reduce(0) { $0 + $1.count } == native.padTriangles)
+    if surfaces.isEmpty {
+        var broken = pair.bytes
+        broken[0] ^= 1
+        rejects { _ = try contract.prepareSurface(source: frozen, road: pair.receipt, contact: broken,
+                                                  context: context, foundation: foundation) }
+        rejects { _ = try contract.prepareSurface(source: frozen, road: pair.receipt, contact: pair.bytes,
+                                                  context: foundation, foundation: context) }
+        rejects { _ = try contract.facadeInstances([ready.visual, ready.visual]) }
+    }
+    surfaces.append(ready.visual)
+    roadFaces += pair.receipt.triangles
+    contactFaces += native.contactTriangles
+    if let root = export {
+        try native.contact.write(to: root.appendingPathComponent("Contact/\(stem).tri"))
+        var f = Data("NYCFND01".utf8)
+        func wordOut(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { f.append(contentsOf: $0) }
+        }
+        func boxOut(_ b: V15UrbanBox) {
+            wordOut(b.id)
+            for v in [b.x,b.z,b.halfX,b.halfZ,b.yaw] { wordOut(v.bitPattern) }
+        }
+        wordOut(UInt32(bitPattern: id.x)); wordOut(UInt32(bitPattern: id.z))
+        for n in [foundation.triangles, native.boxes.count, native.air.count,
+                  native.buildingTriangles, native.padTriangles] { wordOut(UInt32(n)) }
+        let all = foundation.expand()
+        f.append(all)
+        for b in native.boxes { boxOut(b) }
+        for a in native.air { boxOut(a.box); wordOut(a.minY.bitPattern); wordOut(a.maxY.bitPattern) }
+        try f.write(to: root.appendingPathComponent("Foundation/\(stem).fnd"))
+        visual.append(context.expand())
+        for r in ready.visual.padRuns { visual.append(all[r.first*48..<r.end*48]) }
+        try visual.write(to: root.appendingPathComponent("Visual/\(stem).bin"))
+    }
+}
+let draws = try contract.facadeInstances(surfaces)
+precondition(draws.count == 294 * 3 && roadFaces == 5146427 && contactFaces == 3250896)
+let reverseDraws = try contract.facadeInstances(surfaces.reversed())
+precondition(draws == reverseDraws)
+for (i,id) in contract.components.keys.sorted().enumerated() {
+    let c = contract.components[id]!
+    precondition(draws[i*3].y == c.translatedY && draws[i*3+2].x == -2048 - c.offsetY)
+}
+if let root = export {
+    try draws.withUnsafeBytes { try Data($0).write(to: root.appendingPathComponent("facades.bin")) }
+}
+print("V15 primary surface join PASS cells=\(surfaces.count) road=\(roadFaces) contact=\(contactFaces) uniqueBuildings=\(draws.count/3) defaultActivation=false")

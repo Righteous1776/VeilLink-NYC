@@ -167,3 +167,124 @@ final class V15PrimaryUrbanPipelines{
         return triangles
     }
 }
+
+/// Fixed nine-cell review inside the primary renderer. The native world is
+/// private so incomplete surroundings cannot mutate city saves or simulation.
+final class V15PrimarySurfaceReview {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-surface")
+    typealias Failure = V15PrimaryUrbanPipelines.Invalid
+    private struct Resident {
+        let road: V15FaceRoadGPU
+        let context, foundation: V15FlatLayerGPU
+        let visual: V15PrimaryOwnership.Surface
+    }
+    private let cells: [Resident]
+    private let pipeline: V15PrimaryUrbanPipelines
+    private let world: OpaquePointer
+    let buildings: MTLBuffer
+    let count: Int
+    private var accumulator = 0.0
+
+    init(root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
+         reserve: (Int) -> (() -> Void)?) throws {
+        let limit = V15CombinedVisualBudget.globalLimit
+        guard let finish = reserve(limit) else { throw Failure.budget }
+        defer { finish() }
+        let ownership = try V15PrimaryOwnership(data: V15CombinedVisualBudget.read(
+            root.appendingPathComponent("V15Ownership/ownership.json"), limit: V15PrimaryOwnership.maxReceipt),
+            expectedRevision: V15PrimaryOwnership.pinnedRevision)
+        let source = try V15FrozenUrbanSource(root: root.appendingPathComponent("V15FrozenUrban"),
+            stagingData: V15CombinedVisualBudget.read(root.appendingPathComponent("V15FrozenStaging/receipt.json"),
+                                                      limit: 8 << 20),
+            stagingRevision: V15FrozenUrbanSource.pinnedStagingRevision)
+        let demand = V15CombinedVisualBudget.demand(.init(x: 0, z: 0))
+        guard demand.count == 9, !ownership.blockers(for: demand).contains("unresolved-massing"),
+              let w = nyc_world_create() else { throw Failure.identity }
+        var committed = false
+        defer { if !committed { nyc_world_destroy(w) } }
+        // Restoring an observer clears physics. Do it before installing any cell.
+        guard nyc_world_restore_observer(w, 5, 50) != 0 else { throw Failure.identity }
+        let states = try V15PrimaryUrbanPipelines(device: device, library: library, depth: depth,
+            materials: source.face.materialTable, reserve: reserve)
+        let (_, _, order) = try V15CombinedVisualBudget.schedule(demand, cells: source.budget.cells)
+        var staged = [Resident](), charged = states.tableBytes
+        for id in order {
+            guard let model = source.budget.cells[id], let request = source.requestLimits[id],
+                  request <= limit - charged else { throw Failure.budget }
+            let road = try V15FaceRoadGPU(pack: source.face, id: id, device: device,
+                color: .rgba16Float, depth: depth, limit: model.gpuBufferModel, deriveContact: true)
+            guard let contact = road.takeDerivedContact() else { throw Failure.identity }
+            let context = try source.flat.load(id, .context)
+            let foundation = try source.flat.load(id, .foundation)
+            let pair = try ownership.prepareSurface(source: source, road: road.receipt,
+                contact: contact, context: context, foundation: foundation)
+            let remaining = model.gpuBufferModel - road.allocatedBytes
+            let ground = try V15FlatLayerGPU(layer: context, device: device, limit: remaining)
+            let pads = try V15FlatLayerGPU(layer: foundation, device: device, limit: remaining - ground.bytes)
+            let gpu = road.allocatedBytes + ground.bytes + pads.bytes
+            let n = pair.physics
+            guard MemoryLayout<NYCGroundTriangle>.stride == 36 else { throw Failure.identity }
+            var tris = [NYCGroundTriangle](repeating: NYCGroundTriangle(), count: n.contactTriangles)
+            _ = tris.withUnsafeMutableBytes { contact.copyBytes(to: $0) }
+            let boxes = n.boxes.map { NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw) }
+            let air = n.air.map { NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
+                halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY) }
+            guard V8PhysicsBridge.installComplete(world:w,id:id,boxes:boxes,triangles:tris,air:air,surveyed:true)
+                else { throw Failure.identity }
+            let r = nyc_world_physics_memory(w,id.x,id.z)
+            let resident = gpu + Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+            let staging = n.stagingBytes + contact.count + boxes.count * MemoryLayout<NYCObstacle>.stride
+                + air.count * MemoryLayout<NYCAirObstacle>.stride
+            guard r.present != 0, r.groundCount == UInt32(n.contactTriangles),
+                  resident <= model.finalBytes, resident + staging <= request else { throw Failure.budget }
+            charged += resident
+            staged.append(Resident(road:road,context:ground,foundation:pads,visual:pair.visual))
+        }
+        let instances = try ownership.facadeInstances(staged.map(\.visual))
+        guard !instances.isEmpty, let buffer = instances.withUnsafeBytes({ p -> MTLBuffer? in
+            guard let base = p.baseAddress else { return nil }
+            return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+        }), V15MetalBufferCharge.bytes(buffer) <= limit - charged else { throw Failure.allocation }
+        nyc_world_reset_walk(w,0)
+        var y = 0.0
+        guard nyc_world_actor_ground(w,5,50,&y) == 2, y.isFinite,
+              nyc_world_probe_drive(w,5,50).ready != 0 else { throw Failure.identity }
+        world = w; cells = staged; pipeline = states; buildings = buffer
+        count = instances.count / 3
+        committed = true
+    }
+    deinit { nyc_world_destroy(world) }
+
+    func camera(input: V10MobilityState, dt: Double, aspect: Float) throws -> (SIMD4<Float>, SIMD4<Float>) {
+        let yaw = Double(input.yaw), c = cos(yaw), s = sin(yaw)
+        let v = input.input
+        accumulator += min(max(dt,0),0.1)
+        while accumulator >= 1.0/60 {
+            nyc_world_walk_step(world,v.x*c+v.y*s,-v.x*s+v.y*c,1.0/60)
+            accumulator -= 1.0/60
+        }
+        let p = nyc_world_stats(world)
+        var height = 0.0
+        guard nyc_world_actor_ground(world,p.x,p.z,&height) == 2, height.isFinite else { throw Failure.identity }
+        return (.init(Float(p.x),Float(p.z),aspect,input.yaw),
+                .init(2,Float(height),-1.65,V14CameraPitch.encode(input.viewPitch,legacy:false)))
+    }
+
+    func shadow(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, environment: V9Environment) throws {
+        for cell in cells {
+            _ = try pipeline.drawRoadShadow(cell.road,encoder:encoder,params:params,environment:environment)
+            _ = try pipeline.drawFlatShadow(cell.context,encoder:encoder,params:params,environment:environment)
+            _ = try pipeline.drawFlatShadow(cell.foundation,encoder:encoder,params:params,
+                                             environment:environment,selected:cell.visual.padRuns)
+        }
+    }
+
+    func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>) throws {
+        for cell in cells {
+            _ = try pipeline.drawRoad(cell.road,encoder:encoder,params:params,mode:mode)
+            _ = try pipeline.drawFlat(cell.context,encoder:encoder,params:params,mode:mode)
+            _ = try pipeline.drawFlat(cell.foundation,encoder:encoder,params:params,mode:mode,
+                                      selected:cell.visual.padRuns)
+        }
+    }
+}

@@ -1,3 +1,30 @@
 # V15 Batch 01 — primary material shader compatibility
 
 The frozen city diagnostic shader is not a substitute for production visual quality. The primary static vertex shader now shares a single projection/triangle-normal/color function between the existing expanded format and the new compact gathers. The road adapter feeds the original StaticOut including packed-normal fallback, UV validity and per-face material ID to nycV11MaterialFragment; flat indexed layers manually gather primitive corners for the original face-normal calculation, rather than changing to screen derivative normals. The new HDR pipeline adapter shares one encoded material table and binds the existing resident buffers without expanding geometry. Its caller must still supply the existing environmental/shadow/road texture bindings, native owner receipts and exclusion of old overlapping geometry. No default game-world switch or pixel parity claim is made. Main-world terrain boundary alignment, old non-ground structure/fixture reconciliation, shadow caster integration and Apple visual comparison remain explicit gates.
+
+## First-person primary surface review
+
+The NativeRC launch argument `--nyc-v15-primary-surface` selects a bounded walk using NYCV8Renderer. Drag the left half to walk and the right half to turn and pitch. The HUD shows the native ground height in NAVD88 metres and local Z after a completed GPU frame. The fixed nine cells cover X and Z from −64 to 128 metres. The player starts at (5, 50) facing decreasing Z. No city checkpoint or normal scene acceptance receipt is produced by walking here.
+
+The primary surface uses the original HDR, shadow, facade and material pipelines. Geometry and collision share the same verified compact road pages. Verify the foundation, native ground and air memberships, and building dimensions before staging a cell. Both passes use the same pad ranges and exclude the diagnostic building triangles. The 48-byte instances retain the original facade style and use one floor datum across setbacks. A failed preparation drops the private native world. There is no dynamic region replacement or boundary transition.
+
+This is an opt-in subset. The default city is unchanged. Legacy road strips, unresolved massing, unclassified scenery including vertical curb sides and landmarks, street anchors, and region transitions still require reconciliation. The review excludes other city layers and actors. It cannot certify whole-world coverage, Apple GPU output, frame cadence or device memory.
+
+### Reproduce
+
+Use the five original GitHub Actions ZIPs named by artifact ID in a clean staging directory. Producer runs and archive digests are pinned in Tools/CI/stage-v15-primary-surface.py. Use Python 3.11 or newer. The stage command refuses to overwrite a NativeWorld directory.
+
+    python3 Tools/CI/stage-v15-primary-surface.py /path/to/archives Build/NativeWorld
+    python3 Tools/WorldCompiler/prepare-app-icon.py
+    xcodegen generate --spec project.yml
+
+With an available iOS simulator, use the NYCV10UI scheme in NativeRC and run V15PrimarySurfaceUITests/testPrimaryWalk. This checks the completion-backed spawn height and movement. No IPA is needed.
+
+For the Linux data test, compile PrimaryOwnershipHarness with the source list in v15-primary-ownership-runtime.yml. Run it with the staged directories below. Export is optional and for tests only.
+
+    W=Build/NativeWorld
+    NYC_SURFACE_EXPORT=/tmp/v15-joined /tmp/v15-primary-ownership "$W/V15Ownership/ownership.json" "$W" "$W/V15FrozenUrban" "$W/V15FrozenStaging/receipt.json"
+    g++ -std=c++20 -O2 -fsanitize=address,undefined Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15FrozenSeamMovement.cpp -o /tmp/v15-seams
+    /tmp/v15-seams /tmp/v15-joined
+
+Local Linux results with the pinned inputs covered 81 cells, 5,146,427 road triangles, 3,250,896 contact triangles and 294 unique building components. The 1,050-step walk covered 72.275 m from 22.970 to 21.771 m. On 144 cardinal boundaries, 125 supported the two-way trial and 19 had no sampled clear corridor. Those 19 remain under review. The longest connected set of local seam tests does not establish arbitrary routes through the district.

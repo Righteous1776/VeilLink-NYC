@@ -179,6 +179,35 @@ WalkResult cross(const Edge& e,double tangent,const Cell& from,const Cell& to,do
     remove(w.get(),to);
     return {distance,maxJump,first+second};
 }
+// Same observer, nine-cell footprint and fixed timestep as the primary
+// renderer's first-person surface review. Unlike short seam probes, this
+// must travel continuously through a block on the original city axes.
+void walkPrimaryDistrict(const std::filesystem::path& root){
+    auto world=worldAt({5,50});
+    for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z)
+        install(world.get(),load(root,{x,z}));
+    auto* w=world.get();
+    nyc_world_reset_walk(w,0);
+    double start=0;
+    require(nyc_world_actor_ground(w,5,50,&start)==2&&nyc_world_probe_drive(w,5,50).ready,
+            "primary spawn not supported");
+    double last=start,largest=0;
+    for(int frame=0;frame<1050;++frame){
+        nyc_world_walk_step(w,0,-1,1.0/60);
+        const auto p=nyc_world_stats(w);
+        const auto walk=nyc_world_walk_stats(w);
+        double y=0;
+        require(nyc_world_actor_ground(w,p.x,p.z,&y)==2&&walk.ready&&
+                std::abs(walk.groundY-y)<0.001,"primary observer support mismatch");
+        largest=std::max(largest,std::abs(y-last));
+        last=y;
+    }
+    const auto p=nyc_world_stats(w);
+    require(std::abs(p.x-5)<0.01&&p.z < -20&&start-last>1&&largest<=0.350001,
+            "primary walk distance, relief or step");
+    std::cout<<"PRIMARY WALK PASS distance="<<50-p.z<<" startY="<<start<<" endY="<<last
+             <<" maxStep="<<largest<<"\n";
+}
 size_t largestComponent(const std::map<Key,std::set<Key>>& graph){
     std::set<Key> visited;size_t largest=0;
     for(const auto& [k,neighbors]:graph){
@@ -200,6 +229,7 @@ int main(int argc,char**argv){
     try{
         require(argc==2,"complete resource root");
         const std::filesystem::path root=argv[1];
+        walkPrimaryDistrict(root);
         std::map<Key,std::set<Key>> graph;
         for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)graph[{x,z}]={};
         int tested=0,supported=0,held=0,walks=0;
