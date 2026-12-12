@@ -3,6 +3,9 @@ import SwiftUI
 struct V15PlayPanel: View {
     @ObservedObject var model: V15PlayModel
     let chinese: Bool
+    let controller: Bool
+    let padPulse: V15TourPadPulse
+    @Binding var showRailDistrict: Bool
     let close: () -> Void
     let canPreviewWalk: Bool
     let showWalk: () -> Void
@@ -12,7 +15,8 @@ struct V15PlayPanel: View {
     @State private var search = ""
     @State private var expandedTour: String?
     @State private var showCancel = false
-    @State private var showRailDistrict = false
+    @State private var focus = V15TourPadFocus()
+    @State private var padCancelArmed = false
 
     private var accent: Color { .yellow }
     private func tr(_ english: String, _ zh: String) -> String {
@@ -24,13 +28,18 @@ struct V15PlayPanel: View {
             header
             Divider()
             if let snapshot = model.snapshot, let catalog = model.catalog {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        explore(snapshot, catalog: catalog)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            explore(snapshot, catalog: catalog)
+                        }
+                        .padding(16)
+                        .frame(maxWidth: 760)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(16)
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
+                    .onChange(of: focus.id) { id in
+                        if controller, let id { reader.scrollTo(id, anchor: .center) }
+                    }
                 }
             } else {
                 VStack(spacing: 10) {
@@ -44,11 +53,28 @@ struct V15PlayPanel: View {
                 .padding()
                 .frame(maxHeight: .infinity)
             }
+            if controller { padHelp }
             footer
         }
         .background(Color(white: 0.09).ignoresSafeArea())
         .foregroundColor(.white)
         .accessibilityIdentifier("nyc.v15.play.panel")
+        .onChange(of: padPulse) { pulse in
+            guard controller, !showRailDistrict, let key = pulse.key else { return }
+            handlePad(key)
+        }
+        .onChange(of: controller) { active in
+            padCancelArmed = false
+            if active { reconcileFocus() }
+        }
+        .onChange(of: tourFilter) { _ in reconcileFocus() }
+        .onChange(of: tourOrder) { _ in reconcileFocus() }
+        .onChange(of: search) { _ in reconcileFocus() }
+        .onChange(of: model.snapshot) { _ in
+            padCancelArmed = false
+            reconcileFocus()
+        }
+        .onAppear { reconcileFocus() }
         .fullScreenCover(isPresented:$showRailDistrict){V15RailPanel(chinese:chinese)}
         .confirmationDialog(tr("Cancel current exploration?", "取消当前探索？"),
                             isPresented: $showCancel, titleVisibility: .visible) {
@@ -57,6 +83,86 @@ struct V15PlayPanel: View {
             }
             Button(tr("Keep exploring", "继续探索"), role: .cancel) {}
         }
+    }
+
+    private func browsedRows() -> [V15PlayTour] {
+        guard let catalog = model.catalog, let snapshot = model.snapshot else { return [] }
+        return V15TourBrowse(filter: tourFilter, order: tourOrder, search: search)
+            .results(in: catalog, completed: Set(snapshot.profile.activity.completed))
+    }
+
+    private func reconcileFocus() {
+        focus.reconcile(browsedRows())
+    }
+
+    private func cycle<T: Equatable>(_ values: [T], _ value: T, delta: Int) -> T {
+        guard !values.isEmpty, let index = values.firstIndex(of: value) else { return value }
+        return values[(index + delta + values.count) % values.count]
+    }
+
+    private func handlePad(_ key: V15TourPadKey) {
+        if key == .back {
+            if padCancelArmed { padCancelArmed = false }
+            else { close() }
+            return
+        }
+        if key == .rail {
+            padCancelArmed = false
+            showRailDistrict = true
+            return
+        }
+        guard let snapshot = model.snapshot else { return }
+        if key != .details { padCancelArmed = false }
+        let rows = browsedRows()
+        focus.reconcile(rows)
+        switch key {
+        case .up: focus.move(-1, rows: rows)
+        case .down: focus.move(1, rows: rows)
+        case .left: tourFilter = cycle(V15TourFilter.allCases, tourFilter, delta: -1)
+        case .right: tourFilter = cycle(V15TourFilter.allCases, tourFilter, delta: 1)
+        case .lb: tourOrder = cycle(V15TourOrder.allCases, tourOrder, delta: -1)
+        case .rb: tourOrder = cycle(V15TourOrder.allCases, tourOrder, delta: 1)
+        case .confirm:
+            if let next = snapshot.nextLandmark { navigate(next) }
+            else if let tour = focus.selected(rows),
+                    !snapshot.profile.activity.completed.contains(tour.id),
+                    snapshot.profile.activity.active == nil,
+                    !snapshot.profile.activity.wellbeing.requiresRestart {
+                model.beginTour(tour.id)
+            }
+        case .details:
+            if snapshot.profile.activity.active != nil {
+                if padCancelArmed {
+                    padCancelArmed = false
+                    model.cancelTour()
+                } else { padCancelArmed = true }
+            } else if let tour = focus.selected(rows) {
+                expandedTour = expandedTour == tour.id ? nil : tour.id
+            }
+        case .walk:
+            if snapshot.nextLandmark != nil && canPreviewWalk { showWalk() }
+        case .back, .rail: break
+        }
+    }
+
+    private var padHelp: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(tr("↑ ↓ Select  ·  ← → Filter  ·  LB/RB Sort", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序"))
+            if padCancelArmed {
+                Text(tr("Press X again to cancel tour; B to keep it.", "再按 X 取消探索；B 保留探索。"))
+                    .foregroundColor(.orange)
+            } else if model.snapshot?.nextLandmark != nil {
+                Text(tr("A Road waypoint · Y Walk · X Cancel · B Back", "A 车行路点 · Y 步行 · X 取消 · B 返回"))
+            } else {
+                Text(tr("A Start · X Details · B Back · Menu Rail lab", "A 开始 · X 详情 · B 返回 · 菜单键 铁路试验区"))
+            }
+        }
+        .font(.caption2.bold())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.06))
+        .accessibilityIdentifier("nyc.v15.play.padHelp")
     }
 
     private var header: some View {
@@ -180,6 +286,9 @@ struct V15PlayPanel: View {
                     itinerary(tour)
                 }
             }
+            .id(tour.id)
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .stroke(controller && focus.id == tour.id ? accent : Color.clear, lineWidth: 2))
         }
         if rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
