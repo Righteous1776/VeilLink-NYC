@@ -1,0 +1,3 @@
+# V15 final primary vegetation
+
+Replay the 133 original district tree placements against the pinned final street alignment. Accept only its 49 admitted trees, preserve all three original LOD templates and the original full mip atlas, and retain the exact two-meter trunk solid plus cross-cell collision memberships. The other 84 trees stay held; raised roots are not flattened. The compiler checks source placement, unchanged horizontal transform, tint, LOD identity and root geometry. The review pack does not activate the production world, introduce canopy collision, or produce an IPA. Native and Apple acceptance remain separate.
