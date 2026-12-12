@@ -70,12 +70,23 @@ struct V15PavilionMap:View {
                     for point in route.points.dropFirst(){line.addLine(to:project(point.x,point.z))}
                     context.stroke(line,with:.color(.black.opacity(0.85)),style:StrokeStyle(lineWidth:4,lineCap:.round,lineJoin:.round))
                     context.stroke(line,with:.color(.yellow),style:StrokeStyle(lineWidth:2,lineCap:.round,lineJoin:.round,dash:[4,2]))
+                    if let progress=V15IndoorRouteProgress(path:route,position:.init(x:state.x,z:state.z)),
+                       !progress.reached, progress.segmentCount>1 {
+                        let next=project(progress.nextPoint.x,progress.nextPoint.z)
+                        let marker=Path(ellipseIn:CGRect(x:next.x-3,y:next.y-3,width:6,height:6))
+                        context.fill(marker,with:.color(.yellow))
+                        context.stroke(marker,with:.color(.black),lineWidth:1)
+                    }
                 }
                 let player=project(state.x,state.z)
                 context.fill(Path(ellipseIn:CGRect(x:player.x-3,y:player.y-3,width:6,height:6)),with:.color(.white))
 
                 let tour=V15PavilionTour(completed:completed,room:state.room)
-                if let target=state.courtGrid?.entry ?? state.hospitalGrid?.entry ?? (state.hospitalRoom==nil ? (state.directRetail ? state.navigation?.entry:tour.mapTarget(in:state)):nil){
+                let fallback=state.courtGrid?.entry ?? state.hospitalGrid?.entry ?? (state.hospitalRoom==nil ? (state.directRetail ? state.navigation?.entry:tour.mapTarget(in:state)):nil)
+                // The ring must identify the chosen route destination, not an
+                // unrelated default pavilion stop or ward entrance.
+                let destination=route.flatMap{$0.points.last}.map{CGPoint(x:$0.x,y:$0.z)} ?? fallback.map{CGPoint(x:$0.x,y:$0.y)}
+                if let target=destination{
                     let p=project(target.x,target.y)
                     let ring=Path(ellipseIn:CGRect(x:p.x-6,y:p.y-6,width:12,height:12))
                     context.stroke(ring,with:.color(.black),lineWidth:4)
