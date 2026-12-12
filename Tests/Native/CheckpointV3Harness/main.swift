@@ -90,3 +90,50 @@ precondition(try! JSONDecoder().decode(V12CheckpointState.self,from:indoorBytes)
 indoorState.interior?.x=99
 precondition(!indoorState.valid)
 print("V13 indoor checkpoint bounds and roundtrip PASS")
+
+let roadRoot=root.appendingPathComponent("RoadFleet",isDirectory:true)
+let roadStore=V12CheckpointStore(folder:roadRoot,build:build)
+roadStore.activate(session:session)
+var traffic=V12TrafficCheckpoint(tick:0,turns:0,cursor:0,nextID:1,junctionCursor:0,target:0,cars:[])
+traffic.roadPolicy = .init(schema:1,legacyFleetEnabled:1,roadFamilyMask:30)
+let roadActors=V12ActorCheckpoint(traffic:traffic,pedestrians:nil,elapsed:0)
+func roadState(_ family:UInt32,revision:UInt32=1,mask:UInt32=30,speed:Double=3)->V12CheckpointState{
+    var motion=sedanMotion
+    motion.road = .init(schema:1,family:family,profileRevision:revision)
+    var actors=roadActors
+    var policyTraffic=actors.traffic
+    policyTraffic.roadPolicy = .init(schema:1,legacyFleetEnabled:1,roadFamilyMask:mask)
+    actors = .init(traffic:policyTraffic,pedestrians:nil,elapsed:0)
+    return .init(observer:.init(x:15,z:30,yaw:0),mode:"sedan",heading:0,speed:speed,
+        altitude:0,firstPerson:false,tick:121,timeMode:"cycle",weatherMode:"rain",
+        weatherPhase:"rain",cycleElapsed:2,weatherElapsed:2,cloud:0.4,rain:0.3,
+        fog:0.2,water:0.1,actors:actors,motion:motion)
+}
+for family:UInt32 in 1...4{
+    let saved=roadState(family)
+    precondition(saved.valid && saved.requiresRoadPack && saved.roadMask==30)
+    let decoded=try JSONDecoder().decode(V12CheckpointState.self,from:JSONEncoder().encode(saved))
+    precondition(decoded==saved)
+    roadStore.submit(session:session,epoch:1,frameID:UInt64(family),state:saved)
+    precondition(roadStore.load()?.state==saved)
+}
+precondition(!roadState(1,revision:2).valid)
+precondition(!roadState(5).valid)
+precondition(!roadState(2,mask:2).valid)
+precondition(!roadState(4,speed:100).valid)
+let parkedRoad=V12ParkedSedan(x:20,z:30,y:3,heading:0,family:3)
+let parkedRoadState=V12CheckpointState(observer:.init(x:15,z:30,yaw:0,parked:parkedRoad),
+    mode:"walk",heading:0,speed:0,altitude:0,firstPerson:false,tick:122,timeMode:"cycle",
+    weatherMode:"rain",weatherPhase:"rain",cycleElapsed:2,weatherElapsed:2,
+    cloud:0.4,rain:0.3,fog:0.2,water:0.1,actors:roadActors)
+precondition(parkedRoadState.valid && parkedRoadState.requiresRoadPack)
+var missingPolicy=parkedRoadState
+missingPolicy.actors=nil
+precondition(!missingPolicy.valid)
+roadStore.submit(session:session,epoch:1,frameID:5,state:parkedRoadState)
+precondition(roadStore.load()?.state==parkedRoadState)
+let newSession=UUID().uuidString
+roadStore.activate(session:newSession)
+precondition(roadStore.load()?.state.observer.parked?.roadFamily==3)
+precondition(state.valid && !state.requiresRoadPack && decodedMotion.road==nil)
+print("V15 road-family V3 identity, mask, version, legacy and parked disk roundtrip PASS")
