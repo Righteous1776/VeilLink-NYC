@@ -66,6 +66,7 @@ final class V15IndoorGuideModel:ObservableObject{
         let court:Bool
     }
     @Published private(set) var route:V15IndoorPath?
+    @Published private(set) var progress:V15IndoorRouteProgress?
     @Published private(set) var target:V15IndoorGuideTarget?
     @Published private(set) var unavailable=false
     private var grid:V15IndoorRouteGrid?
@@ -80,6 +81,7 @@ final class V15IndoorGuideModel:ObservableObject{
     }
     func clear(){
         if route != nil{route=nil}
+        if progress != nil{progress=nil}
         if target != nil{target=nil}
         if unavailable{unavailable=false}
         grid=nil;key=nil;lastStart=nil;lastGoal=nil;manual=nil;lastBasket=0
@@ -91,6 +93,8 @@ final class V15IndoorGuideModel:ObservableObject{
             key=nextKey
             grid=try? V15IndoorRouteGrid(bounds:state.floorPlan().bounds,resolution:state.courtActive ? 0.5:state.hospitalRoom == nil ? 0.25:0.125,clear:state.clear)
             lastStart=nil;lastGoal=nil;manual=nil
+            if route != nil{route=nil}
+            if progress != nil{progress=nil}
         }
         let retail=state.room == .cafe && state.sourceLayout==15
         if retail && basket>lastBasket{manual=nil;lastGoal=nil}
@@ -143,20 +147,31 @@ final class V15IndoorGuideModel:ObservableObject{
         }
         guard let goal,let grid else{
             if route != nil{route=nil}
+            if progress != nil{progress=nil}
+            lastStart=nil;lastGoal=nil
             unavailable=goal != nil
             return
         }
         let start=V15IndoorPoint(x:state.x,z:state.z)
-        if lastGoal==goal,let lastStart,lastStart.distance(start)<0.16{return}
+        if lastGoal==goal,let lastStart,lastStart.distance(start)<0.16{
+            updateProgress(at:start)
+            return
+        }
         lastStart=start;lastGoal=goal
         do{
             let next=try V15IndoorRouteSolver.route(grid:grid,from:start,to:goal,clear:state.clear)
             if route != next{route=next}
+            updateProgress(at:start)
             if unavailable{unavailable=false}
         }catch{
             if route != nil{route=nil}
+            if progress != nil{progress=nil}
             if !unavailable{unavailable=true}
         }
+    }
+    private func updateProgress(at position:V15IndoorPoint){
+        let next=route.flatMap{V15IndoorRouteProgress(path:$0,position:position)}
+        if progress != next{progress=next}
     }
 }
 struct V15IndoorGuideView:View{
@@ -174,13 +189,24 @@ struct V15IndoorGuideView:View{
                 HStack(spacing:4){
                     Image(systemName:target.symbol).foregroundColor(.yellow)
                     Text(target.title(chinese:chinese)).font(.caption2.bold())
-                    if let route=guide.route{
-                        Text(route.distance<0.5 ? (chinese ? "已到达":"Here"):"\(Int(ceil(route.distance))) m")
+                    if let progress=guide.progress{
+                        Text(progress.reached ? (chinese ? "已到达":"Here"):"~\(Int(ceil(progress.remaining))) m")
                             .font(.caption2.monospacedDigit())
                     }else if guide.unavailable{
                         Text(chinese ? "无可达路线":"No route").font(.caption2)
                             .foregroundColor(.orange)
                     }
+                }
+                if let progress=guide.progress, !progress.reached {
+                    HStack(spacing:4){
+                        Image(systemName:bendSymbol(progress.upcomingBend))
+                            .foregroundColor(.yellow)
+                        Text(bendText(progress))
+                            .font(.system(size:10,weight:.medium))
+                            .lineLimit(2)
+                    }
+                    .foregroundColor(.white)
+                    .accessibilityIdentifier("nyc.v15.interior.next")
                 }
                 if courtActive{choice(.courtReturn)}
                 else if let room=careRoom{
@@ -200,6 +226,25 @@ struct V15IndoorGuideView:View{
             .padding(6)
             .background(Color.black.opacity(0.72),in:RoundedRectangle(cornerRadius:8))
             .accessibilityIdentifier("nyc.v15.interior.guide")
+        }
+    }
+    private func bendSymbol(_ bend:V15IndoorRouteProgress.Bend?)->String{
+        switch bend{
+        case .left:return "arrow.turn.up.left"
+        case .right:return "arrow.turn.up.right"
+        case .reverse:return "arrow.uturn.down"
+        case .straight:return "arrow.up"
+        case nil:return "location.circle"
+        }
+    }
+    private func bendText(_ progress:V15IndoorRouteProgress)->String{
+        let distance="~"+String(Int(ceil(progress.nextDistance)))+" m"
+        switch progress.upcomingBend{
+        case .left:return chinese ? distance+" 后沿路线左转":distance+" then turn left along path"
+        case .right:return chinese ? distance+" 后沿路线右转":distance+" then turn right along path"
+        case .reverse:return chinese ? distance+" 后沿路线折返":distance+" then reverse along path"
+        case .straight:return chinese ? distance+" 后继续沿路线":distance+" then continue along path"
+        case nil:return chinese ? "沿黄线前往目标 · "+distance:"Follow yellow path · "+distance
         }
     }
     private func choice(_ target:V15IndoorGuideTarget)->some View{
