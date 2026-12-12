@@ -55,4 +55,39 @@ do {
                                  position:.init(x:0.1,z:0))?.nextDistance==0.9,"small motion updates next distance")
 }
 
+
+
+do {
+    let choices = ["shelf", "checkout", "exit"]
+    check(V15IndoorChoiceCycle.next(in:choices,current:"shelf",delta:1)=="checkout","next room destination")
+    check(V15IndoorChoiceCycle.next(in:choices,current:"exit",delta:1)=="shelf","wrap forward")
+    check(V15IndoorChoiceCycle.next(in:choices,current:"shelf",delta:-1)=="exit","wrap backward")
+    check(V15IndoorChoiceCycle.next(in:choices,current:"retired",delta:1)=="shelf","stale target forward")
+    check(V15IndoorChoiceCycle.next(in:choices,current:nil,delta:-1)=="exit","missing target backward")
+    check(V15IndoorChoiceCycle.next(in:["only"],current:"only",delta:1)==nil,"single target not cycled")
+    check(V15IndoorChoiceCycle.next(in:[String](),current:nil,delta:1)==nil,"empty room")
+    check(V15IndoorChoiceCycle.next(in:choices,current:"shelf",delta:2)==nil,"invalid direction")
+    var pad=V15IndoorPadGate()
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:true)==nil,"held on entry rejected")
+    check(pad.poll(left:false,right:false,other:false,neutral:false,eligible:true)==nil,"analog not neutral")
+    check(pad.poll(left:false,right:true,other:false,neutral:false,eligible:true)==nil,"still disarmed")
+    _=pad.poll(left:false,right:false,other:false,neutral:true,eligible:true)
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:true) == -1,"left edge")
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:true)==nil,"hold not repeated")
+    check(pad.poll(left:false,right:true,other:false,neutral:false,eligible:true)==nil,"direction change requires release")
+    _=pad.poll(left:false,right:false,other:false,neutral:true,eligible:true)
+    check(pad.poll(left:false,right:true,other:false,neutral:false,eligible:true)==1,"right edge")
+    check(pad.poll(left:true,right:true,other:false,neutral:false,eligible:true)==nil,"conflicting direction")
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:true)==nil,"chord release not accepted")
+    _=pad.poll(left:false,right:false,other:false,neutral:true,eligible:true)
+    check(pad.poll(left:true,right:false,other:true,neutral:false,eligible:true)==nil,"unrelated button chord")
+    _=pad.poll(left:false,right:false,other:false,neutral:true,eligible:true)
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:false)==nil,"modal resets gate")
+    check(pad.poll(left:true,right:false,other:false,neutral:false,eligible:true)==nil,"resume held rejected")
+    _=pad.poll(left:false,right:false,other:false,neutral:true,eligible:true)
+    check(pad.poll(left:false,right:true,other:false,neutral:false,eligible:true)==1,"resume neutral rearmed")
+    pad.reset()
+    check(pad.poll(left:false,right:true,other:false,neutral:false,eligible:true)==nil,"room or hardware reset")
+}
+
 print("V15 interior collision-aware path guidance passed")
