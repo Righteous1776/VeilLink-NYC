@@ -7,7 +7,10 @@ struct V15PlayPanel: View {
     let canPreviewWalk: Bool
     let showWalk: () -> Void
     let navigate: (V15PlayLandmark) -> Void
-    @State private var multiStopOnly = false
+    @State private var tourFilter: V15TourFilter = .all
+    @State private var tourOrder: V15TourOrder = .catalog
+    @State private var search = ""
+    @State private var expandedTour: String?
     @State private var showCancel = false
     @State private var showRailDistrict = false
 
@@ -167,16 +170,127 @@ struct V15PlayPanel: View {
             .padding(12)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
         }
-        Toggle(tr("Multi-stop tours only", "仅多站探索"), isOn: $multiStopOnly)
-            .font(.caption)
-            .tint(accent)
-        ForEach(catalog.tours.filter { !multiStopOnly || $0.landmarks.count > 1 }) { tour in
-            tourRow(tour, profile: profile)
+        let rows = V15TourBrowse(filter: tourFilter, order: tourOrder, search: search)
+            .results(in: catalog, completed: Set(profile.activity.completed))
+        browseControls(count: rows.count, total: catalog.tours.count)
+        ForEach(rows) { tour in
+            VStack(alignment: .leading, spacing: 4) {
+                tourRow(tour, profile: profile)
+                if expandedTour == tour.id {
+                    itinerary(tour)
+                }
+            }
         }
-        if catalog.tours.isEmpty {
-            Text(tr("No verified atlas landmarks available.", "当前没有可用的已载入地图地标。"))
+        if rows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(catalog.tours.isEmpty
+                     ? tr("No loaded atlas landmarks available.", "暂无已载入地图地标。")
+                     : tr("No matching activities.", "没有匹配的活动。"))
+                    .foregroundColor(.secondary)
+                if !catalog.tours.isEmpty {
+                    Button(tr("Clear filters", "清除筛选")) {
+                        tourFilter = .all
+                        search = ""
+                        tourOrder = .catalog
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
+    private func filterTitle(_ filter: V15TourFilter) -> String {
+        switch filter {
+        case .all: return tr("All", "全部")
+        case .available: return tr("Available", "未完成")
+        case .completed: return tr("Completed", "已完成")
+        case .multiStop: return tr("Multi-stop", "多站")
+        }
+    }
+
+    private func orderTitle(_ order: V15TourOrder) -> String {
+        switch order {
+        case .catalog: return tr("Catalog", "默认")
+        case .shortest: return tr("Shortest estimate", "估算距离最短")
+        case .mostStops: return tr("Most stops", "地点最多")
+        case .reward: return tr("Reward", "积分最多")
+        }
+    }
+
+    private func browseControls(count: Int, total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField(tr("Search places or tours", "搜索地标或路线"), text: $search)
+                    .textFieldStyle(.plain)
+                    .accessibilityIdentifier("nyc.v15.play.search")
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .accessibilityLabel(tr("Clear search", "清空搜索"))
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            Picker(tr("Activities", "活动筛选"), selection: $tourFilter) {
+                ForEach(V15TourFilter.allCases, id: \.self) { filter in
+                    Text(filterTitle(filter)).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("nyc.v15.play.filter")
+            HStack {
+                Text("\(count)/\(total) " + tr("activities", "项活动"))
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(.secondary)
+                Spacer()
+                Menu {
+                    ForEach(V15TourOrder.allCases, id: \.self) { order in
+                        Button {
+                            tourOrder = order
+                        } label: {
+                            if tourOrder == order {
+                                Label(orderTitle(order), systemImage: "checkmark")
+                            } else {
+                                Text(orderTitle(order))
+                            }
+                        }
+                    }
+                } label: {
+                    Label(orderTitle(tourOrder), systemImage: "arrow.up.arrow.down")
+                        .font(.caption.bold())
+                }
+                .accessibilityIdentifier("nyc.v15.play.sort")
+            }
+        }
+    }
+
+    private func itinerary(_ tour: V15PlayTour) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(tour.landmarks.enumerated()), id: \.element.sourceID) { index, landmark in
+                HStack {
+                    Text("\(index + 1)")
+                        .font(.caption.monospacedDigit().bold())
+                        .foregroundColor(accent)
+                    Text(landmark.title).font(.caption)
+                    Spacer()
+                    if index > 0 {
+                        let distance = tour.landmarks[index - 1].distance(to: landmark)
+                        Text("~\(Int(distance.rounded())) m")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            Text(tr("Straight-line distances between stops; excludes travel to the first stop. Check the walking preview after starting.",
+                    "地点间直线距离，不包含前往首站的距离。开始后可核算步行路线。"))
+                .font(.caption2)
                 .foregroundColor(.secondary)
         }
+        .padding(10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityIdentifier("nyc.v15.play.itinerary." + tour.id)
     }
 
     private func tourRow(_ tour: V15PlayTour, profile: V15PlayProfile) -> some View {
@@ -193,6 +307,15 @@ struct V15PlayPanel: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
+            Button {
+                expandedTour = expandedTour == tour.id ? nil : tour.id
+            } label: {
+                Image(systemName: expandedTour == tour.id ? "chevron.up" : "chevron.down")
+                    .frame(minWidth: 36, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tr("Tour details", "路线详情"))
+            .accessibilityIdentifier("nyc.v15.play.details." + tour.id)
             Text("+\(tour.reward)").font(.caption.monospacedDigit()).foregroundColor(accent)
             Button(completed ? tr("Done", "已完成") : tr("Start", "开始")) {
                 model.beginTour(tour.id)
