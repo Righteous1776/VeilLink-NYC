@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import UIKit
 import Darwin
 import MetalKit
@@ -2330,6 +2331,68 @@ private struct NYCV8MetalView: UIViewRepresentable {
     }
 }
 
+// Optional graded district receipts. Never infer grade from a box bottom:
+// upper setback tiers share the same offset as the ground-floor component.
+private struct V15FacadeGrades {
+    private struct Manifest: Decodable {
+        let schema, status, sourceMassingSHA256, componentReceiptSHA256: String
+        let components, recordBytes, componentReceiptBytes: Int
+    }
+    private struct Component: Decodable {
+        let id: UInt32
+        let offsetY: Float
+        let translatedSHA256: String
+    }
+    private var components = [UInt32: Component]()
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(directory: URL) throws {
+        let root = directory.appendingPathComponent("Massing")
+        func read(_ name: String, limit: Int) throws -> Data {
+            let url = root.appendingPathComponent(name)
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= limit else { throw V8PackError.invalid("Facade receipt size") }
+            return try Data(contentsOf: url)
+        }
+        let decoder = JSONDecoder()
+        let m = try decoder.decode(Manifest.self, from: read("massing.json", limit: 8 << 20))
+        let data = try read("components.json", limit: 32 << 20)
+        guard m.schema == "nyc-v15-source-massing.v1", m.status == "candidate-not-active",
+              m.sourceMassingSHA256 == "bc8ebcdac956814e853dc72677480abd8b871bc71510843c5ca23dab0dc9da65",
+              m.recordBytes == 48, m.componentReceiptBytes == data.count,
+              Self.digest(data) == m.componentReceiptSHA256 else {
+            throw V8PackError.invalid("Facade receipt provenance")
+        }
+        let rows = try decoder.decode([Component].self, from: data)
+        guard rows.count == m.components, !rows.isEmpty else { throw V8PackError.invalid("Facade count") }
+        for row in rows {
+            guard row.id <= 0xffffff, row.offsetY.isFinite, abs(row.offsetY) <= 1000,
+                  row.translatedSHA256.utf8.count == 64, components[row.id] == nil else {
+                throw V8PackError.invalid("Facade component")
+            }
+            components[row.id] = row
+        }
+    }
+
+    func apply(to instances: inout [SIMD4<Float>]) {
+        for i in stride(from: 0, to: instances.count, by: 3) {
+            let c = instances[i], d = instances[i+1], info = instances[i+2]
+            let id = UInt32(info.x)
+            guard let row = components[id], row.offsetY != 0, c.w < 6 else { continue }
+            // Reconstruct the compiler's little-endian II8fIf record on Apple silicon.
+            let words: [UInt32] = [id, UInt32(c.w), c.x.bitPattern, c.y.bitPattern, c.z.bitPattern,
+                d.x.bitPattern, d.y.bitPattern, d.z.bitPattern, d.w.bitPattern, info.y.bitPattern,
+                UInt32(info.z), info.w.bitPattern]
+            guard words.withUnsafeBytes({ Self.digest(Data($0)) }) == row.translatedSHA256 else { continue }
+            // Only the upload copy after ID deduplication. CPU records retain stable IDs.
+            instances[i+2].x = -2048 - row.offsetY
+        }
+    }
+}
+
 private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
     private let runtime:V12RuntimeComposition
@@ -2350,6 +2413,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var skylineBuffer:MTLBuffer?
     private var skylineCount=0
     private var lastSkylineVisible=Set<V8CellID>()
+    private var facadeGrades: V15FacadeGrades?
     private var nearIDs=Set<UInt32>()
     private var expectedUniqueMassing=0
     private var boroughRenderer:V8BoroughRenderer?
@@ -2708,6 +2772,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
             waterWave=try V13WaterWave(device:device,directory:directory)
             steamRenderer=try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:view.depthStencilPixelFormat)
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades") {
+                facadeGrades = try V15FacadeGrades(directory: directory)
+            }
             let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
             let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","suv.bin","bus.bin","bus-sign.rgba","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
             for name in files {
@@ -3051,6 +3118,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 nextNearIDs=seen.ids;nextMassCount=instances.count/3
                 if instances.isEmpty{nextMass=nil}
                 else{
+                    facadeGrades?.apply(to: &instances)
                     guard let uploaded=instances.withUnsafeBufferPointer({ptr -> MTLBuffer? in
                         guard let base=ptr.baseAddress else{return nil}
                         return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
@@ -3068,6 +3136,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 nextExpected=seen.count;nextSkylineCount=far.count/3
                 if far.isEmpty{nextSkyline=nil}
                 else{
+                    facadeGrades?.apply(to: &far)
                     guard let uploaded=far.withUnsafeBufferPointer({ptr -> MTLBuffer? in
                         guard let base=ptr.baseAddress else{return nil}
                         return admittedBuffer(base,ptr.count*16)

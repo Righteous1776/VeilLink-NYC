@@ -5,13 +5,18 @@ fog, land use, shadows or postprocessing. Not a Metal compiler or device test.
 
 import sys
 import moderngl as gl, re
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 ctx = gl.create_standalone_context(backend="egl")
 
 
-def render(path, mat=1, kind=0):
+def render(path, mat=1, kind=0, offset=0, tier=0):
     s = open(path).read()
+
+    grade = "0."
+    if "out.grade=" in s:
+        tag = -2048.0 - offset if offset else 123.0
+        grade = s.split("out.grade=")[1].split(";")[0].replace("info.x", f"({tag})")
 
     def cut(a, b):
         return s[s.index(a) : s.index(b, s.index(a))]
@@ -29,7 +34,7 @@ vec3 v9EnvRGB(int c){return v9Decode(vec3(c>>16,(c>>8)&255,c&255)/255.);}
         + """
 void main(){
 vec2 wallUV=gl_FragCoord.xy/90.;
-float worldY=wallUV.y,wallWidth=14.,wallHeight=21.,tone=.47,wallSeed=23.,seed=3.;
+float grade=GRADE,worldY=wallUV.y+BASE,wallWidth=14.,wallHeight=21.,tone=.47,wallSeed=23.,seed=3.;
 int wallKind=KIND,material=MAT;
 vec3 normal=vec3(0,0,1),view=normalize(vec3(7.-wallUV.x,1.65-wallUV.y,9.));
 float visibility=1.;
@@ -50,6 +55,8 @@ frag=vec4(pow(max(result,vec3(0)),vec3(1./2.2)),1.);
         code = code.replace("s." + k, "(" + v + ")")
     code = (
         code.replace("KIND", str(kind))
+        .replace("GRADE", "(" + grade + ")")
+        .replace("BASE", str(float(offset + tier)))
         .replace("MAT", str(mat))
         .replace("inline ", "")
         .replace("uint c", "int c")
@@ -66,9 +73,13 @@ frag=vec4(pow(max(result,vec3(0)),vec3(1./2.2)),1.);
     fb = ctx.simple_framebuffer((1260, 480))
     fb.use()
     ctx.vertex_array(p, []).render(vertices=3)
-    return Image.frombytes("RGB", fb.size, fb.read()).transpose(
+    img = Image.frombytes("RGB", fb.size, fb.read()).transpose(
         Image.Transpose.FLIP_TOP_BOTTOM
     )
+
+    fb.release()
+    p.release()
+    return img
 
 
 new = "Apps/NYC-iOS/NativeV8/NYCV8Massing.metal"
@@ -89,3 +100,25 @@ for k in [0, 1, 2]:
                 pair.paste(img.crop((390, 0, 770, 480)), (380 * i, 0))
             pair.save("Entry.png")
 print("18 passed")
+
+# Translate the entire group while keeping the same local camera and light.
+# A setback starts three floors up, even if its own bottom is at sea level.
+for m, height in enumerate([3.7, 3.5, 3.4, 3.9, 3.8, 4.1]):
+    for k in (0, 1):
+        for tier in (0, 3 * height):
+            ref = render(new, m, k, tier=tier)
+            for offset in (13.24, -3 * height):
+                actual = render(new, m, k, offset, tier)
+                delta = ImageStat.Stat(ImageChops.difference(ref, actual)).mean
+                assert max(delta) < 0.1, (m, k, tier, offset, delta)
+print("48 grade comparisons passed")
+if len(sys.argv) > 2:
+    for name, offset, tier in [
+        ("Grade", 13.24, 0),
+        ("Setback", -10.5, 10.5),
+        ("Street", 0, 0),
+    ]:
+        pair = Image.new("RGB", (1260, 964))
+        for i, path in enumerate([sys.argv[2], new]):
+            pair.paste(render(path, offset=offset, tier=tier), (0, 484 * i))
+        pair.save(name + ".png")

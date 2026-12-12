@@ -44,6 +44,7 @@ struct MassOut {
     float wallHeight;
     float wallWidth;
     float worldY;
+    float grade [[flat]];
     float3 viewVector;
     float3 normal;
     float3 shadowPosition;
@@ -87,6 +88,8 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     out.wallKind=(uint(info.z)>>(wallIndex*3u))&7u;
     out.wallUV=float2((face==2||face==4)?local.x+dims.x*.5:local.z+dims.z*.5,local.y+dims.y*.5);
     out.wallHeight=dims.y; out.wallWidth=(face==2||face==4)?dims.x:dims.z;
+    // Negative upload tags are disjoint from all original unsigned IDs.
+    out.grade=info.x<0 ? -2048.0f-info.x : 0.0f;
     out.worldY=center.y+local.y;out.viewVector=camera-p;out.normal=n;out.shadowPosition=p;out.worldXZ=p.xz+u.xy;out.buildingXZ=center.xz;out.tone=info.y;
     out.wallSeed=floor(info.w+(face==2?-37.0f:face==3?17.0f:face==4?37.0f:-17.0f));
     out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
@@ -148,19 +151,20 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     float inner=max(width-2*pier,.001f);
     float bays=max(floor(inner/s.bay+.5),1.0f),bayWidth=inner/bays;
     float bay=(in.wallUV.x-pier)/bayWidth;
-    float2 grid=float2(bay+in.wallSeed,in.worldY/s.floorH);
+    float facadeY=in.worldY-in.grade;
+    float2 grid=float2(bay+in.wallSeed,facadeY/s.floorH);
     float2 fw=max(fwidth(grid),float2(.0001));
     float2 q=fract(grid),id=floor(grid);
     float floorBase=id.y*s.floorH;
-    float bottom=in.worldY-in.wallUV.y,top=bottom+in.wallHeight;
+    float bottom=facadeY-in.wallUV.y,top=bottom+in.wallHeight;
     bool partial=floorBase<bottom-.05||floorBase+s.floorH>top+.05;
     bool shop=in.wallKind==0&&id.y==0;
     bool door=in.wallKind==1&&id.y==0&&floor(bay)==min(floor(saturate(in.tone)*bays),bays-1);
-    bool solid=blank||partial||(!shop&&(in.wallUV.x<pier||in.wallUV.x>width-pier));
-    float coping=1-smoothstep(.29,.35,top-in.worldY);
+    bool solid=blank||partial||(in.wallUV.x<pier||in.wallUV.x>width-pier);
+    float coping=1-smoothstep(.29,.35,top-facadeY);
     float detail=1-smoothstep(.35,.9,max(fw.x,fw.y));
     float u=grid.x*bayWidth;
-    float h=in.worldY;
+    float h=facadeY;
     float cornice=front?max(v9Pulse(grid.y/6,.86,1,fw.y/6),shop?v9Pulse(grid.y,.86,1,fw.y):0):0;
     float3 wall=base;
     if(rear) {
@@ -287,16 +291,30 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
             display=mix(display,brass,max(pull,leaf*v9Pulse(y,.012,.055,fw.y)*.58));
         }else{
             // Merchandise silhouettes behind the reflective glass.
-            float2 shelf=float2(x*9,(y-.13)*6);
+            float shelfStyle=v9Hash(float2(floor(bay),in.tone*93.0));
+            float columns=shelfStyle<.33 ? 7.0 : (shelfStyle<.66 ? 10.0 : 14.0);
+            float rows=shelfStyle<.33 ? 4.1 : 6.15;
+            float2 shelf=float2(x*columns,(y-.13)*rows);
             float r=v9Hash(floor(shelf)+id*17.31);
-            float stock=v9Pulse(shelf.x,.08,.92,fw.x*9)*v9Pulse(shelf.y,.05,.28+.55*r,fw.y*6);
+            float stock=v9Pulse(shelf.x,.08,.92,fw.x*columns)*v9Pulse(shelf.y,.05,.28+.55*r,fw.y*rows);
             float3 pack=mix(v9RGB(0xb43e28),v9RGB(0xffce69),r);
             pack=mix(pack,v9RGB(0x428485),step(.68,r))*light;
-            pack=mix(pack,v9RGB(0xffedcf)*light,v9Line(shelf.y,.22,.045,fw.y*6)*.65);
+            pack=mix(pack,v9RGB(0xffedcf)*light,v9Line(shelf.y,.22,.045,fw.y*rows)*.65);
             float band=v9Pulse(y,.13,.62,fw.y)*v9Pulse(x,.09,.91,fw.x);
             display=mix(result,mix(pane,pack,stock*.63),band*(1-fresnel));
-            display=mix(display,iron,v9Line(shelf.y,.05,.046,fw.y*6)*band);
+            display=mix(display,iron,v9Line(shelf.y,.05,.046,fw.y*rows)*band);
             display=mix(display,iron,v9Line(x,.5,.012,fw.x)*band);
+            // Two pendant shades below the valance, with pools of warm light.
+            float dx=abs(x-.5)-.19;
+            float dy=y-.606;
+            float shade=(1-smoothstep(.047,.047+fw.x,abs(dx)+dy*.65))*v9Pulse(y,.60,.65,fw.y);
+            float cord=(1-smoothstep(.004,.004+fw.x,abs(dx)))*v9Pulse(y,.65,.71,fw.y);
+            float bulb=(1-smoothstep(.04,.04+fw.x,abs(dx)))*v9Line(y,.596,.007,fw.y);
+            float glow=saturate(1-abs(dx)*4.5-abs(dy)*3.5);
+            float3 lamp=v9RGB(0xffca79)*shopSchedule*(.32+.78*e.state.x);
+            display+=lamp*glow*glow*.46*(1-fresnel);
+            display=mix(display,brass*.65,max(shade,cord));
+            display+=lamp*bulb*1.6;
         }
         // Continuous striped valance, shaded underside and pinstripe.
         display*=1-.46*smoothstep(.56,.72,y);
