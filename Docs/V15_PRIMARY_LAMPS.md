@@ -1,0 +1,3 @@
+# V15 final primary lighting
+
+The original source generator emits pedestrian globe point lights with the exact original color, height and two range/intensity combinations. The final lamp compiler consumes only the 253 admitted lamp meshes, matches source XZ within the float32 export tolerance, rejects ambiguous or unmatched records, preserves original photometric settings and applies the previously certified vertical offset. No unqualified cobra lights, retail lights or subway lights are introduced. The output is a candidate-only immutable manifest. The bounded native light pool and actual HDR acceptance are separate. No default world activation or IPA.
