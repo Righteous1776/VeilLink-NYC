@@ -878,6 +878,9 @@ private struct NYCV8SessionScreen: View {
     @StateObject private var map=V10OfflineMap()
     @StateObject private var cityPlay=V15PlayModel()
     @State private var cityPlayOpen=false
+    @State private var cityRailPresented=false
+    @State private var cityPadGate=V15TourPadGate()
+    @State private var cityPadPulse=V15TourPadPulse()
     @State private var startExplorationWalk=false
     private var canPreviewExplorationWalk:Bool{model.indoorRoom==nil && !model.passengerView.aboard}
     @StateObject private var retail=V15RetailModel()
@@ -1339,7 +1342,7 @@ private struct NYCV8SessionScreen: View {
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
-            if value != .active{environmentOpen=false;cityPlayOpen=false;retail.invalidate(dropCart:true);model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
+            if value != .active{environmentOpen=false;cityPlayOpen=false;cityRailPresented=false;cityPadGate.reset();retail.invalidate(dropCart:true);model.detachNovaEvents();model.restoreNovaLight();model.stopControllerTest();controllerIdentity=nil}
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
@@ -1372,7 +1375,8 @@ private struct NYCV8SessionScreen: View {
             if environmentOpen {environmentPanel.zIndex(3)}
             if retailOpen{V15RetailPanel(model:retail,chinese:language == .simplifiedChinese,controller:controllerModeActive,close:{closeRetail()}).zIndex(5)}
             if cityPlayOpen {
-                V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,close:{closeCityPlay()},
+                V15PlayPanel(model:cityPlay,chinese:language == .simplifiedChinese,controller:controllerModeActive,
+                             padPulse:cityPadPulse,showRailDistrict:$cityRailPresented,close:{closeCityPlay()},
                              canPreviewWalk:canPreviewExplorationWalk,showWalk:{
                     openMap(explorationWalk:true)
                     closeCityPlay()
@@ -1510,7 +1514,7 @@ private struct NYCV8SessionScreen: View {
     // Stable category ranges match the canonical controller action table.
     private var consoleGroups:[(String,Range<Int>)]{
         let zh=language == .simplifiedChinese
-        return [(zh ? "游戏":"Game",0..<6),(zh ? "手柄":"Controller",6..<11),(zh ? "个性化":"Personalize",11..<14),(zh ? "音频":"Audio",14..<17),(zh ? "性能":"Performance",17..<28),(zh ? "维护":"Maintenance",28..<32),(zh ? "输入调校":"Input tuning",32..<45),(zh ? "实体键检测":"Physical keys",45..<49),(zh ? "键位配置":"Mapping",49..<56),(zh ? "高级调校":"Advanced",56..<63),(zh ? "场景配置":"Profiles",63..<68),(zh ? "硬件反馈":"Hardware feedback",68..<73)]
+        return [(zh ? "游戏":"Game",0..<6),(zh ? "手柄":"Controller",6..<11),(zh ? "个性化":"Personalize",11..<14),(zh ? "音频":"Audio",14..<17),(zh ? "性能":"Performance",17..<28),(zh ? "维护":"Maintenance",28..<32),(zh ? "输入调校":"Input tuning",32..<45),(zh ? "实体键检测":"Physical keys",45..<49),(zh ? "键位配置":"Mapping",49..<56),(zh ? "高级调校":"Advanced",56..<63),(zh ? "场景配置":"Profiles",63..<68),(zh ? "硬件反馈":"Hardware feedback",68..<73),(zh ? "城市活动":"City activities",73..<74)]
     }
     private var consoleGroupIndex:Int{consoleGroups.firstIndex(where:{$0.1.contains(controllerMenuItem)}) ?? 0}
     private func stepConsoleGroup(_ delta:Int){
@@ -1519,7 +1523,7 @@ private struct NYCV8SessionScreen: View {
     }
     private func consoleItemEnabled(_ item:Int)->Bool{
         switch item{
-        case 1:return V12RuntimeComposition.candidateEnabled
+        case 1,73:return V12RuntimeComposition.candidateEnabled
         case 20...24:return performanceSettings.profile == .custom
         case 27:return V12RuntimeComposition.optInAvailable
         case 28:return !model.retiring && NYCV8PreviewModel.hasSavedObserver()
@@ -1691,7 +1695,7 @@ private struct NYCV8SessionScreen: View {
                         }
                         if V12RuntimeComposition.candidateEnabled{
                              settingsAction(language == .simplifiedChinese ? "城市活动":"City activities",icon:"location.north.circle"){
-                                 resetInput(cancel:true);settingsOpen=false;model.journal.setSurfacePaused(true);cityPlayOpen=true
+                                 openCityPlay()
                              }.accessibilityIdentifier("nyc.settings.cityPlay")
                              settingsAction("Photo mode",icon:"camera"){settingsOpen=false;resetInput(cancel:true);photoMode=true}.accessibilityIdentifier("nyc.settings.photo")
                          }
@@ -1846,7 +1850,7 @@ private struct NYCV8SessionScreen: View {
         "L4 · "+(novaButtonAudit.observations["L4"] ?? "—"),
         "R4 · "+(novaButtonAudit.observations["R4"] ?? "—"),
         (language == .simplifiedChinese ? "截图键":"Capture key")+" · "+(novaButtonAudit.observations["Capture"] ?? "—"),
-        (language == .simplifiedChinese ? "清除检测记录":"Clear audit")]+novaMappingTitles+novaAdvancedTitles+novaSceneTitles+novaHardwareTitles}
+        (language == .simplifiedChinese ? "清除检测记录":"Clear audit")]+novaMappingTitles+novaAdvancedTitles+novaSceneTitles+novaHardwareTitles+[language == .simplifiedChinese ? "城市活动":"City activities"]}
     private var novaHardwareTitles:[String]{
         let zh=language == .simplifiedChinese
         return ["L4 · "+novaRearLabel(novaRearLeft),"R4 · "+novaRearLabel(novaRearRight),
@@ -1969,6 +1973,7 @@ private struct NYCV8SessionScreen: View {
     private func performControllerQuick(_ item:Int){
         switch item{
         case 0:settingsOpen=false
+        case 73:if V12RuntimeComposition.candidateEnabled{openCityPlay()}
         case 1:if V12RuntimeComposition.candidateEnabled{settingsOpen=false;resetInput(cancel:true);photoMode=true}
         case 2:model.toggleSound()
         case 3:model.toggleVehicleHaptics()
@@ -2038,6 +2043,7 @@ private struct NYCV8SessionScreen: View {
         // Keep the same connected input owner if another controller joins.
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
+            cityPadGate.reset()
             if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
             controllerModeActive=false;controllerWakeArmed=false
@@ -2054,6 +2060,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
+            cityPadGate.reset()
             retail.resetController()
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();controllerIdentity=identity
             controllerMode=mode;controllerModeActive=false;controllerWakeArmed=false;controllerCapabilityTime=0;controllerPeakLT=0;controllerPeakRT=0;novaButtonAudit=V14NovaButtonAudit();novaPhysicalKeys="";stopControllerMotion()
@@ -2063,6 +2070,7 @@ private struct NYCV8SessionScreen: View {
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
+            cityPadGate.reset()
             retail.resetController();model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
         }
         let name=controller.vendorName ?? "Gamepad"
@@ -2100,6 +2108,25 @@ private struct NYCV8SessionScreen: View {
             return
         }else if novaCalibrationRun.stage != 0{novaCalibrationRun=V14NovaCalibrationRun()}
         if interrupted{return}
+        if cityPlayOpen{
+            model.releaseController();model.setVehicleHapticController(nil)
+            controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset()
+            var keys=Set<V15TourPadKey>()
+            for (physical,logical) in [(V14PadButtons.up,V15TourPadKey.up),(.down,.down),
+                (.left,.left),(.right,.right),(.lb,.lb),(.rb,.rb),(.a,.confirm),
+                (.b,.back),(.x,.details),(.y,.walk),(.menu,.rail)] where held.contains(physical){
+                keys.insert(logical)
+            }
+            let eligible=phase == .active && !cityRailPresented && !touchInputActive && !exporting && !exportingPhoto
+            if let key=cityPadGate.poll(keys,neutral:held.isEmpty && raw.analogNeutral,eligible:eligible){
+                // Only the activity panel receives this edge. Never forward
+                // it to gameplay, navigation, settings or the rail lab.
+                if !controllerModeActive{enterControllerMode()}
+                cityPadPulse=V15TourPadPulse(serial:cityPadPulse.serial &+ 1,key:key)
+            }
+            return
+        }
+        cityPadGate.reset()
         if retailOpen{
             model.releaseController();model.setVehicleHapticController(nil)
             var buttons=Set<V15RetailButton>()
@@ -2262,8 +2289,14 @@ private struct NYCV8SessionScreen: View {
         resetInput(cancel:true);model.journal.setSurfacePaused(true)
     }
     private func closeRetail(){retail.close();resetInput(cancel:true)}
+    private func openCityPlay(){
+        resetInput(cancel:true);settingsOpen=false;cityRailPresented=false
+        cityPadGate.reset()
+        model.journal.setSurfacePaused(true);cityPlayOpen=true
+    }
     private func closeCityPlay(){
-        resetInput(cancel:true);cityPlayOpen=false
+        resetInput(cancel:true);cityPlayOpen=false;cityRailPresented=false
+        cityPadGate.reset()
         model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
     }
     private func openMap(explorationWalk:Bool=false){
