@@ -65,6 +65,44 @@ expect(.invalidCatalog) { _ = try V15PlayCatalog(landmarks: [landmarks[0], landm
 expect(.invalidCatalog) {
     _ = try V15PlayCatalog(landmarks: [.init(id:"bad",x:.infinity,z:0)])
 }
+
+do {
+    var gate = V15TourPadGate()
+    check(gate.poll([.confirm], neutral:false, eligible:true)==nil,"held open button rejected")
+    check(gate.poll([], neutral:false, eligible:true)==nil,"non-neutral analog not armed")
+    check(gate.poll([.confirm], neutral:false, eligible:true)==nil,"still disarmed")
+    check(gate.poll([], neutral:true, eligible:true)==nil,"neutral rearm")
+    check(gate.poll([.confirm], neutral:false, eligible:true) == .confirm,"single confirm")
+    check(gate.poll([.confirm], neutral:false, eligible:true)==nil,"held button not repeated")
+    check(gate.poll([.confirm,.back], neutral:false, eligible:true)==nil,"ambiguous chord rejected")
+    check(gate.poll([], neutral:true, eligible:true)==nil,"release chord")
+    check(gate.poll([.details], neutral:false, eligible:true) == .details,"single detail edge")
+    check(gate.poll([.details], neutral:false, eligible:false)==nil,"inactive modal reset")
+    check(gate.poll([.details], neutral:false, eligible:true)==nil,"return while held rejected")
+    _ = gate.poll([], neutral:true, eligible:true)
+    check(gate.poll([.walk], neutral:false, eligible:true) == .walk,"walk action after release")
+    gate.reset()
+    check(gate.poll([.rail], neutral:false, eligible:true)==nil,"disconnect rearm")
+    var focus=V15TourPadFocus()
+    focus.reconcile(catalog.tours)
+    check(focus.id==catalog.tours.first?.id,"initial stable focus")
+    focus.move(-1,rows:catalog.tours)
+    check(focus.id==catalog.tours.last?.id,"wrap up")
+    focus.move(1,rows:catalog.tours)
+    check(focus.id==catalog.tours.first?.id,"wrap down")
+    let saved=focus.id
+    focus.reconcile(Array(catalog.tours.reversed()))
+    check(focus.id==saved,"sort preserves focused identity")
+    let subset=catalog.tours.filter{$0.id != saved}
+    focus.reconcile(subset)
+    check(focus.id==subset.first?.id,"filter removes old focus")
+    check(focus.selected(subset)==subset.first,"selected catalog row")
+    focus.reconcile([])
+    check(focus.id==nil && focus.selected([])==nil,"empty results")
+    focus.move(1,rows:[])
+    check(focus.id==nil,"empty move no-op")
+}
+
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: root) }
 let url = root.appendingPathComponent("play.json")
