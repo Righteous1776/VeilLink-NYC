@@ -12,6 +12,8 @@ struct V12ParkedSedan: Codable, Equatable {
     var radius:Double{
         switch roadFamily{
         case 1:return hypot(1.06,2.42)+0.03
+        case 2:return hypot(1.05,2.52)+0.03
+        case 3:return hypot(1.05,2.32)+0.03
         case 4:return hypot(1.08,2.72)+0.03
         default:return 2.35
         }
@@ -19,7 +21,7 @@ struct V12ParkedSedan: Codable, Equatable {
     var valid:Bool {
         x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
         abs(x)<=1_000_000 && abs(z)<=1_000_000 &&
-        [UInt32(0),1,4].contains(roadFamily) &&
+        [UInt32(0),1,2,3,4].contains(roadFamily) &&
         (roadFamily==0 ? (-0.1...0.5).contains(y):(-10000...10000).contains(y)) &&
         abs(heading)<=Double.pi+0.001
     }

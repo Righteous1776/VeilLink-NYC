@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SELECTED = {"electric-gt": 1, "formula-car": 4}
+EXPANDED = {"electric-gt": 1, "muscle-car": 2, "supercar": 3, "formula-car": 4}
 CAP = 8 * 1024 * 1024
 
 def require(value, reason):
@@ -31,7 +32,9 @@ def write(root, name, data):
     file.write_bytes(data)
     return {"path": name, "bytes": len(data), "sha256": sha(data)}
 
-def stage(source, evidence, output):
+def stage(source, evidence, output, binding_run=48309739251):
+    selected = SELECTED if binding_run == 48309739251 else EXPANDED
+    require(binding_run == 48309739251 or binding_run > 48620103929, "binding provenance")
     require(not output.exists(), "fresh output")
     lock = json.loads((ROOT / "v15-transport-lock.json").read_text())
     converted = json.loads((source / "CONVERSION_MANIFEST.json").read_text())
@@ -45,7 +48,8 @@ def stage(source, evidence, output):
         rows = []
         copied = set()
         total = 0
-        for asset, family in SELECTED.items():
+        resident_total = 0
+        for asset, family in selected.items():
             pinned = next(a for arch in lock["archives"] for a in arch["assets"] if a["id"] == asset)
             variant = next(v for v in pinned["variants"] if v["lod"] == 2)
             record = next(x for x in converted["records"] if x["id"] == asset and x["lod"] == 2)
@@ -53,6 +57,10 @@ def stage(source, evidence, output):
             require(record["sourceSHA256"] == fit["sourceSHA256"] == variant["sha256"], "source lock")
             require(fit["fit"]["bodyFits"] and fit["fit"]["axlesFit"] and fit["fit"]["forwardVerified"], "body/axle gate")
             require(fit["materialPlan"].startswith("existing native draw plan accepted "), "material gate")
+            resident = int(fit["materialPlan"].split()[-2])
+            require(0 < resident <= 4 * 1024 * 1024, "per family GPU budget")
+            resident_total += resident + 12
+            require(resident_total <= 8 * 1024 * 1024, "aggregate GPU budget")
             name = f"{asset}/lod2"
             require(record["index"] == name + ".json" and record["geometry"] == name + ".meshbin", "source path")
             index = source / record["index"]
@@ -81,9 +89,9 @@ def stage(source, evidence, output):
             rows.append({"family": family, "asset": asset, "lod": 2, "sourceSHA256": variant["sha256"],
                          "index": idx, "geometry": geom, "textureManifest": manifest})
         receipt = {"schema": 1, "sourceCommit": lock["stagingCommit"],
-                   "conversionRun": 48207647807, "bindingRun": 48309739251, "rows": rows}
+                   "conversionRun": 48207647807, "bindingRun": binding_run, "rows": rows}
         write(dest, "ROAD_RUNTIME.json", (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode())
         dest.rename(output)
     print("V15_ROAD_RUNTIME PASS", len(rows), "qualified low LOD assets", total, "bytes")
 if __name__ == "__main__":
-    stage(*(Path(x) for x in sys.argv[1:4]))
+    stage(*(Path(x) for x in sys.argv[1:4]), int(sys.argv[4]) if len(sys.argv) > 4 else 48309739251)

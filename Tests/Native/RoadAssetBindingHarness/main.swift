@@ -64,6 +64,9 @@ for row in manifest.records{
     let material:String
     do{
         let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:textures,budget:96*1024*1024)
+        if row.id=="supercar"{
+            precondition(plan.materials.contains{$0.sheenColor.contains{$0>0}} || plan.materials.contains{$0.sheenRoughness>0}, "source sheen retained")
+        }
         material="existing native draw plan accepted \(plan.residentBytes) bytes"
     }catch{
         material="review required: "+String(describing:error)

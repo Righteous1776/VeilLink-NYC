@@ -467,7 +467,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if roadFamilySelection>=32 || (mask & (1<<roadFamilySelection))==0{roadFamilySelection=0}
         let selected=roadFamilySelection;lock.unlock()
         DispatchQueue.main.async{[weak self] in
-            self?.roadFamilyOptions=[UInt32(1),4].filter{mask & (1<<$0) != 0}
+            self?.roadFamilyOptions=[UInt32(1),2,3,4].filter{mask & (1<<$0) != 0}
             self?.roadFamilyChoice=selected
         }
     }
@@ -1681,7 +1681,7 @@ private struct NYCV8SessionScreen: View {
                             Picker("Next new road car",selection:Binding(get:{model.roadFamilyChoice},set:{model.selectRoadFamily($0)})){
                                 Text("Sedan").tag(UInt32(0))
                                 ForEach(model.roadFamilyOptions,id:\.self){family in
-                                    Text(family==1 ? "Electric GT":"Formula").tag(family)
+                                    Text([UInt32(1):"Electric GT",2:"Muscle",3:"Supercar",4:"Formula"][family] ?? "Road car").tag(family)
                                 }
                             }.accessibilityIdentifier("nyc.settings.roadFamily")
                             Text("Trial: an existing parked car retains its model. New-family session changes are not saved.")

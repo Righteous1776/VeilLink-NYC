@@ -10,6 +10,7 @@ final class V14VehicleCandidateRenderer {
     private struct Uniform {
         var model,normalMatrix:simd_float4x4
         var cameraParams,mode,baseColor,emissive,brdf,coat,glass,flags:SIMD4<Float>
+        var sheen:SIMD4<Float>
         var uvBase0,uvBase1,uvMR0,uvMR1,uvNormal0,uvNormal1,uvAO0,uvAO1,uvEmissive0,uvEmissive1:SIMD4<Float>
     }
     private let solid,blend,shadowPipeline,instancedSolid,instancedShadow:MTLRenderPipelineState
@@ -243,6 +244,7 @@ final class V14VehicleCandidateRenderer {
                 coat:.init(Float(m.clearcoat),Float(m.clearcoatRoughness),fittedLamp ? 4:(instances.isEmpty ? 0:V14VehicleDrawPlan.trafficLampKind(m.name)),!instances.isEmpty && (candidate.index.source=="family-sedan/lod2.glb" || candidate.index.source=="suv/lod2.glb") && m.name=="paint" ? 1:0),
                 glass:.init(Float(m.transmission),Float(m.ior),0,Float(m.alphaCutoff)),
                 flags:.init(uvMask,Float(flags),m.alphaMode=="MASK" ? 1:0,m.alphaMode=="BLEND" ? 1:0),
+                sheen:.init(Float(m.sheenColor[0]),Float(m.sheenColor[1]),Float(m.sheenColor[2]),Float(m.sheenRoughness)),
                 uvBase0:uv[0].row0,uvBase1:uv[0].row1,uvMR0:uv[1].row0,uvMR1:uv[1].row1,
                 uvNormal0:uv[2].row0,uvNormal1:uv[2].row1,uvAO0:uv[3].row0,uvAO1:uv[3].row1,
                 uvEmissive0:uv[4].row0,uvEmissive1:uv[4].row1)

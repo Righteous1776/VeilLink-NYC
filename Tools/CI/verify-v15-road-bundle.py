@@ -8,6 +8,8 @@ from pathlib import Path
 MAX = 8 * 1024 * 1024
 PINS = {
     1: ("electric-gt", "0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837"),
+    2: ("muscle-car", "b6be8eecc7b9ca2984af4d3393955e74fc2a9ed98f9ac6201a57eab9f2d9da39"),
+    3: ("supercar", "9278523285d0eca3f14025ed2ca4108474803313ff90dfbf7ce63a3c2c8cf5e1"),
     4: ("formula-car", "a5afc0c2888a2a1f9f6b9324448362896157172e1c6f2b9fb3c57e00425818ed"),
 }
 def require(value, reason):
@@ -28,9 +30,12 @@ def verify(root):
     require(receipt_path.is_file() and 0 < receipt_path.stat().st_size <= 32768, "receipt")
     receipt = json.loads(receipt_path.read_bytes())
     require(receipt["schema"] == 1 and receipt["sourceCommit"] == "9687180c5d3c71562059e5bb9ef8c6aff6a208ec"
-            and receipt["conversionRun"] == 48207647807 and receipt["bindingRun"] == 48309739251, "provenance")
+            and receipt["conversionRun"] == 48207647807, "provenance")
     rows = receipt["rows"]
-    require(len(rows) == 2 and {x["family"] for x in rows} == PINS.keys(), "families")
+    run = receipt["bindingRun"]
+    expected_families = {1, 4} if run == 48309739251 else set(PINS)
+    require(run == 48309739251 or run > 48620103929, "binding run")
+    require(len(rows) == len(expected_families) and {x["family"] for x in rows} == expected_families, "families")
     expected = {"ROAD_RUNTIME.json"}
     total = receipt_path.stat().st_size
     for row in rows:

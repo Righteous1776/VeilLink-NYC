@@ -9,6 +9,7 @@ struct V14DrawUniform {
     float4x4 normalMatrix;
     float4 cameraParams,mode;
     float4 baseColor,emissive,brdf,coat,glass,flags;
+    float4 sheen;
     float4 uvBase0,uvBase1,uvMR0,uvMR1,uvNormal0,uvNormal1,uvAO0,uvAO1,uvEmissive0,uvEmissive1;
 };
 struct V14DrawOut {
@@ -133,6 +134,16 @@ fragment float4 nycV14VehicleFragment(V14DrawOut in [[stage_in]],bool front [[fr
     float3 fresnel=mix(float3(.04f),base.rgb,metalness);
     radiance+=sky*(fresnel+(1-fresnel)*pow(1-nv,5.0f))*(1-rough*.7f)*ao*.48f;
     radiance+=v9Specular(n,v,float3(.04f),max(.09f,d.coat.y),0,visibility,e)*d.coat.x;
+    // Factor-only glTF sheen: bounded grazing-angle fabric lobe,
+    // energy attenuation of the underlying layer. Not a full Charlie LUT.
+    float sheenPeak=max(d.sheen.r,max(d.sheen.g,d.sheen.b));
+    if(sheenPeak>0.0f && d.glass.x==0.0f){
+        float sr=clamp(d.sheen.w,.07f,1.0f);
+        float grazing=pow(saturate(1.0f-nv),mix(5.0f,1.4f,sr));
+        float weight=clamp(sheenPeak*grazing*.45f,0.0f,.45f);
+        float3 cloth=d.sheen.rgb*v9Lighting(n,in.world.y,visibility,e)*ao;
+        radiance=radiance*(1.0f-weight)+cloth*(grazing*.45f);
+    }
     radiance+=emission;
     float alpha=d.flags.w>.5f?base.a:1.0f;
     if(d.glass.x>0){

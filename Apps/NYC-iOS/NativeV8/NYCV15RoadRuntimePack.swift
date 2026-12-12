@@ -8,8 +8,8 @@ import CryptoKit
 enum V15RoadRuntimePack {
     static let argument="--nyc-v15-road-fleet"
     static let folder="V15RoadRuntime"
-    static let totalBudget=4*1024*1024
-    static let variantBudget=2*1024*1024
+    static let totalBudget=8*1024*1024
+    static let variantBudget=4*1024*1024
     private struct File:Decodable {
         let path,sha256:String
         let bytes:Int
@@ -28,6 +28,8 @@ enum V15RoadRuntimePack {
     }
     private static let sourcePins:[UInt32:(String,String)]=[
         1:("electric-gt","0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837"),
+        2:("muscle-car","b6be8eecc7b9ca2984af4d3393955e74fc2a9ed98f9ac6201a57eab9f2d9da39"),
+        3:("supercar","9278523285d0eca3f14025ed2ca4108474803313ff90dfbf7ce63a3c2c8cf5e1"),
         4:("formula-car","a5afc0c2888a2a1f9f6b9324448362896157172e1c6f2b9fb3c57e00425818ed")
     ]
     private static func require(_ ok:Bool,_ label:String)throws{
@@ -61,8 +63,9 @@ enum V15RoadRuntimePack {
             try require(meta.isRegularFile==true && (meta.fileSize ?? 0)>0 && (meta.fileSize ?? 0)<=32*1024,"receipt extent")
             let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
             try require(receipt.schema==1 && receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec" &&
-                        receipt.conversionRun==48207647807 && receipt.bindingRun==48309739251 &&
-                        receipt.rows.count==2 && Set(receipt.rows.map(\.family))==Set(sourcePins.keys),"receipt provenance")
+                        receipt.conversionRun==48207647807 &&
+                        ((receipt.bindingRun==48309739251 && receipt.rows.count==2 && Set(receipt.rows.map(\.family))==Set([UInt32(1),4])) ||
+                         (receipt.bindingRun>48620103929 && receipt.rows.count==4 && Set(receipt.rows.map(\.family))==Set(sourcePins.keys))),"receipt provenance")
             var loaded=[UInt32:Loaded](),resident=0
             for row in receipt.rows.sorted(by:{$0.family<$1.family}) where (requested & (1<<row.family)) != 0 {
                 do{

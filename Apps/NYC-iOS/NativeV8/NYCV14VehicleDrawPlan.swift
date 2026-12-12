@@ -107,6 +107,8 @@ enum V14VehicleDrawPlan {
         let alphaMode:String
         let textures:[String:Binding]
         var uvMappings:[String:UVMapping]=[:]
+        var sheenColor:[Double]=[0,0,0]
+        var sheenRoughness:Double=0
         var transparent:Bool{alphaMode=="BLEND" || transmission>0}
         var castsOpaqueShadow:Bool{V14VehicleDrawPlan.castsOpaqueShadow(alphaMode:alphaMode,transmission:transmission)}
     }
@@ -316,7 +318,7 @@ enum V14VehicleDrawPlan {
               let images=raw["images"] as? [[String:Any]],
               let samplers=raw["samplers"] as? [[String:Any]] else{throw Fault.invalid("material tables")}
         let catalogue=Dictionary(uniqueKeysWithValues:textures.textures.map{($0.sourceSHA256,$0)})
-        let supported=Set(["KHR_materials_clearcoat","KHR_materials_transmission","KHR_materials_ior","KHR_materials_emissive_strength"])
+        let supported=Set(["KHR_materials_clearcoat","KHR_materials_transmission","KHR_materials_ior","KHR_materials_emissive_strength","KHR_materials_sheen"])
         func binding(_ value:Any?,_ color:Bool)throws->(Binding,UVMapping)?{
             guard value != nil else{return nil}
             guard let v=value as? [String:Any],let ti=v["index"] as? Int,tex.indices.contains(ti) else{throw Fault.invalid("texture index")}
@@ -337,6 +339,13 @@ enum V14VehicleDrawPlan {
             let p=m["pbrMetallicRoughness"] as? [String:Any] ?? [:]
             let ext=m["extensions"] as? [String:Any] ?? [:]
             try require(Set(ext.keys).isSubset(of:supported),"unsupported material extension")
+            let sheen=ext["KHR_materials_sheen"] as? [String:Any] ?? [:]
+            if let value=ext["KHR_materials_sheen"]{
+                try require(value is [String:Any],"invalid sheen extension")
+            }
+            try require(Set(sheen.keys).isSubset(of:["sheenColorFactor","sheenRoughnessFactor"]),"unsupported sheen texture or field")
+            let sheenColor=try vector(sheen["sheenColorFactor"],[0,0,0])
+            let sheenRoughness=try number(sheen["sheenRoughnessFactor"],0,0...1)
             let coat=ext["KHR_materials_clearcoat"] as? [String:Any] ?? [:]
             let transmission=ext["KHR_materials_transmission"] as? [String:Any] ?? [:]
             let ior=ext["KHR_materials_ior"] as? [String:Any] ?? [:]
@@ -349,7 +358,7 @@ enum V14VehicleDrawPlan {
             }
             let alpha=m["alphaMode"] as? String ?? "OPAQUE"
             try require(["OPAQUE","MASK","BLEND"].contains(alpha),"alpha mode")
-            materials.append(try .init(name:m["name"] as? String ?? "",baseColor:vector(p["baseColorFactor"],[1,1,1,1]),emissive:vector(m["emissiveFactor"],[0,0,0]),metallic:number(p["metallicFactor"],1,0...1),roughness:number(p["roughnessFactor"],1,0...1),normalScale:number(normal["scale"],1,0...16),occlusionStrength:number(ao["strength"],1,0...1),clearcoat:number(coat["clearcoatFactor"],0,0...1),clearcoatRoughness:number(coat["clearcoatRoughnessFactor"],0,0...1),transmission:number(transmission["transmissionFactor"],0,0...1),ior:number(ior["ior"],1.5,1...4),emissiveStrength:number(emission["emissiveStrength"],1,0...10000),alphaCutoff:number(m["alphaCutoff"],0.5,0...1),doubleSided:m["doubleSided"] as? Bool ?? false,alphaMode:alpha,textures:bindings,uvMappings:mappings))
+            materials.append(try .init(name:m["name"] as? String ?? "",baseColor:vector(p["baseColorFactor"],[1,1,1,1]),emissive:vector(m["emissiveFactor"],[0,0,0]),metallic:number(p["metallicFactor"],1,0...1),roughness:number(p["roughnessFactor"],1,0...1),normalScale:number(normal["scale"],1,0...16),occlusionStrength:number(ao["strength"],1,0...1),clearcoat:number(coat["clearcoatFactor"],0,0...1),clearcoatRoughness:number(coat["clearcoatRoughnessFactor"],0,0...1),transmission:number(transmission["transmissionFactor"],0,0...1),ior:number(ior["ior"],1.5,1...4),emissiveStrength:number(emission["emissiveStrength"],1,0...10000),alphaCutoff:number(m["alphaCutoff"],0.5,0...1),doubleSided:m["doubleSided"] as? Bool ?? false,alphaMode:alpha,textures:bindings,uvMappings:mappings,sheenColor:sheenColor,sheenRoughness:sheenRoughness))
         }
         let defaultIndex=materials.count
         materials.append(.init(name:"default",baseColor:[1,1,1,1],emissive:[0,0,0],metallic:1,roughness:1,normalScale:1,occlusionStrength:1,clearcoat:0,clearcoatRoughness:0,transmission:0,ior:1.5,emissiveStrength:1,alphaCutoff:0.5,doubleSided:false,alphaMode:"OPAQUE",textures:[:]))
