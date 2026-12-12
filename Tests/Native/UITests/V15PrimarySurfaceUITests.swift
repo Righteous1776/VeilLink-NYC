@@ -35,7 +35,7 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--nyc-v15-primary-surface"]
         if street{
-            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture"]
+            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture","--nyc-v15-primary-trees"]
         }
         let label=street ? "primary-street" : "primary-surface"
         func checkLayers(_ text:String){
@@ -43,8 +43,13 @@ final class V15PrimarySurfaceUITests: XCTestCase {
             if street{
                 let value=text.components(separatedBy:" · ").first{$0.hasPrefix("Street ")}
                 XCTAssertGreaterThan(Int(value?.dropFirst(7) ?? "") ?? 0,0,text)
+                let trees=text.components(separatedBy:" · ").first{$0.hasPrefix("Trees ")}
+                let faces=text.components(separatedBy:" · ").first{$0.hasPrefix("TreeFaces ")}
+                XCTAssertGreaterThan(Int(trees?.dropFirst(6) ?? "") ?? 0,0,text)
+                XCTAssertGreaterThan(Int(faces?.dropFirst(10) ?? "") ?? 0,0,text)
             }else{
                 XCTAssertTrue(text.contains("Street 0"),text)
+                XCTAssertTrue(text.contains("Trees 0 · TreeFaces 0"),text)
             }
         }
         app.launch()

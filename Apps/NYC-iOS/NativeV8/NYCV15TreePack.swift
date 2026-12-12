@@ -69,7 +69,10 @@ final class V15TreePack{
         let poses,solids:[UInt32]
     }
     private struct Manifest:Decodable{
-        let schema,status,urbanSHA256,streetSHA256,sourceTreeIndexSHA256,sourceSitesSHA256:String
+        let schema,status,sourceTreeIndexSHA256,sourceSitesSHA256:String
+        let urbanSHA256,streetSHA256:String?
+        let sourceAlignmentSHA256,sourceCompleteSHA256,sourceOwnershipSHA256,sourceFrozenSHA256:String?
+        let lodTriangles:[Int]?
         let selected,admitted,reviewed,solidMemberships,admissionBytes:Int
         let admissionSHA256:String
         let sourceFiles:[String:File]
@@ -90,6 +93,7 @@ final class V15TreePack{
         let pose:Placement?
         let solid:[Float]?
     }
+    static let finalRevision="ee90ad34c013ea9b21038d562dae125537b150329d9d21c0e9bff44ea8ce873d"
     let count:Int
     let sharedCharge:Int
     private var shared:V15TreeShared?
@@ -112,17 +116,35 @@ final class V15TreePack{
         guard data.count==n else{throw Invalid.extent}
         return data
     }
-    init(root:URL,region:V15PilotRegion,verify:((Data,String)->Bool)?=nil)throws{
+    convenience init(finalRoot:URL,verify:((Data,String)->Bool)?=nil)throws{
+        guard let region=V15PilotRegion(minCell:-4,maxCell:4,minMovement:-192,maxMovement:256) else{throw Invalid.manifest}
+        try self.init(root:finalRoot,region:region,verify:verify,final:true)
+    }
+    init(root:URL,region:V15PilotRegion,verify:((Data,String)->Bool)?=nil,final:Bool=false)throws{
         let verify=verify ?? Self.hash
-        let d=root.appendingPathComponent("Trees",isDirectory:true)
-        let i=try JSONDecoder().decode(Manifest.self,from:Self.read(d.appendingPathComponent("trees.json"),maximum:1024*1024))
-        guard i.schema=="nyc-v15-tree-candidate.v1",i.status=="candidate-not-active",
+        let d=final ? root : root.appendingPathComponent("Trees",isDirectory:true)
+        let manifestData=try Self.read(d.appendingPathComponent("trees.json"),maximum:1024*1024)
+        if final && !verify(manifestData,Self.finalRevision){throw Invalid.digest}
+        let i=try JSONDecoder().decode(Manifest.self,from:manifestData)
+        guard i.schema==(final ? "nyc-v15-primary-tree-mesh.v1" : "nyc-v15-tree-candidate.v1"),i.status=="candidate-not-active",
               (1...100000).contains(i.selected),(1...i.selected).contains(i.admitted),
               (0...i.selected).contains(i.reviewed),i.admitted+i.reviewed==i.selected,
               i.types.count==15,i.mips.count==11,i.cells.count==region.cellCount,
               Self.digestOK(i.sourceTreeIndexSHA256),Self.digestOK(i.sourceSitesSHA256) else{throw Invalid.manifest}
-        for (name,h) in [("Urban/urban.json",i.urbanSHA256),("Street/street.json",i.streetSHA256)]{
-            guard Self.digestOK(h),verify(try Self.read(root.appendingPathComponent(name),maximum:1024*1024),h) else{throw Invalid.digest}
+        if final{
+            guard i.sourceAlignmentSHA256=="9c142bd920357e2caf712b8b6164d5872d36f6e19e3e82abe6da279de1740a30",
+                  i.sourceCompleteSHA256=="bb35e394a71106fbab149810c341e348379b21506b9f53230c355f8c8f5e763d",
+                  i.sourceOwnershipSHA256=="d53a7cec22f464e7e531705e7cf49ce3ab91352e7b8cd0574df48ea924fde8f5",
+                  i.sourceFrozenSHA256=="be4a867239def01ba2ee4353de66fd6558c29f05c7000d9199e78f2c226dd264",
+                  i.sourceTreeIndexSHA256=="7ed3f3b83c68c7653bc6735c509196f28e6465ee54ae8ff667a7ba9494122ba5",
+                  i.sourceSitesSHA256=="7b621c8b93a69be42efd90d74a5cba531040fc062eefd9937a4010a7185cf654",
+                  i.admissionSHA256=="713196be6f027192811d0ee8c378591630c99173f28d2b9fb9ec96580acf91dd",
+                  i.selected==133,i.admitted==49,i.reviewed==84,i.solidMemberships==49,
+                  i.lodTriangles==[139144,34212,5124],region.cellCount==81 else{throw Invalid.manifest}
+        }else{
+            for (name,h) in [("Urban/urban.json",i.urbanSHA256),("Street/street.json",i.streetSHA256)]{
+                guard let h,Self.digestOK(h),verify(try Self.read(root.appendingPathComponent(name),maximum:1024*1024),h) else{throw Invalid.digest}
+            }
         }
         func verified(_ name:String,_ max:Int)throws->Data{
             guard let row=i.sourceFiles[name],Self.digestOK(row.sha256),(1...max).contains(row.bytes) else{throw Invalid.manifest}
@@ -191,6 +213,10 @@ final class V15TreePack{
             solids[r.id]=volume
         }
         guard sites.count==i.admitted,solids.count==i.admitted else{throw Invalid.manifest}
+        if final{
+            let totals=(0...2).map{lod in sites.values.reduce(0){$0+i.types[$1.types[lod]].vertices/3}}
+            guard totals==i.lodTriangles else{throw Invalid.manifest}
+        }
         var map=[V8CellID:Row](),seenSites=Set<UInt32>(),memberships=0
         for row in i.cells{
             let id=V8CellID(x:row.x,z:row.z)

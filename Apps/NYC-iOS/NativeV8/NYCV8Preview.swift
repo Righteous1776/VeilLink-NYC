@@ -2878,7 +2878,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else {
             throw V15PrimaryUrbanPipelines.Invalid.pipeline
         }
-        let layerCounts:(paint:Int,street:Int)
+        let layerCounts:(paint:Int,street:Int,trees:Int,treeTriangles:Int)
         do {
             defer { e.endEncoding() }
             e.setFragmentTexture(shadow,index:0)
@@ -2909,7 +2909,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             e.setVertexBytes(&mode,length:16,index:3)
             e.setVertexBuffer(survey.buildings,offset:0,index:0)
             e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:survey.count)
-            layerCounts=try survey.draw(e,params:params,mode:mode)
+            layerCounts=try survey.draw(e,params:params,mode:mode,time:Float(now.truncatingRemainder(dividingBy:3600)))
         }
         guard hdr.composite(command:command,scene:scene.texture,depth:scene.depth,drawable:drawable.texture,
             legacy:false,params:params,mode:mode,pressure:0) else { throw V15PrimaryUrbanPipelines.Invalid.pipeline }
@@ -2926,8 +2926,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return
             }
             if status {
-                self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Left to move / Right to look",
-                    elevation,localZ,layerCounts.paint,layerCounts.street),scope:epoch)
+                self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Trees %d · TreeFaces %d · Left to move / Right to look",
+                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles),scope:epoch)
             }
         }
         command.present(drawable)

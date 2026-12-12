@@ -197,10 +197,12 @@ final class V15PrimarySurfaceReview {
         let visual: V15PrimaryOwnership.Surface
         let paint,street: MTLBuffer?
         let paintTriangles,streetTriangles:Int
+        let trees:V15PrimaryTreeGPU.Batch?
     }
     private let cells: [Resident]
     private let pipeline: V15PrimaryUrbanPipelines
     private let world: OpaquePointer
+    private let treeGPU:V15PrimaryTreeGPU?
     let buildings: MTLBuffer
     let count: Int
     private var accumulator = 0.0
@@ -231,11 +233,25 @@ final class V15PrimarySurfaceReview {
         let paintPack=wantsPaint ? try V15PaintOverlay(finalRoot:root.appendingPathComponent("V15PrimaryStreet")) : nil
         let wantsStreet=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-street-furniture")
         let streetPack=wantsStreet ? try V15StreetPilotPack(finalRoot:root.appendingPathComponent("V15PrimaryStreetMesh")) : nil
+        let wantsTrees=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-trees")
+        let treePack=wantsTrees ? try V15TreePack(finalRoot:root.appendingPathComponent("V15PrimaryTrees")) : nil
+        var treeRenderer:V15PrimaryTreeGPU?
         var staged = [Resident](), charged = states.tableBytes
+        if let treePack{
+            guard treePack.sharedCharge<=((limit-charged)/2),let shared=treePack.takeShared()
+                else{throw Failure.budget}
+            let renderer=try V15PrimaryTreeGPU(device:device,library:library,depth:depth,shared:shared)
+            guard renderer.bytes<=limit-charged-treePack.sharedCharge else{throw Failure.budget}
+            charged+=renderer.bytes
+            treeRenderer=renderer
+        }
         for id in order {
             let streetRequest=try streetPack?.requestCharge(id) ?? 0
+            let trees=try treePack?.load(id)
+            let treeRequest=trees.map{65536+$0.chargedBytes+$0.solids.count*1024+$0.sites.count*240} ?? 0
+            let extras=streetRequest+treeRequest
             guard let model = source.budget.cells[id], let request = source.requestLimits[id],
-                  request <= limit - charged,streetRequest<=limit-charged-request else { throw Failure.budget }
+                  request <= limit - charged,extras<=limit-charged-request else { throw Failure.budget }
             let street=try streetPack?.load(id)
             let road = try V15FaceRoadGPU(pack: source.face, id: id, device: device,
                 color: .rgba16Float, depth: depth, limit: model.gpuBufferModel, deriveContact: true)
@@ -252,8 +268,8 @@ final class V15PrimarySurfaceReview {
             guard MemoryLayout<NYCGroundTriangle>.stride == 36 else { throw Failure.identity }
             var tris = [NYCGroundTriangle](repeating: NYCGroundTriangle(), count: n.contactTriangles)
             _ = tris.withUnsafeMutableBytes { contact.copyBytes(to: $0) }
-            let allBoxes=n.boxes+(street?.solids.map(\.box) ?? [])
-            let allAir=n.air+(street?.solids ?? [])
+            let allBoxes=n.boxes+(street?.solids.map(\.box) ?? [])+(trees?.solids.map(\.box) ?? [])
+            let allAir=n.air+(street?.solids ?? [])+(trees?.solids ?? [])
             guard allBoxes.count<=8000,allAir.count<=8000 else{throw Failure.budget}
             let boxes = allBoxes.map { NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw) }
             let air = allAir.map { NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
@@ -270,12 +286,16 @@ final class V15PrimarySurfaceReview {
                 }) else{throw Failure.allocation}
                 streetBuffer=b
             }
-            let resident = gpu + V15MetalBufferCharge.bytes(streetBuffer)
+            var treeBatch:V15PrimaryTreeGPU.Batch?
+            if let trees,let treeRenderer{
+                treeBatch=try treeRenderer.prepare(trees,device:device,limit:treeRequest)
+            }
+            let resident = gpu + V15MetalBufferCharge.bytes(streetBuffer)+(treeBatch?.bytes ?? 0)
                 + Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
             let staging = n.stagingBytes + contact.count + boxes.count * MemoryLayout<NYCObstacle>.stride
-                + air.count * MemoryLayout<NYCAirObstacle>.stride + (street?.chargedBytes ?? 0)
+                + air.count * MemoryLayout<NYCAirObstacle>.stride + (street?.chargedBytes ?? 0)+(trees?.chargedBytes ?? 0)
             guard r.present != 0, r.groundCount == UInt32(n.contactTriangles),
-                  resident <= model.finalBytes+streetRequest, resident + staging <= request+streetRequest,
+                  resident <= model.finalBytes+extras, resident + staging <= request+extras,
                   resident<=limit-charged else { throw Failure.budget }
             charged += resident
             var paintBuffer:MTLBuffer?,paintTriangles=0
@@ -295,7 +315,7 @@ final class V15PrimarySurfaceReview {
             }
             staged.append(Resident(road:road,context:ground,foundation:pads,visual:pair.visual,
                                    paint:paintBuffer,street:streetBuffer,
-                                   paintTriangles:paintTriangles,streetTriangles:streetTriangles))
+                                   paintTriangles:paintTriangles,streetTriangles:streetTriangles,trees:treeBatch))
         }
         let instances = try ownership.facadeInstances(staged.map(\.visual))
         guard !instances.isEmpty, let buffer = instances.withUnsafeBytes({ p -> MTLBuffer? in
@@ -306,7 +326,7 @@ final class V15PrimarySurfaceReview {
         var y = 0.0
         guard nyc_world_actor_ground(w,5,50,&y) == 2, y.isFinite,
               nyc_world_probe_drive(w,5,50).ready != 0 else { throw Failure.identity }
-        world = w; cells = staged; pipeline = states; buildings = buffer
+        world = w; cells = staged; pipeline = states; buildings = buffer; treeGPU=treeRenderer
         count = instances.count / 3
         committed = true
     }
@@ -340,7 +360,7 @@ final class V15PrimarySurfaceReview {
         }
     }
 
-    func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>) throws -> (paint:Int,street:Int) {
+    func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>,time:Float) throws -> (paint:Int,street:Int,trees:Int,treeTriangles:Int) {
         var paintCount=0,streetCount=0
         for cell in cells {
             _ = try pipeline.drawRoad(cell.road,encoder:encoder,params:params,mode:mode)
@@ -362,6 +382,20 @@ final class V15PrimarySurfaceReview {
                 streetCount+=cell.streetTriangles
             }
         }
-        return (paintCount,streetCount)
+        var treeCount=0,treeTriangles=0
+        if let treeGPU{
+            // All street/terrain submissions precede the tree atlas binding.
+            // Use an explicit correctly sized empty V9LampSet until verified
+            // graded lamps are connected.
+            let lamps=[Float](repeating:0,count:36*4)
+            lamps.withUnsafeBytes{p in encoder.setFragmentBytes(p.baseAddress!,length:p.count,index:7)}
+            for cell in cells{
+                if let batch=cell.trees{
+                    let count=try treeGPU.draw(batch,encoder:encoder,params:params,mode:mode,time:time)
+                    treeCount+=count.sites;treeTriangles+=count.triangles
+                }
+            }
+        }
+        return (paintCount,streetCount,treeCount,treeTriangles)
     }
 }
