@@ -1,0 +1,39 @@
+name: V15 final primary street mesh (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_primary_street_mesh.py'
+      - 'Tools/WorldCompiler/test_v15_primary_street_mesh.py'
+      - '.github/workflows/v15-primary-street-mesh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_street_mesh.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-street-alignment
+          run-id: 48571542683
+          github-token: ${{ github.token }}
+          path: Build/Alignment
+      - run: python3 Tools/WorldCompiler/build_v15_primary_street_mesh.py Build/Original Build/Alignment Build/PrimaryStreetMesh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-street-mesh
+          path: Build/PrimaryStreetMesh/
+          if-no-files-found: error
+          retention-days: 14
