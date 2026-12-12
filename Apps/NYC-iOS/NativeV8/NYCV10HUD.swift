@@ -214,11 +214,15 @@ struct V15RideHoldButton:UIViewRepresentable{
     let chinese:Bool
     let enabled:Bool
     let action:(Event)->Void
-    final class Coordinator:NSObject{
+    final class Coordinator:NSObject,UIGestureRecognizerDelegate{
         var action:(Event)->Void
         var origin=CGPoint.zero
         var active=false
         init(_ action:@escaping(Event)->Void){self.action=action}
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer)->Bool{
+            // Permit the outer touch-ownership observer, not a second vehicle action.
+            gestureRecognizer is UILongPressGestureRecognizer
+        }
         @objc func held(_ g:UILongPressGestureRecognizer){
             guard let view=g.view else{return}
             let p=g.location(in:view)
@@ -246,6 +250,7 @@ struct V15RideHoldButton:UIViewRepresentable{
         gesture.minimumPressDuration=V15RideHold.delay
         gesture.allowableMovement=15
         gesture.numberOfTouchesRequired=1
+        gesture.delegate=context.coordinator
         gesture.cancelsTouchesInView=true
         view.addGestureRecognizer(gesture)
         return view

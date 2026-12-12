@@ -1174,6 +1174,7 @@ private struct NYCV8SessionScreen: View {
                     model.lookDelta(-(translation-lastLookTranslation)*0.006,pitch:(vertical-lastPitchTranslation)*0.004,mode:mode)
                     lastLookTranslation=translation;lastPitchTranslation=vertical
                 }.onEnded{_ in lastLookTranslation=0;lastPitchTranslation=0})
+                .allowsHitTesting(!rideWheel.open)
             VStack(spacing:layout.spacing){
                 HStack(alignment:.top,spacing:10){
                     V10Glass{
@@ -2101,6 +2102,7 @@ private struct NYCV8SessionScreen: View {
             if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
             if wheelController{closeRideWheel()}
+            rideHold.reset()
             controllerModeActive=false;controllerWakeArmed=false
             if controllerBatteryText != "—"{controllerBatteryText="—"}
             if !controllerCapabilities.isEmpty{controllerCapabilities=""}
@@ -2116,6 +2118,7 @@ private struct NYCV8SessionScreen: View {
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
             if wheelController{closeRideWheel()}
+            rideHold.reset()
             cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController()
             model.releaseController();model.stopControllerTest();controllerHapticResult="";controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();controllerIdentity=identity
@@ -2127,6 +2130,7 @@ private struct NYCV8SessionScreen: View {
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
             if wheelController{closeRideWheel()}
+            rideHold.reset()
             cityPadGate.reset();indoorGuide.resetPad()
             retail.resetController();model.releaseController();controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
         }
@@ -2224,7 +2228,7 @@ private struct NYCV8SessionScreen: View {
         }else if novaButtonAudit.target != nil{novaButtonAudit.cancel()}
         let edges=model.novaEdges(held:held,poll:controllerEdges.sample(held))
         let neutral=held.isEmpty && input.analogNeutral
-        if touchInputActive{if wheelController{closeRideWheel()};preferTouch();return}
+        if touchInputActive{if wheelController{closeRideWheel()};rideHold.reset();preferTouch();return}
         if neutral{controllerWakeArmed=true}
         if !controllerModeActive && neutral{_ = controllerAnalogGate.admit(input,context:exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:paused || model.requestedMode != nil ? .blocked:.gameplay)}
         let holdEligible=inputContext == .gameplay && wheelEligible && !model.retiring && (!rideWheel.open || wheelController)
