@@ -181,3 +181,60 @@ struct V15TourBrowse {
         }
     }
 }
+
+
+// Modal controller commands are intentionally independent of gameplay mappings.
+enum V15TourPadKey: Hashable {
+    case up, down, left, right, lb, rb, confirm, back, details, walk, rail
+}
+
+struct V15TourPadPulse: Equatable {
+    var serial: UInt64 = 0
+    var key: V15TourPadKey? = nil
+}
+
+struct V15TourPadGate {
+    private var armed = false
+    private var held = Set<V15TourPadKey>()
+
+    mutating func reset() {
+        armed = false
+        held.removeAll(keepingCapacity: true)
+    }
+
+    mutating func poll(_ buttons: Set<V15TourPadKey>, neutral: Bool, eligible: Bool) -> V15TourPadKey? {
+        guard eligible else { reset(); return nil }
+        if buttons.isEmpty {
+            held.removeAll(keepingCapacity: true)
+            if neutral { armed = true }
+            return nil
+        }
+        guard armed else { return nil }
+        let edges = buttons.subtracting(held)
+        held = buttons
+        // Reject contradictory or simultaneous commands rather than choosing
+        // a potentially destructive action from an ambiguous chord.
+        guard buttons.count == 1, edges.count == 1 else { return nil }
+        return edges.first
+    }
+}
+
+struct V15TourPadFocus {
+    private(set) var id: String?
+
+    mutating func reconcile(_ rows: [V15PlayTour]) {
+        if let id, rows.contains(where: { $0.id == id }) { return }
+        id = rows.first?.id
+    }
+
+    mutating func move(_ delta: Int, rows: [V15PlayTour]) {
+        reconcile(rows)
+        guard delta == -1 || delta == 1, let id,
+              let index = rows.firstIndex(where: { $0.id == id }), !rows.isEmpty else { return }
+        self.id = rows[(index + delta + rows.count) % rows.count].id
+    }
+
+    func selected(_ rows: [V15PlayTour]) -> V15PlayTour? {
+        rows.first { $0.id == id }
+    }
+}
