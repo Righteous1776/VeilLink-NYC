@@ -1,0 +1,56 @@
+name: V15 actual primary halo admission audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_primary_halo.py'
+      - 'Tools/WorldCompiler/test_v15_primary_halo.py'
+      - '.github/workflows/v15-primary-halo-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/WorldCompiler/test_v15_primary_halo.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-entropy-staging-model
+          run-id: 48207498049
+          github-token: ${{ github.token }}
+          path: Build/Staging
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-street-alignment
+          run-id: 48571542683
+          github-token: ${{ github.token }}
+          path: Build/Paint
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-street-mesh
+          run-id: 48967026594
+          github-token: ${{ github.token }}
+          path: Build/Street
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-tree-mesh
+          run-id: 48967716333
+          github-token: ${{ github.token }}
+          path: Build/Trees
+      - run: python3 Tools/WorldCompiler/audit_v15_primary_halo.py Build/Ownership/ownership.json Build/Staging/receipt.json Build/Paint/alignment.json Build/Street/street-mesh.json Build/Trees/trees.json Build/HaloAudit/receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-halo-admission-audit
+          path: Build/HaloAudit/
+          if-no-files-found: error
+          retention-days: 14
