@@ -1,0 +1,47 @@
+name: V15 Aerospace Source Assets
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/stage-v15-aerospace.py'
+      - 'Tools/CI/test-v15-aerospace.py'
+      - '.github/workflows/v15-aerospace-assets.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  aerospace-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Regression fixtures
+        run: python3 Tools/CI/test-v15-aerospace.py
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - name: Validate original indexed source ABI
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Tests/Native/TransportAssetHarness/main.swift -o /tmp/v15-aerospace
+          /tmp/v15-aerospace Build/V15SceneConverted/V15Scenes scenes
+      - name: Stage complete aviation and science fiction families
+        run: |
+          python3 Tools/CI/stage-v15-aerospace.py stage aviation Build/V15SceneConverted/V15Scenes Build/V15Aviation
+          python3 Tools/CI/stage-v15-aerospace.py stage space Build/V15SceneConverted/V15Scenes Build/V15Space
+          python3 Tools/CI/stage-v15-aerospace.py verify aviation Build/V15Aviation
+          python3 Tools/CI/stage-v15-aerospace.py verify space Build/V15Space
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Aviation-Source
+          path: Build/V15Aviation/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Space-Source
+          path: Build/V15Space/
+          if-no-files-found: error
