@@ -16,12 +16,20 @@ struct V13SedanContinuation:Codable,Equatable {
 struct V12PlayerMotionState:Codable,Equatable {
     let viewYaw,look,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor:Double
     var sedan:V13SedanContinuation? = nil
+    var road:V15RoadSavedIdentity? = nil
     var valid:Bool {
         guard [viewYaw,look,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor].allSatisfy({$0.isFinite}) else{return false}
         guard abs(viewYaw)<=Double.pi+0.001,abs(look)<=1.551,abs(verticalSpeed)<=20.001,
               (0.0...100_000_000.0).contains(walkDistance),abs(lean)<=0.481,abs(pitch)<=0.25,abs(roll)<=0.281 else{return false}
-        return [wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} && (sedan?.valid ?? true)
+        return [wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} && (sedan?.valid ?? true) && (road?.valid ?? true)
     }
+}
+struct V15RoadSavedIdentity:Codable,Equatable {
+    let schema,family,profileRevision:UInt32
+    var valid:Bool{schema==1 && profileRevision==1 && (1...4).contains(family)}
+    var forwardLimit:Double{switch family{case 1:return 49;case 2:return 48;case 3:return 55;case 4:return 58;default:return 0}}
+    var reverseLimit:Double{family==4 ? 5:7}
+    var steeringLimit:Double{switch family{case 1:return 0.51;case 2,3:return 0.48;case 4:return 0.43;default:return 0}}
 }
 struct V12CheckpointState:Codable,Equatable {
     let observer:V8ObserverCheckpoint
@@ -35,8 +43,25 @@ struct V12CheckpointState:Codable,Equatable {
     var motion:V12PlayerMotionState? = nil
     var surfaceWater:V13SurfaceWater? = nil
     var interior:V13InteriorState? = nil
+    var roadMask:UInt32{actors?.traffic.roadPolicy?.roadFamilyMask ?? 0}
+    var requiresRoadPack:Bool{roadMask != 0 || motion?.road != nil || (observer.parked?.roadFamily ?? 0) != 0}
+    var roadIdentityValid:Bool{
+        let mask=roadMask
+        guard mask & ~UInt32(30)==0 else{return false}
+        let parked=observer.parked?.roadFamily ?? 0
+        if parked != 0{
+            guard parked<=4 && mask & (1<<parked) != 0 else{return false}
+        }
+        if let identity=motion?.road{
+            guard identity.valid,mode=="sedan",let sedan=motion?.sedan,
+                  mask & (1<<identity.family) != 0,
+                  speed >= -identity.reverseLimit-0.0001,speed<=identity.forwardLimit+0.0001,
+                  abs(sedan.steering)<=identity.steeringLimit+0.000001 else{return false}
+        }
+        return true
+    }
     var valid:Bool {
-        guard observer.valid,["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) else{return false}
+        guard observer.valid,roadIdentityValid,["orbit","sedan","walk","bicycle","motorcycle","helicopter"].contains(mode) else{return false}
         guard heading.isFinite,abs(heading)<=Double.pi+0.001,speed.isFinite,abs(speed)<=1000 else{return false}
         guard altitude.isFinite,(0.0...10_000.0).contains(altitude),tick<=1_897_344_000 else{return false}
         guard ["midday","golden","twilight","midnight","cycle"].contains(timeMode),

@@ -425,13 +425,17 @@ extern "C" NYCDriveContinuation nyc_world_capture_drive_continuation(const NYCWo
     const auto&d=w->dynamics;
     return {d.pitch,d.roll,d.heave,d.steering,d.wheel,w->pitchVelocity,w->rollVelocity,w->heaveVelocity};
 }
-extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveContinuation*s,uint32_t apply){
-    if(!w||!s||apply>1)return 0;
+static bool validDriveContinuation(const NYCDriveContinuation*s,const nyc15fleet::Profile&profile){
+    if(!s)return false;
     for(double v:{s->pitch,s->roll,s->heave,s->steering,s->wheel,s->pitchVelocity,s->rollVelocity,s->heaveVelocity})
         if(!std::isfinite(v))return 0;
     if(std::abs(s->pitch)>.200001||std::abs(s->roll)>.220001||std::abs(s->heave)>.140001||
-       std::abs(s->steering)>w->profile().steer+1e-6||std::abs(s->wheel)>3.141593||
+       std::abs(s->steering)>profile.steer+1e-6||std::abs(s->wheel)>3.141593||
        std::abs(s->pitchVelocity)>4||std::abs(s->rollVelocity)>4||std::abs(s->heaveVelocity)>4)return 0;
+    return true;
+}
+extern "C" int nyc_world_restore_drive_continuation(NYCWorld*w,const NYCDriveContinuation*s,uint32_t apply){
+    if(!w||apply>1||!validDriveContinuation(s,w->profile()))return 0;
     if(!apply)return 1;
     if(!w->drive.ready)return 0;
     w->resetDynamics();
@@ -1183,5 +1187,37 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
     }
     // No input replay or position displacement at commit. Future motion uses
     // the existing collision-swept integrators with fresh controls.
+    w->plan();return NYC_DRIVE_CLEAR;
+}
+
+extern "C" uint32_t nyc_world_restore_road_family(NYCWorld*w,uint32_t family,uint32_t revision,
+    const NYCPlayerMotion*m,const NYCDriveContinuation*d,uint32_t apply){
+    // Only the four source-qualified road families have a revision-1
+    // saved representation. Pickup remains held by source asset admission.
+    const auto*p=nyc15fleet::find(family);
+    if(!w||!p||family<NYC_FLEET_GT||family>NYC_FLEET_FORMULA||revision!=1||apply>1||
+       !m||m->mode!=1||w->passenger.token||w->driveFamily!=NYC_FLEET_SEDAN||
+       !validDriveContinuation(d,*p))return NYC_DRIVE_COLLISION;
+    for(double v:{m->heading,m->speed,m->altitude,m->verticalSpeed,m->walkDistance,m->lean,
+                  m->wheel,m->crank,m->pitch,m->roll,m->rotor})
+        if(!std::isfinite(v))return NYC_DRIVE_COLLISION;
+    const double pi=3.141592653589793;
+    if(std::abs(m->heading)>pi+.001||m->speed < -p->reverse-.0001||m->speed>p->speed+.0001||
+       m->altitude!=0||m->verticalSpeed!=0||m->walkDistance<0||m->walkDistance>1e8||
+       std::abs(m->lean)>.481||std::abs(m->wheel)>pi+.001||std::abs(m->crank)>pi+.001||
+       std::abs(m->pitch)>.25||std::abs(m->roll)>.281||std::abs(m->rotor)>pi+.001)
+        return NYC_DRIVE_COLLISION;
+    double ground=0;
+    const auto status=familyPlacement(w,family,w->stats.x,w->stats.z,m->heading,ground);
+    if(status!=NYC_DRIVE_CLEAR||!apply)return status;
+    // All fallible checks precede mutation, on the sole simulation owner.
+    w->driveFamily=family;
+    w->accumulator=w->driveAccumulator=w->walkAccumulator=w->rideAccumulator=w->flightAccumulator=0;
+    w->stats.vx=w->stats.vz=0;
+    w->drive={m->heading,m->speed,ground,NYC_DRIVE_CLEAR,1};
+    w->resetDynamics();
+    w->dynamics.pitch=d->pitch;w->dynamics.roll=d->roll;w->dynamics.heave=d->heave;
+    w->dynamics.steering=d->steering;w->dynamics.wheel=d->wheel;
+    w->pitchVelocity=d->pitchVelocity;w->rollVelocity=d->rollVelocity;w->heaveVelocity=d->heaveVelocity;
     w->plan();return NYC_DRIVE_CLEAR;
 }

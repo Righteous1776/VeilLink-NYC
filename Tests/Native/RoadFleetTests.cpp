@@ -102,5 +102,43 @@ int main(){
         assert(nyc_world_drive_family(car.get())==family);
     }
     std::cout<<"V15_FLEET_PLAYER_ENTRY PASS two source-qualified families; probe, transfer, exit, occupancy and re-entry\n";
+    // Same-build save/restore for each qualified authored family. The
+    // destination is a fresh world with its observer already restored.
+    for(uint32_t family=NYC_FLEET_GT;family<=NYC_FLEET_FORMULA;++family){
+        auto origin=fixture(),target=fixture();
+        assert(nyc_world_select_drive_family(origin.get(),family,1)==NYC_DRIVE_CLEAR);
+        step(origin.get(),90,0,.6);
+        step(origin.get(),20,.3,.2);
+        const auto pos=nyc_world_stats(origin.get());
+        const auto drive=nyc_world_drive_stats(origin.get());
+        const auto dyn=nyc_world_capture_drive_continuation(origin.get());
+        assert(nyc_world_restore_observer(target.get(),pos.x,pos.z));
+        // Observer restore clears cell installation; use the fixture
+        // again and position a test checkpoint at its known resident anchor.
+        target=fixture();
+        NYCPlayerMotion motion{};motion.mode=1;motion.heading=drive.heading;motion.speed=drive.speed;
+        const auto before=nyc_world_stats(target.get());
+        assert(nyc_world_restore_road_family(target.get(),family,2,&motion,&dyn,1)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_restore_road_family(target.get(),family,1,&motion,&dyn,0)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_drive_family(target.get())==0);
+        auto invalid=dyn;invalid.steering=1;
+        assert(nyc_world_restore_road_family(target.get(),family,1,&motion,&invalid,1)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_drive_family(target.get())==0);
+        NYCDynamicCircle blocker{float(before.x),float(before.z),.35f};
+        assert(nyc_world_set_dynamic(target.get(),&blocker,1));
+        assert(nyc_world_restore_road_family(target.get(),family,1,&motion,&dyn,1)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_drive_family(target.get())==0);
+        assert(nyc_world_set_dynamic(target.get(),nullptr,0));
+        assert(nyc_world_restore_road_family(target.get(),family,1,&motion,&dyn,1)==NYC_DRIVE_CLEAR);
+        assert(nyc_world_drive_family(target.get())==family);
+        const auto restored=nyc_world_drive_stats(target.get());
+        assert(std::abs(restored.speed-drive.speed)<1e-9 && std::abs(restored.heading-drive.heading)<1e-9);
+        const auto state=nyc_world_capture_drive_continuation(target.get());
+        assert(std::abs(state.steering-dyn.steering)<1e-9&&std::abs(state.wheel-dyn.wheel)<1e-9);
+        assert(nyc_world_stats(target.get()).x==before.x&&nyc_world_stats(target.get()).z==before.z);
+        step(target.get(),1,0,0);
+        assert(nyc_world_drive_family(target.get())==family);
+    }
+    std::cout<<"V15 ROAD FAMILY CHECKPOINT PASS four native families, atomic probe/reject/commit\n";
     std::cout<<"V15_FLEET_GATE PASS\n";
 }

@@ -155,6 +155,10 @@ typedef struct {
     double heading,speed,altitude,verticalSpeed,walkDistance,lean,wheel,crank,pitch,roll,rotor;
 } NYCPlayerMotion;
 uint32_t nyc_world_restore_motion(NYCWorld *world,const NYCPlayerMotion *motion,uint32_t apply);
+// V15 exact-family checkpoint transaction: validate and restore the active
+// road car and its suspension state together, without moving the observer.
+uint32_t nyc_world_restore_road_family(NYCWorld *world,uint32_t family,uint32_t profileRevision,
+    const NYCPlayerMotion *motion,const NYCDriveContinuation *dynamics,uint32_t apply);
 void nyc_world_trim(NYCWorld *world);
 // Reversible pressure mode. 0 normal, 1 suppress prediction/cache, 2 active only.
 void nyc_world_set_pressure(NYCWorld *world,uint32_t level);

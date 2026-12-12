@@ -119,7 +119,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if let bytes=try? JSONEncoder().encode(snapshot),bytes.count<=256*1024 {
             UserDefaults.standard.set(bytes,forKey:Self.journalKey)
         }
-        if let next,next.valid,let bytes=try? JSONEncoder().encode(next) {
+        if let next,next.valid,(next.parked?.roadFamily ?? 0)==0,let bytes=try? JSONEncoder().encode(next) {
             UserDefaults.standard.set(bytes,forKey:Self.checkpointKey)
         }
     }
@@ -1721,7 +1721,7 @@ private struct NYCV8SessionScreen: View {
                                     Text([UInt32(1):"Electric GT",2:"Muscle",3:"Supercar",4:"Formula"][family] ?? "Road car").tag(family)
                                 }
                             }.accessibilityIdentifier("nyc.settings.roadFamily")
-                            Text("Trial: an existing parked car retains its model. New-family session changes are not saved.")
+                            Text("An existing parked car retains its model. Road fleet progress uses the qualified V3 checkpoint.")
                                 .font(.caption2).foregroundColor(.secondary)
                         }
                         Picker(tr("Vehicle type"),selection:$paintVehicle){
@@ -3045,6 +3045,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }else{roadMask=loaded}
                 model.journal.record("v15RoadFleet","qualified NPC mask \(roadMask)")
             }
+            if let saved=model.continuation,saved.requiresRoadPack,
+               roadMask != saved.roadMask{
+                fatal("Saved road fleet unavailable: original checkpoint protected");return
+            }
             model.installRoadFamilyMask(roadMask)
             simulation.configure(directory:directory,reserve:reserve,roadMask:roadMask){[weak self] message in self?.fatal(message)}
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
@@ -3976,7 +3980,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
                         if resourcesReady && issue==nil{model?.publishRenderedWeather(weatherPhase,epoch:frameEpoch)}
-                        model?.persist(checkpoint:safeCheckpoint,scope:frameEpoch)
+                        // The full atomic V3 state owns road-family identity.
+                        // Never publish an observer-only record for that fleet.
+                        model?.persist(checkpoint:continuation?.requiresRoadPack == true ? nil:safeCheckpoint,scope:frameEpoch)
                         if let continuation{model?.persistV3(continuation,receipt:receipt)}
                     }
                 }
@@ -4176,7 +4182,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.persist(checkpoint:frame.roadTrialUnsaved ? nil:observer,scope:epoch)
+                    model.persist(checkpoint:frame.roadTrialUnsaved || frame.continuation?.requiresRoadPack == true ? nil:observer,scope:epoch)
                     if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt)}
                 }
             }

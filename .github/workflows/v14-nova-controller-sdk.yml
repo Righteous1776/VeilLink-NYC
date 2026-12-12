@@ -11,6 +11,8 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
       - 'Tools/CI/verify-v15-road-bundle.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift'
+      - 'Tests/Native/CheckpointV3Harness/**'
       - 'Apps/NYC-iOS/NativeV8/NYCV12SimulationHost.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Retail*'

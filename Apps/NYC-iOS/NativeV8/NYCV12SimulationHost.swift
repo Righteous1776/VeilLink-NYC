@@ -366,12 +366,26 @@ final class V12SimulationHost {
                 if let sedan{
                     dynamics=NYCDriveContinuation(pitch:sedan.pitch,roll:sedan.roll,heave:sedan.heave,steering:sedan.steering,wheel:sedan.wheel,pitchVelocity:sedan.pitchVelocity,rollVelocity:sedan.rollVelocity,heaveVelocity:sedan.heaveVelocity)
                 }
-                let status=sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,0)==0 ? UInt32(NYC_DRIVE_NO_GROUND):nyc_world_restore_motion(world,&motion,0)
+                let road=extra?.road
+                let status:UInt32
+                if let road{
+                    if road.valid,admittedRoadMask & (1<<road.family) != 0,sedan != nil{
+                        status=nyc_world_restore_road_family(world,road.family,road.profileRevision,&motion,&dynamics,0)
+                    }else{status=UInt32(NYC_DRIVE_NO_GROUND)}
+                }else{
+                    status=sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,0)==0 ? UInt32(NYC_DRIVE_NO_GROUND):nyc_world_restore_motion(world,&motion,0)
+                }
                 if status==UInt32(NYC_DRIVE_CLEAR) {
                     let restoredYaw=Float(extra?.viewYaw ?? saved.observer.yaw)
                     if let committed=model.restoreSavedMode(mode,token:token,yaw:restoredYaw,look:Float(extra?.look ?? 0),firstPerson:saved.firstPerson,reverse:sedan?.reverse ?? false,indoor:saved.interior != nil){
-                        guard nyc_world_restore_motion(world,&motion,1)==0 else{failure?("Player restore commit mismatch");return nil}
-                        if sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,1)==0{failure?("Sedan continuation commit mismatch");return nil}
+                        if let road{
+                            guard nyc_world_restore_road_family(world,road.family,road.profileRevision,&motion,&dynamics,1)==0
+                            else{failure?("Road family restore commit mismatch");return nil}
+                            model.journal.record("v15RoadFleet","restored exact family \(road.family) profile \(road.profileRevision)")
+                        }else{
+                            guard nyc_world_restore_motion(world,&motion,1)==0 else{failure?("Player restore commit mismatch");return nil}
+                            if sedan != nil && nyc_world_restore_drive_continuation(world,&dynamics,1)==0{failure?("Sedan continuation commit mismatch");return nil}
+                        }
                         intent=committed;active=mode;previousMode=mode;yaw=committed.yaw;lookOffset=committed.look
                         transitionHeading=saved.heading;pendingPlayerRestore=nil;resumedMotion=true
                         interior=saved.interior;interiorNotice=interior == nil ? nil:"Indoor state restored"
@@ -605,9 +619,8 @@ final class V12SimulationHost {
                 if let entry=acceptedRoadEntry{
                     guard nyc_world_enter_drive_family(world,chosenFamily,entry.x,entry.z,entry.heading,1)==0
                     else{failure?("Road family entry commit mismatch");return nil}
-                    roadTrialUnsaved=true
                     enteredParkedVehicle=true
-                    model.journal.record("v15RoadFleet","player family \(chosenFamily) committed; session-only save protection")
+                    model.journal.record("v15RoadFleet","player family \(chosenFamily) committed; exact family continuation enabled")
                 }
                 if enteringOriginalParkedVehicle,let p=stored{
                     var m=NYCPlayerMotion(mode:target == .helicopter ? 5:target == .motorcycle ? 4:3,heading:p.heading,speed:0,
@@ -729,6 +742,8 @@ final class V12SimulationHost {
         if active == .sedan{
             let d=nyc_world_capture_drive_continuation(world)
             motion.sedan = .init(pitch:d.pitch,roll:d.roll,heave:d.heave,steering:d.steering,wheel:d.wheel,pitchVelocity:d.pitchVelocity,rollVelocity:d.rollVelocity,heaveVelocity:d.heaveVelocity,reverse:intent.reverseSelected)
+            let family=nyc_world_drive_family(world)
+            if family != 0{motion.road = .init(schema:1,family:family,profileRevision:1)}
         }
         let continuation:V12CheckpointState? = candidate && !roadTrialUnsaved && !passengerOccupied && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),parked:parkedSedan,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
