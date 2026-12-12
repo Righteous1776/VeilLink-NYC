@@ -227,3 +227,73 @@ enum V15IndoorRouteSolver{
         return result
     }
 }
+
+
+/// Guidance derived only from collision-qualified route geometry. Bearings
+/// are expressed in the room map's x/z axes, never as real-world compass headings.
+struct V15IndoorRouteProgress: Equatable {
+    enum Bend: String, Equatable {
+        case straight, left, right, reverse
+    }
+
+    let remaining: Double
+    let nextPoint: V15IndoorPoint
+    let nextDistance: Double
+    let goal: V15IndoorPoint
+    let reached: Bool
+    let upcomingBend: Bend?
+    let segmentCount: Int
+
+    init?(path: V15IndoorPath, position: V15IndoorPoint, arrivalRadius: Double = 0.35) {
+        guard path.valid, position.valid,
+              arrivalRadius.isFinite, (0.1...1).contains(arrivalRadius),
+              let start = path.points.first, let goal = path.points.last,
+              start.distance(position) <= 0.2 else { return nil }
+
+        // The solver owns re-routing; do not snap a player onto a later
+        // segment or suggest cutting across an obstacle to rejoin the line.
+        var points = [start]
+        for point in path.points.dropFirst() {
+            guard let last = points.last else { return nil }
+            if last.distance(point) > 0.000001 { points.append(point) }
+        }
+        var distance = 0.0
+        for (a, b) in zip(points, points.dropFirst()) {
+            distance += a.distance(b)
+        }
+        guard distance.isFinite else { return nil }
+
+        self.goal = goal
+        remaining = distance
+        segmentCount = max(0, points.count - 1)
+        reached = distance <= arrivalRadius && position.distance(goal) <= arrivalRadius
+        let next = points.count > 1 ? points[1] : goal
+        nextPoint = next
+        nextDistance = position.distance(next)
+
+        // A bend is relative to the direction of the preceding route leg,
+        // not to camera yaw. Suppress tiny legs and nearly straight turns.
+        if points.count > 2 {
+            let a = points[0], b = points[1], c = points[2]
+            let ux = b.x - a.x, uz = b.z - a.z
+            let vx = c.x - b.x, vz = c.z - b.z
+            let u = hypot(ux, uz), v = hypot(vx, vz)
+            if u >= 0.08 && v >= 0.08 {
+                let dot = (ux * vx + uz * vz) / (u * v)
+                let cross = (ux * vz - uz * vx) / (u * v)
+                if dot <= -0.90 {
+                    upcomingBend = .reverse
+                } else if dot >= 0.94 {
+                    upcomingBend = .straight
+                } else {
+                    // On the floor plan +z points down, +x points right.
+                    upcomingBend = cross > 0 ? .right : .left
+                }
+            } else {
+                upcomingBend = nil
+            }
+        } else {
+            upcomingBend = nil
+        }
+    }
+}
