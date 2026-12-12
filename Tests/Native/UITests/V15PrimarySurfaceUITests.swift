@@ -23,22 +23,31 @@ final class V15PrimarySurfaceUITests: XCTestCase {
     }
 
     func testPrimaryWalk() throws {
-        try exercise(street:false)
+        try exercise(street:false,night:false)
     }
 
     func testPrimaryStreetWalk() throws {
-        try exercise(street:true)
+        try exercise(street:true,night:false)
     }
 
-    private func exercise(street:Bool) throws {
+    func testPrimaryNightWalk() throws {
+        try exercise(street:true,night:true)
+    }
+
+    private func exercise(street:Bool,night:Bool) throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--nyc-v15-primary-surface"]
         if street{
-            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture","--nyc-v15-primary-trees"]
+            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture","--nyc-v15-primary-trees","--nyc-v15-primary-lamps"]
+            app.launchArguments += [night ? "--nyc-v15-primary-night" : "--nyc-v15-primary-day"]
         }
-        let label=street ? "primary-street" : "primary-surface"
+        let label=night ? "primary-night" : (street ? "primary-day" : "primary-surface")
         func checkLayers(_ text:String){
+            let lamp=text.components(separatedBy:" · ").first{$0.hasPrefix("Lamps ")}
+            let count=Int(lamp?.dropFirst(6) ?? "") ?? -1
+            if night{XCTAssertTrue((1...12).contains(count),text)}
+            else{XCTAssertEqual(count,0,text)}
             XCTAssertTrue(text.contains(street ? "Paint 14475" : "Paint 0"),text)
             if street{
                 let value=text.components(separatedBy:" · ").first{$0.hasPrefix("Street ")}

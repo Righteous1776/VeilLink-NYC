@@ -39,3 +39,31 @@ do{
     fatalError("unqualified prop accepted")
 }catch V15PrimaryLampPool.Invalid.identity{}
 print("V15 primary lamp pool PASS deterministic ordering, pressure, day/night, camera-relative XZ, surveyed Y, Lambert response")
+
+if CommandLine.arguments.count==2{
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let temp=FileManager.default.temporaryDirectory.appendingPathComponent("lamp-hash-"+UUID().uuidString)
+    defer{try? FileManager.default.removeItem(at:temp)}
+    func verify(_ data:Data,_ expected:String)->Bool{
+        do{
+            try data.write(to:temp)
+            let p=Process(),pipe=Pipe()
+            p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+            p.arguments=[temp.path];p.standardOutput=pipe
+            try p.run();let result=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
+            return p.terminationStatus==0 && String(decoding:result,as:UTF8.self).split(separator:" ").first.map(String.init)==expected
+        }catch{return false}
+    }
+    let asset=try V15PrimaryLampAsset(root:root,verify:verify)
+    precondition(asset.sites.count==253)
+    let props=Set(asset.sites.map(\.propID))
+    var cells=Set<V8CellID>()
+    for x in -1...1{for z in -1...1{cells.insert(.init(x:Int32(x),z:Int32(z)))}}
+    let resident=try asset.resident(allowedProps:props,cells:cells)
+    precondition(!resident.sites.isEmpty)
+    let sample=resident.sample(x:5,z:50,glow:1.55,pressure:0)
+    precondition((1...12).contains(sample.count))
+    let empty=try asset.resident(allowedProps:[],cells:cells)
+    precondition(empty.sites.isEmpty)
+    print("V15 real lamp source PASS sites=\(asset.sites.count) central=\(resident.sites.count) spawnActive=\(sample.count)")
+}

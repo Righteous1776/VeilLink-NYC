@@ -203,6 +203,7 @@ final class V15PrimarySurfaceReview {
     private let pipeline: V15PrimaryUrbanPipelines
     private let world: OpaquePointer
     private let treeGPU:V15PrimaryTreeGPU?
+    private let lamps:V15PrimaryLampPool?
     let buildings: MTLBuffer
     let count: Int
     private var accumulator = 0.0
@@ -235,6 +236,10 @@ final class V15PrimarySurfaceReview {
         let streetPack=wantsStreet ? try V15StreetPilotPack(finalRoot:root.appendingPathComponent("V15PrimaryStreetMesh")) : nil
         let wantsTrees=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-trees")
         let treePack=wantsTrees ? try V15TreePack(finalRoot:root.appendingPathComponent("V15PrimaryTrees")) : nil
+        let wantsLamps=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-lamps")
+        guard !wantsLamps || wantsStreet else{throw Failure.identity}
+        let lampAsset=wantsLamps ? try V15PrimaryLampAsset(root:root.appendingPathComponent("V15PrimaryLamps")) : nil
+        var residentLampProps=Set<UInt32>()
         var treeRenderer:V15PrimaryTreeGPU?
         var staged = [Resident](), charged = states.tableBytes
         if let treePack{
@@ -253,6 +258,9 @@ final class V15PrimarySurfaceReview {
             guard let model = source.budget.cells[id], let request = source.requestLimits[id],
                   request <= limit - charged,extras<=limit-charged-request else { throw Failure.budget }
             let street=try streetPack?.load(id)
+            if let street{
+                for item in street.instances where item.kind==2{residentLampProps.insert(item.id)}
+            }
             let road = try V15FaceRoadGPU(pack: source.face, id: id, device: device,
                 color: .rgba16Float, depth: depth, limit: model.gpuBufferModel, deriveContact: true)
             guard let contact = road.takeDerivedContact() else { throw Failure.identity }
@@ -326,7 +334,10 @@ final class V15PrimarySurfaceReview {
         var y = 0.0
         guard nyc_world_actor_ground(w,5,50,&y) == 2, y.isFinite,
               nyc_world_probe_drive(w,5,50).ready != 0 else { throw Failure.identity }
+        let residentLamps=try lampAsset?.resident(allowedProps:residentLampProps,cells:demand)
+        guard !wantsLamps || residentLamps?.sites.isEmpty==false else{throw Failure.identity}
         world = w; cells = staged; pipeline = states; buildings = buffer; treeGPU=treeRenderer
+        lamps=residentLamps
         count = instances.count / 3
         committed = true
     }
@@ -360,6 +371,11 @@ final class V15PrimarySurfaceReview {
         }
     }
 
+    func sampleLamps(params:SIMD4<Float>,environment:V9Environment)->V15PrimaryLampPool.Sample{
+        lamps?.sample(x:params.x,z:params.y,glow:environment.state.x,pressure:0) ??
+            .init(records:Array(repeating:.zero,count:V15PrimaryLampPool.vectorCount),ids:[])
+    }
+
     func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>,time:Float) throws -> (paint:Int,street:Int,trees:Int,treeTriangles:Int) {
         var paintCount=0,streetCount=0
         for cell in cells {
@@ -384,11 +400,8 @@ final class V15PrimarySurfaceReview {
         }
         var treeCount=0,treeTriangles=0
         if let treeGPU{
-            // All street/terrain submissions precede the tree atlas binding.
-            // Use an explicit correctly sized empty V9LampSet until verified
-            // graded lamps are connected.
-            let lamps=[Float](repeating:0,count:36*4)
-            lamps.withUnsafeBytes{p in encoder.setFragmentBytes(p.baseAddress!,length:p.count,index:7)}
+            // Keep the same graded lamp records bound for trees, roads,
+            // building facades and street meshes. Only replace the atlas.
             for cell in cells{
                 if let batch=cell.trees{
                     let count=try treeGPU.draw(batch,encoder:encoder,params:params,mode:mode,time:time)

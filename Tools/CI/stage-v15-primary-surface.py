@@ -23,6 +23,7 @@ STREET_SOURCES = [
     (48571542683, 16417388430, "53cee083d61ef569e52c3c74eedc9b0a779422c5cdce6a3ae30482308346d0fe", "V15PrimaryStreet", ""),
     (48967026594, 16613458411, "7faea77c6b8d60ff27c3f28090fc49fae41d49a928596d75498032448acffea1", "V15PrimaryStreetMesh", ""),
     (48967716333, 16613549091, "319c3f8644178bd98e0e62ed540c0380588c491c4be851a4fa6917d274c752f1", "V15PrimaryTrees", ""),
+    (48980852489, 16619655511, "da0541c9f393152b69cd2850e81d6f09e4832b8fc954240285fab633e32a3f85", "V15PrimaryLamps", ""),
 ]
 
 
@@ -90,7 +91,7 @@ def stage(archives, destination, street=False):
             if not (world / name).is_file():
                 raise ValueError(name)
         if street:
-            for name in ("V15PrimaryStreet/alignment.json","V15PrimaryStreetMesh/street-mesh.json","V15PrimaryTrees/trees.json"):
+            for name in ("V15PrimaryStreet/alignment.json","V15PrimaryStreetMesh/street-mesh.json","V15PrimaryTrees/trees.json","V15PrimaryLamps/lamps.json"):
                 if not (world/name).is_file():
                     raise ValueError(name)
         world.rename(destination)

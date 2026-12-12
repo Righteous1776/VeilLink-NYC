@@ -2894,7 +2894,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let aspect=Float(drawable.texture.width)/Float(drawable.texture.height)
         var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect)
         lastTime=now
-        var environment=V9Environment.golden
+        let args=ProcessInfo.processInfo.arguments
+        let hour:Double=args.contains("--nyc-v15-primary-night") ? 23 :
+            (args.contains("--nyc-v15-primary-day") ? 13.5 : 17.75)
+        var environment=V9Environment.at(hour:hour)
+        let lamps=survey.sampleLamps(params:params,environment:environment)
         let light=environment, camera=params
         guard let shadow=shadows.encode(device:device,command:command,params:params,
             buildings:survey.buildings,count:survey.count,staticChunks:[],staticBuffers:[:],
@@ -2921,7 +2925,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             e.setFragmentTexture(waterWave.texture,index:6)
             streetMaterials.bind(e,enabled:true)
             var urban=V12Weather.urbanShader(weather:.zero,landUseAvailable:urbanEnvironment.available)
-            var atmosphere=V13Atmosphere.uniform(hour:17.75,pressure:0,enabled:true)
+            var atmosphere=V13Atmosphere.uniform(hour:hour,pressure:0,enabled:true)
             e.setFragmentBytes(&urban,length:16,index:9)
             e.setFragmentBytes(&atmosphere,length:16,index:10)
             e.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
@@ -2929,8 +2933,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             // Unresolved street fixtures and vehicles are not ground anchors.
             let zeros=[Float](repeating:0,count:V13SurfaceWater.count)
             zeros.withUnsafeBytes { p in
-                for index in [7,11,13] { e.setFragmentBytes(p.baseAddress!,length:p.count,index:index) }
+                for index in [11,13] { e.setFragmentBytes(p.baseAddress!,length:p.count,index:index) }
             }
+            lamps.records.withUnsafeBytes{p in e.setFragmentBytes(p.baseAddress!,length:p.count,index:7)}
             waterWave.reflection.withUnsafeBytes { p in e.setFragmentBytes(p.baseAddress!,length:p.count,index:12) }
             e.setDepthStencilState(skyDepth)
             e.setRenderPipelineState(skyPipeline)
@@ -2960,8 +2965,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 return
             }
             if status {
-                self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Trees %d · TreeFaces %d · Left to move / Right to look",
-                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles),scope:epoch)
+                self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Trees %d · TreeFaces %d · Lamps %d · Left to move / Right to look",
+                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles,lamps.count),scope:epoch)
             }
         }
         command.present(drawable)

@@ -15,6 +15,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-lamps
+          run-id: 48980852489
+          github-token: ${{ github.token }}
+          path: Build/PrimaryLamps
       - run: |
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15PrimaryLampPool.swift Tests/Native/PrimaryLampPoolHarness/main.swift -o /tmp/v15-lamp-pool
-          /tmp/v15-lamp-pool
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryLampPool.swift Tests/Native/PrimaryLampPoolHarness/main.swift -o /tmp/v15-lamp-pool
+          /tmp/v15-lamp-pool Build/PrimaryLamps
