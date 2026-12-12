@@ -28,3 +28,5 @@ For the Linux data test, compile PrimaryOwnershipHarness with the source list in
     /tmp/v15-seams /tmp/v15-joined
 
 Local Linux results with the pinned inputs covered 81 cells, 5,146,427 road triangles, 3,250,896 contact triangles and 294 unique building components. The 1,050-step walk covered 72.275 m from 22.970 to 21.771 m. On 144 cardinal boundaries, 125 supported the two-way trial and 19 had no sampled clear corridor. Those 19 remain under review. The longest connected set of local seam tests does not establish arbitrary routes through the district.
+
+The same native regression also drives a sedan from (5, 50) toward decreasing Z and back from (5, −22) toward increasing Z. Both runs retain all nine cells' obstacles. Require at least 72 metres in the intended direction, over one metre of net relief, all four wheel contacts and a ready, clear vehicle on every fixed tick. The 2 cm per-tick continuity bound applies only to this input and route. The review controls remain pedestrian-only.

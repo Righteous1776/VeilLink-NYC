@@ -208,6 +208,38 @@ void walkPrimaryDistrict(const std::filesystem::path& root){
     std::cout<<"PRIMARY WALK PASS distance="<<50-p.z<<" startY="<<start<<" endY="<<last
              <<" maxStep="<<largest<<"\n";
 }
+// Run both grades with the original obstacles installed. A successful
+// center-height probe alone is not evidence of four-wheel support.
+void drivePrimaryDistrict(const std::filesystem::path& root, bool uphill){
+    const double z=uphill?-22.0:50.0;
+    auto world=worldAt({5,z});
+    auto* w=world.get();
+    for(int x=-1;x<=1;++x)for(int cellZ=-1;cellZ<=1;++cellZ)
+        install(w,load(root,{x,cellZ}));
+    nyc_world_reset_drive(w,uphill?std::acos(-1.0):0.0);
+    double first=0,last=0,peak=0;
+    for(int i=0;i<1200;++i){
+        nyc_world_drive_surface(w,0,.35,0,0,0,1.0/60);
+        const auto d=nyc_world_drive_stats(w);
+        const auto body=nyc_world_drive_dynamics(w);
+        const auto p=nyc_world_stats(w);
+        require(d.ready&&d.blocked==NYC_DRIVE_CLEAR&&body.contacts==15,
+                "primary sedan missing wheel contact or blocked");
+        require(std::isfinite(d.groundY)&&std::isfinite(body.heave)&&
+                std::isfinite(body.pitch)&&std::isfinite(body.roll),"primary sedan nonfinite");
+        if(i==0)first=d.groundY;
+        else peak=std::max(peak,std::abs(d.groundY-last));
+        last=d.groundY;
+        const double distance=(uphill?1:-1)*(p.z-z);
+        if(distance<72)continue;
+        require(std::abs(p.x-5)<0.01&&(uphill?last-first:first-last)>1&&peak<.02,
+                "primary sedan grade continuity");
+        std::cout<<"PRIMARY SEDAN PASS uphill="<<uphill<<" distance="<<distance
+                 <<" fourWheelTicks="<<i+1<<" maxTickDelta="<<peak<<"\n";
+        return;
+    }
+    throw std::runtime_error("primary sedan failed to traverse block");
+}
 size_t largestComponent(const std::map<Key,std::set<Key>>& graph){
     std::set<Key> visited;size_t largest=0;
     for(const auto& [k,neighbors]:graph){
@@ -230,6 +262,8 @@ int main(int argc,char**argv){
         require(argc==2,"complete resource root");
         const std::filesystem::path root=argv[1];
         walkPrimaryDistrict(root);
+        drivePrimaryDistrict(root,false);
+        drivePrimaryDistrict(root,true);
         std::map<Key,std::set<Key>> graph;
         for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)graph[{x,z}]={};
         int tested=0,supported=0,held=0,walks=0;
