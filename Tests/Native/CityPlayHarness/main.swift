@@ -22,6 +22,45 @@ let reordered = try V15PlayCatalog(landmarks: landmarks.reversed())
 check(catalog.tours == reordered.tours, "deterministic tour ordering")
 check(catalog.signature == reordered.signature, "deterministic signature")
 check(catalog.tours.count > 4, "multistop routes")
+
+do {
+    let first = catalog.tours[0]
+    let completed: Set<String> = [first.id]
+    func browse(_ filter: V15TourFilter = .all, _ order: V15TourOrder = .catalog,
+                _ search: String = "") -> [V15PlayTour] {
+        V15TourBrowse(filter: filter, order: order, search: search)
+            .results(in: catalog, completed: completed)
+    }
+    check(browse() == catalog.tours, "default retains catalog order")
+    check(browse(.completed) == [first], "completed activity filter")
+    check(browse(.available).count == catalog.tours.count - 1, "available activity filter")
+    check(!browse(.available).contains(first), "completed excluded")
+    check(browse(.multiStop).allSatisfy { $0.landmarks.count > 1 }, "multi-stop filter")
+    let query = first.landmarks[0].sourceID
+    check(browse(.all, .catalog, "  " + query.uppercased() + "  ").contains(first),
+          "case-insensitive trimmed landmark search")
+    check(browse(.completed, .catalog, query) == [first], "combined search and filter")
+    check(browse(.all, .catalog, "nonexistent-place-99").isEmpty, "empty search result")
+    check(browse(.all, .catalog, String(repeating: "x", count: 10000)).isEmpty,
+          "bounded pasted query")
+    let shortest = browse(.all, .shortest)
+    check(zip(shortest, shortest.dropFirst()).allSatisfy {
+        $0.0.distance < $0.1.distance || ($0.0.distance == $0.1.distance && $0.0.id < $0.1.id)
+    }, "distance ordering and deterministic ties")
+    let most = browse(.all, .mostStops)
+    check(zip(most, most.dropFirst()).allSatisfy {
+        $0.0.landmarks.count >= $0.1.landmarks.count
+    }, "stop-count ordering")
+    let rewards = browse(.all, .reward)
+    check(zip(rewards, rewards.dropFirst()).allSatisfy { $0.0.reward >= $0.1.reward },
+          "reward ordering")
+    check(Set(rewards.map(\.id)) == Set(catalog.tours.map(\.id)), "sorting preserves identity")
+    check(V15TourBrowse(filter: .all, order: .reward, search: "")
+        .results(in: reordered, completed: completed) == rewards,
+          "deterministic browsing across source ordering")
+    check(catalog.signature == reordered.signature, "browse does not change save signature")
+}
+
 expect(.invalidCatalog) { _ = try V15PlayCatalog(landmarks: [landmarks[0], landmarks[0]]) }
 expect(.invalidCatalog) {
     _ = try V15PlayCatalog(landmarks: [.init(id:"bad",x:.infinity,z:0)])
