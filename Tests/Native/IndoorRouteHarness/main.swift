@@ -22,4 +22,37 @@ for fixture in V15RetailLayout.fixtures{
 let checkout=try V15IndoorRouteSolver.route(grid:retailGrid,from:from,
     to:.init(x:V15RetailLayout.checkout.x,z:V15RetailLayout.checkout.z),clear:state.clear)
 check(checkout.valid,"reachable actual checkout")
+
+
+// Presentation may use only the actual qualified path; no shortcut around walls.
+do {
+    let progress = V15IndoorRouteProgress(path:path,position:start)!
+    check(progress.goal==goal && progress.remaining==path.distance,"qualified remaining distance")
+    check(progress.nextPoint==path.points[1] && progress.segmentCount==path.points.count-1,"next map waypoint")
+    check(!progress.reached && progress.upcomingBend != nil,"wall detour not arrived")
+    check(V15IndoorRouteProgress(path:path,position:goal)==nil,"stale route rejected")
+    let origin=V15IndoorPoint(x:0,z:0),east=V15IndoorPoint(x:1,z:0)
+    let south=V15IndoorPoint(x:1,z:1),north=V15IndoorPoint(x:1,z:-1)
+    func progressFor(_ points:[V15IndoorPoint])->V15IndoorRouteProgress {
+        V15IndoorRouteProgress(path:.init(points:points,visitedNodes:0),position:origin)!
+    }
+    check(progressFor([origin,east,south]).upcomingBend == .right,"right bend in map coordinates")
+    check(progressFor([origin,east,north]).upcomingBend == .left,"left bend in map coordinates")
+    check(progressFor([origin,east,.init(x:2,z:0)]).upcomingBend == .straight,"straight continuation")
+    check(progressFor([origin,east,origin]).upcomingBend == .reverse,"reverse bend")
+    check(progressFor([origin,origin,east]).segmentCount == 1,"duplicate nodes ignored")
+    check(progressFor([origin,origin]).reached,"zero-length arrival")
+    check(progressFor([origin,.init(x:0.3,z:0)]).reached,"arrival radius")
+    check(!progressFor([origin,.init(x:0.4,z:0)]).reached,"outside arrival radius")
+    check(!progressFor([origin,east,origin]).reached,"near goal across detour is not arrival")
+    check(V15IndoorRouteProgress(path:.init(points:[origin,east],visitedNodes:0),
+                                 position:origin,arrivalRadius:.nan)==nil,"invalid threshold")
+    check(V15IndoorRouteProgress(path:.init(points:[origin,east],visitedNodes:0),
+                                 position:.init(x:.infinity,z:0))==nil,"invalid player position")
+    check(V15IndoorRouteProgress(path:.init(points:[origin],visitedNodes:0),
+                                 position:origin)==nil,"malformed path")
+    check(V15IndoorRouteProgress(path:.init(points:[origin,east],visitedNodes:0),
+                                 position:.init(x:0.1,z:0))?.nextDistance==0.9,"small motion updates next distance")
+}
+
 print("V15 interior collision-aware path guidance passed")
