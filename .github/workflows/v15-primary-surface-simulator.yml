@@ -7,6 +7,8 @@ on:
       - 'Tools/CI/stage-v15-primary-surface.py'
       - 'Tools/CI/test-v15-primary-surface-stage.py'
       - 'Tests/Native/UITests/V15PrimarySurfaceUITests.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryHaloPlan.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryUrbanPipelines.swift'
   workflow_dispatch:
 permissions:
   contents: read

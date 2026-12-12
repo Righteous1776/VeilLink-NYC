@@ -2892,7 +2892,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     reserve:reserve) else { return }
         defer { if !sent { hdr.release(scene) } }
         let aspect=Float(drawable.texture.width)/Float(drawable.texture.height)
-        var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect)
+        var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect){
+            guard let fence=queue.makeCommandBuffer() else{return false}
+            fence.label="V15 primary halo retirement fence"
+            fence.commit();fence.waitUntilCompleted()
+            return fence.status == .completed
+        }
         lastTime=now
         let args=ProcessInfo.processInfo.arguments
         let hour:Double=args.contains("--nyc-v15-primary-night") ? 23 :
@@ -2957,6 +2962,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let status = now-lastReport >= 0.25
         if status { lastReport=now }
         let elevation=mode.y, localZ=params.y
+        let streamReceipt=survey.streamReceipt
         command.addCompletedHandler { [weak self] buffer in
             defer { hdr.release(scene); semaphore.signal() }
             guard journal.finishGPUFrame(receipt) else { return }
@@ -2966,7 +2972,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             if status {
                 self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Trees %d · TreeFaces %d · Lamps %d · Left to move / Right to look",
-                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles,lamps.count),scope:epoch)
+                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles,lamps.count)+" · "+streamReceipt,scope:epoch)
             }
         }
         command.present(drawable)

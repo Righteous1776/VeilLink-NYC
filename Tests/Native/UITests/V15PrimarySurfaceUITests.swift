@@ -34,6 +34,43 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         try exercise(street:true,night:true)
     }
 
+    func testPrimaryStreamingWalk() throws{
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v15-primary-surface","--nyc-v15-primary-streaming"]
+        app.launch()
+        let hud=app.staticTexts["v15-primary-walk"]
+        XCTAssertTrue(hud.waitForExistence(timeout:30))
+        let ready=XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
+            hud.label.contains("22.97 m NAVD88") && hud.label.contains("Halo 0,0 · Moves 0")
+        },object:nil)
+        XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:120),.completed,hud.label)
+        attach(app,name:"streaming-start")
+        let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.78))
+        let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.32))
+        // Full deflection is 4.2 m/s. Cross the known 50 m approach to
+        // the southern seam or record an explicit admission hold.
+        start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:19)
+        let settled=XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
+            guard let p=Position(hud.label) else{return false}
+            return p.z<1 && (hud.label.contains("Moves 1") || !hud.label.contains("Held 0"))
+        },object:nil)
+        XCTAssertEqual(XCTWaiter.wait(for:[settled],timeout:45),.completed,hud.label)
+        let p=try XCTUnwrap(Position(hud.label))
+        let line=hud.label
+        if line.contains("Moves 1"){
+            XCTAssertTrue(line.contains("Halo 0,-1"),line)
+            XCTAssertLessThan(p.z,0)
+        }else{
+            XCTAssertTrue(line.contains("Halo 0,0"),line)
+            XCTAssertGreaterThanOrEqual(p.z,0)
+        }
+        let resident=line.components(separatedBy:" · ").first{$0.hasPrefix("Resident ")}
+        let bytes=try XCTUnwrap(Int(resident?.dropFirst(9) ?? ""))
+        XCTAssertTrue((1...128*1024*1024).contains(bytes),line)
+        attach(app,name:"streaming-cross-or-explicit-hold")
+    }
+
     private func exercise(street:Bool,night:Bool) throws {
         continueAfterFailure = false
         let app = XCUIApplication()

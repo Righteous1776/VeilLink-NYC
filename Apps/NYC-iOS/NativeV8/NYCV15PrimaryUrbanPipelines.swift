@@ -198,18 +198,39 @@ final class V15PrimarySurfaceReview {
         let paint,street: MTLBuffer?
         let paintTriangles,streetTriangles:Int
         let trees:V15PrimaryTreeGPU.Batch?
+        let bytes:Int
+        let lampProps:Set<UInt32>
     }
-    private let cells: [Resident]
+    private struct Presentation{
+        let buildings:MTLBuffer
+        let count:Int
+        let lamps:V15PrimaryLampPool?
+    }
+    private var cells: [Resident]
     private let pipeline: V15PrimaryUrbanPipelines
     private let world: OpaquePointer
     private let treeGPU:V15PrimaryTreeGPU?
-    private let lamps:V15PrimaryLampPool?
-    let buildings: MTLBuffer
-    let count: Int
+    private var lamps:V15PrimaryLampPool?
+    private(set) var buildings: MTLBuffer
+    private(set) var count: Int
+    private let loader:(V8CellID,Int)throws->Resident
+    private let present:([Resident],Int)throws->Presentation
+    private let reserveTransition:(Int)->(() -> Void)?
+    private let costs:[V8CellID:V15PrimaryHaloPlan.Cost]
+    private let qualified:Set<V8CellID>
+    private let sharedBytes:Int
+    private let streaming:Bool
+    private(set) var activeCenter=V8CellID(x:0,z:0)
+    private(set) var transitions=0
+    private(set) var heldTransitions=0
+    private(set) var streamStatus="fixed"
+    private var retryTarget:V8CellID?
+    private var retryAfter:Double=0
+    private var elapsed:Double=0
     private var accumulator = 0.0
 
     init(root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
-         reserve: (Int) -> (() -> Void)?) throws {
+         reserve: @escaping (Int) -> (() -> Void)?) throws {
         let limit = V15CombinedVisualBudget.globalLimit
         guard let finish = reserve(limit) else { throw Failure.budget }
         defer { finish() }
@@ -239,7 +260,6 @@ final class V15PrimarySurfaceReview {
         let wantsLamps=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-lamps")
         guard !wantsLamps || wantsStreet else{throw Failure.identity}
         let lampAsset=wantsLamps ? try V15PrimaryLampAsset(root:root.appendingPathComponent("V15PrimaryLamps")) : nil
-        var residentLampProps=Set<UInt32>()
         var treeRenderer:V15PrimaryTreeGPU?
         var staged = [Resident](), charged = states.tableBytes
         if let treePack{
@@ -250,7 +270,14 @@ final class V15PrimarySurfaceReview {
             charged+=renderer.bytes
             treeRenderer=renderer
         }
-        for id in order {
+        let renderer=treeRenderer
+        let fixedCharge=charged
+        func prepare(_ id:V8CellID,_ available:Int)throws->Resident{
+            guard available>0,nyc_world_physics_memory(w,id.x,id.z).present==0 else{throw Failure.identity}
+            var successful=false
+            defer{if !successful{nyc_world_remove_physics_cell(w,id.x,id.z)}}
+            let limit=available
+            var charged=0
             let streetRequest=try streetPack?.requestCharge(id) ?? 0
             let trees=try treePack?.load(id)
             let treeRequest=trees.map{65536+$0.chargedBytes+$0.solids.count*1024+$0.sites.count*240} ?? 0
@@ -258,9 +285,7 @@ final class V15PrimarySurfaceReview {
             guard let model = source.budget.cells[id], let request = source.requestLimits[id],
                   request <= limit - charged,extras<=limit-charged-request else { throw Failure.budget }
             let street=try streetPack?.load(id)
-            if let street{
-                for item in street.instances where item.kind==2{residentLampProps.insert(item.id)}
-            }
+            let residentLampProps=Set((street?.instances ?? []).filter{$0.kind==2}.map(\.id))
             let road = try V15FaceRoadGPU(pack: source.face, id: id, device: device,
                 color: .rgba16Float, depth: depth, limit: model.gpuBufferModel, deriveContact: true)
             guard let contact = road.takeDerivedContact() else { throw Failure.identity }
@@ -295,8 +320,8 @@ final class V15PrimarySurfaceReview {
                 streetBuffer=b
             }
             var treeBatch:V15PrimaryTreeGPU.Batch?
-            if let trees,let treeRenderer{
-                treeBatch=try treeRenderer.prepare(trees,device:device,limit:treeRequest)
+            if let trees,let renderer{
+                treeBatch=try renderer.prepare(trees,device:device,limit:treeRequest)
             }
             let resident = gpu + V15MetalBufferCharge.bytes(streetBuffer)+(treeBatch?.bytes ?? 0)
                 + Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
@@ -321,34 +346,135 @@ final class V15PrimarySurfaceReview {
                     paintBuffer=b;charged+=V15MetalBufferCharge.bytes(b)
                 }
             }
-            staged.append(Resident(road:road,context:ground,foundation:pads,visual:pair.visual,
-                                   paint:paintBuffer,street:streetBuffer,
-                                   paintTriangles:paintTriangles,streetTriangles:streetTriangles,trees:treeBatch))
+            successful=true
+            return Resident(road:road,context:ground,foundation:pads,visual:pair.visual,
+                            paint:paintBuffer,street:streetBuffer,paintTriangles:paintTriangles,
+                            streetTriangles:streetTriangles,trees:treeBatch,bytes:charged,
+                            lampProps:residentLampProps)
         }
-        let instances = try ownership.facadeInstances(staged.map(\.visual))
-        guard !instances.isEmpty, let buffer = instances.withUnsafeBytes({ p -> MTLBuffer? in
-            guard let base = p.baseAddress else { return nil }
-            return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
-        }), V15MetalBufferCharge.bytes(buffer) <= limit - charged else { throw Failure.allocation }
+        func presentation(_ cells:[Resident],_ available:Int)throws->Presentation{
+            let instances=try ownership.facadeInstances(cells.map(\.visual))
+            let raw=instances.count*16
+            guard !instances.isEmpty,raw<=available/2,
+                  let buffer=instances.withUnsafeBytes({p -> MTLBuffer? in
+                      guard let base=p.baseAddress else{return nil}
+                      return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+                  }),V15MetalBufferCharge.bytes(buffer)<=available-raw else{throw Failure.allocation}
+            let ids=Set(cells.map{ $0.context.id })
+            let props=cells.reduce(into:Set<UInt32>()){$0.formUnion($1.lampProps)}
+            let lights=try lampAsset?.resident(allowedProps:props,cells:ids)
+            return .init(buildings:buffer,count:instances.count/3,lamps:lights)
+        }
+        var allCosts=[V8CellID:V15PrimaryHaloPlan.Cost]()
+        for (id,model) in source.budget.cells{
+            guard let request=source.requestLimits[id] else{throw Failure.identity}
+            let s=try streetPack?.requestCharge(id) ?? 0
+            let t=try treePack?.load(id)
+            let tr=t.map{65536+$0.chargedBytes+$0.solids.count*1024+$0.sites.count*240} ?? 0
+            let p=try paintPack?.requestCharge(id) ?? 0
+            // Conservative: retain the entire overlay request allowance
+            // in the transition model; actual retained bytes are rechecked.
+            allCosts[id] = .init(resident:model.finalBytes+s+tr+p,request:request+s+tr+p)
+        }
+        for id in order{
+            let cell=try prepare(id,limit-charged)
+            staged.append(cell);charged+=cell.bytes
+        }
+        let initial=try presentation(staged,limit-charged)
         nyc_world_reset_walk(w,0)
         var y = 0.0
         guard nyc_world_actor_ground(w,5,50,&y) == 2, y.isFinite,
               nyc_world_probe_drive(w,5,50).ready != 0 else { throw Failure.identity }
-        let residentLamps=try lampAsset?.resident(allowedProps:residentLampProps,cells:demand)
-        guard !wantsLamps || residentLamps?.sites.isEmpty==false else{throw Failure.identity}
-        world = w; cells = staged; pipeline = states; buildings = buffer; treeGPU=treeRenderer
-        lamps=residentLamps
-        count = instances.count / 3
-        committed = true
+        guard !wantsLamps || initial.lamps?.sites.isEmpty==false else{throw Failure.identity}
+        world=w;cells=staged;pipeline=states;buildings=initial.buildings;treeGPU=renderer
+        lamps=initial.lamps;count=initial.count
+        loader=prepare;present=presentation;reserveTransition=reserve
+        costs=allCosts;sharedBytes=fixedCharge
+        qualified=Set(ownership.cells.values.filter{!$0.blockers.contains("unresolved-massing")}.map(\.id))
+        streaming=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-streaming")
+        streamStatus=streaming ? "ready":"fixed"
+        committed=true
     }
     deinit { nyc_world_destroy(world) }
 
-    func camera(input: V10MobilityState, dt: Double, aspect: Float) throws -> (SIMD4<Float>, SIMD4<Float>) {
+    var residentBytes:Int{
+        sharedBytes+cells.reduce(0){$0+$1.bytes}+V15MetalBufferCharge.bytes(buildings)
+    }
+    var streamReceipt:String{
+        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus)"
+    }
+
+    /// Synchronous opt-in review transition. This is deliberately not
+    /// presented as the production asynchronous streaming scheduler.
+    /// Keep the complete current halo through every fallible operation.
+    private func transition(to target:V8CellID,fence:()->Bool)->Bool{
+        if target==activeCenter{return true}
+        if retryTarget==target && elapsed<retryAfter{return false}
+        let limit=V15CombinedVisualBudget.globalLimit
+        var entering=[Resident]()
+        do{
+            let active=Set(cells.map{$0.context.id})
+            let plan=try V15PrimaryHaloPlan(source:activeCenter,target:target,active:active,
+                qualified:qualified,costs:costs,currentBytes:residentBytes,
+                presentationAllowance:256*1024,limit:limit)
+            guard let finish=reserveTransition(limit) else{throw Failure.budget}
+            defer{finish()}
+            guard fence() else{throw Failure.pipeline}
+            var charged=residentBytes
+            for id in plan.load{
+                let cell=try loader(id,limit-charged)
+                entering.append(cell);charged+=cell.bytes
+            }
+            let retained=cells.filter{plan.keep.contains($0.context.id)}
+            let next=retained+entering
+            guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target) else{throw Failure.identity}
+            let nextPresentation=try present(next,limit-charged)
+            let p=nyc_world_stats(world)
+            var before=0.0
+            guard nyc_world_actor_ground(world,p.x,p.z,&before)==2,before.isFinite,
+                  let observer=V15PrimaryHaloPlan.center(x:p.x,z:p.z),
+                  plan.keep.contains(observer) else{throw Failure.identity}
+            // All allocations, geometry hashes, native installations and
+            // facade/lamp construction have succeeded. The old command
+            // queue is drained. Commit and retire only now.
+            for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
+            cells=next;buildings=nextPresentation.buildings
+            count=nextPresentation.count;lamps=nextPresentation.lamps
+            activeCenter=target;transitions+=1;streamStatus="ready"
+            retryTarget=nil
+            return true
+        }catch{
+            for cell in entering{nyc_world_remove_physics_cell(world,cell.context.id.x,cell.context.id.z)}
+            heldTransitions+=1;retryTarget=target;retryAfter=elapsed+2
+            if let reason=error as? V15PrimaryHaloPlan.Invalid{
+                switch reason{
+                case .domain:streamStatus="boundary"
+                case .ownership:streamStatus="ownership"
+                case .budget:streamStatus="budget"
+                case .identity:streamStatus="identity"
+                }
+            }else{streamStatus="deferred"}
+            return false
+        }
+    }
+
+    func camera(input: V10MobilityState, dt: Double, aspect: Float,
+                fence:()->Bool = {false}) throws -> (SIMD4<Float>, SIMD4<Float>) {
         let yaw = Double(input.yaw), c = cos(yaw), s = sin(yaw)
         let v = input.input
-        accumulator += min(max(dt,0),0.1)
+        let delta=dt.isFinite ? min(max(dt,0),0.1):0
+        elapsed+=delta;accumulator+=delta
         while accumulator >= 1.0/60 {
-            nyc_world_walk_step(world,v.x*c+v.y*s,-v.x*s+v.y*c,1.0/60)
+            var dx=v.x*c+v.y*s,dz = -v.x*s+v.y*c
+            if streaming{
+                let p=nyc_world_stats(world)
+                if let target=V15PrimaryHaloPlan.intent(x:p.x,z:p.z,dx:dx,dz:dz),
+                   target != activeCenter,!transition(to:target,fence:fence){
+                    let input=V15PrimaryHaloPlan.confined(x:p.x,z:p.z,dx:dx,dz:dz,to:activeCenter)
+                    dx=input.x;dz=input.y
+                }
+            }
+            nyc_world_walk_step(world,dx,dz,1.0/60)
             accumulator -= 1.0/60
         }
         let p = nyc_world_stats(world)

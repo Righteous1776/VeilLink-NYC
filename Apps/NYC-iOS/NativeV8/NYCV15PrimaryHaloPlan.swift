@@ -1,0 +1,82 @@
+import Foundation
+
+/// Pure admission and accounting for a moving 3x3 primary-world halo.
+/// A transaction retains the current halo until all new cells, the next
+/// presentation and a GPU fence have succeeded. No eviction on failure.
+struct V15PrimaryHaloPlan{
+    enum Invalid:Error,Equatable{case identity,domain,ownership,budget}
+    struct Cost:Equatable{
+        let resident,request:Int
+    }
+    let source,target:V8CellID
+    let keep,retire:Set<V8CellID>
+    let load:[V8CellID]
+    let modeledPeak:Int
+
+    static func halo(_ center:V8CellID)->Set<V8CellID>{
+        guard (-3...3).contains(center.x),(-3...3).contains(center.z) else{return []}
+        var out=Set<V8CellID>()
+        for x in -1...1{for z in -1...1{
+            out.insert(.init(x:center.x+Int32(x),z:center.z+Int32(z)))
+        }}
+        return out
+    }
+    static func center(x:Double,z:Double)->V8CellID?{
+        guard x.isFinite,z.isFinite,abs(x)<1000,abs(z)<1000 else{return nil}
+        return .init(x:Int32(floor(x/64)),z:Int32(floor(z/64)))
+    }
+    static func order(_ a:V8CellID,_ b:V8CellID)->Bool{
+        a.x==b.x ? a.z<b.z:a.x<b.x
+    }
+
+    init(source:V8CellID,target:V8CellID,active:Set<V8CellID>,
+         qualified:Set<V8CellID>,costs:[V8CellID:Cost],currentBytes:Int,
+         presentationAllowance:Int,limit:Int)throws{
+        let old=Self.halo(source),next=Self.halo(target)
+        guard old.count==9,active==old,source != target else{throw Invalid.identity}
+        guard next.count==9,abs(source.x-target.x)<=1,
+              abs(source.z-target.z)<=1 else{throw Invalid.domain}
+        guard next.isSubset(of:qualified) else{throw Invalid.ownership}
+        guard limit>0,currentBytes>=0,currentBytes<=limit,
+              presentationAllowance>=0,presentationAllowance<=limit else{throw Invalid.budget}
+        let entering=next.subtracting(old)
+        guard entering.allSatisfy({id in
+            guard let c=costs[id] else{return false}
+            return c.resident>0 && c.resident<=c.request && c.request<=limit
+        }) else{throw Invalid.budget}
+        let order=entering.sorted{a,b in
+            let ac=costs[a]!,bc=costs[b]!
+            let sa=ac.request-ac.resident,sb=bc.request-bc.resident
+            return sa==sb ? Self.order(a,b):sa>sb
+        }
+        var charged=currentBytes,peak=currentBytes
+        for id in order{
+            let c=costs[id]!
+            guard c.request<=limit-charged else{throw Invalid.budget}
+            peak=max(peak,charged+c.request)
+            charged+=c.resident
+        }
+        guard presentationAllowance<=limit-charged else{throw Invalid.budget}
+        peak=max(peak,charged+presentationAllowance)
+        self.source=source;self.target=target
+        keep=old.intersection(next);retire=old.subtracting(next)
+        load=order;modeledPeak=peak
+    }
+
+    /// Preflight the next native walking quantum. The 12 cm margin exceeds
+    /// the maximum native 4.2 m/s displacement per 1/60 s step (7 cm).
+    /// Refused axes stop before a forbidden center; tangential movement is
+    /// preserved where it remains within the current committed center.
+    static func intent(x:Double,z:Double,dx:Double,dz:Double)->V8CellID?{
+        guard dx.isFinite,dz.isFinite else{return nil}
+        func shift(_ v:Double)->Double{v>0.000001 ? 0.12:v < -0.000001 ? -0.12:0}
+        return center(x:x+shift(dx),z:z+shift(dz))
+    }
+    static func confined(x:Double,z:Double,dx:Double,dz:Double,to active:V8CellID)->SIMD2<Double>{
+        guard dx.isFinite,dz.isFinite,
+              center(x:x,z:z)==active else{return .zero}
+        let a=intent(x:x,z:z,dx:dx,dz:0)==active ? dx:0
+        let b=intent(x:x,z:z,dx:0,dz:dz)==active ? dz:0
+        return .init(a,b)
+    }
+}
