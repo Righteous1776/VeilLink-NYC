@@ -1009,6 +1009,7 @@ private struct NYCV8SessionScreen: View {
     @State private var lastControllerTime:Double?
     @State private var rideWheel=V15RideWheel()
     @State private var wheelController=false
+    @State private var rideHold=V15RideHold()
     @State private var controllerEdges=V14PadEdges()
     @State private var controllerMode:V10MobilityMode = .orbit
     @State private var controllerMenuItem=0
@@ -1128,18 +1129,37 @@ private struct NYCV8SessionScreen: View {
         guard wheelEligible,!rideWheel.open else{return}
         resetInput()
         wheelController=controller
-        rideWheel.begin(admitted:model.roadFamilyOptions)
+        rideWheel.begin(admitted:model.roadFamilyOptions,owned:model.ownedRoadFamily)
+        V10HUDMotion.feedback(.medium)
     }
     private func closeRideWheel(){
-        rideWheel.cancel();wheelController=false
+        rideWheel.cancel();wheelController=false;rideHold.reset()
         resetInput()
     }
-    private func applyWheel(_ outcome:V15RideWheel.Outcome){
-        guard case .commit(let item)=outcome else{return}
+    private func finishRideWheel(){
+        let item=rideWheel.release()
         wheelController=false;resetInput()
-        guard wheelEligible else{return}
-        if let family=item.family{model.selectRoadFamily(family)}
+        guard wheelEligible,let item else{return}
+        // The current one-owned-car contract must not misrepresent a locked
+        // different model as a successfully selected vehicle.
+        if let family=item.family{
+            if let owned=model.ownedRoadFamily,owned != family{return}
+            model.selectRoadFamily(family)
+        }
         model.requestMode(item.mode)
+    }
+    private func rideTouch(_ event:V15RideHoldButton.Event){
+        switch event{
+        case .began:
+            preferTouch();openRideWheel(controller:false)
+        case .moved(let x,let y):
+            if rideWheel.open && !wheelController{rideWheel.touch(x:x,y:y)}
+        case .ended(let x,let y):
+            guard rideWheel.open,!wheelController else{return}
+            rideWheel.touch(x:x,y:y);finishRideWheel()
+        case .cancelled:
+            if rideWheel.open && !wheelController{closeRideWheel()}
+        }
     }
     private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto}
     var body:some View {
@@ -1291,13 +1311,7 @@ private struct NYCV8SessionScreen: View {
                         V10TouchStick(driving:mode.groundVehicle,size:layout.stick){ [mode] x,z in model.move(x,z,mode:mode) }.id("stick-\(mode.rawValue)-\(controlEpoch)").disabled(model.requestedMode != nil || paused)
                     }
                     Spacer(minLength:0)
-                    Button{preferTouch();openRideWheel(controller:false)}label:{
-                        VStack(spacing:4){
-                            Image(systemName:"steeringwheel").font(.system(size:23,weight:.semibold))
-                            Text(language == .simplifiedChinese ? "载具轮盘":"VEHICLES").font(.system(size:10,weight:.bold))
-                        }.frame(minWidth:82,minHeight:54)
-                    }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.control.vehicleWheel")
-                     .disabled(!wheelEligible)
+                    Color.clear.frame(width:48,height:48).allowsHitTesting(false)
                     Spacer(minLength:0)
                     if mode == .helicopter{
                         V15FlightTouchStick(orientation:true,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
@@ -1317,7 +1331,7 @@ private struct NYCV8SessionScreen: View {
                 VStack(alignment:.trailing,spacing:4){
                     Spacer(minLength:0)
                     controllerRideRail(height:geometry.size.height)
-                    padHint("←",language == .simplifiedChinese ? "载具轮盘":"Vehicles")
+                    padHint("←",language == .simplifiedChinese ? "长按选车":"Hold · vehicles")
                     Spacer(minLength:4)
                     if poweredControls{controllerDriveReadout}
                 }.padding(.top,36).padding(.bottom,layout.spacing+4).padding(.trailing,layout.padding+3)
@@ -1327,14 +1341,25 @@ private struct NYCV8SessionScreen: View {
             if photoMode{photoControls}
             if rideWheel.open{
                 V15RideWheelOverlay(state:rideWheel,chinese:language == .simplifiedChinese,
-                    controller:wheelController,active:mode,roadChoice:model.roadFamilyChoice,
-                    ownedFamily:model.ownedRoadFamily,
-                    onPoint:{x,y,dead in rideWheel.point(x:x,y:y,dead:dead)},
-                    onSelect:{index in applyWheel(rideWheel.select(index))},
-                    onConfirm:{applyWheel(rideWheel.confirm())},
-                    onBack:{let _=rideWheel.back();if !rideWheel.open{closeRideWheel()}},
-                    onCancel:{closeRideWheel()})
-                    .zIndex(20)
+                    controller:wheelController,active:mode).zIndex(20)
+            }
+            // Thumb reach, above the right-side gas/brake controls. Keep
+            // this recognizer mounted and hittable for the complete hold.
+            if !controllerModeActive || (rideWheel.open && !wheelController){
+                ZStack{
+                    Circle().fill(Color.black.opacity(0.64))
+                    Circle().strokeBorder(rideWheel.open ? Color.yellow:Color.white.opacity(0.28),lineWidth:1)
+                    VStack(spacing:1){
+                        Image(systemName:"steeringwheel").font(.system(size:21,weight:.medium))
+                        Text(language == .simplifiedChinese ? "长按":"HOLD").font(.system(size:8,weight:.bold))
+                    }.foregroundColor(rideWheel.open ? .yellow:.white)
+                    V15RideHoldButton(chinese:language == .simplifiedChinese,
+                        enabled:wheelEligible,action:rideTouch)
+                }.frame(width:48,height:48)
+                 .position(x:max(58,geometry.size.width-112),y:max(60,min(geometry.size.height-94,geometry.size.height*0.60)))
+                 .opacity(wheelEligible ? 1:0)
+                 .allowsHitTesting(wheelEligible)
+                 .zIndex(21)
             }
         }
         }
@@ -1429,7 +1454,7 @@ private struct NYCV8SessionScreen: View {
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
-        .onChange(of:wheelEligible){eligible in if !eligible && rideWheel.open{closeRideWheel()}}
+        .onChange(of:wheelEligible){eligible in if !eligible{if rideWheel.open{closeRideWheel()}else{rideHold.reset()}}}
         .onChange(of:performanceSettings){_ in applyPerformanceSettings()}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
@@ -2199,26 +2224,33 @@ private struct NYCV8SessionScreen: View {
         }else if novaButtonAudit.target != nil{novaButtonAudit.cancel()}
         let edges=model.novaEdges(held:held,poll:controllerEdges.sample(held))
         let neutral=held.isEmpty && input.analogNeutral
-        if touchInputActive{preferTouch();return}
+        if touchInputActive{if wheelController{closeRideWheel()};preferTouch();return}
         if neutral{controllerWakeArmed=true}
         if !controllerModeActive && neutral{_ = controllerAnalogGate.admit(input,context:exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:paused || model.requestedMode != nil ? .blocked:.gameplay)}
+        let holdEligible=inputContext == .gameplay && wheelEligible && !model.retiring && (!rideWheel.open || wheelController)
+        let leftHeld=held.contains(.left)
+        let hold=rideHold.poll(held:leftHeld,now:now,eligible:holdEligible)
         if !controllerModeActive{
-            if controllerWakeArmed && (!edges.isEmpty || !input.analogNeutral){enterControllerMode()}
+            if controllerWakeArmed && (!edges.isEmpty || !input.analogNeutral || leftHeld){enterControllerMode()}
             else{stopControllerMotion();return}
         }
-        if rideWheel.open{
+        if rideWheel.open && !wheelController{return}
+        if holdEligible && (leftHeld || hold != .idle || wheelController){
             model.releaseControls();model.setVehicleHapticController(nil);stopControllerMotion()
-            guard wheelEligible else{closeRideWheel();return}
-            if !wheelController{return}
             if edges.contains(.b) || edges.contains(.menu) || edges.contains(.options){
-                _=rideWheel.back();if !rideWheel.open{closeRideWheel()};return
+                closeRideWheel();return
             }
-            if edges.contains(.up){rideWheel.step(-1)}
-            else if edges.contains(.down) || edges.contains(.right){rideWheel.step(1)}
-            else{rideWheel.aim(x:raw.rx,y:raw.ry)}
-            if edges.contains(.a){applyWheel(rideWheel.confirm())}
+            switch hold{
+            case .opened:openRideWheel(controller:true);rideWheel.aim(x:raw.rx,y:raw.ry)
+            case .holding:if wheelController{rideWheel.aim(x:raw.rx,y:raw.ry)}
+            case .released:
+                if wheelController{rideWheel.aim(x:raw.rx,y:raw.ry);finishRideWheel()}
+            case .cancelled:if wheelController{closeRideWheel()}else{resetInput()}
+            default:break
+            }
             return
         }
+        if wheelController{closeRideWheel();return}
         let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         let indoorRouting=context == .gameplay && walking && model.pavilionMapState != nil &&
             !model.passengerView.aboard && indoorGuide.choices.count>1
@@ -2232,10 +2264,9 @@ private struct NYCV8SessionScreen: View {
         // Do not translate it into a world vehicle selection action.
         let admittedEdges=indoorRouting ? edges.subtracting(directionKeys):edges
         let routedEdges=context == .gameplay ? V14NovaMapping.rear(novaMapping.map(admittedEdges),left:novaRearLeft,right:novaRearRight):admittedEdges
-        if !indoorRouting && context == .gameplay && (edges.contains(.left) || routedEdges.contains(.left)){
-            openRideWheel(controller:true);return
-        }
-        let baseAction=V14PadAction.select(routedEdges,context:context,mode:mode)
+        // The physical hold recognizer owns horizontal vehicle selection.
+        // Preserve indoor guide routing and never open on a remapped tap.
+        let baseAction=V14PadAction.select(context == .gameplay ? routedEdges.subtracting([.left,.right]):routedEdges,context:context,mode:mode)
         let action:V14PadAction? = baseAction == .close ? .close : context == .map && edges.contains(.up) ? .previousItem : context == .map && edges.contains(.down) ? .nextItem : baseAction
         let analog=controllerAnalogGate.admit(input,context:context)
         let gyro=controllerGyro(controller,active:(analog && (context == .gameplay || context == .photo)) || (context == .settings && controllerDiagnostics),dt:dt)
@@ -2297,8 +2328,7 @@ private struct NYCV8SessionScreen: View {
             case .perspective:model.togglePerspective()
             case .recenter:model.resetLook()
             case .photo:if V12RuntimeComposition.candidateEnabled{resetInput(cancel:true);photoMode=true;return}
-            case .previousMode,.nextMode:
-                openRideWheel(controller:true);return
+            case .previousMode,.nextMode:return
             case .confirmMode,.walk,.exitVehicle:
                 if let next=V14PadModeSelection.target(action,active:mode,cursor:controllerMode){
                     // A rejected request advances the cycle cursor, but the
@@ -2378,7 +2408,7 @@ private struct NYCV8SessionScreen: View {
     }
     private func resetInput(cancel:Bool=false){
         indoorGuide.resetPad()
-        if cancel{rideWheel.cancel();wheelController=false;model.cancelPendingControls()}else{model.releaseControls()}
+        if cancel{rideWheel.cancel();wheelController=false;rideHold.reset();model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
         lastLookTranslation=0;lastPitchTranslation=0;controlEpoch &+= 1;lastControllerTime=nil;controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();stopControllerMotion()
     }

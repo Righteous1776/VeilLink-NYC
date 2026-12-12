@@ -932,21 +932,29 @@ struct V14PaintSettings:Equatable {
 }
 
 
-// Shared selection geometry and input state. Screen Y increases downward;
-// controller Y increases upward. No mode request occurs until confirmation.
-enum V15RideWheelPage:Equatable {case categories,road}
+// One continuous gesture, one flat wheel, no nested confirmation.
+// Screen Y increases downward; controller Y increases upward.
 struct V15RideWheelItem:Equatable,Identifiable{
     let mode:V10MobilityMode
     let family:UInt32?
     var id:String{family.map{"road-"+String($0)} ?? mode.rawValue}
-    var icon:String{mode.icon}
+    var icon:String{
+        switch family{
+        case 1:return "bolt.car"
+        case 2:return "car.side"
+        case 3:return "car.side.fill"
+        case 4:return "flag.checkered"
+        case 5:return "truck.pickup.side"
+        default:return mode.icon
+        }
+    }
     func label(chinese:Bool)->String{
         if let family{
             let en=["Sedan","Electric GT","Muscle","Supercar","Formula","Pickup"]
             let zh=["普通轿车","电动 GT","肌肉车","超级跑车","方程式赛车","电动皮卡"]
             return family<6 ? (chinese ? zh[Int(family)]:en[Int(family)]):"—"
         }
-        if !chinese{return mode == .sedan ? "Cars":mode.label}
+        if !chinese{return mode.label}
         switch mode{
         case .orbit:return "自由观察"
         case .sedan:return "汽车"
@@ -956,28 +964,42 @@ struct V15RideWheelItem:Equatable,Identifiable{
         case .helicopter:return "直升机"
         }
     }
+    func shortLabel(chinese:Bool)->String{
+        if let family{
+            let en=["Sedan","GT","Muscle","Super","Formula","Pickup"]
+            let zh=["轿车","电动 GT","肌肉车","超跑","方程式","皮卡"]
+            return family<6 ? (chinese ? zh[Int(family)]:en[Int(family)]):"—"
+        }
+        return label(chinese:chinese)
+    }
 }
 struct V15RideWheel:Equatable{
-    enum Outcome:Equatable{case none,back,commit(V15RideWheelItem)}
-    private(set) var page:V15RideWheelPage = .categories
-    private(set) var highlighted:Int?
     private(set) var open=false
-    private(set) var roadFamilies:[UInt32]=[0]
+    private(set) var highlighted:Int?
+    private(set) var items:[V15RideWheelItem]=[]
+    private(set) var pointer=SIMD2<Double>.zero
+    private(set) var ownedFamily:UInt32?
     private var neutralRequired=true
-    static let categories:[V15RideWheelItem]=[.init(mode:.sedan,family:nil),.init(mode:.motorcycle,family:nil),
-        .init(mode:.bicycle,family:nil),.init(mode:.walk,family:nil),.init(mode:.orbit,family:nil),.init(mode:.helicopter,family:nil)]
-    var items:[V15RideWheelItem]{
-        page == .categories ? Self.categories:roadFamilies.map{.init(mode:.sedan,family:$0)}
-    }
+    static let touchDead=18.0
+    static let touchFull=62.0
+    static let stickDead=0.38
+    static let other:[V15RideWheelItem]=[.init(mode:.motorcycle,family:nil),.init(mode:.bicycle,family:nil),
+        .init(mode:.walk,family:nil),.init(mode:.orbit,family:nil),.init(mode:.helicopter,family:nil)]
     var selected:V15RideWheelItem?{highlighted.flatMap{items.indices.contains($0) ? items[$0]:nil}}
-    mutating func begin(admitted:[UInt32]){
-        roadFamilies=[0]+Set(admitted.filter{(1...5).contains($0)}).sorted()
-        page = .categories;highlighted=nil;open=true;neutralRequired=true
+    func available(_ item:V15RideWheelItem)->Bool{
+        guard let family=item.family,let ownedFamily else{return true}
+        return family==ownedFamily
+    }
+    mutating func begin(admitted:[UInt32],owned:UInt32?=nil){
+        let ids=[0]+Set(admitted.filter{(1...5).contains($0)}).sorted()
+        items=ids.map{.init(mode:.sedan,family:$0)}+Self.other
+        ownedFamily=owned
+        highlighted=nil;pointer = .zero;open=true;neutralRequired=true
     }
     mutating func cancel(){self=Self()}
     static func sector(x:Double,y:Double,count:Int,dead:Double)->Int?{
-        guard count>0,count<=8,x.isFinite,y.isFinite,dead.isFinite,dead>=0,
-              hypot(x,y)>=dead else{return nil}
+        guard count>0,count<=12,x.isFinite,y.isFinite,dead.isFinite,dead>=0,
+              hypot(x,y)>max(0,dead) else{return nil}
         let turn=2*Double.pi
         let angle=atan2(x,-y)
         let width=turn/Double(count)
@@ -989,9 +1011,16 @@ struct V15RideWheel:Equatable{
         let a=Double(index)*2*Double.pi/Double(count)
         return SIMD2(sin(a)*radius,-cos(a)*radius)
     }
-    mutating func point(x:Double,y:Double,dead:Double){
-        guard open else{return}
+    private mutating func update(x:Double,y:Double,dead:Double,full:Double){
+        guard open,x.isFinite,y.isFinite,full>dead else{return}
+        let length=hypot(x,y)
+        guard length.isFinite else{return}
+        let scale=length>0 ? min(1,length/full)/length:0
+        pointer=SIMD2(x*scale,y*scale)
         highlighted=Self.sector(x:x,y:y,count:items.count,dead:dead)
+    }
+    mutating func touch(x:Double,y:Double){
+        update(x:x,y:y,dead:Self.touchDead,full:Self.touchFull)
     }
     mutating func aim(x:Double,y:Double){
         guard open,x.isFinite,y.isFinite else{return}
@@ -999,29 +1028,37 @@ struct V15RideWheel:Equatable{
             if hypot(x,y)<0.22{neutralRequired=false}
             return
         }
-        guard hypot(x,y)>=0.48 else{return}
-        highlighted=Self.sector(x:x,y:-y,count:items.count,dead:0.48)
+        update(x:x,y:-y,dead:Self.stickDead,full:1)
     }
-    mutating func step(_ delta:Int){
-        guard open,!items.isEmpty,delta == -1 || delta == 1 else{return}
-        highlighted=highlighted.map{($0+delta+items.count)%items.count} ?? (delta==1 ? 0:items.count-1)
-        neutralRequired=false
+    // Returning to neutral cancels, including when a locked model was highlighted.
+    mutating func release()->V15RideWheelItem?{
+        let item=selected.flatMap{available($0) ? $0:nil}
+        cancel();return item
     }
-    mutating func select(_ index:Int)->Outcome{
-        guard open,items.indices.contains(index) else{return .none}
-        highlighted=index;return confirm()
-    }
-    mutating func confirm()->Outcome{
-        guard open,let item=selected else{return .none}
-        if page == .categories && item.mode == .sedan{
-            page = .road;highlighted=nil;neutralRequired=true
-            return .none
+}
+// Physical D-pad hold recognizer. No edge callback can open the wheel;
+// an actual continuous held sample must cross the threshold.
+struct V15RideHold:Equatable{
+    enum Event:Equatable{case idle,waiting,opened,holding,released,cancelled}
+    static let delay=0.28
+    private var armed=false
+    private var since:Double?
+    private var opened=false
+    mutating func reset(){self=Self()}
+    mutating func poll(held:Bool,now:Double,eligible:Bool)->Event{
+        guard eligible,now.isFinite else{
+            let active=opened || since != nil
+            reset();return active ? .cancelled:.idle
         }
-        cancel();return .commit(item)
-    }
-    mutating func back()->Outcome{
-        guard open else{return .none}
-        if page == .road{page = .categories;highlighted=nil;neutralRequired=true;return .back}
-        cancel();return .back
+        if !held{
+            let event:Event=opened ? .released:since != nil ? .cancelled:.idle
+            armed=true;since=nil;opened=false;return event
+        }
+        guard armed else{return .idle}
+        guard let start=since else{since=now;return .waiting}
+        guard now>=start else{reset();return .cancelled}
+        if opened{return .holding}
+        if now-start>=Self.delay{opened=true;return .opened}
+        return .waiting
     }
 }
