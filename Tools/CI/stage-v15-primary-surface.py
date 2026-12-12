@@ -7,6 +7,8 @@ import argparse
 import hashlib
 from pathlib import Path
 import tempfile
+import shutil
+import stat
 import zipfile
 
 # Producer run, artifact, digest, target directory, required ZIP prefix.
@@ -19,23 +21,64 @@ SOURCES = [
 ]
 
 
+def extract_verified(z, world, target, prefix, occupied):
+    """Reject ambiguous paths, links and overlapping output before extraction.
+
+    All five archive digests are still checked independently. This additional
+    inventory check prevents a valid archive from silently replacing an
+    earlier producer's resource at the same bundle path.
+    """
+    selected = []
+    seen = set()
+    for info in z.infolist():
+        name = info.filename
+        if not name.startswith(prefix) or name.endswith("/"):
+            continue
+        parts = name.split("/")
+        if (not name or name.startswith("/") or "\\" in name or
+                any(p in ("", ".", "..") or ":" in p for p in parts)):
+            raise ValueError(f"Unsafe archive path: {name!r}")
+        mode = info.external_attr >> 16
+        if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+            raise ValueError(f"Nonregular archive resource: {name!r}")
+        relative = Path(target, *parts)
+        # iOS/macOS bundle paths may be case-insensitive. No alias is allowed.
+        key = relative.as_posix().casefold()
+        if key in seen or key in occupied:
+            raise ValueError(f"Duplicate bundle resource: {relative}")
+        if any(key.startswith(old + "/") or old.startswith(key + "/")
+               for old in occupied | seen):
+            raise ValueError(f"File/directory collision: {relative}")
+        seen.add(key)
+        selected.append((info, relative))
+    if not selected:
+        raise ValueError("Empty selected archive inventory")
+    for info, relative in selected:
+        path = world / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(info) as source, path.open("xb") as output:
+            shutil.copyfileobj(source, output, 1024 * 1024)
+        if path.stat().st_size != info.file_size:
+            raise ValueError(f"Truncated resource: {relative}")
+    occupied.update(seen)
+    return len(selected)
+
+
 def stage(archives, destination):
     if destination.exists():
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         world = Path(tmp) / "NativeWorld"
+        occupied = set()
         for run, key, digest, target, prefix in SOURCES:
             with (archives / f"{key}.zip").open("rb") as data:
                 if hashlib.file_digest(data, "sha256").hexdigest() != digest:
                     raise ValueError(f"Incorrect archive for run {run}, artifact {key}")
                 data.seek(0)
                 with zipfile.ZipFile(data) as z:
-                    files = [n for n in z.namelist() if n.startswith(prefix) and not n.endswith("/")]
-                    if not files or len(files) != len(set(files)):
-                        raise ValueError(f"Invalid inventory {key}")
-                    z.extractall(world / target, members=files)
-                    print(run, key, len(files), "files")
+                    count = extract_verified(z, world, target, prefix, occupied)
+                    print(run, key, count, "files")
         for name in ["world-massing.bin", "V14StreetAudio/PROVENANCE.json",
                      "V15FrozenUrban/entropy-install.json", "V15FrozenStaging/receipt.json",
                      "V15Ownership/ownership.json"]:

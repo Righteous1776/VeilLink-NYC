@@ -1,6 +1,27 @@
 import XCTest
 
 final class V15PrimarySurfaceUITests: XCTestCase {
+    private struct Position {
+        let y: Double
+        let z: Double
+        init?(_ text: String) {
+            let tokens = text.components(separatedBy: " · ")
+            guard tokens.count >= 4, tokens[0] == "V15", tokens[1] == "3×3",
+                  let y = Double(tokens[2].replacingOccurrences(of: " m NAVD88", with: "")),
+                  tokens[3].hasPrefix("Z "),
+                  let z = Double(tokens[3].dropFirst(2)),
+                  y.isFinite, z.isFinite else { return nil }
+            self.y = y; self.z = z
+        }
+    }
+
+    private func attach(_ app: XCUIApplication, name: String) {
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = name
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
     func testPrimaryWalk() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -13,15 +34,34 @@ final class V15PrimarySurfaceUITests: XCTestCase {
             hud.label.contains("22.97 m NAVD88") || hud.label.hasPrefix("FAIL:")
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 120), .completed, hud.label)
-        XCTAssertTrue(hud.label.contains("Z 50.00"), hud.label)
+        let spawn = try XCTUnwrap(Position(hud.label))
+        XCTAssertEqual(spawn.y, 22.97, accuracy: 0.02)
+        XCTAssertEqual(spawn.z, 50, accuracy: 0.02)
+        attach(app, name: "primary-surface-spawn-GPU-completed")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx:0.22,dy:0.78))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx:0.22,dy:0.32))
         start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:2)
         let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _,_ in
-            guard let suffix = hud.label.components(separatedBy:" · Z ").last,
-                  let value = suffix.split(separator:" ").first, let z = Double(value) else { return false }
-            return z < 49
+            guard let position = Position(hud.label) else { return false }
+            return position.z < 49
         }, object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[moved],timeout:30), .completed, hud.label)
+        let walked = try XCTUnwrap(Position(hud.label))
+        XCTAssertGreaterThan(spawn.z - walked.z, 1)
+        attach(app, name: "primary-surface-walk-GPU-completed")
+        // A released touch must not keep the review moving indefinitely.
+        // Allow native walking deceleration, then observe a stable label.
+        let stopped = XCTNSPredicateExpectation(predicate: NSPredicate { _,_ in
+            guard let position = Position(hud.label) else { return false }
+            return abs(position.z - walked.z) < 0.8
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for:[stopped],timeout:15), .completed, hud.label)
+        let idle = try XCTUnwrap(Position(hud.label))
+        let settle = expectation(description: "GPU-backed idle sample")
+        DispatchQueue.main.asyncAfter(deadline:.now()+2) { settle.fulfill() }
+        wait(for:[settle],timeout:5)
+        let later = try XCTUnwrap(Position(hud.label))
+        XCTAssertEqual(later.z, idle.z, accuracy: 0.8, hud.label)
+        attach(app, name: "primary-surface-idle-GPU-completed")
     }
 }
