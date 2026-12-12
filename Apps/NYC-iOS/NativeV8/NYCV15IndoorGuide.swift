@@ -68,6 +68,7 @@ final class V15IndoorGuideModel:ObservableObject{
     @Published private(set) var route:V15IndoorPath?
     @Published private(set) var progress:V15IndoorRouteProgress?
     @Published private(set) var target:V15IndoorGuideTarget?
+    @Published private(set) var choices:[V15IndoorGuideTarget]=[]
     @Published private(set) var unavailable=false
     private var grid:V15IndoorRouteGrid?
     private var key:Key?
@@ -75,15 +76,29 @@ final class V15IndoorGuideModel:ObservableObject{
     private var lastGoal:V15IndoorPoint?
     private var manual:V15IndoorGuideTarget?
     private var lastBasket=0
+    private var pad=V15IndoorPadGate()
     func select(_ value:V15IndoorGuideTarget){
+        guard choices.contains(value) else{return}
         manual=value
         lastGoal=nil
+    }
+    func resetPad(){pad.reset()}
+    func pollPad(left:Bool,right:Bool,other:Bool,neutral:Bool,eligible:Bool)->Bool{
+        guard let delta=pad.poll(left:left,right:right,other:other,neutral:neutral,eligible:eligible && choices.count>1),
+              let next=V15IndoorChoiceCycle.next(in:choices,current:target,delta:delta) else{return false}
+        select(next)
+        return true
+    }
+    private func setChoices(_ values:[V15IndoorGuideTarget]){
+        if choices != values{choices=values;pad.reset()}
+        if let manual,!values.contains(manual){self.manual=nil;lastGoal=nil}
     }
     func clear(){
         if route != nil{route=nil}
         if progress != nil{progress=nil}
         if target != nil{target=nil}
         if unavailable{unavailable=false}
+        setChoices([]);pad.reset()
         grid=nil;key=nil;lastStart=nil;lastGoal=nil;manual=nil;lastBasket=0
     }
     func update(state:V13InteriorState?,completed:UInt32,basket:Int){
@@ -91,6 +106,7 @@ final class V15IndoorGuideModel:ObservableObject{
         let nextKey=Key(room:state.room,layout:state.sourceLayout,portal:state.retailPortalID,lodgingRoom:state.lodgingRoom,hospitalRoom:state.hospitalRoom,court:state.courtActive)
         if nextKey != key{
             key=nextKey
+            pad.reset()
             grid=try? V15IndoorRouteGrid(bounds:state.floorPlan().bounds,resolution:state.courtActive ? 0.5:state.hospitalRoom == nil ? 0.25:0.125,clear:state.clear)
             lastStart=nil;lastGoal=nil;manual=nil
             if route != nil{route=nil}
@@ -99,21 +115,36 @@ final class V15IndoorGuideModel:ObservableObject{
         let retail=state.room == .cafe && state.sourceLayout==15
         if retail && basket>lastBasket{manual=nil;lastGoal=nil}
         lastBasket=basket
-        let chosen:V15IndoorGuideTarget
-        if state.courtActive{chosen = .courtReturn}
-        else if let room=state.hospitalRoom{
-            chosen=manual ?? (room == .ward ? .careRestore:.careForward)
-        }
-        else if state.lodgingRoom{
-            chosen=state.lodging?.rested==true ? .guestReturn:.guestRest
+        let automatic:V15IndoorGuideTarget
+        let available:[V15IndoorGuideTarget]
+        if state.courtActive{
+            automatic = .courtReturn
+            available = [.courtReturn]
+        }else if let room=state.hospitalRoom{
+            automatic = room == .ward ? .careRestore:.careForward
+            available = [.careReturn,automatic]
+        }else if state.lodgingRoom{
+            automatic = state.lodging?.rested==true ? .guestReturn:.guestRest
+            available = state.lodging?.rested==true ? [.guestReturn]:[.guestRest,.guestReturn]
         }else if state.room == .lobby,let stay=state.lodging{
-            chosen=stay.rested ? .reception:.guestDoor(stay.room ?? 202)
+            automatic = stay.rested ? .reception:.guestDoor(stay.room ?? 202)
+            available = stay.rested ? [.reception]:[.reception,automatic]
         }else if retail{
-            chosen=manual ?? (basket>0 ? .checkout:state.directRetail ? .exit:.pavilion)
-        }else if state.room == .lobby && state.sourceLayout==15 && V15HospitalAccess.available{
-            chosen=manual == .careEnter ? .careEnter:manual == .courtEnter && V15CivicCourt.installed != nil ? .courtEnter:.pavilion
-        }else if state.room == .lobby && state.sourceLayout==15 && manual == .courtEnter && V15CivicCourt.installed != nil{chosen = .courtEnter}
-        else{chosen = .pavilion}
+            automatic = basket>0 ? .checkout:state.directRetail ? .exit:.pavilion
+            available = (state.directRetail ? []:[V15IndoorGuideTarget.pavilion]) +
+                V15RetailDepartment.allCases.map{.shelf($0)} + [.checkout,.exit]
+        }else if state.room == .lobby && state.sourceLayout==15{
+            automatic = .pavilion
+            var entries:[V15IndoorGuideTarget]=[.pavilion]
+            if V15HospitalAccess.available{entries.append(.careEnter)}
+            if V15CivicCourt.installed != nil{entries.append(.courtEnter)}
+            available=entries
+        }else{
+            automatic = .pavilion
+            available = [.pavilion]
+        }
+        setChoices(available)
+        let chosen=manual ?? automatic
         if target != chosen{target=chosen}
         let goal:V15IndoorPoint?
         switch chosen{
@@ -176,11 +207,7 @@ final class V15IndoorGuideModel:ObservableObject{
 }
 struct V15IndoorGuideView:View{
     @ObservedObject var guide:V15IndoorGuideModel
-    let retail:Bool
-    var careRoom:V15HospitalRoom?=nil
-    var courtActive:Bool=false
-    var courtEntrance:Bool=false
-    var careEntrance:Bool=false
+    let controller:Bool
     let chinese:Bool
     let select:(V15IndoorGuideTarget)->Void
     var body:some View{
@@ -208,18 +235,17 @@ struct V15IndoorGuideView:View{
                     .foregroundColor(.white)
                     .accessibilityIdentifier("nyc.v15.interior.next")
                 }
-                if courtActive{choice(.courtReturn)}
-                else if let room=careRoom{
-                    HStack(spacing:3){choice(.careReturn);choice(room == .ward ? .careRestore:.careForward)}
-                }else if careEntrance || courtEntrance{
-                    HStack(spacing:3){choice(.pavilion);if careEntrance{choice(.careEnter)};if courtEntrance{choice(.courtEnter)}}
-                }else if retail{
-                    HStack(spacing:3){
-                        ForEach(V15RetailDepartment.allCases){department in
-                            choice(.shelf(department))
+                if guide.choices.count>1{
+                    if controller{
+                        Text(chinese ? "← → 切换导航目标":"← → Change destination")
+                            .font(.caption2.bold()).foregroundColor(.yellow)
+                            .accessibilityIdentifier("nyc.v15.interior.pad")
+                    }else{
+                        HStack(spacing:3){
+                            ForEach(Array(guide.choices.enumerated()),id:\.offset){_,target in
+                                choice(target)
+                            }
                         }
-                        choice(.checkout)
-                        choice(.exit)
                     }
                 }
             }
