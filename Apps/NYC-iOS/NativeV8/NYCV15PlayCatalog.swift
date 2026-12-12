@@ -127,3 +127,57 @@ struct V15PlayCatalog {
         tours.first { $0.id == id }
     }
 }
+
+
+/// Presentation-only query; never changes the catalog signature or saved activity IDs.
+enum V15TourFilter: String, CaseIterable {
+    case all, available, completed, multiStop
+}
+
+enum V15TourOrder: String, CaseIterable {
+    case catalog, shortest, mostStops, reward
+}
+
+struct V15TourBrowse {
+    let filter: V15TourFilter
+    let order: V15TourOrder
+    let search: String
+
+    func results(in catalog: V15PlayCatalog, completed: Set<String>) -> [V15PlayTour] {
+        // Limit query processing even if an external keyboard pastes a large string.
+        let query = String(search.prefix(128)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        let rows = catalog.tours.filter { tour in
+            switch filter {
+            case .all: break
+            case .available: guard !completed.contains(tour.id) else { return false }
+            case .completed: guard completed.contains(tour.id) else { return false }
+            case .multiStop: guard tour.landmarks.count > 1 else { return false }
+            }
+            guard !query.isEmpty else { return true }
+            return ([tour.title] + tour.landmarks.flatMap { [$0.title, $0.sourceID] }).contains {
+                $0.range(of: query, options: options, locale: Locale(identifier: "en_US_POSIX")) != nil
+            }
+        }
+        switch order {
+        case .catalog: return rows
+        case .shortest:
+            return rows.sorted {
+                if $0.distance != $1.distance { return $0.distance < $1.distance }
+                return $0.id < $1.id
+            }
+        case .mostStops:
+            return rows.sorted {
+                if $0.landmarks.count != $1.landmarks.count {
+                    return $0.landmarks.count > $1.landmarks.count
+                }
+                return $0.id < $1.id
+            }
+        case .reward:
+            return rows.sorted {
+                if $0.reward != $1.reward { return $0.reward > $1.reward }
+                return $0.id < $1.id
+            }
+        }
+    }
+}
