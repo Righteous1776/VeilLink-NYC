@@ -23,9 +23,30 @@ final class V15PrimarySurfaceUITests: XCTestCase {
     }
 
     func testPrimaryWalk() throws {
+        try exercise(street:false)
+    }
+
+    func testPrimaryStreetWalk() throws {
+        try exercise(street:true)
+    }
+
+    private func exercise(street:Bool) throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--nyc-v15-primary-surface"]
+        if street{
+            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture"]
+        }
+        let label=street ? "primary-street" : "primary-surface"
+        func checkLayers(_ text:String){
+            XCTAssertTrue(text.contains(street ? "Paint 14475" : "Paint 0"),text)
+            if street{
+                let value=text.components(separatedBy:" · ").first{$0.hasPrefix("Street ")}
+                XCTAssertGreaterThan(Int(value?.dropFirst(7) ?? "") ?? 0,0,text)
+            }else{
+                XCTAssertTrue(text.contains("Street 0"),text)
+            }
+        }
         app.launch()
         let hud = app.staticTexts["v15-primary-walk"]
         XCTAssertTrue(hud.waitForExistence(timeout: 30))
@@ -37,7 +58,8 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         let spawn = try XCTUnwrap(Position(hud.label))
         XCTAssertEqual(spawn.y, 22.97, accuracy: 0.02)
         XCTAssertEqual(spawn.z, 50, accuracy: 0.02)
-        attach(app, name: "primary-surface-spawn-GPU-completed")
+        checkLayers(hud.label)
+        attach(app, name: label+"-spawn-GPU-completed")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx:0.22,dy:0.78))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx:0.22,dy:0.32))
         start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:2)
@@ -48,7 +70,8 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[moved],timeout:30), .completed, hud.label)
         let walked = try XCTUnwrap(Position(hud.label))
         XCTAssertGreaterThan(spawn.z - walked.z, 1)
-        attach(app, name: "primary-surface-walk-GPU-completed")
+        checkLayers(hud.label)
+        attach(app, name: label+"-walk-GPU-completed")
         // A released touch must not keep the review moving indefinitely.
         // Allow native walking deceleration, then observe a stable label.
         let stopped = XCTNSPredicateExpectation(predicate: NSPredicate { _,_ in
@@ -62,6 +85,7 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         wait(for:[settle],timeout:5)
         let later = try XCTUnwrap(Position(hud.label))
         XCTAssertEqual(later.z, idle.z, accuracy: 0.8, hud.label)
-        attach(app, name: "primary-surface-idle-GPU-completed")
+        checkLayers(hud.label)
+        attach(app, name: label+"-idle-GPU-completed")
     }
 }

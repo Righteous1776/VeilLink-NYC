@@ -38,7 +38,7 @@ jobs:
           spec.loader.exec_module(stage)
           repo=os.environ["GITHUB_REPOSITORY"]
           receipts=[]
-          for run,key,digest,target,prefix in stage.SOURCES:
+          for run,key,digest,target,prefix in stage.SOURCES + stage.STREET_SOURCES:
               data=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/actions/runs/{run}/artifacts","--paginate","--jq",f".artifacts[] | select(.id == {key})"]))
               if data["expired"] or data["digest"] != "sha256:"+digest:
                   raise RuntimeError(f"Invalid retained producer {run}/{key}")
@@ -48,7 +48,7 @@ jobs:
               receipts.append(dict(run=run,artifact=key,sha256=digest,target=target,prefix=prefix))
           pathlib.Path("Build/PrimaryEvidence/producers.json").write_text(json.dumps(receipts,indent=2))
           PY
-      - run: python3 Tools/CI/stage-v15-primary-surface.py Build/PrimaryArchives Build/NativeWorld
+      - run: python3 Tools/CI/stage-v15-primary-surface.py Build/PrimaryArchives Build/NativeWorld --street
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml
@@ -58,7 +58,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
           git rev-parse HEAD > Build/PrimaryEvidence/commit.txt
           xcrun simctl list devices available -j > Build/PrimaryEvidence/devices.json
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/PrimaryDerived -resultBundlePath Build/PrimarySurface.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15PrimarySurfaceUITests/testPrimaryWalk test 2>&1 | tee Build/PrimaryEvidence/xcodebuild.log
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/PrimaryDerived -resultBundlePath Build/PrimarySurface.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15PrimarySurfaceUITests test 2>&1 | tee Build/PrimaryEvidence/xcodebuild.log
       - name: Export exact-commit simulator evidence
         if: always()
         run: |

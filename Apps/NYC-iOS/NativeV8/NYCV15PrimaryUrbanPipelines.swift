@@ -89,6 +89,14 @@ final class V15PrimaryUrbanPipelines{
         encoder.setVertexBuffer(buffer,offset:0,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:triangles*3)
     }
+    func drawStreetShadow(_ buffer:MTLBuffer,cell:V8CellID,triangles:Int,
+                          encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,environment:V9Environment)throws{
+        guard (1...64000).contains(triangles),buffer.length==triangles*48 else{throw Invalid.identity}
+        encoder.setRenderPipelineState(shadowRaw)
+        shadowUniforms(encoder,id:cell,params:params,environment:environment)
+        encoder.setVertexBuffer(buffer,offset:0,index:0)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:triangles*3)
+    }
     private func ranges(_ geometry:V15FlatLayerGPU,_ selected:[V15PrimaryOwnership.Span]?)throws->[V15PrimaryOwnership.Span]{
         let spans=selected ?? (geometry.triangles>0 ? [.init(first:0,count:geometry.triangles)]:[])
         _=try V15PrimaryOwnership.count(spans,limit:geometry.triangles)
@@ -187,8 +195,8 @@ final class V15PrimarySurfaceReview {
         let road: V15FaceRoadGPU
         let context, foundation: V15FlatLayerGPU
         let visual: V15PrimaryOwnership.Surface
-        let paint: MTLBuffer?
-        let paintTriangles:Int
+        let paint,street: MTLBuffer?
+        let paintTriangles,streetTriangles:Int
     }
     private let cells: [Resident]
     private let pipeline: V15PrimaryUrbanPipelines
@@ -221,10 +229,14 @@ final class V15PrimarySurfaceReview {
         let (_, _, order) = try V15CombinedVisualBudget.schedule(demand, cells: source.budget.cells)
         let wantsPaint=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-street-paint")
         let paintPack=wantsPaint ? try V15PaintOverlay(finalRoot:root.appendingPathComponent("V15PrimaryStreet")) : nil
+        let wantsStreet=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-street-furniture")
+        let streetPack=wantsStreet ? try V15StreetPilotPack(finalRoot:root.appendingPathComponent("V15PrimaryStreetMesh")) : nil
         var staged = [Resident](), charged = states.tableBytes
         for id in order {
+            let streetRequest=try streetPack?.requestCharge(id) ?? 0
             guard let model = source.budget.cells[id], let request = source.requestLimits[id],
-                  request <= limit - charged else { throw Failure.budget }
+                  request <= limit - charged,streetRequest<=limit-charged-request else { throw Failure.budget }
+            let street=try streetPack?.load(id)
             let road = try V15FaceRoadGPU(pack: source.face, id: id, device: device,
                 color: .rgba16Float, depth: depth, limit: model.gpuBufferModel, deriveContact: true)
             guard let contact = road.takeDerivedContact() else { throw Failure.identity }
@@ -240,17 +252,31 @@ final class V15PrimarySurfaceReview {
             guard MemoryLayout<NYCGroundTriangle>.stride == 36 else { throw Failure.identity }
             var tris = [NYCGroundTriangle](repeating: NYCGroundTriangle(), count: n.contactTriangles)
             _ = tris.withUnsafeMutableBytes { contact.copyBytes(to: $0) }
-            let boxes = n.boxes.map { NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw) }
-            let air = n.air.map { NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
+            let allBoxes=n.boxes+(street?.solids.map(\.box) ?? [])
+            let allAir=n.air+(street?.solids ?? [])
+            guard allBoxes.count<=8000,allAir.count<=8000 else{throw Failure.budget}
+            let boxes = allBoxes.map { NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw) }
+            let air = allAir.map { NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
                 halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY) }
             guard V8PhysicsBridge.installComplete(world:w,id:id,boxes:boxes,triangles:tris,air:air,surveyed:true)
                 else { throw Failure.identity }
             let r = nyc_world_physics_memory(w,id.x,id.z)
-            let resident = gpu + Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+            var streetBuffer:MTLBuffer?
+            let streetTriangles=street?.triangles ?? 0
+            if let street,streetTriangles>0{
+                guard let b=street.visual.withUnsafeBytes({p -> MTLBuffer? in
+                    guard let base=p.baseAddress else{return nil}
+                    return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+                }) else{throw Failure.allocation}
+                streetBuffer=b
+            }
+            let resident = gpu + V15MetalBufferCharge.bytes(streetBuffer)
+                + Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
             let staging = n.stagingBytes + contact.count + boxes.count * MemoryLayout<NYCObstacle>.stride
-                + air.count * MemoryLayout<NYCAirObstacle>.stride
+                + air.count * MemoryLayout<NYCAirObstacle>.stride + (street?.chargedBytes ?? 0)
             guard r.present != 0, r.groundCount == UInt32(n.contactTriangles),
-                  resident <= model.finalBytes, resident + staging <= request else { throw Failure.budget }
+                  resident <= model.finalBytes+streetRequest, resident + staging <= request+streetRequest,
+                  resident<=limit-charged else { throw Failure.budget }
             charged += resident
             var paintBuffer:MTLBuffer?,paintTriangles=0
             if let paintPack{
@@ -268,7 +294,8 @@ final class V15PrimarySurfaceReview {
                 }
             }
             staged.append(Resident(road:road,context:ground,foundation:pads,visual:pair.visual,
-                                   paint:paintBuffer,paintTriangles:paintTriangles))
+                                   paint:paintBuffer,street:streetBuffer,
+                                   paintTriangles:paintTriangles,streetTriangles:streetTriangles))
         }
         let instances = try ownership.facadeInstances(staged.map(\.visual))
         guard !instances.isEmpty, let buffer = instances.withUnsafeBytes({ p -> MTLBuffer? in
@@ -306,10 +333,15 @@ final class V15PrimarySurfaceReview {
             _ = try pipeline.drawFlatShadow(cell.context,encoder:encoder,params:params,environment:environment)
             _ = try pipeline.drawFlatShadow(cell.foundation,encoder:encoder,params:params,
                                              environment:environment,selected:cell.visual.padRuns)
+            if let street=cell.street{
+                try pipeline.drawStreetShadow(street,cell:cell.context.id,triangles:cell.streetTriangles,
+                                               encoder:encoder,params:params,environment:environment)
+            }
         }
     }
 
-    func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>) throws {
+    func draw(_ encoder: MTLRenderCommandEncoder, params: SIMD4<Float>, mode: SIMD4<Float>) throws -> (paint:Int,street:Int) {
+        var paintCount=0,streetCount=0
         for cell in cells {
             _ = try pipeline.drawRoad(cell.road,encoder:encoder,params:params,mode:mode)
             _ = try pipeline.drawFlat(cell.context,encoder:encoder,params:params,mode:mode)
@@ -322,7 +354,14 @@ final class V15PrimarySurfaceReview {
             if let paint=cell.paint{
                 try pipeline.drawPaint(paint,cell:cell.context.id,triangles:cell.paintTriangles,
                                        encoder:encoder,params:params,mode:mode)
+                paintCount+=cell.paintTriangles
+            }
+            if let street=cell.street{
+                try pipeline.drawPaint(street,cell:cell.context.id,triangles:cell.streetTriangles,
+                                       encoder:encoder,params:params,mode:mode)
+                streetCount+=cell.streetTriangles
             }
         }
+        return (paintCount,streetCount)
     }
 }

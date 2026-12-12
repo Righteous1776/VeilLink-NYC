@@ -19,6 +19,10 @@ SOURCES = [
     (48207498049, 16238092939, "33c804b8ed17bfc67307df7c92fe944a31a7ae3373106f515d206a0f21d21502", "V15FrozenStaging", ""),
     (48569880328, 16417170825, "51c2c70fb53f1d2be8e22ab2fc97963a1c4d261327cd15303b644a3858c4ec71", "V15Ownership", ""),
 ]
+STREET_SOURCES = [
+    (48571542683, 16417388430, "53cee083d61ef569e52c3c74eedc9b0a779422c5cdce6a3ae30482308346d0fe", "V15PrimaryStreet", ""),
+    (48967026594, 16613458411, "7faea77c6b8d60ff27c3f28090fc49fae41d49a928596d75498032448acffea1", "V15PrimaryStreetMesh", ""),
+]
 
 
 def extract_verified(z, world, target, prefix, occupied):
@@ -64,14 +68,14 @@ def extract_verified(z, world, target, prefix, occupied):
     return len(selected)
 
 
-def stage(archives, destination):
+def stage(archives, destination, street=False):
     if destination.exists():
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         world = Path(tmp) / "NativeWorld"
         occupied = set()
-        for run, key, digest, target, prefix in SOURCES:
+        for run, key, digest, target, prefix in SOURCES + (STREET_SOURCES if street else []):
             with (archives / f"{key}.zip").open("rb") as data:
                 if hashlib.file_digest(data, "sha256").hexdigest() != digest:
                     raise ValueError(f"Incorrect archive for run {run}, artifact {key}")
@@ -84,6 +88,10 @@ def stage(archives, destination):
                      "V15Ownership/ownership.json"]:
             if not (world / name).is_file():
                 raise ValueError(name)
+        if street:
+            for name in ("V15PrimaryStreet/alignment.json","V15PrimaryStreetMesh/street-mesh.json"):
+                if not (world/name).is_file():
+                    raise ValueError(name)
         world.rename(destination)
 
 
@@ -91,5 +99,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--street",action="store_true")
     args = parser.parse_args()
-    stage(args.archives, args.destination)
+    stage(args.archives, args.destination, args.street)
