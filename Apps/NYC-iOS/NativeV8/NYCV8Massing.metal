@@ -262,6 +262,58 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
     // This is material-local occlusion, not SSAO or a geometry buffer.
     float cavity=1-.18*opening*(1-frame)*detail;
     float3 result=mix(wall,mix(pane*cavity,trim*light*.46,frame),opening);
+    // Match V15RetailMassingRecord.bayOffset. Corner piers are outside
+    // the numbered bays. Use unseeded coordinates for fine metalwork.
+    if(shop&&!partial&&bay>=0&&bay<bays&&max(fw.x,fw.y)<.16){
+        float x=fract(bay),y=q.y;
+        bool marketDoor=inner>=2&&bayWidth>=1.4&&
+            floor(bay)==min(floor(saturate(in.tone)*bays),bays-1);
+        float accentSeed=fract(in.tone*13.7+s.seed);
+        float3 enamel=mix(v9RGB(0x125654),v9RGB(0x892f25),step(.5,accentSeed))*light;
+        float3 brass=v9RGB(0xf5c572)*light;
+        float3 iron=v9RGB(0x19232c)*light;
+        float3 display=pane;
+        if(marketDoor){
+            // Recess, paired glazed leaves, kick plates and brass pulls.
+            float dx=abs(x-.5);
+            float reveal=v9Pulse(x,.14,.86,fw.x);
+            float leaf=v9Pulse(x,.19,.81,fw.x);
+            float glazing=v9Pulse(x,.22,.78,fw.x)*v9Pulse(y,.09,.68,fw.y);
+            float stile=1-smoothstep(.012,.012+fw.x,dx);
+            float pull=(1-smoothstep(.009,.009+fw.x,abs(dx-.055)))*v9Pulse(y,.23,.43,fw.y);
+            display=mix(wall,iron*.45,reveal);
+            display=mix(display,enamel,leaf);
+            display=mix(display,pane*.63,glazing*(1-stile));
+            display=mix(display,brass,max(pull,leaf*v9Pulse(y,.012,.055,fw.y)*.58));
+        }else{
+            // Merchandise silhouettes behind the reflective glass.
+            float2 shelf=float2(x*9,(y-.13)*6);
+            float r=v9Hash(floor(shelf)+id*17.31);
+            float stock=v9Pulse(shelf.x,.08,.92,fw.x*9)*v9Pulse(shelf.y,.05,.28+.55*r,fw.y*6);
+            float3 pack=mix(v9RGB(0xb43e28),v9RGB(0xffce69),r);
+            pack=mix(pack,v9RGB(0x428485),step(.68,r))*light;
+            pack=mix(pack,v9RGB(0xffedcf)*light,v9Line(shelf.y,.22,.045,fw.y*6)*.65);
+            float band=v9Pulse(y,.13,.62,fw.y)*v9Pulse(x,.09,.91,fw.x);
+            display=mix(result,mix(pane,pack,stock*.63),band*(1-fresnel));
+            display=mix(display,iron,v9Line(shelf.y,.05,.046,fw.y*6)*band);
+            display=mix(display,iron,v9Line(x,.5,.012,fw.x)*band);
+        }
+        // Continuous striped valance, shaded underside and pinstripe.
+        display*=1-.46*smoothstep(.56,.72,y);
+        float stripe=v9Pulse(x*8,.25,.75,fw.x*8);
+        float3 fabric=mix(enamel,v9RGB(0xffebbc)*light,stripe*.85);
+        display=mix(display,fabric,v9Pulse(y,.71,.79,fw.y));
+        display=mix(display,enamel,v9Pulse(y,.79,.95,fw.y));
+        display=mix(display,brass,v9Line(y,.925,.006,fw.y));
+        if(marketDoor){
+            float plaque=v9Pulse(x,.32,.68,fw.x)*v9Pulse(y,.815,.902,fw.y);
+            display=mix(display,brass,plaque);
+            float diamond=abs(x-.5)+abs(y-.858)*1.4;
+            display=mix(display,enamel,1-smoothstep(.037,.037+fw.y,diamond));
+        }
+        float nearDetail=1-smoothstep(.035,.16,max(fw.x,fw.y));
+        result=mix(result,display,nearDetail*(1-smoothstep(.95,.96,y)));
+    }
     // Residential doorway: one tone-selected bay, surround and glazed transom.
     if(door&&!partial){
         float surround=v9Pulse(grid.x,.21,.79,fw.x)*v9Pulse(grid.y,0,.86,fw.y);
@@ -269,7 +321,16 @@ fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow 
         float transom=v9Pulse(grid.y,.67,.78,fw.y);
         float3 paint=mix(v9RGB(0x203528),v9RGB(0x4c2018),step(.5,fract(in.tone*11.3)));
         result=mix(result,trim*light*.85,surround);
-        result=mix(result,mix(paint*light,pane,transom),entry);
+        float2 panelUV=float2(bay*2,grid.y*4);
+        float panel=v9Pulse(panelUV.x,.62,.94,fw.x*2)+v9Pulse(panelUV.x,.06,.38,fw.x*2);
+        panel*=v9Pulse(panelUV.y,.33,.88,fw.y*4)*(1-smoothstep(.47,.50,q.y));
+        float lite=v9Pulse(bay,.305,.695,fw.x)*v9Pulse(grid.y,.50,.63,fw.y);
+        float grille=max(v9Line(bay,.5,.01,fw.x),v9Line(grid.y,.565,.008,fw.y));
+        float handle=v9Line(bay,.68,.012,fw.x)*v9Pulse(grid.y,.26,.36,fw.y);
+        float3 wood=paint*light*(1-.48*panel);
+        float3 finish=mix(wood,pane,max(transom,lite)*(1-grille));
+        finish=mix(finish,v9RGB(0xeab669)*light,handle);
+        result=mix(result,finish,entry);
     }
     return float4(v9Fog(result,in.viewVector,e),1);
 }
