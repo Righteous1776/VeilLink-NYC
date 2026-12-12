@@ -8,10 +8,8 @@ The product of this script is an asset candidate, not a playable scene.
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
-import shutil
 import tempfile
 from pathlib import Path, PurePosixPath
 
@@ -145,7 +143,7 @@ def put(root, relative, raw, inventory):
 def check_gpu(row, image):
     require(row["sourceSHA256"] == image["sha256"] and row["format"] == "etc2rgba8",
             "GPU texture identity")
-    require(row["transfer"] in ("linear", "srgb"), "GPU transfer")
+    require(row["transfer"] in ("linear", "sRGB"), "GPU transfer")
     width, height = row["width"], row["height"]
     require(isinstance(width, int) and isinstance(height, int) and
             0 < width <= 16384 and 0 < height <= 16384, "GPU dimensions")
@@ -187,7 +185,7 @@ def stage(root, output, profile):
                 require(HASH.fullmatch(image["sha256"]), "image hash")
                 mime = image["mimeType"]
                 suffix = {"image/ktx2": ".ktx2", "image/png": ".png",
-                          "image/jpeg": ".jpg"}.get(mime)
+                          "image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime)
                 require(suffix is not None, "image type")
                 relative = image["path"]
                 require(relative == "textures/" + image["sha256"] + suffix,
