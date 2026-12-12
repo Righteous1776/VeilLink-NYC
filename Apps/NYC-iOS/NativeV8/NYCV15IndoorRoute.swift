@@ -297,3 +297,47 @@ struct V15IndoorRouteProgress: Equatable {
         }
     }
 }
+
+
+/// Ordered, domain-local guidance choices. This helper never modifies the
+/// player pose, inventory, or any scene transition.
+enum V15IndoorChoiceCycle {
+    static func next<T: Equatable>(in choices: [T], current: T?, delta: Int) -> T? {
+        guard choices.count > 1, delta == -1 || delta == 1 else { return nil }
+        guard let current, let index = choices.firstIndex(of: current) else {
+            return delta > 0 ? choices.first : choices.last
+        }
+        return choices[(index + delta + choices.count) % choices.count]
+    }
+}
+
+struct V15IndoorPadGate {
+    private var armed = false
+    private var lastDirection = 0
+
+    mutating func reset() {
+        armed = false
+        lastDirection = 0
+    }
+
+    /// A room/modal change resets this gate. Require a fresh neutral poll.
+    /// Both directions, or any unrelated digital key, invalidate the gesture.
+    mutating func poll(left: Bool, right: Bool, other: Bool,
+                       neutral: Bool, eligible: Bool) -> Int? {
+        guard eligible else { reset(); return nil }
+        if !left && !right && !other {
+            lastDirection = 0
+            if neutral { armed = true }
+            return nil
+        }
+        guard armed else { return nil }
+        if other || (left && right) {
+            reset()
+            return nil
+        }
+        let direction = left ? -1 : 1
+        guard lastDirection == 0 else { return nil }
+        lastDirection = direction
+        return direction
+    }
+}
