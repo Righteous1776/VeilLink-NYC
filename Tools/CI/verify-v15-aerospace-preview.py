@@ -7,7 +7,13 @@ import sys
 from pathlib import Path
 
 LOCK = Path(__file__).with_name("v15-scenes-lock.json")
-IDS = {"baggage-tractor", "narrowbody-airliner", "scifi-shuttle", "scifi-freighter"}
+PROFILES = {
+    "rides": ({"baggage-tractor", "narrowbody-airliner", "scifi-shuttle", "scifi-freighter"},
+              "AEROSPACE_PREVIEW.json"),
+    "exhibits": ({"aircraft-hangar", "jet-bridge", "cratered-stony-asteroid",
+                  "scifi-airlock", "scifi-bridge-room", "scifi-hangar"},
+                 "AEROSPACE_EXHIBITS.json"),
+}
 HASH = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -35,9 +41,10 @@ def read(root, witness, cap):
     return raw
 
 
-def verify(root):
+def verify(root, profile="rides"):
     root = Path(root)
-    receipt = root / "AEROSPACE_PREVIEW.json"
+    ids, receipt_name = PROFILES[profile]
+    receipt = root / receipt_name
     require(receipt.is_file() and not receipt.is_symlink() and
             0 < receipt.stat().st_size <= 128 * 1024, "receipt extent")
     meta = json.loads(receipt.read_bytes())
@@ -45,10 +52,10 @@ def verify(root):
     require(meta["schema"] == 1 and meta["sourceCommit"] == lock["stagingCommit"]
             and meta["convertedRun"] == 48213389101, "receipt identity")
     pins = {a["path"].split("/")[0]: a for archive in lock["archives"]
-            for a in archive["assets"] if a["path"] in {f"{i}/lod0.glb" for i in IDS}}
+            for a in archive["assets"] if a["path"] in {f"{i}/lod0.glb" for i in ids}}
     rows = meta["rows"]
-    require(len(rows) == len(IDS) and {r["id"] for r in rows} == IDS, "model membership")
-    files = {"AEROSPACE_PREVIEW.json"}
+    require(len(rows) == len(ids) and {r["id"] for r in rows} == ids, "model membership")
+    files = {receipt_name}
     triangles = 0
     for row in rows:
         id = row["id"]
@@ -81,9 +88,9 @@ def verify(root):
         triangles += row["triangles"]
     require({p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} == files,
             "unexpected bundled payload")
-    print("V15_AEROSPACE_BUNDLE PASS", len(rows), "LOD0 models", triangles, "triangles",
+    print("V15_AEROSPACE_BUNDLE PASS", profile, len(rows), "LOD0 models", triangles, "triangles",
           len(files), "files")
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    verify(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "rides")
