@@ -2,6 +2,57 @@ import Foundation
 // Real-pack mode uses preverified file hashes from the independent Python
 // verifier and checks every authored material, hierarchy and residency plan.
 let args=CommandLine.arguments
+
+ // Source-relative road rig: rotated and scaled parent, distinct wheel hubs,
+ // no pivot drift and no rear steering. The source model is not modified.
+do{
+    typealias M=V14VehicleDrawPlan.Matrix
+    typealias N=V14VehicleDrawPlan.Node
+    func translate(_ x:Double,_ y:Double,_ z:Double)->M{
+        .init(v:[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1])
+    }
+    let parent=M(v:[0,0,-2,0,0,1.5,0,0,3,0,0,0,5,2,7,1])
+    let inverse=try parent.affineInverse()
+    let identity=parent*inverse
+    precondition(zip(identity.v,M.identity.v).allSatisfy{abs($0.0-$0.1)<1e-10})
+    var nodes=[0:N(name:"source-root",parent:nil,local:parent,world:parent)]
+    let positions:[(String,Double,Double)]=[("wheel_FL",0.8,1.4),("wheel_FR",-0.8,1.4),("wheel_RL",0.8,-1.4),("wheel_RR",-0.8,-1.4)]
+    for (i,entry) in positions.enumerated(){
+        let (name,x,z)=entry
+        let world=translate(x,0.35,z)
+        nodes[i+1] = .init(name:name,parent:0,local:inverse*world,world:world)
+    }
+    let rig=try V14VehicleDrawPlan.RoadWheelRig(nodes:nodes)
+    precondition(abs(rig.wheelbase-2.8)<1e-9)
+    let zero=try rig.overrides(steering:0,wheel:0)
+    let left=try rig.overrides(steering:0.3,wheel:0.7)
+    let right=try rig.overrides(steering:-0.3,wheel:0.7)
+    let rolling=try rig.overrides(steering:0,wheel:0.7)
+    for id in 1...4{
+        precondition(zero[id]==nodes[id]!.local)
+        for overrides in [left,right,rolling]{
+            let world=parent*overrides[id]!
+            precondition(zip(world.origin,nodes[id]!.world.origin).allSatisfy{abs($0.0-$0.1)<1e-9})
+        }
+        if id<=2{
+            precondition(left[id] != rolling[id] && right[id] != rolling[id])
+            let l=parent*left[id]!,r=parent*right[id]!
+            precondition(l.v[2]*r.v[2]<0)
+        }else{precondition(left[id]==rolling[id] && right[id]==rolling[id])}
+    }
+    var missing=nodes;missing[4]=nil
+    do{_ = try V14VehicleDrawPlan.RoadWheelRig(nodes:missing);fatalError("missing wheel accepted")}
+    catch V14VehicleDrawPlan.Fault.invalid{}
+    var duplicate=nodes;duplicate[5]=nodes[1]
+    do{_ = try V14VehicleDrawPlan.RoadWheelRig(nodes:duplicate);fatalError("duplicate wheel accepted")}
+    catch V14VehicleDrawPlan.Fault.invalid{}
+    do{_ = try rig.overrides(steering:Double.nan,wheel:0);fatalError("nonfinite input accepted")}
+    catch V14VehicleDrawPlan.Fault.invalid{}
+    do{_ = try M(v:Array(repeating:0.0,count:16)).affineInverse();fatalError("singular matrix accepted")}
+    catch V14VehicleDrawPlan.Fault.invalid{}
+    print("V15_ROAD_RIG synthetic source transforms, hub invariance, rear isolation and invalid inputs PASS")
+}
+
 // Independent source texture mapping and unchanged identity fallback.
 do{
     let plain=try V14VehicleDrawPlan.UVMapping.decode([:])

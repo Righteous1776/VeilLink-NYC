@@ -24,6 +24,25 @@ enum V14VehicleDrawPlan {
             }
             return result
         }
+        /// Invert an affine source transform, including nonuniform scale.
+        /// Column-major convention matches the authored hierarchy.
+        func affineInverse()throws->Self{
+            try require(v.count==16 && v.allSatisfy{$0.isFinite},"affine matrix")
+            try require(abs(v[3])<1e-9 && abs(v[7])<1e-9 && abs(v[11])<1e-9 && abs(v[15]-1)<1e-9,"affine bottom row")
+            let a=v[0],b=v[4],c=v[8],d=v[1],e=v[5],f=v[9],g=v[2],h=v[6],i=v[10]
+            let A=e*i-f*h,B=c*h-b*i,C=b*f-c*e
+            let D=f*g-d*i,E=a*i-c*g,F=c*d-a*f
+            let G=d*h-e*g,H=b*g-a*h,I=a*e-b*d
+            let det=a*A+b*D+c*G
+            try require(det.isFinite && abs(det)>1e-15,"singular affine parent")
+            let q=1/det,tx=v[12],ty=v[13],tz=v[14]
+            let x = -(A*tx+B*ty+C*tz)*q
+            let y = -(D*tx+E*ty+F*tz)*q
+            let z = -(G*tx+H*ty+I*tz)*q
+            let inverse=Self(v:[A*q,D*q,G*q,0,B*q,E*q,H*q,0,C*q,F*q,I*q,0,x,y,z,1])
+            try require(inverse.v.allSatisfy{$0.isFinite},"affine inverse extent")
+            return inverse
+        }
         static func local(_ n:V14IndexedVehicle.Index.Node)throws->Self{
             if let m=n.matrix{
                 try require(n.translation==nil && n.rotation==nil && n.scale==nil && m.count==16,"matrix/TRS conflict")
@@ -167,6 +186,89 @@ enum V14VehicleDrawPlan {
         for (id,node) in children where !axle.contains(node.name){out[id]=body*node.local}
         try require(!out.isEmpty,"sedan body nodes")
         return out
+    }
+    /// Wheel animation for non-sedan authored road models. Use the source
+    /// wheel positions in the model frame, not the legacy sedan's pivots.
+    /// Steering is applied about model up at each front hub, then converted
+    /// back into the original parent-local frame. The authored rolling axis
+    /// and mesh descendants are retained without adding synthetic geometry.
+    struct RoadWheelRig {
+        struct Wheel {
+            let id:Int
+            let name:String
+            let local,world,parentInverse:Matrix
+            let front:Bool
+            let lateralOffset:Double
+        }
+        let wheels:[Wheel]
+        let wheelbase:Double
+        init(nodes:[Int:Node])throws{
+            let names=["wheel_FL","wheel_FR","wheel_RL","wheel_RR"]
+            var pairs=[(Int,Node)]()
+            for name in names{
+                let matches=nodes.filter{$0.value.name==name}
+                try require(matches.count==1,"road wheel identity "+name)
+                pairs.append((matches.first!.key,matches.first!.value))
+            }
+            let ids=Set(pairs.map{$0.0})
+            // No wheel can be an ancestor of a second wheel; otherwise
+            // two independent overrides would apply the steering twice.
+            for (_,node) in pairs{
+                var parent=node.parent,seen=Set<Int>()
+                while let p=parent{
+                    try require(seen.insert(p).inserted && !ids.contains(p),"road wheel ancestry")
+                    guard let ancestor=nodes[p] else{throw Fault.invalid("road wheel parent")}
+                    parent=ancestor.parent
+                }
+            }
+            try require(pairs.allSatisfy{$0.1.world.v.count==16 && $0.1.world.v.allSatisfy{$0.isFinite}},"road wheel source")
+            let fl=pairs[0].1.world.origin,fr=pairs[1].1.world.origin
+            let rl=pairs[2].1.world.origin,rr=pairs[3].1.world.origin
+            let center=(fl[0]+fr[0])*0.5
+            let base=(fl[2]+fr[2]-rl[2]-rr[2])*0.5
+            try require(base.isFinite && base>0.1 && abs(fl[0]-fr[0])>0.1 &&
+                        abs(rl[0]-rr[0])>0.1 && abs(fl[2]-fr[2])<0.15 &&
+                        abs(rl[2]-rr[2])<0.15,"road wheel axle geometry")
+            wheelbase=base
+            wheels=try pairs.enumerated().map{index,pair in
+                let (id,node)=pair
+                let parent:Matrix
+                if let p=node.parent{
+                    guard let value=nodes[p] else{throw Fault.invalid("road wheel missing parent")}
+                    parent=value.world
+                }else{parent = .identity}
+                let inverse=try parent.affineInverse()
+                return .init(id:id,name:node.name,local:node.local,world:node.world,
+                             parentInverse:inverse,front:index<2,lateralOffset:node.world.origin[0]-center)
+            }
+        }
+        func overrides(steering:Double,wheel:Double)throws->[Int:Matrix]{
+            try require(steering.isFinite && abs(steering)<=0.650001 && wheel.isFinite,"road animation input")
+            var result=[Int:Matrix]()
+            for item in wheels{
+                let phase=item.name.hasSuffix("L") ? wheel:-wheel
+                let c=cos(phase),s=sin(phase)
+                let spin=Matrix(v:[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1])
+                if !item.front || steering==0{
+                    result[item.id]=item.local*spin
+                    continue
+                }
+                // Use the measured front-axle offset for visual inside/
+                // outside wheel angles, with the same sign as sedan art.
+                let a = -steering
+                let angle=atan2(wheelbase*sin(a),wheelbase*cos(a)-item.lateralOffset*sin(a))
+                let cy=cos(angle),sy=sin(angle)
+                let yaw=Matrix(v:[cy,0,-sy,0,0,1,0,0,sy,0,cy,0,0,0,0,1])
+                let pivot=item.world.origin
+                func translate(_ sign:Double)->Matrix{
+                    .init(v:[1,0,0,0,0,1,0,0,0,0,1,0,sign*pivot[0],sign*pivot[1],sign*pivot[2],1])
+                }
+                let local=item.parentInverse*translate(1)*yaw*translate(-1)*item.world*spin
+                try require(local.v.allSatisfy{$0.isFinite},"road animation output")
+                result[item.id]=local
+            }
+            return result
+        }
     }
     /// The authored steering wheel disk lies in local XZ; rotate about local Y
     /// before the original column tilt. Apply after body movement.

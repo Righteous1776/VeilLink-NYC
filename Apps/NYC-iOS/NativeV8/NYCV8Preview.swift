@@ -3636,7 +3636,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         if let pilot{
             do{
-                if roadPlayer != nil{pilotJoints=try pilot.roadWheelOverrides(wheel:frame.driveDynamics.wheel)}
+                if roadPlayer != nil{pilotJoints=try pilot.roadWheelOverrides(steering:frame.driveDynamics.steering,wheel:frame.driveDynamics.wheel)}
                 else if pilotIsMobility,let asset=selectedMobility{
                     pilotJoints=try pilot.mobilityOverrides(asset:asset,wheel:ride.wheel,crank:ride.crank,rotor:flight.rotor)
                 }else{

@@ -67,6 +67,20 @@ for row in manifest.records{
         if row.id=="supercar"{
             precondition(plan.materials.contains{$0.sheenColor.contains{$0>0}} || plan.materials.contains{$0.sheenRoughness>0}, "source sheen retained")
         }
+        if row.id != "futuristic-electric-pickup" && fit.animationCandidate{
+            let rig=try V14VehicleDrawPlan.RoadWheelRig(nodes:plan.nodes)
+            let rest=try rig.overrides(steering:0,wheel:0.7)
+            for angle in [-0.4,0.4]{
+                let animated=try rig.overrides(steering:angle,wheel:0.7)
+                let worlds=try plan.worldMatrices(overrides:animated)
+                precondition(animated.count==4)
+                for wheel in rig.wheels{
+                    precondition(zip(worlds[wheel.id]!.origin,wheel.world.origin).allSatisfy{abs($0.0-$0.1)<1e-6})
+                    precondition(wheel.front ? animated[wheel.id] != rest[wheel.id]:animated[wheel.id]==rest[wheel.id])
+                }
+            }
+            print("V15_ROAD_RIG_SOURCE",row.id,row.lod,"PASS")
+        }
         material="existing native draw plan accepted \(plan.residentBytes) bytes"
     }catch{
         material="review required: "+String(describing:error)
