@@ -185,7 +185,7 @@ struct V15TourBrowse {
 
 // Modal controller commands are intentionally independent of gameplay mappings.
 enum V15TourPadKey: Hashable {
-    case up, down, left, right, lb, rb, confirm, back, details, walk, rail
+    case up, down, left, right, lb, rb, confirm, back, details, walk, rail, aerospace
 }
 
 struct V15TourPadPulse: Equatable {
