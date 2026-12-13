@@ -61,6 +61,14 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld/V15AerospacePreview
+      - name: Stage verified aerospace exhibit assets
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16676157058
+          run-id: 49114556363
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld/V15AerospaceExhibits
       - name: Reuse qualified V15 road runtime artifact when retained
         id: road-runtime
         continue-on-error: true
@@ -86,6 +94,7 @@ jobs:
       - name: Verify aerospace resources in actual simulator app
         run: |
           python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospacePreview
+          python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospaceExhibits exhibits
       - name: Verify actual simulator app resource membership
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
