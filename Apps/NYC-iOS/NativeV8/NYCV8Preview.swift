@@ -1213,27 +1213,54 @@ private struct NYCV8SessionScreen: View {
                 }.onEnded{_ in lastLookTranslation=0;lastPitchTranslation=0})
                 .allowsHitTesting(!rideWheel.open)
             VStack(spacing:layout.spacing){
-                HStack(alignment:.top,spacing:8){
-                    if model.hudQAVisible{
-                        VStack(alignment:.leading,spacing:2){
-                            Text(model.phaseLabel.uppercased()).accessibilityIdentifier("nyc.runtime.phase")
-                            Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").accessibilityIdentifier("nyc.runtime.selection")
-                            if model.architectureProbeEnabled{Text(model.architectureProbe).accessibilityIdentifier("nyc.architecture.probe")}
-                            if model.qaEvidenceEnabled{Text(model.qaEvidence).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")}
-                            if controllerConnected{Text(controllerName).accessibilityIdentifier("nyc.controller.connected")}
-                            if controllerModeActive{Text("GAMEPAD").accessibilityIdentifier("nyc.controller.mode")}
-                        }.font(.system(size:8,weight:.medium)).foregroundColor(.white)
+                HStack(alignment:.top,spacing:10){
+                    VStack(alignment:.leading,spacing:3){
+                        Text(model.hudFPSLabel)
+                            .font(.system(size:11,weight:.semibold,design:.monospaced))
+                            .monospacedDigit()
+                            .padding(.horizontal,7).padding(.vertical,4)
+                            .background(.black.opacity(0.52),in:Capsule())
+                            .accessibilityIdentifier("nyc.hud.fps")
+                            .accessibilityLabel(model.hudFPSAccessibility)
+                            .accessibilityValue(model.hudFPSLabel)
+                            .allowsHitTesting(false)
+                        if model.hudQAVisible{
+                            VStack(alignment:.leading,spacing:2){
+                                Text(model.phaseLabel.uppercased()).accessibilityIdentifier("nyc.runtime.phase")
+                                Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").accessibilityIdentifier("nyc.runtime.selection")
+                                if model.architectureProbeEnabled{Text(model.architectureProbe).accessibilityIdentifier("nyc.architecture.probe")}
+                                if model.qaEvidenceEnabled{Text(model.qaEvidence).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")}
+                                if controllerConnected{Text(controllerName).accessibilityIdentifier("nyc.controller.connected")}
+                            }.font(.system(size:8,weight:.medium)).foregroundColor(.white)
+                        }
                     }
                     Spacer(minLength:0)
-                    Text(model.hudFPSLabel)
-                        .font(.system(size:11,weight:.semibold,design:.monospaced))
-                        .monospacedDigit()
-                        .padding(.horizontal,7).padding(.vertical,4)
-                        .background(.black.opacity(0.52),in:Capsule())
-                        .accessibilityIdentifier("nyc.hud.fps")
-                        .accessibilityLabel(model.hudFPSAccessibility)
-                        .accessibilityValue(model.hudFPSLabel)
-                        .allowsHitTesting(false)
+                    if controllerModeActive{
+                        HStack(spacing:8){
+                            Image(systemName:"gamecontroller.fill").foregroundColor(V14ConsoleTheme.accent)
+                            Text(language == .simplifiedChinese ? "手柄模式":"GAMEPAD").font(.system(size:10,weight:.semibold))
+                        }.shadow(color:.black.opacity(0.9),radius:2,x:0,y:1).allowsHitTesting(false)
+                        .accessibilityIdentifier("nyc.controller.mode")
+                    }else{
+                    V10Glass{
+                        HStack(spacing:2){
+                            Button{
+                                resetInput(cancel:true)
+                                environmentOpen=true
+                            }label:{
+                                if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
+                                else {Label(tr(model.timeLabel),systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
+                            }.accessibilityIdentifier("nyc.time").accessibilityLabel(tr("Time and weather")).accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
+                            Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel(tr("Open map")).accessibilityIdentifier("nyc.map.open")
+                            Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel(tr("Center camera"))
+                            Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel(tr("Toggle camera perspective")).accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
+                            Button{
+                                preferTouch();resetInput(cancel:true);settingsOpen=true
+                            }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
+                            .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
+                        }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
+                    }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
+                    }
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
                     if let inside=model.pavilionMapState{
@@ -1327,30 +1354,6 @@ private struct NYCV8SessionScreen: View {
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
                 if !controllerModeActive{
-                // Keep the functional toolbar off the top edge; FPS is the
-                // only ordinary top-row HUD element.
-                HStack{
-                    Spacer(minLength:0)
-                    V10Glass{
-                        HStack(spacing:2){
-                            Button{
-                                resetInput(cancel:true)
-                                environmentOpen=true
-                            }label:{
-                                if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
-                                else {Label(tr(model.timeLabel),systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
-                            }.accessibilityIdentifier("nyc.time").accessibilityLabel(tr("Time and weather")).accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
-                            Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel(tr("Open map")).accessibilityIdentifier("nyc.map.open")
-                            Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel(tr("Center camera"))
-                            Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel(tr("Toggle camera perspective")).accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
-                            Button{
-                                preferTouch();resetInput(cancel:true);settingsOpen=true
-                            }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
-                            .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
-                        }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
-                    }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
-                    Spacer(minLength:0)
-                }
                 HStack(alignment:.bottom,spacing:layout.spacing){
                     if mode == .helicopter{
                         V15FlightTouchStick(orientation:false,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in

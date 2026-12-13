@@ -16,10 +16,12 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(fps.waitForExistence(timeout:10),app.debugDescription)
         XCTAssertFalse(app.staticTexts["NY"].exists)
         XCTAssertFalse(app.staticTexts["NEW YORK"].exists)
-        XCTAssertGreaterThan(fps.frame.midX,app.frame.midX)
+        XCTAssertLessThan(fps.frame.midX,app.frame.midX)
         XCTAssertLessThan(fps.frame.midY,app.frame.midY)
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout:10))
+        XCTAssertGreaterThan(settings.frame.midX,app.frame.midX)
+        XCTAssertLessThan(settings.frame.midY,app.frame.midY)
         XCTAssertTrue(settings.isHittable,app.debugDescription);settings.tap()
         let title=app.staticTexts["nyc.settings.title"]
         XCTAssertTrue(title.waitForExistence(timeout:10),app.debugDescription)
