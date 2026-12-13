@@ -69,26 +69,31 @@ def verify(world,terrain,root):
         y=field.heights(p.reshape(-1,2)).reshape(n,3)
         require(np.isfinite(y).all(),"outer terrain coverage")
         error=float(np.max(np.abs(xyz[:,:,1]-rel-y)))
-        require(error<=.0002,"outer terrain projection height")
+        require(error<=.00002,"outer terrain projection height")
         max_height=max(max_height,error)
         tri=source[src,:,:3].astype(np.float64)
+        tri[:,:,0]+=key[0]*64;tri[:,:,2]+=key[1]*64
         a=tri[:,1,:]-tri[:,0,:];b=tri[:,2,:]-tri[:,0,:]
         d=a[:,0]*b[:,2]-a[:,2]*b[:,0]
         w=p-tri[:,None,0,:][:,:,[0,2]]
         u=(w[:,:,0]*b[:,None,2]-w[:,:,1]*b[:,None,0])/d[:,None]
         v=(a[:,None,0]*w[:,:,1]-a[:,None,2]*w[:,:,0])/d[:,None]
-        h=tri[:,None,0,1]+u*a[:,None,1]+v*b[:,None,1]
-        # Quantization of projected XZ is the original ABI; bound
-        # interpolation displacement with the measured coordinate precision.
-        require(float(np.max(np.abs(h-rel)))<=.002,"outer relative height replay")
+        def compare(values,actual):
+            da=values[:,1]-values[:,0];db=values[:,2]-values[:,0]
+            predicted=values[:,None,0]+u*da[:,None]+v*db[:,None]
+            gx=(da*b[:,2]-db*a[:,2])/d;gz=(a[:,0]*db-b[:,0]*da)/d
+            residual=np.abs(predicted-actual)
+            tol=(np.abs(gx)+np.abs(gz))[:,None]/32768+1e-5+np.abs(predicted)*1e-7
+            require((residual<=tol).all(),"outer source affine interpolation")
+            return float(residual.max(initial=0))
+        compare(tri[:,:,1],rel)
         original_uv=srcattrs[src]
         valid=((original_uv["bits"]&0x80000000)!=0).all(axis=1)
         require(np.array_equal((uv["bits"]&0x80000000)!=0,np.broadcast_to(valid[:,None],(n,3))),"outer UV validity")
         for name in ("u","v"):
             values=original_uv[name].astype(np.float64)
-            expected_uv=values[:,None,0]+u*(values[:,None,1]-values[:,None,0])+v*(values[:,None,2]-values[:,None,0])
-            if valid.any():max_uv=max(max_uv,float(np.max(np.abs(uv[name][valid]-expected_uv[valid]))))
-        require(max_uv<=.01,"outer source UV replay")
+            values[~valid]=0
+            max_uv=max(max_uv,compare(values,uv[name]))
         contact=int(np.count_nonzero(family[ids]!="curb"))
         require(contact==r["contactTriangles"]<=131072 and n<=262144,"outer contact count")
         total["admitted"]+=1;total["triangles"]+=n;total["contact"]+=contact;total["fragments"]+=len(ledger)
