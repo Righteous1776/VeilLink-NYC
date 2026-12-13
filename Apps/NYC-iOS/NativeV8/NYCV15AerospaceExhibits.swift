@@ -71,10 +71,7 @@ enum V15ExhibitCamera: String, CaseIterable, Identifiable {
     private var current: V15AerospaceExhibit?
     private(set) var ready = false
     private(set) var notice = ""
-    private var yaw = 0.65
-    private var pitch = 0.36
-    private var distance = 19.0
-    private var targetY = 3.5
+    private var orbit = V15ExhibitOrbit()
 
     init() {
         scene.rootNode.addChildNode(content)
@@ -114,7 +111,7 @@ enum V15ExhibitCamera: String, CaseIterable, Identifiable {
         notice = "Original asset unavailable"
         content.childNodes.forEach { $0.removeFromParentNode() }
         floor.childNodes.forEach { $0.removeFromParentNode() }
-        targetY = 2.8
+        orbit.center(2.8)
         if exhibit != .asteroid {
             let geometry = SCNBox(width: 18, height: 0.1, length: 18, chamferRadius: 0.04)
             let material = SCNMaterial()
@@ -141,7 +138,7 @@ enum V15ExhibitCamera: String, CaseIterable, Identifiable {
             content.addChildNode(node)
             let bounds = node.boundingBox
             let center = Double(bounds.min.y + bounds.max.y) / 2
-            if center.isFinite { targetY = max(0.2, min(5.5, center)) }
+            orbit.center(center)
             ready = true
             notice = "Original LOD0 / source mip 0"
         } catch {
@@ -151,35 +148,28 @@ enum V15ExhibitCamera: String, CaseIterable, Identifiable {
     }
 
     func preset(_ mode: V15ExhibitCamera) {
-        switch mode {
-        case .orbit: yaw = 0.65; pitch = 0.36; distance = 20
-        case .front: yaw = 0; pitch = 0.08; distance = 21
-        case .detail: yaw = 0.42; pitch = 0.24; distance = 13
+        if let preset = V15ExhibitOrbit.Preset(rawValue: mode.rawValue) {
+            orbit.preset(preset)
         }
         updateCamera()
     }
 
     func rotate(horizontal: Double, vertical: Double) {
-        guard horizontal.isFinite, vertical.isFinite else { return }
-        yaw = (yaw + max(-0.3, min(0.3, horizontal))).truncatingRemainder(dividingBy: 2 * .pi)
-        pitch = max(-0.12, min(1.1, pitch + max(-0.2, min(0.2, vertical))))
+        orbit.rotate(horizontal: horizontal, vertical: vertical)
         updateCamera()
     }
 
     func zoom(_ amount: Double) {
-        guard amount.isFinite else { return }
-        distance = max(13, min(36, distance + max(-2, min(2, amount))))
+        orbit.zoom(amount)
         updateCamera()
     }
 
     private func updateCamera() {
-        let horizontal = cos(pitch) * distance
+        let pose = orbit.pose
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0
-        camera.position = SCNVector3(Float(sin(yaw) * horizontal),
-                                    Float(targetY + sin(pitch) * distance),
-                                    Float(cos(yaw) * horizontal))
-        camera.look(at: SCNVector3(0, Float(targetY), 0))
+        camera.position = SCNVector3(Float(pose.x), Float(pose.y), Float(pose.z))
+        camera.look(at: SCNVector3(0, Float(pose.targetY), 0))
         SCNTransaction.commit()
     }
 }
