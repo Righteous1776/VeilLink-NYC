@@ -1,0 +1,3 @@
+# V15 primary boundary foundation delta
+
+Use the pinned 110-cell terrain extension and exact original building worklist. Retain the existing 95 frozen groups. Reconstruct only previously source-admitted target groups with the original transforms, then apply the same continuous cut/fill policy against the extended terrain. Hold rejected original grades or domain/protection conflicts; no boundary exception is granted. Emit a separate delta of building/pad/skirt meshes and collision boxes, with independent source replay and original IDs. The delta must not be overlaid on the frozen roads/contact without a subsequent complete composition and ownership revision. It does not admit unrelated structures in the 29 new cells. No IPA.

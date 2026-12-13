@@ -1,0 +1,69 @@
+name: V15 primary expanded foundation delta (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_primary_foundation_delta.py'
+      - 'Tools/WorldCompiler/test_v15_primary_foundation_delta.py'
+      - '.github/workflows/v15-primary-foundation-delta.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_foundation_delta.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-terrain
+          run-id: 49115529153
+          github-token: ${{ github.token }}
+          path: Build/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/Prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/Slope
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-recovery-worklist
+          run-id: 49115130648
+          github-token: ${{ github.token }}
+          path: Build/Recovery
+      - run: python3 Tools/WorldCompiler/build_v15_primary_foundation_delta.py Build/Original Build/Expanded Build/Complete/complete.json Build/Foundation/foundations.json Build/Prior/audit.json Build/Slope/audit.json Build/Recovery/worklist.json Build/FoundationDelta
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-expanded-foundation-delta
+          path: Build/FoundationDelta/
+          if-no-files-found: error
+          retention-days: 14
