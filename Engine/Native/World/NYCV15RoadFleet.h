@@ -37,6 +37,16 @@ struct Profile {
         return acceleration*std::clamp(gas,0.0,1.0)*
             std::min(1.0,taper/std::max(taper,std::abs(velocity)));
     }
+    // Game controller response: a little more mid-stick authority at
+    // parking speeds, fading smoothly to the original linear response.
+    // This changes neither maximum steering nor saved profile identity.
+    double steeringInput(double input,double velocity)const{
+        if(!std::isfinite(input)||!std::isfinite(velocity))return 0;
+        const double clamped=std::clamp(input,-1.0,1.0);
+        const double magnitude=std::abs(clamped);
+        const double assist=.50*std::clamp(1-std::abs(velocity)/12.0,0.0,1.0);
+        return std::copysign(magnitude+assist*magnitude*(1-magnitude),clamped);
+    }
     double angle(double previous,double input,double dt)const{
         const double target=std::clamp(input,-1.0,1.0)*steer;
         return std::clamp(previous+std::clamp(target-previous,-steerSlew*dt,steerSlew*dt),-steer,steer);

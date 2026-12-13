@@ -197,5 +197,102 @@ int main(){
         }
         std::cout<<"V15_FLEET_CIRCLE_CONTACT "<<family<<" PASS\n";
     }
+    // The response curve preserves full authority and zero exactly,
+    // is monotonic and symmetric, and never changes saved steering limits.
+    // Check all six game profiles instead of assuming the sedan's values.
+    for(uint32_t family=0;family<6;++family){
+        const auto& p=nyc15fleet::get(family);
+        for(double velocity:{-30.0,-12.0,-6.0,0.0,6.0,12.0,30.0}){
+            double previous=0;
+            for(int i=0;i<=100;++i){
+                const double command=double(i)/100;
+                const double assisted=p.steeringInput(command,velocity);
+                assert(assisted>=previous-1e-12&&assisted<=1);
+                assert(std::abs(assisted+p.steeringInput(-command,velocity))<1e-12);
+                assert(std::abs(assisted-p.steeringInput(command,-velocity))<1e-12);
+                if(std::abs(velocity)>=12)assert(std::abs(assisted-command)<1e-12);
+                else assert(assisted>=command-1e-12);
+                previous=assisted;
+            }
+            assert(p.steeringInput(0,velocity)==0);
+            assert(p.steeringInput(1,velocity)==1);
+        }
+        assert(p.steeringInput(.5,0)>.5);
+        assert(p.steeringInput(NAN,0)==0&&p.steeringInput(.5,NAN)==0);
+        double angle=0;
+        for(int i=0;i<120;++i){
+            const double before=angle;
+            angle=p.angle(angle,p.steeringInput(.5,0),dt);
+            assert(angle>=before&&angle<=p.steer);
+            assert(angle-before<=p.steerSlew*dt+1e-12);
+        }
+        assert(std::abs(angle-p.steer*p.steeringInput(.5,0))<1e-12);
+        for(int i=0;i<120;++i)angle=p.angle(angle,0,dt);
+        assert(std::abs(angle)<1e-12);
+    }
+    std::cout<<"V15_FLEET_CONTROL_CURVE six profiles symmetry, limits, slew and centering PASS\n";
+    // Run identical scripted game inputs at two presentation cadences.
+    // The fixed native tick must produce the same simulation state.
+    for(uint32_t family=0;family<6;++family){
+        for(double grade:{-.08,0.0,.08}){
+            for(double wet:{0.0,1.0}){
+                auto sixty=fixture(nullptr,grade),thirty=fixture(nullptr,grade);
+                assert(nyc_world_select_drive_family(sixty.get(),family,1)==NYC_DRIVE_CLEAR);
+                assert(nyc_world_select_drive_family(thirty.get(),family,1)==NYC_DRIVE_CLEAR);
+                struct Input{double steer,gas,brake;uint32_t reverse;};
+                const std::array<Input,7> trace{{
+                    {0,.7,0,0},{.42,.45,0,0},{-.35,.25,0,0},{0,0,1,0},
+                    {0,0,1,0},{.18,.45,0,1},{0,0,1,1}
+                }};
+                for(const auto& command:trace){
+                    for(int i=0;i<30;++i){
+                        nyc_world_drive_surface(sixty.get(),command.steer,command.gas,command.brake,command.reverse,wet,dt);
+                        nyc_world_drive_surface(sixty.get(),command.steer,command.gas,command.brake,command.reverse,wet,dt);
+                        nyc_world_drive_surface(thirty.get(),command.steer,command.gas,command.brake,command.reverse,wet,2*dt);
+                        const auto a=nyc_world_stats(sixty.get()),b=nyc_world_stats(thirty.get());
+                        const auto da=nyc_world_drive_stats(sixty.get()),db=nyc_world_drive_stats(thirty.get());
+                        const auto wa=nyc_world_drive_dynamics(sixty.get()),wb=nyc_world_drive_dynamics(thirty.get());
+                        assert(a.tick==b.tick&&std::abs(a.x-b.x)<1e-9&&std::abs(a.z-b.z)<1e-9);
+                        assert(std::abs(da.speed-db.speed)<1e-9&&std::abs(da.heading-db.heading)<1e-9);
+                        assert(std::abs(wa.wheel-wb.wheel)<1e-9&&std::abs(wa.steering-wb.steering)<1e-9);
+                        assert(std::abs(wa.roll-wb.roll)<1e-9&&std::abs(wa.pitch-wb.pitch)<1e-9);
+                        assert(da.ready==db.ready&&da.blocked==db.blocked&&wa.contacts==wb.contacts);
+                        assert(std::isfinite(da.speed)&&std::isfinite(wa.slip)&&std::isfinite(wa.wheel));
+                        const auto& p=nyc15fleet::get(family);
+                        assert(da.speed>=-p.reverse-1e-6&&da.speed<=p.speed+1e-6);
+                    }
+                }
+            }
+        }
+    }
+    std::cout<<"V15_FLEET_CADENCE 36 game scenarios, 30/60 Hz fixed-tick parity PASS\n";
+    // Straight motion on surveyed ground: integrate wheel phase only from
+    // signed, accepted travel. Test both gears and varying slopes.
+    for(uint32_t family=0;family<6;++family){
+        const auto& p=nyc15fleet::get(family);
+        for(double grade:{-.08,0.0,.08}){
+            for(uint32_t reverse:{0u,1u}){
+                auto car=fixture(nullptr,grade);
+                assert(nyc_world_select_drive_family(car.get(),family,1)==NYC_DRIVE_CLEAR);
+                double accumulated=0;
+                auto old=nyc_world_stats(car.get());
+                auto oldDrive=nyc_world_drive_stats(car.get());
+                for(int i=0;i<120;++i){
+                    const double gas=i<60?.6:0,brake=i<60?0:1;
+                    nyc_world_drive_surface(car.get(),0,gas,brake,reverse,0,dt);
+                    const auto pos=nyc_world_stats(car.get());
+                    const auto drive=nyc_world_drive_stats(car.get());
+                    const double distance=std::hypot(std::hypot(pos.x-old.x,pos.z-old.z),drive.groundY-oldDrive.groundY);
+                    accumulated+=(reverse?-1.0:1.0)*distance/p.wheelRadius;
+                    const auto phase=nyc_world_drive_dynamics(car.get()).wheel;
+                    assert(std::abs(std::remainder(phase-accumulated,2*3.141592653589793))<1e-6);
+                    old=pos;oldDrive=drive;
+                }
+                assert(std::abs(accumulated)>0.1);
+                assert(std::abs(nyc_world_drive_stats(car.get()).speed)<.001);
+            }
+        }
+    }
+    std::cout<<"V15_FLEET_WHEEL_PHASE 36 forward/reverse and grade scenarios PASS\n";
     std::cout<<"V15_FLEET_GATE PASS\n";
 }

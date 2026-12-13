@@ -493,8 +493,8 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
     for(int i=0;i<6&&w->driveAccumulator>=step-1e-12;++i){
         w->driveAccumulator=std::max(0.0,w->driveAccumulator-step);
         auto&s=w->stats;auto&d=w->drive;
-        const double oldSpeed=d.speed,oldX=s.x,oldZ=s.z,oldHeading=d.heading;
-        double lateral=0,travelled=0;
+        const double oldSpeed=d.speed,oldHeading=d.heading;
+        double lateral=0,signedTravel=0;
         NYCRoadSurface road{};
         double ground=d.groundY;
         d.blocked=w->checkSedanMove(s.x,s.z,d.heading,s.x,s.z,d.heading,ground);d.ready=(d.blocked==NYC_DRIVE_CLEAR);
@@ -520,7 +520,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     auto&v=w->dynamics;
                     const double mu=profile.grip(wetness);
                     v.grip=mu;
-                    v.steering=profile.angle(v.steering,steer,step);
+                    v.steering=profile.angle(v.steering,profile.steeringInput(steer,d.speed),step);
                     turn=profile.yaw(d.speed,v.steering);
                     const double gravityLong=nyc15road::longitudinal(road);
                     const double gravityLat=nyc15road::lateral(road);
@@ -574,7 +574,13 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             // Reject only the heading change if it deepens an NPC overlap.
             // Translation can still separate the vehicles (including reverse).
             if(!w->vehicleTurnClear(s.x,s.z,oldHeading,d.heading)||
-               w->checkSedanMove(s.x,s.z,oldHeading,s.x,s.z,d.heading,ground)!=NYC_DRIVE_CLEAR)d.heading=oldHeading;
+               w->checkSedanMove(s.x,s.z,oldHeading,s.x,s.z,d.heading,ground)!=NYC_DRIVE_CLEAR){
+                d.heading=oldHeading;
+                // No accepted yaw means no cornering-induced body roll.
+                lateral=0;
+            }
+            // Record direction before a later contact can zero the speed.
+            const double travelDirection=d.speed<0?-1.0:1.0;
             const double dx=std::sin(d.heading)*d.speed*step,dz=-std::cos(d.heading)*d.speed*step;
             const int slices=std::max(1,int(std::ceil(std::hypot(dx,dz)/.25)));
             for(int k=0;k<slices;++k){
@@ -592,14 +598,16 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
                     double sample=0;
                     surveyed=nyc_world_actor_ground(w,nx,nz,&sample)==NYC_ACTOR_GROUND_SURVEYED;
                 }
-                travelled+=nyc15road::traveled(nx-s.x,nz-s.z,d.groundY,ground,surveyed);
+                // Only accepted longitudinal slices drive the wheels.
+                // A lateral overlap correction is not rolling distance.
+                signedTravel+=travelDirection*nyc15road::traveled(nx-s.x,nz-s.z,d.groundY,ground,surveyed);
                 s.x=nx;s.z=nz;d.groundY=ground;
             }
         }else d.speed=0;
         if(surface){
             auto&v=w->dynamics;
-            // Four wheel contact probes on the source sedan's 2.76 m wheelbase
-            // and 1.66 m track. Sample at 20 Hz; integrate springs at 60 Hz.
+            // Four wheel contact probes use the selected family's fitted
+            // dimensions. Sample at 20 Hz; integrate springs at 60 Hz.
             if(w->contactClock++%3==0){
                 w->contactMask=0;
                 const double a=3.141592653589793-d.heading,cs=std::cos(a),sn=std::sin(a);
@@ -625,8 +633,7 @@ static void driveStep(NYCWorld*w,double steer,double throttle,double dt,bool sep
             spring(v.pitch,w->pitchVelocity,std::clamp(grade+longitudinal*profile.pitchGain,-.16,.16),.20);
             spring(v.roll,w->rollVelocity,std::clamp(bank+lateral*profile.rollGain,-.18,.18),.22);
             spring(v.heave,w->heaveVelocity,std::clamp(avg,-.10,.10),.14);
-            const double travel=(nyc15road::graded(road)?travelled:std::hypot(s.x-oldX,s.z-oldZ))*(d.speed<0?-1:1);
-            v.wheel=std::remainder(v.wheel+travel/profile.wheelRadius,6.283185307179586);
+            v.wheel=std::remainder(v.wheel+signedTravel/profile.wheelRadius,6.283185307179586);
             if(!d.ready||d.blocked!=NYC_DRIVE_CLEAR){v.slip=0;w->wheelForces={};}
         }
         s.vx=std::sin(d.heading)*d.speed;s.vz=-std::cos(d.heading)*d.speed;
