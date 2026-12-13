@@ -5,6 +5,7 @@ on:
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryHaloPlan.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryAsyncSlot.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryFrameEvidence.swift'
       - 'Tests/Native/PrimaryHaloHarness/main.swift'
       - '.github/workflows/v15-primary-halo.yml'
   workflow_dispatch:
@@ -17,5 +18,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryHaloPlan.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryAsyncSlot.swift Tests/Native/PrimaryHaloHarness/main.swift -o /tmp/v15-primary-halo
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryHaloPlan.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryAsyncSlot.swift Apps/NYC-iOS/NativeV8/NYCV15PrimaryFrameEvidence.swift Tests/Native/PrimaryHaloHarness/main.swift -o /tmp/v15-primary-halo
           /tmp/v15-primary-halo

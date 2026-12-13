@@ -249,6 +249,9 @@ final class V15PrimarySurfaceReview {
     private var requested:V8CellID?
     private var ready:Prepared?
     private var retirement:V15PrimaryRetirementSignal?
+    let performance=V15PrimaryFrameEvidence()
+    private var lastSubmission:Double?
+    private(set) var retiredCells=0
     private var preparedCount=0
     private var discardedCount=0
     private var peakModeledBytes=0
@@ -429,7 +432,17 @@ final class V15PrimarySurfaceReview {
         sharedBytes+cells.reduce(0){$0+$1.bytes}+V15MetalBufferCharge.bytes(buildings)
     }
     var streamReceipt:String{
-        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus) · Prepared \(preparedCount) · Discarded \(discardedCount) · Peak \(peakModeledBytes) · PrepMS \(preparedMilliseconds)"
+        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus) · Prepared \(preparedCount) · Discarded \(discardedCount) · Peak \(peakModeledBytes) · PrepMS \(preparedMilliseconds) · Retired \(retiredCells)"
+    }
+
+    var framePhase:V15PrimaryFrameEvidence.Phase{
+        if retirement != nil{return .crossing}
+        return requested != nil || ready != nil ? .preparing:.steady
+    }
+    func submissionInterval(now:Double)->Double?{
+        defer{lastSubmission=now}
+        guard let previous=lastSubmission,now>=previous else{return nil}
+        return (now-previous)*1000
     }
 
     private func hold(_ target:V8CellID,_ error:Error){
@@ -520,7 +533,8 @@ final class V15PrimarySurfaceReview {
               plan.keep.contains(plan.target),nyc_world_actor_ground(world,observer.x,observer.z,&y)==2,
               y.isFinite else{return false}
         let retiring=cells.filter{plan.retire.contains($0.context.id)}
-        let oldBuildings=buildings,signal=V15PrimaryRetirementSignal(),lease=prepared.lease
+        let oldBuildings=buildings,lease=prepared.lease
+        let signal=V15PrimaryRetirementSignal{lease.finish()}
         // Enqueue behind every submitted old-world frame. Explicitly retain
         // retired GPU resources and the memory lease through that fence.
         let keys=plan.load.flatMap{[$0.x,$0.z]}
@@ -530,7 +544,7 @@ final class V15PrimarySurfaceReview {
         guard moved != 0 else{return false}
         guard fence({
             withExtendedLifetime(retiring){withExtendedLifetime(oldBuildings){}}
-            lease.finish();signal.complete()
+            signal.complete()
         }) else{
             let restored=keys.withUnsafeBufferPointer{p in
                 nyc_world_transfer_surveyed_cells(prepared.staging.pointer,world,p.baseAddress,UInt32(plan.load.count))
@@ -541,8 +555,9 @@ final class V15PrimarySurfaceReview {
         for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
         cells=prepared.cells;buildings=prepared.presentation.buildings
         count=prepared.presentation.count;lamps=prepared.presentation.lamps
-        activeCenter=plan.target;transitions+=1;streamStatus="ready"
+        activeCenter=plan.target;transitions+=1;retiredCells+=plan.retire.count;streamStatus="ready"
         ready=nil;retirement=signal;retryTarget=nil
+        signal.publish()
         return true
     }
 

@@ -77,10 +77,50 @@ var failed:Result<Int,Error>?
 while failed==nil && Date()<deadline{failed=slot.take();if failed==nil{Thread.sleep(forTimeInterval:0.001)}}
 if case .failure?=failed{}else{fatalError("worker error lost")}
 let signal=V15PrimaryRetirementSignal()
-precondition(!signal.finished);signal.complete();precondition(signal.finished)
+precondition(!signal.finished);signal.complete();precondition(!signal.finished)
+signal.publish();precondition(signal.finished)
 let lock=NSLock()
 var releases=0
 let lease=V15PrimaryAllocationLease{lock.lock();releases+=1;lock.unlock()}
 DispatchQueue.concurrentPerform(iterations:32){_ in lease.finish()}
 precondition(releases==1)
 print("V15 forward prefetch and mailbox PASS: single-flight, failure handoff, seam crossing guard, lease once")
+
+let gateLock=NSLock()
+var gateReleases=0
+let fenceFirst=V15PrimaryRetirementSignal{gateLock.lock();gateReleases+=1;gateLock.unlock()}
+fenceFirst.complete()
+precondition(!fenceFirst.finished && gateReleases==0)
+fenceFirst.publish()
+precondition(fenceFirst.finished && gateReleases==1)
+let publicationFirst=V15PrimaryRetirementSignal{gateLock.lock();gateReleases+=1;gateLock.unlock()}
+publicationFirst.publish()
+precondition(!publicationFirst.finished && gateReleases==1)
+DispatchQueue.concurrentPerform(iterations:64){i in
+    if i%2==0{publicationFirst.publish()}else{publicationFirst.complete()}
+}
+precondition(publicationFirst.finished && gateReleases==2)
+let meter=V15PrimaryFrameEvidence(capacity:8)
+for i in 1...10{
+    meter.append(.init(intervalMS:Double(i)*5,encodeMS:Double(i),
+        gpuMS:i%2==0 ? Double(i)/2:nil,phase:i>8 ? .crossing:.preparing))
+}
+let stats=meter.snapshot()
+precondition(stats.completed==10 && stats.windowCount==8)
+precondition(stats.interval.median==30 && stats.interval.p95==50 && stats.interval.maximum==50)
+precondition(stats.interval.over33==4 && stats.interval.over50==0)
+precondition(stats.gpu.count==4 && stats.preparing.count==6 && stats.crossing.count==2)
+meter.append(.init(intervalMS:.nan,encodeMS:1,gpuMS:nil,phase:.steady))
+precondition(meter.snapshot().discarded==1)
+precondition(V15PrimaryFrameEvidence.gpuMilliseconds(start:0,end:0)==nil)
+precondition(V15PrimaryFrameEvidence.gpuMilliseconds(start:10,end:9)==nil)
+precondition(abs(V15PrimaryFrameEvidence.gpuMilliseconds(start:10,end:10.02)!-20)<0.00001)
+let concurrent=V15PrimaryFrameEvidence(capacity:240)
+DispatchQueue.concurrentPerform(iterations:1000){i in
+    concurrent.append(.init(intervalMS:16,encodeMS:2,gpuMS:nil,phase:.steady))
+    if i%10==0{_ = concurrent.snapshot()}
+}
+let bounded=concurrent.snapshot()
+precondition(bounded.completed==1000 && bounded.windowCount==240 && bounded.gpu.count==0)
+precondition(bounded.receipt.contains("GPU P95 NA"))
+print("V15 frame evidence PASS: rolling bounded window, percentile math, unavailable GPU timing, concurrency, two-phase retirement")

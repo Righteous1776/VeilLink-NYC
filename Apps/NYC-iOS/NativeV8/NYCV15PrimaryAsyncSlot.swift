@@ -37,9 +37,28 @@ final class V15PrimaryAllocationLease{
     }
     deinit{finish()}
 }
+/// Release only after BOTH publication and completion of the old GPU
+/// frame fence. A very fast fence can complete before the render owner
+/// has installed the new presentation.
 final class V15PrimaryRetirementSignal{
     private let lock=NSLock()
+    private var published=false
+    private var fenced=false
+    private var releasing=false
     private var done=false
-    func complete(){lock.lock();done=true;lock.unlock()}
+    private var release:(()->Void)?
+    init(_ release:@escaping ()->Void = {}){self.release=release}
+    private func advance(publication:Bool){
+        lock.lock()
+        if publication{published=true}else{fenced=true}
+        guard published,fenced,!releasing else{lock.unlock();return}
+        releasing=true
+        let finish=release;release=nil
+        lock.unlock()
+        finish?()
+        lock.lock();done=true;lock.unlock()
+    }
+    func publish(){advance(publication:true)}
+    func complete(){advance(publication:false)}
     var finished:Bool{lock.lock();defer{lock.unlock()};return done}
 }

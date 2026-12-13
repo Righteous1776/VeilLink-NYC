@@ -3021,6 +3021,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if status { lastReport=now }
         let elevation=mode.y, localZ=params.y
         let streamReceipt=survey.streamReceipt
+        let evidence=survey.performance,phase=survey.framePhase
+        let submitted=CACurrentMediaTime()
+        let interval=survey.submissionInterval(now:submitted)
+        let cpuMS=max(0,(submitted-now)*1000)
         command.addCompletedHandler { [weak self] buffer in
             defer { hdr.release(scene); semaphore.signal() }
             guard journal.finishGPUFrame(receipt) else { return }
@@ -3028,9 +3032,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async { [weak self] in self?.fatal("V15 survey GPU failure") }
                 return
             }
+            evidence.append(.init(intervalMS:interval,encodeMS:cpuMS,
+                gpuMS:V15PrimaryFrameEvidence.gpuMilliseconds(start:buffer.gpuStartTime,end:buffer.gpuEndTime),
+                phase:phase))
             if status {
+                let metrics=evidence.snapshot().receipt
                 self?.report(String(format:"V15 · 3×3 · %.2f m NAVD88 · Z %.2f · Paint %d · Street %d · Trees %d · TreeFaces %d · Lamps %d · Left to move / Right to look",
-                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles,lamps.count)+" · "+streamReceipt,scope:epoch)
+                    elevation,localZ,layerCounts.paint,layerCounts.street,layerCounts.trees,layerCounts.treeTriangles,lamps.count)+" · "+streamReceipt+" · "+metrics,scope:epoch)
             }
         }
         command.present(drawable)
