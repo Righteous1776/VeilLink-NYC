@@ -9,6 +9,7 @@ on:
       - 'Tools/CI/verify-v15-aerospace-preview.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
       - 'Tests/Native/AerospaceMotionHarness/**'
+      - 'Tests/Native/AerospaceExhibitHarness/**'
 permissions:
   contents: read
   actions: read
@@ -21,6 +22,8 @@ jobs:
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15AerospaceMotion.swift Tests/Native/AerospaceMotionHarness/main.swift -o /tmp/v15-aerospace-motion
           /tmp/v15-aerospace-motion
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15AerospaceExhibitCamera.swift Tests/Native/AerospaceExhibitHarness/main.swift -o /tmp/v15-aerospace-exhibit
+          /tmp/v15-aerospace-exhibit
   models:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
