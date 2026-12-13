@@ -1,0 +1,51 @@
+name: V15 primary terrain boundary extension (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_primary_terrain_extension.py'
+      - 'Tools/WorldCompiler/test_v15_primary_terrain_extension.py'
+      - '.github/workflows/v15-primary-terrain-extension.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_terrain_extension.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-compact-regional-atlas
+          run-id: 47984592019
+          github-token: ${{ github.token }}
+          path: Build/Elevation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-road-ground-authority
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Authority
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-recovery-worklist
+          run-id: 49115130648
+          github-token: ${{ github.token }}
+          path: Build/Recovery
+      - run: python3 Tools/WorldCompiler/build_v15_primary_terrain_extension.py Build/Elevation Build/Authority Build/Complete/complete.json Build/Recovery/worklist.json Build/ExpandedTerrain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-expanded-terrain
+          path: Build/ExpandedTerrain/
+          if-no-files-found: error
+          retention-days: 14
