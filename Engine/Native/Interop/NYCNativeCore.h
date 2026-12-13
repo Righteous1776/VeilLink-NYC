@@ -133,6 +133,9 @@ typedef struct { double heading,speed,groundY,distance; uint32_t blocked,ready; 
 void nyc_world_reset_walk(NYCWorld *world,double heading);
 void nyc_world_walk_step(NYCWorld *world,double x,double z,double seconds);
 NYCWalkStats nyc_world_walk_stats(const NYCWorld *world);
+// Read-only static terrain/footprint probe; identical radius to walking.
+// Does not grant dynamic-obstacle clearance or modify observer motion.
+NYCWalkStats nyc_world_probe_walk(const NYCWorld *world,double x,double z);
 typedef struct {double heading,speed,groundY,lean,wheel,crank;uint32_t blocked,ready;} NYCRideStats;
 void nyc_world_reset_ride(NYCWorld *world,double heading);
 void nyc_world_ride_step(NYCWorld *world,double steer,double throttle,uint32_t motor,double seconds);

@@ -103,6 +103,23 @@ int main(){
         nyc_world_destroy(live);
         std::cout<<"V15 isolated surveyed transfer: preflight atomicity, unchanged capacities, live traversal PASS\n";
     }
+    // Static walker probe distinguishes a narrow corridor from a car-width
+    // corridor; the native actor itself still performs dynamic checks.
+    {
+        auto*w=nyc_world_create();assert(w);
+        auto g=tileGround(0,0);
+        for(auto&t:g){std::swap(t.bx,t.cx);std::swap(t.by,t.cy);std::swap(t.bz,t.cz);}
+        const NYCObstacle sides[]={{30.9f,32,.5f,8,0},{33.1f,32,.5f,8,0}};
+        assert(nyc_world_set_complete_physics_cell(w,0,0,sides,2,g.data(),2,nullptr,0,1));
+        assert(nyc_world_probe_walk(w,32,32).ready);
+        assert(!nyc_world_probe_drive(w,32,32).ready);
+        assert(!nyc_world_probe_walk(w,30.9,32).ready);
+        assert(!nyc_world_probe_walk(w,64,32).ready);
+        assert(!nyc_world_probe_walk(w,std::numeric_limits<double>::quiet_NaN(),32).ready);
+        assert(nyc_world_stats(w).tick==0);
+        nyc_world_destroy(w);
+        std::cout<<"V15 distinct pedestrian static footprint probe PASS\n";
+    }
     NYCObstacle wall{0,-12,3,0.1f,0};
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
         auto g=tileGround(x,z);

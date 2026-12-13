@@ -16,7 +16,7 @@ namespace {
 constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
-constexpr double carRadius=1.05, maxDriveSpeed=32.0;
+constexpr double carRadius=1.05, walkRadius=.30, maxDriveSpeed=32.0;
 struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; std::vector<std::vector<uint32_t>> groundBins; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
@@ -741,6 +741,14 @@ extern "C" void nyc_world_reset_walk(NYCWorld*w,double heading){
     w->walkAccumulator=0;w->stats.vx=w->stats.vz=0;
 }
 extern "C" NYCWalkStats nyc_world_walk_stats(const NYCWorld*w){return w?w->walk:NYCWalkStats{};}
+extern "C" NYCWalkStats nyc_world_probe_walk(const NYCWorld*w,double x,double z){
+    NYCWalkStats result{};
+    result.blocked=NYC_DRIVE_WAITING;
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>worldLimit||std::abs(z)>worldLimit)return result;
+    result.blocked=w->check(x,z,result.groundY,walkRadius);
+    result.ready=result.blocked==NYC_DRIVE_CLEAR;
+    return result;
+}
 extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
     if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     x=safe(x);z=safe(z);
@@ -751,7 +759,7 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
     for(int i=0;i<6&&w->walkAccumulator>=step-1e-12;++i){
         w->walkAccumulator=std::max(0.0,w->walkAccumulator-step);
         auto&s=w->stats;auto&p=w->walk;
-        constexpr double radius=.30;
+        constexpr double radius=walkRadius;
         double ground=p.groundY;
         p.blocked=w->check(s.x,s.z,ground,radius);p.ready=p.blocked==NYC_DRIVE_CLEAR;
         const double oldX=s.x,oldZ=s.z;

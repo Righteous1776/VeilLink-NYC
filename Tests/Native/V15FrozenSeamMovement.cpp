@@ -118,7 +118,7 @@ struct Scan{
     double best=0;
     double bestJump=1e9;
 };
-Scan scan(NYCWorld* w,const Edge& e){
+Scan scan(NYCWorld* w,const Edge& e,bool pedestrian=false){
     Scan out;
     // A conservative car-radius probe at each sample identifies
     // sufficient walking clearance, not a claim of road lane connectivity.
@@ -127,13 +127,17 @@ Scan scan(NYCWorld* w,const Edge& e){
         bool have=false;
         for(int i=0;i<=16;i++){
             auto p=e.point(-2+double(i)*.25,tangent);
-            const auto r=nyc_world_probe_drive(w,p.x,p.z);
-            if(!r.ready){
-                if(r.blocked==NYC_DRIVE_COLLISION)++out.blocked;else ++out.missing;
+            const auto d=pedestrian?NYCDriveStats{}:nyc_world_probe_drive(w,p.x,p.z);
+            const auto s=pedestrian?nyc_world_probe_walk(w,p.x,p.z):NYCWalkStats{};
+            const auto ready=pedestrian?s.ready:d.ready;
+            const auto blocked=pedestrian?s.blocked:d.blocked;
+            const auto ground=pedestrian?s.groundY:d.groundY;
+            if(!ready){
+                if(blocked==NYC_DRIVE_COLLISION)++out.blocked;else ++out.missing;
                 good=false;break;
             }
-            if(have)jump=std::max(jump,std::abs(r.groundY-last));
-            last=r.groundY;have=true;
+            if(have)jump=std::max(jump,std::abs(ground-last));
+            last=ground;have=true;
         }
         if(!good||jump>.35)continue;
         ++out.supported;out.maxJump=std::max(out.maxJump,jump);
@@ -409,6 +413,7 @@ int main(int argc,char**argv){
         std::map<Key,std::set<Key>> graph;
         for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)graph[{x,z}]={};
         int tested=0,supported=0,held=0,walks=0;
+        int pedestrianRecovered=0,pedestrianHeld=0;
         double distance=0,maxJump=0;
         uint64_t peak=0;
         for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++){
@@ -421,6 +426,28 @@ int main(int argc,char**argv){
                 auto w=worldAt(e.point(0,32));
                 install(w.get(),first);install(w.get(),second);
                 const auto scanResult=scan(w.get(),e);
+                if(!scanResult.supported){
+                    const auto pedestrian=scan(w.get(),e,true);
+                    if(pedestrian.supported){
+                        // A sampled corridor is not a crossing receipt.
+                        // Require both actual walking legs with missing-cell
+                        // stops and retirement checks before counting it.
+                        try{
+                            (void)cross(e,pedestrian.best,first,second,1);
+                            (void)cross(e,pedestrian.best,second,first,-1);
+                            ++pedestrianRecovered;
+                            std::cout<<"PEDESTRIAN SEAM "<<x<<" "<<z<<" "<<b.first<<" "<<b.second
+                                     <<" PASS samples="<<pedestrian.supported<<" actualWalks=2\n";
+                        }catch(const std::runtime_error& err){
+                            ++pedestrianHeld;
+                            std::cout<<"PEDESTRIAN SEAM REVIEW actual walk: "<<err.what()<<"\n";
+                        }
+                    }else{
+                        ++pedestrianHeld;
+                        std::cout<<"PEDESTRIAN SEAM "<<x<<" "<<z<<" "<<b.first<<" "<<b.second
+                                 <<" REVIEW blocked="<<pedestrian.blocked<<" missing="<<pedestrian.missing<<"\n";
+                    }
+                }
                 w.reset();
                 if(!scanResult.supported){
                     ++held;
@@ -446,6 +473,10 @@ int main(int argc,char**argv){
                  <<" reviewEdges="<<held<<" actualWalks="<<walks<<" missingCellStops="<<walks
                  <<" meters="<<distance<<" largestLocalSeamComponent="<<largestComponent(graph)
                  <<" maxStepHeight="<<maxJump<<" peakTwoCellNativeCapacity="<<peak<<" PASS\n";
+        require(pedestrianRecovered+pedestrianHeld==held,"pedestrian review census");
+        std::cout<<"V15 pedestrian-only seam review recovered="<<pedestrianRecovered
+                 <<" stillHeld="<<pedestrianHeld<<" totalWalkQualified="<<supported+pedestrianRecovered
+                 <<" PASS\n";
         std::cout<<"RECEIPT LIMIT: clear local seam corridors do not prove complete intra-cell navigation, full NYC coverage or device render performance.\n";
         return 0;
     }catch(const std::exception& error){

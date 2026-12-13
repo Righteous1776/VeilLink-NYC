@@ -1,3 +1,5 @@
 # V15 primary source recovery worklist
 
 The remaining 18 blocked cells are not assumed to represent 18 separate buildings. Replay the original connected group partition and exact source memberships against the authenticated prior/slope and final foundation/ownership lineage. For every unresolved group record original reason, full-domain containment, all component IDs/digests and touched cells, then rank hypothetical group recovery by cardinal ownership reach gain. A boundary-spanning group is not clipped or deleted. A previously admitted fully interior group missing from final ownership is an error. No counterfactual waiver is an admission. Legacy road footprint candidates remain a separate review. The existing frozen world, collision data, and production state are unchanged.
+
+A separate read-only pedestrian probe shares the actual native 0.30 m walking radius. The original conservative car-radius seam census remains unchanged; only previously held seams are rescanned, and a pedestrian recovery requires actual walking in both directions, missing-cell stops and retirement checks. This does not qualify road vehicles or activate any held massing cell.
