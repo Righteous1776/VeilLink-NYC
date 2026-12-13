@@ -5,12 +5,18 @@ import {deflateSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
-const [source,out]=process.argv.slice(2);
+const [source,out,profile='rides']=process.argv.slice(2);
 const assert=(ok,message)=>{if(!ok)throw Error(message)};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const manifest=JSON.parse(await readFile(path.join(source,'CONVERSION_MANIFEST.json'),'utf8'));
 const lock=JSON.parse(await readFile('Tools/CI/v15-scenes-lock.json','utf8'));
-const chosen=['baggage-tractor','narrowbody-airliner','scifi-shuttle','scifi-freighter'].map(id=>[id,0]);
+const profiles={
+ rides:['baggage-tractor','narrowbody-airliner','scifi-shuttle','scifi-freighter'],
+ exhibits:['aircraft-hangar','jet-bridge','cratered-stony-asteroid','scifi-airlock','scifi-bridge-room','scifi-hangar']
+};
+assert(Object.hasOwn(profiles,profile),'unknown aerospace profile');
+const chosen=profiles[profile].map(id=>[id,0]);
+const receiptName=profile==='rides'?'AEROSPACE_PREVIEW.json':'AEROSPACE_EXHIBITS.json';
 const require=createRequire(import.meta.url);
 const basisRoot=path.resolve('node_modules/three/examples/jsm/libs/basis');
 const temp=await mkdtemp(path.join(tmpdir(),'nyc-aerospace-basis-'));
@@ -102,7 +108,7 @@ try{
   rows.push({id,lod,sourceSHA256:record.sourceSHA256,index:indexFile,geometry:geometryFile,images:refs,triangles:j.triangles});
  }
  const receipt={schema:1,sourceCommit:lock.stagingCommit,convertedRun:48213389101,rows};
- await put('AEROSPACE_PREVIEW.json',Buffer.from(JSON.stringify(receipt,null,2)+'\n'));
- console.log('V15_AEROSPACE_PREVIEW_PACK PASS',rows.map(x=>[x.id,x.lod,x.triangles]),images.size,total);
+ await put(receiptName,Buffer.from(JSON.stringify(receipt,null,2)+'\n'));
+ console.log('V15_AEROSPACE_PREVIEW_PACK PASS',profile,rows.map(x=>[x.id,x.lod,x.triangles]),images.size,total);
 }catch(e){await rm(out,{recursive:true,force:true});throw e}
 finally{await rm(temp,{recursive:true,force:true})}
