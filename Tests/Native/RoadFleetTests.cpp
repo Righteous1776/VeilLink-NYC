@@ -140,5 +140,62 @@ int main(){
         assert(nyc_world_drive_family(target.get())==family);
     }
     std::cout<<"V15 ROAD FAMILY CHECKPOINT PASS four native families, atomic probe/reject/commit\n";
+    // Shared oriented footprint: six family profiles, exact side/nose
+    // clearance, rotation, non-mutating placement, forward/reverse contacts.
+    for(uint32_t family=0;family<6;++family){
+        const auto& p=nyc15fleet::get(family);
+        constexpr double radius=.35, margin=.1, pi=3.141592653589793;
+        for(double heading:{0.0,pi/2,pi,-pi/2,.71}){
+            const double forwardX=std::sin(heading),forwardZ=-std::cos(heading);
+            const double sideX=std::cos(heading),sideZ=std::sin(heading);
+            for(double sign:{-1.0,1.0}){
+                const double nose=p.halfZ+radius+margin;
+                const double side=p.halfX+radius+margin;
+                assert(std::abs(p.circleGap(16,16,heading,16+sign*forwardX*nose,
+                    16+sign*forwardZ*nose,radius)-margin)<1e-9);
+                assert(std::abs(p.circleGap(16,16,heading,16+sign*sideX*side,
+                    16+sign*sideZ*side,radius)-margin)<1e-9);
+                assert(p.circleGap(16,16,heading,16+sign*forwardX*p.halfZ,
+                    16+sign*forwardZ*p.halfZ,radius)<0);
+                assert(p.circleGap(16,16,heading,16+sign*sideX*p.halfX,
+                    16+sign*sideZ*p.halfX,radius)<0);
+            }
+            // A circle can be within the broad enclosing disc but clear
+            // of the actual body; entry must not reject this side clearance.
+            auto clear=fixture();
+            NYCDynamicCircle beside{float(16+sideX*(p.halfX+radius+margin)),
+                                    float(16+sideZ*(p.halfX+radius+margin)),float(radius)};
+            assert(nyc_world_set_dynamic(clear.get(),&beside,1));
+            assert(nyc_world_enter_drive_family(clear.get(),family,16,16,heading,0)==NYC_DRIVE_CLEAR);
+            assert(nyc_world_drive_family(clear.get())==NYC_FLEET_SEDAN);
+            assert(nyc_world_stats(clear.get()).x==16&&nyc_world_stats(clear.get()).z==16);
+            NYCDynamicCircle touching{float(16+forwardX*p.halfZ),
+                                      float(16+forwardZ*p.halfZ),float(radius)};
+            assert(nyc_world_set_dynamic(clear.get(),&touching,1));
+            assert(nyc_world_enter_drive_family(clear.get(),family,16,16,heading,1)==NYC_DRIVE_COLLISION);
+            assert(nyc_world_drive_family(clear.get())==NYC_FLEET_SEDAN);
+        }
+        for(uint32_t reverse:{0u,1u}){
+            auto car=fixture();
+            assert(nyc_world_select_drive_family(car.get(),family,1)==NYC_DRIVE_CLEAR);
+            const double obstacleZ=reverse?22:10;
+            const NYCDynamicCircle obstacle{16,float(obstacleZ),float(radius)};
+            assert(nyc_world_set_dynamic(car.get(),&obstacle,1));
+            for(int i=0;i<360;++i)nyc_world_drive_surface(car.get(),0,1,0,reverse,0,dt);
+            const auto stop=nyc_world_stats(car.get());
+            const auto drive=nyc_world_drive_stats(car.get());
+            const double expected=reverse?obstacleZ-p.halfZ-radius:obstacleZ+p.halfZ+radius;
+            assert(std::abs(stop.x-16)<1e-6);
+            assert(std::abs(stop.z-expected)<.25);
+            assert(p.circleGap(stop.x,stop.z,drive.heading,16,obstacleZ,radius)>=-1e-6);
+            assert(drive.blocked==NYC_DRIVE_COLLISION&&std::abs(drive.speed)<1e-9);
+            // The opposite gear can always depart from a clear contact
+            // boundary, without dropping collision or streaming checks.
+            for(int i=0;i<60;++i)nyc_world_drive_surface(car.get(),0,.6,0,1-reverse,0,dt);
+            const auto departed=nyc_world_stats(car.get());
+            assert(reverse?departed.z<stop.z-.2:departed.z>stop.z+.2);
+        }
+        std::cout<<"V15_FLEET_CIRCLE_CONTACT "<<family<<" PASS\n";
+    }
     std::cout<<"V15_FLEET_GATE PASS\n";
 }

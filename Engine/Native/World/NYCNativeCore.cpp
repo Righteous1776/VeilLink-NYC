@@ -39,7 +39,7 @@ struct NYCWorld {
     // Four-axis separating-axis test for two oriented vehicle bodies.
     // The player's local dimensions match the source sedan BODY_SPECS.
     // Positive gap = separated; negative = minimum-axis penetration.
-    // Circle-only actors retain the prior collision behavior.
+    // Circle-only actors use the same profile's oriented body.
     double bodyGap(const NYCObstacle&b,double x,double z,double heading)const{
         const double dx=x-b.x,dz=z-b.z;
         const double a=3.141592653589793-heading;
@@ -73,15 +73,22 @@ struct NYCWorld {
           }
         return groundAt(nx,nz,height);
     }
-    double dynamicDistance(uint32_t i,double x,double z,bool precise)const{
-        // Normalize the two-body signed gap to the existing radius threshold.
-        if(precise&&i<dynamicVehicleCount)return carRadius+vehicleGap(i,x,z,drive.heading);
+    double driveActorGap(uint32_t i,double x,double z,double heading)const{
+        if(i<dynamicVehicleCount)return vehicleGap(i,x,z,heading);
         const auto&p=dynamic[i];
-        return std::hypot(x-p.x,z-p.z)-p.radius-(precise?std::max(0.0,profile().halfX-carRadius):0.0);
+        return profile().circleGap(x,z,heading,p.x,p.z,p.radius);
+    }
+    double dynamicDistance(uint32_t i,double x,double z,bool precise)const{
+        // Preserve the generic radius threshold for existing movement callers,
+        // but use the complete body for every road actor in precise mode.
+        if(precise)return carRadius+driveActorGap(i,x,z,drive.heading);
+        const auto&p=dynamic[i];
+        return std::hypot(x-p.x,z-p.z)-p.radius;
     }
     bool vehicleTurnClear(double x,double z,double previous,double next)const{
-        for(uint32_t i=0;i<dynamicVehicleCount;++i){
-            const double before=vehicleGap(i,x,z,previous),after=vehicleGap(i,x,z,next);
+        for(uint32_t i=0;i<dynamicCount;++i){
+            const double before=driveActorGap(i,x,z,previous);
+            const double after=driveActorGap(i,x,z,next);
             if(after<0&&after<before-1e-8)return false;
         }
         return true;
@@ -115,7 +122,18 @@ struct NYCWorld {
             bool improves=false;
             for(uint32_t i=0;i<dynamicCount;++i){
                 const double old=dynamicDistance(i,stats.x,stats.z,true);
-                if(old<carRadius&&dynamicDistance(i,nx,nz,true)>old+1e-8){improves=true;break;}
+                if(old>=carRadius)continue;
+                const double next=dynamicDistance(i,nx,nz,true);
+                if(next>old+1e-8){improves=true;break;}
+                // The signed distance is flat along the interior of a face.
+                // Allow a tangential separating slide on this plateau only
+                // after dynamicClear has rejected every worsening overlap.
+                if(i>=dynamicVehicleCount&&std::abs(next-old)<=1e-8){
+                    const auto&p=dynamic[i];
+                    const double priorCenter=std::hypot(stats.x-p.x,stats.z-p.z);
+                    const double nextCenter=std::hypot(nx-p.x,nz-p.z);
+                    if(nextCenter>priorCenter+1e-8){improves=true;break;}
+                }
             }
             double y=height;
             if(improves&&checkSedanMove(stats.x,stats.z,drive.heading,nx,nz,drive.heading,y)==NYC_DRIVE_CLEAR){
@@ -389,13 +407,8 @@ uint32_t familyPlacement(NYCWorld*w,uint32_t family,double x,double z,double h,d
     }
     if(status==NYC_DRIVE_CLEAR){
         for(uint32_t i=0;i<w->dynamicCount;++i){
-            if(i<w->dynamicVehicleCount){
-                if(w->vehicleGap(i,x,z,h)<0){status=NYC_DRIVE_COLLISION;break;}
-            }else{
-                const auto&p=w->dynamic[i];
-                if(std::hypot(x-p.x,z-p.z)<extent+p.radius){
-                    status=NYC_DRIVE_COLLISION;break;
-                }
+            if(w->driveActorGap(i,x,z,h)<0){
+                status=NYC_DRIVE_COLLISION;break;
             }
         }
     }

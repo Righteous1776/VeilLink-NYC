@@ -19,6 +19,20 @@ struct Profile {
     constexpr double wheelbase()const{return 2*halfWheelbase;}
     constexpr double track()const{return 2*halfTrack;}
     double extent()const{return std::hypot(halfX,halfZ)+.01;}
+    // Signed game-space clearance between this oriented body and a circle.
+    // Negative means overlap; a positive value is available clearance.
+    // Keep the exact same footprint for spawn, translation and rotation.
+    double circleGap(double x,double z,double heading,
+                     double circleX,double circleZ,double radius)const{
+        const double a=3.141592653589793-heading;
+        const double cs=std::cos(a),sn=std::sin(a);
+        const double dx=circleX-x,dz=circleZ-z;
+        const double qx=std::abs(dx*cs-dz*sn)-halfX;
+        const double qz=std::abs(dx*sn+dz*cs)-halfZ;
+        const double outside=std::hypot(std::max(0.0,qx),std::max(0.0,qz));
+        const double inside=std::min(0.0,std::max(qx,qz));
+        return outside+inside-radius;
+    }
     double power(double gas,double velocity)const{
         return acceleration*std::clamp(gas,0.0,1.0)*
             std::min(1.0,taper/std::max(taper,std::abs(velocity)));
