@@ -1,0 +1,44 @@
+name: V15 Aerospace Mobility Lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-aerospace-motion.yml'
+      - 'Tools/CI/stage-v15-aerospace-preview.mjs'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
+      - 'Tests/Native/AerospaceMotionHarness/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  motion:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native motion and display unit regression
+        run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15AerospaceMotion.swift Tests/Native/AerospaceMotionHarness/main.swift -o /tmp/v15-aerospace-motion
+          /tmp/v15-aerospace-motion
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node Tools/CI/stage-v15-aerospace-preview.mjs Build/V15SceneConverted/V15Scenes Build/V15AerospacePreview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Aerospace-Preview
+          path: Build/V15AerospacePreview/
+          if-no-files-found: error
