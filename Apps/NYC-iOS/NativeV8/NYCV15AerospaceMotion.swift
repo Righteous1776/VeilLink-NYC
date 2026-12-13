@@ -93,6 +93,19 @@ struct V15AerospaceInput: Equatable {
         let input = safe
         return input.drive <= 0.05 && input.slow <= 0.05 && abs(input.lane) <= 0.12
     }
+
+    /// Hardware dead zones are removed continuously rather than creating a
+    /// jump at the edge. Touch endpoints remain exactly zero and one.
+    var conditioned: Self {
+        let input = safe
+        func axis(_ value: Double, dead: Double) -> Double {
+            guard abs(value) > dead else { return 0 }
+            return (value < 0 ? -1 : 1) * (abs(value) - dead) / (1 - dead)
+        }
+        return .init(drive: axis(input.drive, dead: 0.05),
+                     slow: axis(input.slow, dead: 0.05),
+                     lane: axis(input.lane, dead: 0.12))
+    }
 }
 
 struct V15AerospaceFrame: Equatable {
@@ -163,7 +176,7 @@ struct V15AerospaceMotion {
             input = .init()
             return
         }
-        input = safe
+        input = safe.conditioned
     }
 
     mutating func advance(_ elapsed: Double) {
@@ -203,5 +216,52 @@ struct V15AerospaceMotion {
         let blend = 1 - exp(-dt / tune.laneResponseSeconds)
         lane = max(-1, min(1, lane + (laneTarget - lane) * blend))
         tick &+= 1
+    }
+}
+
+
+// Digital touch buttons keep independent ownership. Releasing one of two
+// opposing buttons restores the still-held direction; it never loses it.
+enum V15AerospaceTouchKey: Hashable { case drive, slow, left, right }
+
+struct V15AerospaceTouchState {
+    private(set) var held = Set<V15AerospaceTouchKey>()
+    var active: Bool { !held.isEmpty }
+    var input: V15AerospaceInput {
+        .init(drive: held.contains(.drive) ? 1 : 0,
+              slow: held.contains(.slow) ? 1 : 0,
+              lane: (held.contains(.right) ? 1 : 0) - (held.contains(.left) ? 1 : 0))
+    }
+
+    mutating func set(_ key: V15AerospaceTouchKey, held pressed: Bool) {
+        if pressed { held.insert(key) } else { held.remove(key) }
+    }
+    mutating func reset() { held.removeAll() }
+}
+
+// Visual cadence intentionally uses a common scene-local scale, not
+// physical flight simulation. All fast rides share the same optical
+// scale so the faster fictional ride visibly passes more scenery.
+enum V15AerospaceVisual {
+    static let period = 120.0
+    static let markerCount = 20
+
+    static func distanceScale(_ domain: V15AerospaceDomain) -> Double {
+        domain == .campus ? 0.8 : 0.045
+    }
+
+    static func markerOffset(distance: Double, domain: V15AerospaceDomain) -> Double {
+        guard distance.isFinite, distance >= 0 else { return 0 }
+        let scale = distanceScale(domain)
+        return distance.truncatingRemainder(dividingBy: period / scale) * scale
+    }
+
+    static func markerPosition(index: Int, distance: Double,
+                               domain: V15AerospaceDomain) -> Double? {
+        guard (0..<markerCount).contains(index) else { return nil }
+        let phase = Double(index) * period / Double(markerCount) -
+                    markerOffset(distance: distance, domain: domain)
+        let wrapped = phase.truncatingRemainder(dividingBy: period)
+        return -(wrapped < 0 ? wrapped + period : wrapped) + 12
     }
 }
