@@ -46,9 +46,24 @@ final class V14VehicleCandidateRenderer {
     }
     // The rig is resolved once from admitted source geometry, not per frame.
     private var roadWheelRig:V14VehicleDrawPlan.RoadWheelRig?
+    // Qualify once during resource admission, before exposing a family to
+    // the simulation. This keeps hierarchy traversal off the render path.
+    func prepareRoadWheelRig()throws{
+        let rig=try V14VehicleDrawPlan.RoadWheelRig(nodes:plan.nodes)
+        for angle in [-0.4,0.0,0.4]{
+            let animated=try rig.overrides(steering:angle,wheel:0.7)
+            let worlds=try plan.worldMatrices(overrides:animated)
+            for wheel in rig.wheels{
+                guard let world=worlds[wheel.id],
+                      zip(world.origin,wheel.world.origin).allSatisfy({abs($0.0-$0.1)<1e-6}) else{
+                    throw V14VehicleDrawPlan.Fault.invalid("road hub pivot drift")
+                }
+            }
+        }
+        roadWheelRig=rig
+    }
     func roadWheelOverrides(steering:Double,wheel:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{
-        if roadWheelRig==nil{roadWheelRig=try .init(nodes:plan.nodes)}
-        guard let roadWheelRig else{throw V14VehicleDrawPlan.Fault.invalid("road wheel rig")}
+        guard let roadWheelRig else{throw V14VehicleDrawPlan.Fault.invalid("road wheel rig not admitted")}
         return try roadWheelRig.overrides(steering:steering,wheel:wheel)
     }
     func sedanOverrides(steering:Float,wheel:Float,pitch:Double,roll:Double,heave:Double)throws->[Int:V14VehicleDrawPlan.Matrix]{

@@ -92,6 +92,7 @@ enum V15RoadRuntimePack {
                     let renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:depth,
                         candidate:candidate,textureRoot:root.appendingPathComponent("GPU"),textureManifest:textures,
                         budget:variantBudget,rootFit:fit.transform)
+                    try renderer.prepareRoadWheelRig()
                     try require(resident+renderer.residentBytes<=totalBudget,"combined GPU budget")
                     resident+=renderer.residentBytes
                     loaded[row.family] = .init(renderer:renderer,fit:fit,family:row.family)

@@ -40,6 +40,8 @@ let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:root.ap
 let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:root.appendingPathComponent("GPU/GPU_TEXTURE_MANIFEST.json")))
 try V14GPUTexture.validate(textures)
 var results=[Result]()
+var verifiedRuntimeRigs=Set<String>()
+let runtimeRigIDs:Set<String>=["electric-gt","muscle-car","supercar","formula-car"]
 for row in manifest.records{
     guard let profile=profiles.first(where:{$0.asset==row.id}),profile.id != 0 else{continue}
     let iu=root.appendingPathComponent(row.index),gu=root.appendingPathComponent(row.geometry)
@@ -79,6 +81,7 @@ for row in manifest.records{
                     precondition(wheel.front ? animated[wheel.id] != rest[wheel.id]:animated[wheel.id]==rest[wheel.id])
                 }
             }
+            if row.lod==2 && runtimeRigIDs.contains(row.id){verifiedRuntimeRigs.insert(row.id)}
             print("V15_ROAD_RIG_SOURCE",row.id,row.lod,"PASS")
         }
         material="existing native draw plan accepted \(plan.residentBytes) bytes"
@@ -110,6 +113,7 @@ for row in manifest.records{
           "fit",fit.scale,"issues",fit.issues,"material",material)
 }
 precondition(results.count==13 && Set(results.map(\.id)).count==5)
+precondition(verifiedRuntimeRigs==runtimeRigIDs,"all admitted road LOD2 rigs must pass source qualification")
 for profile in profiles where profile.asset=="muscle-car"{
     let source=results.filter{$0.id==profile.asset}.sorted{$0.lod<$1.lod}.map(\.measurement)
     do{
