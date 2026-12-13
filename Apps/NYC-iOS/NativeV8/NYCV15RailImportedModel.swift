@@ -41,6 +41,16 @@ final class V15RailImportedModel {
         "metro-train-car":"1f1f057a56cb11a9d1d7953577a40fb6e0c90600a0f37a7b59bb077f47ca3701",
         "rail-track-straight":"eb44bb388731619cebf1c3e977575188977e1b96569633a0b0721d9c13c0b0e1"
     ]
+    // Keep rail defaults unchanged. Aerospace previews use a separately
+    // pinned receipt and preserve the original LOD0 geometry.
+    enum Profile:Equatable { case rail, aerospace }
+    private static let aerospaceCommit="855a6482d0bf11d9e63a6c9481b1e281d53dd9d2"
+    private static let aerospacePins=[
+        "baggage-tractor":"15f59f862360e5e78dbc42f328df1a519fb54453ea1238bc414f65fd3d6d607a",
+        "narrowbody-airliner":"77022c6c7b9f72633af2e0b9e28a010ee856ebbaaa4e1ffa5d5559756e520e54",
+        "scifi-shuttle":"a4c00ffd3e6c8d8ca769f7be5be029057668b671f078645678b5af619fc966f7",
+        "scifi-freighter":"053e9b6449b3544795b41b62f0623038bdecc8f4250ec4ae2db7a7c40fe666f1"
+    ]
     private let template:SCNNode
     private let names:[String]
     private let min,max:SCNVector3
@@ -71,17 +81,29 @@ final class V15RailImportedModel {
             FileManager.default.fileExists(atPath:$0.appendingPathComponent("RAIL_MODELS.json").path)
         }
     }
-    init(root:URL,id:String)throws {
+    static func bundledAerospaceRoot()->URL? {
+        let roots=[
+            Bundle.main.resourceURL?.appendingPathComponent("V15AerospacePreview",isDirectory:true),
+            Bundle.main.resourceURL?.appendingPathComponent("NativeWorld/V15AerospacePreview",isDirectory:true)
+        ]
+        return roots.compactMap{$0}.first {
+            FileManager.default.fileExists(atPath:$0.appendingPathComponent("AEROSPACE_PREVIEW.json").path)
+        }
+    }
+    init(root:URL,id:String,profile:Profile = .rail)throws {
         self.id=id
-        let receiptURL=root.appendingPathComponent("RAIL_MODELS.json")
+        let aerospace=profile == .aerospace
+        let pins=aerospace ? Self.aerospacePins:Self.sourcePins
+        let receiptURL=root.appendingPathComponent(aerospace ? "AEROSPACE_PREVIEW.json":"RAIL_MODELS.json")
         let meta=try receiptURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
         try Self.require(meta.isRegularFile==true && (meta.fileSize ?? 0)>0 && (meta.fileSize ?? 0)<=128*1024,"receipt extent")
         let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
-        try Self.require(receipt.schema==1 && receipt.sourceCommit==Self.sourceCommit && receipt.convertedRun==48207647807 &&
-                         receipt.rows.count==2,"receipt version")
-        guard let row=receipt.rows.first(where:{$0.id==id}),let pin=Self.sourcePins[id],
+        try Self.require(receipt.schema==1 && receipt.sourceCommit==(aerospace ? Self.aerospaceCommit:Self.sourceCommit) &&
+                         receipt.convertedRun==(aerospace ? 48213389101:48207647807) &&
+                         receipt.rows.count==pins.count && Set(receipt.rows.map(\.id))==Set(pins.keys),"receipt version")
+        guard let row=receipt.rows.first(where:{$0.id==id}),let pin=pins[id],
               row.sourceSHA256==pin else { throw Fault.invalid("source pin") }
-        try Self.require(row.lod==(id=="metro-train-car" ? 1:2) && row.images.count<=32 &&
+        try Self.require(row.lod==(aerospace ? 0:id=="metro-train-car" ? 1:2) && row.images.count<=32 &&
                          row.index.path==id+"/lod\(row.lod).json" && row.geometry.path==id+"/lod\(row.lod).meshbin","asset identity")
         let index=try Self.read(root,path:row.index.path,bytes:row.index.bytes,hash:row.index.sha256,cap:4*1024*1024)
         let geometry=try Self.read(root,path:row.geometry.path,bytes:row.geometry.bytes,hash:row.geometry.sha256,cap:64*1024*1024)
@@ -99,13 +121,15 @@ final class V15RailImportedModel {
             if decoded[image.sourceSHA256] != nil { continue }
             try Self.require(image.path=="images/"+image.sourceSHA256+".png" ||
                              image.path=="images/"+image.sourceSHA256+".jpg","image identity")
-            let bytes=try Self.read(root,path:image.path,bytes:image.bytes,hash:image.sha256,cap:16*1024*1024)
+            try Self.require(!aerospace || image.sourceMip==0,"aerospace source mip")
+            let bytes=try Self.read(root,path:image.path,bytes:image.bytes,hash:image.sha256,cap:(aerospace ? 64:16)*1024*1024)
             guard let ui=UIImage(data:bytes),let cg=ui.cgImage else { throw Fault.invalid("image decode") }
-            try Self.require(cg.width<=2048 && cg.height<=2048 &&
+            let dimensionCap=aerospace ? 4096:2048
+            try Self.require(cg.width<=dimensionCap && cg.height<=dimensionCap &&
                              (image.width==nil || image.width==cg.width) &&
                              (image.height==nil || image.height==cg.height),"image shape")
             imageBytes+=cg.width*cg.height*4
-            try Self.require(imageBytes<=64*1024*1024,"decoded image budget")
+            try Self.require(imageBytes<=(aerospace ? 192:64)*1024*1024,"decoded image budget")
             decoded[image.sourceSHA256]=ui
         }
         func color(_ values:Any?,fallback:[Double])->UIColor {
@@ -217,7 +241,7 @@ final class V15RailImportedModel {
         for index in j.sceneRoots { content.addChildNode(try visit(index)) }
         let bounds=content.boundingBox
         let dx=Double(bounds.max.x-bounds.min.x),dy=Double(bounds.max.y-bounds.min.y),dz=Double(bounds.max.z-bounds.min.z)
-        try Self.require([dx,dy,dz].allSatisfy{$0.isFinite && $0>0.001 && $0<100},"authored bounds")
+        try Self.require([dx,dy,dz].allSatisfy{$0.isFinite && $0>0.001 && $0<(aerospace ? 1000:100)},"authored bounds")
         if id=="metro-train-car" {
             try Self.require(Set(jointNames).count==20 && jointNames.count==20,"metro authored joints")
         }
@@ -225,6 +249,23 @@ final class V15RailImportedModel {
         names=jointNames
         min=bounds.min
         max=bounds.max
+    }
+    /// Uniformly fit original proportions into a schematic preview world;
+    /// no original vertex edits and no claim of real-world physical scale.
+    func instantiateAerospacePreview(span:Double)throws->SCNNode {
+        let extent=Double(Swift.max(max.x-min.x,Swift.max(max.y-min.y,max.z-min.z)))
+        let scale=span/extent
+        try Self.require(Self.aerospacePins[id] != nil && span.isFinite && span>0 &&
+                         scale.isFinite && scale>0.0001 && scale<100,"preview scale")
+        let root=SCNNode()
+        let fit=SCNNode()
+        let content=template.clone()
+        fit.scale=SCNVector3(Float(scale),Float(scale),Float(scale))
+        content.position=SCNVector3(-(max.x+min.x)/2,-min.y,-(max.z+min.z)/2)
+        fit.eulerAngles.y=Float.pi
+        fit.addChildNode(content)
+        root.addChildNode(fit)
+        return root
     }
     func instantiate(length:Double)throws->Instance {
         let extent=Double(max.z-min.z)
