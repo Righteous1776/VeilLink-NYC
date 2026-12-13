@@ -88,7 +88,7 @@ final class V15AerospaceScene {
             node.position = SCNVector3(0, -0.19, -24)
             scenery.addChildNode(node)
         }
-        for i in 0..<20 {
+        for i in 0..<V15AerospaceVisual.markerCount {
             let group = SCNNode()
             for side in [-1.0, 1.0] {
                 let geometry = SCNBox(width: 0.16, height: 0.16, length: 1.6, chamferRadius: 0.03)
@@ -122,10 +122,11 @@ final class V15AerospaceScene {
     func update(_ frame: V15AerospaceFrame) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0
-        let offset = frame.distance / frame.ride.tuning.mapSpan * 120
         for (i, marker) in markers.enumerated() {
-            let phase = (Double(i * 6) - offset).truncatingRemainder(dividingBy: 120)
-            marker.position.z = Float(-(phase < 0 ? phase + 120 : phase) + 12)
+            if let z = V15AerospaceVisual.markerPosition(index: i, distance: frame.distance,
+                                                          domain: frame.ride.domain) {
+                marker.position.z = Float(z)
+            }
         }
         vehicle.position = SCNVector3(Float(frame.lane * 4), frame.ride.domain == .campus ? 0 : 2, 0)
         SCNTransaction.commit()
@@ -168,8 +169,8 @@ struct V15AerospaceSceneView: UIViewRepresentable {
     private var userPaused = false
     private var lastTime: Double?
     private var controllerID: ObjectIdentifier?
-    private var touch = V15AerospaceInput()
-    private var touchOwned = false
+    private var touch = V15AerospaceTouchState()
+    private var touchOwned: Bool { touch.active }
     private var menuArmed = false
     private var oldKeys = Set<Int>()
     private var exitRequested = false
@@ -185,14 +186,14 @@ struct V15AerospaceSceneView: UIViewRepresentable {
     func setActive(_ value: Bool) {
         active = value
         resetInput()
-        motion.setPaused(!active || userPaused)
+        motion.setPaused(!active || userPaused || !sourceReady)
         publish()
     }
 
     func togglePause() {
         userPaused.toggle()
         resetInput()
-        motion.setPaused(!active || userPaused)
+        motion.setPaused(!active || userPaused || !sourceReady)
         publish()
     }
 
@@ -203,37 +204,30 @@ struct V15AerospaceSceneView: UIViewRepresentable {
         renderer.install(ride)
         sourceReady = renderer.sourceReady
         sourceStatus = renderer.sourceStatus
+        motion.setPaused(!active || userPaused || !sourceReady)
         publish()
     }
 
     private func resetInput() {
         lastTime = nil
-        touch = .init()
-        touchOwned = false
+        touch.reset()
         motion.release()
         menuArmed = false
         oldKeys.removeAll()
     }
 
-    enum TouchKey { case drive, slow, left, right }
-
-    func touchKey(_ key: TouchKey, held: Bool) {
-        guard active, !userPaused else { return }
+    func touchKey(_ key: V15AerospaceTouchKey, held: Bool) {
+        guard active, !userPaused, sourceReady else { return }
         if held && !touchOwned {
             motion.release()
             motion.sample(.init(), eligible: true)
-            touchOwned = true
             menuArmed = false
+            oldKeys.removeAll()
         }
-        switch key {
-        case .drive: touch.drive = held ? 1 : 0
-        case .slow: touch.slow = held ? 1 : 0
-        case .left: touch.lane = held ? -1 : (touch.lane < 0 ? 0 : touch.lane)
-        case .right: touch.lane = held ? 1 : (touch.lane > 0 ? 0 : touch.lane)
-        }
-        motion.sample(touch, eligible: true)
-        if touch.neutral {
-            touchOwned = false
+        touch.set(key, held: held)
+        if touchOwned {
+            motion.sample(touch.input, eligible: true)
+        } else {
             motion.release()
         }
     }
@@ -266,7 +260,7 @@ struct V15AerospaceSceneView: UIViewRepresentable {
                 controllerID = nil
                 if !touchOwned { resetInput() }
             }
-            if touchOwned { motion.sample(touch, eligible: true) }
+            if touchOwned { motion.sample(touch.input, eligible: sourceReady) }
             return
         }
         connected = true
@@ -300,7 +294,7 @@ struct V15AerospaceSceneView: UIViewRepresentable {
                 return
             }
         }
-        motion.sample(input, eligible: !userPaused && keys.isEmpty)
+        motion.sample(input, eligible: sourceReady && !userPaused && keys.isEmpty)
     }
 
     private func publish() {
@@ -390,7 +384,7 @@ struct V15AerospacePanel: View {
         .onReceive(timer) { _ in if model.tick(ProcessInfo.processInfo.systemUptime) { dismiss() } }
     }
 
-    private func hold(_ symbol: String, _ title: String, _ key: V15AerospacePanelModel.TouchKey) -> some View {
+    private func hold(_ symbol: String, _ title: String, _ key: V15AerospaceTouchKey) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.headline)
             Text(title).font(.caption2.bold())
@@ -402,5 +396,6 @@ struct V15AerospacePanel: View {
             .onChanged { _ in model.touchKey(key, held: true) }
             .onEnded { _ in model.touchKey(key, held: false) })
         .accessibilityLabel(title)
+        .disabled(!model.sourceReady || model.frame.paused)
     }
 }
