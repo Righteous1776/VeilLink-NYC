@@ -52,7 +52,7 @@ jobs:
           /tmp/v14-nova
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
-        run: mkdir -p Build/NativeWorld Build/V15TransportRuntime Build/V15AerospacePreview
+        run: mkdir -p Build/NativeWorld Build/V15TransportRuntime
       - name: Stage verified original aerospace model pack
         uses: actions/download-artifact@v4
         with:
@@ -60,7 +60,7 @@ jobs:
           run-id: 49113504638
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
-          path: Build/V15AerospacePreview
+          path: Build/NativeWorld/V15AerospacePreview
       - name: Reuse qualified V15 road runtime artifact when retained
         id: road-runtime
         continue-on-error: true
@@ -83,6 +83,9 @@ jobs:
           set -o pipefail
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/V14NovaSDK build
           python3 Tests/Native/check-rc-plist.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+      - name: Verify aerospace resources in actual simulator app
+        run: |
+          python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospacePreview
       - name: Verify actual simulator app resource membership
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
