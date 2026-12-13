@@ -213,7 +213,7 @@ final class V15PrimarySurfaceReview {
     private var lamps:V15PrimaryLampPool?
     private(set) var buildings: MTLBuffer
     private(set) var count: Int
-    private let loader:(V8CellID,Int)throws->Resident
+    private let loader:(OpaquePointer,V8CellID,Int)throws->Resident
     private let present:([Resident],Int)throws->Presentation
     private let reserveTransition:(Int)->(() -> Void)?
     private let costs:[V8CellID:V15PrimaryHaloPlan.Cost]
@@ -228,6 +228,32 @@ final class V15PrimarySurfaceReview {
     private var retryAfter:Double=0
     private var elapsed:Double=0
     private var accumulator = 0.0
+    private final class StagingWorld{
+        let pointer:OpaquePointer
+        init()throws{
+            guard let p=nyc_world_create() else{throw Failure.allocation}
+            pointer=p
+        }
+        deinit{nyc_world_destroy(pointer)}
+    }
+    private struct Prepared{
+        let plan:V15PrimaryHaloPlan
+        let staging:StagingWorld
+        let cells:[Resident]
+        let presentation:Presentation
+        let lease:V15PrimaryAllocationLease
+    }
+    private let worker=DispatchQueue(label:"NYC.primary.halo.prepare",qos:.userInitiated)
+    private let mailbox=V15PrimaryAsyncSlot<Prepared>()
+    private var requested:V8CellID?
+    private var ready:Prepared?
+    private var retirement:V15PrimaryRetirementSignal?
+    private var preparedCount=0
+    private var discardedCount=0
+    private var peakModeledBytes=0
+    private var preparedMilliseconds=0
+    private var requestStarted=0.0
+    private let stagingAllowance=1024*1024
 
     init(root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
          reserve: @escaping (Int) -> (() -> Void)?) throws {
@@ -272,7 +298,7 @@ final class V15PrimarySurfaceReview {
         }
         let renderer=treeRenderer
         let fixedCharge=charged
-        func prepare(_ id:V8CellID,_ available:Int)throws->Resident{
+        func prepare(_ w:OpaquePointer,_ id:V8CellID,_ available:Int)throws->Resident{
             guard available>0,nyc_world_physics_memory(w,id.x,id.z).present==0 else{throw Failure.identity}
             var successful=false
             defer{if !successful{nyc_world_remove_physics_cell(w,id.x,id.z)}}
@@ -377,7 +403,7 @@ final class V15PrimarySurfaceReview {
             allCosts[id] = .init(resident:model.finalBytes+s+tr+p,request:request+s+tr+p)
         }
         for id in order{
-            let cell=try prepare(id,limit-charged)
+            let cell=try prepare(w,id,limit-charged)
             staged.append(cell);charged+=cell.bytes
         }
         let initial=try presentation(staged,limit-charged)
@@ -401,85 +427,152 @@ final class V15PrimarySurfaceReview {
         sharedBytes+cells.reduce(0){$0+$1.bytes}+V15MetalBufferCharge.bytes(buildings)
     }
     var streamReceipt:String{
-        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus)"
+        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus) · Prepared \(preparedCount) · Discarded \(discardedCount) · Peak \(peakModeledBytes) · PrepMS \(preparedMilliseconds)"
     }
 
-    /// Synchronous opt-in review transition. This is deliberately not
-    /// presented as the production asynchronous streaming scheduler.
-    /// Keep the complete current halo through every fallible operation.
-    private func transition(to target:V8CellID,fence:()->Bool)->Bool{
-        if target==activeCenter{return true}
-        if retryTarget==target && elapsed<retryAfter{return false}
-        let limit=V15CombinedVisualBudget.globalLimit
-        var entering=[Resident]()
-        do{
-            let active=Set(cells.map{$0.context.id})
-            let plan=try V15PrimaryHaloPlan(source:activeCenter,target:target,active:active,
-                qualified:qualified,costs:costs,currentBytes:residentBytes,
-                presentationAllowance:256*1024,limit:limit)
-            guard let finish=reserveTransition(limit) else{throw Failure.budget}
-            defer{finish()}
-            guard fence() else{throw Failure.pipeline}
-            var charged=residentBytes
-            for id in plan.load{
-                let cell=try loader(id,limit-charged)
-                entering.append(cell);charged+=cell.bytes
+    private func hold(_ target:V8CellID,_ error:Error){
+        heldTransitions+=1;retryTarget=target;retryAfter=elapsed+2
+        if let reason=error as? V15PrimaryHaloPlan.Invalid{
+            switch reason{
+            case .domain:streamStatus="boundary"
+            case .ownership:streamStatus="ownership"
+            case .budget:streamStatus="budget"
+            case .identity:streamStatus="identity"
             }
+        }else{streamStatus="deferred"}
+    }
+
+    private func poll(){
+        if retirement?.finished==true{retirement=nil}
+        guard let result=mailbox.take() else{return}
+        let target=requested;requested=nil
+        switch result{
+        case .success(let value):
+            guard value.plan.source==activeCenter else{discardedCount+=1;return}
+            ready=value;preparedCount+=1;preparedMilliseconds=Int(max(0,elapsed-requestStarted)*1000)
+            streamStatus="prepared"
+        case .failure(let error):
+            if let target{hold(target,error)}
+        }
+    }
+
+    /// Schedule only one isolated preparation. The worker owns its own
+    /// native world; it never reads or changes the live observer or physics.
+    private func request(_ target:V8CellID){
+        guard target != activeCenter,requested==nil,ready==nil,retirement==nil,
+              !(retryTarget==target && elapsed<retryAfter) else{return}
+        do{
+            let limit=V15CombinedVisualBudget.globalLimit
+            let active=Set(cells.map{$0.context.id})
+            let current=residentBytes
+            let plan=try V15PrimaryHaloPlan(source:activeCenter,target:target,active:active,
+                qualified:qualified,costs:costs,currentBytes:current,
+                presentationAllowance:256*1024,limit:limit-stagingAllowance)
+            let extra=plan.modeledPeak-current+stagingAllowance
+            guard extra>0,let finish=reserveTransition(extra) else{throw Failure.budget}
+            let lease=V15PrimaryAllocationLease(finish)
             let retained=cells.filter{plan.keep.contains($0.context.id)}
-            let next=retained+entering
-            guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target) else{throw Failure.identity}
-            let nextPresentation=try present(next,limit-charged)
-            let p=nyc_world_stats(world)
-            var before=0.0
-            guard nyc_world_actor_ground(world,p.x,p.z,&before)==2,before.isFinite,
-                  let observer=V15PrimaryHaloPlan.center(x:p.x,z:p.z),
-                  plan.keep.contains(observer) else{throw Failure.identity}
-            // All allocations, geometry hashes, native installations and
-            // facade/lamp construction have succeeded. The old command
-            // queue is drained. Commit and retire only now.
-            for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
-            cells=next;buildings=nextPresentation.buildings
-            count=nextPresentation.count;lamps=nextPresentation.lamps
-            activeCenter=target;transitions+=1;streamStatus="ready"
-            retryTarget=nil
-            return true
-        }catch{
-            for cell in entering{nyc_world_remove_physics_cell(world,cell.context.id.x,cell.context.id.z)}
-            heldTransitions+=1;retryTarget=target;retryAfter=elapsed+2
-            if let reason=error as? V15PrimaryHaloPlan.Invalid{
-                switch reason{
-                case .domain:streamStatus="boundary"
-                case .ownership:streamStatus="ownership"
-                case .budget:streamStatus="budget"
-                case .identity:streamStatus="identity"
+            let load=loader,makePresentation=present
+            let allowance=stagingAllowance
+            guard mailbox.start(queue:worker,work:{
+                let staging=try StagingWorld()
+                var entering=[Resident](),charged=current+allowance
+                for id in plan.load{
+                    let cell=try load(staging.pointer,id,limit-charged)
+                    entering.append(cell);charged+=cell.bytes
                 }
-            }else{streamStatus="deferred"}
+                let next=retained+entering
+                guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target)
+                    else{throw Failure.identity}
+                let presentation=try makePresentation(next,limit-charged)
+                return Prepared(plan:plan,staging:staging,cells:next,presentation:presentation,lease:lease)
+            }) else{throw Failure.identity}
+            requested=target;requestStarted=elapsed
+            peakModeledBytes=max(peakModeledBytes,plan.modeledPeak+allowance)
+            streamStatus="preparing"
+        }catch{hold(target,error)}
+    }
+
+    /// Publish after the actual observer crosses a center seam. The old
+    /// halo still supports that observer, so even a failed commit does not
+    /// strand it over missing ground. No render-thread wait on GPU or IO.
+    private func commit(_ prepared:Prepared,fence:(@escaping ()->Void)->Bool)->Bool{
+        let plan=prepared.plan
+        guard plan.source==activeCenter,retirement==nil else{return false}
+        let observer=nyc_world_stats(world)
+        var y=0.0
+        guard V15PrimaryHaloPlan.center(x:observer.x,z:observer.z)==plan.target,
+              plan.keep.contains(plan.target),nyc_world_actor_ground(world,observer.x,observer.z,&y)==2,
+              y.isFinite else{return false}
+        let retiring=cells.filter{plan.retire.contains($0.context.id)}
+        let oldBuildings=buildings,signal=V15PrimaryRetirementSignal(),lease=prepared.lease
+        // Enqueue behind every submitted old-world frame. Explicitly retain
+        // retired GPU resources and the memory lease through that fence.
+        let keys=plan.load.flatMap{[$0.x,$0.z]}
+        let moved=keys.withUnsafeBufferPointer{p in
+            nyc_world_transfer_surveyed_cells(world,prepared.staging.pointer,p.baseAddress,UInt32(plan.load.count))
+        }
+        guard moved != 0 else{return false}
+        guard fence({
+            withExtendedLifetime(retiring){withExtendedLifetime(oldBuildings){}}
+            lease.finish();signal.complete()
+        }) else{
+            let restored=keys.withUnsafeBufferPointer{p in
+                nyc_world_transfer_surveyed_cells(prepared.staging.pointer,world,p.baseAddress,UInt32(plan.load.count))
+            }
+            precondition(restored != 0,"isolated surveyed transfer rollback")
             return false
         }
+        for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
+        cells=prepared.cells;buildings=prepared.presentation.buildings
+        count=prepared.presentation.count;lamps=prepared.presentation.lamps
+        activeCenter=plan.target;transitions+=1;streamStatus="ready"
+        ready=nil;retirement=signal;retryTarget=nil
+        return true
     }
 
     func camera(input: V10MobilityState, dt: Double, aspect: Float,
-                fence:()->Bool = {false}) throws -> (SIMD4<Float>, SIMD4<Float>) {
-        let yaw = Double(input.yaw), c = cos(yaw), s = sin(yaw)
-        let v = input.input
+                fence:(@escaping ()->Void)->Bool = {_ in false}) throws -> (SIMD4<Float>, SIMD4<Float>) {
+        let yaw=Double(input.yaw),c=cos(yaw),s=sin(yaw),v=input.input
         let delta=dt.isFinite ? min(max(dt,0),0.1):0
         elapsed+=delta;accumulator+=delta
-        while accumulator >= 1.0/60 {
+        if streaming{poll()}
+        while accumulator>=1.0/60{
             var dx=v.x*c+v.y*s,dz = -v.x*s+v.y*c
             if streaming{
                 let p=nyc_world_stats(world)
-                if let target=V15PrimaryHaloPlan.intent(x:p.x,z:p.z,dx:dx,dz:dz),
-                   target != activeCenter,!transition(to:target,fence:fence){
-                    let input=V15PrimaryHaloPlan.confined(x:p.x,z:p.z,dx:dx,dz:dz,to:activeCenter)
-                    dx=input.x;dz=input.y
+                guard let current=V15PrimaryHaloPlan.center(x:p.x,z:p.z) else{throw Failure.identity}
+                if current != activeCenter{
+                    // A prior step entered the overlap, but publication
+                    // was delayed. Retry without leaving surveyed support.
+                    if let ready,ready.plan.target==current{
+                        if !commit(ready,fence:fence){dx=0;dz=0}
+                    }else{
+                        request(current);dx=0;dz=0
+                    }
+                }else{
+                    let target=V15PrimaryHaloPlan.forward(x:p.x,z:p.z,dx:dx,dz:dz,from:activeCenter)
+                    if let ready,let target,ready.plan.target != target{
+                        self.ready=nil;discardedCount+=1
+                    }
+                    if let target{request(target)}
+                    let permitted=V15PrimaryHaloPlan.crossing(x:p.x,z:p.z,dx:dx,dz:dz,
+                        from:activeCenter,ready:ready?.plan.target)
+                    dx=permitted.x;dz=permitted.y
                 }
             }
             nyc_world_walk_step(world,dx,dz,1.0/60)
-            accumulator -= 1.0/60
+            if streaming,let ready{
+                let p=nyc_world_stats(world)
+                if V15PrimaryHaloPlan.center(x:p.x,z:p.z)==ready.plan.target{
+                    _=commit(ready,fence:fence)
+                }
+            }
+            accumulator-=1.0/60
         }
-        let p = nyc_world_stats(world)
-        var height = 0.0
-        guard nyc_world_actor_ground(world,p.x,p.z,&height) == 2, height.isFinite else { throw Failure.identity }
+        let p=nyc_world_stats(world)
+        var height=0.0
+        guard nyc_world_actor_ground(world,p.x,p.z,&height)==2,height.isFinite else{throw Failure.identity}
         return (.init(Float(p.x),Float(p.z),aspect,input.yaw),
                 .init(2,Float(height),-1.65,V14CameraPitch.encode(input.viewPitch,legacy:false)))
     }

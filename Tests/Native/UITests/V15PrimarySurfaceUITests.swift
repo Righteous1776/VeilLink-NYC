@@ -48,27 +48,23 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         attach(app,name:"streaming-start")
         let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.78))
         let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.32))
-        // Full deflection is 4.2 m/s. Cross the known 50 m approach to
-        // the southern seam or record an explicit admission hold.
-        start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:19)
+        // This particular neighbor is ownership-qualified in the real
+        // audit. Require an actual GPU-completed crossing, not a safe hold.
+        start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:24)
         let settled=XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
             guard let p=Position(hud.label) else{return false}
-            return p.z<1 && (hud.label.contains("Moves 1") || !hud.label.contains("Held 0"))
+            return p.z < -1 && hud.label.contains("Halo 0,-1 · Moves 1")
         },object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[settled],timeout:45),.completed,hud.label)
         let p=try XCTUnwrap(Position(hud.label))
         let line=hud.label
-        if line.contains("Moves 1"){
-            XCTAssertTrue(line.contains("Halo 0,-1"),line)
-            XCTAssertLessThan(p.z,0)
-        }else{
-            XCTAssertTrue(line.contains("Halo 0,0"),line)
-            XCTAssertGreaterThanOrEqual(p.z,0)
-        }
+        XCTAssertTrue(line.contains("Halo 0,-1 · Moves 1"),line)
+        XCTAssertLessThan(p.z,-1)
+        XCTAssertTrue(line.contains("Prepared 1"),line)
         let resident=line.components(separatedBy:" · ").first{$0.hasPrefix("Resident ")}
         let bytes=try XCTUnwrap(Int(resident?.dropFirst(9) ?? ""))
         XCTAssertTrue((1...128*1024*1024).contains(bytes),line)
-        attach(app,name:"streaming-cross-or-explicit-hold")
+        attach(app,name:"streaming-actual-cross")
     }
 
     private func exercise(street:Bool,night:Bool) throws {

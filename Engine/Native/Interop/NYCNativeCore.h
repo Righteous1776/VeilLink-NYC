@@ -31,6 +31,11 @@ int nyc_world_set_physics_cell(NYCWorld *world,int32_t x,int32_t z,
 int nyc_world_set_surveyed_physics_cell(NYCWorld *world,int32_t x,int32_t z,
     const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount);
 void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
+// Move a complete set of surveyed cells from an isolated staging world.
+// Interleaved x,z coordinates; 1..9 distinct cells. No partial transfer
+// on preflight rejection. Both worlds must be exclusively owned by caller.
+int nyc_world_transfer_surveyed_cells(NYCWorld *destination,NYCWorld *staging,
+                                      const int32_t *coordinates,uint32_t count);
 // Single-owner read-only capacity receipt, excludes allocator overhead and
 // world-global state. Includes actual vector capacities, not element counts.
 typedef struct {

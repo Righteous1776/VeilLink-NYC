@@ -318,6 +318,28 @@ extern "C" int nyc_world_set_complete_physics_cell(NYCWorld*w,int32_t x,int32_t 
     if(surveyed>1)return 0;
     return setPhysicsCell(w,x,z,o,n,g,m,surveyed!=0,a,k,true);
 }
+extern "C" int nyc_world_transfer_surveyed_cells(NYCWorld*destination,NYCWorld*staging,
+                                                 const int32_t*coordinates,uint32_t count){
+    if(!destination||!staging||destination==staging||!coordinates||count==0||count>9)return 0;
+    std::array<std::pair<int,int>,9> keys{};
+    // Validate the complete transaction before extracting any node. The
+    // maps have the same allocator; node insertion transfers vectors and
+    // bins without copying/rebuilding triangles or allocating a new node.
+    for(uint32_t i=0;i<count;++i){
+        const std::pair<int,int> key{coordinates[i*2],coordinates[i*2+1]};
+        if(std::find(keys.begin(),keys.begin()+i,key)!=keys.begin()+i||
+           destination->physics.contains(key))return 0;
+        const auto it=staging->physics.find(key);
+        if(it==staging->physics.end()||!it->second.surveyedGround||
+           !it->second.airReady||it->second.ground.empty())return 0;
+        keys[i]=key;
+    }
+    for(uint32_t i=0;i<count;++i){
+        auto node=staging->physics.extract(keys[i]);
+        destination->physics.insert(std::move(node));
+    }
+    return 1;
+}
 extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
 extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int32_t x,int32_t z){
     NYCPhysicsMemoryReceipt out{};

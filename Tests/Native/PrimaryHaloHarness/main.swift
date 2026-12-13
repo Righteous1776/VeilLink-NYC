@@ -52,3 +52,35 @@ precondition(Plan.confined(x:5,z:0.05,dx:0.3,dz:-1,to:start)==SIMD2(0.3,0))
 precondition(Plan.confined(x:63.95,z:63.95,dx:1,dz:1,to:start) == .zero)
 precondition(Plan.confined(x:5,z:0.05,dx:0,dz:1,to:start)==SIMD2(0,1))
 print("V15 halo plan PASS 312 directed edges, 168 cardinal, 144 diagonal; ownership/budget/domain/identity refusal and seam input confinement")
+
+precondition(Plan.forward(x:5,z:11,dx:0,dz:-1,from:start)==next)
+precondition(Plan.forward(x:5,z:13,dx:0,dz:-1,from:start)==nil)
+precondition(Plan.forward(x:5,z:0.05,dx:0,dz:1,from:start)==nil)
+precondition(Plan.crossing(x:5,z:0.05,dx:0,dz:-1,from:start,ready:nil) == .zero)
+precondition(Plan.crossing(x:5,z:0.05,dx:0,dz:-1,from:start,ready:next)==SIMD2(0,-1))
+let corner=Plan.forward(x:63.95,z:63.95,dx:1,dz:1,from:start,lookahead:0.12)!
+let step=Plan.crossing(x:63.95,z:63.95,dx:1,dz:1,from:start,ready:corner)
+precondition(abs(step.x)+abs(step.y)==1)
+let worker=DispatchQueue(label:"isolated-test")
+let slot=V15PrimaryAsyncSlot<Int>(),gate=DispatchSemaphore(value:0),finished=DispatchSemaphore(value:0)
+precondition(slot.start(queue:worker){gate.wait();defer{finished.signal()};return 42})
+precondition(slot.busy && slot.take()==nil)
+precondition(!slot.start(queue:worker){0})
+gate.signal();precondition(finished.wait(timeout:.now()+5) == .success)
+let deadline=Date().addingTimeInterval(5)
+var result:Result<Int,Error>?
+while result==nil && Date()<deadline{result=slot.take();if result==nil{Thread.sleep(forTimeInterval:0.001)}}
+precondition(try! result!.get()==42 && !slot.busy)
+enum SampleError:Error{case expected}
+precondition(slot.start(queue:worker){throw SampleError.expected})
+var failed:Result<Int,Error>?
+while failed==nil && Date()<deadline{failed=slot.take();if failed==nil{Thread.sleep(forTimeInterval:0.001)}}
+if case .failure?=failed{}else{fatalError("worker error lost")}
+let signal=V15PrimaryRetirementSignal()
+precondition(!signal.finished);signal.complete();precondition(signal.finished)
+let lock=NSLock()
+var releases=0
+let lease=V15PrimaryAllocationLease{lock.lock();releases+=1;lock.unlock()}
+DispatchQueue.concurrentPerform(iterations:32){_ in lease.finish()}
+precondition(releases==1)
+print("V15 forward prefetch and mailbox PASS: single-flight, failure handoff, seam crossing guard, lease once")

@@ -2949,11 +2949,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     reserve:reserve) else { return }
         defer { if !sent { hdr.release(scene) } }
         let aspect=Float(drawable.texture.width)/Float(drawable.texture.height)
-        var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect){
+        var (params,mode)=try survey.camera(input:model.inputSnapshot(),dt:now-(lastTime ?? now),aspect:aspect){ done in
             guard let fence=queue.makeCommandBuffer() else{return false}
             fence.label="V15 primary halo retirement fence"
-            fence.commit();fence.waitUntilCompleted()
-            return fence.status == .completed
+            fence.addCompletedHandler{_ in done()}
+            fence.commit()
+            return true
         }
         lastTime=now
         let args=ProcessInfo.processInfo.arguments

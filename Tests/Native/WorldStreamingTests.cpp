@@ -53,6 +53,42 @@ int main(){
         float a=float(x*64),b=float(z*64);
         return std::array<NYCGroundTriangle,2>{{{a,0,b,a+64,0,b,a+64,0,b+64},{a,0,b,a+64,0,b+64,a,0,b+64}}};
     };
+    // Worker-owned staging cells are invisible to the live world until
+    // all keys are validated and the map nodes transfer at the render owner.
+    {
+        auto*live=nyc_world_create();auto*stage=nyc_world_create();assert(live&&stage);
+        assert(nyc_world_restore_observer(live,32,32));
+        auto g0=tileGround(0,0),g1=tileGround(1,0),g2=tileGround(2,0);
+        assert(nyc_world_set_complete_physics_cell(live,0,0,nullptr,0,g0.data(),2,nullptr,0,1));
+        assert(nyc_world_set_complete_physics_cell(stage,1,0,nullptr,0,g1.data(),2,nullptr,0,1));
+        assert(nyc_world_set_complete_physics_cell(stage,2,0,nullptr,0,g2.data(),2,nullptr,0,1));
+        const auto before=nyc_world_physics_memory(stage,1,0);
+        const int32_t missing[]={1,0,3,0},duplicate[]={1,0,1,0},existing[]={1,0,0,0};
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,2));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,duplicate,2));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,existing,2));
+        assert(!nyc_world_transfer_surveyed_cells(stage,stage,missing,1));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,nullptr,1));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,0));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,10));
+        assert(!nyc_world_physics_memory(live,1,0).present&&nyc_world_physics_memory(stage,1,0).present);
+        const int32_t valid[]={1,0,2,0};
+        assert(nyc_world_transfer_surveyed_cells(live,stage,valid,2));
+        const auto after=nyc_world_physics_memory(live,1,0);
+        assert(after.present&&before.groundBytes==after.groundBytes&&before.binBytes==after.binBytes);
+        assert(!nyc_world_physics_memory(stage,1,0).present&&!nyc_world_physics_memory(stage,2,0).present);
+        nyc_world_destroy(stage);
+        double y=0;assert(nyc_world_actor_ground(live,96,32,&y)==2);
+        assert(nyc_world_stats(live).x==32&&nyc_world_stats(live).z==32);
+        nyc_world_reset_walk(live,0);
+        for(int i=0;i<1100;++i)nyc_world_walk_step(live,1,0,1.0/60);
+        assert(nyc_world_stats(live).x>96);
+        nyc_world_remove_physics_cell(live,0,0);
+        auto actor=nyc_world_stats(live);
+        assert(nyc_world_actor_ground(live,actor.x,actor.z,&y)==2);
+        nyc_world_destroy(live);
+        std::cout<<"V15 isolated surveyed transfer: preflight atomicity, unchanged capacities, live traversal PASS\n";
+    }
     NYCObstacle wall{0,-12,3,0.1f,0};
     for(int x=-1;x<=0;++x)for(int z=-1;z<=0;++z){
         auto g=tileGround(x,z);

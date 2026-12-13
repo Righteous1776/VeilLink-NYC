@@ -72,6 +72,33 @@ struct V15PrimaryHaloPlan{
         func shift(_ v:Double)->Double{v>0.000001 ? 0.12:v < -0.000001 ? -0.12:0}
         return center(x:x+shift(dx),z:z+shift(dz))
     }
+    /// Choose one cardinal neighbor first at a corner. Predict early enough
+    /// to overlap IO/Metal allocation with several seconds of walking.
+    static func forward(x:Double,z:Double,dx:Double,dz:Double,
+                        from active:V8CellID,lookahead:Double=12)->V8CellID?{
+        guard center(x:x,z:z)==active,dx.isFinite,dz.isFinite,
+              lookahead.isFinite,lookahead>=0,lookahead<=32 else{return nil}
+        var options=[(Double,V8CellID)]()
+        if abs(dx)>0.02{
+            let edge=Double(active.x+(dx>0 ? 1:0))*64
+            let d=abs(edge-x)
+            if d<=lookahead{options.append((d/abs(dx),.init(x:active.x+(dx>0 ? 1:-1),z:active.z)))}
+        }
+        if abs(dz)>0.02{
+            let edge=Double(active.z+(dz>0 ? 1:0))*64
+            let d=abs(edge-z)
+            if d<=lookahead{options.append((d/abs(dz),.init(x:active.x,z:active.z+(dz>0 ? 1:-1))))}
+        }
+        return options.sorted{a,b in a.0==b.0 ? order(a.1,b.1):a.0<b.0}.first?.1
+    }
+    static func crossing(x:Double,z:Double,dx:Double,dz:Double,from active:V8CellID,
+                         ready:V8CellID?)->SIMD2<Double>{
+        let safe=confined(x:x,z:z,dx:dx,dz:dz,to:active)
+        guard let ready,forward(x:x,z:z,dx:dx,dz:dz,from:active,lookahead:0.12)==ready else{return safe}
+        // At a diagonal corner, suppress the other crossing axis. This
+        // avoids publishing a different center than the staged transaction.
+        return ready.x != active.x ? .init(dx,safe.y):.init(safe.x,dz)
+    }
     static func confined(x:Double,z:Double,dx:Double,dz:Double,to active:V8CellID)->SIMD2<Double>{
         guard dx.isFinite,dz.isFinite,
               center(x:x,z:z)==active else{return .zero}
