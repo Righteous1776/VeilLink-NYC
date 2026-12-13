@@ -1,0 +1,3 @@
+# V15 outer road reprojection
+
+Project the 29 new surveyed terrain cells from the original static binary and its authenticated material/UV sidecars, using the established exact clipping kernel. Retain the five original ground material families, relative elevations, source fragment identities and original UV validity. Independently verify source selection, ledger coverage, native triangle budget and interpolated terrain heights. Cells without acceptable projected coverage are explicitly held; do not insert fallback flat road strips. This is a pre-foundation road candidate, not a complete playable cell or a new default runtime.

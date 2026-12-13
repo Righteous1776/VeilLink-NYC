@@ -1,0 +1,43 @@
+name: V15 primary outer road reprojection (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/compile-v15-primary-outer-roads.mjs'
+      - 'Tools/WorldCompiler/verify_v15_primary_outer_roads.py'
+      - '.github/workflows/v15-primary-outer-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: node Tools/WorldCompiler/test-v15-curve-roads.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-terrain
+          run-id: 49115617776
+          github-token: ${{ github.token }}
+          path: Build/Terrain
+      - run: node Tools/WorldCompiler/compile-v15-primary-outer-roads.mjs Build/Original Build/Terrain Build/OuterRoads
+      - run: python3 Tools/WorldCompiler/verify_v15_primary_outer_roads.py Build/Original Build/Terrain Build/OuterRoads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-outer-roads
+          path: Build/OuterRoads/
+          if-no-files-found: error
+          retention-days: 14
