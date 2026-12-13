@@ -79,3 +79,28 @@ check(registry.nearby(visitor(20,32)).isEmpty,"fresh render evidence required")
 V15ParkingMobilityBridge.invalidate(registry:&registry,mobility:&mobility)
 check(registry.display.isEmpty && mobility.externalOwner==nil,"world retirement")
 print("V15_SHARED_MOBILITY_PARKING PASS atomic claim/return, identity, control isolation, refresh, stale epochs")
+
+
+// Delayed GPU completion across claim/return cannot overwrite legal saves.
+do{
+    var state=V10MobilityState()
+    state.request(.walk)
+    check(state.resolve(.walk,generation:state.generation,decision:.accept,heading:0),"fence fixture walk")
+    let before=state.checkpointFence
+    check(before.accepts(before) && before.accepts(nil),"legacy before external session")
+    let token=V15ExternalMobilityOwner(slotID:"fixture",revision:revision,epoch:1,serial:1,instanceGeneration:1)
+    check(state.claimExternal(token,expectedGeneration:state.generation),"external fence claim")
+    let occupied=state.checkpointFence
+    check(!occupied.accepts(before) && !occupied.accepts(occupied),"occupied writes blocked")
+    check(state.releaseExternal(token),"external fence release")
+    let returned=state.checkpointFence
+    check(returned.accepts(returned) && !returned.accepts(before) && !returned.accepts(occupied) && !returned.accepts(nil),"late receipts blocked")
+    check(state.claimExternal(token,expectedGeneration:state.generation),"second fixture claim")
+    check(state.retireExternal(token),"retirement")
+    check(state.externalOwner==nil && state.externalRecoveryRequired && !state.legacyControlsAllowed,"retirement is not valid exit")
+    check(!state.checkpointFence.accepts(returned),"retired world persistence blocked")
+    state.request(.sedan);state.move(1,1,mode:.walk);state.sampleController(.init(x:1,z:1),mode:.walk,dt:0.016)
+    check(state.pending==nil && state.effectiveInput == .zero,"retired world legacy input blocked")
+    check(!state.claimExternal(token,expectedGeneration:state.generation),"retirement cannot acquire new lease")
+    print("V15_SHARED_MOBILITY_FENCE PASS delayed GPU receipt and world retirement")
+}

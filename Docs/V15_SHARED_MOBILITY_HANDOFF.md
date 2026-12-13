@@ -10,3 +10,7 @@ Issue #22 is the coordination channel. Batch 02 owns the existing V10MobilitySta
 
 ## Existing source and evidence
 Road family selection: f9bbd3b2df940a61b7713588b36a057f404defca; five road ownership slots: fa27940fe47631560d12c2111548e7948a017f0a; native CI 49115148953 passed. Dynamics: e6a969206b09bd4f01da40a274e5e6d8173f8965; CI 49115546346 passed. Parking registry: fece09fbdbb4a96ae1470e2e5a2cc88c2af58695; Batch 03 CI 49116204505 passed. Existing road save schema unchanged. No IPA; no remote spawn, no production location invented. The new joint harness compiles both owners' source; its CI status must be checked before integration.
+
+## Runtime-side preparation
+
+The model exposes lock-serialized `claimParkedVehicle`, `rollbackParkedVehicle`, `returnParkedVehicle`, and `retireParkingWorld` wrappers around existing mobility state. They exclude concurrent interior/passenger ownership. Call on the simulation lane only after real world/renderer preflight; no production call site is activated here. Simulation freezes legacy movement while external ownership is active or retired and suppresses legacy interactions. A frame captures `V15MobilityCheckpointFence`; observer and V3 checkpoint submission validate the captured fence under the input lock, including delayed GPU callbacks after return. Retirement without a valid exit latches recovery required; reconstruct a legal session from the last accepted checkpoint. The external controller/render/exit-pose commit remains a joint integration task. No candidate revision can grant a lease.

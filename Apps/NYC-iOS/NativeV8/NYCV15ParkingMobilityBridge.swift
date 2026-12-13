@@ -40,7 +40,7 @@ enum V15ParkingMobilityBridge {
                       entry:Entry,visitor:V15ParkingVisitor,current:World)throws->V15ExternalMobilityOwner{
         guard current.valid,entry.world==current,visitor.epoch==current.epoch else{throw Fault.staleWorld}
         guard entry.valid,visitor.valid,visitor.frame==entry.frame,visitor.onFoot,visitor.outdoors else{throw Fault.invalidEntry}
-        guard mobility.active == .walk,mobility.pending==nil,mobility.externalOwner==nil,
+        guard mobility.active == .walk,mobility.pending==nil,mobility.legacyControlsAllowed,
               mobility.generation==entry.mobilityGeneration else{throw Fault.playerBusy}
         guard registry.nearby(visitor).contains(where:{$0.id==entry.slotID && $0.generation==entry.instanceGeneration}) else{
             throw Fault.invalidEntry
@@ -86,7 +86,7 @@ enum V15ParkingMobilityBridge {
     /// No automatic replacement or stale-world pedestrian pose is invented.
     static func invalidate(registry:inout V15ParkingRegistry,mobility:inout V10MobilityState){
         registry.invalidateWorld()
-        if let owner=mobility.externalOwner{_ = mobility.releaseExternal(owner)}
-        else{mobility.cancelPending()}
+        if let owner=mobility.externalOwner{_ = mobility.retireExternal(owner)}
+        else{mobility.release()}
     }
 }

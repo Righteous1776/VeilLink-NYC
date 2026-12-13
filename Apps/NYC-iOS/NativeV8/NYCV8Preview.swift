@@ -148,7 +148,8 @@ final class NYCV8PreviewModel: ObservableObject {
         persist()
     }
     // Called on main. A retired session cannot overwrite its successor.
-    func persist(checkpoint next:V8ObserverCheckpoint?=nil,scope:UInt64?=nil) {
+    func persist(checkpoint next:V8ObserverCheckpoint?=nil,scope:UInt64?=nil,
+                 mobilityFence:V15MobilityCheckpointFence?=nil) {
         guard UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,scope.map({journal.accepts($0)}) ?? true else{return}
         let snapshot=journal.snapshot()
         phaseLabel=snapshot.phase.rawValue
@@ -157,15 +158,20 @@ final class NYCV8PreviewModel: ObservableObject {
             UserDefaults.standard.set(bytes,forKey:Self.journalKey)
         }
         if let next,next.valid,next.schema==1,!next.parkedRoads.contains(where:{$0.roadFamily != 0}),let bytes=try? JSONEncoder().encode(next) {
+            lock.lock();defer{lock.unlock()}
+            guard mobility.checkpointFence.accepts(mobilityFence) else{return}
             UserDefaults.standard.set(bytes,forKey:Self.checkpointKey)
         }
     }
     // Main-thread receipt admission; disk work stays on the bounded serial store.
-    func persistV3(_ state:V12CheckpointState,receipt:V8RuntimeJournal.GPUReceipt){
+    func persistV3(_ state:V12CheckpointState,receipt:V8RuntimeJournal.GPUReceipt,
+                   mobilityFence:V15MobilityCheckpointFence?=nil){
         guard Self.candidateEnabled,UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,journal.accepts(receipt.epoch) else{return}
         if !state.valid{
             journal.record("checkpointV3","invalid snapshot: observer=\(state.observer.valid) actors=\(state.actors?.valid ?? false) motion=\(state.motion?.valid ?? false) mode=\(state.mode)")
         }
+        lock.lock();defer{lock.unlock()}
+        guard mobility.checkpointFence.accepts(mobilityFence) else{return}
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
@@ -327,10 +333,40 @@ final class NYCV8PreviewModel: ObservableObject {
     private var passengerOccupied=false
     @Published private(set) var passengerView:V15PassengerViewState = .disabled
 
+    // For the existing serialized SimulationHost only. No new scene owner.
+    func claimParkedVehicle(registry:inout V15ParkingRegistry,entry:V15ParkingMobilityBridge.Entry,
+                            visitor:V15ParkingVisitor,current:V15ParkingMobilityBridge.World)throws->V15ExternalMobilityOwner{
+        lock.lock();defer{lock.unlock()}
+        guard !interiorOccupied,!passengerOccupied,!passengerTransaction,
+              passengerRequest==nil,interiorRequest==nil,interiorProbeRequest==nil else{
+            throw V15ParkingMobilityBridge.Fault.playerBusy
+        }
+        let owner=try V15ParkingMobilityBridge.claim(registry:&registry,mobility:&mobility,
+            entry:entry,visitor:visitor,current:current)
+        mobilityDeadline.clear()
+        return owner
+    }
+    func rollbackParkedVehicle(registry:inout V15ParkingRegistry,owner:V15ExternalMobilityOwner,
+                               current:V15ParkingMobilityBridge.World)throws{
+        lock.lock();defer{lock.unlock()}
+        try V15ParkingMobilityBridge.rollback(registry:&registry,mobility:&mobility,owner:owner,current:current)
+    }
+    func returnParkedVehicle(registry:inout V15ParkingRegistry,exit:V15ParkingMobilityBridge.Exit,
+                             current:V15ParkingMobilityBridge.World)throws{
+        lock.lock();defer{lock.unlock()}
+        try V15ParkingMobilityBridge.returnRide(registry:&registry,mobility:&mobility,exit:exit,current:current)
+    }
+    func retireParkingWorld(registry:inout V15ParkingRegistry){
+        lock.lock();defer{lock.unlock()}
+        V15ParkingMobilityBridge.invalidate(registry:&registry,mobility:&mobility)
+        passengerRequest=nil;interiorRequest=nil;interiorProbeRequest=nil
+        if mobility.externalRecoveryRequired{mobilityDeadline.clear()}
+    }
+
     func requestPassengerAction(){
         guard V15PassengerPilot.enabled else{return}
         lock.lock();defer{lock.unlock()}
-        guard mobility.active == .walk,mobility.pending==nil,!interiorOccupied,!passengerTransaction else{return}
+        guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,!interiorOccupied,!passengerTransaction else{return}
         interiorRequest=nil
         passengerRequest=mobility.generation
         mobility.release()
@@ -340,7 +376,7 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock();defer{lock.unlock()}
         guard let request=passengerRequest else{return false}
         passengerRequest=nil
-        guard request==generation,mobility.generation==generation,
+        guard mobility.legacyControlsAllowed,request==generation,mobility.generation==generation,
               mobility.active == .walk,mobility.pending==nil,
               !interiorOccupied,!passengerTransaction else{return false}
         passengerTransaction=true
@@ -370,7 +406,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func requestInteriorProbeDoor(){
         guard interiorGPUProbeEnabled else{return}
         lock.lock();defer{lock.unlock()}
-        guard interiorOccupied,mobility.active == .walk,mobility.pending==nil else{return}
+        guard mobility.legacyControlsAllowed,interiorOccupied,mobility.active == .walk,mobility.pending==nil else{return}
         interiorProbeRequest=mobility.generation;mobility.release()
     }
     func takeInteriorProbeDoor(generation:UInt64)->Bool{
@@ -378,7 +414,7 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock();defer{lock.unlock()}
         guard let request=interiorProbeRequest else{return false}
         interiorProbeRequest=nil
-        return request==generation && mobility.generation==generation && interiorOccupied && mobility.active == .walk && mobility.pending==nil
+        return mobility.legacyControlsAllowed && request==generation && mobility.generation==generation && interiorOccupied && mobility.active == .walk && mobility.pending==nil
     }
     func publishInteriorGPUProbe(room:Int,sourceTriangles:Int,receipt:V8RuntimeJournal.GPUReceipt){
         guard interiorGPUProbeEnabled,journal.accepts(receipt.epoch) else{return}
@@ -400,18 +436,18 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var indoorNotice:String?
     func requestInteriorAction(portalID:String?=nil,lodgingToken:String?=nil){
         lock.lock();defer{lock.unlock()}
-        guard mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction else{return}
+        guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction else{return}
         passengerRequest=nil;interiorRequest=V15InteriorActionIntent(generation:mobility.generation,portalID:portalID,lodgingToken:lodgingToken);mobility.release()
     }
     func takeInteriorAction(generation:UInt64)->V15InteriorActionIntent?{
         lock.lock();defer{lock.unlock()}
         guard let request=interiorRequest else{return nil}
         interiorRequest=nil
-        return request.generation==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil ? request:nil
+        return mobility.legacyControlsAllowed && request.generation==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil ? request:nil
     }
     func commitInteriorAction(generation:UInt64,occupied:Bool)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard mobility.generation==generation,mobility.active == .walk,mobility.pending==nil else{return false}
+        guard mobility.legacyControlsAllowed,mobility.generation==generation,mobility.active == .walk,mobility.pending==nil else{return false}
         interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
     private var domainReceipts=V13DomainReceiptGate()
@@ -734,7 +770,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func requestMode(_ mode: V10MobilityMode,roadFamily:UInt32?=nil) {
         rejectedMode=nil
         lock.lock()
-        guard !interiorOccupied,!passengerOccupied,!passengerTransaction else{lock.unlock();return}
+        guard mobility.legacyControlsAllowed,!interiorOccupied,!passengerOccupied,!passengerTransaction else{lock.unlock();return}
         if let family=roadFamily{
             guard mode == .sedan,V15RoadSelection(requested:family,parked:nil,fallback:0).admitted(mask:roadFamilyMask) else{
                 lock.unlock();mobilityStatus="Selected road model is not available";rejectedMode=mode;return
@@ -832,17 +868,17 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock();passengerRequest=nil;interiorRequest=nil;mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus="";rejectedMode=nil
     }
-    func resetLook() { lock.lock(); mobility.look=0;mobility.resetViewPitch(); lock.unlock() }
+    func resetLook() { lock.lock(); defer{lock.unlock()};guard mobility.legacyControlsAllowed else{return};mobility.look=0;mobility.resetViewPitch() }
     func lookDelta(_ delta: Float,pitch:Float=0, mode: V10MobilityMode) {
         lock.lock(); defer { lock.unlock() }
-        guard mobility.active == mode, mobility.pending == nil, delta.isFinite,pitch.isFinite else { return }
+        guard mobility.legacyControlsAllowed,mobility.active == mode, mobility.pending == nil, delta.isFinite,pitch.isFinite else { return }
         mobility.pitchDelta(pitch)
         if mode == .orbit || mode == .walk { mobility.yaw = (mobility.yaw + delta).remainder(dividingBy:2 * .pi) }
         else { mobility.look = max(-1.55,min(1.55,mobility.look + delta)) }
     }
     func togglePerspective() {
         lock.lock()
-        if mobility.active != .orbit && mobility.pending == nil { mobility.firstPerson.toggle() }
+        if mobility.legacyControlsAllowed && mobility.active != .orbit && mobility.pending == nil { mobility.firstPerson.toggle() }
         let next=mobility.firstPerson
         lock.unlock()
         firstPerson=next
@@ -4164,14 +4200,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")
                         journal.record("environment","\(timeMode.rawValue) weather=\(weatherPhase) rain=\(weatherUniform.y) cloud=\(weatherUniform.z) retainedWater=\(weatherUniform.w) lamps=\(lampCount)")
                         journal.record("frame","cpu=\(cpuMS) gpu=\(gpuMS) cache=\(cpuBytes) buffers=\(reportedGPUBytes) visible=\(boroughVisible)/\(boroughCount) pressure=\(pressureLevel)")}
-                    let safeCheckpoint:V8ObserverCheckpoint? = !frame.roadTrialUnsaved && !frame.passenger.aboard && !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
+                    let safeCheckpoint:V8ObserverCheckpoint? = frame.mobilityFence.allowed && !frame.roadTrialUnsaved && !frame.passenger.aboard && !self.libertyCapture && resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)) && journal.snapshot().phase != .suspended && journal.snapshot().phase != .failed ? savedObserver:nil
                     let continuation=safeCheckpoint != nil ? frame.continuation:nil
                     DispatchQueue.main.async{[weak model=self.model] in
                         if resourcesReady && issue==nil{model?.publishRenderedWeather(weatherPhase,epoch:frameEpoch)}
                         // The full atomic V3 state owns road-family identity.
                         // Never publish an observer-only record for that fleet.
-                        model?.persist(checkpoint:continuation?.requiresRoadPack == true ? nil:safeCheckpoint,scope:frameEpoch)
-                        if let continuation{model?.persistV3(continuation,receipt:receipt)}
+                        model?.persist(checkpoint:continuation?.requiresRoadPack == true ? nil:safeCheckpoint,scope:frameEpoch,mobilityFence:frame.mobilityFence)
+                        if let continuation{model?.persistV3(continuation,receipt:receipt,mobilityFence:frame.mobilityFence)}
                     }
                 }
                 if shouldReport {
@@ -4374,8 +4410,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.persist(checkpoint:frame.roadTrialUnsaved || frame.continuation?.requiresRoadPack == true ? nil:observer,scope:epoch)
-                    if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt)}
+                    model.persist(checkpoint:!frame.mobilityFence.allowed || frame.roadTrialUnsaved || frame.continuation?.requiresRoadPack == true ? nil:observer,scope:epoch,mobilityFence:frame.mobilityFence)
+                    if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt,mobilityFence:frame.mobilityFence)}
                 }
             }
             if publish{
