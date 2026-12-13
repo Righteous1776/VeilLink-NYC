@@ -13,3 +13,7 @@ Integration dependencies:
 - Keep the fixed placement/refresh logic independent from vehicle dynamics. No primary-world fallback proxies, no remote menu spawning, no IPA.
 
 Regression fixtures are synthetic game coordinates and never represent final placements. Current status: registry and normal-menu removal implemented; actual world placement, native rendering, entry/exit and device validation remain open.
+
+## Batch 01 ↔ Batch 03 coordination
+
+Owner authorized cross-batch coordination. Shared handoff: [GitHub issue #22](https://github.com/Righteous1776/VeilLink-NYC/issues/22). Batch 01 retains terrain and road ownership; Batch 03 consumes verified expansion identifiers, ground/clearance and runtime admission evidence without blocking either lane. The 110-cell terrain, 29-cell native extension and outer-road candidates have verified source checks; composed primary-world activation remains a distinct gate. Parking lifecycle CI 49116204505 passed. Await Batch 01's explicit interface/evidence response in the issue; do not infer delivery or agent receipt merely from issue creation.
