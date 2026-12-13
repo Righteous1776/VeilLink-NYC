@@ -16,6 +16,15 @@ struct V15PlayPanel: View {
     @State private var expandedTour: String?
     @State private var showCancel = false
     @State private var aerospaceLab = false
+    // Retain the prior scene solely as an explicit developer diagnostic.
+    // Normal gameplay must use world-owned parked vehicle instances.
+    private var aerospaceDiagnostic: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--nyc-v15-aerospace-diagnostic")
+        #else
+        false
+        #endif
+    }
     @State private var focus = V15TourPadFocus()
     @State private var padCancelArmed = false
 
@@ -77,7 +86,7 @@ struct V15PlayPanel: View {
         }
         .onAppear { reconcileFocus() }
         .fullScreenCover(isPresented:$showRailDistrict){
-            if aerospaceLab { V15AerospacePanel(chinese:chinese) }
+            if aerospaceLab && aerospaceDiagnostic { V15AerospacePanel(chinese:chinese) }
             else { V15RailPanel(chinese:chinese) }
         }
         .confirmationDialog(tr("Cancel current exploration?", "取消当前探索？"),
@@ -110,6 +119,7 @@ struct V15PlayPanel: View {
             else { close() }
             return
         }
+        if key == .aerospace && !aerospaceDiagnostic { return }
         if key == .rail || key == .aerospace {
             padCancelArmed = false
             aerospaceLab = key == .aerospace
@@ -152,7 +162,7 @@ struct V15PlayPanel: View {
 
     private var padHelp: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort · Options Aerospace", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序 · Options 航空航天"))
+            Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序"))
             if padCancelArmed {
                 Text(tr("Press X again to cancel tour; B to keep it.", "再按 X 取消探索；B 保留探索。"))
                     .foregroundColor(.orange)
@@ -189,10 +199,12 @@ struct V15PlayPanel: View {
                     .foregroundColor(accent)
                     .accessibilityIdentifier("nyc.v15.play.balance")
             }
-            Button{aerospaceLab=true;showRailDistrict=true}label:{
-                Image(systemName:"airplane").padding(8)
-            }.buttonStyle(.bordered).accessibilityLabel(tr("Aerospace lab","航空航天试验区"))
-                .accessibilityIdentifier("nyc.v15.aerospace.open")
+            if aerospaceDiagnostic {
+                Button{aerospaceLab=true;showRailDistrict=true}label:{
+                    Image(systemName:"airplane").padding(8)
+                }.buttonStyle(.bordered).accessibilityLabel(tr("Aerospace diagnostic","航空航天诊断"))
+                    .accessibilityIdentifier("nyc.v15.aerospace.open")
+            }
             Button{aerospaceLab=false;showRailDistrict=true}label:{
                 Label(tr("Rail lab","铁路试验区"),systemImage:"tram.fill")
                     .font(.caption.bold()).padding(8)
