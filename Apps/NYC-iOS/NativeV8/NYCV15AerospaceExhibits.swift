@@ -162,7 +162,7 @@ enum V15ExhibitCamera: String, CaseIterable, Identifiable {
             node.position = SCNVector3(x, y, z)
             floor.addChildNode(node)
         }
-        for direction: Float in [-1, 1] {
+        for direction in [Float(-1), Float(1)] {
             strip(x: direction*Float(display), z: 0, width: 0.07, length: display*2, y: 0.015)
             strip(x: 0, z: direction*Float(display), width: display*2, length: 0.07, y: 0.015)
             strip(x: direction*Float(half-0.05), z: 0, width: 0.10, length: half*2, y: 0.015)
@@ -274,6 +274,7 @@ struct V15AerospaceExhibitView: UIViewRepresentable {
     private var previous = Set<Int>()
     private var lastTime: Double?
     private var lastDrag = CGSize.zero
+    private var dragging = false
 
     func open() {
         renderer.install(exhibit)
@@ -287,6 +288,7 @@ struct V15AerospaceExhibitView: UIViewRepresentable {
         previous.removeAll()
         lastTime = nil
         lastDrag = .zero
+        dragging = false
         held.removeAll()
         walk.setPaused(!value || !walking)
         walk.release()
@@ -357,6 +359,10 @@ struct V15AerospaceExhibitView: UIViewRepresentable {
     }
 
     func drag(_ translation: CGSize) {
+        if !dragging {
+            dragging = true
+            if held.isEmpty { walk.release() }
+        }
         let dx = Double(translation.width - lastDrag.width)
         let dy = Double(translation.height - lastDrag.height)
         lastDrag = translation
@@ -368,7 +374,12 @@ struct V15AerospaceExhibitView: UIViewRepresentable {
         previous.removeAll()
     }
 
-    func endDrag() { lastDrag = .zero }
+    func endDrag() {
+        lastDrag = .zero
+        dragging = false
+        armed = false
+        previous.removeAll()
+    }
     func zoom(_ amount: Double) { renderer.zoom(amount) }
 
     private func step(_ delta: Int) {
@@ -390,6 +401,7 @@ struct V15AerospaceExhibitView: UIViewRepresentable {
             updateWalk()
             return false
         }
+        if dragging { return false }
         let controllers = GCController.controllers().filter { $0.extendedGamepad != nil }
         guard let controller = controllers.first(where: { ObjectIdentifier($0) == controllerID }) ?? controllers.first,
               let pad = controller.extendedGamepad else {
