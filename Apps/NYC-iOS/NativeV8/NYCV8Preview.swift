@@ -1344,8 +1344,8 @@ private struct NYCV8SessionScreen: View {
                 V15RideWheelOverlay(state:rideWheel,chinese:language == .simplifiedChinese,
                     controller:wheelController,active:mode).zIndex(20)
             }
-            // Thumb reach, above the right-side gas/brake controls. Keep
-            // this recognizer mounted and hittable for the complete hold.
+            // Lower-right of the left movement stick. Keep the recognizer
+            // mounted and hittable for the complete hold.
             if !controllerModeActive || (rideWheel.open && !wheelController){
                 ZStack{
                     Circle().fill(Color.black.opacity(0.64))
@@ -1356,8 +1356,9 @@ private struct NYCV8SessionScreen: View {
                     }.foregroundColor(rideWheel.open ? .yellow:.white)
                     V15RideHoldButton(chinese:language == .simplifiedChinese,
                         enabled:wheelEligible,action:rideTouch)
-                }.frame(width:48,height:48)
-                 .position(x:max(58,geometry.size.width-112),y:max(60,min(geometry.size.height-94,geometry.size.height*0.60)))
+                }.frame(width:V10HUDLayout.rideButtonSize,height:V10HUDLayout.rideButtonSize)
+                 .position(x:layout.rideButtonCenter(width:geometry.size.width,height:geometry.size.height).x,
+                           y:layout.rideButtonCenter(width:geometry.size.width,height:geometry.size.height).y)
                  .opacity(wheelEligible ? 1:0)
                  .allowsHitTesting(wheelEligible)
                  .zIndex(21)
@@ -2206,7 +2207,8 @@ private struct NYCV8SessionScreen: View {
         let inputContext:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         if novaLastContext != inputContext{model.resetNovaEvents();controllerEdges.reset();model.resetNovaEvents();novaLastContext=inputContext}
         let tuning=novaScenes.apply(novaTuning,mode:mode,photo:inputContext == .photo)
-        let input=(inputContext == .gameplay || inputContext == .photo ? tuning:novaTuning).condition(novaCalibrationActive ? novaCalibration.correct(raw):raw,radial:novaCalibrationActive)
+        let calibrated=novaCalibrationActive ? novaCalibration.correct(raw):raw
+        let input=(inputContext == .gameplay || inputContext == .photo ? tuning:novaTuning).condition(calibrated,radial:novaCalibrationActive)
         model.updateNovaLight(controller,mode:mode,enabled:novaLightEnabled,active:controllerModeActive && inputContext == .gameplay)
         if settingsOpen && (controllerDiagnostics || consoleGroupIndex>=6){
             if controllerReadout != raw{controllerReadout=raw}
@@ -2245,10 +2247,10 @@ private struct NYCV8SessionScreen: View {
                 closeRideWheel();return
             }
             switch hold{
-            case .opened:openRideWheel(controller:true);rideWheel.aim(x:raw.rx,y:raw.ry)
-            case .holding:if wheelController{rideWheel.aim(x:raw.rx,y:raw.ry)}
+            case .opened:openRideWheel(controller:true);rideWheel.aim(x:calibrated.rx,y:calibrated.ry)
+            case .holding:if wheelController{rideWheel.aim(x:calibrated.rx,y:calibrated.ry)}
             case .released:
-                if wheelController{rideWheel.aim(x:raw.rx,y:raw.ry);finishRideWheel()}
+                if wheelController{rideWheel.aim(x:calibrated.rx,y:calibrated.ry);finishRideWheel()}
             case .cancelled:if wheelController{closeRideWheel()}else{resetInput()}
             default:break
             }

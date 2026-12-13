@@ -983,6 +983,8 @@ struct V15RideWheel:Equatable{
     static let touchDead=18.0
     static let touchFull=62.0
     static let stickDead=0.38
+    // Small angular hysteresis avoids flicker between adjacent wedges.
+    static let sectorHysteresis=4.0*Double.pi/180
     static let other:[V15RideWheelItem]=[.init(mode:.motorcycle,family:nil),.init(mode:.bicycle,family:nil),
         .init(mode:.walk,family:nil),.init(mode:.orbit,family:nil),.init(mode:.helicopter,family:nil)]
     var selected:V15RideWheelItem?{highlighted.flatMap{items.indices.contains($0) ? items[$0]:nil}}
@@ -1011,19 +1013,37 @@ struct V15RideWheel:Equatable{
         let a=Double(index)*2*Double.pi/Double(count)
         return SIMD2(sin(a)*radius,-cos(a)*radius)
     }
+    private mutating func clearAim(){
+        pointer = .zero
+        highlighted=nil
+    }
     private mutating func update(x:Double,y:Double,dead:Double,full:Double){
-        guard open,x.isFinite,y.isFinite,full>dead else{return}
+        guard open else{return}
+        guard x.isFinite,y.isFinite,full>dead else{clearAim();return}
         let length=hypot(x,y)
-        guard length.isFinite else{return}
+        guard length.isFinite else{clearAim();return}
         let scale=length>0 ? min(1,length/full)/length:0
         pointer=SIMD2(x*scale,y*scale)
-        highlighted=Self.sector(x:x,y:y,count:items.count,dead:dead)
+        guard let next=Self.sector(x:x,y:y,count:items.count,dead:dead) else{
+            highlighted=nil;return
+        }
+        if let current=highlighted,current != next,items.indices.contains(current){
+            let angle=atan2(x,-y)
+            let center=Double(current)*2*Double.pi/Double(items.count)
+            let distance=abs(atan2(sin(angle-center),cos(angle-center)))
+            let halfWidth=Double.pi/Double(items.count)
+            if distance<=halfWidth+Self.sectorHysteresis{return}
+        }
+        highlighted=next
     }
     mutating func touch(x:Double,y:Double){
         update(x:x,y:y,dead:Self.touchDead,full:Self.touchFull)
     }
     mutating func aim(x:Double,y:Double){
-        guard open,x.isFinite,y.isFinite else{return}
+        guard open else{return}
+        guard x.isFinite,y.isFinite,hypot(x,y).isFinite else{
+            clearAim();neutralRequired=true;return
+        }
         if neutralRequired{
             if hypot(x,y)<0.22{neutralRequired=false}
             return

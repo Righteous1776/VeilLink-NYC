@@ -28,6 +28,16 @@ struct V10HUDLayout {
     var minimumBottomWidth:Double {stick+modeWidth+2*pedalWidth+18+4*spacing+2*padding}
     // Symmetric flight controls use the existing safe-area footprint; no
     // tall pedal row or floating yaw button strip is needed.
+    // The single wheel launcher is adjacent to the lower-right edge of
+    // the movement stick, not over the independent gas/brake or flight axes.
+    static let rideButtonSize:Double=48
+    func rideButtonCenter(width:Double,height:Double)->SIMD2<Double>{
+        let half=Self.rideButtonSize/2
+        let preferredX=padding+stick+spacing+half
+        let preferredY=height-spacing-half
+        return SIMD2(max(half,min(width-half,preferredX)),
+                     max(half,min(height-half,preferredY)))
+    }
     var flightStick:Double{stick}
     var minimumFlightBottomWidth:Double{2*flightStick+modeWidth+4*spacing+2*padding}
 }

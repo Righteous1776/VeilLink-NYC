@@ -528,3 +528,48 @@ do{
     precondition(hold.poll(held:true,now:4,eligible:true) == .idle)
     print("V15 single hold wheel geometry, finger mapping, stick neutral, owned lock, hold timing and cancel PASS")
 }
+
+
+// Adjacent wedge stability and malformed final sample rejection.
+do{
+    var wheel=V15RideWheel()
+    func point(_ degrees:Double,_ radius:Double)->SIMD2<Double>{
+        let a=degrees*Double.pi/180
+        return SIMD2(sin(a)*radius,-cos(a)*radius)
+    }
+    for count in 6...11{
+        let admitted=(1..<count-5).map{UInt32($0)}
+        wheel.begin(admitted:admitted)
+        let n=Double(wheel.items.count)
+        let boundary=180/n
+        let first=point(0,62)
+        wheel.touch(x:first.x,y:first.y)
+        check(wheel.highlighted==0,"initial wedge")
+        for delta in [-1.0,1,-2,2,0]{
+            let p=point(boundary+delta,62)
+            wheel.touch(x:p.x,y:p.y)
+            check(wheel.highlighted==0,"boundary jitter does not change wedge")
+        }
+        let next=point(boundary+5,62)
+        wheel.touch(x:next.x,y:next.y)
+        check(wheel.highlighted==1,"intentional crossing selects next wedge")
+        let seam=point(-boundary-5,62)
+        wheel.touch(x:first.x,y:first.y)
+        wheel.touch(x:seam.x,y:seam.y)
+        check(wheel.highlighted==wheel.items.count-1,"negative angle seam wraps")
+        wheel.touch(x:Double.nan,y:0)
+        check(wheel.selected==nil && wheel.pointer == .zero && wheel.release()==nil,"invalid final touch cannot commit stale selection")
+    }
+    wheel.begin(admitted:[1,2,3,4,5])
+    wheel.aim(x:0,y:0)
+    wheel.aim(x:0,y:1)
+    check(wheel.highlighted==0,"controller selected")
+    wheel.aim(x:Double.infinity,y:0)
+    check(wheel.selected==nil && wheel.pointer == .zero,"invalid controller input clears")
+    wheel.aim(x:0,y:1)
+    check(wheel.selected==nil,"invalid input requires fresh neutral")
+    wheel.aim(x:0,y:0)
+    wheel.aim(x:0,y:1)
+    check(wheel.release()?.family==0,"neutral rearms valid selection")
+    print("V15 wheel boundary hysteresis and invalid-input regression PASS")
+}
