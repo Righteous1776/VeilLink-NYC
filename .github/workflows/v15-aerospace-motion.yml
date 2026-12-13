@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/v15-aerospace-motion.yml'
       - 'Tools/CI/stage-v15-aerospace-preview.mjs'
+      - 'Tools/CI/verify-v15-aerospace-preview.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
       - 'Tests/Native/AerospaceMotionHarness/**'
 permissions:
@@ -37,6 +38,15 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node Tools/CI/stage-v15-aerospace-preview.mjs Build/V15SceneConverted/V15Scenes Build/V15AerospacePreview
+      - run: node Tools/CI/stage-v15-aerospace-preview.mjs Build/V15SceneConverted/V15Scenes Build/V15AerospaceExhibits exhibits
+      - run: |
+          python3 Tools/CI/verify-v15-aerospace-preview.py Build/V15AerospacePreview
+          python3 Tools/CI/verify-v15-aerospace-preview.py Build/V15AerospaceExhibits exhibits
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Aerospace-Exhibits
+          path: Build/V15AerospaceExhibits/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Aerospace-Preview
