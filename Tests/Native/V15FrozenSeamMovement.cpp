@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <queue>
@@ -240,6 +241,146 @@ void drivePrimaryDistrict(const std::filesystem::path& root, bool uphill){
     }
     throw std::runtime_error("primary sedan failed to traverse block");
 }
+// Stress the same real surveyed block used by the first-person review.
+// No teleport between legs: observer, walking clock, support and obstacles
+// remain live while isolated map nodes are prepared, transferred and retired.
+std::set<Key> halo(Key center){
+    std::set<Key> out;
+    for(int x=-1;x<=1;++x)for(int z=-1;z<=1;++z)
+        out.insert({center.first+x,center.second+z});
+    return out;
+}
+uint64_t cellCapacity(NYCWorld* w,Key key){
+    const auto r=nyc_world_physics_memory(w,key.first,key.second);
+    require(r.present&&r.groundCount>0,"streaming capacity receipt");
+    return r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes;
+}
+uint64_t capacityOf(NYCWorld* w,const std::set<Key>& ids){
+    uint64_t total=0;
+    for(auto key:ids)total+=cellCapacity(w,key);
+    return total;
+}
+std::vector<Key> difference(const std::set<Key>& a,const std::set<Key>& b){
+    std::vector<Key> out;
+    std::set_difference(a.begin(),a.end(),b.begin(),b.end(),std::back_inserter(out));
+    return out;
+}
+Key observerCell(NYCWorld* w){
+    const auto p=nyc_world_stats(w);
+    return {int(std::floor(p.x/64)),int(std::floor(p.z/64))};
+}
+void stressPrimaryTransfers(const std::filesystem::path& root){
+    constexpr int legs=6;
+    constexpr uint64_t limit=128ull*1024*1024;
+    const Key north{0,0},south{0,-1};
+    auto live=worldAt({5,50});
+    auto* w=live.get();
+    auto center=north;
+    auto resident=halo(center);
+    const auto northern=resident,southern=halo(south);
+    std::set<Key> unionCells=northern;
+    unionCells.insert(southern.begin(),southern.end());
+    for(auto key:resident)install(w,load(root,key));
+    const auto initialCapacity=capacityOf(w,resident);
+    auto peak=initialCapacity;
+    nyc_world_reset_walk(w,0);
+    unsigned transfers=0,retirements=0,ticks=0;
+    double distance=0,maxStep=0,previousHeight=0;
+    require(nyc_world_actor_ground(w,5,50,&previousHeight)==2,"streaming spawn ground");
+    std::map<Key,uint64_t> stableCapacity;
+    for(auto key:resident)stableCapacity[key]=cellCapacity(w,key);
+
+    for(int leg=0;leg<legs;++leg){
+        const bool outbound=leg%2==0;
+        const auto target=outbound?south:north;
+        const auto next=halo(target);
+        const auto incoming=difference(next,resident),outgoing=difference(resident,next);
+        require(incoming.size()==3&&outgoing.size()==3,"streaming delta cardinal");
+        const double endZ=outbound?-22:50;
+        const double dz=outbound?-1:1;
+        World staging(nullptr,nyc_world_destroy);
+        bool switched=false,finished=false;
+        uint64_t stagedCapacity=0;
+        for(int frame=0;frame<1800;++frame){
+            auto before=nyc_world_stats(w);
+            if(!staging&&!switched&&std::abs(before.z)<=12){
+                // Worker simulation uses a distinct world. Check the live
+                // receipt is unchanged while the entering cells are built.
+                const auto oldCapacity=capacityOf(w,resident);
+                staging=worldAt({0,0});
+                for(auto key:incoming){
+                    const auto measured=install(staging.get(),load(root,key));
+                    stagedCapacity+=measured;
+                    require(!nyc_world_physics_memory(w,key.first,key.second).present,"staged leak");
+                    if(stableCapacity.contains(key))
+                        require(stableCapacity.at(key)==measured,"staged capacity drift");
+                    else stableCapacity[key]=measured;
+                }
+                require(oldCapacity==capacityOf(w,resident),"worker mutated live residency");
+                peak=std::max(peak,oldCapacity+stagedCapacity);
+                require(peak<=limit,"native overlap capacity");
+                // Rejected multi-key transfer must not consume any node.
+                const int32_t bad[]={incoming[0].first,incoming[0].second,center.first,center.second};
+                require(!nyc_world_transfer_surveyed_cells(w,staging.get(),bad,2),"invalid transfer admitted");
+                require(!nyc_world_physics_memory(w,incoming[0].first,incoming[0].second).present&&
+                        cellCapacity(staging.get(),incoming[0])==stableCapacity.at(incoming[0]),
+                        "failed transfer mutated either world");
+            }
+            nyc_world_walk_step(w,0,dz,1.0/60);
+            ++ticks;
+            auto after=nyc_world_stats(w);
+            double height=0;
+            require(nyc_world_actor_ground(w,after.x,after.z,&height)==2&&
+                    nyc_world_walk_stats(w).ready,"streaming actor support");
+            maxStep=std::max(maxStep,std::abs(height-previousHeight));
+            previousHeight=height;
+            distance+=std::hypot(after.x-before.x,after.z-before.z);
+            require(std::abs(after.x-5)<.01&&maxStep<=.350001,"streaming path drift or step");
+            if(!switched&&observerCell(w)==target){
+                require(bool(staging),"crossing before isolated prepare");
+                std::vector<int32_t> coords;
+                for(auto key:incoming){coords.push_back(key.first);coords.push_back(key.second);}
+                require(nyc_world_transfer_surveyed_cells(w,staging.get(),coords.data(),uint32_t(incoming.size())),
+                        "surveyed halo transfer");
+                for(auto key:incoming){
+                    require(!nyc_world_physics_memory(staging.get(),key.first,key.second).present,
+                            "staging node not consumed");
+                    require(cellCapacity(w,key)==stableCapacity.at(key),"transfer capacity changed");
+                }
+                for(auto key:outgoing){
+                    nyc_world_remove_physics_cell(w,key.first,key.second);
+                    require(!nyc_world_physics_memory(w,key.first,key.second).present,"retired node leaked");
+                }
+                transfers+=unsigned(incoming.size());retirements+=unsigned(outgoing.size());
+                staging.reset();resident=next;center=target;switched=true;
+                for(auto key:unionCells){
+                    const bool present=nyc_world_physics_memory(w,key.first,key.second).present!=0;
+                    require(present==resident.contains(key),"committed halo census");
+                }
+                double post=0;
+                require(nyc_world_actor_ground(w,after.x,after.z,&post)==2&&
+                        std::abs(post-height)<.000001,"publication ground discontinuity");
+                peak=std::max(peak,capacityOf(w,resident));
+            }
+            if((outbound&&after.z<=endZ)||(!outbound&&after.z>=endZ)){
+                require(switched&&center==target&&observerCell(w)==target,"leg did not commit");
+                finished=true;break;
+            }
+        }
+        require(finished,"streaming route timeout");
+        std::cout<<"PRIMARY STREAM LEG "<<leg+1<<" center="<<center.first<<","<<center.second
+                 <<" resident=9 nativeBytes="<<capacityOf(w,resident)<<" transferred="<<transfers
+                 <<" retired="<<retirements<<"\n";
+    }
+    require(center==north&&resident==northern&&transfers==18&&retirements==18,
+            "round-trip publication census");
+    require(capacityOf(w,resident)==initialCapacity&&distance>=431.9,"round-trip memory or distance");
+    std::cout<<"PRIMARY STREAM ROUNDTRIP PASS legs="<<legs<<" meters="<<distance
+             <<" ticks="<<ticks<<" transferred="<<transfers<<" retired="<<retirements
+             <<" maxStep="<<maxStep<<" peakNativeOverlap="<<peak
+             <<" initialNative="<<initialCapacity<<" finalNative="<<capacityOf(w,resident)<<"\n";
+}
+
 size_t largestComponent(const std::map<Key,std::set<Key>>& graph){
     std::set<Key> visited;size_t largest=0;
     for(const auto& [k,neighbors]:graph){
@@ -262,6 +403,7 @@ int main(int argc,char**argv){
         require(argc==2,"complete resource root");
         const std::filesystem::path root=argv[1];
         walkPrimaryDistrict(root);
+        stressPrimaryTransfers(root);
         drivePrimaryDistrict(root,false);
         drivePrimaryDistrict(root,true);
         std::map<Key,std::set<Key>> graph;

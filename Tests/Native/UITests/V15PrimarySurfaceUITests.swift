@@ -81,6 +81,19 @@ final class V15PrimarySurfaceUITests: XCTestCase {
                 XCTAssertGreaterThan(value,0,line)
             }
         }
+        let completed=line.components(separatedBy:" · ").first{$0.hasPrefix("Frames ")}
+        let frames=try XCTUnwrap(Int(completed?.dropFirst(7) ?? ""),line)
+        XCTAssertGreaterThan(frames,0,line)
+        let retired=line.components(separatedBy:" · ").first{$0.hasPrefix("Retired ")}
+        XCTAssertEqual(Int(retired?.dropFirst(8) ?? ""),3,line)
+        XCTAssertTrue(line.contains("IntervalP95 "),line)
+        XCTAssertTrue(line.contains("CPU P95 "),line)
+        // Attach exact completed-frame telemetry separately from pixels.
+        let metrics=XCTAttachment(string:line)
+        metrics.name=street ? "street-streaming-frame-evidence":"streaming-frame-evidence"
+        metrics.lifetime = .keepAlways
+        add(metrics)
+        print("PRIMARY_STREAM_EVIDENCE "+line)
         attach(app,name:street ? "streaming-street-actual-cross":"streaming-actual-cross")
     }
 
