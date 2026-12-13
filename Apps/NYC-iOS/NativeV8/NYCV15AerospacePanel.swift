@@ -163,6 +163,7 @@ struct V15AerospaceSceneView: UIViewRepresentable {
     @Published private(set) var connected = false
     @Published private(set) var sourceReady = false
     @Published private(set) var sourceStatus = ""
+    @Published private(set) var exhibitRequested = false
     let renderer = V15AerospaceScene()
     private var motion = V15AerospaceMotion()
     private var active = false
@@ -206,6 +207,16 @@ struct V15AerospaceSceneView: UIViewRepresentable {
         sourceStatus = renderer.sourceStatus
         motion.setPaused(!active || userPaused || !sourceReady)
         publish()
+    }
+
+    func requestExhibits() {
+        setActive(false)
+        exhibitRequested = true
+    }
+
+    func returnFromExhibits(active: Bool) {
+        exhibitRequested = false
+        setActive(active)
     }
 
     private func resetInput() {
@@ -272,7 +283,7 @@ struct V15AerospaceSceneView: UIViewRepresentable {
         guard !touchOwned else { return }
         var keys = Set<Int>()
         for (i, pressed) in [pad.buttonB.isPressed, pad.buttonMenu.isPressed,
-                             pad.leftShoulder.isPressed, pad.rightShoulder.isPressed].enumerated()
+                             pad.leftShoulder.isPressed, pad.rightShoulder.isPressed, pad.buttonX.isPressed].enumerated()
             where pressed { keys.insert(i) }
         let input = V15AerospaceInput(drive: Double(pad.rightTrigger.value),
                                      slow: Double(pad.leftTrigger.value),
@@ -287,6 +298,7 @@ struct V15AerospaceSceneView: UIViewRepresentable {
         if keys.count == 1 && edges.count == 1 {
             if edges.contains(0) { exitRequested = true; resetInput(); return }
             if edges.contains(1) { togglePause(); return }
+            if edges.contains(4) { requestExhibits(); return }
             if edges.contains(2) || edges.contains(3) {
                 let options = V15AerospaceRide.allCases
                 let index = options.firstIndex(of: frame.ride) ?? 0
@@ -308,6 +320,7 @@ struct V15AerospacePanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = V15AerospacePanelModel()
+    @State private var showExhibits = false
     private let timer = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect()
     private func tr(_ english: String, _ zh: String) -> String { chinese ? zh : english }
 
@@ -324,6 +337,10 @@ struct V15AerospacePanel: View {
                     }
                     Spacer()
                     if model.connected { Image(systemName: "gamecontroller.fill") }
+                    Button { model.requestExhibits() } label: {
+                        Label(tr("Exhibits", "参观"), systemImage: "building.2").font(.caption2.bold())
+                            .frame(minHeight: 40)
+                    }.accessibilityIdentifier("nyc.v15.aerospace.exhibits.open")
                     Button { model.togglePause() } label: {
                         Image(systemName: model.frame.paused ? "play.fill" : "pause.fill")
                             .frame(width: 44, height: 40)
@@ -369,8 +386,8 @@ struct V15AerospacePanel: View {
                     hold("minus", tr("Slow", "减速"), .slow)
                     hold("plus", tr("Move", "前进"), .drive)
                 }
-                Text(tr("Game controls: RT move · LT slow · LS lateral · LB/RB ride · B exit",
-                        "游戏操作：RT 前进 · LT 减速 · 左摇杆横移 · LB/RB 换载具 · B 返回"))
+                Text(tr("Game controls: RT move · LT slow · LS lateral · LB/RB ride · X exhibits · B exit",
+                        "游戏操作：RT 前进 · LT 减速 · 左摇杆横移 · LB/RB 换载具 · X 参观 · B 返回"))
                     .font(.caption2).lineLimit(2)
             }
             .padding(10)
@@ -378,10 +395,20 @@ struct V15AerospacePanel: View {
         }
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("nyc.v15.aerospace.panel")
-        .onAppear { model.open(); model.setActive(phase == .active) }
+        .onAppear { model.open(); model.setActive(phase == .active && !showExhibits) }
         .onDisappear { model.setActive(false) }
-        .onChange(of: phase) { model.setActive($0 == .active) }
-        .onReceive(timer) { _ in if model.tick(ProcessInfo.processInfo.systemUptime) { dismiss() } }
+        .onChange(of: phase) { model.setActive($0 == .active && !showExhibits) }
+        .onChange(of: model.exhibitRequested) { requested in
+            if requested { showExhibits = true }
+        }
+        .fullScreenCover(isPresented: $showExhibits, onDismiss: {
+            model.returnFromExhibits(active: phase == .active)
+        }) {
+            V15AerospaceExhibitPanel(chinese: chinese, close: { showExhibits = false })
+        }
+        .onReceive(timer) { _ in
+            if !showExhibits && model.tick(ProcessInfo.processInfo.systemUptime) { dismiss() }
+        }
     }
 
     private func hold(_ symbol: String, _ title: String, _ key: V15AerospaceTouchKey) -> some View {
