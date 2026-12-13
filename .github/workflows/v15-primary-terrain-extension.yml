@@ -6,6 +6,7 @@ on:
       - 'Tools/WorldCompiler/build_v15_primary_terrain_extension.py'
       - 'Tools/WorldCompiler/test_v15_primary_terrain_extension.py'
       - '.github/workflows/v15-primary-terrain-extension.yml'
+      - 'Tests/Native/V15PrimaryTerrainExtension.cpp'
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +44,10 @@ jobs:
           github-token: ${{ github.token }}
           path: Build/Recovery
       - run: python3 Tools/WorldCompiler/build_v15_primary_terrain_extension.py Build/Elevation Build/Authority Build/Complete/complete.json Build/Recovery/worklist.json Build/ExpandedTerrain
+      - name: Independent native terrain admission
+        run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15PrimaryTerrainExtension.cpp -o /tmp/v15-extension
+          /tmp/v15-extension Build/ExpandedTerrain | tee Build/ExpandedTerrain/native-evidence.txt
       - uses: actions/upload-artifact@v4
         with:
           name: v15-primary-expanded-terrain
