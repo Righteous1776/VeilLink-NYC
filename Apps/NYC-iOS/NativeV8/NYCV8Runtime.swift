@@ -5,8 +5,8 @@ import CoreGraphics
 
 struct V12ParkedSedan: Codable, Equatable {
     let x,z,y,heading:Double
-    // Optional only for the experimental session. Older observer records
-    // decode as the ordinary sedan. Nondefault sessions are not persisted.
+    // Older observer records decode as the ordinary sedan. Nondefault
+    // families require the V3 checkpoint's exact admitted road policy.
     var family:UInt32? = nil
     var roadFamily:UInt32{family ?? 0}
     var radius:Double{
@@ -22,7 +22,7 @@ struct V12ParkedSedan: Codable, Equatable {
         x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
         abs(x)<=1_000_000 && abs(z)<=1_000_000 &&
         [UInt32(0),1,2,3,4].contains(roadFamily) &&
-        (roadFamily==0 ? (-0.1...0.5).contains(y):(-10000...10000).contains(y)) &&
+        (-10000...10000).contains(y) &&
         abs(heading)<=Double.pi+0.001
     }
 }
@@ -39,18 +39,67 @@ struct V13ParkedVehicle:Codable,Equatable {
         (mode != "helicopter" || y>=0.25)
     }
 }
+// Each admitted family owns at most one parked slot. This is a bounded
+// inventory, not an unbounded entity list; family IDs remain stable.
+struct V15ParkedRoadFleet:Equatable {
+    static let capacity=5
+    private(set) var cars:[V12ParkedSedan]
+    init(_ cars:[V12ParkedSedan]=[]){self.cars=cars.sorted{$0.roadFamily<$1.roadFamily}}
+    var valid:Bool{
+        cars.count<=Self.capacity && cars.allSatisfy{$0.valid} &&
+        Set(cars.map(\.roadFamily)).count==cars.count &&
+        cars.indices.allSatisfy{i in
+            cars.indices.allSatisfy{j in
+                j<=i || hypot(cars[i].x-cars[j].x,cars[i].z-cars[j].z)>=cars[i].radius+cars[j].radius
+            }
+        }
+    }
+    func car(_ family:UInt32)->V12ParkedSedan?{cars.first{$0.roadFamily==family}}
+    func selected(requested:UInt32?,fallback:UInt32)->UInt32{
+        if let requested{return requested}
+        return car(fallback)?.roadFamily ?? cars.first?.roadFamily ?? fallback
+    }
+    mutating func park(_ car:V12ParkedSedan)->Bool{
+        guard self.car(car.roadFamily)==nil else{return false}
+        let next=Self(cars+[car])
+        guard next.valid else{return false}
+        self=next;return true
+    }
+    @discardableResult mutating func take(_ family:UInt32)->V12ParkedSedan?{
+        guard let i=cars.firstIndex(where:{$0.roadFamily==family}) else{return nil}
+        return cars.remove(at:i)
+    }
+    func others(excluding:UInt32?)->[V12ParkedSedan]{
+        cars.filter{Optional($0.roadFamily) != excluding}
+    }
+}
 struct V8ObserverCheckpoint: Codable, Equatable {
     let schema:Int
     let x,z,yaw:Double
     let parked:V12ParkedSedan?
     let parkedVehicles:[V13ParkedVehicle]?
-    init(x:Double,z:Double,yaw:Double,parked:V12ParkedSedan?=nil,parkedVehicles:[V13ParkedVehicle]?=nil) { schema=1;self.x=x;self.z=z;self.yaw=yaw;self.parked=parked;self.parkedVehicles=parkedVehicles }
+    let additionalParkedRoads:[V12ParkedSedan]?
+    var parkedRoads:[V12ParkedSedan]{(parked.map{[$0]} ?? [])+(additionalParkedRoads ?? [])}
+    init(x:Double,z:Double,yaw:Double,parked:V12ParkedSedan?=nil,parkedVehicles:[V13ParkedVehicle]?=nil,additionalParkedRoads:[V12ParkedSedan]?=nil) {
+        schema=(additionalParkedRoads?.isEmpty == false) ? 2:1
+        self.x=x;self.z=z;self.yaw=yaw;self.parked=parked;self.parkedVehicles=parkedVehicles
+        self.additionalParkedRoads=additionalParkedRoads?.isEmpty == false ? additionalParkedRoads:nil
+    }
+    init(x:Double,z:Double,yaw:Double,roadFleet:V15ParkedRoadFleet,parkedVehicles:[V13ParkedVehicle]?=nil){
+        self.init(x:x,z:z,yaw:yaw,parked:roadFleet.cars.first,parkedVehicles:parkedVehicles,
+                  additionalParkedRoads:Array(roadFleet.cars.dropFirst()))
+    }
     var valid:Bool {
         let slots=parkedVehicles ?? []
-        guard schema==1,x.isFinite,z.isFinite,yaw.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,abs(yaw)<=Double.pi+0.001,
-              (parked?.valid ?? true),slots.count<=3,Set(slots.map{$0.mode}).count==slots.count,slots.allSatisfy({$0.valid}) else{return false}
+        let roads=parkedRoads
+        guard (schema==1 && additionalParkedRoads==nil) ||
+              (schema==2 && parked != nil && roads.count>=2) else{return false}
+        guard x.isFinite,z.isFinite,yaw.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,abs(yaw)<=Double.pi+0.001,
+              V15ParkedRoadFleet(roads).valid,
+              roads.map(\.roadFamily)==roads.map(\.roadFamily).sorted(),
+              slots.count<=3,Set(slots.map{$0.mode}).count==slots.count,slots.allSatisfy({$0.valid}) else{return false}
         var circles=slots.map{($0.x,$0.z,$0.radius)}
-        if let parked{circles.append((parked.x,parked.z,parked.radius))}
+        circles.append(contentsOf:roads.map{($0.x,$0.z,$0.radius)})
         for i in circles.indices {for j in circles.indices where j>i {
             if hypot(circles[i].0-circles[j].0,circles[i].1-circles[j].1)<circles[i].2+circles[j].2{return false}
         }}

@@ -439,7 +439,7 @@ struct V15FlightTouchAxes {
     mutating func reset(){self=Self()}
 }
 // A specific road family is part of the same immutable request generation
-// as the mobility mode. Parked ownership remains a single saved slot.
+// as the mobility mode. The simulation owns parked slots per road family.
 struct V15RoadSelection:Equatable {
     let family:UInt32
     let returning:Bool
@@ -998,6 +998,7 @@ struct V15RideWheel:Equatable{
     private(set) var pointer=SIMD2<Double>.zero
     private(set) var ownedFamily:UInt32?
     private(set) var allowsReplacement=false
+    private(set) var parkedFamilies:Set<UInt32>=[]
     private var neutralRequired=true
     static let touchDead=18.0
     static let touchFull=62.0
@@ -1015,11 +1016,16 @@ struct V15RideWheel:Equatable{
         guard allowsReplacement,let ownedFamily,let family=item.family else{return false}
         return family != ownedFamily
     }
-    mutating func begin(admitted:[UInt32],owned:UInt32?=nil,allowReplacement:Bool=false){
+    func isParked(_ item:V15RideWheelItem)->Bool{
+        guard let family=item.family else{return false}
+        return parkedFamilies.contains(family)
+    }
+    mutating func begin(admitted:[UInt32],owned:UInt32?=nil,allowReplacement:Bool=false,parked:[UInt32]=[]){
         let ids=[0]+Set(admitted.filter{(1...5).contains($0)}).sorted()
         items=ids.map{.init(mode:.sedan,family:$0)}+Self.other
         ownedFamily=owned
         allowsReplacement=allowReplacement
+        parkedFamilies=Set(parked).intersection(Set(ids))
         highlighted=nil;pointer = .zero;open=true;neutralRequired=true
     }
     mutating func cancel(){self=Self()}

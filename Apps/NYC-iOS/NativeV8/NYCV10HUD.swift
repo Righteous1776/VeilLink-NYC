@@ -302,8 +302,8 @@ struct V15RideWheelOverlay:View{
         if let item=state.selected,!state.available(item){
             return chinese ? "请先停车下车，再更换车型":"Exit current vehicle before changing model"
         }
-        if let item=state.selected,state.replacesOwned(item){
-            return chinese ? "松开确认 · 成功后替换已停放汽车":"RELEASE · REPLACE PARKED CAR ON SUCCESS"
+        if let item=state.selected,state.isParked(item){
+            return chinese ? "已停放 · 松开确认取车":"PARKED · RELEASE TO RECALL"
         }
         if controller{return chinese ? "右摇杆选择 · 松开 ← 确认":"RIGHT STICK · RELEASE ← TO SELECT"}
         return chinese ? "手指方向映射 · 松手确认":"SLIDE · RELEASE TO SELECT"
@@ -325,7 +325,7 @@ struct V15RideWheelOverlay:View{
                         let allowed=state.available(item)
                         let wedge=V15WheelWedge(index:index,count:count)
                         wedge.fill(selected ? (allowed ? Color.yellow:Color.orange.opacity(0.45)):Color.black.opacity(0.46))
-                        wedge.stroke(isActive(item) ? Color.yellow:Color.white.opacity(0.14),lineWidth:1)
+                        wedge.stroke(isActive(item) ? Color.yellow:state.isParked(item) ? Color.green.opacity(0.8):Color.white.opacity(0.14),lineWidth:1)
                         let offset=V15RideWheel.center(index:index,count:count,radius:Double(radius))
                         VStack(spacing:2){
                             Image(systemName:allowed ? item.icon:"lock.fill")

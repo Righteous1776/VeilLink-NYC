@@ -137,3 +137,49 @@ roadStore.activate(session:newSession)
 precondition(roadStore.load()?.state.observer.parked?.roadFamily==3)
 precondition(state.valid && !state.requiresRoadPack && decodedMotion.road==nil)
 print("V15 road-family V3 identity, mask, version, legacy and parked disk roundtrip PASS")
+
+
+// V15 multi-road ownership: explicit family slots, schema migration,
+// exact restore identity, no cross-family deletion, no active duplicates.
+do{
+    func parked(_ family:UInt32,_ x:Double)->V12ParkedSedan{
+        .init(x:x,z:60,y:2,heading:0,family:family==0 ? nil:family)
+    }
+    var fleet=V15ParkedRoadFleet()
+    for family:UInt32 in [4,2,0,3,1]{
+        precondition(fleet.park(parked(family,Double(family)*10)))
+    }
+    precondition(fleet.valid && fleet.cars.map(\.roadFamily)==[0,1,2,3,4])
+    precondition(!fleet.park(parked(1,100)))
+    precondition(!fleet.park(parked(5,100)))
+    precondition(fleet.selected(requested:4,fallback:0)==4)
+    precondition(fleet.selected(requested:nil,fallback:2)==2)
+    precondition(fleet.selected(requested:nil,fallback:99)==0)
+    precondition(fleet.others(excluding:2).map(\.roadFamily)==[0,1,3,4])
+    let snapshot=V8ObserverCheckpoint(x:15,z:30,yaw:0,roadFleet:fleet)
+    precondition(snapshot.schema==2 && snapshot.valid && snapshot.parkedRoads==fleet.cars)
+    let snapshotBytes=try JSONEncoder().encode(snapshot)
+    precondition(V8ObserverCheckpoint.decode(snapshotBytes)==snapshot)
+    let legacy=V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:parked(0,0))
+    let legacyBytes=try JSONEncoder().encode(legacy)
+    precondition(legacy.schema==1 && legacy.valid && V8ObserverCheckpoint.decode(legacyBytes)==legacy)
+    precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:parked(1,0),additionalParkedRoads:[parked(1,20)]).valid)
+    precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:parked(1,0),additionalParkedRoads:[parked(2,1)]).valid)
+    precondition(fleet.take(2)?.roadFamily==2 && fleet.take(2)==nil)
+    precondition(fleet.cars.map(\.roadFamily)==[0,1,3,4])
+    let active=roadState(2)
+    func combined(_ observer:V8ObserverCheckpoint,_ source:V12CheckpointState)->V12CheckpointState{
+        .init(observer:observer,mode:source.mode,heading:source.heading,speed:source.speed,
+              altitude:source.altitude,firstPerson:source.firstPerson,tick:source.tick,
+              timeMode:source.timeMode,weatherMode:source.weatherMode,weatherPhase:source.weatherPhase,
+              cycleElapsed:source.cycleElapsed,weatherElapsed:source.weatherElapsed,cloud:source.cloud,
+              rain:source.rain,fog:source.fog,water:source.water,actors:source.actors,motion:source.motion)
+    }
+    let multi=combined(.init(x:15,z:30,yaw:0,roadFleet:fleet),active)
+    precondition(multi.valid && multi.requiresRoadPack)
+    precondition(!combined(snapshot,active).valid)
+    precondition(!combined(multi.observer,roadState(2,mask:4)).valid)
+    roadStore.submit(session:newSession,epoch:1,frameID:1,state:multi)
+    precondition(roadStore.load()?.state==multi)
+    print("V15 parked road fleet five slots, schema 1/2, ownership and disk roundtrip PASS")
+}

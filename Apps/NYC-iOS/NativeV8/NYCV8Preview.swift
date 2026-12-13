@@ -156,7 +156,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if let bytes=try? JSONEncoder().encode(snapshot),bytes.count<=256*1024 {
             UserDefaults.standard.set(bytes,forKey:Self.journalKey)
         }
-        if let next,next.valid,(next.parked?.roadFamily ?? 0)==0,let bytes=try? JSONEncoder().encode(next) {
+        if let next,next.valid,next.schema==1,!next.parkedRoads.contains(where:{$0.roadFamily != 0}),let bytes=try? JSONEncoder().encode(next) {
             UserDefaults.standard.set(bytes,forKey:Self.checkpointKey)
         }
     }
@@ -498,7 +498,11 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var roadFamilyOptions:[UInt32]=[]
     @Published private(set) var roadFamilyChoice:UInt32=0
     @Published private(set) var ownedRoadFamily:UInt32?
-    func publishOwnedRoadFamily(_ family:UInt32?){if ownedRoadFamily != family{ownedRoadFamily=family}}
+    @Published private(set) var parkedRoadFamilies:[UInt32]=[]
+    func publishOwnedRoadFamily(_ family:UInt32?,parked:[UInt32]){
+        if ownedRoadFamily != family{ownedRoadFamily=family}
+        if parkedRoadFamilies != parked{parkedRoadFamilies=parked}
+    }
     private var roadFamilyMask:UInt32=0
     private var roadFamilySelection:UInt32=0
     func installRoadFamilyMask(_ mask:UInt32){
@@ -1178,7 +1182,7 @@ private struct NYCV8SessionScreen: View {
         resetInput()
         wheelController=controller
         rideWheel.begin(admitted:model.roadFamilyOptions,owned:model.ownedRoadFamily,
-                        allowReplacement:mode == .walk || mode == .orbit)
+                        allowReplacement:mode == .walk || mode == .orbit,parked:model.parkedRoadFamilies)
         V10HUDMotion.feedback(.medium)
     }
     private func closeRideWheel(){
@@ -3653,16 +3657,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         trafficBatches.append(contentsOf:newRoadBatches)
         let replacedRoadIDs=Set(newRoadBatches.flatMap{$0.1.map(\.id)})
-        var authoredParked=false
-        if let parked=frame.parked,parked.roadFamily != 0,pilotAllowed,
+        for parked in frame.roadFleet.cars where parked.roadFamily != 0 && pilotAllowed{
+            guard
            readyActorCells.contains(V8CellID(x:Int32(floor(parked.x/64)),z:Int32(floor(parked.z/64)))),
-           hypot(parked.x-stats.x,parked.z-stats.z)<=175{
+           hypot(parked.x-stats.x,parked.z-stats.z)<=175 else{continue}
             guard let loaded=roadFleetRenderers[parked.roadFamily] else{fatal("Parked road trial model unavailable");return}
-            let item=V14VehicleDrawPlan.TrafficInstance(id:UInt32.max-1,
+            let item=V14VehicleDrawPlan.TrafficInstance(id:UInt32.max-1-parked.roadFamily,
                 pose:SIMD4(Float(parked.x)-params.x,Float(parked.y),Float(parked.z)-params.y,Float.pi-Float(parked.heading)),
                 phase:0,brake:0,paint:model.selectedPaints()[.sedan].rawValue,surfaceAngles:.zero)
             trafficBatches.append((loaded.renderer,[item]))
-            authoredParked=true
         }
         // Bounded low-beam approximation uses the same immutable traffic poses.
         var roadLightCandidates=[(pose:SIMD4<Float>,front:Float)]()
@@ -3750,7 +3753,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let boroughDraw {boroughRenderer?.draw(boroughDraw,encoder:encoder,params:params,mode:cameraMode)}
         let boroughCount=boroughDraw?.candidates ?? 0
         let paintSettings=model.selectedPaints()
-        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison || authoredParked ? nil:frame.parked,presentation:frame.actors,
+        let actors=actorRenderer?.draw(device:device,encoder:encoder,stats:stats,drive:drive,dynamics:frame.driveDynamics,driving:driving && (!firstPerson || usePilotCockpit),firstPersonSedan:driving && firstPerson && !usePilotCockpit,externalPlayerSedan:sedanFramePilot != nil,parked:facadeComparison ? nil:frame.roadFleet.car(0),presentation:frame.actors,
             ready:readyActorCells,params:params,mode:cameraMode,showSignals:!facadeComparison,playerPaint:paintSettings[.sedan].rawValue,reserveGPU:reserveAllocation,authoredTaxiIDs:Set(preparedTraffic?.taxis.map{$0.id} ?? []),authoredBusIDs:Set(preparedTraffic?.buses.map{$0.id} ?? []),authoredSedanIDs:Set(preparedTraffic?.sedans.map{$0.id} ?? []).union(replacedRoadIDs),authoredSUVIDs:Set(preparedTraffic?.suvs.map{$0.id} ?? [])) ?? 0
         // Two bounded instance batches; transparent draws are deferred until
         // after the world opaque queue. No per-vehicle asset or physics state.
@@ -4054,7 +4057,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let libertyPending=terrainRenderer?.pending ?? -1
         let libertyReady=libertyCapture && terrainRenderer?.opened == true && libertyTriangles>1806 && libertyPending==0 && pressureLevel==0
         let captureYaw=params.w
-        let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w),parked:frame.parked,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
+        let savedObserver=V8ObserverCheckpoint(x:stats.x,z:stats.z,yaw:Double(params.w),roadFleet:frame.roadFleet,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
         let completedStatic = staticTriangles
         // Expected geometry derives from the same validated resident chunks
         // selected for this frame, not a global Midtown instance threshold.
@@ -4175,7 +4178,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     if resourcesReady && issue==nil && (candidateResult?.qualified ?? (count3D>100 && completedStatic>100)){
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
-                            model.publishOwnedRoadFamily(frame.active == .sedan ? frame.roadFamily:frame.parked?.roadFamily)
+                            model.publishOwnedRoadFamily(frame.active == .sedan ? frame.roadFamily:nil,parked:frame.roadFleet.cars.map(\.roadFamily))
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
@@ -4336,7 +4339,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let build=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""
         let width=drawable.texture.width,height=drawable.texture.height
-        let observer=V8ObserverCheckpoint(x:frame.stats.x,z:frame.stats.z,yaw:Double(frame.yaw),parked:frame.parked,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
+        let observer=V8ObserverCheckpoint(x:frame.stats.x,z:frame.stats.z,yaw:Double(frame.yaw),roadFleet:frame.roadFleet,parkedVehicles:frame.parkedVehicles.isEmpty ? nil:frame.parkedVehicles)
         let cpuMS=(CACurrentMediaTime()-now)*1000
         let sample=now-lastMetricLog>=1
         if sample{lastMetricLog=now}

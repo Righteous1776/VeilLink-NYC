@@ -624,3 +624,17 @@ do{
     check(!wheel.available(item) && !wheel.replacesOwned(item),"driving wheel retains lock")
     print("V15 road selection generation, parked replacement policy and wheel regression PASS")
 }
+
+// Parked family indications never grant unavailable assets or retain old state.
+do{
+    var wheel=V15RideWheel()
+    wheel.begin(admitted:[1,2,3,4],owned:nil,allowReplacement:true,parked:[0,2,4,4,99])
+    check(wheel.parkedFamilies==Set([UInt32(0),2,4]),"bounded parked indicators")
+    check(wheel.items.filter{wheel.isParked($0)}.compactMap(\.family)==[0,2,4],"parked families in wheel order")
+    check(wheel.items.allSatisfy{wheel.available($0)},"on-foot parked slots never lock other models")
+    wheel.begin(admitted:[1,2,3,4],owned:1,parked:[0,2,4])
+    check(!wheel.available(wheel.items.first{$0.family==2}!),"no hot swap while driving")
+    wheel.cancel()
+    check(wheel.parkedFamilies.isEmpty,"cancel clears snapshot")
+    print("V15 multi-road wheel parked indicators PASS")
+}

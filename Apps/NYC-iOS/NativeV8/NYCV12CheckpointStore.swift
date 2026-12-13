@@ -44,14 +44,15 @@ struct V12CheckpointState:Codable,Equatable {
     var surfaceWater:V13SurfaceWater? = nil
     var interior:V13InteriorState? = nil
     var roadMask:UInt32{actors?.traffic.roadPolicy?.roadFamilyMask ?? 0}
-    var requiresRoadPack:Bool{roadMask != 0 || motion?.road != nil || (observer.parked?.roadFamily ?? 0) != 0}
+    var requiresRoadPack:Bool{roadMask != 0 || motion?.road != nil || observer.parkedRoads.contains{$0.roadFamily != 0}}
     var roadIdentityValid:Bool{
         let mask=roadMask
         guard mask & ~UInt32(30)==0 else{return false}
-        let parked=observer.parked?.roadFamily ?? 0
-        if parked != 0{
-            guard parked<=4 && mask & (1<<parked) != 0 else{return false}
+        for parked in observer.parkedRoads where parked.roadFamily != 0{
+            let family=parked.roadFamily
+            guard family<=4 && mask & (1<<family) != 0 else{return false}
         }
+        if mode=="sedan",observer.parkedRoads.contains(where:{$0.roadFamily==(motion?.road?.family ?? 0)}){return false}
         if let identity=motion?.road{
             guard identity.valid,mode=="sedan",let sedan=motion?.sedan,
                   mask & (1<<identity.family) != 0,
@@ -69,7 +70,7 @@ struct V12CheckpointState:Codable,Equatable {
               ["clear","overcast","rain","fog"].contains(weatherPhase) else{return false}
         guard [cycleElapsed,weatherElapsed].allSatisfy({$0.isFinite && (0.0...31_622_400.0).contains($0)}) else{return false}
         guard [cloud,rain,fog,water].allSatisfy({$0.isFinite && (0.0...1.0).contains($0)}) else{return false}
-        return (interior?.valid ?? true) && (interior==nil || mode=="walk") && (surfaceWater?.valid ?? true) && (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan") && (mode != "sedan" || observer.parked==nil) && !(observer.parkedVehicles ?? []).contains{$0.mode==mode}
+        return (interior?.valid ?? true) && (interior==nil || mode=="walk") && (surfaceWater?.valid ?? true) && (actors?.valid ?? true) && (motion?.valid ?? true) && (motion?.sedan==nil || mode=="sedan") && !(observer.parkedVehicles ?? []).contains{$0.mode==mode}
     }
 }
 struct V12CheckpointRecord:Codable,Equatable {
