@@ -16,6 +16,44 @@ class GraftTests(unittest.TestCase):
         self.assertEqual(keep,[(0,1,3),(2,3,4)])
         self.assertEqual(edge["FL"],2)
 
+    def test_crossing_triangle_subtracts_exact_area(self):
+        # All original vertices are outside a slab, but the face crosses it.
+        points=[(-2,0,0),(2,0,0),(0,2,0)]
+        out,cut,edge,partial,area=g.exact_partition(points,[(0,1,2)],{"wheel":(0,0,0)},.6,.5)
+        self.assertEqual(cut["wheel"],[])
+        self.assertEqual(partial["wheel"],[0])
+        self.assertEqual(edge["wheel"],1)
+        self.assertGreater(area["wheel"],0)
+        total=0
+        for face,weights in out:
+            tri=[tuple(sum(w[i]*points[face[i]][j] for i in range(3)) for j in range(3)) for w in weights]
+            total+=g.triangle_area(*tri)
+        self.assertAlmostEqual(total+area["wheel"],g.triangle_area(*points),places=8)
+
+    def test_exact_cut_keeps_outside_face_byte_identity(self):
+        points=[(3,0,0),(4,0,0),(3,1,0)]
+        out,cut,edge,partial,area=g.exact_partition(points,[(0,1,2)],{"wheel":(0,0,0)},.6,.5)
+        self.assertEqual(out,[((0,1,2),[(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)])])
+        self.assertEqual(area["wheel"],0)
+
+    def test_fully_inside_removed(self):
+        points=[(0,0,0),(.1,0,0),(0,.1,0)]
+        out,cut,edge,partial,area=g.exact_partition(points,[(0,1,2)],{"wheel":(0,0,0)},.6,.5)
+        self.assertEqual(out,[])
+        self.assertEqual(cut["wheel"],[0])
+        self.assertAlmostEqual(area["wheel"],.005)
+
+    def test_interpolated_uv_preserves_source_attributes(self):
+        import struct
+        geo=struct.pack("<15f",0,0,0,1,0,0,0,1,0,0,0,1,0,0,1)
+        source={"streams":[{"format":"float32","components":3,"count":3,"offset":0},
+                           {"format":"float32","components":2,"count":3,"offset":36}]}
+        builder=g.Builder({"materials":[],"textures":[],"images":[],"samplers":[]})
+        q=builder.clipped_primitive(source,geo,{"attributes":{"POSITION":0,"TEXCOORD_0":1},"vertexCount":3},
+              [((0,1,2),[(1.,0.,0.),(.5,.5,0.),(0.,0.,1.)])],0)
+        self.assertEqual(q["vertexCount"],3)
+        self.assertEqual(struct.unpack_from("<6f",builder.geo,36),(0.,0.,.5,0.,0.,1.))
+
     def test_profile_hubs(self):
         hubs=g.wheel_centers({"halfTrack":.91,"halfWheelbase":1.73,"wheelRadius":.42})
         self.assertEqual(hubs["wheel_FL"],(.91,.42,1.73))

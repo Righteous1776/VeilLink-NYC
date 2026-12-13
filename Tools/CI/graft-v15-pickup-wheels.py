@@ -117,6 +117,115 @@ def partition(points, faces, hubs, radius, half_width):
     check(len(keep)+sum(map(len,removed.values()))==len(faces),"face parity")
     return keep, removed, boundary
 
+# Each vertex carries barycentric weights against its original source face.
+# Subtract a bounded convex approximation of each tire region rather than
+# deleting crossing triangles wholesale. Interpolation occurs in the source
+# attribute frame; the original asset remains immutable.
+def wheel_planes(hub, radius, half_width, sides=24):
+    check(8<=sides<=64 and radius>0 and half_width>0,"wheel clipping volume")
+    x,y,z=hub
+    planes=[((1.,0.,0.),x+half_width),((-1.,0.,0.),-x+half_width)]
+    for i in range(sides):
+        a=2*math.pi*i/sides
+        c,s=math.cos(a),math.sin(a)
+        planes.append(((0.,c,s),radius+c*y+s*z))
+    return planes
+
+def distance(vertex, plane):
+    point,_=vertex
+    n,d=plane
+    return sum(a*b for a,b in zip(point,n))-d
+
+def interpolate(a,b,t):
+    return tuple(x+(y-x)*t for x,y in zip(a[0],b[0])),tuple(x+(y-x)*t for x,y in zip(a[1],b[1]))
+
+def split_polygon(poly, plane, epsilon=1e-10):
+    # Points exactly on a plane belong to both closed half spaces;
+    # zero-area output is discarded before triangulation.
+    inside,outside=[],[]
+    if not poly:return inside,outside
+    ds=[distance(v,plane) for v in poly]
+    if max(ds)<=epsilon:return poly,[]
+    if min(ds)>=-epsilon:return [],poly
+    for a,b in zip(poly,poly[1:]+poly[:1]):
+        da,db=distance(a,plane),distance(b,plane)
+        if da<=epsilon: inside.append(a)
+        if da>=-epsilon: outside.append(a)
+        if (da < -epsilon and db > epsilon) or (da > epsilon and db < -epsilon):
+            cross=interpolate(a,b,da/(da-db))
+            inside.append(cross)
+            outside.append(cross)
+    return inside,outside
+
+def triangle_area(a,b,c):
+    u=[b[i]-a[i] for i in range(3)]
+    v=[c[i]-a[i] for i in range(3)]
+    cross=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])
+    return math.sqrt(sum(x*x for x in cross))*.5
+
+def polygon_area(poly):
+    return sum(triangle_area(poly[0][0],poly[i][0],poly[i+1][0])
+               for i in range(1,len(poly)-1)) if len(poly)>=3 else 0.
+
+def subtract_volume(poly,planes):
+    # Early-out avoids fragmentation of triangles that never intersect.
+    if any(all(distance(v,p)>1e-10 for v in poly) for p in planes):
+        return [poly],0.
+    rest=poly
+    pieces=[]
+    for plane in planes:
+        rest,out=split_polygon(rest,plane)
+        if polygon_area(out)>1e-13:pieces.append(out)
+        if polygon_area(rest)<=1e-13:
+            return [poly],0.
+    removed=polygon_area(rest)
+    check(abs(polygon_area(poly)-sum(map(polygon_area,pieces))-removed)
+          <=max(1e-9,polygon_area(poly)*1e-7),"cut area parity")
+    return pieces,removed
+
+def exact_partition(points,faces,hubs,radius,half_width):
+    volumes={n:wheel_planes(p,radius,half_width) for n,p in hubs.items()}
+    cut={n:[] for n in hubs}
+    edge={n:0 for n in hubs}
+    partial={n:[] for n in hubs}
+    removed_area={n:0. for n in hubs}
+    output=[]
+    for ordinal,face in enumerate(faces):
+        p=[(points[v],tuple(1. if i==j else 0. for j in range(3)))
+           for i,v in enumerate(face)]
+        area=polygon_area(p)
+        pieces=[p]
+        affected=[]
+        if area<=1e-13:
+            # Preserve source degenerates outside the cut; no accidental
+            # geometry-quality change unrelated to the wheel adaptation.
+            output.append((face,[(v[1]) for v in p]))
+            continue
+        for name,planes in volumes.items():
+            new=[]
+            removed=0.
+            for part in pieces:
+                kept,delta=subtract_volume(part,planes)
+                new.extend(kept);removed+=delta
+            if removed>1e-13:
+                affected.append(name)
+                removed_area[name]+=removed
+                if not new:cut[name].append(ordinal)
+                else:partial[name].append(ordinal);edge[name]+=1
+            pieces=new
+            if not pieces:break
+        check(len(affected)<=1,"overlapping wheel regions")
+        if not affected:
+            output.append((face,[v[1] for v in p]))
+            continue
+        for part in pieces:
+            for i in range(1,len(part)-1):
+                tri=[part[0],part[i],part[i+1]]
+                if triangle_area(*(v[0] for v in tri))>1e-13:
+                    output.append((face,[v[1] for v in tri]))
+    check(len(output)<=len(faces)*8,"bounded clipping expansion")
+    return output,cut,edge,partial,removed_area
+
 def remap_material(value, texture_offset, key=""):
     if isinstance(value,list): return [remap_material(x,texture_offset,key) for x in value]
     if not isinstance(value,dict): return value
@@ -175,6 +284,45 @@ class Builder:
         self.count+=len(faces)
         return p
 
+    def clipped_primitive(self, source, geo, primitive, fragments, material_offset):
+        if not fragments:return None
+        # Shared vertices use a stable sparse barycentric key. Original
+        # vertex data stays byte-exact when the interpolation is one-hot.
+        keys={}
+        vertices=[]
+        ids=[]
+        for face,weights in fragments:
+            for w in weights:
+                entries=tuple(sorted((v,round(a,12)) for v,a in zip(face,w) if abs(a)>1e-12))
+                if entries not in keys:
+                    keys[entries]=len(vertices)
+                    vertices.append(entries)
+                ids.append(keys[entries])
+        attrs={}
+        for name,sid in primitive["attributes"].items():
+            src=source["streams"][sid]
+            n=src["components"]
+            check(src["format"]=="float32" and src["count"]==primitive["vertexCount"],"clipped attribute ABI")
+            data=bytearray()
+            for entries in vertices:
+                if len(entries)==1 and abs(entries[0][1]-1)<1e-10:
+                    offset=src["offset"]+entries[0][0]*n*4
+                    data.extend(geo[offset:offset+n*4])
+                    continue
+                values=[(struct.unpack_from("<"+"f"*n,geo,src["offset"]+v*n*4),a)
+                        for v,a in entries]
+                result=[sum(p[k]*a for p,a in values) for k in range(n)]
+                if name=="TANGENT" and n==4:
+                    result[3]=max(values,key=lambda item:item[1])[0][3]
+                check(all(math.isfinite(x) for x in result),"interpolated attribute")
+                data.extend(struct.pack("<"+"f"*n,*result))
+            attrs[name]=self.stream("float32",n,len(vertices),data)
+        ix=self.stream("uint32",1,len(ids),b"".join(struct.pack("<I",i) for i in ids))
+        out={"attributes":attrs,"index":ix,"vertexCount":len(vertices),"indexCount":len(ids),"triangles":len(ids)//3}
+        if primitive.get("material") is not None:out["material"]=primitive["material"]+material_offset
+        self.count+=len(ids)//3
+        return out
+
     def node(self, name, matrix, primitives, parent=None):
         idx=len(self.index["nodes"])
         node={"name":name,"matrix":matrix}
@@ -186,7 +334,8 @@ class Builder:
         else: self.index["nodes"][parent].setdefault("children",[]).append(idx)
         return idx
 
-def graft(source, profiles, output):
+def graft(source, profiles, output, exact=False):
+    recipe=RECIPE if not exact else "pickup-gt-wheel-graft-boundary-v2"
     check(not output.exists(),"fresh review output")
     records=json.loads((source/"CONVERSION_MANIFEST.json").read_text())["records"]
     body,bgeo,brow=open_source(source,records,PICKUP,0)
@@ -212,6 +361,8 @@ def graft(source, profiles, output):
     removed={name:[] for name in hubs}
     boundary={name:0 for name in hubs}
     retained=0
+    partial={name:[] for name in hubs}
+    area={name:0. for name in hubs}
     ordinal=0
     for i,m in body_world.items():
         fitted=mul(fit,m)
@@ -219,18 +370,28 @@ def graft(source, profiles, output):
         for p in primitives(body,i):
             points=[transform(fitted,v) for v in positions(body,bgeo,p)]
             faces=triangles(body,bgeo,p)
-            keep,cut,edge=partition(points,faces,hubs,cut_radius,cut_half_width)
+            if exact:
+                keep,cut,edge,split,delta=exact_partition(points,faces,hubs,cut_radius,cut_half_width)
+                for name in hubs:
+                    partial[name].extend(ordinal+j for j in split[name])
+                    area[name]+=delta[name]
+                q=builder.clipped_primitive(body,bgeo,p,keep,0)
+            else:
+                keep,cut,edge=partition(points,faces,hubs,cut_radius,cut_half_width)
+                q=builder.primitive(body,bgeo,p,keep,0)
             for name in hubs:
                 removed[name].extend(ordinal+j for j in cut[name])
                 boundary[name]+=edge[name]
             ordinal+=len(faces)
             retained+=len(keep)
-            q=builder.primitive(body,bgeo,p,keep,0)
             if q: pp.append(q)
         if pp: builder.node("pickup_body_"+str(i),fitted,pp)
-    check(ordinal==len(original_faces)==19618 and retained+sum(map(len,removed.values()))==ordinal,
-          "original body triangle accounting")
-    check(retained>=ordinal*0.65,"excessive source body removal")
+    check(ordinal==len(original_faces)==19618,"original body triangle accounting")
+    removed_count=sum(map(len,removed.values()))
+    partial_count=sum(map(len,partial.values()))
+    if not exact:check(retained+removed_count==ordinal,"whole face parity")
+    check(ordinal-removed_count-partial_count>=ordinal*0.60,"excessive source body removal")
+    check(retained>=ordinal*0.65,"retained body triangles")
     wheels=[]
     for name in NAMES:
         candidates=[i for i in donor_world if donor["nodes"][i].get("name")==name]
@@ -271,15 +432,17 @@ def graft(source, profiles, output):
     check(builder.count==retained+sum(w["triangles"] for w in wheels),"derived scene parity")
     check(0<len(builder.geo)<=64*1024*1024,"candidate geometry budget")
     digest=sha(bytes(builder.geo))
-    provenance=sha(encoded({"recipe":RECIPE,"body":brow["indexSHA256"],"donor":drow["indexSHA256"],
+    provenance=sha(encoded({"recipe":recipe,"body":brow["indexSHA256"],"donor":drow["indexSHA256"],
                             "geometry":digest,"profile":profile}))
     builder.index.update({"schema":"nyc-indexed-vehicle.v1","source":PICKUP+"/derived-wheel-graft/lod0.glb",
                           "sourceSHA256":provenance,"sourceUnits":"meters","sourceUp":"+Y","sourceForward":"+Z",
                           "geometry":{"path":"lod0.meshbin","bytes":len(builder.geo),"sha256":digest},
                           "triangles":builder.count})
-    report={"schema":1,"recipe":RECIPE,"bodySourceSHA256":PINS[PICKUP],"donorSourceSHA256":PINS[DONOR],
+    report={"schema":1,"recipe":recipe,"bodySourceSHA256":PINS[PICKUP],"donorSourceSHA256":PINS[DONOR],
             "sourceTriangleCount":ordinal,"retainedBodyTriangles":retained,"removedTriangleOrdinals":removed,
             "candidateTriangles":builder.count,"sourceBodyFit":uniform,"wheels":wheels,
+            "boundaryClipping":exact,"partialTriangleOrdinals":partial,"removedAreaSquareMeters":area,
+            "untouchedOriginalTriangles":ordinal-removed_count-partial_count,
             "geometrySHA256":digest,"indexSHA256":sha(encoded(builder.index)),
             "runtimeAdmitted":False,"manualVisualReviewRequired":True,
             "review":["fused tire/body boundary and residual original tire faces",
@@ -293,5 +456,5 @@ def graft(source, profiles, output):
     return report
 
 if __name__=="__main__":
-    check(len(sys.argv)==4,"usage: graft SOURCE PROFILES OUTPUT")
-    graft(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_text()),Path(sys.argv[3]))
+    check(len(sys.argv) in (4,5) and (len(sys.argv)==4 or sys.argv[4]=="--exact"),"usage: graft SOURCE PROFILES OUTPUT [--exact]")
+    graft(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_text()),Path(sys.argv[3]),exact=len(sys.argv)==5)
