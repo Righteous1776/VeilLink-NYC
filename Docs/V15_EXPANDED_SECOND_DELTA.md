@@ -1,0 +1,3 @@
+# V15 second expansion foundation delta
+
+Reconstruct the 17 grade-approved building groups from the independently pinned recovery audit, replay exact original component digests and the accepted offsets, keep the first 114 groups immutable, and verify all 43 new component identities in the emitted geometry/collision spans. The eight boundary groups remain excluded; no source structure is silently deleted. A successful result is a separate delta only, requiring road/contact recomposition and a new candidate revision. The current shared revision stays unchanged until a separately verified replacement exists. No IPA.
