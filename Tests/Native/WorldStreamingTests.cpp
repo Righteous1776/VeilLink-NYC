@@ -58,7 +58,17 @@ int main(){
     {
         auto*live=nyc_world_create();auto*stage=nyc_world_create();assert(live&&stage);
         assert(nyc_world_restore_observer(live,32,32));
-        auto g0=tileGround(0,0),g1=tileGround(1,0),g2=tileGround(2,0);
+        // Legacy fixture triangles have the opposite winding. Surveyed
+        // installation requires upward normals, so reverse the second
+        // and third vertices before installing these three test cells.
+        auto surveyed=[&](int x,int z){
+            auto tris=tileGround(x,z);
+            for(auto&t:tris){
+                std::swap(t.bx,t.cx);std::swap(t.by,t.cy);std::swap(t.bz,t.cz);
+            }
+            return tris;
+        };
+        auto g0=surveyed(0,0),g1=surveyed(1,0),g2=surveyed(2,0);
         assert(nyc_world_set_complete_physics_cell(live,0,0,nullptr,0,g0.data(),2,nullptr,0,1));
         assert(nyc_world_set_complete_physics_cell(stage,1,0,nullptr,0,g1.data(),2,nullptr,0,1));
         assert(nyc_world_set_complete_physics_cell(stage,2,0,nullptr,0,g2.data(),2,nullptr,0,1));
@@ -72,6 +82,10 @@ int main(){
         assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,0));
         assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,10));
         assert(!nyc_world_physics_memory(live,1,0).present&&nyc_world_physics_memory(stage,1,0).present);
+        auto g3=surveyed(3,0);
+        assert(nyc_world_set_surveyed_physics_cell(stage,3,0,nullptr,0,g3.data(),2));
+        assert(!nyc_world_transfer_surveyed_cells(live,stage,missing,2));
+        assert(nyc_world_physics_memory(stage,1,0).present);
         const int32_t valid[]={1,0,2,0};
         assert(nyc_world_transfer_surveyed_cells(live,stage,valid,2));
         const auto after=nyc_world_physics_memory(live,1,0);

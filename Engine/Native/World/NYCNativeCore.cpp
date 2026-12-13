@@ -321,6 +321,7 @@ extern "C" int nyc_world_set_complete_physics_cell(NYCWorld*w,int32_t x,int32_t 
 extern "C" int nyc_world_transfer_surveyed_cells(NYCWorld*destination,NYCWorld*staging,
                                                  const int32_t*coordinates,uint32_t count){
     if(!destination||!staging||destination==staging||!coordinates||count==0||count>9)return 0;
+    if(destination->physics.size()>capacity-count)return 0;
     std::array<std::pair<int,int>,9> keys{};
     // Validate the complete transaction before extracting any node. The
     // maps have the same allocator; node insertion transfers vectors and
