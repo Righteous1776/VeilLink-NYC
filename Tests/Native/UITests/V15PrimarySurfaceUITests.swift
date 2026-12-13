@@ -35,9 +35,19 @@ final class V15PrimarySurfaceUITests: XCTestCase {
     }
 
     func testPrimaryStreamingWalk() throws{
+        try streamingWalk(street:false)
+    }
+    func testPrimaryStreamingStreetWalk() throws{
+        try streamingWalk(street:true)
+    }
+    private func streamingWalk(street:Bool) throws{
         continueAfterFailure=false
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v15-primary-surface","--nyc-v15-primary-streaming"]
+        if street{
+            app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture",
+                "--nyc-v15-primary-trees","--nyc-v15-primary-lamps","--nyc-v15-primary-night"]
+        }
         app.launch()
         let hud=app.staticTexts["v15-primary-walk"]
         XCTAssertTrue(hud.waitForExistence(timeout:30))
@@ -45,7 +55,7 @@ final class V15PrimarySurfaceUITests: XCTestCase {
             hud.label.contains("22.97 m NAVD88") && hud.label.contains("Halo 0,0 · Moves 0")
         },object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:120),.completed,hud.label)
-        attach(app,name:"streaming-start")
+        attach(app,name:street ? "streaming-street-start":"streaming-start")
         let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.78))
         let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.32))
         // This particular neighbor is ownership-qualified in the real
@@ -64,7 +74,14 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         let resident=line.components(separatedBy:" · ").first{$0.hasPrefix("Resident ")}
         let bytes=try XCTUnwrap(Int(resident?.dropFirst(9) ?? ""))
         XCTAssertTrue((1...128*1024*1024).contains(bytes),line)
-        attach(app,name:"streaming-actual-cross")
+        if street{
+            for prefix in ["Paint ","Street ","Trees ","TreeFaces ","Lamps "]{
+                let item=line.components(separatedBy:" · ").first{$0.hasPrefix(prefix)}
+                let value=try XCTUnwrap(Int(item?.dropFirst(prefix.count) ?? ""),line)
+                XCTAssertGreaterThan(value,0,line)
+            }
+        }
+        attach(app,name:street ? "streaming-street-actual-cross":"streaming-actual-cross")
     }
 
     private func exercise(street:Bool,night:Bool) throws {

@@ -242,6 +242,7 @@ final class V15PrimarySurfaceReview {
         let cells:[Resident]
         let presentation:Presentation
         let lease:V15PrimaryAllocationLease
+        let milliseconds:Int
     }
     private let worker=DispatchQueue(label:"NYC.primary.halo.prepare",qos:.userInitiated)
     private let mailbox=V15PrimaryAsyncSlot<Prepared>()
@@ -252,7 +253,8 @@ final class V15PrimarySurfaceReview {
     private var discardedCount=0
     private var peakModeledBytes=0
     private var preparedMilliseconds=0
-    private var requestStarted=0.0
+    private var lastInterest=0.0
+    private var interest:V8CellID?
     private let stagingAllowance=1024*1024
 
     init(root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
@@ -444,12 +446,23 @@ final class V15PrimarySurfaceReview {
 
     private func poll(){
         if retirement?.finished==true{retirement=nil}
+        if let ready,elapsed-lastInterest>=2{
+            // Do not retain an unused prepared halo indefinitely. No live
+            // physics was transferred, so dropping it is a safe rollback.
+            if V15PrimaryHaloPlan.center(x:nyc_world_stats(world).x,z:nyc_world_stats(world).z)==activeCenter{
+                self.ready=nil;discardedCount+=1;streamStatus="idle"
+                withExtendedLifetime(ready){}
+            }
+        }
         guard let result=mailbox.take() else{return}
         let target=requested;requested=nil
         switch result{
         case .success(let value):
-            guard value.plan.source==activeCenter else{discardedCount+=1;return}
-            ready=value;preparedCount+=1;preparedMilliseconds=Int(max(0,elapsed-requestStarted)*1000)
+            guard value.plan.source==activeCenter,
+                  interest==value.plan.target,elapsed-lastInterest<2 else{
+                discardedCount+=1;streamStatus="idle";return
+            }
+            ready=value;preparedCount+=1;preparedMilliseconds=value.milliseconds
             streamStatus="prepared"
         case .failure(let error):
             if let target{hold(target,error)}
@@ -474,6 +487,7 @@ final class V15PrimarySurfaceReview {
             let retained=cells.filter{plan.keep.contains($0.context.id)}
             let load=loader,makePresentation=present
             let allowance=stagingAllowance
+            let started=ProcessInfo.processInfo.systemUptime
             guard mailbox.start(queue:worker,work:{
                 let staging=try StagingWorld()
                 var entering=[Resident](),charged=current+allowance
@@ -485,9 +499,10 @@ final class V15PrimarySurfaceReview {
                 guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target)
                     else{throw Failure.identity}
                 let presentation=try makePresentation(next,limit-charged)
-                return Prepared(plan:plan,staging:staging,cells:next,presentation:presentation,lease:lease)
+                return Prepared(plan:plan,staging:staging,cells:next,presentation:presentation,lease:lease,
+                    milliseconds:Int(max(0,ProcessInfo.processInfo.systemUptime-started)*1000))
             }) else{throw Failure.identity}
-            requested=target;requestStarted=elapsed
+            requested=target
             peakModeledBytes=max(peakModeledBytes,plan.modeledPeak+allowance)
             streamStatus="preparing"
         }catch{hold(target,error)}
@@ -543,6 +558,7 @@ final class V15PrimarySurfaceReview {
                 let p=nyc_world_stats(world)
                 guard let current=V15PrimaryHaloPlan.center(x:p.x,z:p.z) else{throw Failure.identity}
                 if current != activeCenter{
+                    interest=current;lastInterest=elapsed
                     // A prior step entered the overlap, but publication
                     // was delayed. Retry without leaving surveyed support.
                     if let ready,ready.plan.target==current{
@@ -552,8 +568,11 @@ final class V15PrimarySurfaceReview {
                     }
                 }else{
                     let target=V15PrimaryHaloPlan.forward(x:p.x,z:p.z,dx:dx,dz:dz,from:activeCenter)
+                    if let target{
+                        interest=target;lastInterest=elapsed
+                    }
                     if let ready,let target,ready.plan.target != target{
-                        self.ready=nil;discardedCount+=1
+                        self.ready=nil;discardedCount+=1;streamStatus="idle"
                     }
                     if let target{request(target)}
                     let permitted=V15PrimaryHaloPlan.crossing(x:p.x,z:p.z,dx:dx,dz:dz,
