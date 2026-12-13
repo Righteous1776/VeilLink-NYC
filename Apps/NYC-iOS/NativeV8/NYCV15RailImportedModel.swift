@@ -43,13 +43,21 @@ final class V15RailImportedModel {
     ]
     // Keep rail defaults unchanged. Aerospace previews use a separately
     // pinned receipt and preserve the original LOD0 geometry.
-    enum Profile:Equatable { case rail, aerospace }
+    enum Profile:Equatable { case rail, aerospace, aerospaceExhibits }
     private static let aerospaceCommit="855a6482d0bf11d9e63a6c9481b1e281d53dd9d2"
     private static let aerospacePins=[
         "baggage-tractor":"15f59f862360e5e78dbc42f328df1a519fb54453ea1238bc414f65fd3d6d607a",
         "narrowbody-airliner":"77022c6c7b9f72633af2e0b9e28a010ee856ebbaaa4e1ffa5d5559756e520e54",
         "scifi-shuttle":"a4c00ffd3e6c8d8ca769f7be5be029057668b671f078645678b5af619fc966f7",
         "scifi-freighter":"053e9b6449b3544795b41b62f0623038bdecc8f4250ec4ae2db7a7c40fe666f1"
+    ]
+    private static let exhibitPins=[
+        "aircraft-hangar":"6d3f1e75ddaf448ff35dc1031f47016e2f878d0cb87a8ec0e5699970b370297d",
+        "jet-bridge":"83b816880f83d7aa1a094f442f867a4bc625cef40044fb7dd28387ece95c3af8",
+        "cratered-stony-asteroid":"18415d2963d37ec166f7f73866bdcf5447f65728fd7a0033b871c07a3740c2b5",
+        "scifi-airlock":"4410c023443ac747ae98302e3a6043d4ac0e204c29e37dd4bfacdbcee703ac8b",
+        "scifi-bridge-room":"4579803cd64aa9226c9d68cd6ea4cd739b68f10fbe390115a3e426caa4d551df",
+        "scifi-hangar":"f6eef55e0c96972ab5f0078568352ce7b48cc5faae65f294543da23114b40c67"
     ]
     private let template:SCNNode
     private let names:[String]
@@ -90,11 +98,22 @@ final class V15RailImportedModel {
             FileManager.default.fileExists(atPath:$0.appendingPathComponent("AEROSPACE_PREVIEW.json").path)
         }
     }
+    static func bundledAerospaceExhibitRoot()->URL? {
+        let roots=[
+            Bundle.main.resourceURL?.appendingPathComponent("V15AerospaceExhibits",isDirectory:true),
+            Bundle.main.resourceURL?.appendingPathComponent("NativeWorld/V15AerospaceExhibits",isDirectory:true)
+        ]
+        return roots.compactMap{$0}.first {
+            FileManager.default.fileExists(atPath:$0.appendingPathComponent("AEROSPACE_EXHIBITS.json").path)
+        }
+    }
     init(root:URL,id:String,profile:Profile = .rail)throws {
         self.id=id
-        let aerospace=profile == .aerospace
-        let pins=aerospace ? Self.aerospacePins:Self.sourcePins
-        let receiptURL=root.appendingPathComponent(aerospace ? "AEROSPACE_PREVIEW.json":"RAIL_MODELS.json")
+        let aerospace=profile != .rail
+        let pins=profile == .aerospaceExhibits ? Self.exhibitPins : aerospace ? Self.aerospacePins : Self.sourcePins
+        let receiptName=profile == .aerospaceExhibits ? "AEROSPACE_EXHIBITS.json" :
+            aerospace ? "AEROSPACE_PREVIEW.json" : "RAIL_MODELS.json"
+        let receiptURL=root.appendingPathComponent(receiptName)
         let meta=try receiptURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
         try Self.require(meta.isRegularFile==true && (meta.fileSize ?? 0)>0 && (meta.fileSize ?? 0)<=128*1024,"receipt extent")
         let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
@@ -255,7 +274,7 @@ final class V15RailImportedModel {
     func instantiateAerospacePreview(span:Double)throws->SCNNode {
         let extent=Double(Swift.max(max.x-min.x,Swift.max(max.y-min.y,max.z-min.z)))
         let scale=span/extent
-        try Self.require(Self.aerospacePins[id] != nil && span.isFinite && span>0 &&
+        try Self.require((Self.aerospacePins[id] != nil || Self.exhibitPins[id] != nil) && span.isFinite && span>0 &&
                          scale.isFinite && scale>0.0001 && scale<100,"preview scale")
         let root=SCNNode()
         let fit=SCNNode()
