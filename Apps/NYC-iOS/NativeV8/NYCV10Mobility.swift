@@ -463,6 +463,70 @@ struct V15ExternalMobilityOwner:Equatable,Hashable {
         epoch>0 && serial>0 && instanceGeneration>0
     }
 }
+// Generic game input only. No new controller or player authority.
+enum V15ExternalInputSource:String,Equatable {case touch,controller}
+struct V15ExternalInputAxes:Equatable{
+    var x=0.0,y=0.0,u=0.0,v=0.0,positive=0.0,negative=0.0
+    var valid:Bool{
+        [x,y,u,v].allSatisfy{$0.isFinite && (-1...1).contains($0)} &&
+        [positive,negative].allSatisfy{$0.isFinite && (0...1).contains($0)}
+    }
+    var neutral:Bool{x==0 && y==0 && u==0 && v==0 && positive==0 && negative==0}
+    static func controller(_ sample:V13ControllerSample)->Self{
+        let n=sample.normalized
+        return .init(x:n.x,y:n.z,u:n.look,v:n.pitch,positive:n.gas,negative:n.brake)
+    }
+}
+struct V15ExternalInputFrame:Equatable{
+    let owner:V15ExternalMobilityOwner
+    let source:V15ExternalInputSource
+    let serial:UInt64
+    let time:Double
+    let axes:V15ExternalInputAxes
+}
+struct V15ExternalInputGate {
+    static let maxAge=0.25
+    private(set) var owner:V15ExternalMobilityOwner?
+    private(set) var source:V15ExternalInputSource?
+    private var serial:UInt64=0
+    private var lastTime:Double = -1
+    private var sample:V15ExternalInputFrame?
+    private var armed=false
+    mutating func bind(_ owner:V15ExternalMobilityOwner?){
+        self.owner=owner;source=nil;serial=0;lastTime = -1;sample=nil;armed=false
+    }
+    mutating func interrupt(now:Double){
+        if now.isFinite && now>=0{lastTime=max(lastTime,now)}
+        sample=nil;source=nil;armed=false
+    }
+    @discardableResult mutating func submit(_ next:V15ExternalInputFrame,now:Double)->Bool{
+        guard let owner,next.owner==owner,next.serial>serial,next.axes.valid,
+              now.isFinite,now>=0,next.time.isFinite,next.time>=0,
+              next.time>=lastTime,next.time<=now,now-next.time<=Self.maxAge else{return false}
+        if source != nil,now-lastTime>Self.maxAge{sample=nil;source=nil;armed=false}
+        if let source,source != next.source{return false}
+        serial=next.serial;lastTime=next.time
+        if !armed{
+            guard next.axes.neutral else{sample=nil;source=nil;return false}
+            armed=true
+        }
+        source=next.source;sample=next
+        return true
+    }
+    @discardableResult mutating func release(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,
+                                             serial:UInt64,now:Double)->Bool{
+        guard owner==self.owner,source==self.source,serial>self.serial,
+              now.isFinite,now>=0,now>=lastTime else{return false}
+        self.serial=serial
+        interrupt(now:now)
+        return true
+    }
+    func axes(owner:V15ExternalMobilityOwner,now:Double)->V15ExternalInputAxes{
+        guard self.owner==owner,armed,let sample,now.isFinite,now>=sample.time,
+              now-sample.time<=Self.maxAge else{return .init()}
+        return sample.axes
+    }
+}
 struct V15MobilityCheckpointFence:Equatable {
     let revision:UInt64
     let allowed:Bool
@@ -478,6 +542,21 @@ struct V10MobilityState {
     private(set) var pendingRoadFamily:UInt32?
     private(set) var generation: UInt64 = 0
     private(set) var externalOwner:V15ExternalMobilityOwner?
+    private var externalInput=V15ExternalInputGate()
+    @discardableResult mutating func submitExternalInput(_ frame:V15ExternalInputFrame,now:Double)->Bool{
+        guard externalOwner==frame.owner,!externalRecoveryRequired else{return false}
+        return externalInput.submit(frame,now:now)
+    }
+    @discardableResult mutating func releaseExternalInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,
+                                                          serial:UInt64,now:Double)->Bool{
+        guard externalOwner==owner,!externalRecoveryRequired else{return false}
+        return externalInput.release(owner:owner,source:source,serial:serial,now:now)
+    }
+    func externalAxes(owner:V15ExternalMobilityOwner,now:Double)->V15ExternalInputAxes{
+        guard externalOwner==owner,!externalRecoveryRequired else{return .init()}
+        return externalInput.axes(owner:owner,now:now)
+    }
+    mutating func interruptExternalInput(now:Double){externalInput.interrupt(now:now)}
     private(set) var externalRecoveryRequired=false
     private var externalHandoffRevision:UInt64=0
     var legacyControlsAllowed:Bool{externalOwner==nil && !externalRecoveryRequired}
@@ -489,12 +568,12 @@ struct V10MobilityState {
         guard owner.valid,active == .walk,pending==nil,legacyControlsAllowed,
               generation==expectedGeneration,generation<UInt64.max-1,
               externalHandoffRevision<UInt64.max-1 else{return false}
-        release();generation+=1;externalHandoffRevision+=1;externalOwner=owner
+        release();generation+=1;externalHandoffRevision+=1;externalOwner=owner;externalInput.bind(owner)
         return true
     }
     mutating func releaseExternal(_ owner:V15ExternalMobilityOwner)->Bool{
         guard externalOwner==owner,generation<UInt64.max,externalHandoffRevision<UInt64.max else{return false}
-        release();generation+=1;externalHandoffRevision+=1;externalOwner=nil
+        release();generation+=1;externalHandoffRevision+=1;externalOwner=nil;externalInput.bind(nil)
         return true
     }
     // Retirement is not a legal exit. Reconstruct a legal session before
@@ -504,7 +583,7 @@ struct V10MobilityState {
         release()
         if generation<UInt64.max{generation+=1}
         if externalHandoffRevision<UInt64.max{externalHandoffRevision+=1}
-        externalOwner=nil;externalRecoveryRequired=true
+        externalOwner=nil;externalInput.bind(nil);externalRecoveryRequired=true
         return true
     }
     var input = SIMD2<Double>.zero

@@ -176,7 +176,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     func lifecycle(active:Bool) {
         journal.deviceTrace.presentationLifecycle(active:active)
-        if !active {sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
+        if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
@@ -852,8 +852,28 @@ final class NYCV8PreviewModel: ObservableObject {
     func flightYaw(right:Bool,held:Bool){
         lock.lock();defer{lock.unlock()};mobility.flightYaw(right:right,held:held)
     }
-    func releaseControls() { lock.lock(); mobility.release(); lock.unlock() }
-    func releaseController(){lock.lock();mobility.releaseController();lock.unlock()}
+    // Only the current owner may submit or read generic game inputs.
+    func submitParkedVehicleInput(_ frame:V15ExternalInputFrame)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return mobility.submitExternalInput(frame,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func releaseParkedVehicleInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,serial:UInt64)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return mobility.releaseExternalInput(owner:owner,source:source,serial:serial,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func parkedVehicleAxes(owner:V15ExternalMobilityOwner)->V15ExternalInputAxes{
+        lock.lock();defer{lock.unlock()}
+        return mobility.externalAxes(owner:owner,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func releaseControls() {
+        lock.lock();defer{lock.unlock()}
+        mobility.release();mobility.interruptExternalInput(now:ProcessInfo.processInfo.systemUptime)
+    }
+    func releaseController(){
+        lock.lock();defer{lock.unlock()}
+        mobility.releaseController()
+        mobility.interruptExternalInput(now:ProcessInfo.processInfo.systemUptime)
+    }
     func sampleController(_ sample:V13ControllerSample?,dt:Double,mode:V10MobilityMode){
         lock.lock();defer{lock.unlock()};mobility.sampleController(sample,mode:mode,dt:dt)
     }
@@ -865,7 +885,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if changed{reverseSelected=reverse;V10HUDMotion.feedback(.medium)}
     }
     func cancelPendingControls(){
-        lock.lock();passengerRequest=nil;interiorRequest=nil;mobility.cancelPending();mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
+        lock.lock();passengerRequest=nil;interiorRequest=nil;mobility.cancelPending();mobility.interruptExternalInput(now:ProcessInfo.processInfo.systemUptime);mobilityDeadline.clear();let snapshot=mobility;lock.unlock()
         activeMode=snapshot.active;requestedMode=nil;firstPerson=snapshot.firstPerson;mobilityStatus="";rejectedMode=nil
     }
     func resetLook() { lock.lock(); defer{lock.unlock()};guard mobility.legacyControlsAllowed else{return};mobility.look=0;mobility.resetViewPitch() }
