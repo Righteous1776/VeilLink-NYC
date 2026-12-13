@@ -453,11 +453,34 @@ struct V15RoadSelection:Equatable {
         family==0 || (family<32 && (mask & (1<<family)) != 0)
     }
 }
+/// Identity is shared across batches; the registry retains slot lifecycle.
+struct V15ExternalMobilityOwner:Equatable,Hashable {
+    let slotID,revision:String
+    let epoch,serial,instanceGeneration:UInt64
+    var valid:Bool{
+        !slotID.isEmpty && slotID.utf8.count<=80 &&
+        revision.utf8.count==64 && revision.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
+        epoch>0 && serial>0 && instanceGeneration>0
+    }
+}
 struct V10MobilityState {
     private(set) var active: V10MobilityMode = .orbit
     private(set) var pending: V10MobilityMode?
     private(set) var pendingRoadFamily:UInt32?
     private(set) var generation: UInt64 = 0
+    private(set) var externalOwner:V15ExternalMobilityOwner?
+    var checkpointAllowed:Bool{externalOwner==nil}
+    mutating func claimExternal(_ owner:V15ExternalMobilityOwner,expectedGeneration:UInt64)->Bool{
+        guard owner.valid,active == .walk,pending==nil,externalOwner==nil,
+              generation==expectedGeneration,generation<UInt64.max else{return false}
+        release();generation+=1;externalOwner=owner
+        return true
+    }
+    mutating func releaseExternal(_ owner:V15ExternalMobilityOwner)->Bool{
+        guard externalOwner==owner,generation<UInt64.max else{return false}
+        release();generation+=1;externalOwner=nil
+        return true
+    }
     var input = SIMD2<Double>.zero
     var accelerator = false
     var brake = false
@@ -490,7 +513,7 @@ struct V10MobilityState {
         return touchOwns ? (yawLeft == yawRight ? 0:yawRight ? 1:-1):pad.look
     }
     mutating func sampleController(_ sample:V13ControllerSample?,mode:V10MobilityMode,dt:Double){
-        guard pending==nil,active==mode,let sample else{releaseController();return}
+        guard externalOwner==nil,pending==nil,active==mode,let sample else{releaseController();return}
         let v=sample.normalized
         if touchOwns {releaseController();return}
         if !padArmed {if v.neutral{padArmed=true};return}
@@ -507,17 +530,20 @@ struct V10MobilityState {
     mutating func pitchDelta(_ value:Float){guard value.isFinite,pending==nil else{return};viewPitch=V14CameraPitch.limit(viewPitch+value)}
     mutating func resetViewPitch(){viewPitch=0}
     var effectiveInput:SIMD2<Double>{
+        guard externalOwner==nil else{return .zero}
         if active == .helicopter && flightTouch.owns{return flightTouch.translation}
         if touchOwns{return input}
         if active.groundVehicle{return .init(pad.x,pad.brake>0 ? pad.brake : -pad.gas)}
         return .init(pad.x,pad.z)
     }
     var effectiveLift:Double{
+        guard externalOwner==nil else{return 0}
         if active == .helicopter && flightTouch.owns{return -flightTouch.orientation.y}
         return touchOwns ? lift:pad.gas-pad.brake
     }
     var driveCommand:V13DriveCommand {
-        .init(steer:touchOwns ? input.x:pad.x,
+        if externalOwner != nil{return .init(steer:0,gas:0,brake:0,reverse:false)}
+        return .init(steer:touchOwns ? input.x:pad.x,
               gas:touchOwns ? (accelerator && !brake ? 1:0):(pad.brake>0 ? 0:pad.gas),
               brake:touchOwns ? (brake ? 1:0):pad.brake,reverse:reverseSelected)
     }
@@ -528,7 +554,7 @@ struct V10MobilityState {
     // Only the simulation owner calls this after native restore preflight.
     // A newer user request must win over an older continuation.
     mutating func restoreMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->Bool{
-        guard generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
+        guard externalOwner==nil,generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
         generation &+= 1;active=mode;pending=nil;pendingRoadFamily=nil;release();reverseSelected=mode == .sedan && reverse
         self.yaw=yaw.remainder(dividingBy:2 * .pi)
         self.look=max(-1.55,min(1.55,look));viewPitch=0
@@ -536,16 +562,18 @@ struct V10MobilityState {
         return true
     }
     mutating func cancelPending(){
+        guard externalOwner==nil else{release();return}
         generation &+= 1;pending=nil;pendingRoadFamily=nil;release()
     }
     mutating func request(_ mode: V10MobilityMode,roadFamily:UInt32?=nil) {
+        guard externalOwner==nil else{release();return}
         generation &+= 1
         release()
         pending = mode == active ? nil : mode
         pendingRoadFamily = pending == .sedan ? roadFamily:nil
     }
     mutating func resolve(_ mode: V10MobilityMode, generation token: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
-        guard generation == token, pending == mode else { return false }
+        guard externalOwner==nil,generation == token, pending == mode else { return false }
         if decision == .wait { return false }
         pending = nil
         pendingRoadFamily=nil
@@ -560,7 +588,7 @@ struct V10MobilityState {
         return true
     }
     mutating func move(_ x: Double, _ z: Double, mode: V10MobilityMode) {
-        guard pending == nil, mode == active else { return }
+        guard externalOwner==nil,pending == nil, mode == active else { return }
         func axis(_ v: Double) -> Double {
             guard v.isFinite, abs(v) > 0.07 else { return 0 }
             return max(-1, min(1, v))
@@ -570,7 +598,7 @@ struct V10MobilityState {
         if !active.groundVehicle { input.y = axis(z) }
     }
     mutating func pedal(_ up: Bool, held: Bool, mode: V10MobilityMode) {
-        guard pending == nil, mode == active, active.powered else { return }
+        guard externalOwner==nil,pending == nil, mode == active, active.powered else { return }
         if held {releaseController()}
         if up { accelerator = held } else { brake = held }
         if active.groundVehicle { input.y = brake ? 1 : accelerator ? -1 : 0 }

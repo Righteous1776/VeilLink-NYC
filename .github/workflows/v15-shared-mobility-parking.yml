@@ -1,0 +1,23 @@
+name: V15 Shared Mobility Parking Contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-shared-mobility-parking.yml'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift'
+      - 'Tests/Native/SharedParkingMobilityHarness/**'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift Tests/Native/SharedParkingMobilityHarness/main.swift -o /tmp/nyc-shared-mobility
+          /tmp/nyc-shared-mobility
