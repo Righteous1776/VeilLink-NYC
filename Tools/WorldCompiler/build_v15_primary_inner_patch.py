@@ -66,9 +66,21 @@ def run(world,terrain,roads,foundation,complete,delta,out):
     require(len(records)==95,"original group count")
     new_records={x["id"]:dict(x,status="admitted-fixed-level") for x in d["records"] if x["status"]=="candidate-delta"}
     require(len(new_records)==19 and not set(records)&set(new_records),"new group partition")
-    records.update(new_records)
     masses,_,_=load_masses(world)
-    groups,owners=group_map(dict(records=list(records.values())),masses)
+    groups,owners=group_map(f,masses)
+    # The legacy group_map deliberately pins exactly 95 groups. Preserve
+    # that validation; extend its replay objects only from the pinned delta.
+    from v15_urban_sources import f32
+    for ident,record in sorted(new_records.items()):
+        ids=record["members"]
+        require(len(ids)==len(set(ids)) and set(ids)<=set(masses) and not set(ids)&set(owners),
+                "delta component identity")
+        require(set(record["groundIDs"])<=set(ids) and f32(record["offsetY"])==record["offsetY"],
+                "delta ground and grade identity")
+        groups[ident]=SimpleNamespace(id=ident,members=[masses[i] for i in ids],
+            ground_ids=record["groundIDs"],offset=record["offsetY"],low=record["terrainMin"])
+        for i in ids:owners[i]=dict(id=i,group=ident,sourceSHA256=masses[i].raw_hash)
+    records.update(new_records)
     require(len(groups)==114 and len(owners)==390,"combined source identities")
     material=(roads/"materials.json").read_bytes()
     require(sha(material)==c["materialTableSHA256"],"patch original material table")
