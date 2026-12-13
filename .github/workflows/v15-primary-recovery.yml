@@ -1,0 +1,69 @@
+name: V15 primary source recovery worklist (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_primary_recovery.py'
+      - 'Tools/WorldCompiler/test_v15_primary_recovery.py'
+      - '.github/workflows/v15-primary-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_recovery.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/Prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/Slope
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-legacy-road-coverage
+          run-id: 48619842399
+          github-token: ${{ github.token }}
+          path: Build/Road
+      - run: python3 Tools/WorldCompiler/audit_v15_primary_recovery.py Build/Original Build/Ownership/ownership.json Build/Complete/complete.json Build/Foundations/foundations.json Build/Prior/audit.json Build/Slope/audit.json Build/Road/coverage.json Build/PrimaryRecovery/worklist.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-recovery-worklist
+          path: Build/PrimaryRecovery/
+          if-no-files-found: error
+          retention-days: 14
