@@ -438,9 +438,25 @@ struct V15FlightTouchAxes {
     }
     mutating func reset(){self=Self()}
 }
+// A specific road family is part of the same immutable request generation
+// as the mobility mode. Parked ownership remains a single saved slot.
+struct V15RoadSelection:Equatable {
+    let family:UInt32
+    let returning:Bool
+    let replacing:Bool
+    init(requested:UInt32?,parked:UInt32?,fallback:UInt32){
+        family=requested ?? parked ?? fallback
+        returning=parked == family
+        replacing=parked != nil && !returning
+    }
+    func admitted(mask:UInt32)->Bool{
+        family==0 || (family<32 && (mask & (1<<family)) != 0)
+    }
+}
 struct V10MobilityState {
     private(set) var active: V10MobilityMode = .orbit
     private(set) var pending: V10MobilityMode?
+    private(set) var pendingRoadFamily:UInt32?
     private(set) var generation: UInt64 = 0
     var input = SIMD2<Double>.zero
     var accelerator = false
@@ -513,24 +529,26 @@ struct V10MobilityState {
     // A newer user request must win over an older continuation.
     mutating func restoreMode(_ mode:V10MobilityMode,token:UInt64,yaw:Float,look:Float,firstPerson:Bool,reverse:Bool=false)->Bool{
         guard generation==token,active == .orbit,pending==nil,yaw.isFinite,look.isFinite else{return false}
-        generation &+= 1;active=mode;pending=nil;release();reverseSelected=mode == .sedan && reverse
+        generation &+= 1;active=mode;pending=nil;pendingRoadFamily=nil;release();reverseSelected=mode == .sedan && reverse
         self.yaw=yaw.remainder(dividingBy:2 * .pi)
         self.look=max(-1.55,min(1.55,look));viewPitch=0
         self.firstPerson=mode != .orbit && firstPerson
         return true
     }
     mutating func cancelPending(){
-        generation &+= 1;pending=nil;release()
+        generation &+= 1;pending=nil;pendingRoadFamily=nil;release()
     }
-    mutating func request(_ mode: V10MobilityMode) {
+    mutating func request(_ mode: V10MobilityMode,roadFamily:UInt32?=nil) {
         generation &+= 1
         release()
         pending = mode == active ? nil : mode
+        pendingRoadFamily = pending == .sedan ? roadFamily:nil
     }
     mutating func resolve(_ mode: V10MobilityMode, generation token: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
         guard generation == token, pending == mode else { return false }
         if decision == .wait { return false }
         pending = nil
+        pendingRoadFamily=nil
         release()
         if decision == .accept {
             active = mode
@@ -979,6 +997,7 @@ struct V15RideWheel:Equatable{
     private(set) var items:[V15RideWheelItem]=[]
     private(set) var pointer=SIMD2<Double>.zero
     private(set) var ownedFamily:UInt32?
+    private(set) var allowsReplacement=false
     private var neutralRequired=true
     static let touchDead=18.0
     static let touchFull=62.0
@@ -990,12 +1009,17 @@ struct V15RideWheel:Equatable{
     var selected:V15RideWheelItem?{highlighted.flatMap{items.indices.contains($0) ? items[$0]:nil}}
     func available(_ item:V15RideWheelItem)->Bool{
         guard let family=item.family,let ownedFamily else{return true}
-        return family==ownedFamily
+        return family==ownedFamily || allowsReplacement
     }
-    mutating func begin(admitted:[UInt32],owned:UInt32?=nil){
+    func replacesOwned(_ item:V15RideWheelItem)->Bool{
+        guard allowsReplacement,let ownedFamily,let family=item.family else{return false}
+        return family != ownedFamily
+    }
+    mutating func begin(admitted:[UInt32],owned:UInt32?=nil,allowReplacement:Bool=false){
         let ids=[0]+Set(admitted.filter{(1...5).contains($0)}).sorted()
         items=ids.map{.init(mode:.sedan,family:$0)}+Self.other
         ownedFamily=owned
+        allowsReplacement=allowReplacement
         highlighted=nil;pointer = .zero;open=true;neutralRequired=true
     }
     mutating func cancel(){self=Self()}

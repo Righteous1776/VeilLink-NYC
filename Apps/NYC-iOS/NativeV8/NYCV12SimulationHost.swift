@@ -494,9 +494,12 @@ final class V12SimulationHost {
             let d=nyc_world_drive_stats(world),r=nyc_world_ride_stats(world)
             let speed=active == .sedan ? d.speed:active == .helicopter ? max(abs(f.speed),hypot(pos.vx,pos.vz)):r.speed
             let stored=parkedVehicles.first{$0.mode==target.rawValue}
-            let returning=stored != nil || (target == .sedan && parkedSedan != nil)
-            let chosenFamily=target == .sedan ? (parkedSedan?.roadFamily ?? model.selectedRoadFamily()):0
-            let roadEntry=chosenFamily != 0
+            let road=V15RoadSelection(requested:target == .sedan ? intent.pendingRoadFamily:nil,
+                parked:target == .sedan ? parkedSedan?.roadFamily:nil,
+                fallback:target == .sedan ? model.selectedRoadFamily():0)
+            let returning=stored != nil || (target == .sedan && road.returning)
+            let chosenFamily=road.family
+            let roadEntry=target == .sedan && (chosenFamily != 0 || road.replacing)
             let spawnRadius:Double=target == .walk ? 0.35:target == .bicycle ? 0.65:target == .motorcycle ? 1.15:target == .helicopter ? 6.5:1.05
             let clearance=returning ? UInt32(NYC_DRIVE_CLEAR):nyc_world_probe_spawn(world,target == .helicopter ? 1:0,spawnRadius)
             var decision=V10TransitionDecision.evaluate(from:active,to:target,altitude:f.altitude,verticalSpeed:f.verticalSpeed,speed:speed,clearance:clearance)
@@ -586,13 +589,14 @@ final class V12SimulationHost {
                 decision = .reject("Vehicle spawn occupied")
             }
             if decision == .accept && roadEntry{
-                if chosenFamily>=32 || (admittedRoadMask & (1<<chosenFamily))==0{
+                if !road.admitted(mask:admittedRoadMask){
                     decision = .reject("Selected road model is not available")
                 }else{
                     let x=transfer?.x ?? pos.x,z=transfer?.z ?? pos.z
-                    // Only the known owned parking record is excluded;
-                    // every other actor and vehicle remains in the probe.
-                    let probeCircles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(excluding:"sedan")
+                    // A returning car is the only excluded parked record.
+                    // When replacing it, the old car remains an obstacle
+                    // until the new family has passed its complete probe.
+                    let probeCircles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(excluding:road.returning ? "sedan":nil)
                     let probeInstalled=probeCircles.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))} != 0 &&
                         vehicleBoxes.withUnsafeBufferPointer{nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))} != 0
                     if !probeInstalled{failure?("Road entry collision snapshot rejected");return nil}
@@ -602,7 +606,10 @@ final class V12SimulationHost {
                           vehicleBoxes.withUnsafeBufferPointer({nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}) != 0
                     else{failure?("Road entry snapshot rollback failed");return nil}
                     decision=result(check)
-                    if decision == .accept{acceptedRoadEntry=(x,z,transitionHeading)}
+                    if decision == .accept{
+                        acceptedRoadEntry=(x,z,transitionHeading)
+                        if road.replacing{nextParked=nil}
+                    }
                 }
             }
             if model.resolveMode(target,generation:intent.generation,decision:decision,heading:transitionHeading) {

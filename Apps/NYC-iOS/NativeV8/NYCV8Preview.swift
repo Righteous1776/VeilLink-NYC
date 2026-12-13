@@ -727,11 +727,16 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var flightStatus="Ready"
     @Published var mapPose=V10MapPose()
     @Published private(set) var rejectedMode:V10MobilityMode?
-    func requestMode(_ mode: V10MobilityMode) {
+    func requestMode(_ mode: V10MobilityMode,roadFamily:UInt32?=nil) {
         rejectedMode=nil
         lock.lock()
         guard !interiorOccupied,!passengerOccupied,!passengerTransaction else{lock.unlock();return}
-        passengerRequest=nil;interiorRequest=nil;mobility.request(mode); let snapshot=mobility
+        if let family=roadFamily{
+            guard mode == .sedan,V15RoadSelection(requested:family,parked:nil,fallback:0).admitted(mask:roadFamilyMask) else{
+                lock.unlock();mobilityStatus="Selected road model is not available";rejectedMode=mode;return
+            }
+        }
+        passengerRequest=nil;interiorRequest=nil;mobility.request(mode,roadFamily:roadFamily); let snapshot=mobility
         if snapshot.pending != nil{mobilityDeadline.begin(generation:snapshot.generation,now:ProcessInfo.processInfo.systemUptime)}
         else{mobilityDeadline.clear()}
         lock.unlock()
@@ -772,16 +777,22 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     func resolveMode(_ mode: V10MobilityMode, generation: UInt64, decision: V10TransitionDecision, heading: Double) -> Bool {
         lock.lock()
+        let requestedFamily=mobility.pendingRoadFamily
         let accepted = mobility.resolve(mode, generation:generation, decision:decision, heading:heading)
-        if accepted{mobilityDeadline.clear()}
+        if accepted{
+            mobilityDeadline.clear()
+            if decision == .accept,mode == .sedan,let requestedFamily{roadFamilySelection=requestedFamily}
+        }
         lock.unlock()
         guard accepted else { return false }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
             let snapshot = self.mobility
+            let selectedFamily=self.roadFamilySelection
             self.lock.unlock()
             guard snapshot.generation == generation else { return }
+            self.roadFamilyChoice=selectedFamily
             self.activeMode = snapshot.active
             self.requestedMode = snapshot.pending
             self.firstPerson = snapshot.firstPerson
@@ -1166,7 +1177,8 @@ private struct NYCV8SessionScreen: View {
         guard wheelEligible,!rideWheel.open else{return}
         resetInput()
         wheelController=controller
-        rideWheel.begin(admitted:model.roadFamilyOptions,owned:model.ownedRoadFamily)
+        rideWheel.begin(admitted:model.roadFamilyOptions,owned:model.ownedRoadFamily,
+                        allowReplacement:mode == .walk || mode == .orbit)
         V10HUDMotion.feedback(.medium)
     }
     private func closeRideWheel(){
@@ -1177,13 +1189,9 @@ private struct NYCV8SessionScreen: View {
         let item=rideWheel.release()
         wheelController=false;resetInput()
         guard wheelEligible,let item else{return}
-        // The current one-owned-car contract must not misrepresent a locked
-        // different model as a successfully selected vehicle.
-        if let family=item.family{
-            if let owned=model.ownedRoadFamily,owned != family{return}
-            model.selectRoadFamily(family)
-        }
-        model.requestMode(item.mode)
+        // Carry the selection in the mode request itself. A rejected or
+        // superseded request cannot change the next car's family.
+        model.requestMode(item.mode,roadFamily:item.family)
     }
     private func rideTouch(_ event:V15RideHoldButton.Event){
         switch event{

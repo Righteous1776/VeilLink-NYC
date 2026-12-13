@@ -300,7 +300,10 @@ struct V15RideWheelOverlay:View{
     }
     private var hint:String{
         if let item=state.selected,!state.available(item){
-            return chinese ? "已有自有汽车 · 此车型暂不可切换":"Owned road slot occupied"
+            return chinese ? "请先停车下车，再更换车型":"Exit current vehicle before changing model"
+        }
+        if let item=state.selected,state.replacesOwned(item){
+            return chinese ? "松开确认 · 成功后替换已停放汽车":"RELEASE · REPLACE PARKED CAR ON SUCCESS"
         }
         if controller{return chinese ? "右摇杆选择 · 松开 ← 确认":"RIGHT STICK · RELEASE ← TO SELECT"}
         return chinese ? "手指方向映射 · 松手确认":"SLIDE · RELEASE TO SELECT"

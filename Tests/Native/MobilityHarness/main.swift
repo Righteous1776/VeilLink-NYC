@@ -573,3 +573,54 @@ do{
     check(wheel.release()?.family==0,"neutral rearms valid selection")
     print("V15 wheel boundary hysteresis and invalid-input regression PASS")
 }
+
+
+// A road model request belongs to the mode generation; cancellation and
+// failed clearance must never silently replace the parked car selection.
+do{
+    let sedan:UInt32=0,gt:UInt32=1,formula:UInt32=4
+    let mask:UInt32=(1<<gt)|(1<<formula)
+    let keep=V15RoadSelection(requested:nil,parked:gt,fallback:sedan)
+    check(keep.family==gt && keep.returning && !keep.replacing,"implicit request recalls parked family")
+    let same=V15RoadSelection(requested:gt,parked:gt,fallback:formula)
+    check(same.returning && !same.replacing,"explicit same family recalls")
+    let different=V15RoadSelection(requested:formula,parked:gt,fallback:sedan)
+    check(different.family==formula && !different.returning && different.replacing && different.admitted(mask:mask),"explicit family replacement")
+    let ordinary=V15RoadSelection(requested:sedan,parked:gt,fallback:formula)
+    check(ordinary.replacing && ordinary.admitted(mask:0),"ordinary sedan replacement always has profile")
+    check(!V15RoadSelection(requested:5,parked:gt,fallback:0).admitted(mask:mask),"unadmitted asset cannot replace")
+    check(!V15RoadSelection(requested:UInt32.max,parked:gt,fallback:0).admitted(mask:mask),"invalid family bounded")
+    let fresh=V15RoadSelection(requested:nil,parked:nil,fallback:gt)
+    check(!fresh.returning && !fresh.replacing && fresh.family==gt,"fresh fallback")
+    var state=V10MobilityState()
+    state.request(.sedan,roadFamily:gt)
+    let old=state.generation
+    check(state.pendingRoadFamily==gt,"request captures family")
+    check(!state.resolve(.sedan,generation:old,decision:.wait,heading:0) && state.pendingRoadFamily==gt,"wait preserves exact family")
+    state.request(.sedan,roadFamily:formula)
+    check(!state.resolve(.sedan,generation:old,decision:.accept,heading:0),"stale family generation rejected")
+    check(state.pendingRoadFamily==formula,"new generation retains selection")
+    check(state.resolve(.sedan,generation:state.generation,decision:.reject("occupied"),heading:0),"reject resolves request")
+    check(state.pendingRoadFamily==nil && state.active == .orbit,"rejected request clears selection")
+    state.request(.sedan,roadFamily:gt);state.cancelPending()
+    check(state.pendingRoadFamily==nil && state.pending==nil,"cancel clears family")
+    state.request(.walk,roadFamily:formula)
+    check(state.pendingRoadFamily==nil,"nonroad mode cannot carry family")
+    state.cancelPending()
+    state.request(.sedan,roadFamily:formula)
+    check(state.resolve(.sedan,generation:state.generation,decision:.accept,heading:0),"accept family generation")
+    check(state.active == .sedan && state.pendingRoadFamily==nil,"accepted family request complete")
+    state.request(.sedan,roadFamily:gt)
+    check(state.pending==nil && state.pendingRoadFamily==nil,"same active mode does not hot-swap")
+    var wheel=V15RideWheel()
+    wheel.begin(admitted:[gt,formula],owned:gt,allowReplacement:true)
+    let item=wheel.items.first{$0.family==formula}!
+    check(wheel.available(item) && wheel.replacesOwned(item),"on-foot wheel offers explicit replacement")
+    let index=wheel.items.firstIndex(of:item)!
+    let point=V15RideWheel.center(index:index,count:wheel.items.count,radius:62)
+    wheel.touch(x:point.x,y:point.y)
+    check(wheel.release()==item,"replacement selected by normal release")
+    wheel.begin(admitted:[gt,formula],owned:gt,allowReplacement:false)
+    check(!wheel.available(item) && !wheel.replacesOwned(item),"driving wheel retains lock")
+    print("V15 road selection generation, parked replacement policy and wheel regression PASS")
+}
