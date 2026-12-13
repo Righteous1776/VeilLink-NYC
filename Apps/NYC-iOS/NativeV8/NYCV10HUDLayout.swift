@@ -1,5 +1,24 @@
 import Foundation
 
+// Frame counts are monotonic within a session; derive FPS from elapsed
+// monotonic time, never from the configured frame-rate cap.
+struct V15HUDFrameRate {
+    private var prior:(count:UInt64,time:Double)?
+    mutating func sample(count:UInt64,now:Double,active:Bool)->Int?{
+        guard active,now.isFinite,now>=0 else{prior=nil;return nil}
+        guard let old=prior else{prior=(count,now);return nil}
+        let elapsed=now-old.time
+        guard elapsed>0,count>=old.count,elapsed<=3 else{
+            prior=(count,now);return nil
+        }
+        guard elapsed>=0.5 else{return nil}
+        prior=(count,now)
+        let rate=Double(count-old.count)/elapsed
+        guard rate.isFinite,rate<=240 else{return nil}
+        return Int(rate.rounded())
+    }
+}
+
 // Points, not pixels. GeometryReader supplies the safe-area viewport.
 struct V10HUDLayout {
     let compact:Bool

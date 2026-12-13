@@ -12,6 +12,12 @@ final class NYCV10UITests:XCTestCase {
         let phase=app.staticTexts["nyc.runtime.phase"]
         expectation(for:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),evaluatedWith:phase)
         waitForExpectations(timeout:100)
+        let fps=app.staticTexts["nyc.hud.fps"]
+        XCTAssertTrue(fps.waitForExistence(timeout:10),app.debugDescription)
+        XCTAssertFalse(app.staticTexts["NY"].exists)
+        XCTAssertFalse(app.staticTexts["NEW YORK"].exists)
+        XCTAssertGreaterThan(fps.frame.midX,app.frame.midX)
+        XCTAssertLessThan(fps.frame.midY,app.frame.midY)
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout:10))
         XCTAssertTrue(settings.isHittable,app.debugDescription);settings.tap()

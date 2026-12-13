@@ -35,6 +35,43 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var architectureProbe="waiting"
     @Published private(set) var deviceRecording=false
     @Published private(set) var qaEvidence="waiting"
+    @Published private(set) var hudFPS:Int?
+    private let hudPresentationLock=NSLock()
+    private var hudPresented:UInt64=0
+    private var hudRate=V15HUDFrameRate()
+    // Device-only presented-drawable counter; independent of optional QA recording.
+    func recordHUDPresentation(time:Double){
+        guard time.isFinite,time>0 else{return}
+        hudPresentationLock.lock();hudPresented &+= 1;hudPresentationLock.unlock()
+    }
+    func sampleHUDFPS(active:Bool){
+        #if targetEnvironment(simulator)
+        let count=frameGovernor.snapshot().completed
+        #else
+        hudPresentationLock.lock();let count=hudPresented;hudPresentationLock.unlock()
+        #endif
+        let value=hudRate.sample(count:count,now:ProcessInfo.processInfo.systemUptime,active:active)
+        if hudFPS != value{hudFPS=value}
+    }
+    var hudFPSLabel:String{
+        hudFPS.map{String($0)+" FPS"} ?? "— FPS"
+    }
+    var hudFPSAccessibility:String{
+        #if targetEnvironment(simulator)
+        return "GPU completed frames per second (simulator)"
+        #else
+        return "Presented frames per second"
+        #endif
+    }
+    // Keep explicit simulator acceptance probes available without shipping
+    // the old NYC branding or runtime badge in the normal gameplay HUD.
+    var hudQAVisible:Bool{
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.arguments.contains("--nyc-v8-native-preview")
+        #else
+        return false
+        #endif
+    }
     // Keep these publishers on the session owner. Recreating them in body
     // during frequent HUD updates can reconnect/reset the one-second timer
     // before it fires, starving watchdog, recovery and checkpoint QA polling.
@@ -133,7 +170,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     func lifecycle(active:Bool) {
         journal.deviceTrace.presentationLifecycle(active:active)
-        if !active {performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
+        if !active {sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume()}else{journal.transition(.suspended)}
         persist()
@@ -1176,40 +1213,27 @@ private struct NYCV8SessionScreen: View {
                 }.onEnded{_ in lastLookTranslation=0;lastPitchTranslation=0})
                 .allowsHitTesting(!rideWheel.open)
             VStack(spacing:layout.spacing){
-                HStack(alignment:.top,spacing:10){
-                    V10Glass{
-                        HStack(spacing:8){
-                            Text("NY").font(.system(size:12,weight:.heavy)).foregroundColor(.black).frame(width:30,height:30).background(Color.yellow,in:Circle())
-                            VStack(alignment:.leading,spacing:2){Text(tr("NEW YORK")).font(.system(size:13,weight:.bold));Text(model.phaseLabel.uppercased()).font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).accessibilityIdentifier("nyc.runtime.phase");Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").font(.system(size:8,weight:.medium)).accessibilityIdentifier("nyc.runtime.selection");if model.architectureProbeEnabled{Text(model.architectureProbe).font(.system(size:9,weight:.medium)).accessibilityIdentifier("nyc.architecture.probe")};if model.qaEvidenceEnabled{Text(model.qaEvidence).font(.system(size:6)).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")};if model.deviceRecording{Text("QA REC").font(.system(size:8,weight:.bold)).foregroundColor(.yellow)};if controllerConnected{Label(controllerName,systemImage:"gamecontroller.fill").font(.system(size:8)).lineLimit(1).accessibilityIdentifier("nyc.controller.connected")}}
-                        }
+                HStack(alignment:.top,spacing:8){
+                    if model.hudQAVisible{
+                        VStack(alignment:.leading,spacing:2){
+                            Text(model.phaseLabel.uppercased()).accessibilityIdentifier("nyc.runtime.phase")
+                            Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").accessibilityIdentifier("nyc.runtime.selection")
+                            if model.architectureProbeEnabled{Text(model.architectureProbe).accessibilityIdentifier("nyc.architecture.probe")}
+                            if model.qaEvidenceEnabled{Text(model.qaEvidence).lineLimit(1).accessibilityLabel(model.qaEvidence).accessibilityIdentifier("nyc.qa.lifecycle")}
+                            if controllerConnected{Text(controllerName).accessibilityIdentifier("nyc.controller.connected")}
+                            if controllerModeActive{Text("GAMEPAD").accessibilityIdentifier("nyc.controller.mode")}
+                        }.font(.system(size:8,weight:.medium)).foregroundColor(.white)
                     }
-                    Spacer()
-                    if controllerModeActive{
-                        HStack(spacing:8){
-                            Image(systemName:"gamecontroller.fill").foregroundColor(V14ConsoleTheme.accent)
-                            Text(language == .simplifiedChinese ? "手柄模式":"GAMEPAD").font(.system(size:10,weight:.semibold))
-                        }.shadow(color:.black.opacity(0.9),radius:2,x:0,y:1).allowsHitTesting(false)
-                        .accessibilityIdentifier("nyc.controller.mode")
-                    }else{
-                    V10Glass{
-                        HStack(spacing:2){
-                            Button{
-                                resetInput(cancel:true)
-                                environmentOpen=true
-                            }label:{
-                                if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
-                                else {Label(tr(model.timeLabel),systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
-                            }.accessibilityIdentifier("nyc.time").accessibilityLabel(tr("Time and weather")).accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
-                            Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel(tr("Open map")).accessibilityIdentifier("nyc.map.open")
-                            Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel(tr("Center camera"))
-                            Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel(tr("Toggle camera perspective")).accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
-                            Button{
-                                preferTouch();resetInput(cancel:true);settingsOpen=true
-                            }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
-                            .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
-                        }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
-                    }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
-                    }
+                    Spacer(minLength:0)
+                    Text(model.hudFPSLabel)
+                        .font(.system(size:11,weight:.semibold,design:.monospaced))
+                        .monospacedDigit()
+                        .padding(.horizontal,7).padding(.vertical,4)
+                        .background(.black.opacity(0.52),in:Capsule())
+                        .accessibilityIdentifier("nyc.hud.fps")
+                        .accessibilityLabel(model.hudFPSAccessibility)
+                        .accessibilityValue(model.hudFPSLabel)
+                        .allowsHitTesting(false)
                 }.frame(maxWidth:.infinity)
                 HStack(alignment:.top){
                     if let inside=model.pavilionMapState{
@@ -1303,6 +1327,30 @@ private struct NYCV8SessionScreen: View {
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
                 if !controllerModeActive{
+                // Keep the functional toolbar off the top edge; FPS is the
+                // only ordinary top-row HUD element.
+                HStack{
+                    Spacer(minLength:0)
+                    V10Glass{
+                        HStack(spacing:2){
+                            Button{
+                                resetInput(cancel:true)
+                                environmentOpen=true
+                            }label:{
+                                if layout.compact {Image(systemName:"sun.max").frame(minWidth:44,minHeight:44)}
+                                else {Label(tr(model.timeLabel),systemImage:"sun.max").font(.caption2).frame(minHeight:44)}
+                            }.accessibilityIdentifier("nyc.time").accessibilityLabel(tr("Time and weather")).accessibilityValue(model.timeLabel+" · "+model.weatherLabel+" · Applied: "+model.renderedWeatherPhase)
+                            Button{openMap()}label:{Image(systemName:"map")}.accessibilityLabel(tr("Open map")).accessibilityIdentifier("nyc.map.open")
+                            Button{model.resetLook();V10HUDMotion.feedback()}label:{Image(systemName:"viewfinder")}.accessibilityLabel(tr("Center camera"))
+                            Button{model.togglePerspective();V10HUDMotion.feedback()}label:{Text(model.firstPerson ? "1P":"3P").font(.caption.bold())}.disabled(mode == .orbit || model.requestedMode != nil).accessibilityLabel(tr("Toggle camera perspective")).accessibilityValue(model.firstPerson ? "1P":"3P").accessibilityIdentifier("nyc.camera")
+                            Button{
+                                preferTouch();resetInput(cancel:true);settingsOpen=true
+                            }label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())}
+                            .accessibilityLabel(tr("Settings")).accessibilityIdentifier("nyc.settings")
+                        }.font(.system(size:17,weight:.medium)).buttonStyle(V10HUDButtonStyle())
+                    }.fixedSize(horizontal:true,vertical:false).layoutPriority(1)
+                    Spacer(minLength:0)
+                }
                 HStack(alignment:.bottom,spacing:layout.spacing){
                     if mode == .helicopter{
                         V15FlightTouchStick(orientation:false,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
@@ -1411,6 +1459,7 @@ private struct NYCV8SessionScreen: View {
             resetInput(cancel:true);model.lifecycle(active:value == .active)
         }
         .onReceive(model.healthPoll){_ in
+            model.sampleHUDFPS(active:!paused && !model.retiring)
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
@@ -1460,7 +1509,10 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:performanceSettings){_ in applyPerformanceSettings()}
         .onChange(of:exporting){_ in resetInput(cancel:true)}
         .onChange(of:exportingPhoto){_ in resetInput(cancel:true)}
-        .onChange(of:paused){value in model.setVehicleHapticPaused(value || environmentOpen)}
+        .onChange(of:paused){value in
+            if value{model.sampleHUDFPS(active:false)}
+            model.setVehicleHapticPaused(value || environmentOpen)
+        }
         .onChange(of:settingsOpen){value in if !value{model.stopControllerTest();controllerHapticResult="";controllerRestartConfirm=nil}}
         .onChange(of:environmentOpen){value in
             resetInput(cancel:true)
@@ -4131,11 +4183,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Simulator Metal does not expose this device presentation API.
         // Leave presentation evidence unavailable there; never substitute GPU completion.
         #if os(iOS) && !targetEnvironment(simulator)
-        if let token=journal.deviceTrace.registerPresentation(){
-            let target=cadence.fps
-            drawable.addPresentedHandler{d in
-                guard journal.accepts(receipt.epoch) else{return}
-                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
+        let presentationToken=journal.deviceTrace.registerPresentation()
+        let presentationTarget=cadence.fps
+        drawable.addPresentedHandler{[weak model=self.model] d in
+            guard journal.accepts(receipt.epoch) else{return}
+            let time=d.presentedTime
+            model?.recordHUDPresentation(time:time)
+            if let token=presentationToken{
+                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:time,targetFPS:presentationTarget)
             }
         }
         #endif
@@ -4315,11 +4370,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Simulator Metal does not expose this device presentation API.
         // Leave presentation evidence unavailable there; never substitute GPU completion.
         #if os(iOS) && !targetEnvironment(simulator)
-        if let token=journal.deviceTrace.registerPresentation(){
-            let target=cadence.fps
-            drawable.addPresentedHandler{d in
-                guard journal.accepts(receipt.epoch) else{return}
-                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:d.presentedTime,targetFPS:target)
+        let presentationToken=journal.deviceTrace.registerPresentation()
+        let presentationTarget=cadence.fps
+        drawable.addPresentedHandler{[weak model=self.model] d in
+            guard journal.accepts(receipt.epoch) else{return}
+            let time=d.presentedTime
+            model?.recordHUDPresentation(time:time)
+            if let token=presentationToken{
+                journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:time,targetFPS:presentationTarget)
             }
         }
         #endif
