@@ -1,0 +1,50 @@
+name: V15 three-lane parking handoff (no IPA)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-parking-handoff.yml'
+      - 'Tools/CI/measure-v15-parking-envelopes.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift'
+      - 'Tests/Native/AerospaceParkingHandoffHarness/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16677380556
+          run-id: 49116204505
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/ParkingSource
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16677677488
+          run-id: 49117632662
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/ExpandedWorld
+      - name: Verify Batch 01 packet and measure original asset envelopes
+        run: |
+          set -euo pipefail
+          world=$(find Build/ExpandedWorld -type f -name world-handoff.json)
+          test -f "$world"
+          echo "202ee7a85448c83e52444fd33b60aef7a2631996bd210b10e5669f2bc2a101e1  $world" | sha256sum -c -
+          python3 Tools/CI/measure-v15-parking-envelopes.py Build/ParkingSource Build/ParkingHandoff/asset-envelopes.json
+          receipt=$(sha256sum Build/ParkingSource/AEROSPACE_PREVIEW.json | cut -d' ' -f1)
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Tests/Native/AerospaceParkingHandoffHarness/main.swift -o /tmp/nyc-parking-handoff
+          /tmp/nyc-parking-handoff "$world" Build/ParkingHandoff/asset-envelopes.json "$receipt"
+          swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift Tests/Native/SharedParkingMobilityHarness/main.swift -o /tmp/nyc-shared-mobility
+          /tmp/nyc-shared-mobility
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-parking-asset-envelopes
+          path: Build/ParkingHandoff/asset-envelopes.json
+          if-no-files-found: error
