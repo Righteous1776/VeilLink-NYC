@@ -1,0 +1,81 @@
+name: V15 expanded source recovery and grade review (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_expanded_recovery.py'
+      - 'Tools/WorldCompiler/test_v15_expanded_recovery.py'
+      - '.github/workflows/v15-expanded-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_expanded_recovery.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-terrain
+          run-id: 49115617776
+          github-token: ${{ github.token }}
+          path: Build/Terrain
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-world-candidate
+          run-id: 49117632662
+          github-token: ${{ github.token }}
+          path: Build/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-foundation-delta
+          run-id: 49115778058
+          github-token: ${{ github.token }}
+          path: Build/Delta
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-world-ownership
+          run-id: 48569880328
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-owned-building-groups
+          run-id: 47996676541
+          github-token: ${{ github.token }}
+          path: Build/Prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-stepped-foundation-audit
+          run-id: 48001026580
+          github-token: ${{ github.token }}
+          path: Build/Slope
+      - run: python3 Tools/WorldCompiler/audit_v15_expanded_recovery.py Build/Original Build/Terrain Build/Expanded Build/Complete Build/Foundation Build/Delta Build/Ownership Build/Prior Build/Slope Build/Recovery/review.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-recovery-review
+          path: Build/Recovery/
+          if-no-files-found: error
+          retention-days: 14
