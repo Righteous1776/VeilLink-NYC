@@ -159,7 +159,8 @@ def run(world,ownership_path,complete_path,foundation_path,prior_path,slope_path
     prior=read(prior_path,foundation["sourcePriorAuditSHA256"])
     slope=read(slope_path,foundation["sourceSlopeAuditSHA256"])
     require(slope["parentAuditSHA256"]==foundation["sourcePriorAuditSHA256"] and
-            all(m["sourceMassingSHA256"]==MASS_SHA and m["sourceStaticSHA256"]==STATIC_SHA for m in (own,prior,slope)),
+            own["sourceLegacyMassingSHA256"]==MASS_SHA and own["sourceLegacyStaticSHA256"]==STATIC_SHA and
+            all(m["sourceMassingSHA256"]==MASS_SHA and m["sourceStaticSHA256"]==STATIC_SHA for m in (prior,slope)),
             "source lineage")
     road=read(road_path,ROAD_COVERAGE_SHA)
     require(road["sourceOwnershipSHA256"]==OWNERSHIP_SHA and road["sourceCompleteSHA256"]==COMPLETE_SHA,
