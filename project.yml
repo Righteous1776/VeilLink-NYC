@@ -26,6 +26,11 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      # Optional source-qualified aerospace lab; no build-time downloads.
+      - path: Build/V15AerospacePreview
+        type: folder
+        buildPhase: resources
+        optional: true
       # Source-controlled prebundled HTML. Bundles as City/index.html in .app.
       - path: Assets/City
         type: folder
