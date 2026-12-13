@@ -8,6 +8,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Rail*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
       - 'Tools/CI/verify-v15-road-bundle.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift'
@@ -51,7 +52,15 @@ jobs:
           /tmp/v14-nova
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
-        run: mkdir -p Build/NativeWorld Build/V15TransportRuntime
+        run: mkdir -p Build/NativeWorld Build/V15TransportRuntime Build/V15AerospacePreview
+      - name: Stage verified original aerospace model pack
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16676115842
+          run-id: 49113504638
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15AerospacePreview
       - name: Reuse qualified V15 road runtime artifact when retained
         id: road-runtime
         continue-on-error: true
