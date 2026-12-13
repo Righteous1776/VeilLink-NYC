@@ -1,0 +1,3 @@
+# V15 expanded world native verification
+
+Independent replay of the pinned 110-cell candidate verifies indexed road pages, exact visual/contact parity, foundation masks, background context, duplicate obstacle identity, native ground interpolation and rolling 3x3 residency. Native measured capacity replaces only the native portion of the modeled cost; all 72 center halos and 254 cardinal directions are enumerated, with unresolved massing held. This is a diagnostic, not an approval to populate gameplay or authorize a vehicle slot. Street/vegetation overlays, GPU shared allocations, actual seam walking and device performance require separate tests. No default activation or IPA.

@@ -1,0 +1,51 @@
+name: V15 expanded composed world native verification (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/verify_v15_expanded_native.py'
+      - '.github/workflows/v15-expanded-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-world-candidate
+          run-id: 49117632662
+          github-token: ${{ github.token }}
+          path: Build/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-foundation-delta
+          run-id: 49115778058
+          github-token: ${{ github.token }}
+          path: Build/Delta
+      - run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -shared -fPIC Engine/Native/World/NYCNativeCore.cpp -o /tmp/libnyc-expanded.so
+          python3 Tools/WorldCompiler/verify_v15_expanded_native.py Build/Expanded Build/Complete Build/Foundation Build/Delta /tmp/libnyc-expanded.so Build/Native/receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-native-verification
+          path: Build/Native/
+          if-no-files-found: error
+          retention-days: 14
