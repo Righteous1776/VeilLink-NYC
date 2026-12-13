@@ -1,0 +1,9 @@
+# V15 aerospace public visitor concourse
+
+Batch 03 owns the isolated aviation and fictional space activity scenes, per the original batch plan. This change does not alter the Batch 02 road or railway controller or the primary NYC Metal renderer.
+
+The original six source-pinned exhibit models remain separately staged in V15AerospaceExhibits. Each exhibit occupies a conservative central display envelope. An authored 24 x 24 game-metre public platform surrounds that envelope; the source model is uniformly scaled for display, not converted into a walkable interior. No source geometry is decimated. The public area supports first-person walking, a presentation-only eye-height cadence, bounded look, touch holds and controller rearm, four observation destinations and collision-consistent route guidance. The route is advisory, never automatic movement. The platform collision is an authored planar boundary and display exclusion, not source-mesh collision.
+
+Entry: City Activities > Aerospace Lab > Exhibits > Walk. On gamepad, X opens Exhibits from the mobility panel and X toggles walking inside Exhibits. Left stick moves and right stick looks; A cycles the local viewing destination; B returns. Switch exhibits only through the existing selector. Model admission fails closed; no substitute meshes are counted.
+
+Acceptance: all sixteen ordered destination pairs must be connected with each path segment clear. Verify bounded state and collision, speed limits, diagonal normalization, 30/60 Hz parity, neutral rearm, pause, invalid inputs and camera limits. Apple compilation, device gesture/camera feel and actual model rendering are separate pending gates. No original hangar, cabin or airlock interior traversal, avatar rig animation, original model collision or main-world transition is asserted. No IPA authorization.
