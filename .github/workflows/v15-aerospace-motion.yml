@@ -11,6 +11,7 @@ on:
       - 'Tests/Native/AerospaceMotionHarness/**'
       - 'Tests/Native/AerospaceExhibitHarness/**'
       - 'Tests/Native/AerospaceConcourseHarness/**'
+      - 'Tests/Native/AerospaceParkingHarness/**'
 permissions:
   contents: read
   actions: read
@@ -27,6 +28,8 @@ jobs:
           /tmp/v15-aerospace-exhibit
           swiftc Apps/NYC-iOS/NativeV8/NYCV15IndoorRoute.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceConcourse.swift Tests/Native/AerospaceConcourseHarness/main.swift -o /tmp/v15-aerospace-concourse
           /tmp/v15-aerospace-concourse
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Tests/Native/AerospaceParkingHarness/main.swift -o /tmp/v15-aerospace-parking
+          /tmp/v15-aerospace-parking
   models:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
