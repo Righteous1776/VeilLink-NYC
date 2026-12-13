@@ -164,6 +164,7 @@ struct V15ParkingRegistry {
     private var world:V15ParkingWorldEvidence?
     private var states:[String:State]=[:]
     private var serial:UInt64=0
+    private var highestWorldEpoch:UInt64=0
     private var lastTime:Double=0
     private var lastVisitorFrame:UInt64=0
     private(set) var activeLease:V15ParkingLease?
@@ -185,10 +186,12 @@ struct V15ParkingRegistry {
                 return
             }
         }
+        guard evidence.epoch>highestWorldEpoch else{throw V15ParkingFault.unqualifiedWorld}
         for slot in catalog.slots where evidence.admittedSlots.contains(slot.id) {
             guard evidence.expandedCells.contains(slot.cell) else{throw V15ParkingFault.unqualifiedWorld}
         }
         world=evidence
+        highestWorldEpoch=evidence.epoch
         states=Dictionary(uniqueKeysWithValues:catalog.slots.filter{
             evidence.admittedSlots.contains($0.id)
         }.map{($0.id,State(slot:$0))})
