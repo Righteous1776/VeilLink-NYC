@@ -2177,7 +2177,7 @@ private struct NYCV8SessionScreen: View {
             var keys=Set<V15TourPadKey>()
             for (physical,logical) in [(V14PadButtons.up,V15TourPadKey.up),(.down,.down),
                 (.left,.left),(.right,.right),(.lb,.lb),(.rb,.rb),(.a,.confirm),
-                (.b,.back),(.x,.details),(.y,.walk),(.menu,.rail)] where held.contains(physical){
+                (.b,.back),(.x,.details),(.y,.walk),(.menu,.rail),(.options,.aerospace)] where held.contains(physical){
                 keys.insert(logical)
             }
             let eligible=phase == .active && !cityRailPresented && !touchInputActive && !exporting && !exportingPhoto
