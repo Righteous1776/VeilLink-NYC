@@ -1,0 +1,3 @@
+# V15 inner boundary patch
+
+All 19 target source groups passed continuous grade checks, adding 96 unique components in 37 cells. Compose the 18 affected old cells against the exact original classified road authority and the full combined pad mask. Preserve original foundation bytes, append the authenticated delta, reject duplicate source IDs, replay exact building spans, and regenerate matching indexed road, contact and context payloads. The other 63 original cells remain referenced by their exact original receipts. This patch is not yet a runtime world and must be independently checked and merged with street resource readmission. No IPA.

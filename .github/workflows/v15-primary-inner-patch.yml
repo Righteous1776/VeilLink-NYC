@@ -1,0 +1,63 @@
+name: V15 primary inner boundary composition (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_primary_inner_patch.py'
+      - 'Tools/WorldCompiler/test_v15_primary_inner_patch.py'
+      - '.github/workflows/v15-primary-inner-patch.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_primary_inner_patch.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-terrain
+          run-id: 49115617776
+          github-token: ${{ github.token }}
+          path: Build/Terrain
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Roads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-foundation-delta
+          run-id: 49115778058
+          github-token: ${{ github.token }}
+          path: Build/Delta
+      - run: python3 Tools/WorldCompiler/build_v15_primary_inner_patch.py Build/Original Build/Terrain Build/Roads Build/Foundation Build/Complete Build/Delta Build/InnerPatch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-primary-inner-boundary-patch
+          path: Build/InnerPatch/
+          if-no-files-found: error
+          retention-days: 14
