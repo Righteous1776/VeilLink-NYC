@@ -88,3 +88,53 @@ for ride in rides {
           tuning.responseSeconds, tuning.stopSeconds, "PASS")
 }
 print("V15_AEROSPACE_MOTION PASS", rides.count, "fictional game profiles")
+
+
+let drift = V15AerospaceInput(drive: 0.04, slow: 0.05, lane: -0.12)
+check(drift.neutral && drift.conditioned == .init(), "dead zone rejects drift")
+let half = V15AerospaceInput(drive: 0.525, slow: 0.525, lane: -0.56).conditioned
+check(near(half.drive, 0.5) && near(half.slow, 0.5) && near(half.lane, -0.5),
+      "continuous input normalization")
+check(V15AerospaceInput(drive: 1, slow: 1, lane: 1).conditioned ==
+      .init(drive: 1, slow: 1, lane: 1), "full input endpoints preserved")
+var touch = V15AerospaceTouchState()
+touch.set(.drive, held: true)
+touch.set(.left, held: true)
+check(touch.active && touch.input.drive == 1 && touch.input.lane == -1, "two simultaneous controls")
+touch.set(.right, held: true)
+check(touch.input.lane == 0, "opposing directions cancel")
+touch.set(.right, held: false)
+check(touch.input.lane == -1, "held direction restored")
+touch.set(.slow, held: true)
+touch.set(.drive, held: false)
+check(touch.input.drive == 0 && touch.input.slow == 1 && touch.input.lane == -1,
+      "independent touch release")
+touch.reset()
+check(!touch.active && touch.input == .init(), "touch reset")
+
+for ride in rides {
+    let domain = ride.domain
+    let scale = V15AerospaceVisual.distanceScale(domain)
+    let period = V15AerospaceVisual.period
+    let sample = period / scale
+    check(near(V15AerospaceVisual.markerOffset(distance: 0, domain: domain), 0),
+          "initial scenery phase")
+    check(near(V15AerospaceVisual.markerOffset(distance: sample + 2, domain: domain), 2 * scale),
+          "repeat period continuity")
+    check(V15AerospaceVisual.markerOffset(distance: .infinity, domain: domain) == 0,
+          "invalid scene distance")
+    check(V15AerospaceVisual.markerPosition(index: -1, distance: 10, domain: domain) == nil &&
+          V15AerospaceVisual.markerPosition(index: 20, distance: 10, domain: domain) == nil,
+          "invalid marker indices")
+    for marker in 0..<V15AerospaceVisual.markerCount {
+        let position = V15AerospaceVisual.markerPosition(index: marker, distance: 1e12, domain: domain)!
+        check(position.isFinite && position > -108 && position <= 12, "bounded long-session scenery")
+    }
+}
+let sky = V15AerospaceVisual.distanceScale(.sky)
+let space = V15AerospaceVisual.distanceScale(.fictionalSpace)
+check(sky == space, "shared fast-domain visual scale")
+check(V15AerospaceRide.shuttle.tuning.maximumGameMetresPerSecond * space >
+      V15AerospaceRide.freighter.tuning.maximumGameMetresPerSecond * space,
+      "faster fictional ride has faster scenery movement")
+print("V15_AEROSPACE_INPUT_VISUAL PASS")
