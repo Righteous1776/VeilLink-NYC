@@ -1216,10 +1216,10 @@ private struct NYCV8SessionScreen: View {
                 HStack(alignment:.top,spacing:10){
                     VStack(alignment:.leading,spacing:3){
                         Text(model.hudFPSLabel)
-                            .font(.system(size:11,weight:.semibold,design:.monospaced))
+                            .font(.system(size:8,weight:.medium,design:.monospaced))
                             .monospacedDigit()
-                            .padding(.horizontal,7).padding(.vertical,4)
-                            .background(.black.opacity(0.52),in:Capsule())
+                            .padding(.horizontal,3).padding(.vertical,1)
+                            .background(.black.opacity(0.38),in:Capsule())
                             .accessibilityIdentifier("nyc.hud.fps")
                             .accessibilityLabel(model.hudFPSAccessibility)
                             .accessibilityValue(model.hudFPSLabel)
