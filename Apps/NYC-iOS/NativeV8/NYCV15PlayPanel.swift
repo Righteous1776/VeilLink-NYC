@@ -154,6 +154,7 @@ struct V15PlayPanel: View {
 
     private func handlePad(_ key: V15TourPadKey) {
         if model.recoveryProposal != nil {
+            guard !showRecovery else{return}
             if key == .back {
                 if padRecoveryArmed{padRecoveryArmed=false}else{close()}
             }else if key == .confirm {
