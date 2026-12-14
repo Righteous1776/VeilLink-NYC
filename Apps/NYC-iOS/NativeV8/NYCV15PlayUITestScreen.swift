@@ -41,8 +41,11 @@ struct V15PlayUITestScreen:View{
     }
     var body:some View{
         VStack(spacing:0){
-            Text(status).font(.caption.monospacedDigit())
-                .accessibilityIdentifier("nyc.fixture.state")
+            HStack{
+                Text(status).font(.caption.monospacedDigit()).accessibilityIdentifier("nyc.fixture.state")
+                Text(String(model.snapshot?.profile.activity.wellbeing.hp ?? -1))
+                    .font(.caption.monospacedDigit()).accessibilityIdentifier("nyc.fixture.hp")
+            }
             HStack(spacing:12){
                 Button("Synthetic arrival",action:arrive).accessibilityIdentifier("nyc.fixture.arrive")
                 Button(controller ? "Touch":"Pad"){controller.toggle()}.accessibilityIdentifier("nyc.fixture.controller")
@@ -62,7 +65,8 @@ struct V15PlayUITestScreen:View{
             }
         }
         .onAppear{
-            if let id=Self.fixtureID{model.configureSimulatorFixture(landmarks:reducedCatalog ? Array(landmarks.prefix(1)):landmarks,id:id)}
+            if let id=Self.fixtureID{model.configureSimulatorFixture(landmarks:reducedCatalog ? Array(landmarks.prefix(1)):landmarks,id:id,
+                exhausted:ProcessInfo.processInfo.arguments.contains("--nyc-v15-activity-ui-exhausted"))}
         }
     }
 }
