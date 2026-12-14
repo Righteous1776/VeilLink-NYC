@@ -3,9 +3,11 @@ import Metal
 import simd
 import UIKit
 import SwiftUI
+import Combine
 
-/// Isolated candidate lab. A single serial worker owns every native cell
-/// and GPU command. No live actor, save, input or parking authority.
+/// Isolated candidate lab. One serial owner publishes physics and draws.
+/// A separate bounded worker may construct unpublished arrivals only.
+/// No production actor, save or parking authority.
 private final class V15ExpandedMetalLab{
     enum Fault:Error{case device,buffer,budget,identity,native,frame,route,injectedPublication}
     struct Snapshot{
@@ -18,6 +20,7 @@ private final class V15ExpandedMetalLab{
         let census:DrawCensus
         let rollbackChecks:Int
         let manualCommands,manualHolds:Int
+        let prefetchRequests,prefetchHits,prefetchWaits,prefetchDiscards:Int
         let observer:SIMD3<Double>?
         let image:UIImage
     }
@@ -44,6 +47,17 @@ private final class V15ExpandedMetalLab{
         var triangles:Int{pages.reduce(0){$0+$1.triangles}+context.triangles+foundation.triangles}
         var bytes:Int{gpuBytes+nativeBytes}
     }
+    /// Retains a separate native world until its nodes have been transferred.
+    /// Destruction also handles stale, rejected or failed speculative work.
+    private final class StagedHalo{
+        let plan:V15PrimaryHaloPlan
+        let world:OpaquePointer
+        let cells:[V8CellID:Cell]
+        init(plan:V15PrimaryHaloPlan,world:OpaquePointer,cells:[V8CellID:Cell]){
+            self.plan=plan;self.world=world;self.cells=cells
+        }
+        deinit{nyc_world_destroy(world)}
+    }
     private struct FacadeGPU{
         let plan:V15PrimaryOwnership.ExpandedPresentation
         let buffer:MTLBuffer?
@@ -67,6 +81,12 @@ private final class V15ExpandedMetalLab{
     private var outerVisited=false
     private var rollbackChecks=0
     private var manualCommands=0,manualHolds=0
+    private let prefetchEnabled:Bool
+    private let preparationQueue=DispatchQueue(label:"NYC.expanded.prepare",qos:.userInitiated)
+    private let preparationSlot=V15PrimaryAsyncSlot<StagedHalo>()
+    private var requested:V8CellID?
+    private var prepared:StagedHalo?
+    private var prefetchRequests=0,prefetchHits=0,prefetchWaits=0,prefetchDiscards=0
     private var walkingTicks=0,walked=0.0,maxStep=0.0
     private var lastHeight:Double?
     private let continuousWalk:Bool
@@ -76,8 +96,8 @@ private final class V15ExpandedMetalLab{
     private var fixed:Int{V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.staging+V15ExpandedRuntimeSource.presentation}
     private var bytes:Int{fixed+resident.values.reduce(0){$0+$1.bytes}}
 
-    init(root:URL,continuousWalk:Bool=false,withFacades:Bool=false)throws{
-        self.continuousWalk=continuousWalk
+    init(root:URL,continuousWalk:Bool=false,withFacades:Bool=false,prefetch:Bool=false)throws{
+        self.continuousWalk=continuousWalk;self.prefetchEnabled=prefetch
         guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue(),
               let library=device.makeDefaultLibrary() else{throw Fault.device}
         self.device=device;self.queue=queue
@@ -168,7 +188,8 @@ private final class V15ExpandedMetalLab{
         guard r.present != 0,r.groundCount==UInt32(cell.contactCount),native>0,
               cell.gpuBytes==gpu,cell.bytes<=cost.finalBytes,
               cell.bytes+temporary<=cost.requestBytes else{throw Fault.budget}
-        peak=max(peak,charged+cost.requestBytes)
+        // The caller accounts for the conservative admission peak.
+        // This function can run on the isolated preparation queue.
         success=true
         return cell
     }
@@ -315,6 +336,7 @@ private final class V15ExpandedMetalLab{
             facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,
             census:frame.census,rollbackChecks:rollbackChecks,
             manualCommands:manualCommands,manualHolds:manualHolds,
+            prefetchRequests:prefetchRequests,prefetchHits:prefetchHits,prefetchWaits:prefetchWaits,prefetchDiscards:prefetchDiscards,
             observer:continuousWalk ? (try? livePosition()):nil,image:frame.image)
     }
 
@@ -387,6 +409,62 @@ private final class V15ExpandedMetalLab{
         return p
     }
 
+    /// Build only the three entering cells. No mutable owner state or
+    /// live native world is accessed here. The staging pointer is uniquely
+    /// owned until returned, and destroyed even if a decoder throws.
+    private func prepareArrival(_ plan:V15PrimaryHaloPlan,charge:Int)throws->StagedHalo{
+        guard plan.load.count==3,charge>=0,charge<=V15ExpandedRuntimeSource.global,
+              let stageWorld=nyc_world_create() else{throw Fault.native}
+        var transferred=false
+        defer{if !transferred{nyc_world_destroy(stageWorld)}}
+        var cells=[V8CellID:Cell](),charged=charge
+        for id in plan.load{
+            let cell=try autoreleasepool{try stage(id,into:stageWorld,charged:charged)}
+            guard cells.updateValue(cell,forKey:id)==nil else{throw Fault.identity}
+            charged+=cell.bytes
+        }
+        guard Set(cells.keys)==Set(plan.load),charged<=V15ExpandedRuntimeSource.global else{throw Fault.budget}
+        transferred=true
+        return StagedHalo(plan:plan,world:stageWorld,cells:cells)
+    }
+
+    /// Single outstanding allocation, including an unpublished completion.
+    /// A direction reversal invalidates the old result; its memory stays
+    /// charged until the worker returns and the result is discarded.
+    private func pollPreparation(wanted:V8CellID?)throws{
+        if let completed=preparationSlot.take(){
+            let target=requested
+            requested=nil
+            switch completed{
+            case .success(let arrival):
+                if wanted==target,arrival.plan.source==center,arrival.plan.target==target{
+                    prepared=arrival
+                }else{prefetchDiscards+=1}
+            case .failure:
+                // Do not hide the failure by falling back to synchronous
+                // allocation. The next command may request a clean retry.
+                if wanted==target{throw Fault.budget}
+                prefetchDiscards+=1
+            }
+        }
+        if let ready=prepared,wanted != ready.plan.target || ready.plan.source != center{
+            prepared=nil;prefetchDiscards+=1
+        }
+    }
+    private func requestPreparation(_ wanted:V8CellID)throws{
+        guard prepared==nil,!preparationSlot.busy,requested==nil else{return}
+        let charge=bytes
+        guard let plan=try? source.transition(from:center,to:wanted,active:Set(resident.keys),
+                                             observedBytes:charge) else{return}
+        if preparationSlot.start(queue:preparationQueue,work:{[self] in
+            try prepareArrival(plan,charge:charge)
+        }){
+            requested=wanted
+            prefetchRequests+=1
+            peak=max(peak,plan.modeledPeak)
+        }
+    }
+
     /// User-selected movement on the same surveyed physics and renderer.
     /// Bounded commands run on the serial owner, not on the UI thread.
     func manualMove(dx:Double,dz:Double,ticks:Int=120)throws->Snapshot{
@@ -399,17 +477,34 @@ private final class V15ExpandedMetalLab{
             guard observerCell(old)==center else{throw Fault.identity}
             guard let intended=V15PrimaryHaloPlan.intent(x:old.x,z:old.z,dx:dx,dz:dz)
             else{throw Fault.route}
+            if prefetchEnabled{
+                let predicted=V15PrimaryHaloPlan.forward(x:old.x,z:old.z,dx:dx,dz:dz,from:center)
+                try pollPreparation(wanted:predicted)
+                if let predicted{try requestPreparation(predicted)}
+            }
             if intended != center{
                 guard (try? source.transition(from:center,to:intended,
                     active:Set(resident.keys),observedBytes:bytes)) != nil else{
                     held=true;break
+                }
+                if prefetchEnabled{
+                    // No crossing while IO is incomplete. Return the old
+                    // rendered halo so subsequent input remains responsive.
+                    guard prepared?.plan.target==intended else{
+                        prefetchWaits+=1;held=true;break
+                    }
                 }
             }
             let p=try nativeWalkTick(dx:dx,dz:dz)
             let actual=observerCell(p)
             if actual != center{
                 guard actual==intended else{throw Fault.identity}
-                _=try advance(to:actual,observer:p)
+                if prefetchEnabled{
+                    guard let arrival=prepared else{throw Fault.identity}
+                    prepared=nil
+                    _=try publish(to:actual,observer:p,arrival:arrival)
+                    prefetchHits+=1
+                }else{_=try advance(to:actual,observer:p)}
             }
             if hypot(p.x-old.x,p.z-old.z)<0.000001{held=true;break}
         }
@@ -449,26 +544,28 @@ private final class V15ExpandedMetalLab{
         throw Fault.route
     }
 
-    func advance(to next:V8CellID,observer:SIMD3<Double>?=nil,
-                 injectPublicationFailure:Bool=false)throws->Snapshot{
+    private func publish(to next:V8CellID,observer:SIMD3<Double>?=nil,
+                         injectPublicationFailure:Bool=false,arrival:StagedHalo?=nil)throws->Snapshot{
         if continuousWalk{
             guard let observer,observerCell(observer)==next,observerCell(try livePosition())==next else{throw Fault.route}
         }else if observer != nil{throw Fault.route}
         let plan=try source.transition(from:center,to:next,active:Set(resident.keys),observedBytes:bytes)
-        guard let stageWorld=nyc_world_create() else{throw Fault.native}
-        defer{nyc_world_destroy(stageWorld)}
-        var entering=[V8CellID:Cell](),charged=bytes
-        for id in plan.load{
-            let cell=try autoreleasepool{try stage(id,into:stageWorld,charged:charged)}
-            entering[id]=cell;charged+=cell.bytes
-        }
+        let staged:StagedHalo
+        if let arrival{
+            guard arrival.plan.source==plan.source,arrival.plan.target==plan.target,
+                  arrival.plan.load==plan.load,arrival.plan.keep==plan.keep,
+                  arrival.plan.retire==plan.retire,Set(arrival.cells.keys)==Set(plan.load)
+            else{throw Fault.identity}
+            staged=arrival
+        }else{staged=try prepareArrival(plan,charge:bytes)}
+        let charged=bytes+staged.cells.values.reduce(0){$0+$1.bytes}
         var proposed=resident.filter{plan.keep.contains($0.key)}
-        proposed.merge(entering){a,_ in a}
+        proposed.merge(staged.cells){a,_ in a}
         guard Set(proposed.keys)==V15ExpandedRuntimeSource.halo(next),charged<=V15ExpandedRuntimeSource.global
         else{throw Fault.identity}
         let proposedFacade=try stageFacade(proposed,center:next)
         let keys=plan.load.flatMap{[$0.x,$0.z]}
-        guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,stageWorld,$0.baseAddress,UInt32(plan.load.count))}) != 0
+        guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,staged.world,$0.baseAddress,UInt32(plan.load.count))}) != 0
         else{throw Fault.native}
         var committed=false
         defer{
@@ -492,6 +589,11 @@ private final class V15ExpandedMetalLab{
         peak=max(peak,plan.modeledPeak)
         committed=true
         return snapshot(image)
+    }
+
+    func advance(to next:V8CellID,observer:SIMD3<Double>?=nil,
+                 injectPublicationFailure:Bool=false)throws->Snapshot{
+        try publish(to:next,observer:observer,injectPublicationFailure:injectPublicationFailure)
     }
 
     /// Exercise the actual transaction rollback, not a mocked scheduler.
@@ -566,12 +668,16 @@ private final class V15ExpandedLabModel:ObservableObject{
     @Published var status="Preparing expanded candidate"
     @Published var snapshot:V15ExpandedMetalLab.Snapshot?
     @Published private(set) var manualReady=false
-    let manual=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-interactive")
+    let liveInput=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-live-input")
+    let manual=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-interactive") ||
+        ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-live-input")
+    let prefetch=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-prefetch") ||
+        ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-live-input")
     private let worker=DispatchQueue(label:"NYC.expanded.metal.lab",qos:.userInitiated)
     // Only the serial worker accesses the live diagnostic owner.
     private var interactiveLab:V15ExpandedMetalLab?
     private var started=false
-    func move(dx:Double,dz:Double){
+    func move(dx:Double,dz:Double,ticks:Int=120){
         guard manual,manualReady else{return}
         manualReady=false
         status="Expanded interactive moving"
@@ -579,7 +685,7 @@ private final class V15ExpandedLabModel:ObservableObject{
             guard let self else{return}
             do{
                 guard let lab=self.interactiveLab else{throw V15ExpandedMetalLab.Fault.route}
-                let s=try lab.manualMove(dx:dx,dz:dz)
+                let s=try lab.manualMove(dx:dx,dz:dz,ticks:ticks)
                 DispatchQueue.main.async{
                     self.snapshot=s
                     self.status="Expanded interactive ready"
@@ -602,7 +708,7 @@ private final class V15ExpandedLabModel:ObservableObject{
                 let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15ExpandedReader")
                 let walking=self.manual || ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-walk")
                 let facades=self.manual || ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-facades")
-                let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking,withFacades:facades)
+                let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking,withFacades:facades,prefetch:self.manual && self.prefetch)
                 let initial=try lab.start()
                 DispatchQueue.main.async{self.snapshot=initial;self.status="Initial halo rendered"}
                 if self.manual{
@@ -643,6 +749,9 @@ private final class V15ExpandedLabModel:ObservableObject{
 
 struct V15ExpandedMetalScreen:View{
     @StateObject private var model=V15ExpandedLabModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var joystick=SIMD2<Double>.zero
+    private let inputClock=Timer.publish(every:0.12,on:.main,in:.common).autoconnect()
     var body:some View{
         ZStack(alignment:.topLeading){
             Color.black.ignoresSafeArea()
@@ -684,6 +793,11 @@ struct V15ExpandedMetalScreen:View{
                     Text(verbatim:"Commands \(s.manualCommands) · Holds \(s.manualHolds)")
                         .accessibilityValue(Text(verbatim:"\(s.manualCommands),\(s.manualHolds)"))
                         .accessibilityIdentifier("v15-expanded-manual-count")
+                    if model.prefetch{
+                        Text(verbatim:"Prefetch \(s.prefetchRequests) · Hits \(s.prefetchHits) · Waits \(s.prefetchWaits)")
+                            .accessibilityValue(Text(verbatim:"\(s.prefetchRequests),\(s.prefetchHits),\(s.prefetchWaits),\(s.prefetchDiscards)"))
+                            .accessibilityIdentifier("v15-expanded-prefetch")
+                    }
                     Text(verbatim:"Observer \(Int((p.x*1000).rounded())),\(Int((p.y*1000).rounded())),\(Int((p.z*1000).rounded())) mm")
                         .accessibilityValue(Text(verbatim:"\(Int((p.x*1000).rounded())),\(Int((p.y*1000).rounded())),\(Int((p.z*1000).rounded()))"))
                         .accessibilityIdentifier("v15-expanded-observer")
@@ -695,18 +809,51 @@ struct V15ExpandedMetalScreen:View{
                     Spacer()
                     HStack{
                         Spacer()
-                        VStack(spacing:6){
-                            control("North",symbol:"arrow.up",dx:0,dz:-1)
-                            HStack(spacing:6){
-                                control("West",symbol:"arrow.left",dx:-1,dz:0)
-                                control("South",symbol:"arrow.down",dx:0,dz:1)
-                                control("East",symbol:"arrow.right",dx:1,dz:0)
-                            }
-                        }.padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12))
+                        if model.liveInput{
+                            joystickView
+                        }else{
+                            VStack(spacing:6){
+                                control("North",symbol:"arrow.up",dx:0,dz:-1)
+                                HStack(spacing:6){
+                                    control("West",symbol:"arrow.left",dx:-1,dz:0)
+                                    control("South",symbol:"arrow.down",dx:0,dz:1)
+                                    control("East",symbol:"arrow.right",dx:1,dz:0)
+                                }
+                            }.padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12))
+                        }
                     }
                 }.padding()
             }
         }.onAppear{model.start()}
+            .onReceive(inputClock){_ in
+                guard model.liveInput,scenePhase == .active,joystick != .zero else{return}
+                // A busy owner drops the sample instead of accumulating
+                // stale commands. Every accepted sample is six fixed ticks.
+                model.move(dx:joystick.x,dz:joystick.y,ticks:6)
+            }
+            .onChange(of:scenePhase){phase in if phase != .active{joystick = .zero}}
+            .onDisappear{joystick = .zero}
+    }
+    private var joystickView:some View{
+        ZStack{
+            Circle().fill(.ultraThinMaterial)
+            Circle().strokeBorder(.white.opacity(0.35),lineWidth:1)
+            Image(systemName:"arrow.up.and.down.and.arrow.left.and.right")
+                .font(.caption).foregroundStyle(.secondary)
+            Circle().fill(.white.opacity(0.65)).frame(width:44,height:44)
+                .offset(x:CGFloat(joystick.x)*28,y:CGFloat(joystick.y)*28)
+        }.frame(width:120,height:120)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
+                .onChanged{v in
+                    guard scenePhase == .active else{joystick = .zero;return}
+                    let x=Double(v.location.x-60),z=Double(v.location.y-60)
+                    if hypot(x,z)<12{joystick = .zero}
+                    else if abs(x)>abs(z){joystick = .init(x>0 ? 1:-1,0)}
+                    else{joystick = .init(0,z>0 ? 1:-1)}
+                }.onEnded{_ in joystick = .zero})
+            .accessibilityLabel("Continuous cardinal movement")
+            .accessibilityIdentifier("v15-expanded-joystick")
     }
     private func control(_ name:String,symbol:String,dx:Double,dz:Double)->some View{
         Button{model.move(dx:dx,dz:dz)}label:{

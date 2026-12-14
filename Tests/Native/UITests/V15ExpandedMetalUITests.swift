@@ -120,6 +120,62 @@ final class V15ExpandedMetalUITests:XCTestCase{
         let shot=XCTAttachment(screenshot:app.screenshot())
         shot.name="ExpandedInteractiveNativeWalk";shot.lifetime = .keepAlways;add(shot)
     }
+    func testExpandedAsyncPreparationCrossAndReturn()throws{
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-interactive","--nyc-v15-expanded-metal-prefetch"]
+        app.launch()
+        let status=app.staticTexts["v15-expanded-status"]
+        XCTAssertTrue(status.waitForExistence(timeout:30))
+        let ready=NSPredicate{_,_ in status.label=="Expanded interactive ready" || status.label.hasPrefix("Expanded Metal held:")}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:nil)],timeout:180),.completed)
+        XCTAssertEqual(status.label,"Expanded interactive ready")
+        func values(_ id:String)throws->[Int]{
+            let raw=try XCTUnwrap(app.staticTexts[id].value as? String)
+            return try raw.split(separator:",").map{try XCTUnwrap(Int($0))}
+        }
+        var command=0
+        func move(_ direction:String)throws{
+            command+=1
+            let expected=String(command)+","
+            let button=app.buttons["v15-expanded-move-"+direction]
+            XCTAssertTrue(button.isEnabled)
+            button.tap()
+            let done=NSPredicate{_,_ in
+                let raw=app.staticTexts["v15-expanded-manual-count"].value as? String
+                return status.label.hasPrefix("Expanded Metal held:") ||
+                    (status.label=="Expanded interactive ready" && raw?.hasPrefix(expected)==true && button.isEnabled)
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:done,object:nil)],timeout:120),.completed)
+            XCTAssertEqual(status.label,"Expanded interactive ready")
+        }
+        let center=app.staticTexts["v15-expanded-center"]
+        for _ in 0..<20{
+            try move("north")
+            if center.label.contains("Center 0,-1 · Cells 9"){break}
+        }
+        XCTAssertTrue(center.label.contains("Center 0,-1 · Cells 9"))
+        let outward=try values("v15-expanded-prefetch")
+        XCTAssertEqual(outward.count,4)
+        XCTAssertGreaterThanOrEqual(outward[0],1)
+        XCTAssertEqual(outward[1],1)
+        for _ in 0..<20{
+            try move("south")
+            if center.label.contains("Center 0,0 · Cells 9"){break}
+        }
+        XCTAssertTrue(center.label.contains("Center 0,0 · Cells 9"))
+        let receipt=try values("v15-expanded-prefetch")
+        XCTAssertEqual(receipt.count,4)
+        XCTAssertGreaterThanOrEqual(receipt[0],2)
+        XCTAssertEqual(receipt[1],2)
+        XCTAssertEqual(try values("v15-expanded-transfer"),[15,6,0])
+        let memory=try values("v15-expanded-memory")
+        XCTAssertLessThanOrEqual(memory[2],128*1024*1024)
+        print("EXPANDED ASYNC PREPARATION PASS commands=\(command) receipt=\(receipt)")
+        let shot=XCTAttachment(screenshot:app.screenshot())
+        shot.name="ExpandedAsyncPreparation";shot.lifetime = .keepAlways;add(shot)
+    }
+
     func testExpandedOriginalFacadeRoundtrip()throws{
         try verifyFacade(walking:false)
     }
