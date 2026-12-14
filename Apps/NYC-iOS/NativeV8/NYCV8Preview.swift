@@ -4160,8 +4160,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
-        let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)+(mobilityPilot?.renderer.cpuBytes ?? 0)+(trafficTaxi?.cpuBytes ?? 0)+(trafficBus?.cpuBytes ?? 0)+(trafficSedan?.cpuBytes ?? 0)+(trafficSUV?.cpuBytes ?? 0)+roadFleetRenderers.values.reduce(0){$0+$1.renderer.cpuBytes}
-        let cpuBytes=nearCPU+coarseCPU+parkingRenderLane.cpuBytes
+        let coarseCPU=parkingRenderLane.cpuBytes+(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)+(mobilityPilot?.renderer.cpuBytes ?? 0)+(trafficTaxi?.cpuBytes ?? 0)+(trafficBus?.cpuBytes ?? 0)+(trafficSedan?.cpuBytes ?? 0)+(trafficSUV?.cpuBytes ?? 0)+roadFleetRenderers.values.reduce(0){$0+$1.renderer.cpuBytes}
+        let cpuBytes=nearCPU+coarseCPU
         // These totals only feed the periodic report/ledger. Avoid scanning
         // all cache dictionaries on every 60 Hz frame.
         var nearGPU=0,coarseGPU=0,hdrBytes=0,gpuBytes=0
