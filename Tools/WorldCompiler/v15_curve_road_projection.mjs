@@ -44,7 +44,7 @@ export class CurveIndex{
         throw Error('curve query uncovered');
     }
 }
-export function projectFragment(source,field,ox,oz){
+export function projectFragment(source,field,ox,oz,coordinate=pilotCoordinate){
     const sourceArea=area(source);
     if(sourceArea<1e-9)throw Error('source degenerate');
     const output=[];
@@ -55,7 +55,7 @@ export function projectFragment(source,field,ox,oz){
             const q=[poly[0],poly[j],poly[j+1]];
             if(area(q)<1e-10)continue;
             const v=q.map(a=>{
-                const x=pilotCoordinate(a[0]+ox),z=pilotCoordinate(a[1]+oz);
+                const x=coordinate(a[0]+ox),z=coordinate(a[1]+oz);
                 return [x,Math.fround(field.height(x-ox,z-oz)+a[2]),z,a[3],a[4],a[2]];
             });
             const [a,b,c]=v,u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],w=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
@@ -72,7 +72,7 @@ export function projectFragment(source,field,ox,oz){
     }
     return {output,sourceArea,projected,discarded};
 }
-export function parseAdaptive(data,row){
+export function parseAdaptive(data,row,expectedArea=4096){
     if(data.length!==row.bytes||data.toString('ascii',0,8)!=='NYCADP01'||data.readInt32LE(8)!==row.x||data.readInt32LE(12)!==row.z)throw Error('curve payload header');
     const n=data.readUInt32LE(16),m=data.readUInt32LE(20);
     if(n!==row.vertices||m!==row.triangles||!n||!m||m>TRIANGLE_LIMIT||n>393216||data.length!==24+12*n+12*m)throw Error('curve payload extent');
@@ -85,6 +85,7 @@ export function parseAdaptive(data,row){
         if(ids.some(k=>k>=n))throw Error('curve payload index');
         faces.push(ids.map(k=>v[k]));
     }
-    if(Math.abs(faces.reduce((s,t)=>s+area(t),0)-4096)>1e-8)throw Error('curve payload area');
+    if(!Number.isFinite(expectedArea)||expectedArea<=0||expectedArea>4096||
+       Math.abs(faces.reduce((s,t)=>s+area(t),0)-expectedArea)>1e-8)throw Error('curve payload area');
     return new CurveIndex(faces);
 }

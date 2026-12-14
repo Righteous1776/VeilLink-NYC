@@ -1,0 +1,52 @@
+name: V15 regional classified original roads (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/compile-v15-regional-roads.mjs'
+      - 'Tools/WorldCompiler/test-v15-regional-roads.mjs'
+      - 'Tools/WorldCompiler/verify_v15_regional_roads.py'
+      - '.github/workflows/v15-regional-roads.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  projection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          node Tools/WorldCompiler/test-v15-curve-roads.mjs
+          node Tools/WorldCompiler/test-v15-regional-roads.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - name: Compile original classified layers on regional geometry
+        run: node Tools/WorldCompiler/compile-v15-regional-roads.mjs Build/Original Build/RegionalMesh Build/RegionalRoads ${{ matrix.sector }}
+      - name: Independently verify original source, terrain, materials, UV, coverage
+        run: python3 Tools/WorldCompiler/verify_v15_regional_roads.py Build/Original Build/RegionalMesh Build/RegionalRoads ${{ matrix.sector }} Build/RegionalRoads/verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-roads-${{ matrix.sector }}
+          path: Build/RegionalRoads/
+          if-no-files-found: error
+          retention-days: 14
