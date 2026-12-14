@@ -5,6 +5,7 @@ import Foundation
 enum V15ParkingMetalPack {
     enum Fault:Error {case invalid(String)}
     static let envelopeSHA="fc912cf8037326163e785987f63d4bc76e632cf00957c5b48a16e26bbf256528"
+    static let receiptSHA="76245ff2b0ead2e9db2bc92953f5ee8b871c478f18a26113b9f09380cdb32849"
     static let packBudget=96*1024*1024
     static let modelBudget=32*1024*1024
     struct File:Decodable,Equatable {
@@ -110,6 +111,7 @@ enum V15ParkingMetalPack {
 
     static func open(root:URL,digest:(Data)->String)throws->[Model] {
         let receiptData=try read(root,path:"PARKING_METAL.json",cap:128*1024)
+        try require(digest(receiptData)==receiptSHA,"receipt digest")
         let receipt=try JSONDecoder().decode(Receipt.self,from:receiptData)
         try require(receipt.schema==1 && receipt.status=="asset-candidate-not-world-authority" &&
                     receipt.sourceCommit=="855a6482d0bf11d9e63a6c9481b1e281d53dd9d2" &&
@@ -173,18 +175,33 @@ enum V15ParkingMetalRenderer {
         let asset:V15ParkingAssetEnvelope.Asset
         let renderer:V14VehicleCandidateRenderer
     }
+    /// The caller provides current shared-GPU headroom, not a new budget.
+    /// Hold the staging reservation until the caller transfers ownership of
+    /// every tracked allocation to the existing resource authority.
     static func load(root:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
-                     reserve:(Int)->(() -> Void)?)throws->[V15ParkingFamily:Loaded] {
-        guard let release=reserve(V15ParkingMetalPack.packBudget*2) else{
-            throw V15ParkingMetalPack.Fault.invalid("resource reservation")
-        }
-        defer{release()}
+                     requested:[V15ParkingFamily],headroom:Int,
+                     reserve:(Int)->(() -> Void)?,
+                     publish:([V15ParkingFamily:Loaded])->Bool)throws->V15ParkingResidencyPlan {
         let models=try V15ParkingMetalPack.open(root:root){
             SHA256.hash(data:$0).map{String(format:"%02x",$0)}.joined()
         }
-        var output=[V15ParkingFamily:Loaded]()
-        for model in models {
+        let costs=try models.map{model -> V15ParkingResidencyPlan.Cost in
             guard let family=model.asset.family else{throw V15ParkingMetalPack.Fault.invalid("family")}
+            return .init(family:family,bytes:model.plan.residentBytes+12)
+        }
+        let plan=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:headroom)
+        guard !plan.selected.isEmpty else{return plan}
+        // Keep the existing conservative allowance for texture staging.
+        // Reject a denied allocation; never bypass the world owner's ledger.
+        guard let release=reserve(plan.residentBytes*2) else{
+            throw V15ParkingMetalPack.Fault.invalid("resource reservation")
+        }
+        defer{release()}
+        var output=[V15ParkingFamily:Loaded]()
+        for family in plan.selected {
+            guard let model=models.first(where:{$0.asset.family==family}) else{
+                throw V15ParkingMetalPack.Fault.invalid("family")
+            }
             let renderer=try V14VehicleCandidateRenderer(device:device,library:library,
                 color:.rgba16Float,depth:depth,candidate:model.candidate,
                 textureRoot:root.appendingPathComponent("GPU",isDirectory:true),
@@ -192,7 +209,9 @@ enum V15ParkingMetalRenderer {
             try V15ParkingMetalPack.require(renderer.residentBytes==model.plan.residentBytes+12,"GPU census")
             output[family] = .init(asset:model.asset,renderer:renderer)
         }
-        return output
+        // Publication must be atomic; a rejected transfer retains nothing.
+        guard publish(output) else{throw V15ParkingMetalPack.Fault.invalid("resource ownership transfer")}
+        return plan
     }
 }
 #endif
