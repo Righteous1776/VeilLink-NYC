@@ -15,7 +15,7 @@ const types={5120:[1,'readInt8',127],5121:[1,'readUInt8',255],5122:[2,'readInt16
 await MeshoptDecoder.ready;
 check(variants.length===3,'three source LODs required');
 await mkdir(out,{recursive:false});await mkdir(path.join(out,'textures'));
-const textures=new Map(),records=[];
+const textures=new Map(),records=[],rigRecords=[];
 for(const source of variants.sort((a,b)=>a.lod-b.lod)){
  const raw=await readFile(path.join(root,source.path));
  check(raw.length===source.bytes&&sha(raw)===source.sha256,'source pin');
@@ -97,7 +97,7 @@ for(const source of variants.sort((a,b)=>a.lod-b.lod)){
   if(channel.path==='rotation')return new Quaternion().fromArray(v[lo]).slerp(new Quaternion().fromArray(v[hi]),f).normalize().toArray();
   return v[lo].map((x,k)=>x+(v[hi][k]-x)*f);
  }
- const clips=[],palettes=[];
+ const clips=[],palettes=[],localFrames=[],rigClips=[];
  let frames=0;
  for(const name of names){
   const anim=g.animations.find(x=>x.name===name);check(anim,'missing clip '+name);
@@ -111,10 +111,23 @@ for(const source of variants.sort((a,b)=>a.lod-b.lod)){
   check(duration>0&&duration<=20,'duration '+name);
   const count=Math.max(2,Math.ceil(duration*24)+1);
   check(frames+count<=limits.frames,'animation frame cap');
-  clips.push({name,start:frames,count,duration});frames+=count;
+  clips.push({name,start:frames,count,duration});
+  rigClips.push({name,start:frames,count,duration,channels:[...new Set(channels.map(c=>c.node))].sort((a,b)=>a-b)});
+  frames+=count;
   for(let f=0;f<count;f++){
    const pose=rest.map(p=>({t:p.t.clone(),q:p.q.clone(),s:p.s.clone()})),time=duration*f/(count-1);
    for(const c of channels){const v=sample(c,time),node=pose[c.node];if(c.path==='rotation')node.q.fromArray(v).normalize();else if(c.path==='translation')node.t.fromArray(v);else node.s.fromArray(v);}
+   // Preserve sampled local transforms as well as the existing skin matrices.
+   // Matrix interpolation remains the old renderer ABI; this sidecar enables
+   // reviewed rotation retargeting and independent reconstruction audits.
+   const local=Buffer.alloc(pose.length*40);
+   pose.forEach((node,i)=>{
+    const values=[...node.t,...node.q,...node.s];
+    check(values.length===10&&values.every(Number.isFinite)&&
+       node.s.toArray().every(x=>x>=0.0001&&x<=1000),'local TRS');
+    values.forEach((x,k)=>local.writeFloatLE(x,i*40+k*4));
+   });
+   localFrames.push(local);
    const w=world(pose),data=Buffer.alloc(jointCount*64);
    skin.joints.forEach((n,i)=>{
     const m=w[n].clone().multiply(inverse[i]);
@@ -172,8 +185,24 @@ for(const source of variants.sort((a,b)=>a.lod-b.lod)){
  async function write(suffix,data){const name=stem+suffix;await writeFile(path.join(out,name),data);return {path:name,bytes:data.length,sha256:sha(data)};}
  const record={lod:source.lod,sourceSHA256:source.sha256,jointCount,frames,vertices:pos.length,indices:ids.length,clips,mesh:await write('.meshbin',mesh),index:await write('.indices',index),palette:await write('.palette',palette),baseTexture,normalTexture,surfaceTexture,roughness,metallic,normalScale,floorSamples,baseColor:pbr.baseColorFactor??[1,1,1,1],min:low,max:high};
  records.push(record);
+ const local=Buffer.concat(localFrames);
+ check(local.length===frames*g.nodes.length*40&&local.length<=16*1024*1024,'local pose ABI');
+ function vector(v){return {x:v.x,y:v.y,z:v.z};}
+ function quaternion(q){return {...vector(q),w:q.w};}
+ const nodes=rest.map((n,i)=>({
+  name:g.nodes[i].name??"",
+  parent:parent.get(i)??null,
+  rest:{translation:vector(n.t),rotation:quaternion(n.q),scale:vector(n.s)}
+ }));
+ check(nodes.every(n=>Buffer.byteLength(n.name)<=256&&!/[\x00-\x1f\x7f]/u.test(n.name)),'bounded source node names');
+ rigRecords.push({lod:source.lod,sourceSHA256:source.sha256,
+  nodes,joints:skin.joints,inverseBinds:inverse.map(m=>m.toArray()),
+  frames,clips:rigClips,localSamples:await write('.localtrs',local)});
+ console.log('V15_WALKER_LOCAL_RIG',JSON.stringify({lod:source.lod,nodes:nodes.length,
+   joints:skin.joints.length,frames,localBytes:local.length,clips:rigClips.map(c=>({name:c.name,channels:c.channels.length}))}));
  console.log('V15_WALKER_RIG',JSON.stringify({lod:source.lod,jointCount,frames,triangles:ids.length/3,clips,low,high,normal:!!normalTexture,surface:!!surfaceTexture,floorRange:[Math.min(...floorSamples),Math.max(...floorSamples)]}));
 }
+await writeFile(path.join(out,'RIG.json'),JSON.stringify({schema:1,records:rigRecords},null,2));
 await writeFile(path.join(out,'WALKER.json'),JSON.stringify({schema:1,records},null,2));
 await writeFile(path.join(out,'CONVERSION_MANIFEST.json'),JSON.stringify({textures:[...textures.values()]},null,2));
 console.log('V15_WALKER_SOURCE PASS',records.length);
