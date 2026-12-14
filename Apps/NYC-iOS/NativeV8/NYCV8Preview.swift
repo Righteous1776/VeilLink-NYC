@@ -454,6 +454,21 @@ final class NYCV8PreviewModel: ObservableObject {
         interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
     private var domainReceipts=V13DomainReceiptGate()
+    private var parkingHUDGate=V15ParkingHUDGate()
+    @Published private(set) var parkingHUDObservation:V15ParkingHUDObservation?
+    // Main UI lane. Only called with a completed, qualified world receipt.
+    func publishParkingHUD(_ sample:V15ParkingHUDObservation){
+        guard journal.accepts(sample.scope),
+              parkingHUDGate.accept(sample,currentScope:journal.scope()) else{return}
+        if parkingHUDObservation != parkingHUDGate.observation{
+            parkingHUDObservation=parkingHUDGate.observation
+        }
+    }
+    func visibleParkingHints(now:Double,eligible:Bool)->[V15ParkingInteractionHint]{
+        let scope=journal.scope()
+        return parkingHUDGate.visible(now:now,currentScope:scope,
+            eligible:eligible && journal.accepts(scope))
+    }
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
@@ -1409,6 +1424,18 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
+                if model.parkingHUDObservation != nil && walking && !paused && !photoMode &&
+                    !environmentOpen && !rideWheel.open && model.pavilionMapState==nil &&
+                    !model.passengerView.aboard && model.requestedMode==nil {
+                    TimelineView(.periodic(from:.now,by:0.2)){_ in
+                        let hints=model.visibleParkingHints(now:ProcessInfo.processInfo.systemUptime,
+                            eligible:true)
+                        if let first=hints.first{
+                            V15ParkingNearbyHUD(hint:first,additional:max(0,hints.count-1),
+                                chinese:language == .simplifiedChinese)
+                        }
+                    }
+                }
                 if controllerModeActive && walking && !model.passengerView.aboard && (model.indoorTitle != nil || model.indoorNotice != nil || model.qualifiedRetailEntrance != nil){
                     VStack(spacing:3){
                         if let room=model.indoorTitle{Text(room).font(.caption2).foregroundColor(.white.opacity(0.75))}
@@ -4322,6 +4349,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             model.publishOwnedRoadFamily(frame.active == .sedan ? frame.roadFamily:nil,parked:frame.roadFleet.cars.map(\.roadFamily))
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
+                            if separateSimulation{
+                                let parkingHints = !facadeComparison && !self.libertyCapture && walking &&
+                                    !frame.passenger.aboard && frame.interior==nil ? frame.parkingHints:[]
+                                model.publishParkingHUD(.init(scope:frameEpoch,frame:receipt.id,
+                                    observedAt:now,hints:parkingHints))
+                            }
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
                             let entrance:V15RetailPortal? = {
                                 guard !self.libertyCapture,!facadeComparison,walking,!frame.passenger.aboard,
