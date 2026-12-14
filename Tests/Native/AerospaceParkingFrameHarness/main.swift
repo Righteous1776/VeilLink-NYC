@@ -49,3 +49,37 @@ check(done(true,[slot.id],[display],20).isEmpty,"wrong completion frame")
 accounting.record(id:slot.id,triangles:1,transparentPass:true)
 check(done().isEmpty,"duplicate accounting")
 print("V15_PARKING_FRAME PASS")
+
+func fixture(_ id:String,_ x:Double,_ z:Double,_ family:V15ParkingFamily,_ state:V15ParkingAvailability = .parked)->V15ParkingDisplay {
+    let cell=V15ParkingCell.containing(x:x,z:z)!
+    let slot=V15ParkingSlot(id:id,parcel:"budget-fixture",family:family,cell:cell,
+        model:.init(x:x,y:0,z:z),access:.init(x:x,y:0,z:z),refreshSeconds:30,heading:0)
+    return .init(slot:slot,availability:state,generation:1)
+}
+let near=fixture("near",780,780,family)
+let far=fixture("far",790,790,family)
+let equalA=fixture("a",779,780,family)
+let equalB=fixture("b",781,780,family)
+let otherFamily=packet.assets.first{$0.family != family}!.family!
+let missing=fixture("missing",780,781,otherFamily)
+let heldFixture=fixture("held",780,780,family,.occupied(.init(slotID:"held",epoch:8,serial:3)))
+func choose(_ items:[V15ParkingDisplay],_ cap:Int,_ assets:[V15ParkingAssetEnvelope.Asset]=[asset])throws->V15ParkingDrawSelection{
+    try .choose(display:items,assets:assets,originX:780,originZ:780,budget:cap)
+}
+let one=try choose([far,near],asset.triangles)
+check(one.selected.map(\.id)==["near"] && one.deferred==["far"] && one.triangles==asset.triangles,"nearest complete asset")
+let tie=try choose([equalB,equalA],asset.triangles)
+check(tie.selected.map(\.id)==["a"] && tie.deferred==["b"],"deterministic tie")
+let zero=try choose([far,near],0)
+check(zero.selected.isEmpty && zero.deferred==["near","far"] && zero.triangles==0,"zero budget")
+let skipped=try choose([heldFixture,missing,far],asset.triangles)
+check(skipped.selected.map(\.id)==["far"] && skipped.deferred==["missing"],"missing and occupied distinct")
+let many=(0..<64).map{i in fixture("item-"+String(format:"%02d",i),770+Double(i%8)*2,770+Double(i/8)*2,family)}
+let large=try choose(many,2_000_000)
+check(large.triangles<=2_000_000 && large.triangles==large.selected.count*asset.triangles,"full meshes under cap")
+check(large.selected.count+large.deferred.count==64,"no lost state")
+let reversed=try choose(Array(many.reversed()),2_000_000)
+check(reversed.selected==large.selected && reversed.deferred==large.deferred,"stable order")
+do{_=try choose([near,near],asset.triangles);fatalError("duplicate")}
+catch V15ParkingFramePlan.Fault.identity{}
+print("V15_PARKING_DRAW_BUDGET PASS selected=\(large.selected.count) deferred=\(large.deferred.count) triangles=\(large.triangles)")
