@@ -176,6 +176,11 @@ struct V15PlayPanel: View {
             return
         }
         guard let snapshot = model.snapshot else { return }
+        if padCancelArmed,key == .walk,!snapshot.isSuspended {
+            padCancelArmed=false
+            model.setTourSuspended(true)
+            return
+        }
         if key != .details { padCancelArmed = false }
         let rows = browsedRows()
         focus.reconcile(rows)
@@ -187,7 +192,8 @@ struct V15PlayPanel: View {
         case .lb: tourOrder = cycle(V15TourOrder.allCases, tourOrder, delta: -1)
         case .rb: tourOrder = cycle(V15TourOrder.allCases, tourOrder, delta: 1)
         case .confirm:
-            if let next = snapshot.nextLandmark { navigate(next) }
+            if snapshot.isSuspended {model.setTourSuspended(false)}
+            else if let next = snapshot.nextLandmark { navigate(next) }
             else if let tour = focus.selected(rows),
                     !snapshot.profile.activity.completed.contains(tour.id),
                     snapshot.profile.activity.active == nil,
@@ -204,7 +210,7 @@ struct V15PlayPanel: View {
                 expandedTour = expandedTour == tour.id ? nil : tour.id
             }
         case .walk:
-            if snapshot.nextLandmark != nil && canPreviewWalk { showWalk() }
+            if !snapshot.isSuspended && snapshot.nextLandmark != nil && canPreviewWalk { showWalk() }
         case .back, .rail, .aerospace: break
         }
     }
@@ -216,10 +222,12 @@ struct V15PlayPanel: View {
                 Text(padRecoveryArmed ? tr("Press A again to back up and cancel only the old route; B to keep the file.","再按 A 备份并仅取消旧路线；B 保留原文件。") : tr("A Review recovery · B Back","A 确认恢复方案 · B 返回"))
                     .foregroundColor(.orange)
             }else if padCancelArmed {
-                Text(tr("Press X again to cancel tour; B to keep it.", "再按 X 取消探索；B 保留探索。"))
+                Text(model.snapshot?.isSuspended==true ? tr("Press X again to cancel; B to keep it.","再按 X 取消；B 保留路线。") : tr("Y Pause · X Cancel · B Keep exploring","Y 暂停 · X 取消 · B 继续探索"))
                     .foregroundColor(.orange)
+            } else if model.snapshot?.isSuspended==true {
+                Text(tr("A Resume · X Cancel · B Back","A 恢复探索 · X 取消 · B 返回"))
             } else if model.snapshot?.nextLandmark != nil {
-                Text(tr("A Road waypoint · Y Walk · X Cancel · B Back", "A 车行路点 · Y 步行 · X 取消 · B 返回"))
+                Text(tr("A Road waypoint · Y Walk · X Tour options · B Back", "A 车行路点 · Y 步行 · X 探索选项 · B 返回"))
             } else {
                 Text(tr("A Start · X Details · B Back · Menu Rail lab", "A 开始 · X 详情 · B 返回 · 菜单键 铁路试验区"))
             }
@@ -307,7 +315,13 @@ struct V15PlayPanel: View {
         }
         if let tour = snapshot.tour, let next = snapshot.nextLandmark {
             VStack(alignment: .leading, spacing: 10) {
-                Text(tour.title).font(.headline)
+                HStack{
+                    Text(tour.title).font(.headline)
+                    Spacer()
+                    if snapshot.isSuspended{
+                        Label(tr("Paused","已暂停"),systemImage:"pause.circle.fill").font(.caption.bold()).foregroundColor(.orange)
+                    }
+                }
                 Text(tr("Stop", "地点") + " \(snapshot.currentStep)/\(tour.landmarks.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(accent)
@@ -327,10 +341,11 @@ struct V15PlayPanel: View {
                     .font(.subheadline)
                     .accessibilityElement(children: .combine)
                 }
-                Text(tr("Walk to the marked landmark and stop nearby. This is an outdoor discovery zone, not a building entrance.",
+                Text(snapshot.isSuspended ? tr("Progress is saved. Resume when you want to continue; walking past stops while paused does not advance the tour.","进度已保存。随时可以恢复探索；暂停期间经过地标不会推进任务。") : tr("Walk to the marked landmark and stop nearby. This is an outdoor discovery zone, not a building entrance.",
                         "步行前往标记地标并在附近停下。这里是室外探索区域，并非建筑入口。"))
                     .font(.caption)
                     .foregroundColor(.secondary)
+                if !snapshot.isSuspended {
                 HStack {
                     Button(action: showWalk) {
                         Label(tr("Preview walk", "预览步行路线"), systemImage: "figure.walk")
@@ -342,8 +357,14 @@ struct V15PlayPanel: View {
                     Button(tr("Set road waypoint", "设置车行路点")) { navigate(next) }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("nyc.v15.play.navigate")
-                    Button(tr("Cancel", "取消")) { showCancel = true }
-                        .buttonStyle(.bordered)
+                }
+                }
+                HStack{
+                    Button{model.setTourSuspended(!snapshot.isSuspended)}label:{
+                        Label(snapshot.isSuspended ? tr("Resume","恢复探索"):tr("Pause","暂停探索"),systemImage:snapshot.isSuspended ? "play.fill":"pause.fill")
+                    }.buttonStyle(.borderedProminent).tint(accent)
+                    .accessibilityIdentifier("nyc.v15.play.suspend")
+                    Button(tr("Cancel", "取消")) { showCancel = true }.buttonStyle(.bordered)
                 }
             }
             .padding(12)
@@ -539,7 +560,7 @@ struct V15PlayReadout: View {
             }
             if let next = snapshot.nextLandmark {
                 Text(next.title).font(.caption2.bold()).lineLimit(1)
-                Text((chinese ? "步行探索" : "Walk to discover") + " · \(snapshot.currentStep)/\(snapshot.tour?.landmarks.count ?? 1)")
+                Text((snapshot.isSuspended ? (chinese ? "探索暂停":"Tour paused"):(chinese ? "步行探索" : "Walk to discover")) + " · \(snapshot.currentStep)/\(snapshot.tour?.landmarks.count ?? 1)")
                     .font(.system(size: 9)).foregroundColor(.secondary)
             }
         }
