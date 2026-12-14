@@ -14,6 +14,7 @@ struct V15PlayPanel: View {
     @State private var tourOrder: V15TourOrder = .catalog
     @State private var search = ""
     @State private var expandedTour: String?
+    @State private var historyExpanded=false
     @State private var showCancel = false
     @State private var showRecovery=false
     @State private var padRecoveryArmed=false
@@ -370,6 +371,7 @@ struct V15PlayPanel: View {
             .padding(12)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
         }
+        completionHistory(profile)
         let rows = V15TourBrowse(filter: tourFilter, order: tourOrder, search: search)
             .results(in: catalog, completed: Set(profile.activity.completed))
         browseControls(count: rows.count, total: catalog.tours.count)
@@ -400,6 +402,45 @@ struct V15PlayPanel: View {
                 }
             }
         }
+    }
+
+    private func completionHistory(_ profile:V15PlayProfile)->some View{
+        VStack(alignment:.leading,spacing:9){
+            Button{historyExpanded.toggle()}label:{
+                HStack{
+                    Image(systemName:"clock.arrow.circlepath").foregroundColor(accent)
+                    Text(tr("Exploration history","探索历史")).font(.subheadline.bold())
+                    Spacer()
+                    Text(String(profile.completedTours)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                    Image(systemName:historyExpanded ? "chevron.up":"chevron.down").font(.caption)
+                }
+            }.buttonStyle(.plain).accessibilityIdentifier("nyc.v15.play.history")
+            if historyExpanded{
+                HStack{
+                    V15PlayMetric(title:tr("Detailed records","详细记录"),value:String(profile.recordedTours.count))
+                    V15PlayMetric(title:tr("Recorded credits","记录积分"),value:String(profile.recordedTourCredits))
+                }
+                if profile.recordedTours.isEmpty{
+                    Text(tr("Newly completed tours will appear here.","新完成的探索将显示在这里。")).font(.caption).foregroundColor(.secondary)
+                }
+                ForEach(profile.recordedTours){row in
+                    HStack(alignment:.top,spacing:10){
+                        Image(systemName:"checkmark.circle.fill").foregroundColor(.green)
+                        VStack(alignment:.leading,spacing:3){
+                            Text(row.title).font(.subheadline).lineLimit(2)
+                            Text(String(row.stopCount)+" "+tr("stops","站")+" · "+tr("Save revision","存档版本")+" "+String(row.revision))
+                                .font(.caption2).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Text("+\(row.awarded)").font(.caption.monospacedDigit().bold()).foregroundColor(accent)
+                    }.accessibilityElement(children:.combine)
+                }
+                if profile.unrecordedCompletedCount>0{
+                    Text(String(profile.unrecordedCompletedCount)+" "+tr("older completions have no retained detail. Completion status is preserved.","项较早探索未保留明细，完成状态仍然保留。"))
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+            }
+        }.padding(12).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
     }
 
     private func filterTitle(_ filter: V15TourFilter) -> String {
