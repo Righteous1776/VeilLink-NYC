@@ -204,3 +204,65 @@ struct V14AudioPreferences {
         return 0.63+0.25*t*t*(3-2*t)
     }
 }
+
+/// Original short non-spatial feedback, separate from ambient music.
+/// No source recording, no network, no change to environmental gain.
+enum V15ActivityCue:CaseIterable,Equatable {
+    case stop,completed,revisit
+    static let rate=24000
+    var notes:[Double]{
+        switch self{
+        case .stop:return [523.25,659.25]
+        case .completed:return [523.25,659.25,783.99]
+        case .revisit:return [440,587.33]
+        }
+    }
+    func samples()->[Float]{
+        let tones=notes
+        let spacing=0.095,duration=0.19
+        let count=Int((Double(tones.count-1)*spacing+duration)*Double(Self.rate))
+        return (0..<count).map{i in
+            let t=Double(i)/Double(Self.rate)
+            var sum=0.0
+            for (j,hz) in tones.enumerated(){
+                let u=t-Double(j)*spacing
+                guard u>=0,u<duration else{continue}
+                let envelope=min(1,u/0.012,(duration-u)/0.035)*exp(-u*8)
+                let phase=2*Double.pi*hz*u
+                sum+=envelope*(sin(phase)*0.18+sin(phase*2)*0.035)
+            }
+            return Float(max(-0.45,min(0.45,sum)))
+        }
+    }
+}
+
+struct V15ActivityCueReceipt:Equatable{
+    let cue:V15ActivityCue
+    let epoch,frame:UInt64
+    let observedAt:Double
+    func fresh(now:Double,epoch expected:UInt64)->Bool{
+        epoch==expected && epoch>0 && frame>0 &&
+        observedAt.isFinite && now.isFinite && observedAt>=0 &&
+        now>=observedAt && now-observedAt<=0.35
+    }
+}
+
+/// A single latest receipt, with an epoch/frame high-water mark that
+/// survives consumption. No backlog or replay on resume.
+struct V15ActivityCueMailbox{
+    private var epoch:UInt64=0
+    private var frame:UInt64=0
+    private var pending:V15ActivityCueReceipt?
+    @discardableResult mutating func offer(_ cue:V15ActivityCueReceipt,now:Double,epoch expected:UInt64)->Bool{
+        guard cue.fresh(now:now,epoch:expected),cue.epoch>=epoch,
+              cue.epoch>epoch || cue.frame>frame else{return false}
+        epoch=cue.epoch;frame=cue.frame;pending=cue
+        return true
+    }
+    mutating func take(now:Double,epoch expected:UInt64,eligible:Bool)->V15ActivityCueReceipt?{
+        let value=pending;pending=nil
+        guard eligible,let value,value.fresh(now:now,epoch:expected) else{return nil}
+        return value
+    }
+    mutating func discard(){pending=nil}
+}
