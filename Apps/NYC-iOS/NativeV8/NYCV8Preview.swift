@@ -469,6 +469,18 @@ final class NYCV8PreviewModel: ObservableObject {
         return parkingHUDGate.visible(now:now,currentScope:scope,
             eligible:eligible && journal.accepts(scope))
     }
+    private var activityCueMailbox=V15ActivityCueMailbox()
+    func offerActivityCue(_ cue:V15ActivityCue,visit:V13VisitSample){
+        guard journal.accepts(visit.epoch),qualifiedVisit==visit,wantsSound() else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        lock.lock();defer{lock.unlock()}
+        _=activityCueMailbox.offer(.init(cue:cue,epoch:visit.epoch,frame:visit.frame,observedAt:now),
+            now:now,epoch:visit.epoch)
+    }
+    func takeActivityCue(epoch:UInt64,eligible:Bool)->V15ActivityCueReceipt?{
+        lock.lock();defer{lock.unlock()}
+        return activityCueMailbox.take(now:ProcessInfo.processInfo.systemUptime,epoch:epoch,eligible:eligible)
+    }
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
@@ -1535,7 +1547,14 @@ private struct NYCV8SessionScreen: View {
                 let evidence=pair?.epoch==sample.epoch && pair?.frame==sample.frame ? pair?.evidence:nil
                 map.observe(sample,passenger:evidence)
                 if V12RuntimeComposition.candidateEnabled{
-                    cityPlay.observe(sample,paused:paused,blocked:environmentOpen || photoMode || model.requestedMode != nil)
+                    if let event=cityPlay.observe(sample,paused:paused,blocked:environmentOpen || photoMode || model.requestedMode != nil){
+                        switch event{
+                        case .stopReached:model.offerActivityCue(.stop,visit:sample)
+                        case .tourCompleted:model.offerActivityCue(.completed,visit:sample)
+                        case .replayCompleted:model.offerActivityCue(.revisit,visit:sample)
+                        default:break
+                        }
+                    }
                 }
             }
         }
