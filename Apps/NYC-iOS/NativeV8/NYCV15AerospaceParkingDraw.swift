@@ -61,6 +61,7 @@ final class V15ParkingMetalFrameEncoder {
     }
     private enum Phase {case ready,opaque,transparent,sealed,failed}
     private let frame:UInt64
+    let triangles:Int
     private let command:MTLCommandBuffer
     private let draws:[Draw]
     private var accounting:V15ParkingFrameAccounting
@@ -89,6 +90,7 @@ final class V15ParkingMetalFrameEncoder {
         }
         self.command=command
         frame=plan.frame
+        triangles=plan.triangles
         draws=records
         accounting=V15ParkingFrameAccounting(plan:plan)
     }
