@@ -108,8 +108,8 @@ final class V15RetailModel:ObservableObject {
         error=nil
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
     }
-    func setModalEligible(_ value:Bool){
-        activeEligible=value && session.lease != nil
+    func setModalEligible(_ value:Bool,epoch:UInt64){
+        activeEligible=value && session.lease?.epoch==epoch
         if !activeEligible && active != nil{close()}
     }
     func cancelReview(){
