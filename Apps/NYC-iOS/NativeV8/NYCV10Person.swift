@@ -181,7 +181,7 @@ final class V10PersonRenderer{
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:a.index.vertices)
         return a.index.vertices/3
     }
-    func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>,dt:Double)->Int{
+    func drawCrowd(encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],ready:Set<V8CellID>,dt:Double,environment:V9Environment,shadow:MTLTexture)->Int{
         guard let a=assets else{crowdRigs.removeAll();return 0}
         var instances:[SIMD4<Float>]=[],liveOrigins:[SIMD4<Float>]=[],liveBones:[SIMD4<Float>]=[]
         var identities:[UInt32]=[],liveIDs:[UInt32]=[]
@@ -202,7 +202,7 @@ final class V10PersonRenderer{
         }
         let replacement:(Set<UInt32>,Int)
         if let walker=walkerFamily,let sourceWalker,mode.w<0.5{
-            replacement=sourceWalker.draw(family:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt)
+            replacement=sourceWalker.draw(family:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt,environment:environment,shadow:shadow)
         }else{sourceWalker?.reset();replacement=([],0)}
         let eligible=resident.filter{!replacement.0.contains($0.id)}
         // Elevated boarding/onboard actors retain the existing clip path;
@@ -236,6 +236,9 @@ final class V10PersonRenderer{
         }
         guard !instances.isEmpty || !liveIDs.isEmpty else{return replacement.1}
         var u=params,m=mode
+        var e=environment
+        encoder.setFragmentTexture(shadow,index:0)
+        encoder.setFragmentBytes(&e,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
