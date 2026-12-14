@@ -361,8 +361,22 @@ final class NYCV8PreviewModel: ObservableObject {
         }
         let owner=try V15ParkingMobilityBridge.claim(registry:&registry,mobility:&mobility,
             entry:entry,visitor:visitor,current:current)
+        mobility.externalScene(owner:owner,active:false,now:ProcessInfo.processInfo.systemUptime)
         mobilityDeadline.clear()
         return owner
+    }
+    /// Owner-lane readiness and input read are one locked transaction.
+    /// UI resume cannot independently reopen the scene barrier.
+    func fixedSceneAxes(owner:V15ExternalMobilityOwner,ready:Bool,now:Double)->V15ExternalInputAxes{
+        lock.lock();defer{lock.unlock()}
+        guard mobility.externalScene(owner:owner,active:ready,now:now) else{return .init()}
+        return mobility.externalAxes(owner:owner,now:now)
+    }
+    func suspendFixedSceneInput(){
+        lock.lock();defer{lock.unlock()}
+        if let owner=mobility.externalOwner{
+            _=mobility.externalScene(owner:owner,active:false,now:ProcessInfo.processInfo.systemUptime)
+        }
     }
     func rollbackParkedVehicle(registry:inout V15ParkingRegistry,owner:V15ExternalMobilityOwner,
                                current:V15ParkingMobilityBridge.World)throws{
@@ -474,17 +488,16 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var fixedVehicleReadySlots:Set<String>=[]
     @Published private(set) var fixedVehicleStatus:V15FixedVehicleStatus?
     private var fixedVehicleStatusAt:Double = -1
-    private var fixedVehiclePresentationScope:UInt64=0
-    private var fixedVehiclePresentationFrame:UInt64=0
+    private var fixedVehiclePresentation=V15FixedVehiclePresentationMailbox()
     func publishFixedVehicle(_ status:V15FixedVehicleStatus?,ready:Set<String>,scope:UInt64,frame:UInt64,now:Double){
-        guard journal.accepts(scope),now.isFinite,frame>0,
-              scope>fixedVehiclePresentationScope || (scope==fixedVehiclePresentationScope && frame>fixedVehiclePresentationFrame) else{return}
-        fixedVehiclePresentationScope=scope;fixedVehiclePresentationFrame=frame
+        guard journal.accepts(scope) else{return}
         let owner=inputSnapshot().externalOwner
-        let qualified=status.flatMap{value in
-            value.valid && value.scope==scope && value.owner==owner ? value:nil
-        }
-        if fixedVehicleReadySlots != ready{fixedVehicleReadySlots=ready}
+        let receipt=V15FixedVehiclePresentationReceipt(scope:scope,frame:frame,observedAt:now,
+            readySlots:status==nil ? ready:[],status:status)
+        guard fixedVehiclePresentation.accept(receipt,currentScope:journal.scope(),owner:owner) else{return}
+        let qualified=fixedVehiclePresentation.status(owner:owner,scope:scope,now:now)
+        let slots=fixedVehiclePresentation.current(scope:scope,now:now)?.readySlots ?? []
+        if fixedVehicleReadySlots != slots{fixedVehicleReadySlots=slots}
         if qualified==nil || fixedVehicleStatus==nil || qualified?.owner != fixedVehicleStatus?.owner ||
             qualified?.canReturn != fixedVehicleStatus?.canReturn ||
             qualified?.sceneReady != fixedVehicleStatus?.sceneReady || now-fixedVehicleStatusAt>=0.15{
@@ -496,6 +509,7 @@ final class NYCV8PreviewModel: ObservableObject {
         let scope=journal.scope(),now=ProcessInfo.processInfo.systemUptime
         guard journal.accepts(scope),fixedVehicleReadySlots.contains(hint.id),
               let sample=parkingHUDObservation,sample.scope==scope,
+              fixedVehiclePresentation.canEnter(slot:hint.id,scope:scope,now:now,presentationFrame:sample.frame),
               visibleParkingHints(now:now,eligible:true).contains(hint) else{return false}
         lock.lock();defer{lock.unlock()}
         guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,
@@ -508,17 +522,18 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     func fixedVehicleControlsCurrent(now:Double)->Bool{
         let scope=journal.scope()
-        guard let status=fixedVehicleStatus,status.valid,status.sceneReady,
-              status.scope==scope,journal.accepts(scope),
-              now.isFinite,now>=fixedVehicleStatusAt,now-fixedVehicleStatusAt<=0.8 else{return false}
-        return inputSnapshot().externalOwner==status.owner
+        guard journal.accepts(scope),
+              let status=fixedVehiclePresentation.status(owner:inputSnapshot().externalOwner,scope:scope,now:now) else{return false}
+        return status.sceneReady
     }
     @discardableResult func requestFixedVehicleReturn()->Bool{
         let scope=journal.scope(),now=ProcessInfo.processInfo.systemUptime
-        guard journal.accepts(scope),let status=fixedVehicleStatus,status.scope==scope,
-              status.canReturn,now>=fixedVehicleStatusAt,now-fixedVehicleStatusAt<=0.8 else{return false}
+        let owner=inputSnapshot().externalOwner
+        guard journal.accepts(scope),
+              let current=fixedVehiclePresentation.current(scope:scope,now:now),
+              let status=current.status,status.owner==owner,status.canReturn else{return false}
         lock.lock();defer{lock.unlock()}
-        return fixedVehicleReturns.offer(.init(owner:status.owner,scope:scope,observedAt:fixedVehicleStatusAt),
+        return fixedVehicleReturns.offer(.init(owner:status.owner,scope:scope,observedAt:current.observedAt),
             scope:scope,owner:mobility.externalOwner,now:now)
     }
     // Main UI lane. Only called with a completed, qualified world receipt.
@@ -2684,8 +2699,9 @@ private struct NYCV8SessionScreen: View {
         // interpretation and the valid exit/return transaction.
         if let owner=currentExternal{
             controllerEdges.reset();model.resetNovaEvents();rideHold.reset()
-            if inputContext != .gameplay || touchInputActive || !fixedTouch.held.isEmpty || rideWheel.open{
-                externalPadArmed=false;model.releaseController()
+            if inputContext != .gameplay || touchInputActive || !fixedTouch.held.isEmpty || rideWheel.open ||
+                !model.fixedVehicleControlsCurrent(now:now){
+                externalPadArmed=false;externalReturnHeld=true;model.releaseController()
                 stopControllerMotion();return
             }
             let returnHeld=input.buttons.contains(.a)

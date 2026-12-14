@@ -504,6 +504,13 @@ struct V15ExternalInputGate {
     private var sample:V15ExternalInputFrame?
     private var armed=false
     private(set) var presentationActive=true
+    private(set) var sceneActive=true
+    /// Separate producer/UI lifecycle from the simulation scene owner.
+    /// Neither barrier can reopen input closed by the other.
+    mutating func setSceneActive(_ active:Bool,now:Double){
+        if sceneActive != active{interrupt(now:now)}
+        sceneActive=active
+    }
     mutating func setPresentationActive(_ active:Bool,now:Double){
         if presentationActive != active{interrupt(now:now)}
         presentationActive=active
@@ -521,7 +528,7 @@ struct V15ExternalInputGate {
         sample=nil;source=nil;armed=false
     }
     @discardableResult mutating func submit(_ next:V15ExternalInputFrame,now:Double)->Bool{
-        guard presentationActive,let owner,next.owner==owner,next.serial>serial,next.axes.valid,
+        guard presentationActive,sceneActive,let owner,next.owner==owner,next.serial>serial,next.axes.valid,
               now.isFinite,now>=0,next.time.isFinite,next.time>=0,
               next.time>=lastTime,next.time<=now,now-next.time<=Self.maxAge else{return false}
         if source != nil,now-lastTime>Self.maxAge{sample=nil;source=nil;armed=false}
@@ -560,7 +567,7 @@ struct V15ExternalInputGate {
         return release(owner:owner,source:source,serial:serial+1,now:now)
     }
     func axes(owner:V15ExternalMobilityOwner,now:Double)->V15ExternalInputAxes{
-        guard presentationActive,self.owner==owner,armed,let sample,now.isFinite,now>=sample.time,
+        guard presentationActive,sceneActive,self.owner==owner,armed,let sample,now.isFinite,now>=sample.time,
               now-sample.time<=Self.maxAge else{return .init()}
         return sample.axes
     }
@@ -597,6 +604,11 @@ struct V10MobilityState {
     mutating func interruptExternalInput(now:Double){externalInput.interrupt(now:now)}
     mutating func interruptExternalController(now:Double){externalInput.interrupt(source:.controller,now:now)}
     mutating func externalPresentation(active:Bool,now:Double){externalInput.setPresentationActive(active,now:now)}
+    @discardableResult mutating func externalScene(owner:V15ExternalMobilityOwner,active:Bool,now:Double)->Bool{
+        guard externalOwner==owner,!externalRecoveryRequired,now.isFinite,now>=0 else{return false}
+        externalInput.setSceneActive(active,now:now)
+        return true
+    }
     @discardableResult mutating func submitLocalExternalInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,
                                                                 axes:V15ExternalInputAxes,now:Double)->Bool{
         guard externalOwner==owner,!externalRecoveryRequired else{return false}
@@ -618,6 +630,9 @@ struct V10MobilityState {
               generation==expectedGeneration,generation<UInt64.max-1,
               externalHandoffRevision<UInt64.max-1 else{return false}
         release();generation+=1;externalHandoffRevision+=1;externalOwner=owner;externalInput.bind(owner)
+        // Generic bridge callers retain historical behavior. The production
+        // model closes the scene barrier atomically before exposing a claim.
+        externalInput.setSceneActive(true,now:0)
         return true
     }
     mutating func releaseExternal(_ owner:V15ExternalMobilityOwner)->Bool{

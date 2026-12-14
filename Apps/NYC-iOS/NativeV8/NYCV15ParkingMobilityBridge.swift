@@ -297,7 +297,10 @@ struct V15FixedVehicleDriveSession{
               owner.epoch==prepared.entry.world.epoch,
               owner.revision==prepared.entry.world.revision,
               owner.instanceGeneration==prepared.slot.generation,
-              prepared.binding.valid else{throw Fault.wrongOwner}
+              prepared.binding.valid,prepared.binding.family==prepared.slot.slot.family,
+              prepared.evidence.matches(prepared.slot,current:prepared.entry.world,frame:prepared.entry.frame),
+              prepared.entry.slotID==prepared.slot.id,
+              prepared.entry.instanceGeneration==prepared.slot.generation else{throw Fault.wrongOwner}
         self.owner=owner
         slot=prepared.slot.slot
         binding=prepared.binding
@@ -491,8 +494,13 @@ struct V15FixedVehicleOwnerDriver{
             recoveryRequired=true
             return .recoveryRequired
         }
-        guard frame>candidate.lastFrame else{return .rejected}
         let ready=evidence?.matches(candidate,scope:scope,frame:frame)==true
+        // A zero-step pulse can still lose scene authority. Do not let a
+        // duplicate simulation tick keep held input or a stale ready HUD.
+        if frame<=candidate.lastFrame{
+            if !ready || !axes.valid{candidate.suspend();drive=candidate;return .suspended}
+            return .rejected
+        }
         do{
             try candidate.advance(owner:candidate.owner,frame:frame,seconds:seconds,
                                   axes:axes,sceneReady:ready)
@@ -508,7 +516,7 @@ struct V15FixedVehicleOwnerDriver{
                 witness:V15FixedVehicleReturnWitness?,observer:V15ParkingPoint,
                 gameSeconds:Double)->V15FixedVehicleStatus?{
         guard let drive,!recoveryRequired else{return nil}
-        let ready=evidence?.matches(drive,scope:scope,frame:frame)==true
+        let ready=evidence?.matches(drive,scope:scope,frame:frame)==true && !drive.paused
         let canReturn=ready && returnExit(scope:scope,frame:frame,witness:witness,
                                          observer:observer,gameSeconds:gameSeconds) != nil
         let result=V15FixedVehicleStatus(owner:drive.owner,scope:scope,frame:frame,
@@ -531,7 +539,7 @@ struct V15FixedVehicleOwnerDriver{
                          witness:V15FixedVehicleReturnWitness?,
                          commit:(V15ParkingMobilityBridge.Exit)throws->Void,
                          detach:(V15ExternalMobilityOwner)->Void)->Result{
-        guard let drive,!recoveryRequired,request.owner==drive.owner,
+        guard let drive,!drive.paused,!recoveryRequired,request.owner==drive.owner,
               request.fresh(scope:scope,now:now),
               let exit=returnExit(scope:scope,frame:frame,witness:witness,
                                   observer:observer,gameSeconds:gameSeconds) else{return .rejected}
@@ -606,5 +614,74 @@ struct V15FixedVehicleTouchSource{
 
     mutating func reset(){
         owner=nil;held.removeAll();armed=false
+    }
+}
+
+
+// MARK: - Fixed vehicle presentation receipt mailbox
+
+/// The renderer reports its exact frame identity, not a new permission.
+/// A delayed completion must not resurrect a previous instance, readiness
+/// set or scene status after a newer invalidation.
+struct V15FixedVehiclePresentationReceipt:Equatable{
+    let scope:UInt64
+    let frame:UInt64
+    let observedAt:Double
+    let readySlots:Set<String>
+    let status:V15FixedVehicleStatus?
+
+    var valid:Bool{
+        scope>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
+        readySlots.count<=64 && readySlots.allSatisfy(V15ParkingCatalog.validID) &&
+        (status.map{$0.valid && $0.scope==scope && readySlots.isEmpty} ?? true)
+    }
+
+    func fresh(scope current:UInt64,now:Double)->Bool{
+        valid && current==scope && now.isFinite &&
+        now>=observedAt && now-observedAt<=0.8
+    }
+}
+
+struct V15FixedVehiclePresentationMailbox{
+    private(set) var receipt:V15FixedVehiclePresentationReceipt?
+    private var scope:UInt64=0
+    private var frame:UInt64=0
+
+    @discardableResult
+    mutating func accept(_ next:V15FixedVehiclePresentationReceipt,
+                         currentScope:UInt64,owner:V15ExternalMobilityOwner?)->Bool{
+        guard next.valid,next.scope==currentScope,
+              next.scope>scope || (next.scope==scope && next.frame>frame) else{return false}
+        scope=next.scope
+        frame=next.frame
+        if let status=next.status{
+            guard status.owner==owner else{receipt=nil;return true}
+        }else if owner != nil{
+            receipt=nil
+            return true
+        }
+        receipt=next
+        return true
+    }
+
+    func current(scope:UInt64,now:Double)->V15FixedVehiclePresentationReceipt?{
+        guard let receipt,receipt.fresh(scope:scope,now:now) else{return nil}
+        return receipt
+    }
+
+    func canEnter(slot:String,scope:UInt64,now:Double,presentationFrame:UInt64)->Bool{
+        guard let current=current(scope:scope,now:now),current.status==nil,
+              current.frame==presentationFrame else{return false}
+        return current.readySlots.contains(slot)
+    }
+
+    func status(owner:V15ExternalMobilityOwner?,scope:UInt64,now:Double)->V15FixedVehicleStatus?{
+        guard let current=current(scope:scope,now:now),let status=current.status,
+              status.owner==owner else{return nil}
+        return status
+    }
+
+    func canReturn(owner:V15ExternalMobilityOwner?,scope:UInt64,now:Double)->Bool{
+        status(owner:owner,scope:scope,now:now)?.canReturn==true
     }
 }

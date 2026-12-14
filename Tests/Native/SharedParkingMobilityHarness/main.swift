@@ -493,3 +493,96 @@ do{
     check(source.axes.neutral,"new instance unaffected")
     print("V15_FIXED_VEHICLE_TOUCH PASS exact owner, neutral handoff, opposing gestures, modal cancellation and instance replacement")
 }
+
+
+// The UI lifecycle and the actual simulation scene are independent input
+// barriers. No UI foreground event can grant a lost controller scene.
+do{
+    let token=V15ExternalMobilityOwner(slotID:"scene-barrier",revision:revision,epoch:9,serial:1,instanceGeneration:1)
+    var state=V10MobilityState()
+    state.request(.walk)
+    check(state.resolve(.walk,generation:state.generation,decision:.accept,heading:0),"scene fixture walk")
+    check(state.claimExternal(token,expectedGeneration:state.generation),"scene owner")
+    let held=V15ExternalInputAxes(x:0.4,positive:0.9),zero=V15ExternalInputAxes()
+    check(state.externalScene(owner:token,active:false,now:1),"close scene")
+    check(!state.submitLocalExternalInput(owner:token,source:.controller,axes:zero,now:1.01),"missing scene cannot prime")
+    state.externalPresentation(active:false,now:1.02)
+    state.externalPresentation(active:true,now:1.03)
+    check(!state.submitLocalExternalInput(owner:token,source:.controller,axes:zero,now:1.04),"UI cannot reopen missing scene")
+    check(state.externalScene(owner:token,active:true,now:1.05),"actual scene recovers")
+    check(!state.submitLocalExternalInput(owner:token,source:.controller,axes:held,now:1.06),"held after scene recovery rejected")
+    check(state.submitLocalExternalInput(owner:token,source:.controller,axes:zero,now:1.07),"neutral after scene recovery")
+    check(state.submitLocalExternalInput(owner:token,source:.controller,axes:held,now:1.08),"ready scene active")
+    check(state.externalAxes(owner:token,now:1.09)==held,"ready axes")
+    state.externalPresentation(active:false,now:1.1)
+    check(state.externalScene(owner:token,active:false,now:1.11),"lost scene while backgrounded")
+    check(state.externalScene(owner:token,active:true,now:1.12),"scene recovers while backgrounded")
+    check(!state.submitLocalExternalInput(owner:token,source:.touch,axes:zero,now:1.13),"scene cannot reopen background input")
+    state.externalPresentation(active:true,now:1.14)
+    check(!state.submitExternalInput(.init(owner:token,source:.controller,serial:100,time:1.13,axes:zero),now:1.15),"pre-resume packet rejected")
+    check(state.submitLocalExternalInput(owner:token,source:.touch,axes:zero,now:1.16),"fresh touch neutral")
+    check(state.submitLocalExternalInput(owner:token,source:.touch,axes:held,now:1.17),"fresh touch")
+    let other=V15ExternalMobilityOwner(slotID:token.slotID,revision:revision,epoch:9,serial:2,instanceGeneration:2)
+    check(!state.externalScene(owner:other,active:false,now:1.18),"stale owner cannot close current scene")
+    check(state.externalAxes(owner:token,now:1.18)==held,"stale owner leaves axes intact")
+    check(state.externalScene(owner:token,active:false,now:1.19),"exact owner closes")
+    check(state.externalAxes(owner:token,now:1.2)==zero,"lost scene neutral")
+    check(state.releaseExternal(token),"release")
+    check(!state.externalScene(owner:token,active:true,now:1.21),"released owner cannot reopen")
+    print("V15_FIXED_SCENE_INPUT PASS independent scene/UI barriers and current owner")
+}
+
+// Fresh completed presentation must match the exact contextual hint frame;
+// no stale UI callback can resurrect a released or replaced vehicle.
+do{
+    let slot=fixedSlots[0]
+    let owner=V15ExternalMobilityOwner(slotID:slot.id,revision:revision,epoch:9,serial:1,instanceGeneration:1)
+    let replacement=V15ExternalMobilityOwner(slotID:slot.id,revision:revision,epoch:9,serial:2,instanceGeneration:2)
+    let motion=V15AerospaceMotion(ride:.baggageTractor).frame
+    func status(_ scope:UInt64,_ frame:UInt64,_ token:V15ExternalMobilityOwner=owner,
+                ready:Bool=true,canReturn:Bool=true)->V15FixedVehicleStatus{
+        .init(owner:token,scope:scope,frame:frame,family:.service,motion:motion,
+              sceneReady:ready,canReturn:canReturn)
+    }
+    var mailbox=V15FixedVehiclePresentationMailbox()
+    let parked=V15FixedVehiclePresentationReceipt(scope:1,frame:10,observedAt:20,
+        readySlots:[slot.id],status:nil)
+    check(mailbox.accept(parked,currentScope:1,owner:nil),"completed nearby vehicle")
+    check(mailbox.canEnter(slot:slot.id,scope:1,now:20.1,presentationFrame:10),"exact entry frame")
+    check(!mailbox.canEnter(slot:slot.id,scope:1,now:20.1,presentationFrame:11),"wrong hint frame")
+    check(!mailbox.canEnter(slot:slot.id,scope:1,now:21,presentationFrame:10),"stale hint")
+    check(!mailbox.accept(parked,currentScope:1,owner:nil),"duplicate completion")
+    let occupied=V15FixedVehiclePresentationReceipt(scope:1,frame:11,observedAt:20.2,
+        readySlots:[],status:status(1,11))
+    check(mailbox.accept(occupied,currentScope:1,owner:owner),"matching active owner")
+    check(mailbox.canReturn(owner:owner,scope:1,now:20.3),"return action")
+    check(!mailbox.canReturn(owner:replacement,scope:1,now:20.3),"wrong owner no return")
+    check(!mailbox.canReturn(owner:owner,scope:2,now:20.3),"wrong scope")
+    check(!mailbox.canReturn(owner:owner,scope:1,now:21.1),"expired")
+    let suspended=V15FixedVehiclePresentationReceipt(scope:1,frame:12,observedAt:20.4,
+        readySlots:[],status:status(1,12,ready:false,canReturn:false))
+    check(mailbox.accept(suspended,currentScope:1,owner:owner),"suspended status")
+    check(!mailbox.canReturn(owner:owner,scope:1,now:20.5),"suspended return blocked")
+    check(!mailbox.accept(occupied,currentScope:1,owner:owner),"old completion cannot reenable")
+    let oldOwner=V15FixedVehiclePresentationReceipt(scope:1,frame:13,observedAt:20.6,
+        readySlots:[],status:status(1,13))
+    check(mailbox.accept(oldOwner,currentScope:1,owner:replacement),"consume stale owner presentation")
+    check(mailbox.current(scope:1,now:20.6)==nil,"stale owner clears UI")
+    let newOwner=V15FixedVehiclePresentationReceipt(scope:2,frame:1,observedAt:21,
+        readySlots:[],status:status(2,1,replacement))
+    check(mailbox.accept(newOwner,currentScope:2,owner:replacement),"new world scope")
+    check(!mailbox.accept(oldOwner,currentScope:2,owner:replacement),"old scope blocked")
+    check(mailbox.canReturn(owner:replacement,scope:2,now:21.1),"new owner")
+    let empty=V15FixedVehiclePresentationReceipt(scope:2,frame:2,observedAt:21.2,
+        readySlots:[],status:nil)
+    check(mailbox.accept(empty,currentScope:2,owner:replacement),"consume lost scene")
+    check(mailbox.current(scope:2,now:21.2)==nil,"missing active scene revokes UI")
+    let refreshed=V15FixedVehiclePresentationReceipt(scope:2,frame:3,observedAt:21.3,
+        readySlots:[slot.id],status:nil)
+    check(mailbox.accept(refreshed,currentScope:2,owner:nil),"new parked presentation")
+    check(mailbox.canEnter(slot:slot.id,scope:2,now:21.4,presentationFrame:3),"same point new receipt")
+    let invalid=V15FixedVehiclePresentationReceipt(scope:2,frame:4,observedAt:21.5,
+        readySlots:[slot.id],status:status(2,4,replacement))
+    check(!mailbox.accept(invalid,currentScope:2,owner:replacement),"simultaneous parked/occupied status invalid")
+    print("V15_FIXED_PRESENTATION PASS exact frame, scene loss, scope, stale lease and expiry")
+}
