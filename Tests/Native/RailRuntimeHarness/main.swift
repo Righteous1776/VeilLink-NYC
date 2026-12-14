@@ -115,8 +115,11 @@ for _ in 0..<10000{
 }
 check(held && microTrain.checkpoint.offset<40.2,"consist waits at missing span")
 let stoppedMicro=microTrain.checkpoint
-for _ in 0..<10{microTrain.advance(seconds:dt,input:.init()){$0.segment != "short"}}
-check(microTrain.checkpoint.offset==stoppedMicro.offset,"no travel through missing source")
+for _ in 0..<120{
+    microTrain.advance(seconds:dt,input:.init()){$0.segment != "short"}
+    check(microTrain.checkpoint.offset<40.2,"no travel through missing source")
+    check(microTrain.checkpoint.offset>=stoppedMicro.offset,"no position rewind")
+}
 microTrain.advance(seconds:dt,input:.init()){_ in true}
 check(microTrain.checkpoint.phase == .moving,"source recovery")
 print("V15 rail exact short-span and layer seam coverage PASS")

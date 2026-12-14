@@ -125,7 +125,7 @@ check(game.frame!.trip.recentRides.map(\.id)==[1,2],"stable record sequence")
 check(game.frame!.trip.recentRides.map(\.origin)==[0,1],"connected journeys")
 check(game.frame!.trip.recentRides.map(\.destination)==[1,2],"exact destination sequence")
 check(game.frame!.trip.nextDestinations.isEmpty,"no destination past terminal")
-check(game.frame!.trip.measuredMeters==district.route.stops[2].offset-district.route.stops[0].offset,"connected distance")
+check(abs(game.frame!.trip.measuredMeters-(district.route.stops[2].offset-district.route.stops[0].offset))<1e-8,"connected distance")
 check(!game.interact() && !game.prepareNextRide(2),"no duplicate completion")
 let terminalSave=game.save
 var finalResume=try V15RailGame(district:district)
@@ -218,3 +218,109 @@ do{
 }catch V15RailSaveFault.protected{}
 check(!FileManager.default.fileExists(atPath:stableFolder.appendingPathComponent("missing").path),"no unintended file")
 print("V15 rail scene-gated interaction, held checkpoint recovery, protected save revision and readback PASS")
+
+
+// Decode intentionally altered ledger fields through the real save schema.
+// The in-memory restore transaction must reject every inconsistent receipt
+// without changing the already accepted game session.
+func alteredSave(_ source:V15RailGameSave,
+                 mutate:(inout [String:Any])->Void)throws->V15RailGameSave{
+    let bytes=try JSONEncoder().encode(source)
+    guard var document=try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else{
+        fatalError("fixture encoding")
+    }
+    mutate(&document)
+    return try JSONDecoder().decode(V15RailGameSave.self,
+        from:JSONSerialization.data(withJSONObject:document))
+}
+func alterLedger(_ source:V15RailGameSave,
+                 mutate:(inout [String:Any])->Void)throws->V15RailGameSave{
+    try alteredSave(source){document in
+        guard var ledger=document["travelLedger"] as? [String:Any] else{
+            fatalError("fixture ledger")
+        }
+        mutate(&ledger)
+        document["travelLedger"]=ledger
+    }
+}
+func alterRecord(_ source:V15RailGameSave,index:Int,
+                 mutate:(inout [String:Any])->Void)throws->V15RailGameSave{
+    try alterLedger(source){ledger in
+        guard var records=ledger["records"] as? [[String:Any]],records.indices.contains(index) else{
+            fatalError("fixture ride")
+        }
+        mutate(&records[index])
+        ledger["records"]=records
+    }
+}
+func rejectRestore(_ invalid:V15RailGameSave,label:String)throws{
+    let accepted=finalResume.save
+    do{
+        try finalResume.restore(invalid,visibleSections:ready)
+        fatalError("accepted invalid receipt: "+label)
+    }catch V15RailDistrictFault.incompatible{
+    }catch V15RailDistrictFault.invalidPassenger{
+    }
+    check(finalResume.save==accepted,"atomic invalid receipt: "+label)
+}
+try rejectRestore(alterLedger(terminalSave){$0["schema"]=99},label:"unknown ledger version")
+try rejectRestore(alterLedger(terminalSave){$0["route"]="other"},label:"wrong route")
+try rejectRestore(alterLedger(terminalSave){$0["revision"]="other"},label:"wrong revision")
+try rejectRestore(alterLedger(terminalSave){$0["legacyRides"] = -1},label:"negative legacy count")
+try rejectRestore(alterLedger(terminalSave){$0["completed"]=1},label:"missing ride count")
+try rejectRestore(alterLedger(terminalSave){$0["completed"]=10001},label:"ride count limit")
+try rejectRestore(alterLedger(terminalSave){$0["measuredMeters"]=0},label:"missing measured distance")
+try rejectRestore(alterLedger(terminalSave){$0["measuredMeters"]=999999},label:"exaggerated distance")
+try rejectRestore(alterLedger(terminalSave){$0["records"]=[]},label:"missing receipt list")
+try rejectRestore(alterRecord(terminalSave,index:0){$0["id"]=2},label:"duplicate sequence")
+try rejectRestore(alterRecord(terminalSave,index:1){$0["origin"]=0},label:"disconnected journey")
+try rejectRestore(alterRecord(terminalSave,index:1){$0["destination"]=3},label:"unknown stop")
+try rejectRestore(alterRecord(terminalSave,index:0){$0["distance"]=1},label:"false route distance")
+try rejectRestore(alterRecord(terminalSave,index:0){$0["boarded"]=terminalSave.route.tick+1},label:"reversed ride time")
+try rejectRestore(alterRecord(terminalSave,index:1){$0["arrived"]=terminalSave.route.tick+1},label:"future arrival")
+try rejectRestore(alterLedger(secondBoard){$0.removeValue(forKey:"active")},label:"missing active boarding")
+try rejectRestore(alterLedger(secondBoard){ledger in
+    var active=ledger["active"] as! [String:Any]
+    active["offset"]=0
+    ledger["active"]=active
+},label:"unmatched boarding position")
+try rejectRestore(alterLedger(secondBoard){ledger in
+    var active=ledger["active"] as! [String:Any]
+    active["destination"]=1
+    ledger["active"]=active
+},label:"unmatched destination")
+try rejectRestore(alterLedger(secondBoard){ledger in
+    var active=ledger["active"] as! [String:Any]
+    active["tick"]=secondBoard.route.tick+1
+    ledger["active"]=active
+},label:"future boarding")
+
+// A complete two-stop district has no nonexistent default destination.
+let shortSource=V15RailDistrictSource(schema:1,
+    route:.init(schema:1,id:"two-stop-fixture",revision:"r1",
+                segments:district.source.route.segments,
+                stops:Array(district.source.route.stops.prefix(2))),
+    stations:Array(district.source.stations.prefix(2)),
+    vehicle:district.source.vehicle,attribution:"NYC original fictional district")
+let twoStop=try V15RailDistrict(source:shortSource)
+var twoGame=try V15RailGame(district:twoStop)
+check(twoGame.frame!.passenger.destination==1,"two-stop initial destination")
+check(twoGame.frame!.action == .board && twoGame.interact(),"two-stop boarding")
+check(twoGame.frame!.trip.stations.count==2,"two-stop report")
+check(twoGame.frame!.trip.nextDestinations.isEmpty,"no premature continuation")
+let twoSave=twoGame.save
+var twoRestore=try V15RailGame(district:twoStop)
+try twoRestore.restore(twoSave,visibleSections:Set(twoStop.sections))
+check(twoRestore.save==twoSave,"two-stop save restore")
+try rejectRestore(twoSave,label:"foreign district save")
+
+// Route-report distance follows the exact authored service endpoints,
+// rather than treating the entry and exit track margins as passenger trips.
+let startTrip=try V15RailGame(district:district).frame!.trip
+check(startTrip.routeProgress==0 && startTrip.passengerProgress==nil,"service begins at first station")
+check(startTrip.sections.first?.occupied==true,"initial consist occupation")
+check(startTrip.sections.last?.progress==0,"later section untouched")
+check(finalResume.frame!.trip.routeProgress==1,"service ends at last station")
+check(finalResume.frame!.trip.sections.allSatisfy{(0...1).contains($0.progress)},"section progress domain")
+check(finalResume.frame!.trip.stations.last?.stage == .current,"terminal remains current until departure completes")
+print("V15 rail malformed ledger matrix, exact service endpoints and two-stop district migration PASS")

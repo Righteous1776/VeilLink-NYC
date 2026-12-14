@@ -46,11 +46,12 @@ struct V15RailGame {
     }
     var frame:V15RailGameFrame? {
         guard let rail=runtime.snapshot() else { return nil }
+        let ready=coverageReady
         return .init(rail:rail,passenger:journey.passenger,camera:journey.camera,
-                     automatic:automatic,paused:paused,action:coverageReady ? journey.available(rail):.none,
-                     ready:coverageReady,
+                     automatic:automatic,paused:paused,action:ready ? journey.available(rail):.none,
+                     ready:ready,
                      trip:V15RailTripReport.make(district:district,rail:rail,passenger:journey.passenger,
-                                                 ledger:ledger,feedback:feedback,coverageReady:coverageReady))
+                                                 ledger:ledger,feedback:feedback,coverageReady:ready))
     }
     var save:V15RailGameSave {
         .init(schema:1,route:runtime.checkpoint,passenger:journey.passenger,
