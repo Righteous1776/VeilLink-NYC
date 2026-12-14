@@ -455,3 +455,48 @@ do {
     check(recovery.profile.tourSuspended==nil && recovery.profile.activity.active==nil,"explicit recovery clears suspension")
 }
 print("V15_CITY_PLAY_SUSPEND_RESUME PASS")
+
+do{
+    let path=root.appendingPathComponent("history.json")
+    let runtime=try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    _=try runtime.beginTour(single.id)
+    _=try runtime.observe(sample(1,point:single.landmarks[0]),paused:false,blocked:false)
+    check(runtime.profile.recordedTours.count==1,"actual completion recorded")
+    let first=runtime.profile.recordedTours[0]
+    check(first.id==single.id && first.stopCount==1 && first.awarded==20 &&
+          first.revision==runtime.profile.revision,"committed award and revision")
+    _=try runtime.beginTour(multi.id)
+    _=try runtime.observe(sample(2,point:multi.landmarks[0]),paused:false,blocked:false)
+    check(runtime.profile.recordedTours.count==1,"partial progress not a completion")
+    _=try runtime.observe(sample(3,point:multi.landmarks[1]),paused:false,blocked:false)
+    _=try runtime.observe(sample(4,point:multi.landmarks[2]),paused:false,blocked:false)
+    check(runtime.profile.recordedTours.map(\.id)==[multi.id,single.id],"most recent first")
+    check(runtime.profile.recordedTourCredits==100 && runtime.profile.unrecordedCompletedCount==0,"exact ledger")
+    let expanded=try V15PlayCatalog(landmarks:landmarks+[.init(id:"zzz-new",x:12000,z:12000)])
+    let reopened=try V15PlayRuntime(catalog:expanded,store:.init(url:path))
+    check(reopened.profile.recordedTours==runtime.profile.recordedTours,"history survives catalog change")
+    var legacy=runtime.profile
+    legacy.tourHistory=nil
+    check(legacy.valid && legacy.unrecordedCompletedCount==2 && legacy.recordedTourCredits==0,"legacy no fabricated detail")
+    var bad=runtime.profile
+    bad.tourHistory=[first,first]
+    check(!bad.valid,"duplicate receipt")
+    bad=runtime.profile
+    bad.tourHistory=[.init(id:"nonexistent",title:"fixture",revision:1,stopCount:1,awarded:1)]
+    check(!bad.valid,"uncompleted receipt")
+    bad=runtime.profile
+    bad.tourHistory=[.init(id:single.id,title:"fixture",revision:first.revision,stopCount:1,awarded:500)]
+    check(!bad.valid,"history cannot exceed lifetime award")
+    let cappedURL=root.appendingPathComponent("history-capped.json")
+    var capped=V15PlayProfile(catalog:catalog)
+    capped.activity.credits=V15ActivityRules.maxCredits-5
+    capped.lifetimeEarned=capped.activity.credits
+    try V15PlayStore(url:cappedURL).save(capped,catalog:catalog)
+    let cap=try V15PlayRuntime(catalog:catalog,store:.init(url:cappedURL))
+    _=try cap.beginTour(single.id)
+    let event=try cap.observe(sample(1,point:single.landmarks[0]),paused:false,blocked:false)
+    check(event == .tourCompleted(5) && cap.profile.recordedTours.first?.awarded==5,"actual capped award not advertised reward")
+    let title=V15TourCompletion.boundedTitle(String(repeating:"纽约",count:256))
+    check(title.utf8.count<=192 && !title.isEmpty,"bounded Unicode title")
+}
+print("V15_CITY_PLAY_COMPLETION_HISTORY PASS")
