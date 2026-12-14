@@ -8,6 +8,9 @@ final class V15PlayModel: ObservableObject {
     @Published private(set) var recoveryProposal:V15PlayRecoveryProposal?
     private var recoveryContext:(V15PlayCatalog,V15PlayStore)?
     private var runtime: V15PlayRuntime?
+    #if targetEnvironment(simulator)
+    private(set) var recoveryDiagnostic:String?
+    #endif
     private var feedbackGate=V15PlayFeedbackGate()
     @Published private(set) var feedback:V15PlayFeedback?
     private var attempted = false
@@ -65,6 +68,11 @@ final class V15PlayModel: ObservableObject {
             publish(.tourCancelled,runtime:restored)
         }catch{
             self.error=(error as? V15PlayError) ?? .protectedSave
+            #if targetEnvironment(simulator)
+            let ns=error as NSError
+            recoveryDiagnostic="stage=\(store.recoveryStage) domain=\(ns.domain) code=\(ns.code) error=\(String(describing:error))"
+            print("V15_PLAY_RECOVERY_ERROR "+(recoveryDiagnostic ?? "unknown"))
+            #endif
             // Never silently replace the proposal if the file changed.
             recoveryProposal=nil;recoveryContext=nil
         }
