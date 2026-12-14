@@ -108,7 +108,7 @@ final class V15PlayModel: ObservableObject {
 
     private func publish(_ event: V15PlayEvent, runtime: V15PlayRuntime) {
         switch event{
-        case .tourStarted,.replayStarted,.tourCancelled,.tourSuspended,.tourResumed:clearFeedback()
+        case .tourStarted,.replayStarted,.tourCancelled,.tourSuspended,.tourResumed,.activityRestarted:clearFeedback()
         default:break
         }
         snapshot = runtime.snapshot
@@ -116,6 +116,7 @@ final class V15PlayModel: ObservableObject {
         error = nil
     }
 
+    func restartActivity(_ proposal:V15PlayRestartProposal){perform{try $0.restartActivity(proposal)}}
     func beginTour(_ id: String) { perform { try $0.beginTour(id) } }
     func beginReplay(_ id:String){perform{try $0.beginReplay(id)}}
     func cancelTour() { perform { try $0.cancelTour() } }
@@ -161,6 +162,7 @@ enum V15PlayCopy {
         case .retailRefunded(let amount):return chinese ? "已退货 · +\(amount) 积分":"Returned · +\(amount) credits"
         case .careRecovered(let amount):return chinese ? "游戏 HP +"+String(amount):"Game HP +"+String(amount)
         case .lodgingRested:return chinese ? "客房休息完成":"Guest room rest complete"
+        case .activityRestarted:return chinese ? "活动已重启 · HP 已恢复":"Activity restarted · HP restored"
         case .retailUsed:return chinese ? "游戏状态已恢复":"Game status recovered"
         case .tourStarted: return chinese ? "探索已开始" : "Tour started"
         case .replayStarted:return chinese ? "复游已开始 · 无重复奖励":"Revisit started · no repeat reward"
