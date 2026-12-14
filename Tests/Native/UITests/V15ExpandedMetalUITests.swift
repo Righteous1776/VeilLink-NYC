@@ -72,6 +72,54 @@ final class V15ExpandedMetalUITests:XCTestCase{
         let shot=XCTAttachment(screenshot:app.screenshot())
         shot.name="ExpandedMetalContinuousWalk";shot.lifetime = .keepAlways;add(shot)
     }
+    func testExpandedInteractiveNativeWalkAndReturn()throws{
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-interactive"]
+        app.launch()
+        let status=app.staticTexts["v15-expanded-status"]
+        XCTAssertTrue(status.waitForExistence(timeout:30))
+        let ready=NSPredicate{_,_ in status.label=="Expanded interactive ready" || status.label.hasPrefix("Expanded Metal held:")}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:nil)],timeout:180),.completed)
+        XCTAssertEqual(status.label,"Expanded interactive ready")
+        func values(_ id:String)throws->[Int]{
+            let raw=try XCTUnwrap(app.staticTexts[id].value as? String)
+            return try raw.split(separator:",").map{try XCTUnwrap(Int($0))}
+        }
+        let start=try values("v15-expanded-observer")
+        XCTAssertEqual(start.count,3)
+        XCTAssertEqual(start[0],5000);XCTAssertEqual(start[2],50000)
+        func move(_ direction:String,index:Int)throws{
+            let button=app.buttons["v15-expanded-move-"+direction]
+            XCTAssertTrue(button.isEnabled)
+            button.tap()
+            let completed=NSPredicate{_,_ in
+                let raw=app.staticTexts["v15-expanded-manual-count"].value as? String
+                return status.label.hasPrefix("Expanded Metal held:") ||
+                    (status.label=="Expanded interactive ready" && raw?.hasPrefix(String(index)+",")==true && button.isEnabled)
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:completed,object:nil)],timeout:180),.completed)
+            XCTAssertEqual(status.label,"Expanded interactive ready")
+            XCTAssertEqual(try values("v15-expanded-manual-count").first,index)
+        }
+        for i in 1...8{try move("north",index:i)}
+        let north=try values("v15-expanded-observer")
+        XCTAssertEqual(north[0],5000);XCTAssertLessThan(north[2],0)
+        XCTAssertTrue(app.staticTexts["v15-expanded-center"].label.contains("Center 0,-1 · Cells 9"))
+        for i in 9...16{try move("south",index:i)}
+        let end=try values("v15-expanded-observer")
+        XCTAssertEqual(end[0],5000);XCTAssertGreaterThan(end[2],0)
+        XCTAssertLessThanOrEqual(abs(end[2]-start[2]),8400)
+        XCTAssertTrue(app.staticTexts["v15-expanded-center"].label.contains("Center 0,0 · Cells 9"))
+        XCTAssertEqual(try values("v15-expanded-transfer"),[15,6,0])
+        let walk=try values("v15-expanded-walk")
+        XCTAssertGreaterThan(walk[0],100000);XCTAssertEqual(walk[1],1920)
+        XCTAssertLessThanOrEqual(walk[2],350001)
+        XCTAssertEqual(try values("v15-expanded-manual-count"),[16,0])
+        print("EXPANDED INTERACTIVE NATIVE WALK commands=16 start=\(start) north=\(north) end=\(end) walk=\(walk)")
+        let shot=XCTAttachment(screenshot:app.screenshot())
+        shot.name="ExpandedInteractiveNativeWalk";shot.lifetime = .keepAlways;add(shot)
+    }
     func testExpandedOriginalFacadeRoundtrip()throws{
         try verifyFacade(walking:false)
     }

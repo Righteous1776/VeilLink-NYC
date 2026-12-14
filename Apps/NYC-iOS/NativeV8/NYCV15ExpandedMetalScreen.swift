@@ -17,6 +17,8 @@ private final class V15ExpandedMetalLab{
         let facadePixelsChanged:Bool
         let census:DrawCensus
         let rollbackChecks:Int
+        let manualCommands,manualHolds:Int
+        let observer:SIMD3<Double>?
         let image:UIImage
     }
     struct DrawCensus{
@@ -64,6 +66,7 @@ private final class V15ExpandedMetalLab{
     private var peak=0,frames=0,installed=0,retired=0
     private var outerVisited=false
     private var rollbackChecks=0
+    private var manualCommands=0,manualHolds=0
     private var walkingTicks=0,walked=0.0,maxStep=0.0
     private var lastHeight:Double?
     private let continuousWalk:Bool
@@ -310,7 +313,9 @@ private final class V15ExpandedMetalLab{
             facadeInstances:instances,facadeBytes:facade?.bytes ?? 0,
             padFaces:pads,excludedFaces:excluded,
             facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,
-            census:frame.census,rollbackChecks:rollbackChecks,image:frame.image)
+            census:frame.census,rollbackChecks:rollbackChecks,
+            manualCommands:manualCommands,manualHolds:manualHolds,
+            observer:continuousWalk ? (try? livePosition()):nil,image:frame.image)
     }
 
     func start()throws->Snapshot{
@@ -364,15 +369,56 @@ private final class V15ExpandedMetalLab{
         .init(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
     }
     private func stepWalk(_ dz:Double)throws->SIMD3<Double>{
+        let p=try nativeWalkTick(dx:0,dz:dz)
+        guard abs(p.x-5)<0.01 else{throw Fault.native}
+        return p
+    }
+    private func nativeWalkTick(dx:Double,dz:Double)throws->SIMD3<Double>{
+        guard dx.isFinite,dz.isFinite,hypot(dx,dz)<=1.000001 else{throw Fault.route}
         let old=try livePosition()
-        nyc_world_walk_step(world,0,dz,1.0/60)
+        nyc_world_walk_step(world,dx,dz,1.0/60)
         let p=try livePosition(),receipt=nyc_world_walk_stats(world)
         let delta=abs(p.y-(lastHeight ?? old.y))
-        guard receipt.ready != 0,abs(receipt.groundY-p.y)<0.001,abs(p.x-5)<0.01,
-              delta<=0.350001 else{throw Fault.native}
-        walkingTicks+=1;walked+=hypot(p.x-old.x,p.z-old.z)
+        let displacement=hypot(p.x-old.x,p.z-old.z)
+        guard receipt.ready != 0,abs(receipt.groundY-p.y)<0.001,
+              displacement<=0.070001,delta<=0.350001 else{throw Fault.native}
+        walkingTicks+=1;walked+=displacement
         maxStep=max(maxStep,delta);lastHeight=p.y
         return p
+    }
+
+    /// User-selected movement on the same surveyed physics and renderer.
+    /// Bounded commands run on the serial owner, not on the UI thread.
+    func manualMove(dx:Double,dz:Double,ticks:Int=120)throws->Snapshot{
+        guard continuousWalk,(-1...1).contains(dx),(-1...1).contains(dz),
+              abs(dx)+abs(dz)==1,(1...120).contains(ticks),
+              resident.count==9 else{throw Fault.route}
+        var held=false
+        for _ in 0..<ticks{
+            let old=try livePosition()
+            guard observerCell(old)==center else{throw Fault.identity}
+            guard let intended=V15PrimaryHaloPlan.intent(x:old.x,z:old.z,dx:dx,dz:dz)
+            else{throw Fault.route}
+            if intended != center{
+                guard (try? source.transition(from:center,to:intended,
+                    active:Set(resident.keys),observedBytes:bytes)) != nil else{
+                    held=true;break
+                }
+            }
+            let p=try nativeWalkTick(dx:dx,dz:dz)
+            let actual=observerCell(p)
+            if actual != center{
+                guard actual==intended else{throw Fault.identity}
+                _=try advance(to:actual,observer:p)
+            }
+            if hypot(p.x-old.x,p.z-old.z)<0.000001{held=true;break}
+        }
+        let position=try livePosition()
+        guard observerCell(position)==center else{throw Fault.identity}
+        let image=try render(resident,position:position,presentation:facade)
+        frames+=1;manualCommands+=1
+        if held{manualHolds+=1}
+        return snapshot(image)
     }
     /// Continuous observer traversal over the measured original block.
     /// All steps are real native fixed ticks; the lab is not a FPS test.
@@ -519,19 +565,54 @@ private final class V15ExpandedMetalLab{
 private final class V15ExpandedLabModel:ObservableObject{
     @Published var status="Preparing expanded candidate"
     @Published var snapshot:V15ExpandedMetalLab.Snapshot?
+    @Published private(set) var manualReady=false
+    let manual=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-interactive")
     private let worker=DispatchQueue(label:"NYC.expanded.metal.lab",qos:.userInitiated)
+    // Only the serial worker accesses the live diagnostic owner.
+    private var interactiveLab:V15ExpandedMetalLab?
     private var started=false
+    func move(dx:Double,dz:Double){
+        guard manual,manualReady else{return}
+        manualReady=false
+        status="Expanded interactive moving"
+        worker.async{[weak self] in
+            guard let self else{return}
+            do{
+                guard let lab=self.interactiveLab else{throw V15ExpandedMetalLab.Fault.route}
+                let s=try lab.manualMove(dx:dx,dz:dz)
+                DispatchQueue.main.async{
+                    self.snapshot=s
+                    self.status="Expanded interactive ready"
+                    self.manualReady=true
+                }
+            }catch{
+                self.interactiveLab=nil
+                DispatchQueue.main.async{
+                    self.status="Expanded Metal held: \(error)"
+                    self.manualReady=false
+                }
+            }
+        }
+    }
     func start(){
         guard !started else{return};started=true
         worker.async{[weak self] in
             guard let self else{return}
             do{
                 let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15ExpandedReader")
-                let walking=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-walk")
-                let facades=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-facades")
+                let walking=self.manual || ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-walk")
+                let facades=self.manual || ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-facades")
                 let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking,withFacades:facades)
                 let initial=try lab.start()
                 DispatchQueue.main.async{self.snapshot=initial;self.status="Initial halo rendered"}
+                if self.manual{
+                    self.interactiveLab=lab
+                    DispatchQueue.main.async{
+                        self.status="Expanded interactive ready"
+                        self.manualReady=true
+                    }
+                    return
+                }
                 if walking{
                     for leg in 0..<6{
                         let target=V8CellID(x:0,z:leg%2==0 ? -1:0)
@@ -599,8 +680,38 @@ struct V15ExpandedMetalScreen:View{
                         .accessibilityValue(Text(verbatim:"\(s.facadeInstances),\(s.facadeBytes),\(s.padFaces),\(s.excludedFaces),\(s.facadeOverlap),\(s.facadePixelsChanged ? 1:0)"))
                         .accessibilityIdentifier("v15-expanded-facade")
                 }
-                Text("Diagnostic only · no gameplay authority").font(.caption2)
+                if model.manual,let s=model.snapshot,let p=s.observer{
+                    Text(verbatim:"Commands \(s.manualCommands) · Holds \(s.manualHolds)")
+                        .accessibilityValue(Text(verbatim:"\(s.manualCommands),\(s.manualHolds)"))
+                        .accessibilityIdentifier("v15-expanded-manual-count")
+                    Text(verbatim:"Observer \(Int((p.x*1000).rounded())),\(Int((p.y*1000).rounded())),\(Int((p.z*1000).rounded())) mm")
+                        .accessibilityValue(Text(verbatim:"\(Int((p.x*1000).rounded())),\(Int((p.y*1000).rounded())),\(Int((p.z*1000).rounded()))"))
+                        .accessibilityIdentifier("v15-expanded-observer")
+                }
+                Text(model.manual ? "Interactive candidate · bounded steps":"Diagnostic only · no gameplay authority").font(.caption2)
             }.font(.caption).padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12)).padding()
+            if model.manual{
+                VStack{
+                    Spacer()
+                    HStack{
+                        Spacer()
+                        VStack(spacing:6){
+                            control("North",symbol:"arrow.up",dx:0,dz:-1)
+                            HStack(spacing:6){
+                                control("West",symbol:"arrow.left",dx:-1,dz:0)
+                                control("South",symbol:"arrow.down",dx:0,dz:1)
+                                control("East",symbol:"arrow.right",dx:1,dz:0)
+                            }
+                        }.padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12))
+                    }
+                }.padding()
+            }
         }.onAppear{model.start()}
+    }
+    private func control(_ name:String,symbol:String,dx:Double,dz:Double)->some View{
+        Button{model.move(dx:dx,dz:dz)}label:{
+            Image(systemName:symbol).font(.headline).frame(width:44,height:44)
+        }.buttonStyle(.bordered).disabled(!model.manualReady)
+            .accessibilityLabel(name).accessibilityIdentifier("v15-expanded-move-"+name.lowercased())
     }
 }
