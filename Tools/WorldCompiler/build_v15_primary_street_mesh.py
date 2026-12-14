@@ -92,7 +92,7 @@ def replay_pose(member, raw, edit, receipt):
     return member.rgb, result.reshape(-1,3,3)
 
 
-def parse_solid(prop, receipt, vertices):
+def parse_solid(prop, receipt, vertices,*,extent=EXTENT):
     solid = receipt["obstacle"]
     if prop.plate:
         require(solid is None and receipt["plane"] is not None and
@@ -112,14 +112,14 @@ def parse_solid(prop, receipt, vertices):
     require(abs(high-body[:,1].max())<=.0002 and
             abs(low-min(body[:,1].min(),receipt["targetMin"]))<=.0002,
             "solid vertical extent")
-    require(receipt["collisionCells"] == solid_membership(solid),
+    require(receipt["collisionCells"] == solid_membership(solid,extent),
             "solid cross-cell membership")
     require(box(x-hx,z-hz,x+hx,z+hz).distance(REVIEW_SPAWN)>1.49,
             "primary review spawn clearance")
     return tuple(solid)
 
 
-def build_item(prop, receipt, raw):
+def build_item(prop, receipt, raw,*,domain=DOMAIN,extent=EXTENT):
     require(receipt["kind"] == prop.kind and
             receipt["sourcePoseIDs"] == [m.id for m in prop.members] and
             receipt["sourceTemplateIDs"] == [m.template.id for m in prop.members] and
@@ -128,9 +128,9 @@ def build_item(prop, receipt, raw):
     vertices = tuple(replay_pose(member,raw[member.id*80:(member.id+1)*80],edit,receipt)
                      for member,edit in zip(prop.members,receipt["edits"]))
     shape = prop.full_shape()
-    require(DOMAIN.covers(shape) and receipt["visualCells"] == membership(shape),
+    require(domain.covers(shape) and receipt["visualCells"] == membership(shape,extent),
             "final visual membership")
-    solid = parse_solid(prop,receipt,vertices)
+    solid = parse_solid(prop,receipt,vertices,extent=extent)
     return Admitted(prop,vertices,prop.base_shape(),shape,{},solid)
 
 
@@ -140,7 +140,13 @@ def cell_order(key):
 
 def compile_cells(world, alignment):
     manifest, records = authenticated_alignment(alignment)
-    poses, selection, source = load_poses(world, DOMAIN)
+    result=compile_records(world,manifest,records,domain=DOMAIN,extent=EXTENT)
+    require(len(result[1])==476,"admitted prop total")
+    return (manifest,*result)
+
+
+def compile_records(world,manifest,records,*,domain,extent):
+    poses, selection, source = load_poses(world, domain)
     require(selection == manifest["streetSelection"] and source == manifest["sourceFurniture"],
             "original source inventory")
     props, held = group_props(poses)
@@ -150,7 +156,7 @@ def compile_cells(world, alignment):
             set(all_sources)=={p.id for p in poses},"original selected pose partition")
     index=json.loads((world/"furniture.index.json").read_bytes())
     raw=read_bytes(world/"furniture-poses.bin",index["poseBytes"],index["poseSHA256"],128*1024*1024)
-    cells={key:StreetCell(*key) for key in sorted(EXTENT,key=cell_order)}
+    cells={key:StreetCell(*key) for key in sorted(extent,key=cell_order)}
     admitted={}
     memberships={}
     kinds=Counter()
@@ -161,7 +167,7 @@ def compile_cells(world, alignment):
                     "unresolved prop identity")
             continue
         require(ident in by_id and ident not in admitted,"admitted prop identity")
-        item=build_item(by_id[ident],r,raw)
+        item=build_item(by_id[ident],r,raw,domain=domain,extent=extent)
         touched=[]
         candidates={tuple(k) for k in r["visualCells"]+r["collisionCells"]}
         for key in sorted(candidates,key=cell_order):
@@ -173,8 +179,8 @@ def compile_cells(world, alignment):
         admitted[ident]=r
         memberships[ident]=touched
         kinds[item.prop.kind]+=1
-    require(len(admitted)==476,"admitted prop total")
-    return manifest, cells, admitted, memberships, by_id, kinds
+    require(len(admitted)==sum(r["status"]=="admitted" for r in records),"admitted prop total")
+    return cells, admitted, memberships, by_id, kinds
 
 
 def validate_output(folder, rows, admitted, memberships, by_id):

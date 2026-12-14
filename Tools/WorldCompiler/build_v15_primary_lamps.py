@@ -39,11 +39,11 @@ def validate_source(s):
 def bucket(x,z):
     return math.floor(x),math.floor(z)
 
-def source_index(sites):
+def source_index(sites,domain=DOMAIN):
     buckets=defaultdict(list)
     for i,s in enumerate(sites):
         validate_source(s)
-        if is_pedestrian(s) and DOMAIN.covers(Point(s["x"],s["z"])):
+        if is_pedestrian(s) and domain.covers(Point(s["x"],s["z"])):
             buckets[bucket(s["x"],s["z"])].append((i,s))
     return buckets
 
@@ -76,10 +76,10 @@ def replay(record,ident,s):
                 intensity=s["intensity"],range=s["range"],
                 cell=[math.floor(x/64),math.floor(z/64)])
 
-def compile_sites(records,sites):
-    buckets=source_index(sites)
+def compile_sites(records,sites,*,domain=DOMAIN,expected=253):
+    buckets=source_index(sites,domain)
     admitted=[r for r in records if r["status"]=="admitted" and r["kind"]=="lamp"]
-    require(len(admitted)==253,"lamp parent geometry count")
+    require(expected is None or len(admitted)==expected,"lamp parent geometry count")
     candidates={r["id"]:matches(r,buckets) for r in admitted}
     counts=Counter(i for m in candidates.values() for i,s in m)
     output=[];held=[]
@@ -90,7 +90,7 @@ def compile_sites(records,sites):
             continue
         i,s=m[0]
         output.append(replay(r,i,s))
-    require(output and len(output)+len(held)==253 and
+    require(output and len(output)+len(held)==len(admitted) and
             len({s["id"] for s in output})==len(output),"lamp identity partition")
     return sorted(output,key=lambda s:s["id"]),held
 

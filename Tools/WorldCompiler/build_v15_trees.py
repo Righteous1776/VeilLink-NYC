@@ -59,13 +59,13 @@ def load_sources(world,district):
         at+=m["bytes"]
     if at!=len(atlas):
         raise ValueError("tree atlas coverage")
-    lo,_,hi,_=district.bounds
+    lo_x,lo_z,hi_x,hi_z=district.bounds
     selected=[]
     for ident,(s,p) in enumerate(zip(sites,poses)):
         if not finite([s["x"],s["z"],s.get("y",0)],1000000):
             raise ValueError("tree site coordinate")
         x,z=s["x"],s["z"]
-        if not lo<=x<hi or not lo<=z<hi:
+        if not lo_x<=x<hi_x or not lo_z<=z<hi_z:
             continue
         if len(p["matrix"])!=16 or len(p["center"])!=3 or len(p["tint"])!=4 or len(p["types"])!=3 or not finite(p["matrix"]+p["center"]+p["tint"]):
             raise ValueError("tree placement")

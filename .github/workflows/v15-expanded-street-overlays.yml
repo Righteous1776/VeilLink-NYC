@@ -1,0 +1,48 @@
+name: V15 expanded full street overlay alignment (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_expanded_street_overlays.py'
+      - '.github/workflows/v15-expanded-street-overlays.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  align:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          set -euo pipefail
+          for test in test_v15_primary_street.py test_v15_primary_street_mesh.py test_v15_primary_trees.py test_v15_primary_lamps.py test_v15_expanded_overlay_reuse.py; do
+            python3 Tools/WorldCompiler/$test
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-second-world-candidate
+          run-id: 49193798749
+          github-token: ${{ github.token }}
+          path: Build/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-facade-ownership
+          run-id: 49207333830
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - run: python3 Tools/WorldCompiler/build_v15_expanded_street_overlays.py Build/Original Build/Expanded Build/Ownership/ownership.json Build/ExpandedOverlays
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-street-overlay-candidate
+          path: Build/ExpandedOverlays/
+          if-no-files-found: error
+          retention-days: 14

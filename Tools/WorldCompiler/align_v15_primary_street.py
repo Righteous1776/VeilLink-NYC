@@ -69,13 +69,13 @@ class ContactSurface(TiledSurface):
     def __init__(self,root,rows):
         super().__init__({key:ContactTile(root,row) for key,row in rows.items()})
 
-def membership(shape):
-    return sorted(([x,z] for x,z in EXTENT if shape.intersects(box(x*64,z*64,(x+1)*64,(z+1)*64))),
+def membership(shape,extent=EXTENT):
+    return sorted(([x,z] for x,z in extent if shape.intersects(box(x*64,z*64,(x+1)*64,(z+1)*64))),
                   key=lambda q:(q[1],q[0]))
 
-def solid_membership(solid):
+def solid_membership(solid,extent=EXTENT):
     x,z,hx,hz,*_=solid
-    return membership(box(x-hx,z-hz,x+hx,z+hz))
+    return membership(box(x-hx,z-hz,x+hx,z+hz),extent)
 
 def pose_bytes(row):
     require(row.shape==(20,) and np.isfinite(row).all(),"street pose bytes")
@@ -137,8 +137,8 @@ def verified_spawn(complete,blocked,road_rows):
             return [float(x),float(z)]
     raise ValueError("no verified temporary verification anchor")
 
-def street_poses(world,original,revised,blocked,lanes,roads,spawn):
-    poses,selection,source=load_poses(world,DOMAIN)
+def street_poses(world,original,revised,blocked,lanes,roads,spawn,*,domain=DOMAIN,extent=EXTENT):
+    poses,selection,source=load_poses(world,domain)
     props,held=group_props(poses)
     index=json.loads((world/"furniture.index.json").read_bytes())
     raw=read_bytes(world/"furniture-poses.bin",index["poseBytes"],index["poseSHA256"],128*1024*1024)
@@ -147,7 +147,7 @@ def street_poses(world,original,revised,blocked,lanes,roads,spawn):
     solids=[]
     for prop in props:
         try:
-            item=admit(prop,original,revised,blocked,lanes,roads,spawn,prior,DOMAIN)
+            item=admit(prop,original,revised,blocked,lanes,roads,spawn,prior,domain)
             edits=[move_pose(p,raw[p.id*80:(p.id+1)*80],item) for p in prop.members]
         except ValueError as error:
             records.append(dict(id=prop.id,kind=prop.kind,sourcePoseIDs=[m.id for m in prop.members],
@@ -155,8 +155,8 @@ def street_poses(world,original,revised,blocked,lanes,roads,spawn):
             continue
         prior.append(item.full)
         receipt=item.receipt()
-        receipt.update(status="admitted",edits=edits,visualCells=membership(item.full),
-                       collisionCells=solid_membership(item.obstacle) if item.obstacle else [])
+        receipt.update(status="admitted",edits=edits,visualCells=membership(item.full,extent),
+                       collisionCells=solid_membership(item.obstacle,extent) if item.obstacle else [])
         require(receipt["visualCells"],"street admitted visual membership")
         if item.obstacle:
             x,z,hx,hz,*_=item.obstacle
@@ -171,13 +171,13 @@ def street_poses(world,original,revised,blocked,lanes,roads,spawn):
     records.sort(key=lambda r:r["id"])
     return records,selection,source,Spatial(solids)
 
-def vegetation(world,original,revised,blocked,lanes,roads,street,spawn):
-    index,_,_,trees=load_sources(world,DOMAIN)
+def vegetation(world,original,revised,blocked,lanes,roads,street,spawn,*,domain=DOMAIN,extent=EXTENT):
+    index,_,_,trees=load_sources(world,domain)
     records=[]
     prior=[]
     for tree in trees:
         try:
-            result,shape=select(tree,original,revised,blocked,lanes,roads,street,prior,DOMAIN,spawn)
+            result,shape=select(tree,original,revised,blocked,lanes,roads,street,prior,domain,spawn)
         except ValueError as error:
             records.append(dict(id=tree.id,status="review",reason=str(error)))
             continue
@@ -190,16 +190,16 @@ def vegetation(world,original,revised,blocked,lanes,roads,street,spawn):
                 before["center"][0]==after["center"][0] and before["center"][2]==after["center"][2],
                 "tree source horizontal transform")
         prior.append(shape)
-        result.update(status="admitted",sourcePose=before,collisionCells=solid_membership(result["solid"]))
+        result.update(status="admitted",sourcePose=before,collisionCells=solid_membership(result["solid"],extent))
         records.append(result)
     require(len(records)==len(trees) and len({r["id"] for r in records})==len(records),"tree source coverage")
     return records,index["sourceSitesSHA256"],index["files"]
 
-def paint(world,pilot,original,revised,out):
-    marks,digest,census=source_marks(world,pilot)
+def paint(world,pilot,original,revised,out,*,extent=EXTENT):
+    marks,digest,census=source_marks(world,pilot,extent=extent)
     records=[]
     cells=[]
-    for x,z in sorted(EXTENT,key=lambda q:(q[1],q[0])):
+    for x,z in sorted(extent,key=lambda q:(q[1],q[0])):
         geometry=bytearray()
         spans=[]
         for mark in marks.get((x,z),[]):

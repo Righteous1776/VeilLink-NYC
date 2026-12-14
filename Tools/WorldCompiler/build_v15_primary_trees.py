@@ -36,9 +36,9 @@ def validate_pose(tree,row):
             and new["center"][1]==f32(old["center"][1]+offset),"tree vertical replay")
     return new
 
-def validate_root(tree,row):
+def validate_root(tree,row,*,domain=DOMAIN,extent=EXTENT):
     shape=tree.trunk()
-    require(DOMAIN.covers(shape) and abs(shape.area-row["rootArea"])<=1e-8,
+    require(domain.covers(shape) and abs(shape.area-row["rootArea"])<=1e-8,
             "tree root identity")
     low,high=row["targetMin"],row["targetMax"]
     require(math.isfinite(low) and math.isfinite(high) and 0<=high-low<=.055001,
@@ -49,7 +49,7 @@ def validate_root(tree,row):
     require(tuple(row["solid"])==expected,"tree source trunk solid")
     require(0<expected[2]<=1.5 and 0<expected[3]<=1.5,
             "tree root budget")
-    require(row["collisionCells"]==solid_membership(expected),"tree solid membership")
+    require(row["collisionCells"]==solid_membership(expected,extent),"tree solid membership")
     require(shape.distance(Point(5,50))>1.49,"tree primary spawn clearance")
     return expected
 
@@ -73,10 +73,10 @@ def read_alignment(root):
             "tree receipt inventory")
     return m,records,data
 
-def compile_rows(trees,records):
+def compile_rows(trees,records,*,domain=DOMAIN,extent=EXTENT,expected=49):
     by_id={t.id:t for t in trees}
     require(set(by_id)=={r["id"] for r in records},"tree source selection")
-    cells={key:dict(poses=[],solids=[]) for key in sorted(EXTENT)}
+    cells={key:dict(poses=[],solids=[]) for key in sorted(extent)}
     admitted=[]
     for r in sorted(records,key=lambda r:r["id"]):
         t=by_id[r["id"]]
@@ -85,15 +85,15 @@ def compile_rows(trees,records):
                     "held tree geometry")
             continue
         p=validate_pose(t,r)
-        validate_root(t,r)
+        validate_root(t,r,domain=domain,extent=extent)
         key=math.floor(p["matrix"][12]/64),math.floor(p["matrix"][14]/64)
         require(key in cells,"tree anchor cell")
         cells[key]["poses"].append(t.id)
         for cell in r["collisionCells"]:
             cells[tuple(cell)]["solids"].append(t.id)
         admitted.append(r)
-    require(len(admitted)==49,"tree admission total")
-    require(sum(len(c["poses"]) for c in cells.values())==49,"tree pose membership")
+    require(len(admitted)==(expected if expected is not None else sum(r["status"]=="admitted" for r in records)),"tree admission total")
+    require(sum(len(c["poses"]) for c in cells.values())==len(admitted),"tree pose membership")
     return admitted,cells
 
 def run(world,alignment,out):

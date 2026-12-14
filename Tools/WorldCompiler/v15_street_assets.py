@@ -177,9 +177,13 @@ def group_props(poses):
         raise ValueError("prop source coverage")
     return props,held
 
-def original_support(root,radius=2):
-    if radius not in (2,4):
-        raise ValueError('street support extent')
+def original_support(root,radius=2,*,extent=None):
+    if extent is None:
+        if radius not in (2,4):
+            raise ValueError('street support extent')
+        extent={(x,z) for x in range(-radius,radius+1) for z in range(-radius,radius+1)}
+    if not extent or len(extent)>110 or any(not (-5<=x<=5 and -5<=z<=4) for x,z in extent):
+        raise ValueError("street support domain")
     index,raw=pack_rows(root,"world-static","nyc-native-static.v1",STATIC_SHA)
     meta=index["materialProtocol"]
     materials=read_bytes(root/"world-static.materials.bin",meta["bytes"],meta["sha256"])
@@ -189,7 +193,7 @@ def original_support(root,radius=2):
     tiles=defaultdict(lambda:[[],[],[]])
     for r in index["chunks"]:
         x,z=r["x"],r["z"]
-        if not -radius<=x<=radius or not -radius<=z<=radius:
+        if (x,z) not in extent:
             continue
         scopes=[]
         for name,n in r.get("scopeRuns",[]):
@@ -216,7 +220,7 @@ def original_support(root,radius=2):
             out[0].append(q)
             out[1].append(family)
             out[2].append(first+i)
-    if len(tiles)!=(2*radius+1)**2:
+    if set(tiles)!=extent:
         raise ValueError("original support coverage")
     return TiledSurface({k:SurfaceIndex(*v) for k,v in tiles.items()})
 

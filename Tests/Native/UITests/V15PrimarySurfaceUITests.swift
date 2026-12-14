@@ -73,7 +73,12 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         let line=hud.label
         XCTAssertTrue(line.contains("Halo 0,-1 · Moves 1"),line)
         XCTAssertLessThan(p.z,-1)
-        XCTAssertTrue(line.contains("Prepared 1"),line)
+        // Lookahead can legitimately finish the next preparation before
+        // the touch ends. One committed move still requires one or more
+        // preparations; do not equate prepared count with published count.
+        let preparedField=line.components(separatedBy:" · ").first{$0.hasPrefix("Prepared ")}
+        let prepared=try XCTUnwrap(Int(preparedField?.dropFirst(9) ?? ""),line)
+        XCTAssertGreaterThanOrEqual(prepared,1,line)
         XCTAssertEqual(line.contains("Expanded110"),expanded,line)
         let resident=line.components(separatedBy:" · ").first{$0.hasPrefix("Resident ")}
         let bytes=try XCTUnwrap(Int(resident?.dropFirst(9) ?? ""))

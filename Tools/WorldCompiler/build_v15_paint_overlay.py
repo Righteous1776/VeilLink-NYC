@@ -18,8 +18,12 @@ HEADER=struct.Struct("<8sii2I")
 RECORD=struct.Struct("<3I")
 MAGIC=b"NYCPNT01"
 
-def source_marks(world,root):
-    radius=pilot_radius(root)
+def source_marks(world,root,*,extent=None):
+    if extent is None:
+        radius=pilot_radius(root)
+        extent={(x,z) for x in range(-radius,radius+1) for z in range(-radius,radius+1)}
+    if not extent or len(extent)>110:
+        raise ValueError("paint source domain")
     index,raw=pack_rows(world,"world-street","nyc-native-static.v1")
     # Verify exact source scripts against source compiler provenance.
     provenance=index["sourceProvenance"]
@@ -31,7 +35,7 @@ def source_marks(world,root):
     census=Counter()
     for r in index["chunks"]:
         x,z=r["x"],r["z"]
-        if not -radius<=x<=radius or not -radius<=z<=radius:
+        if (x,z) not in extent:
             continue
         a=np.frombuffer(raw,dtype="<f4",offset=r["offset"],count=r["count"]*12).reshape(-1,3,4)
         if not np.isfinite(a).all() or np.any(a[:,:,3]!=a[:,0:1,3]):
