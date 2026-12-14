@@ -129,15 +129,9 @@ final class V15RetailModel:ObservableObject {
             guard current==expected else{throw V15RetailError.stale}
             let approved=try reviewGate.consume(expected)
             review=nil
-            switch approved.kind{
-            case .purchase(let quote):
-                lastReceipt=try play.checkoutRetail(quote,catalog:catalog)
-                session.didCheckout()
-            case .refund(let receipt):
-                lastReceipt=try play.refundRetail(receipt.id,context:approved.context,catalog:catalog)
-            case .use(let id):
-                try play.useRetail(id,catalog:catalog)
-            }
+            let committed=try play.commitRetailReview(approved,catalog:catalog)
+            if let receipt=committed.receipt{lastReceipt=receipt}
+            if case .purchase=approved.kind{session.didCheckout()}
             error=nil
         }catch let failure as V15RetailError{cancelReview();error=failure}
         catch{cancelReview();self.error = .protectedSave}
