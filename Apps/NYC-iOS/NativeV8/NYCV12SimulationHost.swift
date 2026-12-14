@@ -47,6 +47,8 @@ struct V12SimulationFrame {
     // Candidate expansion inventories never populate it.
     var parkingScene:V15ParkingSceneSnapshot?=nil
     var parkingHints:[V15ParkingInteractionHint]=[]
+    var fixedVehicleReadySlots:Set<String>=[]
+    var fixedVehicleStatus:V15FixedVehicleStatus?
     var roadTelemetry:V15RoadTelemetryReading?=nil
 }
 
@@ -141,6 +143,23 @@ final class V12SimulationHost {
     // starting the existing simulation timer. No candidate file is read.
     private var parkingOwner:V15ParkingOwnerSession?
     private var parkingAccess:((V12SimulationFrame,UInt64)->V15ParkingOwnerAccess?)?
+    /// Batch 01/03 composition supplies real scene and controller evidence.
+    /// Nil by default; candidate asset data cannot install this adapter.
+    struct FixedVehicleSceneAdapter{
+        let entry:(V12SimulationFrame,V15ParkingOwnerAccess,V15ParkingDisplay)->V15FixedVehicleSceneEvidence?
+        // False must leave no attached scene or external resource ownership.
+        let attach:(V15FixedVehicleDriveSession)->Bool
+        let live:(V12SimulationFrame,UInt64,V15FixedVehicleDriveSession)->V15FixedVehicleLiveEvidence?
+        let returnWitness:(V12SimulationFrame,UInt64,V15FixedVehicleDriveSession)->V15FixedVehicleReturnWitness?
+        let present:(V15FixedVehicleStatus)->Void
+        let detach:(V15ExternalMobilityOwner)->Void
+    }
+    private var fixedVehicleAdapter:FixedVehicleSceneAdapter?
+    private var fixedVehicleDriver=V15FixedVehicleOwnerDriver()
+    func configureFixedVehicleScene(_ adapter:FixedVehicleSceneAdapter){
+        precondition(candidate && timer==nil && parkingOwner != nil && fixedVehicleAdapter==nil)
+        fixedVehicleAdapter=adapter
+    }
     func configureParkingAuthority(session:V15ParkingOwnerSession,
         access:@escaping (V12SimulationFrame,UInt64)->V15ParkingOwnerAccess?){
         precondition(candidate && timer==nil && parkingOwner==nil)
@@ -152,6 +171,8 @@ final class V12SimulationHost {
               access.tick==frame.tick,access.world==owner.world,
               access.valid,physicsError==nil else{
             owner.suspend();parkingOwner=owner
+            fixedVehicleDriver.suspend()
+            model.clearFixedVehicleRequests(scope:epoch)
             parkingCompletions.discardThrough(scope:epoch,frame:frame.tick);return
         }
         let completed=parkingCompletions.take(scope:epoch)?.completedFrame(current:access.world,
@@ -165,11 +186,89 @@ final class V12SimulationHost {
         do{
             let output=try owner.step(access:access,visitor:visitor,completions:[],completedFrame:completed)
             frame.parkingScene=output.scene;frame.parkingHints=output.hints
+            serviceFixedVehicle(&frame,owner:&owner,access:access,visitor:visitor,epoch:epoch)
             parkingOwner=owner
         }catch{
             owner.suspend();parkingOwner=owner
+            fixedVehicleDriver.suspend()
+            model.clearFixedVehicleRequests(scope:epoch)
             parkingCompletions.discardThrough(scope:epoch,frame:frame.tick)
             model.journal.record("v15Parking","owner rejected scene context: "+String(describing:error))
+        }
+    }
+    private func serviceFixedVehicle(_ frame:inout V12SimulationFrame,
+        owner:inout V15ParkingOwnerSession,access:V15ParkingOwnerAccess,
+        visitor:V15ParkingVisitor,epoch:UInt64){
+        guard let adapter=fixedVehicleAdapter else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        let current=V15ParkingMobilityBridge.World(revision:access.world.revision,epoch:access.world.epoch)
+        let observer=visitor.position
+        let snapshot=model.inputSnapshot()
+        if let drive=fixedVehicleDriver.drive{
+            let live=adapter.live(frame,epoch,drive)
+            let witness=adapter.returnWitness(frame,epoch,drive)
+            let result=fixedVehicleDriver.step(scope:epoch,frame:frame.tick,seconds:frame.timestep,
+                owner:snapshot.externalOwner,axes:model.parkedVehicleAxes(owner:drive.owner),evidence:live)
+            if result == .recoveryRequired{
+                owner.transactRegistry{registry in model.retireParkingWorld(registry:&registry)}
+                fixedVehicleDriver.retire(detach:adapter.detach)
+                model.clearFixedVehicleRequests(scope:epoch)
+                return
+            }
+            if let request=model.takeFixedVehicleReturn(scope:epoch,now:now){
+                let finished=owner.transactRegistry{registry in
+                    fixedVehicleDriver.finish(request:request,scope:epoch,frame:frame.tick,
+                        now:now,observer:observer,gameSeconds:access.gameSeconds,witness:witness,
+                        commit:{exit in try model.returnParkedVehicle(registry:&registry,exit:exit,current:current)},
+                        detach:adapter.detach)
+                }
+                if finished == .returned{
+                    frame.parkingScene=nil
+                    frame.parkingHints=[]
+                    return
+                }
+            }
+            if let status=fixedVehicleDriver.status(scope:epoch,frame:frame.tick,
+                evidence:live,witness:witness,observer:observer,gameSeconds:access.gameSeconds){
+                frame.fixedVehicleStatus=status
+                adapter.present(status)
+            }
+            frame.parkingHints=[]
+            return
+        }
+        guard visitor.onFoot,visitor.outdoors,snapshot.legacyControlsAllowed,
+              snapshot.pending==nil,!fixedVehicleDriver.recoveryRequired else{return}
+        let nearby=owner.registry.nearby(visitor)
+        var receipts=[String:V15FixedVehicleSceneEvidence]()
+        for row in nearby where access.clearance.contains(row.id) &&
+                                access.confirmedVisible.contains(row.id){
+            if let evidence=adapter.entry(frame,access,row),
+               evidence.matches(row,current:current,frame:frame.tick){
+                receipts[row.id]=evidence
+            }
+        }
+        frame.fixedVehicleReadySlots=Set(receipts.keys)
+        guard let request=model.takeFixedVehicleEntry(scope:epoch,now:now),
+              let receipt=receipts[request.slotID],
+              let prepared=V15FixedVehicleAdmission.prepare(request:request,scope:epoch,now:now,
+                current:current,registry:owner.registry,visitor:visitor,
+                mobilityGeneration:snapshot.generation,walking:visitor.onFoot,
+                passengerFree:!frame.passenger.aboard,evidence:receipt) else{return}
+        let result=owner.transactRegistry{registry in
+            fixedVehicleDriver.begin(prepared,observer:observer,
+                claim:{try model.claimParkedVehicle(registry:&registry,entry:prepared.entry,
+                                                     visitor:visitor,current:current)},
+                attach:adapter.attach,
+                rollback:{token in try model.rollbackParkedVehicle(registry:&registry,owner:token,current:current)})
+        }
+        if result == .started || result == .rolledBack || result == .recoveryRequired{
+            frame.parkingScene=nil
+            frame.parkingHints=[]
+            frame.fixedVehicleReadySlots=[]
+        }
+        if result == .recoveryRequired{
+            owner.transactRegistry{registry in model.retireParkingWorld(registry:&registry)}
+            fixedVehicleDriver.retire(detach:adapter.detach)
         }
     }
     // Only copied control data crosses this short lock; never run physics,
@@ -222,6 +321,9 @@ final class V12SimulationHost {
             if var owner=parkingOwner{
                 owner.transactRegistry{registry in model.retireParkingWorld(registry:&registry)}
             }
+            if let adapter=fixedVehicleAdapter{fixedVehicleDriver.retire(detach:adapter.detach)}
+            fixedVehicleAdapter=nil
+            model.clearFixedVehicleRequests(scope:epoch)
             parkingOwner=nil;parkingAccess=nil;parkingCompletions.close()
             control.lock();inbox.reset();pendingMeshes=nil;control.unlock()
             if let world{nyc_world_destroy(world);self.world=nil}
@@ -262,6 +364,8 @@ final class V12SimulationHost {
         // even if UI already resumed; do not publish or step in this pulse.
         if let freeze=model.journal.freezeRequest(){
             parkingOwner?.suspend()
+            fixedVehicleDriver.suspend()
+            model.clearFixedVehicleRequests(scope:freeze)
             resetFraction();audioMixer.reset();audioElapsed=0
             audio.setActive(false,epoch:model.journal.scope())
             _ = model.journal.acknowledgeSimulationFreeze(epoch:freeze)
@@ -270,6 +374,8 @@ final class V12SimulationHost {
         let epoch=model.journal.scope(),phase=model.journal.currentPhase()
         let enabled=model.journal.accepts(epoch)
         if ownerEpoch != epoch {
+            fixedVehicleDriver.suspend()
+            model.clearFixedVehicleRequests(scope:epoch)
             ownerEpoch=epoch;resetFraction();audioMixer.reset();audioElapsed=0
             audio.setActive(false,epoch:epoch)
         }

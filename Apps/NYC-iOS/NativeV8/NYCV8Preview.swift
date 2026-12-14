@@ -329,6 +329,21 @@ final class NYCV8PreviewModel: ObservableObject {
         if let url{lastPhotoURL=url}
     }
     private var mobility = V10MobilityState()
+    private var fixedVehicleEntries=V15FixedVehicleRequestGate()
+    private var fixedVehicleReturns=V15FixedVehicleReturnGate()
+    func clearFixedVehicleRequests(scope:UInt64){
+        lock.lock();defer{lock.unlock()}
+        fixedVehicleEntries.invalidate(scope:scope)
+        fixedVehicleReturns.clear()
+    }
+    func takeFixedVehicleEntry(scope:UInt64,now:Double)->V15FixedVehicleRequest?{
+        lock.lock();defer{lock.unlock()}
+        return fixedVehicleEntries.take(currentScope:scope,now:now)
+    }
+    func takeFixedVehicleReturn(scope:UInt64,now:Double)->V15FixedVehicleReturnRequest?{
+        lock.lock();defer{lock.unlock()}
+        return fixedVehicleReturns.take(scope:scope,owner:mobility.externalOwner,now:now)
+    }
     private var interiorOccupied=false
     private var interiorRequest:V15InteriorActionIntent?
     private var passengerRequest:UInt64?
@@ -456,6 +471,49 @@ final class NYCV8PreviewModel: ObservableObject {
     private var domainReceipts=V13DomainReceiptGate()
     private var parkingHUDGate=V15ParkingHUDGate()
     @Published private(set) var parkingHUDObservation:V15ParkingHUDObservation?
+    @Published private(set) var fixedVehicleReadySlots:Set<String>=[]
+    @Published private(set) var fixedVehicleStatus:V15FixedVehicleStatus?
+    private var fixedVehicleStatusAt:Double = -1
+    private var fixedVehiclePresentationScope:UInt64=0
+    private var fixedVehiclePresentationFrame:UInt64=0
+    func publishFixedVehicle(_ status:V15FixedVehicleStatus?,ready:Set<String>,scope:UInt64,frame:UInt64,now:Double){
+        guard journal.accepts(scope),now.isFinite,frame>0,
+              scope>fixedVehiclePresentationScope || (scope==fixedVehiclePresentationScope && frame>fixedVehiclePresentationFrame) else{return}
+        fixedVehiclePresentationScope=scope;fixedVehiclePresentationFrame=frame
+        let owner=inputSnapshot().externalOwner
+        let qualified=status.flatMap{value in
+            value.valid && value.scope==scope && value.owner==owner ? value:nil
+        }
+        if fixedVehicleReadySlots != ready{fixedVehicleReadySlots=ready}
+        if qualified==nil || fixedVehicleStatus==nil || qualified?.owner != fixedVehicleStatus?.owner ||
+            qualified?.canReturn != fixedVehicleStatus?.canReturn ||
+            qualified?.sceneReady != fixedVehicleStatus?.sceneReady || now-fixedVehicleStatusAt>=0.15{
+            if fixedVehicleStatus != qualified{fixedVehicleStatus=qualified}
+            fixedVehicleStatusAt=now
+        }
+    }
+    @discardableResult func requestFixedVehicle(_ hint:V15ParkingInteractionHint)->Bool{
+        let scope=journal.scope(),now=ProcessInfo.processInfo.systemUptime
+        guard journal.accepts(scope),fixedVehicleReadySlots.contains(hint.id),
+              let sample=parkingHUDObservation,sample.scope==scope,
+              visibleParkingHints(now:now,eligible:true).contains(hint) else{return false}
+        lock.lock();defer{lock.unlock()}
+        guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,
+              !interiorOccupied,!passengerOccupied,!passengerTransaction,
+              passengerRequest==nil,interiorRequest==nil,interiorProbeRequest==nil else{return false}
+        let request=V15FixedVehicleRequest(scope:scope,presentationFrame:sample.frame,
+            slotID:hint.id,instanceGeneration:hint.generation,
+            mobilityGeneration:mobility.generation,observedAt:sample.observedAt)
+        return fixedVehicleEntries.offer(request,currentScope:scope,now:now)
+    }
+    @discardableResult func requestFixedVehicleReturn()->Bool{
+        let scope=journal.scope(),now=ProcessInfo.processInfo.systemUptime
+        guard journal.accepts(scope),let status=fixedVehicleStatus,status.scope==scope,
+              status.canReturn,now>=fixedVehicleStatusAt,now-fixedVehicleStatusAt<=0.8 else{return false}
+        lock.lock();defer{lock.unlock()}
+        return fixedVehicleReturns.offer(.init(owner:status.owner,scope:scope,observedAt:fixedVehicleStatusAt),
+            scope:scope,owner:mobility.externalOwner,now:now)
+    }
     // Main UI lane. Only called with a completed, qualified world receipt.
     func publishParkingHUD(_ sample:V15ParkingHUDObservation){
         guard journal.accepts(sample.scope),
@@ -1519,10 +1577,45 @@ private struct NYCV8SessionScreen: View {
                         let hints=model.visibleParkingHints(now:ProcessInfo.processInfo.systemUptime,
                             eligible:true)
                         if let first=hints.first{
-                            V15ParkingNearbyHUD(hint:first,additional:max(0,hints.count-1),
-                                chinese:language == .simplifiedChinese)
+                            if let ready=hints.first(where:{model.fixedVehicleReadySlots.contains($0.id)}){
+                                Button{
+                                    _ = model.requestFixedVehicle(ready)
+                                }label:{
+                                    Label(language == .simplifiedChinese ? "进入 "+ready.family.title:"Enter parked vehicle",
+                                          systemImage:"door.open")
+                                        .font(.caption2.bold()).padding(9)
+                                        .background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:9))
+                                }.buttonStyle(.plain)
+                                    .accessibilityIdentifier("nyc.parking.enter")
+                            }else{
+                                V15ParkingNearbyHUD(hint:first,additional:max(0,hints.count-1),
+                                    chinese:language == .simplifiedChinese)
+                            }
                         }
                     }
+                }
+                if let fixed=model.fixedVehicleStatus,
+                   fixed.scope==model.journal.scope(),model.inputSnapshot().externalOwner==fixed.owner,
+                   !paused,!photoMode,!environmentOpen,!rideWheel.open{
+                    VStack(spacing:4){
+                        Text(fixed.family.title).font(.caption2.bold())
+                        Text(String(format:"%.0f km/h",fixed.motion.displayKPH))
+                            .font(.caption.monospacedDigit())
+                        if !fixed.sceneReady{
+                            Text(language == .simplifiedChinese ? "等待场景":"Waiting for scene")
+                                .font(.caption2)
+                        }
+                        if fixed.canReturn{
+                            Button{
+                                _ = model.requestFixedVehicleReturn()
+                            }label:{
+                                Label(language == .simplifiedChinese ? "退出载具":"Exit vehicle",systemImage:"door.open")
+                                    .font(.caption2.bold()).padding(6)
+                            }.buttonStyle(.plain)
+                                .accessibilityIdentifier("nyc.parking.exit")
+                        }
+                    }.padding(8)
+                        .background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:9))
                 }
                 if controllerModeActive && walking && !model.passengerView.aboard && (model.indoorTitle != nil || model.indoorNotice != nil || model.qualifiedRetailEntrance != nil){
                     VStack(spacing:3){
@@ -2365,13 +2458,14 @@ private struct NYCV8SessionScreen: View {
     }
     @State private var externalPadOwner:V15ExternalMobilityOwner?
     @State private var externalPadArmed=false
+    @State private var externalReturnHeld=false
     private func pollGameController(){
         let now=ProcessInfo.processInfo.systemUptime,dt=max(0,min(0.05,lastControllerTime.map{now-$0} ?? 0))
         lastControllerTime=now
         let mobilitySnapshot=model.inputSnapshot()
         let currentExternal=mobilitySnapshot.externalOwner
         if externalPadOwner != currentExternal{
-            externalPadOwner=currentExternal;externalPadArmed=false
+            externalPadOwner=currentExternal;externalPadArmed=false;externalReturnHeld=true
             controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset()
             rideHold.reset();model.releaseController()
             controllerWakeArmed=false
@@ -2521,6 +2615,11 @@ private struct NYCV8SessionScreen: View {
                 externalPadArmed=false;model.releaseController()
                 stopControllerMotion();return
             }
+            let returnHeld=input.buttons.contains(.a)
+            if returnHeld && !externalReturnHeld && externalPadArmed{
+                _ = model.requestFixedVehicleReturn()
+            }
+            externalReturnHeld=returnHeld
             guard let axes=V15ExternalPadSample.axes(input,requireNeutral:!externalPadArmed) else{
                 model.releaseController();return
             }
@@ -2656,7 +2755,12 @@ private struct NYCV8SessionScreen: View {
                     resetInput();model.requestPassengerAction();return
                 }
                 if mode == .walk && retail.station != nil && retailEligible{openRetail();return}
-                if mode == .walk{requestContextualInterior();return}
+                if mode == .walk{
+                    let hints=model.visibleParkingHints(now:now,eligible:true)
+                    if let ready=hints.first(where:{model.fixedVehicleReadySlots.contains($0.id)}),
+                       model.requestFixedVehicle(ready){return}
+                    requestContextualInterior();return
+                }
                 if mode == .orbit{resetInput();model.requestMode(.walk);return}
             default:break
             }
@@ -4494,6 +4598,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     !frame.passenger.aboard && frame.interior==nil ? frame.parkingHints:[]
                                 model.publishParkingHUD(.init(scope:frameEpoch,frame:receipt.id,
                                     observedAt:now,hints:parkingHints))
+                                model.publishFixedVehicle(frame.fixedVehicleStatus,
+                                    ready:frame.fixedVehicleReadySlots.intersection(Set(parkingHints.map(\.id))),
+                                    scope:frameEpoch,frame:receipt.id,now:now)
                             }
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
                             let entrance:V15RetailPortal? = {

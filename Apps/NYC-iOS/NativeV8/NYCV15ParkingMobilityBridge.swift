@@ -344,3 +344,210 @@ struct V15FixedVehicleDriveSession{
         return result.valid ? result:nil
     }
 }
+
+
+// MARK: - Owner-side fixed vehicle transition orchestration
+
+/// Explicit game-scene readiness for a currently occupied slot. This
+/// cannot be issued by a parked asset renderer or a passive HUD hint.
+struct V15FixedVehicleLiveEvidence:Equatable{
+    let owner:V15ExternalMobilityOwner
+    let scope:UInt64
+    let frame:UInt64
+    let controllerRevision:String
+    let sceneReady:Bool
+
+    func matches(_ drive:V15FixedVehicleDriveSession,scope:UInt64,frame:UInt64)->Bool{
+        owner.valid && owner==drive.owner && self.scope==scope && scope>0 &&
+        self.frame==frame && frame>0 && controllerRevision==drive.controllerRevision &&
+        sceneReady
+    }
+}
+
+/// Returning to the city is a separate owner-side proof. The existing
+/// city observer stays parked at the original position throughout an
+/// isolated scene lease; a scene adapter cannot provide a remote spawn.
+struct V15FixedVehicleReturnWitness:Equatable{
+    let live:V15FixedVehicleLiveEvidence
+    let walkPose:V15ParkingPoint
+    let gameSeconds:Double
+    let groundReady:Bool
+    let collisionClear:Bool
+
+    func exit(drive:V15FixedVehicleDriveSession,scope:UInt64,frame:UInt64,
+              cityObserver:V15ParkingPoint,gameSeconds currentSeconds:Double)->V15ParkingMobilityBridge.Exit?{
+        guard live.matches(drive,scope:scope,frame:frame),
+              cityObserver.valid,walkPose.valid,
+              gameSeconds.isFinite,gameSeconds==currentSeconds,
+              walkPose.horizontalDistance(cityObserver)<=0.05,
+              abs(walkPose.y-cityObserver.y)<=0.05 else{return nil}
+        return drive.returnEvidence(world:.init(revision:drive.owner.revision,epoch:drive.owner.epoch),
+            frame:frame,gameSeconds:gameSeconds,walkPose:walkPose,
+            groundReady:groundReady,collisionClear:collisionClear)
+    }
+}
+
+struct V15FixedVehicleStatus:Equatable{
+    let owner:V15ExternalMobilityOwner
+    let scope:UInt64
+    let frame:UInt64
+    let family:V15ParkingFamily
+    let motion:V15AerospaceFrame
+    let sceneReady:Bool
+    let canReturn:Bool
+
+    var valid:Bool{
+        owner.valid && scope>0 && frame>0 &&
+        family.rawValue==motion.ride.rawValue &&
+        motion.speed.isFinite && motion.speed>=0 &&
+        motion.distance.isFinite && motion.distance>=0 &&
+        motion.lane.isFinite && abs(motion.lane)<=1 &&
+        (!canReturn || (sceneReady && motion.speed<=0.01))
+    }
+}
+
+/// A one-shot return request uses the exact lease, never a family choice.
+struct V15FixedVehicleReturnRequest:Equatable{
+    let owner:V15ExternalMobilityOwner
+    let scope:UInt64
+    let observedAt:Double
+
+    func fresh(scope current:UInt64,now:Double)->Bool{
+        owner.valid && scope>0 && scope==current &&
+        observedAt.isFinite && observedAt>=0 &&
+        now.isFinite && now>=observedAt && now-observedAt<=0.8
+    }
+}
+
+struct V15FixedVehicleReturnGate{
+    private(set) var pending:V15FixedVehicleReturnRequest?
+    @discardableResult
+    mutating func offer(_ value:V15FixedVehicleReturnRequest,scope:UInt64,
+                        owner:V15ExternalMobilityOwner?,now:Double)->Bool{
+        guard value.fresh(scope:scope,now:now),value.owner==owner,pending==nil else{return false}
+        pending=value
+        return true
+    }
+    mutating func take(scope:UInt64,owner:V15ExternalMobilityOwner?,now:Double)->V15FixedVehicleReturnRequest?{
+        defer{pending=nil}
+        guard let pending,pending.owner==owner,pending.fresh(scope:scope,now:now) else{return nil}
+        return pending
+    }
+    mutating func clear(){pending=nil}
+}
+
+/// Runs on the existing serialized city owner. Claim and rollback use
+/// the model's existing atomic parking/mobility methods; adapters are
+/// supplied only by qualified scene composition, never by menu code.
+struct V15FixedVehicleOwnerDriver{
+    enum Result:Equatable{
+        case rejected
+        case started
+        case rolledBack
+        case recoveryRequired
+        case suspended
+        case running
+        case returned
+    }
+    private(set) var drive:V15FixedVehicleDriveSession?
+    private(set) var originalObserver:V15ParkingPoint?
+    private(set) var recoveryRequired=false
+
+    var active:Bool{drive != nil || recoveryRequired}
+
+    mutating func begin(_ prepared:V15FixedVehicleAdmission.Prepared,
+                        observer:V15ParkingPoint,
+                        claim:()throws->V15ExternalMobilityOwner,
+                        attach:(V15FixedVehicleDriveSession)->Bool,
+                        rollback:(V15ExternalMobilityOwner)throws->Void)->Result{
+        guard !active,observer.valid else{return .rejected}
+        let token:V15ExternalMobilityOwner
+        do{token=try claim()}catch{return .rejected}
+        do{
+            let candidate=try V15FixedVehicleDriveSession(prepared:prepared,owner:token)
+            if attach(candidate){
+                drive=candidate
+                originalObserver=observer
+                return .started
+            }
+        }catch{}
+        do{
+            try rollback(token)
+            return .rolledBack
+        }catch{
+            recoveryRequired=true
+            return .recoveryRequired
+        }
+    }
+
+    mutating func suspend(){drive?.suspend()}
+
+    mutating func step(scope:UInt64,frame:UInt64,seconds:Double,
+                       owner:V15ExternalMobilityOwner?,axes:V15ExternalInputAxes,
+                       evidence:V15FixedVehicleLiveEvidence?)->Result{
+        guard var candidate=drive,!recoveryRequired else{return .rejected}
+        guard owner==candidate.owner else{
+            candidate.suspend();drive=candidate
+            recoveryRequired=true
+            return .recoveryRequired
+        }
+        guard frame>candidate.lastFrame else{return .rejected}
+        let ready=evidence?.matches(candidate,scope:scope,frame:frame)==true
+        do{
+            try candidate.advance(owner:candidate.owner,frame:frame,seconds:seconds,
+                                  axes:axes,sceneReady:ready)
+        }catch{
+            candidate.suspend();drive=candidate
+            return .suspended
+        }
+        drive=candidate
+        return ready && axes.valid ? .running:.suspended
+    }
+
+    func status(scope:UInt64,frame:UInt64,evidence:V15FixedVehicleLiveEvidence?,
+                witness:V15FixedVehicleReturnWitness?,observer:V15ParkingPoint,
+                gameSeconds:Double)->V15FixedVehicleStatus?{
+        guard let drive,!recoveryRequired else{return nil}
+        let ready=evidence?.matches(drive,scope:scope,frame:frame)==true
+        let canReturn=ready && returnExit(scope:scope,frame:frame,witness:witness,
+                                         observer:observer,gameSeconds:gameSeconds) != nil
+        let result=V15FixedVehicleStatus(owner:drive.owner,scope:scope,frame:frame,
+            family:drive.slot.family,motion:drive.frame,sceneReady:ready,canReturn:canReturn)
+        return result.valid ? result:nil
+    }
+
+    private func returnExit(scope:UInt64,frame:UInt64,witness:V15FixedVehicleReturnWitness?,
+                            observer:V15ParkingPoint,gameSeconds:Double)->V15ParkingMobilityBridge.Exit?{
+        guard let drive,let originalObserver,observer.valid,
+              observer.horizontalDistance(originalObserver)<=0.05,
+              abs(observer.y-originalObserver.y)<=0.05,
+              let witness else{return nil}
+        return witness.exit(drive:drive,scope:scope,frame:frame,
+                            cityObserver:observer,gameSeconds:gameSeconds)
+    }
+
+    mutating func finish(request:V15FixedVehicleReturnRequest,scope:UInt64,frame:UInt64,
+                         now:Double,observer:V15ParkingPoint,gameSeconds:Double,
+                         witness:V15FixedVehicleReturnWitness?,
+                         commit:(V15ParkingMobilityBridge.Exit)throws->Void,
+                         detach:(V15ExternalMobilityOwner)->Void)->Result{
+        guard let drive,!recoveryRequired,request.owner==drive.owner,
+              request.fresh(scope:scope,now:now),
+              let exit=returnExit(scope:scope,frame:frame,witness:witness,
+                                  observer:observer,gameSeconds:gameSeconds) else{return .rejected}
+        do{try commit(exit)}catch{return .rejected}
+        detach(drive.owner)
+        self.drive=nil
+        originalObserver=nil
+        return .returned
+    }
+
+    /// A retired world is not a completed ride; the existing mobility
+    /// recovery fence remains responsible for preventing stale saves.
+    mutating func retire(detach:(V15ExternalMobilityOwner)->Void){
+        if let drive{detach(drive.owner)}
+        drive=nil
+        originalObserver=nil
+        recoveryRequired=false
+    }
+}

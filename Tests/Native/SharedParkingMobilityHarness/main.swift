@@ -345,3 +345,102 @@ check(!requestGate.offer(pending,currentScope:8,now:100),"consumed frame floor")
 requestGate.invalidate(scope:9)
 check(!requestGate.offer(pending,currentScope:9,now:100),"scope invalidation")
 print("V15_FIXED_VEHICLE_CONTRACT PASS all source families, scene/slot/proximity identity, shared ownership, isolated game motion, same-point refresh")
+
+
+// Owner-driver integration exercises the same transaction interface
+// called by SimulationHost, with explicit fixture scene callbacks.
+do{
+    let slot=fixedSlots[0]
+    var registry=try V15ParkingRegistry(catalog:fixedCatalog)
+    try registry.qualify(fixedEvidence)
+    var mobility=V10MobilityState()
+    mobility.request(.walk)
+    check(mobility.resolve(.walk,generation:mobility.generation,decision:.accept,heading:0),"driver fixture walk")
+    var driver=V15FixedVehicleOwnerDriver()
+    func preflight(frame:UInt64,generation:UInt64,seconds:Double)throws->(V15FixedVehicleAdmission.Prepared,V15ParkingVisitor){
+        try registry.advance(gameSeconds:seconds)
+        try registry.acceptRendered(.init(slotID:slot.id,epoch:9,frame:frame,worldRevision:revision,
+            originalModel:true,generation:generation))
+        let visitor=V15ParkingVisitor(epoch:9,frame:frame,position:slot.access,onFoot:true,outdoors:true,gameSeconds:seconds)
+        let request=V15FixedVehicleRequest(scope:3,presentationFrame:frame,slotID:slot.id,
+            instanceGeneration:generation,mobilityGeneration:mobility.generation,observedAt:seconds)
+        let prepared=V15FixedVehicleAdmission.prepare(request:request,scope:3,now:seconds,
+            current:fixedWorld,registry:registry,visitor:visitor,
+            mobilityGeneration:mobility.generation,walking:true,passengerFree:true,
+            evidence:scene(slot,generation:generation,frame:frame))!
+        return (prepared,visitor)
+    }
+    let (failed,firstVisitor)=try preflight(frame:10,generation:1,seconds:0)
+    let rollback=driver.begin(failed,observer:slot.access,
+        claim:{try V15ParkingMobilityBridge.claim(registry:&registry,mobility:&mobility,
+            entry:failed.entry,visitor:firstVisitor,current:fixedWorld)},
+        attach:{_ in false},
+        rollback:{owner in try V15ParkingMobilityBridge.rollback(registry:&registry,mobility:&mobility,
+            owner:owner,current:fixedWorld)})
+    check(rollback == .rolledBack && !driver.active,"scene attach rejection rolls back")
+    check(registry.activeLease==nil && mobility.externalOwner==nil,"no orphaned lease")
+    check(registry.display.first{$0.id==slot.id}?.generation==2,"new render proof after rollback")
+    let (prepared,visitor)=try preflight(frame:12,generation:2,seconds:1)
+    let accepted=driver.begin(prepared,observer:slot.access,
+        claim:{try V15ParkingMobilityBridge.claim(registry:&registry,mobility:&mobility,
+            entry:prepared.entry,visitor:visitor,current:fixedWorld)},
+        attach:{drive in drive.slot==slot},
+        rollback:{_ in fatalError("unexpected rollback")})
+    check(accepted == .started && driver.active,"owner-side attach")
+    let token=driver.drive!.owner
+    func live(_ frame:UInt64,scope:UInt64=3,ready:Bool=true,
+              revision value:String=revision)->V15FixedVehicleLiveEvidence{
+        .init(owner:token,scope:scope,frame:frame,controllerRevision:value,sceneReady:ready)
+    }
+    check(driver.step(scope:3,frame:13,seconds:0.1,owner:token,axes:.init(positive:1),
+                      evidence:live(13)) == .running,"held input neutral")
+    check(driver.drive!.stopped,"no movement before neutral")
+    check(driver.step(scope:3,frame:14,seconds:0.1,owner:token,axes:.init(),
+                      evidence:live(14)) == .running,"neutral owner")
+    check(driver.step(scope:3,frame:15,seconds:0.1,owner:token,axes:.init(positive:1),
+                      evidence:live(14)) == .suspended,"stale scene freezes game")
+    check(driver.drive!.stopped,"stale proof no movement")
+    check(driver.step(scope:3,frame:16,seconds:0.1,owner:token,axes:.init(),
+                      evidence:live(16,scope:2)) == .suspended,"wrong presentation scope")
+    check(driver.step(scope:3,frame:17,seconds:0.1,owner:token,axes:.init(),
+                      evidence:live(17,revision:String(repeating:"b",count:64))) == .suspended,"controller changed")
+    check(driver.step(scope:3,frame:18,seconds:0.1,owner:token,axes:.init(),
+                      evidence:live(18)) == .running,"fresh neutral")
+    let witness=V15FixedVehicleReturnWitness(live:live(18),walkPose:slot.access,gameSeconds:2,
+        groundReady:true,collisionClear:true)
+    let request=V15FixedVehicleReturnRequest(owner:token,scope:3,observedAt:10)
+    check(driver.status(scope:3,frame:18,evidence:live(18),witness:witness,
+                        observer:slot.access,gameSeconds:2)?.canReturn==true,"qualified return UI")
+    let remote=V15ParkingPoint(x:slot.access.x+50,y:slot.access.y,z:slot.access.z)
+    let remoteWitness=V15FixedVehicleReturnWitness(live:live(18),walkPose:remote,gameSeconds:2,
+        groundReady:true,collisionClear:true)
+    check(driver.finish(request:request,scope:3,frame:18,now:10,observer:remote,
+        gameSeconds:2,witness:remoteWitness,commit:{_ in fatalError("remote return")},
+        detach:{_ in fatalError("remote detach")}) == .rejected,"no remote observer return")
+    check(driver.finish(request:request,scope:3,frame:18,now:11,observer:slot.access,
+        gameSeconds:2,witness:witness,commit:{_ in fatalError("expired return")},
+        detach:{_ in fatalError("expired detach")}) == .rejected,"expired return request")
+    enum TestFault:Error{case rejected}
+    check(driver.finish(request:request,scope:3,frame:18,now:10,observer:slot.access,
+        gameSeconds:2,witness:witness,commit:{_ in throw TestFault.rejected},
+        detach:{_ in fatalError("failed commit must retain scene")}) == .rejected,"return transaction failure")
+    check(driver.active && mobility.externalOwner==token,"failed return retains owner")
+    var detached=0
+    let returned=driver.finish(request:request,scope:3,frame:18,now:10,observer:slot.access,
+        gameSeconds:2,witness:witness,
+        commit:{exit in try V15ParkingMobilityBridge.returnRide(registry:&registry,mobility:&mobility,
+            exit:exit,current:fixedWorld)},
+        detach:{owner in check(owner==token,"exact detach owner");detached+=1})
+    check(returned == .returned && detached==1 && !driver.active,"committed return detaches once")
+    check(registry.activeLease==nil && mobility.externalOwner==nil,"original mobility restored")
+    check(registry.display.first{$0.id==slot.id}?.availability == .waiting(until:12),"fixed refresh")
+    var gate=V15FixedVehicleReturnGate()
+    check(!gate.offer(request,scope:3,owner:nil,now:10),"no return without lease")
+    check(gate.offer(request,scope:3,owner:token,now:10),"one return request")
+    check(!gate.offer(request,scope:3,owner:token,now:10),"duplicate pending return")
+    check(gate.take(scope:4,owner:token,now:10)==nil && gate.pending==nil,"scope invalidates return")
+    check(gate.offer(request,scope:3,owner:token,now:10),"new return request")
+    check(gate.take(scope:3,owner:token,now:10)==request,"consume return once")
+    check(gate.take(scope:3,owner:token,now:10)==nil,"no repeated return")
+    print("V15_FIXED_VEHICLE_OWNER PASS attach rollback, exact live scope, stale scene freeze, no remote return, atomic detach and refresh")
+}
