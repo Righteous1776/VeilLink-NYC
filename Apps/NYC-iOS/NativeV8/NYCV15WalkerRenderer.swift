@@ -123,8 +123,7 @@ final class V15WalkerFamily{
 }
 final class V15WalkerRenderer{
     private let pipeline:MTLRenderPipelineState
-    private var motion=[UInt32:V15WalkerMotion]()
-    private var previousLOD=[UInt32:Int]()
+    private var presentation=V15WalkerPresentationOwner()
     init(device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let v=library.makeFunction(name:"nycV15WalkerVertex"),let f=library.makeFunction(name:"nycV15WalkerFragment") else{throw V8PackError.invalid("walker shader")}
@@ -132,33 +131,32 @@ final class V15WalkerRenderer{
         d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
         pipeline=try device.makeRenderPipelineState(descriptor:d)
     }
-    func reset(){motion.removeAll(keepingCapacity:true);previousLOD.removeAll(keepingCapacity:true)}
-    func draw(family:V15WalkerFamily,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],dt:Double)->(Set<UInt32>,Int){
-        let eligible=poses.filter{!$0.inTransit && abs($0.elevation)<0.001 && $0.speed<2.4}
-        let requests=eligible.map{V15WalkerLODPolicy.Request(id:$0.id,distance:hypot($0.x-Double(params.x),$0.z-Double(params.y)))}
-        let plan=V15WalkerLODPolicy.build(requests,previous:previousLOD,available:Set(family.variants.keys))
-        previousLOD=plan.byID
-        motion=motion.filter{plan.ids.contains($0.key)}
-        var instances=[Int:[SIMD4<Float>]](),rendered=Set<UInt32>()
-        for pose in eligible{
-            guard let lod=previousLOD[pose.id],let asset=family.variants[lod],rendered.insert(pose.id).inserted else{continue}
-            var state=motion[pose.id] ?? V15WalkerMotion()
-            let pair=state.sample(record:asset.record,id:pose.id,speed:pose.speed,distance:pose.distance,dt:dt)
-            motion[pose.id]=state
-            let ground=asset.record.floor(pair)
-            let origin=SIMD4(Float(pose.x),Float(0.16+pose.groundOffset),Float(pose.z),Float.pi-Float(pose.heading))
-            instances[lod,default:[]].append(contentsOf:[origin,pair.0,.init(pair.1.x,pair.1.y,pair.1.z,ground)])
+    func reset(){presentation.reset()}
+    func draw(family:V15WalkerFamily,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,poses:[V12PedestrianPose],dt:Double,environment:V9Environment,shadow:MTLTexture)->(Set<UInt32>,Int){
+        let inputs=poses.map{
+            V15WalkerPresentationInput(id:$0.id,x:$0.x,z:$0.z,heading:$0.heading,
+                speed:$0.speed,distance:$0.distance,elevation:$0.elevation,
+                groundOffset:$0.groundOffset,inTransit:$0.inTransit)
         }
-        var triangles=0
-        for lod in [0,1,2]{
-            guard let asset=family.variants[lod],let batch=instances[lod],!batch.isEmpty else{continue}
-            triangles+=drawBatch(asset:asset,encoder:encoder,params:params,mode:mode,instances:batch)
+        let records=family.variants.mapValues(\.record)
+        let frame=presentation.prepare(inputs:inputs,records:records,observerX:Double(params.x),observerZ:Double(params.y),dt:dt)
+        return drawPrepared(family:family,encoder:encoder,params:params,mode:mode,frame:frame,environment:environment,shadow:shadow)
+    }
+    func drawPrepared(family:V15WalkerFamily,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,frame:V15WalkerPresentationFrame,environment:V9Environment,shadow:MTLTexture)->(Set<UInt32>,Int){
+        guard frame.valid(records:family.variants.mapValues(\.record)) else{return ([],0)}
+        var triangles=0,rendered=Set<UInt32>()
+        for batch in frame.batches{
+            guard let asset=family.variants[batch.lod] else{continue}
+            let drawn=drawBatch(asset:asset,encoder:encoder,params:params,mode:mode,
+                instances:batch.shaderVectors,environment:environment,shadow:shadow)
+            if drawn==batch.triangles{triangles+=drawn;rendered.formUnion(batch.ids)}
         }
         return (rendered,triangles)
     }
-    private func drawBatch(asset:V15WalkerAsset,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,instances:[SIMD4<Float>])->Int{
+    private func drawBatch(asset:V15WalkerAsset,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,instances:[SIMD4<Float>],environment:V9Environment,shadow:MTLTexture)->Int{
         let row=asset.record,count=instances.count/3
         guard count>0,count<=V15WalkerLODPolicy.maximumActors else{return 0}
+        var e=environment
         var u=params,m=mode,config=SIMD4<Float>(Float(row.jointCount),0,0,0)
         var color=SIMD4(row.baseColor[0],row.baseColor[1],row.baseColor[2],row.baseColor[3])
         var surface=SIMD4<Float>(row.roughness ?? 1,row.metallic ?? 0,asset.normal == nil ? 0:(row.normalScale ?? 1),asset.surface == nil ? 0:1)
@@ -173,6 +171,8 @@ final class V15WalkerRenderer{
         encoder.setFragmentTexture(asset.surface ?? asset.texture,index:2)
         encoder.setFragmentBytes(&color,length:16,index:0)
         encoder.setFragmentBytes(&surface,length:16,index:1)
+        encoder.setFragmentBytes(&e,length:MemoryLayout<V9Environment>.stride,index:6)
+        encoder.setFragmentTexture(shadow,index:3)
         instances.withUnsafeBufferPointer{p in
             if let base=p.baseAddress{
                 encoder.setVertexBytes(base,length:p.count*16,index:4)
