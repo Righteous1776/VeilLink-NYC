@@ -77,9 +77,11 @@ final class V15PlayRuntime {
     }
 
     private func commit(_ proposed: V15PlayProfile) throws {
-        guard proposed != profile else { return }
-        guard profile.revision < 1_000_000_000 else { throw V15PlayError.revisionLimit }
         var next = proposed
+        next.activeDefinition=next.activity.active.flatMap{catalog.activities[$0.id]}
+        next.catalogSignature=catalog.signature
+        guard next != profile else { return }
+        guard profile.revision < 1_000_000_000 else { throw V15PlayError.revisionLimit }
         next.revision = profile.revision + 1
         guard next.compatible(with: catalog) else { throw V15PlayError.invalidProfile }
         try store.save(next, catalog: catalog)
