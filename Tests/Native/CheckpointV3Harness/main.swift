@@ -80,11 +80,15 @@ for mode in ["bicycle","motorcycle"]{
         precondition(ride.valid,"surveyed parked elevation")
         let observer=V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[ride])
         precondition(observer.schema==1 && observer.valid)
-        precondition(V8ObserverCheckpoint.decode(try JSONEncoder().encode(observer))==observer)
-        var restored=state
-        restored.observer=observer
+        let bytes=try JSONEncoder().encode(observer)
+        precondition(V8ObserverCheckpoint.decode(bytes)==observer)
+        let restored=V12CheckpointState(observer:observer,mode:state.mode,heading:state.heading,speed:state.speed,
+            altitude:state.altitude,firstPerson:state.firstPerson,tick:state.tick,timeMode:state.timeMode,
+            weatherMode:state.weatherMode,weatherPhase:state.weatherPhase,cycleElapsed:state.cycleElapsed,
+            weatherElapsed:state.weatherElapsed,cloud:state.cloud,rain:state.rain,fog:state.fog,water:state.water)
         precondition(restored.valid)
-        precondition(try JSONDecoder().decode(V12CheckpointState.self,from:JSONEncoder().encode(restored))==restored)
+        let decoded=try JSONDecoder().decode(V12CheckpointState.self,from:JSONEncoder().encode(restored))
+        precondition(decoded==restored)
     }
     for height in [-10000.01,10000.01,Double.nan,Double.infinity,-Double.infinity]{
         precondition(!heightRide(mode,height,20).valid,"invalid elevation rejected")
