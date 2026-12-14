@@ -23,13 +23,18 @@ def indexed(rows):
     require(len(out)==len(rows),"duplicate cell")
     return out
 
-def verify_pack(root,complete,foundation,delta):
-    manifest=read(root/"expanded-world.json",REVISION)
-    handoff=read(root/"world-handoff.json",HANDOFF_SHA)
+SECOND_REVISION="c6cd4925fe751b1454635725384a1d0d4c364dd440b9ad3784cdc8805b1a479a"
+SECOND_HANDOFF="dc226d52ff836999da81fff40bbdbef17b0ebf28c97518c2b259cbcb0e5b77e9"
+SECOND_DELTA="88f9660279f87d72390cfee5138d19797cbdbdad08792f7e43fd9f24054a2852"
+
+def verify_pack(root,complete,foundation,delta,second=None):
+    revision,handoff_sha=(SECOND_REVISION,SECOND_HANDOFF) if second is not None else (REVISION,HANDOFF_SHA)
+    manifest=read(root/"expanded-world.json",revision)
+    handoff=read(root/"world-handoff.json",handoff_sha)
     c=read(complete/"complete.json",COMPLETE_SHA)
     f=read(foundation/"foundations.json",c["sourceFoundationSHA256"])
     d=read(delta/"foundation-delta.json",DELTA_SHA)
-    require(manifest["status"]=="candidate-not-active" and handoff["worldRevision"]==REVISION and
+    require(manifest["status"]=="candidate-not-active" and handoff["worldRevision"]==revision and
             not handoff["canQualifyParking"] and not handoff["admittedSlots"] and
             not handoff["runtimeQualifiedCells"],"candidate authority")
     p=read(root/"Roads"/"expanded-parent.json",manifest["roadParentSHA256"])
@@ -43,7 +48,15 @@ def verify_pack(root,complete,foundation,delta):
     require(set(rows)==set(parents)==set(indexes)==set(catalog)==domain and len(domain)==110,"expanded extent")
     groups={q["id"]:q for q in f["records"]}
     groups.update({q["id"]:dict(q,status="admitted-fixed-level") for q in d["records"] if q["status"]=="candidate-delta"})
-    require(len(groups)==114,"source group count")
+    if second is not None:
+        extra=read(second/"foundation-delta.json",SECOND_DELTA)
+        require(manifest["sourcePins"]["previousExpanded"]==REVISION and
+                manifest["sourcePins"]["secondFoundationDelta"]==SECOND_DELTA and
+                extra["sourceWorldRevision"]==REVISION,"second delta ancestry")
+        additions={q["id"]:dict(q,status="admitted-fixed-level") for q in extra["records"] if q["status"]=="candidate-delta"}
+        require(len(additions)==17 and not set(additions)&set(groups),"second group identity")
+        groups.update(additions)
+    require(len(groups)==(131 if second is not None else 114),"source group count")
     for key,row in rows.items():
         h=catalog[key]
         require(not h["runtimeQualified"] and not h["parkingQualified"] and h["geometryCandidate"] and
@@ -123,7 +136,7 @@ def verify_pack(root,complete,foundation,delta):
     for directory,expected in expected_files.items():
         suffix={"Roads":".idx","Context":".ctx","Contact":".tri","Foundation":".fnd"}[directory]
         require({q.name for q in (root/directory).glob("*"+suffix)}==expected,"orphan payload "+directory)
-    require(len(known_air)==390,"unique building air obstacle identities")
+    require(len(known_air)==(433 if second is not None else 390),"unique building air obstacle identities")
     return rows,catalog,totals
 
 def native_cells(root,rows,lib):
@@ -206,12 +219,13 @@ def budget(rows,catalog,actual):
                 budgetBytes=HALO_BUDGET,steady=steady,directions=directions,
                 reachable=[list(k) for k in sorted(seen)])
 
-def run(root,complete,foundation,delta,lib,out):
-    rows,catalog,totals=verify_pack(root,complete,foundation,delta)
+def run(root,complete,foundation,delta,lib,out,second=None):
+    rows,catalog,totals=verify_pack(root,complete,foundation,delta,second)
+    revision,handoff_sha=(SECOND_REVISION,SECOND_HANDOFF) if second is not None else (REVISION,HANDOFF_SHA)
     actual,native=native_cells(root,rows,lib)
     model=budget(rows,catalog,actual)
     receipt=dict(schema="nyc-v15-expanded-native-verification.v1",status="diagnostic-only",
-        worldRevision=REVISION,sourceHandoffSHA256=HANDOFF_SHA,**native,model=model,
+        worldRevision=revision,sourceHandoffSHA256=handoff_sha,**native,model=model,
         runtimeQualifiedCells=[],admittedSlots=[],
         allocations=[dict(x=k[0],z=k[1],nativeBytes=v) for k,v in sorted(actual.items())],
         limitations=["native installation and capacity only; not gameplay activation",
@@ -227,4 +241,5 @@ def run(root,complete,foundation,delta,lib,out):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for k in ("root","complete","foundation","delta","lib","output"):p.add_argument(k,type=Path)
-    a=p.parse_args();run(a.root,a.complete,a.foundation,a.delta,a.lib,a.output)
+    p.add_argument("--second",type=Path)
+    a=p.parse_args();run(a.root,a.complete,a.foundation,a.delta,a.lib,a.output,a.second)
