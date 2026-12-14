@@ -8,6 +8,10 @@ final class V15TerrainMapModel:ObservableObject {
     @Published private(set) var status="idle"
     @Published private(set) var selectedPoint:SIMD2<Double>?
     @Published private(set) var selectedHeight:Double?
+    @Published private(set) var measurement:V15ElevationAtlas.Measurement?
+    @Published private(set) var coverage:V15SurveyCoverage?
+    @Published private(set) var coverageStatus="idle"
+    private var coverageBusy=false
     @Published private(set) var probeStatus="idle"
     private var queryBusy=false
     private var pendingProbe:SIMD2<Double>?
@@ -23,12 +27,28 @@ final class V15TerrainMapModel:ObservableObject {
         guard p.x.isFinite,p.y.isFinite,abs(p.x)<=100000,abs(p.y)<=100000 else{
             clearProbe(status:"no coverage");return
         }
-        selectedPoint=p;selectedHeight=nil;probeStatus="loading"
+        selectedPoint=p;selectedHeight=nil;measurement=nil;probeStatus="loading"
         pendingProbe=p
         launchProbe()
     }
     func clearProbe(status:String="idle"){
-        selectedPoint=nil;selectedHeight=nil;probeStatus=status;pendingProbe=nil
+        selectedPoint=nil;selectedHeight=nil;measurement=nil;probeStatus=status;pendingProbe=nil
+    }
+    func loadCoverage(){
+        guard coverage==nil,!coverageBusy else{return}
+        coverageBusy=true;coverageStatus="loading"
+        queue.async{[weak self] in
+            guard let self else{return}
+            let result=Result{try self.atlas().coverage}
+            DispatchQueue.main.async{[weak self] in
+                guard let self else{return}
+                self.coverageBusy=false
+                switch result{
+                case .success(let value):self.coverage=value;self.coverageStatus="ready"
+                case .failure:self.coverageStatus="unavailable"
+                }
+            }
+        }
     }
     private func atlas()throws->V15ElevationAtlas{
         if atlasResult==nil{
@@ -42,17 +62,17 @@ final class V15TerrainMapModel:ObservableObject {
         pendingProbe=nil;queryBusy=true
         queue.async{[weak self] in
             guard let self else{return}
-            let result=Result{try self.atlas().height(x:p.x,z:p.y)}
+            let result=Result{try self.atlas().measurement(x:p.x,z:p.y)}
             DispatchQueue.main.async{[weak self] in
                 guard let self else{return}
                 self.queryBusy=false
                 if self.selectedPoint==p{
                     switch result{
-                    case .success(let y):
-                        self.selectedHeight=y
-                        self.probeStatus=y == nil ? "no coverage":"ready"
+                    case .success(let value):
+                        self.measurement=value;self.selectedHeight=value?.height
+                        self.probeStatus=value == nil ? "no coverage":"ready"
                     case .failure:
-                        self.selectedHeight=nil;self.probeStatus="unavailable"
+                        self.measurement=nil;self.selectedHeight=nil;self.probeStatus="unavailable"
                     }
                 }
                 self.launchProbe()

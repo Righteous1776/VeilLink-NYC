@@ -167,3 +167,48 @@ check(V15ReliefCamera(yaw:.nan,tilt:100).yaw==0 && V15ReliefCamera(tilt:100).til
 check(V15ReliefSurface(minX:0,minZ:0,step:0,count:3,nodes:Array(repeating:0,count:9))==nil)
 check(reliefHole.pick(.zero,camera:.init(),center:.zero,scale:1)==nil)
 print("V15 3D relief PASS: 9375 camera and pick cases, source triangles, no-data holes, finite viewport")
+
+
+// Survey coverage and source-backed measurement. Negative coordinates
+// must aggregate with floor division and holes must remain unoccupied.
+do{
+    let k: Set<V15ElevationAtlas.Key> = [.init(x:-2,z:-1),.init(x:-1,z:-1),.init(x:0,z:0),.init(x:4,z:3)]
+    let c=V15SurveyCoverage(keys:k)!
+    check(c.tileCount==4 && c.bounds.width==7 && c.bounds.height==5)
+    check(c.contains(.init(-127,-63)) && !c.contains(.init(-1,1)))
+    check(!c.contains(.init(.nan,0)))
+    let v=c.viewport(center:.init(0,0),half:.init(1000,1000),scale:1)!
+    check(v.side==1 && v.blocks.count==4 && v.representedTiles==4)
+    check(v.blocks.allSatisfy{$0.count==1 && $0.fraction==1})
+    check(c.viewport(center:.init(1000,1000),half:.init(10,10),scale:1)==nil)
+    check(c.viewport(center:.zero,half:.init(1000,1000),scale:0)==nil)
+    check(V15SurveyCoverage.floorDiv(-1,2)==(-1))
+    check(V15SurveyCoverage.floorDiv(-3,2)==(-2))
+    check(V15SurveyCoverage(keys:[])==nil)
+    let measured=try ca.measurement(x:-8,z:16)
+    check(measured?.height==1.5 && measured?.cell.x == -1 && measured?.spacing==16)
+    check(measured?.source=="synthetic" && measured?.sourceSHA256==hash)
+}
+do{
+    var keys=Set<V15ElevationAtlas.Key>()
+    for z in -24..<24{for x in -24..<24 where (x+z)%7 != 0{keys.insert(.init(x:x,z:z))}}
+    let coverage=V15SurveyCoverage(keys:keys)!
+    var viewports=0
+    for scale in [0.015,0.03,0.06,0.12,0.25,0.5,1,2]{
+        let all=coverage.viewport(center:.zero,half:.init(2000,2000),scale:scale)!
+        check(all.representedTiles==keys.count && all.blocks.count<=V15SurveyCoverage.maxBlocks)
+        check(all.blocks.allSatisfy{$0.fraction>0 && $0.fraction<=1})
+        for x in stride(from:-1500.0,through:1500,by:100){
+            for z in stride(from:-1500.0,through:1500,by:100){
+                let frame=coverage.viewport(center:.init(x,z),half:.init(320/scale,180/scale),scale:scale)
+                if let frame{
+                    check(frame.blocks.count<=V15SurveyCoverage.maxBlocks)
+                    check(frame.representedTiles<=keys.count)
+                }
+                viewports+=1
+            }
+        }
+    }
+    check(viewports==7688)
+    print("V15 sparse survey coverage PASS: 7688 bounded viewports, signed tiles, exact aggregated density and source measurements")
+}

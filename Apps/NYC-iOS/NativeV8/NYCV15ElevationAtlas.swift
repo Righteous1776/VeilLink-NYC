@@ -23,6 +23,7 @@ final class V15ElevationAtlas {
     }
     let spacing:Int
     let tileCount:Int
+    let coverage:V15SurveyCoverage
     private let rows:[Key:Row]
     private let file:FileHandle
     private let lock=NSLock()
@@ -50,7 +51,9 @@ final class V15ElevationAtlas {
         }
         guard offset==i.byteCount else {throw Invalid.index}
         self.verify=verify ?? Self.checksum
-        spacing=i.spacing;tileCount=map.count;rows=map;capacity=cacheTiles;file=try FileHandle(forReadingFrom:dataURL)
+        guard let coverage=V15SurveyCoverage(keys:Set(map.keys)) else{throw Invalid.index}
+        spacing=i.spacing;tileCount=map.count;rows=map;self.coverage=coverage
+        capacity=cacheTiles;file=try FileHandle(forReadingFrom:dataURL)
     }
     deinit {try? file.close()}
     private static func checksum(_ data:Data,_ expected:String)->Bool{
@@ -76,7 +79,14 @@ final class V15ElevationAtlas {
     /// Bounded worker-side access for shared render/collision mesh generation.
     func surveyedTile(x:Int,z:Int)throws->V15ElevationTile?{try load(Key(x:x,z:z))}
     func hasTile(x:Int,z:Int)->Bool{rows[Key(x:x,z:z)] != nil}
-    func height(x:Double,z:Double)throws->Double?{
+    struct Measurement:Equatable{
+        let height:Double
+        let cell:Key
+        let spacing:Int
+        let source:String
+        let sourceSHA256:String
+    }
+    func measurement(x:Double,z:Double)throws->Measurement?{
         guard x.isFinite,z.isFinite,abs(x)<=640064,abs(z)<=640064 else{return nil}
         let cx=Int(floor(x/64)),cz=Int(floor(z/64))
         var keys=[Key(x:cx,z:cz)]
@@ -84,8 +94,15 @@ final class V15ElevationAtlas {
         if x==Double(cx*64){keys.append(Key(x:cx-1,z:cz))}
         if z==Double(cz*64){keys.append(Key(x:cx,z:cz-1))}
         if x==Double(cx*64) && z==Double(cz*64){keys.append(Key(x:cx-1,z:cz-1))}
-        for key in keys{if let h=try load(key)?.height(x:x,z:z){return h}}
+        for key in keys{
+            if let h=try load(key)?.height(x:x,z:z),let r=rows[key]{
+                return .init(height:h,cell:key,spacing:spacing,source:r.source,sourceSHA256:r.sourceSHA256)
+            }
+        }
         return nil
+    }
+    func height(x:Double,z:Double)throws->Double?{
+        try measurement(x:x,z:z)?.height
     }
     /// Regular bounded viewport samples, suitable for asynchronous map rasterization.
     /// No-data is retained; both world and map consumers use the same heights.
@@ -104,4 +121,100 @@ final class V15ElevationAtlas {
         return ((b-a)/(2*s),(d-c)/(2*s))
     }
     var cachedTileCount:Int{lock.lock();defer{lock.unlock()};return cache.count}
+}
+
+
+/// Index coverage represents stored survey tiles only, not a complete
+/// dry-land surface, a verified sample, or a playable-world authorization.
+/// Immutable and sparse; far zoom uses exact occupancy counts per block.
+struct V15SurveyCoverage {
+    typealias Key=V15ElevationAtlas.Key
+    struct Bounds:Equatable{
+        let minX,minZ,maxX,maxZ:Int
+        var width:Int{maxX-minX+1}
+        var height:Int{maxZ-minZ+1}
+        var center:SIMD2<Double>{.init(Double(minX+maxX+1)*32,Double(minZ+maxZ+1)*32)}
+        var meters:SIMD2<Double>{.init(Double(width)*64,Double(height)*64)}
+    }
+    struct Block:Equatable{
+        let x,z,side,count:Int
+        var fraction:Double{Double(count)/Double(side*side)}
+        var worldX:Double{Double(x)*64}
+        var worldZ:Double{Double(z)*64}
+        var worldSize:Double{Double(side)*64}
+    }
+    struct Viewport{
+        let bounds:Bounds
+        let side:Int
+        let blocks:[Block]
+        /// At coarse scales edge blocks may straddle viewport bounds.
+        let representedTiles:Int
+    }
+    let bounds:Bounds
+    let tileCount:Int
+    private let keys:Set<Key>
+    private let levels:[[Key:Int]]
+    static let maxBlocks=1024
+    init?(keys:Set<Key>){
+        guard !keys.isEmpty,keys.count<=250000,
+              keys.allSatisfy({(-10000...10000).contains($0.x) && (-10000...10000).contains($0.z)})
+        else{return nil}
+        guard let minX=keys.map(\.x).min(),let maxX=keys.map(\.x).max(),
+              let minZ=keys.map(\.z).min(),let maxZ=keys.map(\.z).max() else{return nil}
+        bounds = .init(minX:minX,minZ:minZ,maxX:maxX,maxZ:maxZ)
+        self.keys=keys;tileCount=keys.count
+        // Build exact signed power-of-two aggregates once on the atlas
+        // worker. Use floor division, not truncation toward zero.
+        var previous=[Key:Int](uniqueKeysWithValues:keys.map{($0,1)})
+        var levels=[[Key:Int]]()
+        levels.append(previous)
+        for _ in 1...15{
+            var next=[Key:Int]()
+            for (k,count) in previous{
+                let p=Key(x:Self.floorDiv(k.x,2),z:Self.floorDiv(k.z,2))
+                next[p,default:0]+=count
+            }
+            levels.append(next);previous=next
+        }
+        self.levels=levels
+    }
+    static func floorDiv(_ n:Int,_ d:Int)->Int{
+        precondition(d>0)
+        let q=n/d,r=n%d
+        return r<0 ? q-1:q
+    }
+    func contains(_ point:SIMD2<Double>)->Bool{
+        guard point.x.isFinite,point.y.isFinite,abs(point.x)<=640064,abs(point.y)<=640064 else{return false}
+        return keys.contains(.init(x:Int(floor(point.x/64)),z:Int(floor(point.y/64))))
+    }
+    /// At most 1024 visited screen blocks, independent of total source
+    /// tile count. A block's alpha is its actual stored tile density.
+    func viewport(center:SIMD2<Double>,half:SIMD2<Double>,scale:Double)->Viewport?{
+        guard center.x.isFinite,center.y.isFinite,half.x.isFinite,half.y.isFinite,
+              abs(center.x)<=640064,abs(center.y)<=640064,
+              half.x>0,half.y>0,half.x<=1280128,half.y<=1280128,
+              scale.isFinite,scale>0,scale<=2 else{return nil}
+        let loX=max(bounds.minX,Int(floor((center.x-half.x)/64)))
+        let loZ=max(bounds.minZ,Int(floor((center.y-half.y)/64)))
+        let hiX=min(bounds.maxX,Int(floor((center.x+half.x)/64)))
+        let hiZ=min(bounds.maxZ,Int(floor((center.y+half.y)/64)))
+        guard loX<=hiX,loZ<=hiZ else{return nil}
+        let region=Bounds(minX:loX,minZ:loZ,maxX:hiX,maxZ:hiZ)
+        var level=0,side=1
+        while level<levels.count-1{
+            let cols=Self.floorDiv(hiX,side)-Self.floorDiv(loX,side)+1
+            let rows=Self.floorDiv(hiZ,side)-Self.floorDiv(loZ,side)+1
+            if cols*rows<=Self.maxBlocks && Double(side)*64*scale>=3{break}
+            level+=1;side*=2
+        }
+        let lx=Self.floorDiv(loX,side),lz=Self.floorDiv(loZ,side)
+        let hx=Self.floorDiv(hiX,side),hz=Self.floorDiv(hiZ,side)
+        guard (hx-lx+1)*(hz-lz+1)<=Self.maxBlocks else{return nil}
+        var blocks=[Block](),total=0
+        for z in lz...hz{for x in lx...hx{
+            guard let count=levels[level][.init(x:x,z:z)] else{continue}
+            blocks.append(.init(x:x*side,z:z*side,side:side,count:count));total+=count
+        }}
+        return .init(bounds:region,side:side,blocks:blocks,representedTiles:total)
+    }
 }

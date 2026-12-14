@@ -276,6 +276,7 @@ struct V10MapCanvas:View {
     var terrainMode:V15TerrainMapMode = .street
     var reliefCamera=V15ReliefCamera()
     var terrainProbe:SIMD2<Double>?
+    var surveyCoverage:V15SurveyCoverage?
     var shuttleDirection:V15TransitGuide.Direction?
     var journeyPreview:V15JourneyPlan?
     var walkingPreview:V15WalkItinerary?
@@ -358,6 +359,18 @@ struct V10MapCanvas:View {
                 }
             }
             let extent=terrainMode == .relief ? reliefCamera.viewport(width:w,height:h)/(2*s)+64:0
+            if let surveyCoverage,let coverage=surveyCoverage.viewport(center:center,
+                half:SIMD2(max(extent,w/(2*s)+64),max(extent,h/(2*s)+64)),scale:s){
+                for block in coverage.blocks{
+                    let x=block.worldX,z=block.worldZ,q=block.worldSize
+                    var path=Path()
+                    path.move(to:point(.init(x,z)));path.addLine(to:point(.init(x+q,z)))
+                    path.addLine(to:point(.init(x+q,z+q)));path.addLine(to:point(.init(x,z+q)))
+                    path.closeSubpath()
+                    context.fill(path,with:.color(.cyan.opacity(0.06+0.16*block.fraction)))
+                    context.stroke(path,with:.color(.cyan.opacity(0.48)),lineWidth:0.6)
+                }
+            }
             let segments=map.segments(center:center,half:SIMD2(max(extent,w/(2*s)+64),max(extent,h/(2*s)+64)))
             let colors:[Color]=[.clear,Color(red:0.42,green:0.47,blue:0.53),Color(red:0.22,green:0.27,blue:0.32),Color(red:0.68,green:0.60,blue:0.41),Color(red:0.33,green:0.53,blue:0.62)]
             for kind in [4,2,1,3] {
@@ -571,6 +584,7 @@ struct V10FullMap:View{
     @State private var scale=0.35
     @State private var terrainMode:V15TerrainMapMode = .street
     @State private var reliefCamera=V15ReliefCamera()
+    @State private var showSurveyCoverage=false
     @State private var shuttleServiceID:Int?
     @State private var shuttleReversed=false
     @State private var journeyDestination:SIMD2<Double>?
@@ -635,7 +649,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,retailPortals:retailPortals,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,surveyCoverage:showSurveyCoverage ? terrain.coverage:nil,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,retailPortals:retailPortals,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -712,6 +726,22 @@ struct V10FullMap:View{
                         Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
                         Button(language == .simplifiedChinese ? "等高线地图":"Contour map"){terrainMode = .contours}
                         Button(language == .simplifiedChinese ? "三维地形":"3D relief"){terrainMode = .relief}
+                        Divider()
+                        Button(showSurveyCoverage
+                               ? (language == .simplifiedChinese ? "隐藏测绘覆盖":"Hide survey coverage")
+                               : (language == .simplifiedChinese ? "显示测绘覆盖":"Show survey coverage")){
+                            showSurveyCoverage.toggle()
+                            if showSurveyCoverage{terrain.loadCoverage()}
+                        }
+                        if let coverage=terrain.coverage{
+                            Button(language == .simplifiedChinese ? "定位测绘区域":"Fit survey extent"){
+                                let bounds=coverage.bounds
+                                center=bounds.center
+                                let size=bounds.meters
+                                scale=max(0.015,min(2,min(width/max(64,size.x),height/max(64,size.y))*0.8))
+                                terrainMode = .elevation;showSurveyCoverage=true
+                            }
+                        }
                         if terrainMode == .relief{
                             Divider()
                             Button(language == .simplifiedChinese ? "左旋 30°":"Rotate left 30°"){
@@ -827,6 +857,21 @@ struct V10FullMap:View{
                             }
                         }else{Text(terrain.status=="loading" ? loading:unavailable).foregroundColor(.orange).accessibilityIdentifier("nyc.map.terrainStatus")}
                     }
+                    if showSurveyCoverage{
+                        if let coverage=terrain.coverage{
+                            let area=Double(coverage.tileCount)*4096/1_000_000
+                            let title=language == .simplifiedChinese ? "已收录测绘地块":"Indexed survey tiles"
+                            Text(title+" "+String(coverage.tileCount)+" · "+String(format:"%.3f km²",area))
+                                .foregroundColor(.cyan).accessibilityIdentifier("nyc.map.survey.coverage")
+                            Text(language == .simplifiedChinese ? "青色为高程索引覆盖，不代表完整测绘或已开放区域":"Cyan: indexed elevation tiles, not complete survey or playable area")
+                                .foregroundColor(.secondary)
+                        }else{
+                            Text(terrain.coverageStatus=="loading"
+                                 ? (language == .simplifiedChinese ? "读取区域索引…":"Reading region index…")
+                                 : (language == .simplifiedChinese ? "区域索引不可用":"Survey index unavailable"))
+                                .foregroundColor(.orange)
+                        }
+                    }
                     if terrain.probeStatus != "idle"{
                         let result:String = {
                             if let y=terrain.selectedHeight{
@@ -837,6 +882,12 @@ struct V10FullMap:View{
                         }()
                         Text(result).foregroundColor(terrain.selectedHeight == nil ? .orange:.mint)
                             .accessibilityIdentifier("nyc.map.elevation.probe")
+                        if let measurement=terrain.measurement{
+                            let label=language == .simplifiedChinese ? "原始网格":"Source grid"
+                            Text(label+" "+String(measurement.spacing)+" m · "+String(measurement.cell.x)+","+String(measurement.cell.z))
+                                .foregroundColor(.secondary)
+                                .accessibilityIdentifier("nyc.map.elevation.source")
+                        }
                     }
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
