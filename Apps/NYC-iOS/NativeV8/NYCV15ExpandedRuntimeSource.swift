@@ -164,6 +164,46 @@ final class V15ExpandedRuntimeSource{
         qualified=Set(hand.cells.filter{$0.unresolvedMassingIDs.isEmpty}.map(\.id))
         ids=cells.keys.sorted(by:Self.order);face=road;flat=layers;obstacles=native
     }
+    struct InitialPlan{
+        let center:V8CellID
+        let load:[V8CellID]
+        let peak,resident:Int
+    }
+    private var fixedAllowance:Int{Self.shared+Self.staging+Self.presentation}
+    private var planCosts:[V8CellID:V15PrimaryHaloPlan.Cost]{
+        costs.mapValues{.init(resident:$0.finalBytes,request:$0.requestBytes)}
+    }
+    /// Budget admission is a diagnostic plan, never a live world lease.
+    /// Keep fixed allowances in every prefix and forbid incomplete halos.
+    func initialPlan(_ center:V8CellID)throws->InitialPlan{
+        let need=Self.halo(center)
+        guard need.count==9 else{throw Fault.identity}
+        guard need.isSubset(of:qualified) else{throw Fault.held}
+        let load=need.sorted{a,b in
+            let x=costs[a]!,y=costs[b]!
+            let s=x.requestBytes-x.finalBytes,t=y.requestBytes-y.finalBytes
+            return s==t ? Self.order(a,b):s>t
+        }
+        var resident=fixedAllowance,peak=resident
+        for id in load{
+            guard let c=costs[id],c.valid,c.requestBytes<=Self.global-resident else{throw Fault.budget}
+            peak=max(peak,resident+c.requestBytes);resident+=c.finalBytes
+        }
+        return .init(center:center,load:load,peak:peak,resident:resident)
+    }
+    /// A staging caller must supply its observed charge, including fixed
+    /// allowances. A smaller measured number cannot waive the model floor.
+    func transition(from source:V8CellID,to target:V8CellID,active:Set<V8CellID>,
+                    observedBytes:Int)throws->V15PrimaryHaloPlan{
+        guard abs(Int(source.x)-Int(target.x))+abs(Int(source.z)-Int(target.z))==1,
+              active==Self.halo(source),active.count==9 else{throw Fault.identity}
+        let from=try initialPlan(source)
+        _=try initialPlan(target)
+        guard (0...Self.global).contains(observedBytes) else{throw Fault.budget}
+        return try V15PrimaryHaloPlan(source:source,target:target,active:active,qualified:qualified,
+            costs:planCosts,currentBytes:max(observedBytes,from.resident),
+            presentationAllowance:0,limit:Self.global,domain:Self.domain())
+    }
     /// A geometry verification call may inspect held cells but the
     /// transition plan must only admit complete ownership-qualified halos.
     /// The callback receives staged pages; caller must discard them if any

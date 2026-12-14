@@ -13,12 +13,18 @@ struct V15PrimaryHaloPlan{
     let load:[V8CellID]
     let modeledPeak:Int
 
-    static func halo(_ center:V8CellID)->Set<V8CellID>{
-        guard (-3...3).contains(center.x),(-3...3).contains(center.z) else{return []}
+    static func halo(_ center:V8CellID,domain:Set<V8CellID>?=nil)->Set<V8CellID>{
+        if let domain{
+            // Bound arithmetic before adding offsets to untrusted IDs.
+            guard domain.contains(center),(-8...7).contains(center.x),(-8...7).contains(center.z) else{return []}
+        }else{
+            guard (-3...3).contains(center.x),(-3...3).contains(center.z) else{return []}
+        }
         var out=Set<V8CellID>()
         for x in -1...1{for z in -1...1{
             out.insert(.init(x:center.x+Int32(x),z:center.z+Int32(z)))
         }}
+        if let domain,!out.isSubset(of:domain){return []}
         return out
     }
     static func center(x:Double,z:Double)->V8CellID?{
@@ -31,8 +37,8 @@ struct V15PrimaryHaloPlan{
 
     init(source:V8CellID,target:V8CellID,active:Set<V8CellID>,
          qualified:Set<V8CellID>,costs:[V8CellID:Cost],currentBytes:Int,
-         presentationAllowance:Int,limit:Int)throws{
-        let old=Self.halo(source),next=Self.halo(target)
+         presentationAllowance:Int,limit:Int,domain:Set<V8CellID>?=nil)throws{
+        let old=Self.halo(source,domain:domain),next=Self.halo(target,domain:domain)
         guard old.count==9,active==old,source != target else{throw Invalid.identity}
         guard next.count==9,abs(source.x-target.x)<=1,
               abs(source.z-target.z)<=1 else{throw Invalid.domain}

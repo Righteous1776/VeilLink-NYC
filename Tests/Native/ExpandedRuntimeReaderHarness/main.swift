@@ -21,6 +21,37 @@ let verify:((Data,String)->Bool)?={data,digest in
 }
 #endif
 let source=try V15ExpandedRuntimeSource(root:root,verify:verify)
+var centers=Set<V8CellID>(),eligible=Set<V8CellID>()
+for id in source.ids{
+    if V15ExpandedRuntimeSource.halo(id).count==9{
+        centers.insert(id)
+        if (try? source.initialPlan(id)) != nil{eligible.insert(id)}
+    }
+}
+precondition(centers.count==72 && eligible.count==64)
+var directed=0,peak=0,edges=[V8CellID:Set<V8CellID>]()
+for a in centers{
+    for d in [SIMD2<Int32>(-1,0),SIMD2<Int32>(1,0),SIMD2<Int32>(0,-1),SIMD2<Int32>(0,1)]{
+        let b=V8CellID(x:a.x+d.x,z:a.z+d.y)
+        if let p=try? source.transition(from:a,to:b,active:V15ExpandedRuntimeSource.halo(a),observedBytes:0){
+            precondition(p.load.count==3 && p.keep.count==6 && p.retire.count==3)
+            directed+=1;peak=max(peak,p.modeledPeak);edges[a,default:[]].insert(b)
+        }
+    }
+}
+var seen:Set<V8CellID>=[.init(x:0,z:0)],queue=Array(seen)
+while !queue.isEmpty{
+    for b in edges[queue.removeFirst()] ?? [] where seen.insert(b).inserted{queue.append(b)}
+}
+precondition(directed==224 && seen.count==64 && peak==127278952)
+precondition(V15PrimaryHaloPlan.halo(.init(x:4,z:3)).isEmpty)
+precondition(V15ExpandedRuntimeSource.halo(.init(x:4,z:3)).count==9)
+do{
+    _=try source.transition(from:.init(x:0,z:0),to:.init(x:0,z:-1),
+        active:V15ExpandedRuntimeSource.halo(.init(x:0,z:0)),observedBytes:V15ExpandedRuntimeSource.global)
+    fatalError("over-budget transition accepted")
+}catch{}
+print("EXPANDED SWIFT PLAN PASS centers=72 eligible=64 directions=\(directed) reachable=\(seen.count) peak=\(peak)")
 var pages=0,road=0,contact=0,context=0,foundation=0,ground=0,air=0
 var held=0
 for id in source.ids{
