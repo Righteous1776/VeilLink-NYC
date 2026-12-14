@@ -15,6 +15,8 @@ struct V15PlayPanel: View {
     @State private var search = ""
     @State private var expandedTour: String?
     @State private var showCancel = false
+    @State private var showRecovery=false
+    @State private var padRecoveryArmed=false
     @State private var aerospaceLab = false
     // Retain the prior scene solely as an explicit developer diagnostic.
     // Normal gameplay must use world-owned parked vehicle instances.
@@ -51,6 +53,8 @@ struct V15PlayPanel: View {
                         if controller, let id { reader.scrollTo(id, anchor: .center) }
                     }
                 }
+            } else if let proposal=model.recoveryProposal {
+                recoveryPanel(proposal)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "map").font(.largeTitle)
@@ -75,6 +79,7 @@ struct V15PlayPanel: View {
         }
         .onChange(of: controller) { active in
             padCancelArmed = false
+            padRecoveryArmed=false
             if active { reconcileFocus() }
         }
         .onChange(of: tourFilter) { _ in reconcileFocus() }
@@ -89,12 +94,46 @@ struct V15PlayPanel: View {
             if aerospaceLab && aerospaceDiagnostic { V15AerospacePanel(chinese:chinese) }
             else { V15RailPanel(chinese:chinese) }
         }
+        .confirmationDialog(tr("Recover city progress?","恢复城市探索存档？"),isPresented:$showRecovery,titleVisibility:.visible){
+            Button(tr("Back up and cancel old route","备份并取消旧路线"),role:.destructive){model.confirmRecovery()}
+            Button(tr("Keep original save","保留原存档"),role:.cancel){}
+        } message:{
+            Text(tr("Only the incompatible active route will be cancelled. All completed tours, credits, HP and shop records are retained. The original file is backed up first.","只取消不兼容的当前路线，保留已完成探索、积分、HP 和商店记录；先备份原文件。"))
+        }
         .confirmationDialog(tr("Cancel current exploration?", "取消当前探索？"),
                             isPresented: $showCancel, titleVisibility: .visible) {
             Button(tr("Cancel exploration", "取消探索"), role: .destructive) {
                 model.cancelTour()
             }
             Button(tr("Keep exploring", "继续探索"), role: .cancel) {}
+        }
+    }
+
+    private func recoveryPanel(_ proposal:V15PlayRecoveryProposal)->some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:14){
+                Label(tr("Old route unavailable","旧路线已不兼容"),systemImage:"map.circle")
+                    .font(.headline).foregroundColor(.orange)
+                Text(tr("Your original save is protected. The current map cannot verify the old active route. You can keep it unchanged or back it up and cancel only that route.",
+                        "原存档已受保护。当前地图无法验证旧路线。可以保留原文件，或先备份再仅取消该路线。"))
+                    .font(.subheadline)
+                HStack{
+                    V15PlayMetric(title:tr("Credits","积分"),value:String(proposal.balance))
+                    V15PlayMetric(title:tr("Completed","已完成"),value:String(proposal.completedTours))
+                    V15PlayMetric(title:tr("HP","游戏 HP"),value:String(proposal.hp))
+                }
+                Text(tr("Old route visited stops: ","旧路线已到访站点：")+String(proposal.visitedStops))
+                    .font(.caption).foregroundColor(.secondary)
+                Text(tr("The wallet, health, site count and retail ledger will not be reset.","钱包、游戏状态、到访计数与商店账本不会被重置。"))
+                    .font(.caption).foregroundColor(.secondary)
+                Button{showRecovery=true}label:{
+                    Label(tr("Review recovery","查看恢复方案"),systemImage:"archivebox")
+                        .frame(maxWidth:.infinity)
+                }.buttonStyle(.borderedProminent).tint(accent)
+                    .accessibilityIdentifier("nyc.v15.play.recovery")
+                Button(action:close){Text(tr("Keep original file","保留原文件"))}
+                    .buttonStyle(.bordered)
+            }.padding(16).frame(maxWidth:760).frame(maxWidth:.infinity)
         }
     }
 
@@ -114,6 +153,15 @@ struct V15PlayPanel: View {
     }
 
     private func handlePad(_ key: V15TourPadKey) {
+        if model.recoveryProposal != nil {
+            if key == .back {
+                if padRecoveryArmed{padRecoveryArmed=false}else{close()}
+            }else if key == .confirm {
+                if padRecoveryArmed{padRecoveryArmed=false;model.confirmRecovery()}
+                else{padRecoveryArmed=true}
+            }else{padRecoveryArmed=false}
+            return
+        }
         if key == .back {
             if padCancelArmed { padCancelArmed = false }
             else { close() }
@@ -163,7 +211,10 @@ struct V15PlayPanel: View {
     private var padHelp: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序"))
-            if padCancelArmed {
+            if model.recoveryProposal != nil {
+                Text(padRecoveryArmed ? tr("Press A again to back up and cancel only the old route; B to keep the file.","再按 A 备份并仅取消旧路线；B 保留原文件。") : tr("A Review recovery · B Back","A 确认恢复方案 · B 返回"))
+                    .foregroundColor(.orange)
+            }else if padCancelArmed {
                 Text(tr("Press X again to cancel tour; B to keep it.", "再按 X 取消探索；B 保留探索。"))
                     .foregroundColor(.orange)
             } else if model.snapshot?.nextLandmark != nil {
