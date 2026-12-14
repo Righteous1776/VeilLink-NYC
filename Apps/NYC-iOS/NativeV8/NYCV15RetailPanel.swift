@@ -60,6 +60,7 @@ struct V15RetailPanel:View{
                         Spacer()
                         Button(tr("Back to store","返回商店"),action:close)
                             .buttonStyle(.borderedProminent).tint(.mint)
+                            .accessibilityIdentifier("nyc.v15.retail.close")
                     }
                 }
                 .padding(14)
@@ -119,7 +120,7 @@ struct V15RetailShelfPanel:View{
                     Spacer(minLength:4)
                     Text("\(product.price)").font(.headline.monospacedDigit())
                         .foregroundColor(.mint)
-                    V15RetailQuantityControl(quantity:count,canAdd:enabled,canRemove:count>0,
+                    V15RetailQuantityControl(productID:product.id,quantity:count,canAdd:enabled,canRemove:count>0,
                         chinese:chinese,add:{model.perform(.add(product.id))},
                         remove:{model.perform(.remove(product.id))})
                 }
