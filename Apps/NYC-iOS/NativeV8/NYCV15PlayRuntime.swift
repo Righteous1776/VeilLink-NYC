@@ -14,6 +14,7 @@ enum V15PlayEvent: Equatable {
     case retailRefunded(Int)
     case lodgingRested
     case careRecovered(Int)
+    case activityRestarted
 }
 
 struct V15PlayStop: Identifiable, Equatable {
@@ -43,11 +44,13 @@ struct V15PlaySnapshot: Equatable {
         return progress.next
     }
 
+    var requiresRestart:Bool{profile.activity.wellbeing.requiresRestart}
+    var restartProposal:V15PlayRestartProposal?{V15PlayRestartProposal(profile:profile)}
     var isSuspended:Bool { profile.isTourSuspended }
     var isReplay:Bool { profile.isReplay }
-    var mapStops:[V15PlayStop] { isSuspended ? []:stops }
+    var mapStops:[V15PlayStop] { isSuspended || requiresRestart ? []:stops }
     var nextLandmark: V15PlayLandmark? {
-        guard let tour, let index = activeIndex else { return nil }
+        guard !requiresRestart,let tour, let index = activeIndex else { return nil }
         return tour.landmarks[index]
     }
     var currentStep: Int {
@@ -136,11 +139,27 @@ final class V15PlayRuntime {
     }
 
     func setTourSuspended(_ suspended:Bool)throws->V15PlayEvent{
-        guard profile.currentTour != nil,profile.isTourSuspended != suspended else{throw V15PlayError.unavailable}
+        guard !profile.activity.wellbeing.requiresRestart,profile.currentTour != nil,profile.isTourSuspended != suspended else{throw V15PlayError.unavailable}
         var next=profile
         next.tourSuspended=suspended ? true:nil
         try commit(next)
         return suspended ? .tourSuspended:.tourResumed
+    }
+
+    /// Explicit activity restart, not a world reset. A stale confirmation
+    /// cannot discard a changed route or rewrite a newer ledger.
+    func restartActivity(_ proposal:V15PlayRestartProposal)throws->V15PlayEvent{
+        guard let current=V15PlayRestartProposal(profile:profile),
+              current==proposal else{throw V15PlayError.unavailable}
+        var next=profile
+        next.activity.active=nil
+        next.activity.wellbeing.restart()
+        next.replayTour=nil
+        next.replayDefinition=nil
+        next.activeDefinition=nil
+        next.tourSuspended=nil
+        try commit(next)
+        return .activityRestarted
     }
 
     // Qualified GPU receipts originate in NYCV8PreviewModel.publishInterior.
@@ -156,7 +175,7 @@ final class V15PlayRuntime {
         lastFrame = sample.frame
         // Consume high-water marks even while blocked or suspended so a
         // replay of those frames cannot progress a newly resumed route.
-        guard !paused,!blocked,!profile.isTourSuspended,
+        guard !paused,!blocked,!profile.isTourSuspended,!profile.activity.wellbeing.requiresRestart,
               sample.ground, sample.mode == "walk", abs(sample.speed) <= 1,
               let target = snapshot.nextLandmark,
               hypot(sample.x - target.x, sample.z - target.z) <= 35 else { return nil }
@@ -262,6 +281,29 @@ final class V15PlayRuntime {
         closedEpoch = max(closedEpoch, epoch)
     }
 
+}
+
+/// Read-only confirmation summary tied to one exact committed revision.
+struct V15PlayRestartProposal:Equatable{
+    let revision:UInt64
+    let currentTourID:String?
+    let isReplay:Bool
+    let visitedStops:Int
+    let balance:Int
+    let completedTours:Int
+    let lifetimeEarned:Int
+    let lifetimeSpent:Int
+    init?(profile:V15PlayProfile){
+        guard profile.valid,profile.activity.wellbeing.requiresRestart else{return nil}
+        revision=profile.revision
+        currentTourID=profile.currentTour?.id
+        isReplay=profile.isReplay
+        visitedStops=profile.currentTour?.next ?? 0
+        balance=profile.balance
+        completedTours=profile.completedTours
+        lifetimeEarned=profile.lifetimeEarned
+        lifetimeSpent=profile.lifetimeSpent
+    }
 }
 
 /// Passive transient feedback for committed exploration events. It has no
