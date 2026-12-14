@@ -46,6 +46,7 @@ struct V12SimulationFrame {
     // Only the live simulation authority may publish this snapshot.
     // Candidate expansion inventories never populate it.
     var parkingScene:V15ParkingSceneSnapshot?=nil
+    var parkingHints:[V15ParkingInteractionHint]=[]
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -105,6 +106,41 @@ final class V12SimulationHost {
     // Raw completed command receipts, not parking authorization. Future
     // owner-lane publication revalidates live slot and visibility evidence.
     let parkingCompletions=V15ParkingCompletionInbox<V15ParkingMetalCompletion>()
+    // Installed only during qualified native-world composition, before
+    // starting the existing simulation timer. No candidate file is read.
+    private var parkingOwner:V15ParkingOwnerSession?
+    private var parkingAccess:((V12SimulationFrame,UInt64)->V15ParkingOwnerAccess?)?
+    func configureParkingAuthority(session:V15ParkingOwnerSession,
+        access:@escaping (V12SimulationFrame,UInt64)->V15ParkingOwnerAccess?){
+        precondition(candidate && timer==nil && parkingOwner==nil)
+        parkingOwner=session;parkingAccess=access
+    }
+    private func serviceParking(_ frame:inout V12SimulationFrame,epoch:UInt64){
+        guard var owner=parkingOwner else{return}
+        guard let access=parkingAccess?(frame,epoch),access.scope==epoch,
+              access.tick==frame.tick,access.world==owner.world,
+              access.valid,physicsError==nil else{
+            owner.suspend();parkingOwner=owner
+            parkingCompletions.discardThrough(frame:frame.tick);return
+        }
+        let receipts=parkingCompletions.take(scope:epoch)?.receipts(current:access.world,
+            visibleSlots:access.confirmedVisible,currentDisplay:owner.registry.display) ?? []
+        let walking=frame.active == .walk && frame.walk.ready != 0 &&
+            frame.interior==nil && !frame.passenger.aboard &&
+            model.inputSnapshot().externalOwner==nil
+        let visitor=V15ParkingVisitor(epoch:access.world.epoch,frame:frame.tick,
+            position:.init(x:frame.stats.x,y:frame.walk.groundY,z:frame.stats.z),
+            onFoot:walking,outdoors:frame.interior==nil,gameSeconds:access.gameSeconds)
+        do{
+            let output=try owner.step(access:access,visitor:visitor,completions:receipts)
+            frame.parkingScene=output.scene;frame.parkingHints=output.hints
+            parkingOwner=owner
+        }catch{
+            owner.suspend();parkingOwner=owner
+            parkingCompletions.discardThrough(frame:frame.tick)
+            model.journal.record("v15Parking","owner rejected scene context: "+String(describing:error))
+        }
+    }
     // Only copied control data crosses this short lock; never run physics,
     // camera probes, pack decoding, Metal work or arbitrary callbacks under it.
     private let control=NSLock()
@@ -152,6 +188,7 @@ final class V12SimulationHost {
             timer?.cancel();timer=nil
             resetFraction();audioMixer.reset();audioElapsed=0
             actorSimulation=nil
+            parkingOwner=nil;parkingAccess=nil;parkingCompletions.close()
             control.lock();inbox.reset();pendingMeshes=nil;control.unlock()
             if let world{nyc_world_destroy(world);self.world=nil}
             _ = model.journal.acknowledgeRetirement(.simulation,epoch:epoch)
@@ -190,6 +227,7 @@ final class V12SimulationHost {
         // Serial executor has finished all previous native mutations. Acknowledge
         // even if UI already resumed; do not publish or step in this pulse.
         if let freeze=model.journal.freezeRequest(){
+            parkingOwner?.suspend()
             resetFraction();audioMixer.reset();audioElapsed=0
             audio.setActive(false,epoch:model.journal.scope())
             _ = model.journal.acknowledgeSimulationFreeze(epoch:freeze)
@@ -222,7 +260,8 @@ final class V12SimulationHost {
         let frame=stepSimulation(world:world,now:now,dt:admitted,intent:model.inputSnapshot(),
             canMove:(phase == .firstFrame || phase == .running) && model.journal.hasCurrentRenderProof(),pressureLevel:p,facadeComparison:false)
         transferMeshes()
-        if let frame,model.journal.accepts(epoch){
+        if var frame,model.journal.accepts(epoch){
+            serviceParking(&frame,epoch:epoch)
             exchange.publish(frame,epoch:epoch);model.journal.pulseSimulation(epoch:epoch)
             model.journal.deviceTrace.simulation(epoch:epoch,tick:frame.tick,mode:frame.active.rawValue,x:frame.stats.x,z:frame.stats.z)
             updateAudio(frame,epoch:epoch,pressure:p)
