@@ -16,16 +16,30 @@ final class V15PlayModel: ObservableObject {
     }
 
     func configure(landmarks: [V13Landmark]) {
-        guard !attempted else { return }
-        attempted = true
-        do {
-            let catalog = try V15PlayCatalog(landmarks: landmarks)
-            guard let root = FileManager.default.urls(for: .applicationSupportDirectory,
-                                                      in: .userDomainMask).first else {
-                throw V15PlayError.unavailable
-            }
-            let url = root.appendingPathComponent("NYC-Player", isDirectory: true)
-                .appendingPathComponent("CityPlay-v1.json")
+        guard !attempted else{return}
+        guard let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else{
+            attempted=true;error = .unavailable;return
+        }
+        configure(landmarks:landmarks,url:root.appendingPathComponent("NYC-Player",isDirectory:true)
+            .appendingPathComponent("CityPlay-v1.json"))
+    }
+
+    #if targetEnvironment(simulator)
+    /// The fixture cannot select a production path, even through arguments.
+    func configureSimulatorFixture(landmarks:[V13Landmark],id:UUID){
+        let url=FileManager.default.temporaryDirectory
+            .appendingPathComponent("NYC-Activity-UI-Fixtures",isDirectory:true)
+            .appendingPathComponent(id.uuidString,isDirectory:true)
+            .appendingPathComponent("fixture.json")
+        configure(landmarks:landmarks,url:url)
+    }
+    #endif
+
+    private func configure(landmarks:[V13Landmark],url:URL){
+        guard !attempted else{return}
+        attempted=true
+        do{
+            let catalog=try V15PlayCatalog(landmarks:landmarks)
             let store=V15PlayStore(url:url)
             do {runtime=try V15PlayRuntime(catalog:catalog,store:store)}
             catch V15PlayError.incompatibleActivity {
