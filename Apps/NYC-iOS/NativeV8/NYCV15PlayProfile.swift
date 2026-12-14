@@ -5,6 +5,9 @@ struct V15PlayProfile: Codable, Equatable {
     var revision: UInt64 = 0
     var catalogSignature: String
     var activity = V15ActivityState()
+    // Exact ordered points and reward of the active route. Optional for
+    // legacy profiles; never infer equivalence after a catalog change.
+    var activeDefinition:V15ActivityDefinition?=nil
     var lifetimeEarned = 0
     var lifetimeSpent = 0
     var visits = 0
@@ -28,9 +31,15 @@ struct V15PlayProfile: Codable, Equatable {
         (0...1_000_000).contains(lifetimeSpent) &&
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
-        (0...10000).contains(visits) && retailValid && lodgingClaimsValid
+        (0...10000).contains(visits) && retailValid && lodgingClaimsValid && activeDefinitionValid
     }
 
+    private var activeDefinitionValid:Bool{
+        guard let definition=activeDefinition else{return true}
+        guard let active=activity.active else{return false}
+        return definition.valid && definition.kind == .sightseeing &&
+            definition.id==active.id && definition.points.indices.contains(active.next)
+    }
     private var lodgingClaimsValid:Bool{
         let values=lodgingRestClaims ?? []
         return values.count<=256 && Set(values).count==values.count && values.allSatisfy{UUID(uuidString:$0)?.uuidString.lowercased()==$0}
@@ -44,10 +53,33 @@ struct V15PlayProfile: Codable, Equatable {
         guard valid, activity.compatible(with: catalog.activities) else {
             return false
         }
-        if activity.active != nil && catalogSignature != catalog.signature {
-            return false
+        if let active=activity.active {
+            guard catalogSignature==catalog.signature else{return false}
+            if let activeDefinition,activeDefinition != catalog.activities[active.id]{return false}
         }
         return true
+    }
+
+    /// Preserve a route only when its original ordered definition is
+    /// exactly present in the new catalog. No reward or progress rewrite.
+    func reconciled(with catalog:V15PlayCatalog)throws->Self{
+        guard valid else{throw V15PlayError.invalidProfile}
+        var next=self
+        if let active=activity.active{
+            guard let definition=catalog.activities[active.id],
+                  definition.points.indices.contains(active.next) else{throw V15PlayError.incompatibleActivity}
+            if let witness=activeDefinition {
+                guard witness==definition else{throw V15PlayError.incompatibleActivity}
+            }else{
+                // Legacy saves without a witness can only be bound to the
+                // exact catalog they were originally created against.
+                guard catalogSignature==catalog.signature else{throw V15PlayError.incompatibleActivity}
+            }
+            next.activeDefinition=definition
+        }else{next.activeDefinition=nil}
+        next.catalogSignature=catalog.signature
+        guard next.compatible(with:catalog) else{throw V15PlayError.incompatibleActivity}
+        return next
     }
 
     var completedTours: Int {
@@ -88,15 +120,15 @@ final class V15PlayStore {
             guard (1...Self.maximumBytes).contains(data.count) else {
                 throw V15PlayError.oversizedSave
             }
-            var profile = try JSONDecoder().decode(V15PlayProfile.self, from: data)
-            guard profile.valid else { throw V15PlayError.invalidProfile }
-            guard profile.compatible(with: catalog) else {
-                throw V15PlayError.incompatibleActivity
+            let profile = try JSONDecoder().decode(V15PlayProfile.self, from: data)
+            var next=try profile.reconciled(with:catalog)
+            if next != profile {
+                guard profile.revision<1_000_000_000 else{throw V15PlayError.revisionLimit}
+                next.revision=profile.revision+1
+                // Only publish after the complete atomic migration commits.
+                try save(next,catalog:catalog)
             }
-            if profile.activity.active == nil {
-                profile.catalogSignature = catalog.signature
-            }
-            return profile
+            return next
         } catch {
             isProtected = true
             throw error
