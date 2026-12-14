@@ -42,6 +42,11 @@ class FlatLayerTests(unittest.TestCase):
         row=decode(encode(b"",-4,4,FOUNDATION),-4,4,FOUNDATION)
         self.assertEqual(row.triangles,0)
         self.assertEqual(row.expand(),b"")
+    def test_expanded_cell_identity(self):
+        for x,z in ((-5,-5),(5,4),(5,-5)):
+            self.assertEqual(decode(encode(fixture(),x,z,CONTEXT),x,z,CONTEXT).expand(),fixture())
+        for x,z in ((-6,0),(6,0),(0,5),(0,-6)):
+            with self.assertRaises(ValueError):encode(fixture(),x,z,CONTEXT)
     def test_vertical_foundation(self):
         q=np.array([[0,0,0,5],[0,1,0,5],[0,1,1,5]],dtype="<f4").tobytes()
         row=decode(encode(q,1,-1,FOUNDATION),1,-1,FOUNDATION)

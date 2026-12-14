@@ -27,7 +27,7 @@ def require(ok,label):
 
 
 def identity(x,z,kind):
-    require(type(x) is int and type(z) is int and -4<=x<=4 and -4<=z<=4,
+    require(type(x) is int and type(z) is int and -5<=x<=5 and -5<=z<=4,
             "flat layer cell")
     require(kind in (CONTEXT,FOUNDATION),"flat layer kind")
 

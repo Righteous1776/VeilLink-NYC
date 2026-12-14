@@ -5,6 +5,8 @@ on:
     paths:
       - 'Tools/WorldCompiler/build_v15_expanded_compact.py'
       - 'Tools/WorldCompiler/test_v15_expanded_compact.py'
+      - 'Tools/WorldCompiler/v15_face_constant_road_pages.py'
+      - 'Tools/WorldCompiler/v15_flat_layer_codec.py'
       - '.github/workflows/v15-expanded-compact.yml'
   workflow_dispatch:
 permissions:

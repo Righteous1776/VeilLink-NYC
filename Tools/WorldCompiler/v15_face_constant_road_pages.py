@@ -73,7 +73,7 @@ def validate_words(g,a):
     require((ab[:,0]*ac[:,2]-ab[:,2]*ac[:,0]<-1e-9).all(),"face codec winding")
 
 def identity(x,z,page):
-    require(isinstance(x,int) and isinstance(z,int) and -4<=x<=4 and -4<=z<=4
+    require(type(x) is int and type(z) is int and -5<=x<=5 and -5<=z<=4
             and isinstance(page,int) and 0<=page<=16,"face codec page identity")
 
 def encode(geometry,attributes,materials,x,z,page):

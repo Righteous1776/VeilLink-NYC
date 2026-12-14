@@ -34,6 +34,13 @@ class CodecTests(unittest.TestCase):
         a[0,0,1]=0x80000000
         r,_=encode(g.tobytes(),a.tobytes(),m.tobytes(),-1,4,16)
         self.assertEqual(decode(r,-1,4,16).expand(),(g.tobytes(),a.tobytes(),m.tobytes()))
+    def test_expanded_cell_identity(self):
+        g,a,m=fixture();words=(g.tobytes(),a.tobytes(),m.tobytes())
+        for x,z in ((-5,-5),(5,4),(5,-5)):
+            raw,_=encode(*words,x,z,0)
+            self.assertEqual(decode(raw,x,z,0).expand(),words)
+        for x,z in ((-6,0),(6,0),(0,5),(0,-6)):
+            with self.assertRaises(ValueError):encode(*words,x,z,0)
     def test_nonconstant_color(self):
         g,a,m=fixture();g[0,0,3]=124
         with self.assertRaisesRegex(ValueError,"nonconstant color"):
