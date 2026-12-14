@@ -1,0 +1,60 @@
+name: V15 full regional surveyed terrain geometry (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_regional_terrain_mesh.py'
+      - 'Tools/WorldCompiler/verify_v15_regional_terrain_mesh.py'
+      - 'Tools/WorldCompiler/test_v15_regional_terrain_mesh.py'
+      - '.github/workflows/v15-regional-terrain-mesh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_regional_terrain_mesh.py
+      - name: Retrieve immutable survey and inherited terrain producers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p Build/RegionalSources
+          python3 - <<'PY'
+          import hashlib, os, pathlib, subprocess, zipfile
+          sources=[
+            (16134555451,"986e423d924f89066190f1a43947eba3298ad858763c2da15af99c4feef7a30a","Survey"),
+            (16676966335,"3a5ec7ec56d7634c4f512b99d9b26558e3060e2678a42b6ddea0d35f35a79d34","Parent"),
+          ]
+          root=pathlib.Path("Build/RegionalSources")
+          repo=os.environ["GITHUB_REPOSITORY"]
+          for key,digest,name in sources:
+              path=root/f"{key}.zip"
+              with path.open("wb") as f:
+                  subprocess.run(["gh","api",f"repos/{repo}/actions/artifacts/{key}/zip"],stdout=f,check=True)
+              if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+                  raise ValueError("retained archive checksum")
+              dst=root/name
+              dst.mkdir()
+              with zipfile.ZipFile(path) as z:
+                  names=z.namelist()
+                  if any(pathlib.PurePosixPath(n).is_absolute() or ".." in pathlib.PurePosixPath(n).parts for n in names):
+                      raise ValueError("archive path")
+                  z.extractall(dst)
+          PY
+      - name: Compile and independently verify regional geometry
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/build_v15_regional_terrain_mesh.py Build/RegionalSources/Survey Build/RegionalSources/Parent Build/RegionalMesh
+          python3 Tools/WorldCompiler/verify_v15_regional_terrain_mesh.py Build/RegionalSources/Survey Build/RegionalSources/Parent Build/RegionalMesh Build/RegionalMesh/verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          path: Build/RegionalMesh/
+          if-no-files-found: error
+          retention-days: 14

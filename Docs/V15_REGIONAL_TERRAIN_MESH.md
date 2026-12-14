@@ -1,0 +1,7 @@
+# V15 regional surveyed terrain geometry
+
+The previous 110-cell source-verified terrain extension is preserved byte-for-byte. This producer expands terrain geometry across the retained 48 by 48 requested regional survey footprint, using the verified regional atlas (artifact 16134555451) and original expanded terrain (artifact 16676966335). Archive and per-tile digests are checked. No new survey acquisition and no generated replacement elevations.
+
+Each present 1 m survey tile emits its original triangulated source planes. Missing source quads are excluded, fractional predecessor boundary nodes and exact inherited heights are retained when compatible with the 0.12 m source displacement limit. The producer reports absent, held, inherited, generated, partial, exact and partial seam categories independently. A missing edge is never counted as a full seam. Indexed geometry is stored in a random access pack with per-cell offsets and digests. A separate verifier reconstructs source-half coverage, upward orientation, overlap, actual topology, source height deviation, immutable predecessor bytes and the complete seam ledger. The producer and verifier are exercised by synthetic tests before processing retained inputs.
+
+This is terrain geometry, not a road/building compiler or runtime world lease. No claim that the whole footprint is surveyed land or playable. No default activation, device acceptance or IPA. Actual regional output counts must come from the successful producer and independent verifier, not the nominal 2304 requested cells.
