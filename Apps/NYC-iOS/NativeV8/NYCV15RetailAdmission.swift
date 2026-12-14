@@ -89,10 +89,11 @@ struct V15RetailSession {
     private(set) var context:V15RetailStockContext = .pavilion
     var station:V15RetailStation?{lease?.station}
     mutating func observe(_ value:V15RetailObservation){
+        let priorEpoch=admission.observation?.epoch ?? lease?.epoch
         guard admission.observe(value) else{return}
         if admission.lease != lease{lease=nil}
         // Leaving the actual retail room drops unpaid basket items.
-        if value.room != 2 || value.layout != 15 || value.context.outlet != context.outlet{cart.clear()}
+        if value.room != 2 || value.layout != 15 || !value.sourceReady || value.context != context || (priorEpoch != nil && priorEpoch != value.epoch){cart.clear()}
         context=value.context
     }
     func available(now:Double,eligible:Bool)->V15RetailStation?{
