@@ -16,13 +16,17 @@ struct V15PlayUITestScreen:View{
     @State private var controller=false
     @State private var pulse=V15TourPadPulse()
     @State private var closed=false
+    private var reducedCatalog:Bool{ProcessInfo.processInfo.arguments.contains("--nyc-v15-activity-ui-reduced")}
     private let landmarks=[
         V13Landmark(id:"alpha",x:0,z:0),
         V13Landmark(id:"beta",x:250,z:0),
         V13Landmark(id:"gamma",x:500,z:0)
     ]
     private var status:String{
-        guard let s=model.snapshot else{return "loading"}
+        if let proposal=model.recoveryProposal{
+            return "protected credits=\(proposal.balance) visits=\(proposal.visits) completed=\(proposal.completedTours)"
+        }
+        guard let s=model.snapshot else{return model.error == nil ? "loading":"protected error"}
         let p=s.profile
         let route=p.currentTour == nil ? "idle":s.isReplay ? "revisit":"first"
         return "route=\(route) paused=\(s.isSuspended) credits=\(p.balance) visits=\(p.visits) records=\(p.recordedTours.count) completed=\(p.completedTours)"
@@ -58,7 +62,7 @@ struct V15PlayUITestScreen:View{
             }
         }
         .onAppear{
-            if let id=Self.fixtureID{model.configureSimulatorFixture(landmarks:landmarks,id:id)}
+            if let id=Self.fixtureID{model.configureSimulatorFixture(landmarks:reducedCatalog ? Array(landmarks.prefix(1)):landmarks,id:id)}
         }
     }
 }
