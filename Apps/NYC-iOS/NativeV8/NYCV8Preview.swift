@@ -3885,7 +3885,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     guard journal.accepts(frameEpoch) else{return nil}
                     return journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
                 }){model.journal.record("v15Parking",$0)}
-        }catch{parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","frame preparation rejected: \(error)");return}
+        }catch{
+            // Preparation has not encoded any parking draw. Quarantine
+            // this optional lane and continue the mandatory city command.
+            parkingRenderLane.suspend(now:now)
+            model.journal.record("v15Parking","frame preparation rejected: \(error)")
+            parkingFrame=nil
+        }
         var parkingShadowError:String?
         var pilotShadowError:String?,trafficShadowError:String?
         let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = {e in
