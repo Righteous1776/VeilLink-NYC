@@ -79,9 +79,13 @@ check(low.count==8 && low.triangles==14392,"qualified LOD2 fallback")
 let none=owner.prepare(inputs:inputs,records:[0:records[0]!],observerX:0,observerZ:0,dt:0)
 check(none.count==0,"mandatory low tier absent")
 for i in 0..<1200{
-    let actor=(1...32).map{j in
-        input(UInt32(j),x:Double((j*7+i)%250)/10,speed:i%4==0 ? 1.2:0,
-              distance:Double(i)/60,ground:Double(j)*0.05,transit:j%11==0)
+    var actor=[V15WalkerPresentationInput]()
+    for j in 1...32{
+        let x=Double((j*7+i)%250)/10
+        let speed:Double=i%4==0 ? 1.2:0
+        let distance=Double(i)/60
+        let ground=Double(j)*0.05
+        actor.append(input(UInt32(j),x:x,speed:speed,distance:distance,ground:ground,transit:j%11==0))
     }
     let result=owner.prepare(inputs:actor,records:records,observerX:0,observerZ:0,dt:1.0/60)
     check(result.valid(records:records),"continuous actor batch")
