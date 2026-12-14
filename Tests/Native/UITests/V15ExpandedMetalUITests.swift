@@ -78,10 +78,13 @@ final class V15ExpandedMetalUITests:XCTestCase{
     func testExpandedOriginalFacadeContinuousWalk()throws{
         try verifyFacade(walking:true)
     }
-    private func verifyFacade(walking:Bool)throws{
+    func testExpandedFacadePublicationRollbackAndRetry()throws{
+        try verifyFacade(walking:false,rollback:true)
+    }
+    private func verifyFacade(walking:Bool,rollback:Bool=false)throws{
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-facades"]+(walking ? ["--nyc-v15-expanded-metal-walk"]:[])
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-facades"]+(walking ? ["--nyc-v15-expanded-metal-walk"]:[])+(rollback ? ["--nyc-v15-expanded-metal-rollback"]:[])
         app.launch()
         let status=app.staticTexts["v15-expanded-status"]
         XCTAssertTrue(status.waitForExistence(timeout:30))
@@ -97,14 +100,29 @@ final class V15ExpandedMetalUITests:XCTestCase{
         XCTAssertGreaterThan(v[1],0);XCTAssertGreaterThan(v[2],0);XCTAssertGreaterThan(v[3],0)
         XCTAssertLessThanOrEqual(v[4],256*1024);XCTAssertEqual(v[5],1)
         XCTAssertTrue(app.staticTexts["v15-expanded-center"].label.contains("Center 0,0 · Cells 9"))
+        let geometry=try XCTUnwrap(app.staticTexts["v15-expanded-geometry"].value as? String)
+        let drawn=try geometry.split(separator:",").map{try XCTUnwrap(Int($0),geometry)}
+        XCTAssertEqual(drawn.count,5)
+        XCTAssertGreaterThan(drawn[0],0);XCTAssertGreaterThan(drawn[1],0)
+        XCTAssertEqual(drawn[2],v[2]);XCTAssertEqual(drawn[3],v[0]*12)
+        XCTAssertEqual(drawn[4],drawn.prefix(4).reduce(0,+))
+        if rollback{
+            XCTAssertEqual(app.staticTexts["v15-expanded-rollback"].value as? String,"1")
+            let transfer=try XCTUnwrap(app.staticTexts["v15-expanded-transfer"].value as? String)
+            let counts=try transfer.split(separator:",").map{try XCTUnwrap(Int($0))}
+            XCTAssertEqual(counts.count,3)
+            XCTAssertEqual(counts[0]-counts[1],9)
+            XCTAssertEqual(counts[2],1)
+        }
         if walking{
             let walk=try XCTUnwrap(app.staticTexts["v15-expanded-walk"].value as? String)
             let values=try walk.split(separator:",").map{try XCTUnwrap(Int($0))}
             XCTAssertEqual(values.count,3);XCTAssertGreaterThanOrEqual(values[0],431900)
             XCTAssertGreaterThan(values[1],6000);XCTAssertLessThanOrEqual(values[2],350001)
         }
-        print("EXPANDED ORIGINAL FACADE METAL PASS walking=\(walking) "+raw)
+        print("EXPANDED ORIGINAL FACADE METAL PASS walking=\(walking) rollback=\(rollback) "+raw+" census="+geometry)
         let shot=XCTAttachment(screenshot:app.screenshot())
-        shot.name=walking ? "ExpandedOriginalFacadeContinuousWalk":"ExpandedOriginalFacadeRoundtrip";shot.lifetime = .keepAlways;add(shot)
+        shot.name=rollback ? "ExpandedFacadePublicationRollback":(walking ? "ExpandedOriginalFacadeContinuousWalk":"ExpandedOriginalFacadeRoundtrip")
+        shot.lifetime = .keepAlways;add(shot)
     }
 }

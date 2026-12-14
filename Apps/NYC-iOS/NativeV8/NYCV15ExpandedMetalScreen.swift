@@ -7,7 +7,7 @@ import SwiftUI
 /// Isolated candidate lab. A single serial worker owns every native cell
 /// and GPU command. No live actor, save, input or parking authority.
 private final class V15ExpandedMetalLab{
-    enum Fault:Error{case device,buffer,budget,identity,native,frame,route}
+    enum Fault:Error{case device,buffer,budget,identity,native,frame,route,injectedPublication}
     struct Snapshot{
         let center:V8CellID
         let cells,triangles,contacts,gpuBytes,nativeBytes,peak,frames,installed,retired:Int
@@ -15,7 +15,17 @@ private final class V15ExpandedMetalLab{
         let walkingTicks,walkedMillimeters,maxStepMicrometers:Int
         let facadeInstances,facadeBytes,padFaces,excludedFaces,facadeOverlap:Int
         let facadePixelsChanged:Bool
+        let census:DrawCensus
+        let rollbackChecks:Int
         let image:UIImage
+    }
+    struct DrawCensus{
+        var context=0,roads=0,foundation=0,facades=0
+        var total:Int{context+roads+foundation+facades}
+    }
+    private struct RenderedFrame{
+        let image:UIImage
+        let census:DrawCensus
     }
     private struct Page{
         let vertex,index,face,material:MTLBuffer
@@ -53,6 +63,7 @@ private final class V15ExpandedMetalLab{
     private var center=V8CellID(x:0,z:0)
     private var peak=0,frames=0,installed=0,retired=0
     private var outerVisited=false
+    private var rollbackChecks=0
     private var walkingTicks=0,walked=0.0,maxStep=0.0
     private var lastHeight:Double?
     private let continuousWalk:Bool
@@ -209,7 +220,7 @@ private final class V15ExpandedMetalLab{
     /// Wait only in this independent diagnostic worker. A completion fence
     /// covers all previous draws before a later transaction can retire them.
     private func render(_ cells:[V8CellID:Cell],position:SIMD3<Double>,
-                        presentation:FacadeGPU?=nil,drawFacades:Bool=true)throws->UIImage{
+                        presentation:FacadeGPU?=nil,drawFacades:Bool=true)throws->RenderedFrame{
         guard cells.count==9,let cmd=queue.makeCommandBuffer() else{throw Fault.frame}
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=colorTexture;p.colorAttachments[0].loadAction = .clear
@@ -218,6 +229,9 @@ private final class V15ExpandedMetalLab{
         p.depthAttachment.texture=depthTexture;p.depthAttachment.loadAction = .clear
         p.depthAttachment.storeAction = .dontCare;p.depthAttachment.clearDepth=1
         guard let enc=cmd.makeRenderCommandEncoder(descriptor:p) else{throw Fault.frame}
+        var encodingEnded=false
+        defer{if !encodingEnded{enc.endEncoding()}}
+        var census=DrawCensus()
         enc.setDepthStencilState(depth);enc.setCullMode(.none)
         let matrix=camera()
         for id in cells.keys.sorted(by:V15ExpandedRuntimeSource.order){
@@ -227,11 +241,16 @@ private final class V15ExpandedMetalLab{
             enc.setRenderPipelineState(flatPipeline)
             enc.setVertexBytes(&u,length:MemoryLayout<FlatUniform>.stride,index:1)
             c.context.draw(encoder:enc)
+            census.context+=c.context.triangles
             if let presentation{
-                guard let spans=presentation.plan.padRuns[id],
-                      try c.foundation.draw(encoder:enc,spans:spans)==spans.reduce(0,{$0+$1.count})
-                else{enc.endEncoding();throw Fault.identity}
-            }else{c.foundation.draw(encoder:enc)}
+                guard let spans=presentation.plan.padRuns[id] else{throw Fault.identity}
+                let drawn=try c.foundation.draw(encoder:enc,spans:spans)
+                guard drawn==spans.reduce(0,{$0+$1.count}) else{throw Fault.identity}
+                census.foundation+=drawn
+            }else{
+                c.foundation.draw(encoder:enc)
+                census.foundation+=c.foundation.triangles
+            }
             var translation=matrix_identity_float4x4;translation.columns.3=SIMD4(origin.x,origin.y,origin.z,1)
             var m=matrix*translation
             enc.setRenderPipelineState(roadPipeline)
@@ -240,17 +259,27 @@ private final class V15ExpandedMetalLab{
                 enc.setVertexBuffer(page.vertex,offset:0,index:0);enc.setVertexBuffer(page.index,offset:0,index:2)
                 enc.setVertexBuffer(page.face,offset:0,index:3);enc.setFragmentBuffer(page.material,offset:0,index:0)
                 enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:page.triangles*3)
+                census.roads+=page.triangles
             }
         }
         if drawFacades,let presentation,let buffer=presentation.buffer{
-            guard let pipeline=facadePipeline else{enc.endEncoding();throw Fault.identity}
+            guard let pipeline=facadePipeline else{throw Fault.identity}
             var u=FlatUniform(matrix:matrix,origin:SIMD4(Float(-position.x),Float(-position.y),Float(-position.z),0))
             enc.setRenderPipelineState(pipeline)
             enc.setVertexBuffer(buffer,offset:0,index:0)
             enc.setVertexBytes(&u,length:MemoryLayout<FlatUniform>.stride,index:1)
             enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:presentation.plan.buildingIDs.count)
+            census.facades+=presentation.plan.buildingIDs.count*12
         }
-        enc.endEncoding();cmd.commit();cmd.waitUntilCompleted()
+        let expectedFoundation=presentation.map{$0.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count}}
+            ?? cells.values.reduce(0){$0+$1.foundation.triangles}
+        let expectedFacades=drawFacades ? (presentation?.plan.buildingIDs.count ?? 0)*12:0
+        guard census.context==cells.values.reduce(0,{$0+$1.context.triangles}),
+              census.roads==cells.values.reduce(0,{$0+$1.pages.reduce(0){$0+$1.triangles}}),
+              census.foundation==expectedFoundation,census.facades==expectedFacades,
+              census.total>0 else{throw Fault.identity}
+        enc.endEncoding();encodingEnded=true
+        cmd.commit();cmd.waitUntilCompleted()
         guard cmd.status == .completed else{throw Fault.frame}
         var pixels=Data(count:width*height*4)
         pixels.withUnsafeMutableBytes{(raw:UnsafeMutableRawBufferPointer) in
@@ -267,21 +296,21 @@ private final class V15ExpandedMetalLab{
               let image=CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,
                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:[.byteOrder32Little,CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedFirst.rawValue)],
                 provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{throw Fault.frame}
-        return UIImage(cgImage:image)
+        return RenderedFrame(image:UIImage(cgImage:image),census:census)
     }
-    private func snapshot(_ image:UIImage)->Snapshot{
+    private func snapshot(_ frame:RenderedFrame)->Snapshot{
         let instances=facade?.plan.buildingIDs.count ?? 0
         let pads=facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count} ?? 0
         let excluded=facade == nil ? 0:resident.values.reduce(0){$0+$1.foundation.triangles}-pads
-        let drawFaces=resident.values.reduce(0){$0+$1.triangles}-excluded+instances*12
-        return Snapshot(center:center,cells:resident.count,triangles:drawFaces,
+        return Snapshot(center:center,cells:resident.count,triangles:frame.census.total,
             contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes}+(facade?.bytes ?? 0),
             nativeBytes:resident.values.reduce(0){$0+$1.nativeBytes},peak:peak,frames:frames,installed:installed,
             retired:retired,outerVisited:outerVisited,walkingTicks:walkingTicks,
             walkedMillimeters:Int((walked*1000).rounded()),maxStepMicrometers:Int((maxStep*1000000).rounded()),
             facadeInstances:instances,facadeBytes:facade?.bytes ?? 0,
             padFaces:pads,excludedFaces:excluded,
-            facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,image:image)
+            facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,
+            census:frame.census,rollbackChecks:rollbackChecks,image:frame.image)
     }
 
     func start()throws->Snapshot{
@@ -304,14 +333,14 @@ private final class V15ExpandedMetalLab{
             pos = .init(5,y,50);lastHeight=y
         }else{pos=try probe(center,in:w)}
         let proposedFacade=try stageFacade(staged,center:center)
-        let image:UIImage
+        let image:RenderedFrame
         if let proposedFacade{
             // Keep readback scratch scoped to this diagnostic comparison.
             // The result is also the frame published by start().
             image=try autoreleasepool{
                 let baseline=try render(staged,position:pos,presentation:proposedFacade,drawFacades:false)
                 let rendered=try render(staged,position:pos,presentation:proposedFacade)
-                guard let a=baseline.cgImage?.dataProvider?.data,let b=rendered.cgImage?.dataProvider?.data,
+                guard let a=baseline.image.cgImage?.dataProvider?.data,let b=rendered.image.cgImage?.dataProvider?.data,
                       !CFEqual(a,b) else{throw Fault.frame}
                 facadePixelsChanged=true
                 return rendered
@@ -374,7 +403,8 @@ private final class V15ExpandedMetalLab{
         throw Fault.route
     }
 
-    func advance(to next:V8CellID,observer:SIMD3<Double>?=nil)throws->Snapshot{
+    func advance(to next:V8CellID,observer:SIMD3<Double>?=nil,
+                 injectPublicationFailure:Bool=false)throws->Snapshot{
         if continuousWalk{
             guard let observer,observerCell(observer)==next,observerCell(try livePosition())==next else{throw Fault.route}
         }else if observer != nil{throw Fault.route}
@@ -407,12 +437,59 @@ private final class V15ExpandedMetalLab{
                   abs(pos.z-observer.z)<0.000001 else{throw Fault.native}
         }else{pos=try probe(next,in:world)}
         let image=try render(proposed,position:pos,presentation:proposedFacade)
+        // Diagnostic fault injection after actual GPU completion but before
+        // retiring the old halo or publishing any new counters or image.
+        if injectPublicationFailure{throw Fault.injectedPublication}
         for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
         resident=proposed;facade=proposedFacade;center=next;installed+=plan.load.count;retired+=plan.retire.count;frames+=1
         outerVisited=outerVisited || abs(next.x)>3 || next.z < -3
         peak=max(peak,plan.modeledPeak)
         committed=true
         return snapshot(image)
+    }
+
+    /// Exercise the actual transaction rollback, not a mocked scheduler.
+    /// The old physics cells, visual identity, and publication counters
+    /// must remain unchanged after a fully drawn but uncommitted arrival.
+    func verifyRollback(to next:V8CellID)throws{
+        guard !continuousWalk,ownership != nil else{throw Fault.route}
+        let oldCenter=center,oldIDs=Set(resident.keys)
+        let oldFacade=facade?.plan.buildingIDs
+        let oldFrames=frames,oldInstalled=installed,oldRetired=retired
+        let oldBytes=bytes,oldOuter=outerVisited
+        let plan=try source.transition(from:center,to:next,active:oldIDs,observedBytes:bytes)
+        guard !plan.load.isEmpty,!plan.retire.isEmpty else{throw Fault.route}
+        var oldNative=[V8CellID:Int]()
+        for id in oldIDs{
+            let r=nyc_world_physics_memory(world,id.x,id.z)
+            guard let cell=resident[id],r.present != 0,
+                  r.groundCount==UInt32(cell.contactCount) else{throw Fault.native}
+            oldNative[id]=Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+        }
+        for id in plan.load{
+            guard nyc_world_physics_memory(world,id.x,id.z).present==0 else{throw Fault.native}
+        }
+        do{
+            _=try advance(to:next,injectPublicationFailure:true)
+            throw Fault.identity
+        }catch Fault.injectedPublication{
+            // The defer in advance has already removed all arrivals.
+        }
+        guard center==oldCenter,Set(resident.keys)==oldIDs,
+              facade?.plan.buildingIDs==oldFacade,frames==oldFrames,
+              installed==oldInstalled,retired==oldRetired,
+              bytes==oldBytes,outerVisited==oldOuter else{throw Fault.identity}
+        for id in oldIDs{
+            let r=nyc_world_physics_memory(world,id.x,id.z)
+            guard let cell=resident[id],r.present != 0,
+                  r.groundCount==UInt32(cell.contactCount),
+                  oldNative[id]==Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+            else{throw Fault.native}
+        }
+        for id in plan.load{
+            guard nyc_world_physics_memory(world,id.x,id.z).present==0 else{throw Fault.native}
+        }
+        rollbackChecks+=1
     }
 
     /// Select a reachable outer center by shortest cardinal candidate path.
@@ -465,6 +542,10 @@ private final class V15ExpandedLabModel:ObservableObject{
                     return
                 }
                 let path=try lab.outerRoute()
+                if ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-rollback"){
+                    guard facades,let first=path.dropFirst().first else{throw V15ExpandedMetalLab.Fault.route}
+                    try lab.verifyRollback(to:first)
+                }
                 for target in path.dropFirst(){
                     let s=try lab.advance(to:target)
                     DispatchQueue.main.async{self.snapshot=s;self.status="Expanded halo rendered"}
@@ -497,7 +578,13 @@ struct V15ExpandedMetalScreen:View{
                         .accessibilityValue(Text(verbatim:"\(s.gpuBytes),\(s.nativeBytes),\(s.peak)"))
                         .accessibilityIdentifier("v15-expanded-memory")
                     Text(verbatim:"Triangles \(s.triangles) · Contact \(s.contacts)")
+                        .accessibilityValue(Text(verbatim:"\(s.census.context),\(s.census.roads),\(s.census.foundation),\(s.census.facades),\(s.triangles)"))
                         .accessibilityIdentifier("v15-expanded-geometry")
+                    if s.rollbackChecks>0{
+                        Text(verbatim:"Publication rollbacks verified: \(s.rollbackChecks)")
+                            .accessibilityValue(Text(verbatim:"\(s.rollbackChecks)"))
+                            .accessibilityIdentifier("v15-expanded-rollback")
+                    }
                     Text(verbatim:"Installed \(s.installed) · Retired \(s.retired) · Outer \(s.outerVisited ? 1:0)")
                         .accessibilityValue(Text(verbatim:"\(s.installed),\(s.retired),\(s.outerVisited ? 1:0)"))
                         .accessibilityIdentifier("v15-expanded-transfer")
