@@ -102,6 +102,11 @@ def workflow_contract(root=ROOT):
     check("verify-v15-parking-bundle.py" not in wf and "V15ParkingMetal" not in wf,"foreign package validator")
     check("artifact-ids: 16715088560" in wf and "run-id: 49208782548" in wf and
           "path: Build/NativeWorld/V15PickupReview" in wf,"artifact routing")
+    check("artifact-ids: 16611722239" in wf and "run-id: 48962103468" in wf and
+          "path: Build/NativeWorld/V15RoadRuntime" in wf and
+          "verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime 48962103468" in wf and
+          "V15RoadRuntimePack.open" in screen and "coexist=20295432 fleet=4" in test,
+          "qualified road renderer coexistence contract")
     selector=re.findall(r"-only-testing:NYCV10UITests/([^\s]+)",wf)
     check(selector==["V15PickupPixelUITests/testIntactPickupPixels"] and
           "class V15PickupPixelUITests" in test and "func testIntactPickupPixels()" in test,"XCTest selector")

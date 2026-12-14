@@ -35,12 +35,30 @@ enum V15PickupPixelRegression{
     private static func require(_ ok:Bool,_ label:String)throws{
         if !ok{throw Fault.receipt(label)}
     }
+    static let coexistResident=20295432
+    static let qualifiedRoadResident=2503400
     static func run(root:URL)throws->[ResultRow]{
         guard enabled,let device=MTLCreateSystemDefaultDevice(),let library=device.makeDefaultLibrary(),
               let queue=device.makeCommandQueue() else{throw Fault.device}
         // Reserve before reading, hashing or decoding the candidate.
         // This instance remains diagnostic-only; no live road mask changes.
         let ledger=V12ResourceAuthority()
+        // Instantiate the same four renderers as the production low-LOD
+        // path, with the production source pins and budget, not mock buffers.
+        let fleet=V15RoadRuntimePack.open(directory:root.deletingLastPathComponent(),
+            device:device,library:library,depth:.depth32Float,
+            requested:V15RoadRuntimePack.qualifiedMask,reserve:{bytes in
+                ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            },notice:{print("V15_PICKUP_COEXIST_FLEET",$0)})
+        try require(Set(fleet.keys)==Set([UInt32(1),2,3,4]),"actual qualified renderer inventory")
+        let fleetBytes=fleet.values.reduce(0){$0+$1.renderer.residentBytes}
+        let fleetTracked=fleet.keys.sorted().flatMap{fleet[$0]!.renderer.trackedResources}
+        try require(fleetBytes==qualifiedRoadResident &&
+                    fleetTracked.reduce(0){$0+$1.bytes}==fleetBytes,"actual fleet resource census")
+        ledger.updateTrackedGPUResident(fleetTracked)
+        defer{ledger.updateTrackedGPUResident([])}
+        // The existing GPU objects stay alive during the entire pickup load
+        // and all eight frames. The reservation counts only new load bytes.
         guard let finishLoad=ledger.reserveAllocation(bytes:V15PickupReviewPack.loadReservation,
                 headroom:UInt64(os_proc_available_memory())) else{
             throw Fault.receipt("diagnostic load headroom")
@@ -59,28 +77,37 @@ enum V15PickupPixelRegression{
         }
         let tracked=renderer.trackedResources
         try require(tracked.reduce(0){$0+$1.bytes}==budget.rendererBytes,"actual renderer resource census")
-        ledger.updateTrackedGPUResident(tracked)
-        defer{ledger.updateTrackedGPUResident([])}
+        let combined=fleetTracked+tracked
+        try require(combined.reduce(0){$0+$1.bytes}==coexistResident,"combined renderer resource census")
+        ledger.updateTrackedGPUResident(combined)
+        try require(ledger.snapshot().trackedGPUResidentBytes==coexistResident,"actual shared ledger census")
+        defer{ledger.updateTrackedGPUResident(fleetTracked)}
         var rows=[ResultRow]()
         for yaw:Float in [0.45,2.15]{
             for steering in [-0.48,0.0,0.48]{
                 rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:steering,
-                    budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:0.9))
+                    budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:0.9,coResident:fleetTracked))
             }
         }
         // Isolate wheel roll from steering: the two neutral-steer views
         // above are the matched reference frames for these extra samples.
         for yaw:Float in [0.45,2.15]{
             rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:0,
-                budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:2.1))
+                budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:2.1,coResident:fleetTracked))
         }
         let census=ledger.snapshot()
         try require(census.leases==0 && census.allocationTickets==0 && census.allocationReservedBytes==0 &&
-                    census.trackedGPUInFlightBytes==0 && census.trackedGPUResidentBytes==resident &&
+                    census.trackedGPUInFlightBytes==0 && census.trackedGPUResidentBytes==coexistResident &&
                     census.trackedGPURetiredBytes==0 && census.allocationDenied==0 && census.duplicateReleases==0,
                     "diagnostic resource fence balance")
+        ledger.updateTrackedGPUResident(fleetTracked)
+        try require(ledger.snapshot().trackedGPUResidentBytes==qualifiedRoadResident,
+                    "pickup retirement preserves fleet accounting")
         ledger.updateTrackedGPUResident([])
         try require(ledger.snapshot().trackedGPUResidentBytes==0,"diagnostic retirement")
+        // Keep all renderer objects live through the retirement checks.
+        withExtendedLifetime(fleet){}
+        print("V15_PICKUP_ACTUAL_COEXISTENCE",fleetBytes,resident,coexistResident,"balanced")
         print("V15_PICKUP_RESOURCE_LEDGER",budget.rendererBytes,budget.uploadScratchBytes,budget.loadReservation,
               budget.frameBytes,budget.modeledPeak,census.peakAllocationReservedBytes ?? -1,"balanced")
         try require(rows.count==8 && rows.reduce(0){$0+$1.triangles}==145400,"draw census")
@@ -105,7 +132,8 @@ enum V15PickupPixelRegression{
 
     private static func render(renderer:V14VehicleCandidateRenderer,
                                device:MTLDevice,queue:MTLCommandQueue,yaw:Float,steering:Double,
-                               budget:V15PickupReviewBudget,ledger:V12ResourceAuthority,frameID:UInt64,wheelPhase:Double)throws->ResultRow {
+                               budget:V15PickupReviewBudget,ledger:V12ResourceAuthority,frameID:UInt64,wheelPhase:Double,
+                               coResident:[V12ResourceAuthority.TrackedGPUResource])throws->ResultRow {
         let overrides=try renderer.roadWheelOverrides(steering:steering,wheel:wheelPhase)
         guard let finish=ledger.reserveAllocation(bytes:budget.frameBytes,headroom:UInt64(os_proc_available_memory())) else{
             throw Fault.receipt("frame target headroom")
@@ -125,8 +153,8 @@ enum V15PickupPixelRegression{
             .init(object:read as AnyObject,bytes:budget.readbackBytes)
         ]
         try require(read.length==budget.readbackBytes,"readback buffer extent")
-        ledger.updateTrackedGPUResident(rendererResources+targets)
-        defer{ledger.updateTrackedGPUResident(rendererResources)}
+        ledger.updateTrackedGPUResident(coResident+rendererResources+targets)
+        defer{ledger.updateTrackedGPUResident(coResident+rendererResources)}
         guard ledger.admit(id:frameID,epoch:1,bytes:budget.rendererBytes+budget.frameBytes,tracked:rendererResources+targets)
         else{throw Fault.receipt("diagnostic GPU frame lease")}
         defer{_ = ledger.release(id:frameID,epoch:1)}
@@ -271,7 +299,7 @@ struct V15PickupPixelTestScreen:View{
                         for r in rendered{
                             print("V15_PICKUP_GPU_PIXELS",r.yaw,r.steering,r.wheelPhase,r.triangles,r.coverage,r.distinctColors,r.digest,r.gpuMilliseconds)
                         }
-                        status="PASS views=8 triangles=145400 resident=17792032 minPixels=\(rendered.map(\.coverage).min() ?? 0)"
+                        status="PASS views=8 triangles=145400 resident=17792032 coexist=20295432 fleet=4 minPixels=\(rendered.map(\.coverage).min() ?? 0)"
                     case .failure(let error):status="FAIL "+String(describing:error)
                     }
                 }

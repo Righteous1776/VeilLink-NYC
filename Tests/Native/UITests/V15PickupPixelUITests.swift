@@ -11,7 +11,7 @@ final class V15PickupPixelUITests:XCTestCase{
         let label=result.label
         let text=XCTAttachment(string:label)
         text.name="V15 pickup actual GPU receipt";text.lifetime = .keepAlways;add(text)
-        XCTAssertTrue(label.hasPrefix("PASS views=8 triangles=145400 resident=17792032"),label)
+        XCTAssertTrue(label.hasPrefix("PASS views=8 triangles=145400 resident=17792032 coexist=20295432 fleet=4"),label)
         guard label.hasPrefix("PASS") else{return}
         let index=app.staticTexts["nyc.pickup.viewIndex"]
         let digest=app.staticTexts["nyc.pickup.viewDigest"]
