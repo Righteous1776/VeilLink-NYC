@@ -208,6 +208,9 @@ struct V15JourneyPanel: View {
                     }.buttonStyle(V10HUDButtonStyle()).accessibilityIdentifier("nyc.map.journey.confirm")
                 }
             }
+            if !value.ledger.receipts.isEmpty{
+                V15JourneyReceiptCard(ledger:value.ledger,plan:value.plan,chinese:chinese,street:street)
+            }
             Button(action:cancel){
                 Text(value.phase == .completed ? tr("Close completed guide","关闭已完成导览"):tr("Cancel guide","取消导览"))
                     .frame(maxWidth:.infinity,minHeight:44)
@@ -387,5 +390,91 @@ private struct V15TransitObservationCard: View {
         .padding(5)
         .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:4))
         .accessibilityIdentifier("nyc.map.journey.live.bus.\(bus.id)")
+    }
+}
+
+
+/// Completion evidence is visibly separated from route guide progress.
+private struct V15JourneyReceiptCard:View{
+    let ledger:V15JourneyReceiptLedger
+    let plan:V15JourneyPlan
+    let chinese:Bool
+    let street:(SIMD2<Double>)->String
+    @State private var expanded=false
+
+    private func tr(_ en:String,_ zh:String)->String{chinese ? zh:en}
+    private func method(_ value:V15JourneyLegReceipt.Method)->String{
+        switch value{
+        case .nativePassenger:return tr("Native ride confirmed","原生乘车确认")
+        case .walkingConfirmation:return tr("Walk arrival confirmed","步行抵达确认")
+        case .legacyUnknown:return tr("Legacy guide completion","旧版导览完成")
+        }
+    }
+    private func icon(_ value:V15JourneyLegReceipt.Method)->String{
+        switch value{
+        case .nativePassenger:return "bus.fill"
+        case .walkingConfirmation:return "figure.walk"
+        case .legacyUnknown:return "archivebox"
+        }
+    }
+    private func distance(_ value:Double)->String{
+        guard value.isFinite,value>=0,value<=2_000_000 else{return "—"}
+        return value>=1000 ? String(format:"%.1f km",value/1000):"\(Int(value.rounded())) m"
+    }
+
+    var body:some View{
+        VStack(alignment:.leading,spacing:6){
+            Button{expanded.toggle()}label:{
+                HStack{
+                    Label(tr("Journey receipts","行程凭证"),systemImage:"checkmark.seal")
+                        .font(.caption.bold())
+                    Spacer()
+                    Text("\(ledger.receipts.count)/\(plan.legs.count)")
+                        .font(.caption.monospacedDigit())
+                    Image(systemName:expanded ? "chevron.up":"chevron.down").font(.caption2)
+                }.frame(minHeight:28)
+            }.buttonStyle(.plain)
+                .accessibilityIdentifier("nyc.map.journey.receipts")
+            HStack(spacing:5){
+                counter(tr("Rides","乘车"),ledger.nativeCount,icon:"bus.fill")
+                counter(tr("Walk","步行"),ledger.walkingCount,icon:"figure.walk")
+                counter(tr("Legacy","旧版"),ledger.unknownCount,icon:"archivebox")
+            }
+            if ledger.nativeCount>0{
+                Text(tr("Nominal completed bus line distance","已确认乘车线路名义距离")+" · "+
+                    distance(ledger.nominalPassengerRouteMeters))
+                    .font(.caption2).foregroundColor(.mint)
+            }
+            if expanded{
+                ForEach(ledger.receipts){row in
+                    VStack(alignment:.leading,spacing:3){
+                        Label(method(row.method),systemImage:icon(row.method)).font(.caption2.bold())
+                        if plan.legs.indices.contains(row.index){
+                            let leg=plan.legs[row.index]
+                            Text(street(leg.origin.position)+" → "+street(leg.destination.position))
+                                .font(.caption2).lineLimit(2)
+                        }
+                        if let bus=row.bus{
+                            Text(tr("Observed vehicle","观测车辆")+" #\(bus)")
+                                .font(.caption2.monospacedDigit())
+                        }
+                    }.padding(5)
+                        .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:5))
+                        .accessibilityIdentifier("nyc.map.journey.receipt.\(row.index)")
+                }
+                Text(tr("Line distance is nominal, not measured wheel travel. Walking and old records are not counted as rides.",
+                        "线路距离为名义距离，并非实际车轮里程。步行与旧版记录不计作乘车。"))
+                    .font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+            }
+        }
+        .padding(7)
+        .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
+    }
+
+    private func counter(_ title:String,_ count:Int,icon:String)->some View{
+        VStack(alignment:.leading,spacing:2){
+            Label(String(count),systemImage:icon).font(.caption.bold()).monospacedDigit()
+            Text(title).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+        }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }

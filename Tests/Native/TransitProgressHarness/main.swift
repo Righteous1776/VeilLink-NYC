@@ -135,3 +135,83 @@ _=stale.observe(epoch:7,frame:2,position:origin,mode:"busPassenger",indoors:fals
 precondition(!stale.observe(epoch:7,frame:1,position:arrival,mode:"walk",indoors:false,speed:0,passenger:evidence(.exited,terminal:true)))
 precondition(stale.riding)
 print("V15 passenger journey bridge: exact lease, directed route, terminal exit, stale receipt, recovery and two-leg transfer PASS")
+
+
+// Native rides and explicitly walked guide legs have different durable
+// receipts. Restore must never promote an old guide completion to a ride.
+precondition(progress.ledger.walkingCount==2 && progress.ledger.nativeCount==0)
+precondition(progress.ledger.nominalPassengerRouteMeters==0)
+precondition(passenger.ledger.nativeCount==2 && passenger.ledger.walkingCount==0)
+precondition(passenger.ledger.receipts.map(\.index)==[0,1])
+precondition(passenger.ledger.receipts[0].boardingFrame==2)
+precondition(passenger.ledger.receipts[0].arrivalFrame==5)
+precondition(passenger.ledger.receipts[1].boardingFrame==7)
+precondition(passenger.ledger.receipts[1].arrivalFrame==8)
+precondition(passenger.ledger.nominalPassengerRouteMeters==plan.roadMeters)
+let rideReceipts=V15JourneySaved(passenger)
+precondition(rideReceipts.valid)
+let encodedRideReceipts=try JSONEncoder().encode(rideReceipts)
+let decodedRideReceipts=try JSONDecoder().decode(V15JourneySaved.self,from:encodedRideReceipts)
+precondition(decodedRideReceipts.resolve(network)?.ledger==passenger.ledger)
+precondition(decodedRideReceipts.resolve(network)?.riding==false)
+var legacyDocument=try JSONSerialization.jsonObject(with:encodedRideReceipts) as! [String:Any]
+legacyDocument.removeValue(forKey:"receiptLedger")
+let legacyJourney=try JSONDecoder().decode(V15JourneySaved.self,
+    from:JSONSerialization.data(withJSONObject:legacyDocument))
+let legacyResult=legacyJourney.resolve(network)!
+precondition(legacyResult.ledger.unknownCount==2 && legacyResult.ledger.nativeCount==0)
+precondition(legacyResult.ledger.nominalPassengerRouteMeters==0)
+precondition(V15JourneySaved(legacyResult).valid)
+precondition(rideSave.resolve(network)?.ledger.receipts.isEmpty==true)
+precondition(epochChanged.ledger.nativeCount==0)
+precondition(noBoard.ledger.nativeCount==0)
+precondition(wrongStop.ledger.nativeCount==0)
+precondition(stale.ledger.nativeCount==0)
+
+func corruptReceipt(index:Int,mutate:(inout [String:Any])->Void)throws->V15JourneySaved{
+    var value=try JSONSerialization.jsonObject(with:encodedRideReceipts) as! [String:Any]
+    var ledger=value["receiptLedger"] as! [String:Any]
+    var rows=ledger["receipts"] as! [[String:Any]]
+    mutate(&rows[index])
+    ledger["receipts"]=rows
+    value["receiptLedger"]=ledger
+    return try JSONDecoder().decode(V15JourneySaved.self,from:JSONSerialization.data(withJSONObject:value))
+}
+let malformedReceipts=[
+    try corruptReceipt(index:0){$0["index"]=1},
+    try corruptReceipt(index:0){$0["originLane"]=99},
+    try corruptReceipt(index:0){$0["reversed"]=true},
+    try corruptReceipt(index:0){$0["service"]=999},
+    try corruptReceipt(index:0){$0["nominalRouteMeters"]=1},
+    try corruptReceipt(index:0){$0["boardingFrame"]=5},
+    try corruptReceipt(index:0){$0["arrivalFrame"]=0},
+    try corruptReceipt(index:0){$0["bus"]=0},
+    try corruptReceipt(index:0){$0["epoch"]=0},
+    try corruptReceipt(index:0){$0.removeValue(forKey:"boardingFrame")},
+    try corruptReceipt(index:0){$0["method"]="walkingConfirmation"},
+    try corruptReceipt(index:1){$0["destinationLane"]=999}
+]
+for value in malformedReceipts{
+    precondition(!value.valid && value.resolve(network)==nil)
+}
+var wrongCount=rideReceipts
+wrongCount.receiptLedger=V15JourneyReceiptLedger()
+precondition(!wrongCount.valid && wrongCount.resolve(network)==nil)
+var atomic=passenger
+let unchanged=atomic
+precondition(!atomic.restore(index:1,phase:.completed,ledger:.init()))
+precondition(atomic==unchanged)
+var mixed=waitingProgress()
+_=mixed.observe(epoch:7,frame:2,position:origin,mode:"busPassenger",indoors:false,speed:0,passenger:evidence(.attached))
+precondition(mixed.observe(epoch:7,frame:3,position:arrival,mode:"walk",indoors:false,speed:0,
+    passenger:evidence(.exited,terminal:true)))
+precondition(mixed.observe(epoch:7,frame:4,position:plan.legs[1].origin.position,mode:"walk",indoors:false,speed:0))
+_=mixed.observe(epoch:7,frame:5,position:second,mode:"walk",indoors:false,speed:0)
+precondition(mixed.confirmArrival(epoch:7,frame:5,position:second))
+precondition(mixed.ledger.nativeCount==1 && mixed.ledger.walkingCount==1)
+precondition(mixed.ledger.nominalPassengerRouteMeters==plan.legs[0].meters)
+precondition(V15JourneySaved(mixed).resolve(network)?.ledger==mixed.ledger)
+var initialInvalid=V15JourneyProgress(plan:plan)
+precondition(!initialInvalid.observe(epoch:0,frame:1,position:origin,mode:"walk",indoors:false,speed:0))
+precondition(initialInvalid.phase == .access && initialInvalid.ledger.receipts.isEmpty)
+print("V15 journey completion receipts: native vs walk, old save migration, malformed record matrix and mixed journey PASS")

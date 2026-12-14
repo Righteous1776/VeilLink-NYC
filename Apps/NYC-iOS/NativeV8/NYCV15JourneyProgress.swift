@@ -37,7 +37,13 @@ struct V15JourneyProgress:Equatable{
     private(set) var epoch:UInt64?
     private(set) var frame:UInt64=0
     private(set) var activePassenger:V15JourneyPassengerEvidence?
+    private var boardingFrame:UInt64?
+    private(set) var ledger=V15JourneyReceiptLedger()
     var riding:Bool{activePassenger != nil}
+    private mutating func clearPassenger(){
+        activePassenger=nil
+        boardingFrame=nil
+    }
 
     var leg:V15JourneyLeg?{
         plan.legs.indices.contains(index) ? plan.legs[index]:nil
@@ -65,38 +71,43 @@ struct V15JourneyProgress:Equatable{
                           mode:String,indoors:Bool,speed:Double,
                           passenger:V15JourneyPassengerEvidence?=nil)->Bool{
         guard plan.valid,V15JourneyNetwork.valid(position),
-              speed.isFinite,speed>=0,frame>0 else{return false}
+              speed.isFinite,speed>=0,epoch>0,frame>0 else{return false}
         if let previous=self.epoch{
             guard epoch>previous || (epoch==previous && frame>self.frame) else{return false}
-            if epoch != previous{activePassenger=nil}
+            if epoch != previous{clearPassenger()}
         }
         self.epoch=epoch
         self.frame=frame
         self.position=nil
         if indoors{
-            activePassenger=nil
+            clearPassenger()
             return false
         }
         if phase == .waiting,let leg{
             if mode=="busPassenger"{
                 if let passenger,passenger.kind == .attached,passenger.matches(leg){
                     if let activePassenger{
-                        if !activePassenger.sameRide(as:passenger){self.activePassenger=nil}
+                        if !activePassenger.sameRide(as:passenger){clearPassenger()}
                     }else if !passenger.atDestination,
                               V15TransitGuide.distance(position,leg.origin.position)<=35{
                         activePassenger=passenger
+                        boardingFrame=frame
                     }
                 }else if passenger != nil{
-                    activePassenger=nil
+                    clearPassenger()
                 }
                 return false
             }
             if let ride=activePassenger{
-                activePassenger=nil
-                if mode=="walk",speed<=1.5,let passenger,
+                let board=boardingFrame
+                clearPassenger()
+                if mode=="walk",speed<=1.5,let passenger,let board,
                    passenger.kind == .exited,passenger.matches(leg),
                    passenger.sameRide(as:ride),passenger.atDestination,
                    V15TransitGuide.distance(position,leg.destination.position)<=35{
+                    let receipt=V15JourneyLegReceipt.native(leg,index:index,epoch:epoch,
+                        boardingFrame:board,arrivalFrame:frame,bus:ride.bus)
+                    guard ledger.append(receipt,plan:plan) else{return false}
                     self.position=position
                     advanceLeg()
                     return true
@@ -123,29 +134,34 @@ struct V15JourneyProgress:Equatable{
         guard phase == .waiting,!riding,let leg,self.epoch==epoch,self.frame==frame,
               self.position==position,V15JourneyNetwork.valid(position),
               V15TransitGuide.distance(position,leg.destination.position)<=12 else{return false}
+        let receipt=V15JourneyLegReceipt.walking(leg,index:index,epoch:epoch,frame:frame)
+        guard ledger.append(receipt,plan:plan) else{return false}
         advanceLeg()
         return true
     }
 
     private mutating func advanceLeg(){
-        activePassenger=nil
+        clearPassenger()
         if index+1<plan.legs.count{
             index+=1
             phase = .transfer
         }else{phase = .exit}
     }
 
-    mutating func restore(index:Int,phase:V15JourneyPhase)->Bool{
+    mutating func restore(index:Int,phase:V15JourneyPhase,ledger:V15JourneyReceiptLedger?=nil)->Bool{
         guard plan.valid,plan.legs.indices.contains(index),
               (phase != .access || index==0),
               (phase != .transfer || index>0),
               (![.exit,.completed].contains(phase) || index==plan.legs.count-1) else{return false}
+        let next=ledger ?? V15JourneyReceiptLedger.migrated(plan:plan,index:index,phase:phase)
+        guard next.valid(plan:plan,index:index,phase:phase) else{return false}
         self.index=index
         self.phase=phase
+        self.ledger=next
         position=nil
         epoch=nil
         frame=0
-        activePassenger=nil
+        clearPassenger()
         return true
     }
 }
@@ -198,6 +214,7 @@ struct V15JourneySaved:Codable,Equatable{
     let legs:[Leg]
     let index:Int
     let phase:V15JourneyPhase
+    var receiptLedger:V15JourneyReceiptLedger?=nil
 
     init(_ progress:V15JourneyProgress){
         schema=1
@@ -206,15 +223,26 @@ struct V15JourneySaved:Codable,Equatable{
         legs=progress.plan.legs.map(Leg.init)
         index=progress.index
         phase=progress.phase
+        receiptLedger=progress.ledger
     }
 
     var valid:Bool{
-        schema==1 && origin.valid && destination.valid &&
+        guard schema==1 && origin.valid && destination.valid &&
         (1...3).contains(legs.count) && legs.allSatisfy(\.valid) &&
         Set(legs.map(\.service)).count==legs.count && legs.indices.contains(index) &&
         (phase != .access || index==0) &&
         (phase != .transfer || index>0) &&
-        (![.exit,.completed].contains(phase) || index==legs.count-1)
+        (![.exit,.completed].contains(phase) || index==legs.count-1) else{return false}
+        if let receiptLedger{
+            guard receiptLedger.receipts.count==V15JourneyReceiptLedger.completedCount(index:index,phase:phase) else{return false}
+            for (i,receipt) in receiptLedger.receipts.enumerated(){
+                guard legs.indices.contains(i),receipt.valid,receipt.index==i,
+                      receipt.service==legs[i].service,receipt.reversed==legs[i].reversed,
+                      receipt.originLane==legs[i].originLane,receipt.destinationLane==legs[i].destinationLane,
+                      receipt.nominalRouteMeters==legs[i].meters else{return false}
+            }
+        }
+        return true
     }
 
     func resolve(_ network:V15JourneyNetwork)->V15JourneyProgress?{
@@ -234,7 +262,7 @@ struct V15JourneySaved:Codable,Equatable{
                                 exit:V15TransitGuide.distance(last.destination.position,destination.vector))
         guard plan.valid else{return nil}
         var result=V15JourneyProgress(plan:plan)
-        return result.restore(index:index,phase:phase) ? result:nil
+        return result.restore(index:index,phase:phase,ledger:receiptLedger) ? result:nil
     }
 }
 
@@ -278,5 +306,128 @@ final class V15JourneyStore{
     func reset()throws{
         if FileManager.default.fileExists(atPath:url.path){try FileManager.default.removeItem(at:url)}
         protected=false
+    }
+}
+
+
+// MARK: - Directed journey completion receipts
+
+/// A completed station guide leg may be a native ride, explicit walking
+/// confirmation, or migrated history without evidence. These must never
+/// be merged into a single claimed passenger-distance statistic.
+struct V15JourneyLegReceipt:Codable,Equatable,Identifiable{
+    enum Method:String,Codable,Equatable{
+        case nativePassenger
+        case walkingConfirmation
+        case legacyUnknown
+    }
+
+    let index:Int
+    let service:Int
+    let reversed:Bool
+    let originLane:Int
+    let destinationLane:Int
+    let method:Method
+    let epoch:UInt64?
+    let boardingFrame:UInt64?
+    let arrivalFrame:UInt64?
+    let bus:UInt32?
+    let nominalRouteMeters:Double
+
+    var id:Int{index}
+
+    var valid:Bool{
+        (0..<3).contains(index) && service>=0 && originLane>=0 &&
+        destinationLane>=0 && originLane != destinationLane &&
+        nominalRouteMeters.isFinite && nominalRouteMeters>0 &&
+        nominalRouteMeters<=2_000_000 && evidenceValid
+    }
+
+    private var evidenceValid:Bool{
+        switch method{
+        case .nativePassenger:
+            guard let epoch,let boardingFrame,let arrivalFrame,let bus else{return false}
+            return epoch>0 && boardingFrame>0 && arrivalFrame>boardingFrame && bus>0
+        case .walkingConfirmation:
+            guard let epoch,let arrivalFrame else{return false}
+            return epoch>0 && arrivalFrame>0 && boardingFrame==nil && bus==nil
+        case .legacyUnknown:
+            return epoch==nil && boardingFrame==nil && arrivalFrame==nil && bus==nil
+        }
+    }
+
+    func matches(_ leg:V15JourneyLeg,index:Int)->Bool{
+        valid && self.index==index && service==leg.id.service &&
+        reversed==leg.id.reversed && originLane==leg.origin.lane &&
+        destinationLane==leg.destination.lane && nominalRouteMeters==leg.meters
+    }
+
+    static func legacy(_ leg:V15JourneyLeg,index:Int)->Self{
+        .init(index:index,service:leg.id.service,reversed:leg.id.reversed,
+              originLane:leg.origin.lane,destinationLane:leg.destination.lane,
+              method:.legacyUnknown,epoch:nil,boardingFrame:nil,arrivalFrame:nil,
+              bus:nil,nominalRouteMeters:leg.meters)
+    }
+
+    static func walking(_ leg:V15JourneyLeg,index:Int,epoch:UInt64,frame:UInt64)->Self{
+        .init(index:index,service:leg.id.service,reversed:leg.id.reversed,
+              originLane:leg.origin.lane,destinationLane:leg.destination.lane,
+              method:.walkingConfirmation,epoch:epoch,boardingFrame:nil,arrivalFrame:frame,
+              bus:nil,nominalRouteMeters:leg.meters)
+    }
+
+    static func native(_ leg:V15JourneyLeg,index:Int,epoch:UInt64,boardingFrame:UInt64,
+                       arrivalFrame:UInt64,bus:UInt32)->Self{
+        .init(index:index,service:leg.id.service,reversed:leg.id.reversed,
+              originLane:leg.origin.lane,destinationLane:leg.destination.lane,
+              method:.nativePassenger,epoch:epoch,boardingFrame:boardingFrame,
+              arrivalFrame:arrivalFrame,bus:bus,nominalRouteMeters:leg.meters)
+    }
+}
+
+struct V15JourneyReceiptLedger:Codable,Equatable{
+    private(set) var receipts:[V15JourneyLegReceipt]=[]
+
+    static func completedCount(index:Int,phase:V15JourneyPhase)->Int{
+        switch phase{
+        case .exit,.completed:return index+1
+        case .access,.waiting,.transfer:return index
+        }
+    }
+
+    var nativeCount:Int{receipts.filter{$0.method == .nativePassenger}.count}
+    var walkingCount:Int{receipts.filter{$0.method == .walkingConfirmation}.count}
+    var unknownCount:Int{receipts.filter{$0.method == .legacyUnknown}.count}
+    var nominalPassengerRouteMeters:Double{
+        receipts.filter{$0.method == .nativePassenger}.reduce(0){$0+$1.nominalRouteMeters}
+    }
+
+    static func migrated(plan:V15JourneyPlan,index:Int,phase:V15JourneyPhase)->Self{
+        let count=completedCount(index:index,phase:phase)
+        return .init(receipts:plan.legs.prefix(max(0,count)).enumerated().map{
+            .legacy($0.element,index:$0.offset)
+        })
+    }
+
+    func valid(plan:V15JourneyPlan,index:Int,phase:V15JourneyPhase)->Bool{
+        guard plan.valid,plan.legs.indices.contains(index),
+              receipts.count==Self.completedCount(index:index,phase:phase),
+              receipts.count<=plan.legs.count else{return false}
+        for (i,row) in receipts.enumerated(){
+            guard row.matches(plan.legs[i],index:i) else{return false}
+        }
+        // Frame identity is scoped to a live session. A restored game can
+        // restart its epoch counter, so cross-session ordering is not
+        // inferred from saved epoch values.
+        return true
+    }
+
+    @discardableResult
+    mutating func append(_ receipt:V15JourneyLegReceipt,plan:V15JourneyPlan)->Bool{
+        guard receipts.count<plan.legs.count,receipt.index==receipts.count,
+              receipt.matches(plan.legs[receipts.count],index:receipts.count),
+              receipt.method != .legacyUnknown else{return false}
+        receipts.append(receipt)
+        return true
     }
 }
