@@ -189,7 +189,7 @@ final class V15FaceRoadPack{
         let completeMap=try Self.map(c.cells,expanded:expanded,id:{$0.id})
         let sourceMap=try Self.map(source.cells,expanded:expanded,id:{$0.id})
         let compactMap=try Self.map(f.cells,expanded:expanded,id:{$0.id})
-        var n=0,k=0,bytes=0,pages=0,oldBytes=0,oldVertices=0,admitted=0,expanded=0
+        var n=0,k=0,bytes=0,pages=0,oldBytes=0,oldVertices=0,admitted=0,expandedPages=0
         for (id,row) in compactMap{
             guard let original=completeMap[id],let previous=sourceMap[id] else{throw Invalid.identity}
             if row.status=="review"{
@@ -221,14 +221,14 @@ final class V15FaceRoadPack{
                        p.sourceMaterialSHA256].allSatisfy(Self.validHash) else{throw Invalid.identity}
                 cursor+=t;localVertices+=v;localBytes+=p.bytes;localOld+=q.bytes
                 oldVertices+=q.vertices
-                if p.bytes>q.bytes{expanded+=1}
+                if p.bytes>q.bytes{expandedPages+=1}
             }
             guard cursor==count,localVertices==row.vertices,localBytes==row.bytes,
                   localOld==row.sourceIndexedBytes,localOld==original.roadEncodedBytes else{throw Invalid.extent}
             n+=count;k+=localVertices;bytes+=localBytes;oldBytes+=localOld;pages+=list.count;admitted+=1
         }
         let values=["triangles":n,"vertices":k,"oldVertices":oldVertices,"bytes":bytes,
-                    "oldBytes":oldBytes,"pages":pages,"admittedCells":admitted,"expandedPages":expanded]
+                    "oldBytes":oldBytes,"pages":pages,"admittedCells":admitted,"expandedPages":expandedPages]
         guard values.allSatisfy({f.totals[$0.key]==$0.value}),n==c.totals["roadTriangles"],
               admitted==c.totals["admittedCells"],oldBytes==c.totals["roadEncodedBytes"],
               bytes<oldBytes else{throw Invalid.manifest}
