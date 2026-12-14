@@ -1,0 +1,3 @@
+# Expanded candidate Metal lab
+
+An explicit NativeRC launch argument runs a serial offscreen Metal diagnostic. Real compact geometry is uploaded with bounded per-cell allocation, surveyed contact is installed into an isolated staging world and transferred transactionally. Old cells remain live until the proposed halo has rendered a non-clear frame and GPU completion succeeds; failures remove only newly transferred cells. A shortest candidate-cardinal route reaches an outer center and returns to spawn. UI checks nine resident cells, matching installs/retirements and peak model charge. No default gameplay path, actual walking continuity, street overlays, parking authority, device frame-rate claim or IPA.

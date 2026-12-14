@@ -204,6 +204,33 @@ final class V15ExpandedRuntimeSource{
             costs:planCosts,currentBytes:max(observedBytes,from.resident),
             presentationAllowance:0,limit:Self.global,domain:Self.domain())
     }
+    struct StreamedNative{
+        let road:V15FaceRoadReceipt
+        let contact:Data
+        let obstacles:V15CompactNativeObstaclePack.Cell
+        let budget:Cost
+    }
+    /// Scope CPU visual layers to one upload at a time. The caller owns
+    /// staged buffers until the final hash and native sidecar succeed.
+    func stream(_ id:V8CellID,roadPage:(V15FaceRoadPage)throws->Void,
+                flatLayer:(V15FlatLayer)throws->Void)throws->StreamedNative{
+        lock.lock();defer{lock.unlock()}
+        guard let row=catalog[id],let cost=costs[id] else{throw Fault.identity}
+        guard qualified.contains(id) else{throw Fault.held}
+        guard let road=try face.deriveContact(id,receive:roadPage),
+              road.receipt.sourceRoadRevision==row.roadGeometrySHA256,
+              road.receipt.sourceContactRevision==row.contactSHA256,
+              road.bytes.count==road.receipt.contactTriangles*36 else{throw Fault.identity}
+        try flatLayer(flat.load(id,.context))
+        let native:V15CompactNativeObstaclePack.Cell
+        do{
+            let layer=try flat.load(id,.foundation)
+            native=try obstacles.load(id,foundation:layer)
+            try flatLayer(layer)
+        }
+        guard native.terrainRevision==row.terrainSHA256 else{throw Fault.identity}
+        return .init(road:road.receipt,contact:road.bytes,obstacles:native,budget:cost)
+    }
     /// A geometry verification call may inspect held cells but the
     /// transition plan must only admit complete ownership-qualified halos.
     /// The callback receives staged pages; caller must discard them if any

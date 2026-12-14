@@ -1,0 +1,340 @@
+import Foundation
+import Metal
+import simd
+import UIKit
+import SwiftUI
+
+/// Isolated candidate lab. A single serial worker owns every native cell
+/// and GPU command. No live actor, save, input or parking authority.
+private final class V15ExpandedMetalLab{
+    enum Fault:Error{case device,buffer,budget,identity,native,frame,route}
+    struct Snapshot{
+        let center:V8CellID
+        let cells,triangles,contacts,gpuBytes,nativeBytes,peak,frames,installed,retired:Int
+        let outerVisited:Bool
+        let image:UIImage
+    }
+    private struct Page{
+        let vertex,index,face,material:MTLBuffer
+        let triangles:Int
+        var bytes:Int{[vertex,index,face,material].reduce(0){$0+V15MetalBufferCharge.bytes($1)}}
+    }
+    private struct Cell{
+        let id:V8CellID
+        let pages:[Page]
+        let context,foundation:V15FlatLayerGPU
+        let contactCount,nativeBytes:Int
+        var gpuBytes:Int{pages.reduce(0){$0+$1.bytes}+context.bytes+foundation.bytes}
+        var triangles:Int{pages.reduce(0){$0+$1.triangles}+context.triangles+foundation.triangles}
+        var bytes:Int{gpuBytes+nativeBytes}
+    }
+    private struct FlatUniform{var matrix:simd_float4x4;var origin:SIMD4<Float>}
+    private let device:MTLDevice
+    private let queue:MTLCommandQueue
+    private let roadPipeline,flatPipeline:MTLRenderPipelineState
+    private let depth:MTLDepthStencilState
+    private let colorTexture,depthTexture:MTLTexture
+    private let source:V15ExpandedRuntimeSource
+    private let world:OpaquePointer
+    private var resident=[V8CellID:Cell]()
+    private var center=V8CellID(x:0,z:0)
+    private var peak=0,frames=0,installed=0,retired=0
+    private var outerVisited=false
+    private let width=640,height=360
+    private var fixed:Int{V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.staging+V15ExpandedRuntimeSource.presentation}
+    private var bytes:Int{fixed+resident.values.reduce(0){$0+$1.bytes}}
+
+    init(root:URL)throws{
+        guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue(),
+              let library=device.makeDefaultLibrary() else{throw Fault.device}
+        self.device=device;self.queue=queue
+        source=try V15ExpandedRuntimeSource(root:root)
+        func pipeline(_ vertex:String,_ fragment:String)throws->MTLRenderPipelineState{
+            guard let v=library.makeFunction(name:vertex),let f=library.makeFunction(name:fragment) else{throw Fault.device}
+            let d=MTLRenderPipelineDescriptor()
+            d.vertexFunction=v;d.fragmentFunction=f
+            d.colorAttachments[0].pixelFormat = .bgra8Unorm
+            d.depthAttachmentPixelFormat = .depth32Float
+            return try device.makeRenderPipelineState(descriptor:d)
+        }
+        roadPipeline=try pipeline("nycV15FaceRoadVertex","nycV15FaceRoadFragment")
+        flatPipeline=try pipeline("nycV15GroundPilotVertex","nycV15GroundPilotFragment")
+        let ds=MTLDepthStencilDescriptor()
+        ds.depthCompareFunction = .lessEqual;ds.isDepthWriteEnabled=true
+        guard let depth=device.makeDepthStencilState(descriptor:ds) else{throw Fault.device}
+        self.depth=depth
+        let c=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+        c.usage=[.renderTarget];c.storageMode = .shared
+        let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:width,height:height,mipmapped:false)
+        d.usage=[.renderTarget];d.storageMode = .private
+        guard let color=device.makeTexture(descriptor:c),let depths=device.makeTexture(descriptor:d),
+              let w=nyc_world_create() else{throw Fault.device}
+        colorTexture=color;depthTexture=depths;world=w
+    }
+    deinit{nyc_world_destroy(world)}
+
+    private func upload(_ data:Data)throws->MTLBuffer{
+        guard !data.isEmpty,let b=data.withUnsafeBytes({p -> MTLBuffer? in
+            guard let base=p.baseAddress else{return nil}
+            return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+        }) else{throw Fault.buffer}
+        return b
+    }
+    private func stage(_ id:V8CellID,into target:OpaquePointer,charged:Int)throws->Cell{
+        guard let cost=source.costs[id],cost.requestBytes<=V15ExpandedRuntimeSource.global-charged,
+              nyc_world_physics_memory(target,id.x,id.z).present==0 else{throw Fault.budget}
+        var pages=[Page](),context:V15FlatLayerGPU?,foundation:V15FlatLayerGPU?
+        var gpu=0
+        let n=try source.stream(id,roadPage:{p in
+            guard p.bytes<=cost.gpuBufferModel-gpu else{throw Fault.budget}
+            let page=try Page(vertex:upload(p.vertices),index:upload(p.indices),
+                              face:upload(p.faces),material:upload(p.materials),triangles:p.triangles)
+            guard page.bytes<=cost.gpuBufferModel-gpu else{throw Fault.budget}
+            gpu+=page.bytes;pages.append(page)
+        },flatLayer:{layer in
+            let staged=try V15FlatLayerGPU(layer:layer,device:device,limit:cost.gpuBufferModel-gpu)
+            gpu+=staged.bytes
+            if layer.kind == .context{
+                guard context==nil else{throw Fault.identity};context=staged
+            }else{
+                guard foundation==nil else{throw Fault.identity};foundation=staged
+            }
+        })
+        guard let context,let foundation,n.road.id==id,n.road.pageCount==pages.count,
+              n.road.contactTriangles>0,MemoryLayout<NYCGroundTriangle>.stride==36,
+              n.contact.count==n.road.contactTriangles*36 else{throw Fault.identity}
+        var tris=[NYCGroundTriangle](repeating:NYCGroundTriangle(),count:n.road.contactTriangles)
+        _=tris.withUnsafeMutableBytes{n.contact.copyBytes(to:$0)}
+        let boxes=n.obstacles.ground.map{NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw)}
+        let air=n.obstacles.air.map{NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
+            halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY)}
+        guard V8PhysicsBridge.installComplete(world:target,id:id,boxes:boxes,triangles:tris,air:air,surveyed:true)
+        else{throw Fault.native}
+        var success=false
+        defer{if !success{nyc_world_remove_physics_cell(target,id.x,id.z)}}
+        let r=nyc_world_physics_memory(target,id.x,id.z)
+        let native=Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+        let cell=Cell(id:id,pages:pages,context:context,foundation:foundation,
+                      contactCount:n.road.contactTriangles,nativeBytes:native)
+        let temporary=n.contact.count*2+n.obstacles.originalPayload.count+
+            boxes.count*MemoryLayout<NYCObstacle>.stride+air.count*MemoryLayout<NYCAirObstacle>.stride+
+            n.obstacles.ground.count*MemoryLayout<V15UrbanBox>.stride+
+            n.obstacles.air.count*MemoryLayout<V15UrbanAirBox>.stride
+        guard r.present != 0,r.groundCount==UInt32(cell.contactCount),native>0,
+              cell.gpuBytes==gpu,cell.bytes<=cost.finalBytes,
+              cell.bytes+temporary<=cost.requestBytes else{throw Fault.budget}
+        peak=max(peak,charged+cost.requestBytes)
+        success=true
+        return cell
+    }
+
+    private func probe(_ id:V8CellID,in w:OpaquePointer)throws->SIMD3<Double>{
+        // Only sampled candidate terrain support for a diagnostic camera.
+        for z in stride(from:32,through:4,by:-4){
+            for x in stride(from:4,through:60,by:4){
+                let X=Double(id.x)*64+Double(x),Z=Double(id.z)*64+Double(z)
+                var y=0.0
+                if nyc_world_actor_ground(w,X,Z,&y)==2,y.isFinite{return .init(X,y,Z)}
+            }
+        }
+        throw Fault.native
+    }
+
+    private func camera()->simd_float4x4{
+        let eye=SIMD3<Float>(0,72,84),target=SIMD3<Float>(0,0,-8)
+        let z=simd_normalize(eye-target),x=simd_normalize(simd_cross(SIMD3<Float>(0,1,0),z))
+        let y=simd_cross(z,x)
+        let view=simd_float4x4(columns:(SIMD4(x.x,y.x,z.x,0),SIMD4(x.y,y.y,z.y,0),
+            SIMD4(x.z,y.z,z.z,0),SIMD4(-simd_dot(x,eye),-simd_dot(y,eye),-simd_dot(z,eye),1)))
+        let sy=1/tan(Float.pi/6),sx=sy/(Float(width)/Float(height)),near:Float=0.1,far:Float=400
+        let projection=simd_float4x4(columns:(SIMD4(sx,0,0,0),SIMD4(0,sy,0,0),
+            SIMD4(0,0,far/(near-far),-1),SIMD4(0,0,near*far/(near-far),0)))
+        return projection*view
+    }
+
+    /// Wait only in this independent diagnostic worker. A completion fence
+    /// covers all previous draws before a later transaction can retire them.
+    private func render(_ cells:[V8CellID:Cell],position:SIMD3<Double>)throws->UIImage{
+        guard cells.count==9,let cmd=queue.makeCommandBuffer() else{throw Fault.frame}
+        let p=MTLRenderPassDescriptor()
+        p.colorAttachments[0].texture=colorTexture;p.colorAttachments[0].loadAction = .clear
+        p.colorAttachments[0].storeAction = .store
+        p.colorAttachments[0].clearColor=MTLClearColor(red:0.55,green:0.66,blue:0.73,alpha:1)
+        p.depthAttachment.texture=depthTexture;p.depthAttachment.loadAction = .clear
+        p.depthAttachment.storeAction = .dontCare;p.depthAttachment.clearDepth=1
+        guard let enc=cmd.makeRenderCommandEncoder(descriptor:p) else{throw Fault.frame}
+        enc.setDepthStencilState(depth);enc.setCullMode(.none)
+        let matrix=camera()
+        for id in cells.keys.sorted(by:V15ExpandedRuntimeSource.order){
+            guard let c=cells[id] else{continue}
+            let origin=SIMD4(Float(Double(id.x)*64-position.x),Float(-position.y),Float(Double(id.z)*64-position.z),0)
+            var u=FlatUniform(matrix:matrix,origin:origin)
+            enc.setRenderPipelineState(flatPipeline)
+            enc.setVertexBytes(&u,length:MemoryLayout<FlatUniform>.stride,index:1)
+            c.context.draw(encoder:enc);c.foundation.draw(encoder:enc)
+            var translation=matrix_identity_float4x4;translation.columns.3=SIMD4(origin.x,origin.y,origin.z,1)
+            var m=matrix*translation
+            enc.setRenderPipelineState(roadPipeline)
+            enc.setVertexBytes(&m,length:MemoryLayout<simd_float4x4>.stride,index:1)
+            for page in c.pages{
+                enc.setVertexBuffer(page.vertex,offset:0,index:0);enc.setVertexBuffer(page.index,offset:0,index:2)
+                enc.setVertexBuffer(page.face,offset:0,index:3);enc.setFragmentBuffer(page.material,offset:0,index:0)
+                enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:page.triangles*3)
+            }
+        }
+        enc.endEncoding();cmd.commit();cmd.waitUntilCompleted()
+        guard cmd.status == .completed else{throw Fault.frame}
+        var pixels=Data(count:width*height*4)
+        pixels.withUnsafeMutableBytes{raw in
+            colorTexture.getBytes(raw.baseAddress!,bytesPerRow:width*4,
+                from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+        }
+        // A cleared texture alone is not evidence of rendered geometry.
+        let distinct=pixels.withUnsafeBytes{raw -> Bool in
+            let q=raw.bindMemory(to:UInt32.self)
+            let first=q[0]
+            return q.dropFirst().contains{$0 != first}
+        }
+        guard distinct,let provider=CGDataProvider(data:pixels as CFData),
+              let image=CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,
+                space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:[.byteOrder32Little,CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedFirst.rawValue)],
+                provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{throw Fault.frame}
+        return UIImage(cgImage:image)
+    }
+    private func snapshot(_ image:UIImage)->Snapshot{
+        Snapshot(center:center,cells:resident.count,triangles:resident.values.reduce(0){$0+$1.triangles},
+            contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes},
+            nativeBytes:resident.values.reduce(0){$0+$1.nativeBytes},peak:peak,frames:frames,installed:installed,
+            retired:retired,outerVisited:outerVisited,image:image)
+    }
+
+    func start()throws->Snapshot{
+        guard resident.isEmpty else{throw Fault.identity}
+        let p=try source.initialPlan(center)
+        var staged=[V8CellID:Cell](),charged=fixed
+        guard let w=nyc_world_create() else{throw Fault.native}
+        defer{nyc_world_destroy(w)}
+        for id in p.load{
+            let cell=try autoreleasepool{try stage(id,into:w,charged:charged)}
+            staged[id]=cell;charged+=cell.bytes
+        }
+        let pos=try probe(center,in:w)
+        let image=try render(staged,position:pos)
+        let keys=p.load.flatMap{[$0.x,$0.z]}
+        guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,w,$0.baseAddress,UInt32(p.load.count))}) != 0
+        else{throw Fault.native}
+        resident=staged;installed=9;frames=1;peak=max(peak,p.peak)
+        return snapshot(image)
+    }
+
+    func advance(to next:V8CellID)throws->Snapshot{
+        let plan=try source.transition(from:center,to:next,active:Set(resident.keys),observedBytes:bytes)
+        guard let stageWorld=nyc_world_create() else{throw Fault.native}
+        defer{nyc_world_destroy(stageWorld)}
+        var entering=[V8CellID:Cell](),charged=bytes
+        for id in plan.load{
+            let cell=try autoreleasepool{try stage(id,into:stageWorld,charged:charged)}
+            entering[id]=cell;charged+=cell.bytes
+        }
+        var proposed=resident.filter{plan.keep.contains($0.key)}
+        proposed.merge(entering){a,_ in a}
+        guard Set(proposed.keys)==V15ExpandedRuntimeSource.halo(next),charged<=V15ExpandedRuntimeSource.global
+        else{throw Fault.identity}
+        let keys=plan.load.flatMap{[$0.x,$0.z]}
+        guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,stageWorld,$0.baseAddress,UInt32(plan.load.count))}) != 0
+        else{throw Fault.native}
+        var committed=false
+        defer{
+            if !committed{for id in plan.load{nyc_world_remove_physics_cell(world,id.x,id.z)}}
+        }
+        // The old cells remain installed and retained until a successful
+        // draw of the entire proposed halo. Failure removes only arrivals.
+        let pos=try probe(next,in:world)
+        let image=try render(proposed,position:pos)
+        for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
+        resident=proposed;center=next;installed+=plan.load.count;retired+=plan.retire.count;frames+=1
+        outerVisited=outerVisited || abs(next.x)>3 || next.z < -3
+        peak=max(peak,plan.modeledPeak)
+        committed=true
+        return snapshot(image)
+    }
+
+    /// Select a reachable outer center by shortest cardinal candidate path.
+    /// This is a synthetic view sequence, not evidence of continuous walking.
+    func outerRoute()throws->[V8CellID]{
+        var parent=[V8CellID:V8CellID](),queue=[center],seen:Set<V8CellID>=[center]
+        var target:V8CellID?
+        while !queue.isEmpty{
+            let a=queue.removeFirst()
+            if abs(a.x)>3 || a.z < -3{target=a;break}
+            for d in [SIMD2<Int32>(1,0),.init(0,1),.init(-1,0),.init(0,-1)]{
+                let b=V8CellID(x:a.x+d.x,z:a.z+d.y)
+                guard !seen.contains(b),(try? source.transition(from:a,to:b,
+                    active:V15ExpandedRuntimeSource.halo(a),observedBytes:0)) != nil else{continue}
+                seen.insert(b);parent[b]=a;queue.append(b)
+            }
+        }
+        guard var node=target else{throw Fault.route}
+        var path=[node]
+        while node != center{
+            guard let p=parent[node] else{throw Fault.route};node=p;path.append(node)
+        }
+        return Array(path.reversed())
+    }
+}
+
+private final class V15ExpandedLabModel:ObservableObject{
+    @Published var status="Preparing expanded candidate"
+    @Published var snapshot:V15ExpandedMetalLab.Snapshot?
+    private let worker=DispatchQueue(label:"NYC.expanded.metal.lab",qos:.userInitiated)
+    private var started=false
+    func start(){
+        guard !started else{return};started=true
+        worker.async{[weak self] in
+            guard let self else{return}
+            do{
+                let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15ExpandedReader")
+                let lab=try V15ExpandedMetalLab(root:root)
+                let initial=try lab.start()
+                DispatchQueue.main.async{self.snapshot=initial;self.status="Initial halo rendered"}
+                let path=try lab.outerRoute()
+                for target in path.dropFirst(){
+                    let s=try lab.advance(to:target)
+                    DispatchQueue.main.async{self.snapshot=s;self.status="Expanded halo rendered"}
+                }
+                for target in path.dropLast().reversed(){
+                    let s=try lab.advance(to:target)
+                    DispatchQueue.main.async{self.snapshot=s;self.status="Return halo rendered"}
+                }
+                DispatchQueue.main.async{self.status="Expanded Metal roundtrip PASS"}
+            }catch{DispatchQueue.main.async{self.status="Expanded Metal held: \(error)"}}
+        }
+    }
+}
+
+struct V15ExpandedMetalScreen:View{
+    @StateObject private var model=V15ExpandedLabModel()
+    var body:some View{
+        ZStack(alignment:.topLeading){
+            Color.black.ignoresSafeArea()
+            if let image=model.snapshot?.image{
+                Image(uiImage:image).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+            VStack(alignment:.leading,spacing:5){
+                Text("V15 · Expanded world lab").font(.headline)
+                Text(model.status).accessibilityIdentifier("v15-expanded-status")
+                if let s=model.snapshot{
+                    Text("Center \(s.center.x),\(s.center.z) · Cells \(s.cells) · Frames \(s.frames)")
+                        .accessibilityIdentifier("v15-expanded-center")
+                    Text("GPU \(s.gpuBytes) · Native \(s.nativeBytes) · Peak \(s.peak)")
+                        .accessibilityIdentifier("v15-expanded-memory")
+                    Text("Triangles \(s.triangles) · Contact \(s.contacts)")
+                        .accessibilityIdentifier("v15-expanded-geometry")
+                    Text("Installed \(s.installed) · Retired \(s.retired) · Outer \(s.outerVisited ? 1:0)")
+                        .accessibilityIdentifier("v15-expanded-transfer")
+                }
+                Text("Diagnostic only · no gameplay authority").font(.caption2)
+            }.font(.caption).padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12)).padding()
+        }.onAppear{model.start()}
+    }
+}
