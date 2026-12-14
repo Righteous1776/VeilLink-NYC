@@ -14,3 +14,8 @@ Controlling scope: V15_BATCH_PLAN.md revision 03. The nominal 0–20 milestone i
 | Default activation | Preserve original mode until matching render, collision, ownership, overlays and authority are qualified. Device acceptance is Batch 05; no unsupported completion claim. |
 
 This iteration is deliberately an implementation increment, not a 100% closeout. New compiler uses the existing authenticated source algorithms with explicit rectangular cell extent, rather than extending the old square-radius assumption or fabricating positions. Runtime readers remain pinned to older resources until the new producer receipt is independently verified. 
+
+
+## Fourth terrain-map mode and point elevation
+
+The offline map now has a fourth relief mode. Its bounded 33 by 33 surveyed grid produces at most 2048 true-height triangles, with no vertical exaggeration and no filling missing quads. Orthographic yaw and tilt controls, inverse reference-plane panning, depth-sorted faces and barycentric visible-surface selection use the same map-only geometry. Existing landmarks, routes, transit and player markers are retained as labelled reference overlays, not surveyed building or collision geometry. A separately coalesced point query uses the original local elevation atlas and displays NAVD88 rather than treating the coarse view mesh as source truth. No new geography, assets or runtime network use. Foundation-only regression covers 9375 projection/picking cases. This does not qualify the terrain map as the same active contact surface as the playable world; matching physics and device validation remain open.

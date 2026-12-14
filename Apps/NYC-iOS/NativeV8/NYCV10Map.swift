@@ -274,6 +274,8 @@ struct V10MapCanvas:View {
     var detailed=false
     var terrain:V15TerrainMapFrame?=nil
     var terrainMode:V15TerrainMapMode = .street
+    var reliefCamera=V15ReliefCamera()
+    var terrainProbe:SIMD2<Double>?
     var shuttleDirection:V15TransitGuide.Direction?
     var journeyPreview:V15JourneyPlan?
     var walkingPreview:V15WalkItinerary?
@@ -316,8 +318,31 @@ struct V10MapCanvas:View {
     var body:some View {
         Canvas {context,size in
             let w=Double(size.width),h=Double(size.height),s=max(0.015,scale)
-            func point(_ p:SIMD2<Double>)->CGPoint {CGPoint(x:w/2+(p.x-center.x)*s,y:h/2+(p.y-center.y)*s)}
-            if let terrain,terrainMode != .street{
+            let relief=terrainMode == .relief ? terrain?.relief:nil
+            func point(_ p:SIMD2<Double>)->CGPoint {
+                if terrainMode == .relief{
+                    // Reference-plane overlays outside measured coverage are
+                    // labelled as such; the mesh itself never fills holes.
+                    let datum=relief?.datum ?? 0
+                    let q=reliefCamera.project(.init(p.x,relief?.height(p) ?? datum,p.y),
+                        center:center,datum:datum,scale:s)
+                    return CGPoint(x:w/2+q.x,y:h/2+q.y)
+                }
+                return CGPoint(x:w/2+(p.x-center.x)*s,y:h/2+(p.y-center.y)*s)
+            }
+            if let relief{
+                for face in relief.projected(camera:reliefCamera,center:center,scale:s){
+                    var path=Path()
+                    path.move(to:CGPoint(x:w/2+face.a.x,y:h/2+face.a.y))
+                    path.addLine(to:CGPoint(x:w/2+face.b.x,y:h/2+face.b.y))
+                    path.addLine(to:CGPoint(x:w/2+face.c.x,y:h/2+face.c.y))
+                    path.closeSubpath()
+                    let y=face.triangle.height
+                    let color:Color=y<0 ? .blue:y<20 ? .green:y<50 ? .yellow:y<100 ? .orange:.brown
+                    context.fill(path,with:.color(color.opacity(0.45+0.48*face.triangle.light)))
+                    context.stroke(path,with:.color(.black.opacity(0.12)),lineWidth:0.35)
+                }
+            }else if let terrain,terrainMode != .street && terrainMode != .relief{
                 for cell in terrain.cells{
                     let p=point(SIMD2(cell.x,cell.z))
                     let v=cell.height
@@ -332,7 +357,8 @@ struct V10MapCanvas:View {
                     context.stroke(path,with:.color(.white.opacity(0.65)),lineWidth:0.7)
                 }
             }
-            let segments=map.segments(center:center,half:SIMD2(w/(2*s)+64,h/(2*s)+64))
+            let extent=terrainMode == .relief ? reliefCamera.viewport(width:w,height:h)/(2*s)+64:0
+            let segments=map.segments(center:center,half:SIMD2(max(extent,w/(2*s)+64),max(extent,h/(2*s)+64)))
             let colors:[Color]=[.clear,Color(red:0.42,green:0.47,blue:0.53),Color(red:0.22,green:0.27,blue:0.32),Color(red:0.68,green:0.60,blue:0.41),Color(red:0.33,green:0.53,blue:0.62)]
             for kind in [4,2,1,3] {
                 var path=Path()
@@ -441,12 +467,32 @@ struct V10MapCanvas:View {
             if let explorationWalk{drawWalk(explorationWalk,in:context,point:point)}
             drawExplorationStops(in:context,size:size,point:point)
             var arrow=Path()
-            let direction=SIMD2(sin(pose.heading),-cos(pose.heading)),right=SIMD2(-direction.y,direction.x)
-            func a(_ forward:Double,_ side:Double)->CGPoint{CGPoint(x:Double(player.x)+direction.x*forward+right.x*side,y:Double(player.y)+direction.y*forward+right.y*side)}
+            let heading=SIMD2(sin(pose.heading),-cos(pose.heading))
+            let oriented=terrainMode == .relief ? reliefCamera.rotate(heading):heading
+            let direction=SIMD2(oriented.x,oriented.y*(terrainMode == .relief ? cos(reliefCamera.tilt * .pi / 180):1))
+            let length=max(0.01,hypot(direction.x,direction.y))
+            let forward=direction/length,right=SIMD2(-forward.y,forward.x)
+            func a(_ distance:Double,_ side:Double)->CGPoint{CGPoint(x:Double(player.x)+forward.x*distance+right.x*side,y:Double(player.y)+forward.y*distance+right.y*side)}
             arrow.move(to:a(10,0));arrow.addLine(to:a(-6,5));arrow.addLine(to:a(-3,0));arrow.addLine(to:a(-6,-5));arrow.closeSubpath()
             context.fill(arrow,with:.color(.white));context.stroke(arrow,with:.color(.black),lineWidth:1)
+            if let probe=terrainProbe{
+                let p=point(probe)
+                let ring=Path(ellipseIn:CGRect(x:p.x-7,y:p.y-7,width:14,height:14))
+                context.stroke(ring,with:.color(.white),lineWidth:2)
+                var cross=Path()
+                cross.move(to:CGPoint(x:p.x-10,y:p.y));cross.addLine(to:CGPoint(x:p.x+10,y:p.y))
+                cross.move(to:CGPoint(x:p.x,y:p.y-10));cross.addLine(to:CGPoint(x:p.x,y:p.y+10))
+                context.stroke(cross,with:.color(.white.opacity(0.8)),lineWidth:1)
+            }
         }.background(Color(red:0.09,green:0.12,blue:0.15))
-        .overlay(alignment:.topLeading){Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
+        .overlay(alignment:.topLeading){
+            if terrainMode == .relief{
+                HStack(spacing:4){
+                    Image(systemName:"location.north.line").rotationEffect(.degrees(reliefCamera.yaw))
+                    Text(String(format:"%.0f° · %.0f°",reliefCamera.yaw,reliefCamera.tilt))
+                }.font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))
+            }else{Text("N ↖").font(.system(size:10,weight:.bold)).padding(6).foregroundColor(.white.opacity(0.8))}
+        }
         .overlay(alignment:.bottomLeading){
             if detailed && shuttleDirection == nil {
                 Text(tr(map.transitError != nil ? "Bus stops unavailable" : "B · Simulated bus stop (not MTA)"))
@@ -523,6 +569,7 @@ struct V10FullMap:View{
     @State private var center:SIMD2<Double>
     @State private var scale=0.35
     @State private var terrainMode:V15TerrainMapMode = .street
+    @State private var reliefCamera=V15ReliefCamera()
     @State private var shuttleServiceID:Int?
     @State private var shuttleReversed=false
     @State private var journeyDestination:SIMD2<Double>?
@@ -578,20 +625,33 @@ struct V10FullMap:View{
     }
     var body:some View{
         GeometryReader{g in
-            let request=terrainMode == .street ? nil:V15TerrainMapRequest(x:center.x,z:center.y,width:Double(g.size.width),height:Double(g.size.height),scale:scale)
+            let width=Double(g.size.width),height=Double(g.size.height)
+            let reliefExtent=terrainMode == .relief ? reliefCamera.viewport(width:width,height:height):0
+            let request=terrainMode == .street ? nil:V15TerrainMapRequest(x:center.x,z:center.y,
+                width:max(width,reliefExtent),height:max(height,reliefExtent),scale:scale)
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
-                            let next=start-SIMD2(Double(v.translation.width)/scale,Double(v.translation.height)/scale)
+                            let delta=SIMD2(Double(v.translation.width),Double(v.translation.height))
+                            let offset=terrainMode == .relief ? reliefCamera.unprojectPlane(delta,scale:scale):delta/scale
+                            let next=start-offset
                             center=SIMD2(max(-100_000,min(100_000,next.x)),max(-100_000,min(100_000,next.y)))
                         }
                     }.onEnded{v in
                         if hypot(v.translation.width,v.translation.height)<=8 {
-                            map.choose(center+SIMD2((Double(v.location.x)-Double(g.size.width)/2)/scale,(Double(v.location.y)-Double(g.size.height)/2)/scale),pose:pose)
+                            let pixel=SIMD2(Double(v.location.x)-width/2,Double(v.location.y)-height/2)
+                            let target:SIMD2<Double>?
+                            if terrainMode == .relief{
+                                target=current?.relief.pick(pixel,camera:reliefCamera,center:center,scale:scale)
+                            }else{target=center+pixel/scale}
+                            if let target{
+                                map.choose(target,pose:pose)
+                                terrain.probe(target)
+                            }else{terrain.clearProbe(status:"no coverage")}
                         }
                         panStart=nil
                     })
@@ -633,6 +693,22 @@ struct V10FullMap:View{
                         Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}
                         Button(language == .simplifiedChinese ? "海拔地图":"Elevation map"){terrainMode = .elevation}
                         Button(language == .simplifiedChinese ? "等高线地图":"Contour map"){terrainMode = .contours}
+                        Button(language == .simplifiedChinese ? "三维地形":"3D relief"){terrainMode = .relief}
+                        if terrainMode == .relief{
+                            Divider()
+                            Button(language == .simplifiedChinese ? "左旋 30°":"Rotate left 30°"){
+                                reliefCamera = .init(yaw:reliefCamera.yaw-30,tilt:reliefCamera.tilt)
+                            }
+                            Button(language == .simplifiedChinese ? "右旋 30°":"Rotate right 30°"){
+                                reliefCamera = .init(yaw:reliefCamera.yaw+30,tilt:reliefCamera.tilt)
+                            }
+                            ForEach([0.0,30,45,60,70],id:\.self){pitch in
+                                Button((language == .simplifiedChinese ? "倾角 ":"Tilt ")+String(format:"%.0f°",pitch)){
+                                    reliefCamera = .init(yaw:reliefCamera.yaw,tilt:pitch)
+                                }
+                            }
+                            Button(language == .simplifiedChinese ? "重置视角":"Reset view"){reliefCamera = .init()}
+                        }
                     }label:{Image(systemName:"map.fill")}
                     .accessibilityLabel(language == .simplifiedChinese ? "地图模式":"Map mode")
                     .accessibilityIdentifier("nyc.map.terrainMode")
@@ -674,7 +750,7 @@ struct V10FullMap:View{
                     Button{scale=max(0.015,scale/1.5)}label:{Image(systemName:"minus.magnifyingglass")}.accessibilityLabel(tr("Zoom out")).accessibilityIdentifier("nyc.map.zoomOut")
                     Button{scale=min(2,scale*1.5)}label:{Image(systemName:"plus.magnifyingglass")}.accessibilityLabel(tr("Zoom in")).accessibilityIdentifier("nyc.map.zoomIn")
                     Button{center=SIMD2(pose.x,pose.z)}label:{Image(systemName:"location.fill")}.accessibilityLabel(tr("Center on player")).accessibilityIdentifier("nyc.map.center")
-                    Button{map.clear()}label:{Image(systemName:"flag.slash")}.accessibilityLabel(tr("Clear route")).accessibilityIdentifier("nyc.map.clear")
+                    Button{map.clear();terrain.clearProbe()}label:{Image(systemName:"flag.slash")}.accessibilityLabel(tr("Clear route")).accessibilityIdentifier("nyc.map.clear")
                     Button(action:close){Image(systemName:"xmark.circle.fill")}.accessibilityLabel(tr("Close map")).accessibilityIdentifier("nyc.map.close")
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
@@ -717,7 +793,11 @@ struct V10FullMap:View{
                             let intervalText=terrainMode == .contours ? String(format:" · %.0f m contour",current.interval):""
                             Text(centerText+intervalText+" · "+String(format:"%.0f%% coverage",100*Double(current.coveredNodes)/1089))
                                 .accessibilityIdentifier("nyc.map.elevation")
-                            if terrainMode == .elevation{
+                            if terrainMode == .relief{
+                                Text(language == .simplifiedChinese ? "真实高程三角网 · 无数据区保留空白；道路标记为参考叠层":"Survey mesh · gaps preserved; streets are reference overlays")
+                                    .accessibilityIdentifier("nyc.map.relief")
+                            }
+                            if terrainMode == .elevation || terrainMode == .relief{
                                 HStack(spacing:8){
                                     ForEach(0..<5,id:\.self){i in
                                         let colors:[Color]=[.blue,.green,.yellow,.orange,.brown]
@@ -728,6 +808,17 @@ struct V10FullMap:View{
                                 }
                             }
                         }else{Text(terrain.status=="loading" ? loading:unavailable).foregroundColor(.orange).accessibilityIdentifier("nyc.map.terrainStatus")}
+                    }
+                    if terrain.probeStatus != "idle"{
+                        let result:String = {
+                            if let y=terrain.selectedHeight{
+                                return (language == .simplifiedChinese ? "选点高程 ":"Selected elevation ")+String(format:"%.2f m NAVD88",y)
+                            }
+                            if terrain.probeStatus=="loading"{return language == .simplifiedChinese ? "查询选点高程…":"Reading elevation…"}
+                            return language == .simplifiedChinese ? "选点无高程覆盖或数据不可用":"Selected point: no elevation data"
+                        }()
+                        Text(result).foregroundColor(terrain.selectedHeight == nil ? .orange:.mint)
+                            .accessibilityIdentifier("nyc.map.elevation.probe")
                     }
                     if let error=map.profileError{Text(error).foregroundColor(.orange).accessibilityIdentifier("nyc.profile.error")}
                     if let mission=map.localizedMissionTitle(language){Text(mission).fontWeight(.semibold).accessibilityIdentifier("nyc.map.mission")}
@@ -766,7 +857,7 @@ struct V10FullMap:View{
             }
             .onChange(of:scenePhase){phase in if phase != .active{explorationWalk.cancel()}}
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in explorationWalk.cancel()}
-            .onDisappear{terrain.update(nil);explorationWalk.cancel()}
+            .onDisappear{terrain.update(nil);terrain.clearProbe();explorationWalk.cancel()}
         }.foregroundColor(.white).preferredColorScheme(.dark)
         .onChange(of:controllerConnected){active in if !active{controllerMissionIndex=nil;controllerLandmarkIndex=nil}}
         .onChange(of:controllerCommand){command in
@@ -778,11 +869,11 @@ struct V10FullMap:View{
             switch command.action{
             case .mapPin:
                 if let selected=controllerMissionIndex{activateMissionAction(selected)}
-                else{map.choose(center,pose:pose)}
+                else{map.choose(center,pose:pose);terrain.probe(center)}
             case .previousItem,.nextItem:
                 let n=missionActions.count,delta=command.action == .previousItem ? -1:1
                 controllerMissionIndex=((controllerMissionIndex ?? (delta<0 ? 0:n-1))+delta+n)%n
-            case .mapClear:map.clear()
+            case .mapClear:map.clear();terrain.clearProbe()
             case .mapCenter:center=SIMD2(pose.x,pose.z);controllerLandmarkIndex=nil
             case .previousLandmark,.nextLandmark:
                 controllerMissionIndex=nil

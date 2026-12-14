@@ -132,3 +132,38 @@ let loaded=try tiny.preview(x:-1,z:0)
 check(loaded?.triangleCount==32 && tiny.residentCells==1 && tiny.residentBytes<=1024)
 tiny.trim();check(tiny.residentBytes==0 && tiny.residentCells==0)
 print("V15 indexed terrain shared topology, no-data mask and bounded cache PASS")
+
+
+// 3D map: measured triangles, projection and frontmost selection. This
+// tests map geometry, not gameplay collision or a synthetic survey.
+let reliefSurface=V15ReliefSurface(minX:0,minZ:0,step:1,count:3,nodes:[0,1,2,2,3,4,4,5,6])!
+check(reliefSurface.triangles.count==8)
+check(reliefSurface.height(.init(0.5,0.5))==1.5)
+check(reliefSurface.height(.init(2,2))==6)
+check(reliefSurface.height(.init(-0.1,0))==nil)
+let reliefHole=V15ReliefSurface(minX:0,minZ:0,step:1,count:3,nodes:[0,1,2,2,nil,4,4,5,6])!
+check(reliefHole.triangles.isEmpty && reliefHole.height(.init(0.5,0.5))==nil)
+check(hf.relief.triangles.count==2040 && empty.relief.triangles.isEmpty)
+check(f.relief.triangles.count==2048)
+let reliefFlat=V15ReliefSurface(minX:-10,minZ:-10,step:10,count:3,nodes:Array(repeating:5,count:9))!
+var reliefCases=0
+for yaw in stride(from:0.0,through:360.0,by:15){
+    for tilt in stride(from:0.0,through:70.0,by:5){
+        let cam=V15ReliefCamera(yaw:yaw,tilt:tilt)
+        for x in [-9.0,-3,0,3,9]{for z in [-9.0,-3,0,3,9]{
+            let p=SIMD2(x,z),v=cam.project(.init(x,5,z),center:.zero,datum:5,scale:2)
+            let pick=reliefFlat.pick(.init(v.x,v.y),camera:cam,center:.zero,scale:2)!
+            check(abs(pick.x-x)<1e-7 && abs(pick.y-z)<1e-7)
+            let inv=cam.unprojectPlane(.init(v.x,v.y),scale:2)
+            check(abs(inv.x-p.x)<1e-7 && abs(inv.y-p.y)<1e-7)
+            reliefCases+=1
+        }}
+        let extent=cam.viewport(width:320,height:160)
+        check(extent.isFinite && extent>0)
+    }
+}
+check(reliefCases==9375)
+check(V15ReliefCamera(yaw:.nan,tilt:100).yaw==0 && V15ReliefCamera(tilt:100).tilt==70)
+check(V15ReliefSurface(minX:0,minZ:0,step:0,count:3,nodes:Array(repeating:0,count:9))==nil)
+check(reliefHole.pick(.zero,camera:.init(),center:.zero,scale:1)==nil)
+print("V15 3D relief PASS: 9375 camera and pick cases, source triangles, no-data holes, finite viewport")

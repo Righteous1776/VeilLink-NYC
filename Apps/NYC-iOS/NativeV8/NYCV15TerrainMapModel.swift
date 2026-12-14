@@ -6,12 +6,59 @@ import SwiftUI
 final class V15TerrainMapModel:ObservableObject {
     @Published private(set) var frame:V15TerrainMapFrame?
     @Published private(set) var status="idle"
+    @Published private(set) var selectedPoint:SIMD2<Double>?
+    @Published private(set) var selectedHeight:Double?
+    @Published private(set) var probeStatus="idle"
+    private var queryBusy=false
+    private var pendingProbe:SIMD2<Double>?
     private let queue=DispatchQueue(label:"nyc.v15.terrain-map",qos:.utility)
     private var desired:V15TerrainMapRequest?
     private var busy=false
     private var scheduled:DispatchWorkItem?
     // Worker queue only.
     private var atlasResult:Result<V15ElevationAtlas,Error>?
+    // Same serial IO owner as the viewport. At most one active point
+    // query and one replaceable pending point; no IO on the main thread.
+    func probe(_ p:SIMD2<Double>){
+        guard p.x.isFinite,p.y.isFinite,abs(p.x)<=100000,abs(p.y)<=100000 else{
+            clearProbe(status:"no coverage");return
+        }
+        selectedPoint=p;selectedHeight=nil;probeStatus="loading"
+        pendingProbe=p
+        launchProbe()
+    }
+    func clearProbe(status:String="idle"){
+        selectedPoint=nil;selectedHeight=nil;probeStatus=status;pendingProbe=nil
+    }
+    private func atlas()throws->V15ElevationAtlas{
+        if atlasResult==nil{
+            let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/Elevation",isDirectory:true)
+            atlasResult=Result{try V15ElevationAtlas(directory:directory)}
+        }
+        return try atlasResult!.get()
+    }
+    private func launchProbe(){
+        guard !queryBusy,let p=pendingProbe else{return}
+        pendingProbe=nil;queryBusy=true
+        queue.async{[weak self] in
+            guard let self else{return}
+            let result=Result{try self.atlas().height(x:p.x,z:p.y)}
+            DispatchQueue.main.async{[weak self] in
+                guard let self else{return}
+                self.queryBusy=false
+                if self.selectedPoint==p{
+                    switch result{
+                    case .success(let y):
+                        self.selectedHeight=y
+                        self.probeStatus=y == nil ? "no coverage":"ready"
+                    case .failure:
+                        self.selectedHeight=nil;self.probeStatus="unavailable"
+                    }
+                }
+                self.launchProbe()
+            }
+        }
+    }
     func update(_ request:V15TerrainMapRequest?){
         guard request != desired else{return}
         desired=request;frame=nil;scheduled?.cancel();scheduled=nil
@@ -27,11 +74,7 @@ final class V15TerrainMapModel:ObservableObject {
         queue.async{[weak self] in
             guard let self else{return}
             let result=Result{()throws->V15TerrainMapFrame? in
-                if self.atlasResult==nil{
-                    let directory=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/Elevation",isDirectory:true)
-                    self.atlasResult=Result{try V15ElevationAtlas(directory:directory)}
-                }
-                guard let atlas=try self.atlasResult?.get() else{return nil}
+                let atlas=try self.atlas()
                 let n=V15TerrainMapRequest.count
                 let h=try atlas.grid(minX:request.minX,minZ:request.minZ,step:request.step,columns:n,rows:n)
                 return V15TerrainMapFrame.build(request:request,heights:h)
