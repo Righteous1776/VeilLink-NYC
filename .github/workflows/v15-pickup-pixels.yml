@@ -1,0 +1,49 @@
+name: V15 intact pickup Metal pixels (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupPixelTest.swift'
+      - 'Tests/Native/UITests/V15PickupPixelUITests.swift'
+      - '.github/workflows/v15-pickup-pixels.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16715088560
+          run-id: 49208782548
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld/V15PickupReview
+      - run: python3 Tools/CI/verify-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - name: Actual full-resolution pickup wheel and material GPU readbacks
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/PickupPixelDerived -resultBundlePath Build/PickupPixel.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15PickupPixelUITests/testOriginalPickupPixels test
+      - name: Export test evidence
+        if: always()
+        run: |
+          mkdir -p Build/PickupPixelEvidence
+          if [ -d Build/PickupPixel.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/PickupPixel.xcresult > Build/PickupPixelEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/PickupPixel.xcresult --output-path Build/PickupPixelEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-pickup-pixel-evidence
+          path: Build/PickupPixelEvidence/
+          if-no-files-found: warn
+          retention-days: 14

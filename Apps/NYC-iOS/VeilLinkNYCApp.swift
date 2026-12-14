@@ -5,7 +5,9 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
-            if V15ParkingPixelRegression.enabled{
+            if V15PickupPixelRegression.enabled{
+                V15PickupPixelTestScreen()
+            }else if V15ParkingPixelRegression.enabled{
                 V15ParkingPixelTestScreen()
             }else if ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-lab"){
                 V15ExpandedMetalScreen()
