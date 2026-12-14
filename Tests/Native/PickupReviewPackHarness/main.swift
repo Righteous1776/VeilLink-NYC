@@ -24,6 +24,7 @@ func reject(_ operation:()throws->Void)throws{
     do{try operation()}catch{return}
     throw V14VehicleDrawPlan.Fault.invalid("unexpected admission")
 }
+precondition(CommandLine.arguments.count==3,"review pack and native profile dump required")
 let root=URL(fileURLWithPath:CommandLine.arguments[1])
 let prepared=try V15PickupReviewPack.open(root:root,digest:sha)
 let receipt=prepared.receipt,candidate=prepared.candidate,manifest=prepared.manifest,plan=prepared.plan
@@ -89,3 +90,42 @@ corrupt[0] ^= 1
 try corrupt.write(to:geometryURL)
 try reject{_ = try V15PickupReviewPack.open(root:scratch,digest:sha)}
 print("V15_PICKUP_SHARED_READER PASS exact artifact, unexpected file, false admission and corrupt geometry")
+
+ 
+// Independent native profile dump is generated from the current C++
+// controller, not from the graft's own receipt or a duplicate constant table.
+let profileData=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
+let profiles=try JSONDecoder().decode([V15RoadAssetBinding.Profile].self,from:profileData)
+try require(profiles.count==6 && Set(profiles.map(\.id)).count==6,"native fleet census")
+guard let pickup=profiles.first(where:{$0.id==5}) else{
+    throw V14VehicleDrawPlan.Fault.invalid("native pickup profile missing")
+}
+let measured=try V15RoadAssetBinding.measure(candidate)
+let metre=try V15RoadAssetBinding.nativeMetrePickup(measured,profile:pickup)
+try require(metre.transformIsIdentity && metre.rootTransform == .identity &&
+            metre.maximumHubError<=0.001,"no second root fit")
+let nativeRig=try V14VehicleDrawPlan.RoadWheelRig(nodes:plan.nodes)
+for w in nativeRig.wheels{
+    guard let joint=measured.wheels.first(where:{$0.name==w.name}) else{
+        throw V14VehicleDrawPlan.Fault.invalid("metrology rig identity")
+    }
+    try require(zip(w.world.origin,joint.position.vector).allSatisfy{abs($0.0-$0.1)<1e-6},"reader and render pivot parity")
+}
+func shiftedProfile(track:Double=0,base:Double=0,radius:Double=0,id:Int=5)->V15RoadAssetBinding.Profile{
+    .init(id:id,asset:pickup.asset,halfX:pickup.halfX,halfZ:pickup.halfZ,
+          halfTrack:pickup.halfTrack+track,halfWheelbase:pickup.halfWheelbase+base,
+          wheelRadius:pickup.wheelRadius+radius,mass:pickup.mass)
+}
+for invalid in [shiftedProfile(track:0.01),shiftedProfile(base:0.01),
+                shiftedProfile(radius:0.01),shiftedProfile(id:4)]{
+    try reject{_ = try V15RoadAssetBinding.nativeMetrePickup(measured,profile:invalid)}
+}
+let encoder=JSONEncoder()
+encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+let receiptData=try encoder.encode(metre)
+let output=URL(fileURLWithPath:CommandLine.arguments[2]).deletingLastPathComponent()
+    .appendingPathComponent("PickupNativeMetreReceipt.json")
+try receiptData.write(to:output,options:.atomic)
+print("V15_PICKUP_NATIVE_METRE PASS",metre.maximumHubError,metre.frontTrack,metre.rearTrack,metre.wheelbase,
+      "bodyOverflow",metre.lateralOverflow,metre.longitudinalOverflow,metre.belowGround,
+      "withinBodyEnvelope",metre.withinBodyEnvelope,"runtimeAdmitted false")

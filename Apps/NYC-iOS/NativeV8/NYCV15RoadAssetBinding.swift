@@ -239,6 +239,57 @@ enum V15RoadAssetBinding {
     private static func tryFit(_ source:Measurement,profile:Profile)->Bool{
         (try? fit(source,profile:profile).animationCandidate) == true
     }
+    /// Derived graft geometry is already expressed in native metres.
+    /// Do not feed it back through the uniform fit: a second scale or
+    /// recenter would move the wheel hubs away from the physics contacts.
+    /// This receipt measures alignment only, never enables a family.
+    struct NativeMetreReceipt:Codable,Equatable {
+        let profileID:Int
+        let bounds:Bounds
+        let maximumHubError:Double
+        let frontTrack,rearTrack,wheelbase:Double
+        let lateralOverflow,longitudinalOverflow,belowGround:Double
+        let transformIsIdentity:Bool
+        var withinBodyEnvelope:Bool {
+            lateralOverflow<=0.025 && longitudinalOverflow<=0.025 && belowGround<=0.025
+        }
+        var rootTransform:V14VehicleDrawPlan.Matrix{.identity}
+    }
+    static func nativeMetrePickup(_ source:Measurement,profile:Profile)throws->NativeMetreReceipt{
+        try require(profile.valid && profile.id==5 &&
+                    profile.asset=="futuristic-electric-pickup","native pickup identity")
+        try require(source.bounds.valid && source.vertices>0 && source.forwardVerified &&
+                    source.wheels.count==4,"native pickup geometry")
+        let expectedNames=Set(wheelNames)
+        try require(Set(source.wheels.map(\.name))==expectedNames &&
+                    Set(source.wheels.map(\.index)).count==4,"native pickup wheel identity")
+        var error=0.0
+        for wheel in source.wheels{
+            let left=wheel.name.hasSuffix("L")
+            let front=wheel.name.hasPrefix("wheel_F")
+            let expected=Point(x:left ? profile.halfTrack : -profile.halfTrack,
+                               y:profile.wheelRadius,
+                               z:front ? profile.halfWheelbase : -profile.halfWheelbase)
+            try require(wheel.position.valid,"native pickup hub extent")
+            let delta=zip(wheel.position.vector,expected.vector).map{abs($0.0-$0.1)}
+            error=max(error,delta.max() ?? .infinity)
+        }
+        // Metrology tolerance is 1 mm; body clearance remains separate.
+        try require(error<=0.001,"native pickup hub mismatch")
+        guard let front=source.frontTrack,let rear=source.rearTrack,let base=source.wheelbase else{
+            throw Fault.invalid("native pickup missing axles")
+        }
+        try require([front,rear,base].allSatisfy{$0.isFinite && $0>0} &&
+                    abs(front-2*profile.halfTrack)<=0.002 &&
+                    abs(rear-2*profile.halfTrack)<=0.002 &&
+                    abs(base-2*profile.halfWheelbase)<=0.002,"native pickup axle mismatch")
+        let b=source.bounds
+        return .init(profileID:profile.id,bounds:b,maximumHubError:error,
+                     frontTrack:front,rearTrack:rear,wheelbase:base,
+                     lateralOverflow:max(0,max(-b.minimum.x,b.maximum.x)-profile.halfX),
+                     longitudinalOverflow:max(0,max(-b.minimum.z,b.maximum.z)-profile.halfZ),
+                     belowGround:max(0,-b.minimum.y),transformIsIdentity:true)
+    }
     // Apply the same transform to the authored pivot as to the geometry.
     // This is a visual contract, not an animation or collision override.
     static func fittedPivot(_ joint:Joint,fit:Fit)->Point {
