@@ -204,6 +204,11 @@ final class V10PersonRenderer{
         if let walker=walkerFamily,let sourceWalker,mode.w<0.5{
             replacement=sourceWalker.draw(family:walker,encoder:encoder,params:params,mode:mode,poses:resident,dt:dt,environment:environment,shadow:shadow)
         }else{sourceWalker?.reset();replacement=([],0)}
+        // Restore shared actor material bindings even when every resident
+        // was replaced. Ride/flight/parked draws may follow immediately.
+        var e=environment
+        encoder.setFragmentTexture(shadow,index:0)
+        encoder.setFragmentBytes(&e,length:MemoryLayout<V9Environment>.stride,index:6)
         let eligible=resident.filter{!replacement.0.contains($0.id)}
         // Elevated boarding/onboard actors retain the existing clip path;
         // their surface moves with the bus, not the world-space sidewalk.
@@ -236,9 +241,6 @@ final class V10PersonRenderer{
         }
         guard !instances.isEmpty || !liveIDs.isEmpty else{return replacement.1}
         var u=params,m=mode
-        var e=environment
-        encoder.setFragmentTexture(shadow,index:0)
-        encoder.setFragmentBytes(&e,length:MemoryLayout<V9Environment>.stride,index:6)
         encoder.setRenderPipelineState(crowdPipeline);encoder.setCullMode(.none)
         encoder.setVertexBuffer(a.mesh,offset:0,index:0);encoder.setVertexBuffer(a.poses,offset:0,index:2)
         encoder.setVertexBytes(&u,length:16,index:1);encoder.setVertexBytes(&m,length:16,index:3)
