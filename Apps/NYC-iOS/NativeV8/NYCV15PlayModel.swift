@@ -29,11 +29,31 @@ final class V15PlayModel: ObservableObject {
 
     #if targetEnvironment(simulator)
     /// The fixture cannot select a production path, even through arguments.
-    func configureSimulatorFixture(landmarks:[V13Landmark],id:UUID){
+    func configureSimulatorFixture(landmarks:[V13Landmark],id:UUID,exhausted:Bool=false){
         let url=FileManager.default.temporaryDirectory
             .appendingPathComponent("NYC-Activity-UI-Fixtures",isDirectory:true)
             .appendingPathComponent(id.uuidString,isDirectory:true)
             .appendingPathComponent("fixture.json")
+        if exhausted,!FileManager.default.fileExists(atPath:url.path){
+            do{
+                let catalog=try V15PlayCatalog(landmarks:landmarks)
+                let store=V15PlayStore(url:url)
+                let fixture=try V15PlayRuntime(catalog:catalog,store:store)
+                let singles=catalog.tours.filter{$0.landmarks.count==1}
+                guard singles.count>=2,let first=singles[0].landmarks.first else{throw V15PlayError.invalidCatalog}
+                _=try fixture.beginTour(singles[0].id)
+                _=try fixture.observe(.init(epoch:1,frame:1,x:first.x,z:first.z,speed:0,
+                    mode:"walk",indoors:false),paused:false,blocked:false)
+                _=try fixture.beginTour(singles[1].id)
+                var profile=fixture.profile
+                guard profile.activity.wellbeing.applyStatus(100) else{throw V15PlayError.invalidProfile}
+                try store.save(profile,catalog:catalog)
+            }catch{
+                attempted=true
+                self.error=(error as? V15PlayError) ?? .protectedSave
+                return
+            }
+        }
         configure(landmarks:landmarks,url:url)
     }
     #endif
