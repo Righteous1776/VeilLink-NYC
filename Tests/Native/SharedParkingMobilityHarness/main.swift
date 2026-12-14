@@ -195,3 +195,34 @@ do{
     check(!gate.submitLocal(owner:token,source:.touch,axes:zero,now:3.35),"bind cannot bypass background barrier")
     print("V15_SHARED_INPUT_PRESENTATION PASS source-scoped disconnect, shared local serial, background barrier")
 }
+
+
+// Actual controller producer mapping and idle-source transfer.
+do{
+    let owner=V15ExternalMobilityOwner(slotID:"pad-route",revision:revision,epoch:8,serial:1,instanceGeneration:1)
+    var gate=V15ExternalInputGate()
+    gate.bind(owner)
+    let neutral=V14PadReadout(),held=V14PadReadout(lx:0.7,ly:-0.4,rx:0.3,ry:0.2,lt:0.1,rt:0.8,buttons:[])
+    check(V15ExternalPadSample.axes(.init(buttons:.a),requireNeutral:true)==nil,"digital held cannot prime")
+    check(V15ExternalPadSample.axes(held,requireNeutral:true)==nil,"analog held cannot prime")
+    let zero=V15ExternalPadSample.axes(neutral,requireNeutral:true)!
+    check(zero.neutral,"physical neutral")
+    check(gate.submitLocal(owner:owner,source:.controller,axes:zero,now:4),"idle pad")
+    let axes=V15ExternalPadSample.axes(held,requireNeutral:false)!
+    check(axes.valid && axes.x>0 && axes.y>0 && axes.positive>axes.negative,"conditioned six-axis mapping")
+    check(gate.submitLocal(owner:owner,source:.controller,axes:axes,now:4.01),"pad active")
+    check(!gate.submitLocal(owner:owner,source:.touch,axes:zero,now:4.02),"active pad remains exclusive")
+    check(gate.submitLocal(owner:owner,source:.controller,axes:zero,now:4.03),"pad neutral")
+    check(gate.submitLocal(owner:owner,source:.touch,axes:zero,now:4.04),"touch acquires idle pad")
+    check(gate.submitLocal(owner:owner,source:.touch,axes:axes,now:4.05),"touch holds")
+    for i in 1...8{
+        let t=4.05+Double(i)/60
+        check(!gate.submitLocal(owner:owner,source:.controller,axes:zero,now:t),"idle pad cannot steal touch")
+        gate.interrupt(source:.controller,now:t)
+        check(gate.axes(owner:owner,now:t)==axes,"touch survives controller polling")
+    }
+    check(gate.releaseLocal(owner:owner,source:.touch,now:4.20),"touch releases")
+    check(!gate.submitLocal(owner:owner,source:.controller,axes:axes,now:4.21),"new physical neutral required")
+    check(gate.submitLocal(owner:owner,source:.controller,axes:zero,now:4.22),"pad neutral after touch")
+    print("V15_SHARED_PAD_ROUTE PASS conditioned game input and idle handoff")
+}

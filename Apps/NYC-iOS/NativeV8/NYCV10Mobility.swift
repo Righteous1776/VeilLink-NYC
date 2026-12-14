@@ -477,6 +477,17 @@ struct V15ExternalInputAxes:Equatable{
         return .init(x:n.x,y:n.z,u:n.look,v:n.pitch,positive:n.gas,negative:n.brake)
     }
 }
+// Separate the gamepad producer from the old walking/vehicle command
+// mapper. A held digital key cannot wake a fresh external input stream.
+enum V15ExternalPadSample {
+    static func axes(_ readout:V14PadReadout,requireNeutral:Bool)->V15ExternalInputAxes?{
+        let safe=readout.safe
+        let value=V15ExternalInputAxes.controller(.init(x:safe.lx,z:-safe.ly,gas:safe.rt,
+            brake:safe.lt,look:safe.rx,pitch:safe.ry))
+        guard !requireNeutral || (safe.buttons.isEmpty && value.neutral) else{return nil}
+        return value
+    }
+}
 struct V15ExternalInputFrame:Equatable{
     let owner:V15ExternalMobilityOwner
     let source:V15ExternalInputSource
@@ -514,7 +525,13 @@ struct V15ExternalInputGate {
               now.isFinite,now>=0,next.time.isFinite,next.time>=0,
               next.time>=lastTime,next.time<=now,now-next.time<=Self.maxAge else{return false}
         if source != nil,now-lastTime>Self.maxAge{sample=nil;source=nil;armed=false}
-        if let source,source != next.source{return false}
+        if let source,source != next.source{
+            // An idle pad is not a held gesture. Touch may acquire only
+            // with a fresh neutral packet; an active pad stays exclusive.
+            guard source == .controller,next.source == .touch,
+                  sample?.axes.neutral==true,next.axes.neutral else{return false}
+            sample=nil;self.source=nil;armed=false
+        }
         serial=next.serial;lastTime=next.time
         if !armed{
             guard next.axes.neutral else{sample=nil;source=nil;return false}

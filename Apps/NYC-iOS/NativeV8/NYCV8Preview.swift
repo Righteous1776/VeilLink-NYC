@@ -2228,14 +2228,24 @@ private struct NYCV8SessionScreen: View {
         default:break
         }
     }
+    @State private var externalPadOwner:V15ExternalMobilityOwner?
+    @State private var externalPadArmed=false
     private func pollGameController(){
         let now=ProcessInfo.processInfo.systemUptime,dt=max(0,min(0.05,lastControllerTime.map{now-$0} ?? 0))
         lastControllerTime=now
+        let mobilitySnapshot=model.inputSnapshot()
+        let currentExternal=mobilitySnapshot.externalOwner
+        if externalPadOwner != currentExternal{
+            externalPadOwner=currentExternal;externalPadArmed=false
+            controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset()
+            rideHold.reset();model.releaseController()
+            controllerWakeArmed=false
+        }
         let available=GCController.controllers().filter{$0.extendedGamepad != nil}
         // Keep the same connected input owner if another controller joins.
         guard let controller=available.first(where:{ObjectIdentifier($0)==controllerIdentity}) ?? available.first,
               let pad=controller.extendedGamepad,phase == .active,!model.retiring else{
-            cityPadGate.reset();indoorGuide.resetPad()
+            cityPadGate.reset();indoorGuide.resetPad();externalPadArmed=false
             if controllerIdentity != nil{retail.resetController();model.releaseController();model.stopControllerTest();controllerIdentity=nil;controllerHapticResult=""}
             model.detachNovaEvents();model.restoreNovaLight();novaLastContext=nil;novaLightAvailable=false;novaRearLeftAvailable=false;novaRearRightAvailable=false;novaActuatorText="—"
             if wheelController{closeRideWheel()}
@@ -2254,6 +2264,7 @@ private struct NYCV8SessionScreen: View {
         }
         let identity=ObjectIdentifier(controller)
         if controllerIdentity != identity{
+            externalPadArmed=false
             if wheelController{closeRideWheel()}
             rideHold.reset()
             cityPadGate.reset();indoorGuide.resetPad()
@@ -2266,6 +2277,7 @@ private struct NYCV8SessionScreen: View {
         }
         let interrupted=model.novaTiming.sample(now)
         if interrupted{
+            externalPadArmed=false
             if wheelController{closeRideWheel()}
             rideHold.reset()
             cityPadGate.reset();indoorGuide.resetPad()
@@ -2364,6 +2376,28 @@ private struct NYCV8SessionScreen: View {
                 return
             }
         }else if novaButtonAudit.target != nil{novaButtonAudit.cancel()}
+        // Route an external owner before legacy action/ride-wheel dispatch.
+        // This branch sends only abstract game axes; Batch 03 owns their
+        // interpretation and the valid exit/return transaction.
+        if let owner=currentExternal{
+            controllerEdges.reset();model.resetNovaEvents();rideHold.reset()
+            if inputContext != .gameplay || touchInputActive || rideWheel.open{
+                externalPadArmed=false;model.releaseController()
+                stopControllerMotion();return
+            }
+            guard let axes=V15ExternalPadSample.axes(input,requireNeutral:!externalPadArmed) else{
+                model.releaseController();return
+            }
+            let accepted=model.submitParkedVehicleInput(owner:owner,source:.controller,axes:axes)
+            externalPadArmed=accepted
+            if !accepted{model.releaseController()}
+            return
+        }
+        if !mobilitySnapshot.legacyControlsAllowed{
+            externalPadArmed=false;model.releaseController()
+            controllerEdges.reset();model.resetNovaEvents();rideHold.reset()
+            return
+        }
         let edges=model.novaEdges(held:held,poll:controllerEdges.sample(held))
         let neutral=held.isEmpty && input.analogNeutral
         if touchInputActive{if wheelController{closeRideWheel()};rideHold.reset();preferTouch();return}
