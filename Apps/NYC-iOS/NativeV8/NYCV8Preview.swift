@@ -1077,6 +1077,12 @@ private struct NYCV8SessionScreen: View {
     private var retailEligible:Bool{
         V12RuntimeComposition.candidateEnabled && !paused && !photoMode && !environmentOpen && walking && model.requestedMode==nil && model.indoorRoom == .cafe && !model.passengerView.aboard
     }
+    private var retailModalEligible:Bool{
+        V12RuntimeComposition.candidateEnabled && phase == .active && !model.retiring &&
+        !photoMode && !environmentOpen && !settingsOpen && !mapOpen && !cityPlayOpen &&
+        !exporting && !exportingPhoto && walking && model.requestedMode==nil &&
+        model.indoorRoom == .cafe && !model.passengerView.aboard && model.inputSnapshot().legacyControlsAllowed
+    }
     private var mode: V10MobilityMode { model.activeMode }
     private var driving: Bool { mode == .sedan }
     private var walking: Bool { mode == .walk }
@@ -1671,6 +1677,7 @@ private struct NYCV8SessionScreen: View {
         .onReceive(model.healthPoll){_ in
             model.sampleHUDFPS(active:!paused && !model.retiring)
             model.expireCivilian()
+            if retailOpen{retail.setModalEligible(retailModalEligible,epoch:model.journal.scope())}
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
@@ -2477,7 +2484,8 @@ private struct NYCV8SessionScreen: View {
             if held.contains(.a){buttons.insert(.confirm)}
             if held.contains(.b){buttons.insert(.back)}
             if held.contains(.x){buttons.insert(.remove)}
-            retail.poll(buttons,eligible:phase == .active && !touchInputActive)
+            retail.setModalEligible(retailModalEligible,epoch:model.journal.scope())
+            retail.poll(buttons,eligible:retailModalEligible && !touchInputActive)
             controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();return
         }
         let inputContext:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
