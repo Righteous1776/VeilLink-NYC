@@ -77,6 +77,32 @@ final class V12SimulationHost {
         result.append(contentsOf:roadFleet.others(excluding:roadFamily).map{.init(x:Float($0.x),z:Float($0.z),radius:Float($0.radius))})
         return result
     }
+    // Keep the exact boxes aligned with the leading circle entries.
+    // Traffic actors remain first, then parked cars, then pedestrians
+    // and other parked rides. No second entity owner or new spawn policy.
+    private func dynamicFootprints(excludingRoad:UInt32?=nil)->(circles:[NYCDynamicCircle],boxes:[NYCObstacle])?{
+        let actorCircles=actorSimulation?.dynamicCircles ?? []
+        var boxes=actorSimulation?.dynamicVehicles ?? []
+        guard boxes.count<=actorCircles.count else{return nil}
+        let trafficCount=boxes.count
+        var circles=Array(actorCircles.prefix(trafficCount))
+        for parked in roadFleet.others(excluding:excludingRoad){
+            var profile=NYCRoadDriveProfile()
+            guard parked.valid,nyc_road_drive_profile(parked.roadFamily,&profile) != 0 else{return nil}
+            let x=Float(parked.x),z=Float(parked.z)
+            circles.append(.init(x:x,z:z,radius:Float(parked.radius)))
+            boxes.append(.init(x:x,z:z,halfX:Float(profile.halfX),halfZ:Float(profile.halfZ),
+                               yaw:Float.pi-Float(parked.heading)))
+        }
+        circles.append(contentsOf:actorCircles.dropFirst(trafficCount))
+        circles.append(contentsOf:parkedVehicles.map{.init(x:Float($0.x),z:Float($0.z),radius:Float($0.radius))})
+        guard circles.count<=Int(NYC_DYNAMIC_CAPACITY),boxes.count<=Int(NYC_DYNAMIC_VEHICLE_CAPACITY) else{return nil}
+        return (circles,boxes)
+    }
+    private func installDynamic(_ snapshot:(circles:[NYCDynamicCircle],boxes:[NYCObstacle]),world:OpaquePointer)->Bool{
+        snapshot.circles.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))} != 0 &&
+        snapshot.boxes.withUnsafeBufferPointer{nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))} != 0
+    }
     private var lastWorldLog:Double=0
     private var actorRevision:UInt64?
     private var reportedActorRestore=false
@@ -381,11 +407,9 @@ final class V12SimulationHost {
         case .orbit: priorHeading = -Double(yaw)
         }
         // Copied previous simulation snapshots: no GPU/worker pointers.
-        let dynamic=(actorSimulation?.dynamicCircles ?? []) + parkedCircles()
-        let dynamicOK=dynamic.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}
-        let vehicleBoxes=actorSimulation?.dynamicVehicles ?? []
-        let boxesOK=vehicleBoxes.withUnsafeBufferPointer{nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}
-        if dynamicOK==0 || boxesOK==0 {failure?("Invalid dynamic actor snapshot");return nil}
+        guard let dynamic=dynamicFootprints(),installDynamic(dynamic,world:world) else{
+            failure?("Invalid dynamic actor snapshot");return nil
+        }
         var transitionHeading=priorHeading
         var resumedMotion=false
         if let saved=pendingPlayerRestore,canMove,intent.legacyControlsAllowed {
@@ -639,14 +663,13 @@ final class V12SimulationHost {
                     let x=transfer?.x ?? pos.x,z=transfer?.z ?? pos.z
                     // Only the selected parked family is excluded from the
                     // probe. All other owned cars remain physical obstacles.
-                    let probeCircles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(roadFamily:storedRoad?.roadFamily)
-                    let probeInstalled=probeCircles.withUnsafeBufferPointer{nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))} != 0 &&
-                        vehicleBoxes.withUnsafeBufferPointer{nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))} != 0
-                    if !probeInstalled{failure?("Road entry collision snapshot rejected");return nil}
+                    guard let probe=dynamicFootprints(excludingRoad:storedRoad?.roadFamily),
+                          installDynamic(probe,world:world) else{
+                        failure?("Road entry collision snapshot rejected");return nil
+                    }
                     let check=nyc_world_enter_drive_family(world,chosenFamily,x,z,transitionHeading,0)
                     // Restore the live snapshot before resolving the UI generation.
-                    guard dynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0,
-                          vehicleBoxes.withUnsafeBufferPointer({nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}) != 0
+                    guard installDynamic(dynamic,world:world)
                     else{failure?("Road entry snapshot rollback failed");return nil}
                     decision=result(check)
                     if decision == .accept{
@@ -660,9 +683,8 @@ final class V12SimulationHost {
                     guard nyc_world_park_transfer(world,p.x,p.z,p.radius,p.aircraft,1)==0 else{failure?("Transfer commit mismatch");return nil}
                 }
                 roadFleet=nextRoadFleet;parkedVehicles=nextVehicles
-                let updatedDynamic=(actorSimulation?.dynamicCircles ?? [])+parkedCircles()
-                guard updatedDynamic.withUnsafeBufferPointer({nyc_world_set_dynamic(world,$0.baseAddress,UInt32($0.count))}) != 0,
-                      vehicleBoxes.withUnsafeBufferPointer({nyc_world_set_dynamic_vehicles(world,$0.baseAddress,UInt32($0.count))}) != 0 else{failure?("Parking snapshot rejected");return nil}
+                guard let updatedDynamic=dynamicFootprints(),installDynamic(updatedDynamic,world:world)
+                else{failure?("Parking snapshot rejected");return nil}
                 if active == .sedan && nyc_world_drive_family(world) != 0{
                     guard nyc_world_leave_drive_family(world) != 0 else{failure?("Road exit commit mismatch");return nil}
                 }

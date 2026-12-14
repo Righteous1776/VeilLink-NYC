@@ -32,7 +32,7 @@ struct NYCWorld {
     std::map<std::pair<int,int>,PhysicsCell> physics;
     std::array<NYCDynamicCircle,NYC_DYNAMIC_CAPACITY> dynamic{};
     uint32_t dynamicCount=0;
-    std::array<NYCObstacle,NYC_TRAFFIC_CAPACITY> dynamicVehicles{};
+    std::array<NYCObstacle,NYC_DYNAMIC_VEHICLE_CAPACITY> dynamicVehicles{};
     uint32_t dynamicVehicleCount=0;
     uint32_t driveFamily=NYC_FLEET_SEDAN;
     const nyc15fleet::Profile& profile()const{return nyc15fleet::get(driveFamily);}
@@ -988,7 +988,7 @@ extern "C" int nyc_world_set_dynamic(NYCWorld*w,const NYCDynamicCircle*p,uint32_
     w->dynamicCount=count;w->dynamicVehicleCount=0;return 1;
 }
 extern "C" int nyc_world_set_dynamic_vehicles(NYCWorld*w,const NYCObstacle*p,uint32_t count){
-    if(!w||count>NYC_TRAFFIC_CAPACITY||count>w->dynamicCount||(!p&&count))return 0;
+    if(!w||count>NYC_DYNAMIC_VEHICLE_CAPACITY||count>w->dynamicCount||(!p&&count))return 0;
     for(uint32_t i=0;i<count;++i){
         const auto&b=p[i];
         if(!std::isfinite(b.x)||!std::isfinite(b.z)||!std::isfinite(b.halfX)||!std::isfinite(b.halfZ)||!std::isfinite(b.yaw)||

@@ -28,6 +28,38 @@ void step(NYCWorld*w,int count,double steer,double gas,double brake=0,double wet
 }
 }
 int main(){
+    // At maximum traffic occupancy, the five parked cars still receive
+    // oriented footprints. The prefix stays aligned with its circles.
+    // A parked car beside the player should not block entry solely due
+    // to the empty corners of its conservative outer circle.
+    {
+        static_assert(NYC_DYNAMIC_VEHICLE_CAPACITY==NYC_TRAFFIC_CAPACITY+5);
+        auto w=fixture();
+        std::array<NYCDynamicCircle,NYC_DYNAMIC_VEHICLE_CAPACITY+1> circles{};
+        std::array<NYCObstacle,NYC_DYNAMIC_VEHICLE_CAPACITY+1> boxes{};
+        for(size_t i=0;i<circles.size();++i){
+            const float x=100+float(i)*5,z=100;
+            circles[i]={x,z,2.6f};boxes[i]={x,z,1.04f,2.25f,0};
+        }
+        const auto i=NYC_TRAFFIC_CAPACITY;
+        circles[i]={18.4f,16,2.6f};
+        boxes[i]={18.4f,16,1.04f,2.25f,0};
+        assert(nyc_world_set_dynamic(w.get(),circles.data(),uint32_t(circles.size())));
+        assert(nyc_world_enter_drive_family(w.get(),NYC_FLEET_SEDAN,16,16,0,0)==NYC_DRIVE_COLLISION);
+        assert(nyc_world_set_dynamic_vehicles(w.get(),boxes.data(),NYC_DYNAMIC_VEHICLE_CAPACITY));
+        assert(nyc_world_enter_drive_family(w.get(),NYC_FLEET_SEDAN,16,16,0,0)==NYC_DRIVE_CLEAR);
+        // Capacity or prefix validation failure must preserve the previous
+        // accepted oriented snapshot rather than replacing it partly.
+        assert(!nyc_world_set_dynamic_vehicles(w.get(),boxes.data(),NYC_DYNAMIC_VEHICLE_CAPACITY+1));
+        boxes[i].x+=.1f;
+        assert(!nyc_world_set_dynamic_vehicles(w.get(),boxes.data(),NYC_DYNAMIC_VEHICLE_CAPACITY));
+        assert(nyc_world_enter_drive_family(w.get(),NYC_FLEET_SEDAN,16,16,0,0)==NYC_DRIVE_CLEAR);
+        circles[i].x=17.9f;boxes[i].x=17.9f;
+        assert(nyc_world_set_dynamic(w.get(),circles.data(),uint32_t(circles.size())));
+        assert(nyc_world_set_dynamic_vehicles(w.get(),boxes.data(),NYC_DYNAMIC_VEHICLE_CAPACITY));
+        assert(nyc_world_enter_drive_family(w.get(),NYC_FLEET_SEDAN,16,16,0,0)==NYC_DRIVE_COLLISION);
+        std::cout<<"V15 parked road OBB capacity and prefix validation PASS\n";
+    }
     for(uint32_t id=0;id<6;++id){
         NYCRoadDriveProfile p{};
         assert(nyc_road_drive_profile(id,&p)&&p.id==id&&p.mass>0);

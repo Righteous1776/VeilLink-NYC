@@ -45,9 +45,11 @@ typedef struct {
 NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld *world,int32_t x,int32_t z);
 // Bounded copied dynamic footprints; separate from static streamed collision.
 typedef struct { float x,z,radius; } NYCDynamicCircle;
-enum { NYC_DYNAMIC_CAPACITY=192 };
+// The traffic population limit is unchanged. Five additional oriented
+// footprints are reserved for the player's existing parked road fleet.
+enum { NYC_DYNAMIC_CAPACITY=192, NYC_DYNAMIC_VEHICLE_CAPACITY=53 };
 int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32_t count);
-// Optional exact oriented traffic footprints for the leading circle entries.
+// Optional exact oriented traffic and parked-car footprints for the leading circle entries.
 // The circle snapshot remains the conservative fallback for non-sedan modes.
 int nyc_world_set_dynamic_vehicles(NYCWorld *world,const NYCObstacle *vehicles,uint32_t count);
 // Check a short ground transfer without resetting resident cells; apply only

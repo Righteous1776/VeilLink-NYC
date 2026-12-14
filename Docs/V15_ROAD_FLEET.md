@@ -51,3 +51,7 @@ One 48pt touch control above the right pedals opens after 280ms; a stable UIKit 
 ## Surveyed elevation compatibility
 
 Ground ride parking already captures native `NYCRideStats.groundY` and the existing renderer consumes this absolute Y directly. The legacy parked-record validator formerly rejected elevations outside -0.1...0.5 m, preventing exit/parking on surveyed sloped ground. Ground bicycle and motorcycle records now share the parked sedan's finite absolute elevation domain. Existing schema and serialized fields are unchanged. Native restoration still samples actual installed support at the selected position; saved Y does not authorize ground or clearance. The existing helicopter parked-altitude rule is intentionally unchanged. This is independent of Batch 03 fixed-slot authorization.
+
+## Parked road footprint alignment
+
+The existing player road fleet contributes exact native-profile oriented boxes to the same dynamic collision prefix as NPC traffic. The copied circle list is ordered NPC vehicle prefix, parked cars, pedestrians, then other parked rides. Native capacity is 48 traffic + 5 parked road boxes; traffic spawn capacity remains 48. Exact-family entry preflight temporarily excludes only that parked car and restores the complete live snapshot before committing the mode request. Non-sedan movement and parking transfer retain their conservative circle checks. No new model admission or world authorization is implied. Native regression exercises the added capacity and rejects an invalid prefix without replacing the accepted snapshot.
