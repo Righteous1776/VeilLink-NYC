@@ -196,13 +196,13 @@ struct V15PlayPanel: View {
             if snapshot.isSuspended {model.setTourSuspended(false)}
             else if let next = snapshot.nextLandmark { navigate(next) }
             else if let tour = focus.selected(rows),
-                    !snapshot.profile.activity.completed.contains(tour.id),
-                    snapshot.profile.activity.active == nil,
+                    snapshot.profile.currentTour == nil,
                     !snapshot.profile.activity.wellbeing.requiresRestart {
-                model.beginTour(tour.id)
+                if snapshot.profile.activity.completed.contains(tour.id){model.beginReplay(tour.id)}
+                else{model.beginTour(tour.id)}
             }
         case .details:
-            if snapshot.profile.activity.active != nil {
+            if snapshot.profile.currentTour != nil {
                 if padCancelArmed {
                     padCancelArmed = false
                     model.cancelTour()
@@ -230,7 +230,7 @@ struct V15PlayPanel: View {
             } else if model.snapshot?.nextLandmark != nil {
                 Text(tr("A Road waypoint · Y Walk · X Tour options · B Back", "A 车行路点 · Y 步行 · X 探索选项 · B 返回"))
             } else {
-                Text(tr("A Start · X Details · B Back · Menu Rail lab", "A 开始 · X 详情 · B 返回 · 菜单键 铁路试验区"))
+                Text(tr("A Start/Revisit · X Details · B Back", "A 开始/复游 · X 详情 · B 返回"))
             }
         }
         .font(.caption2.bold())
@@ -319,10 +319,12 @@ struct V15PlayPanel: View {
                 HStack{
                     Text(tour.title).font(.headline)
                     Spacer()
+                    if snapshot.isReplay{Label(tr("Revisit","复游"),systemImage:"arrow.clockwise").font(.caption.bold()).foregroundColor(accent)}
                     if snapshot.isSuspended{
                         Label(tr("Paused","已暂停"),systemImage:"pause.circle.fill").font(.caption.bold()).foregroundColor(.orange)
                     }
                 }
+                if snapshot.isReplay{Text(tr("No additional credits for repeat visits.","复游不会重复发放积分。")).font(.caption).foregroundColor(.secondary)}
                 Text(tr("Stop", "地点") + " \(snapshot.currentStep)/\(tour.landmarks.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(accent)
@@ -560,12 +562,12 @@ struct V15PlayPanel: View {
             .buttonStyle(.plain)
             .accessibilityLabel(tr("Tour details", "路线详情"))
             .accessibilityIdentifier("nyc.v15.play.details." + tour.id)
-            Text("+\(tour.reward)").font(.caption.monospacedDigit()).foregroundColor(accent)
-            Button(completed ? tr("Done", "已完成") : tr("Start", "开始")) {
-                model.beginTour(tour.id)
+            Text(completed ? tr("No reward","无奖励"):"+\(tour.reward)").font(.caption.monospacedDigit()).foregroundColor(accent)
+            Button(completed ? tr("Revisit", "复游") : tr("Start", "开始")) {
+                if completed{model.beginReplay(tour.id)}else{model.beginTour(tour.id)}
             }
             .buttonStyle(.bordered)
-            .disabled(completed || profile.activity.active != nil || profile.activity.wellbeing.requiresRestart)
+            .disabled(profile.currentTour != nil || profile.activity.wellbeing.requiresRestart)
             .accessibilityIdentifier("nyc.v15.play.tour." + tour.id)
         }
         .padding(10)
