@@ -138,15 +138,20 @@ final class V15ParkingWorldRenderLane {
         guard let snapshot,snapshot.valid,let root,let library,pressure==0,
               completions.open(scope:scope) else {
             if wantedKey != nil || !loaded.isEmpty{suspend(now:now)}
+            else{completions.discardThrough(frame:lastEncodedTick)}
             return nil
         }
-        if lastScope != scope{lastScope=scope;lastEncodedTick=0}
+        if lastScope != scope{
+            evict();slot.select(nil);wantedKey=nil
+            lastScope=scope;lastEncodedTick=0
+        }
         let wanted=snapshot.wanted(resident:resident,originX:originX,originZ:originZ)
         var requested=[V15ParkingFamily]()
         for item in wanted where !requested.contains(item.slot.family){requested.append(item.slot.family)}
         let plan=try V15ParkingResidencyPlan.choose(costs:Self.costs,requested:requested,headroom:snapshot.sharedHeadroom)
         let key=plan.selected.isEmpty ? nil:plan.selected.map(\.rawValue).sorted().joined(separator:",")
         if key != wantedKey{
+            completions.discardThrough(frame:lastEncodedTick)
             evict();slot.select(key);wantedKey=key
         }
         guard let key else{return nil}
