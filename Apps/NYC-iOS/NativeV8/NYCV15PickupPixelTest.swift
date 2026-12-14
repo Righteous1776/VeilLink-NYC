@@ -20,7 +20,7 @@ enum V15PickupPixelRegression{
     enum Fault:Error{case device,target,encoder,completion,pixels(String),receipt(String)}
     struct ResultRow{
         let yaw:Float
-        let steering:Double
+        let steering,wheelPhase:Double
         let triangles,coverage,distinctColors:Int
         let gpuMilliseconds:Double
         let digest:String
@@ -65,8 +65,14 @@ enum V15PickupPixelRegression{
         for yaw:Float in [0.45,2.15]{
             for steering in [-0.48,0.0,0.48]{
                 rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:steering,
-                    budget:budget,ledger:ledger,frameID:UInt64(rows.count+1)))
+                    budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:0.9))
             }
+        }
+        // Isolate wheel roll from steering: the two neutral-steer views
+        // above are the matched reference frames for these extra samples.
+        for yaw:Float in [0.45,2.15]{
+            rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:0,
+                budget:budget,ledger:ledger,frameID:UInt64(rows.count+1),wheelPhase:2.1))
         }
         let census=ledger.snapshot()
         try require(census.leases==0 && census.allocationTickets==0 && census.allocationReservedBytes==0 &&
@@ -77,10 +83,15 @@ enum V15PickupPixelRegression{
         try require(ledger.snapshot().trackedGPUResidentBytes==0,"diagnostic retirement")
         print("V15_PICKUP_RESOURCE_LEDGER",budget.rendererBytes,budget.uploadScratchBytes,budget.loadReservation,
               budget.frameBytes,budget.modeledPeak,census.peakAllocationReservedBytes ?? -1,"balanced")
-        try require(rows.count==6 && rows.reduce(0){$0+$1.triangles}==109050,"draw census")
+        try require(rows.count==8 && rows.reduce(0){$0+$1.triangles}==145400,"draw census")
         // Same camera, lighting and wheel phase. A changed steering state
         // must produce a changed raw rendered frame at least at one view.
         try require([0,3].contains{Set(rows[$0..<($0+3)].map(\.digest)).count==3},"visible steering response")
+        try require(rows[1].yaw==rows[6].yaw && rows[4].yaw==rows[7].yaw &&
+                    rows[1].steering==rows[6].steering && rows[4].steering==rows[7].steering,
+                    "matched wheel roll views")
+        try require(rows[1].digest != rows[6].digest || rows[4].digest != rows[7].digest,
+                    "visible wheel roll response")
         return rows
     }
     private static func texture(_ device:MTLDevice,_ format:MTLPixelFormat,
@@ -94,8 +105,8 @@ enum V15PickupPixelRegression{
 
     private static func render(renderer:V14VehicleCandidateRenderer,
                                device:MTLDevice,queue:MTLCommandQueue,yaw:Float,steering:Double,
-                               budget:V15PickupReviewBudget,ledger:V12ResourceAuthority,frameID:UInt64)throws->ResultRow {
-        let overrides=try renderer.roadWheelOverrides(steering:steering,wheel:0.9)
+                               budget:V15PickupReviewBudget,ledger:V12ResourceAuthority,frameID:UInt64,wheelPhase:Double)throws->ResultRow {
+        let overrides=try renderer.roadWheelOverrides(steering:steering,wheel:wheelPhase)
         guard let finish=ledger.reserveAllocation(bytes:budget.frameBytes,headroom:UInt64(os_proc_available_memory())) else{
             throw Fault.receipt("frame target headroom")
         }
@@ -204,7 +215,7 @@ enum V15PickupPixelRegression{
               let image=CGImage(width:side,height:side,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:side*4,
                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.last.rawValue),
                 provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{throw Fault.target}
-        return .init(yaw:yaw,steering:steering,triangles:triangles,coverage:coverage,
+        return .init(yaw:yaw,steering:steering,wheelPhase:wheelPhase,triangles:triangles,coverage:coverage,
                      distinctColors:colors.count,gpuMilliseconds:ms,digest:hash(raw),image:UIImage(cgImage:image))
     }
 }
@@ -214,19 +225,36 @@ struct V15PickupPixelTestScreen:View{
     @State private var status="RUNNING"
     @State private var rows:[V15PickupPixelRegression.ResultRow]=[]
     @State private var started=false
+    @State private var selected=0
     var body:some View{
         VStack(spacing:8){
             Text(status).font(.system(.caption,design:.monospaced))
                 .accessibilityIdentifier("nyc.pickup.pixelTest")
             if !rows.isEmpty{
-                HStack(spacing:8){
-                    ForEach(0..<rows.count,id:\.self){i in
-                        VStack(spacing:4){
-                            Image(uiImage:rows[i].image).resizable().aspectRatio(1,contentMode:.fit)
-                            Text(String(format:"%.2f / %.2f",Double(rows[i].yaw),rows[i].steering))
-                                .font(.system(.caption2,design:.monospaced))
+                let row=rows[selected]
+                HStack(spacing:16){
+                    Image(uiImage:row.image)
+                        .resizable().interpolation(.none)
+                        .aspectRatio(1,contentMode:.fit)
+                        .frame(maxWidth:256,maxHeight:256)
+                        .accessibilityIdentifier("nyc.pickup.focusedImage")
+                    VStack(alignment:.leading,spacing:6){
+                        Text("View \(selected+1)/\(rows.count)")
+                            .accessibilityIdentifier("nyc.pickup.viewIndex")
+                        Text(String(format:"Yaw %.2f / steer %.2f / roll %.2f",
+                            Double(row.yaw),row.steering,row.wheelPhase))
+                        Text("Pixels \(row.coverage) / colors \(row.distinctColors)")
+                        Text("SHA256 "+row.digest).font(.system(.caption2,design:.monospaced))
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("nyc.pickup.viewDigest")
+                        HStack{
+                            Button("Previous"){selected=max(0,selected-1)}
+                                .disabled(selected==0)
+                            Button("Next"){selected=min(rows.count-1,selected+1)}
+                                .disabled(selected==rows.count-1)
+                                .accessibilityIdentifier("nyc.pickup.nextView")
                         }
-                    }
+                    }.font(.system(.caption,design:.monospaced))
                 }
             }
         }.padding()
@@ -241,9 +269,9 @@ struct V15PickupPixelTestScreen:View{
                     case .success(let rendered):
                         rows=rendered
                         for r in rendered{
-                            print("V15_PICKUP_GPU_PIXELS",r.yaw,r.steering,r.triangles,r.coverage,r.distinctColors,r.digest,r.gpuMilliseconds)
+                            print("V15_PICKUP_GPU_PIXELS",r.yaw,r.steering,r.wheelPhase,r.triangles,r.coverage,r.distinctColors,r.digest,r.gpuMilliseconds)
                         }
-                        status="PASS views=6 triangles=109050 resident=17792032 minPixels=\(rendered.map(\.coverage).min() ?? 0)"
+                        status="PASS views=8 triangles=145400 resident=17792032 minPixels=\(rendered.map(\.coverage).min() ?? 0)"
                     case .failure(let error):status="FAIL "+String(describing:error)
                     }
                 }
