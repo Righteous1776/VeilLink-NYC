@@ -94,7 +94,8 @@ for row in staticIndex.chunks{
     buildings+=receipt.buildingTriangles
     staticKept+=index;staticRemoved+=receipt.replaceStaticTriangles
 }
-precondition(cells.count==110 && staticKept==16224 && staticRemoved==2162 && pads==81215 && buildings==6524)
+precondition(cells.count==110 && staticKept==20288 && staticRemoved==2754 && pads==103010 && buildings==8834,
+    "expanded census cells=\(cells.count) kept=\(staticKept) removed=\(staticRemoved) pads=\(pads) buildings=\(buildings)")
 let massIndex=try JSONDecoder().decode(SourceIndex.self,from:file("world-massing.index.json"))
 let mass=try file("world-massing.bin")
 precondition(verify(mass,V15PrimaryOwnership.massRevision))
