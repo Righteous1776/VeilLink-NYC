@@ -169,3 +169,31 @@ for lod in [0,1,2]{
           result.minimumSupportError,result.maximumSupportError,result.maximumHeight)
 }
 print("V15_WALKER_SKIN_REFERENCE PASS",evaluated)
+
+var supportBytes=0
+for lod in [0,1,2]{
+    let source=try load(records[lod]!)
+    do{
+        let support=try V15WalkerSupportEnvelope.build(bank:source)
+        check(support.compatible(record:source.record),"exact mesh and palette identity")
+        var samples=try V15WalkerSkinAudit.samples(record:source.record)
+        for i in 0..<48{
+            let first=V15WalkerClip.allCases[i%4]
+            let second=V15WalkerClip.allCases[(i/4+1)%4]
+            let a=Double((i*17)%101)/100
+            let b=Double((i*31)%101)/100
+            let weight=Float((i*19)%101)/100
+            samples.append(try .init(record:source.record,from:first,fromPhase:a,to:second,toPhase:b,blend:weight))
+        }
+        let audit=try support.audit(bank:source,samples:samples)
+        check(audit.maximumError<=0.0001,"convex support reference")
+        supportBytes+=support.bytes
+        print("V15_WALKER_SUPPORT_ENVELOPE PASS",lod,support.candidates.count,support.indexedVertexCount,
+            support.bytes,audit.samples,audit.maximumError,audit.minimumLegacyError,audit.maximumLegacyError)
+    }catch V15WalkerSupportFault.capacity{
+        // Exact support is optional. Never silently prune a source vertex
+        // that may provide the true minimum. Report this LOD as blocked.
+        print("V15_WALKER_SUPPORT_ENVELOPE BLOCKED capacity",lod)
+    }
+}
+print("V15_WALKER_SUPPORT_ENVELOPE_BYTES",supportBytes)
