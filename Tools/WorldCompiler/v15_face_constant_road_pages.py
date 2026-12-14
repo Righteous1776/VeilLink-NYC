@@ -72,12 +72,13 @@ def validate_words(g,a):
     ac=xyz[:,2]-xyz[:,0]
     require((ab[:,0]*ac[:,2]-ab[:,2]*ac[:,0]<-1e-9).all(),"face codec winding")
 
-def identity(x,z,page):
-    require(type(x) is int and type(z) is int and -5<=x<=5 and -5<=z<=4
+def identity(x,z,page,regional=False):
+    bounds=(-24<=x<=23 and -24<=z<=23) if regional else (-5<=x<=5 and -5<=z<=4)
+    require(type(x) is int and type(z) is int and bounds
             and isinstance(page,int) and 0<=page<=16,"face codec page identity")
 
-def encode(geometry,attributes,materials,x,z,page):
-    identity(x,z,page)
+def encode(geometry,attributes,materials,x,z,page,*,regional=False):
+    identity(x,z,page,regional)
     require(len(geometry)%48==0,"face codec source geometry")
     n=len(geometry)//48
     require(0<n<=MAX_TRIANGLES and len(attributes)==n*36 and len(materials)==n*2,
@@ -101,8 +102,8 @@ def encode(geometry,attributes,materials,x,z,page):
     payload=header+vertices.tobytes()+indices.tobytes()+faces.tobytes()+materials
     return payload,len(vertices)
 
-def decode(raw,x,z,page):
-    identity(x,z,page)
+def decode(raw,x,z,page,*,regional=False):
+    identity(x,z,page,regional)
     require(len(raw)>=HEADER.size,"face codec header extent")
     magic,px,pz,p,n,k,reserved=HEADER.unpack_from(raw)
     require((magic,px,pz,p,reserved)==(MAGIC,x,z,page,0)

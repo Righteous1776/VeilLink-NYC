@@ -1,0 +1,44 @@
+name: V15 regional lossless face page packs (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_face_constant_road_pages.py'
+      - 'Tools/WorldCompiler/package_v15_regional_face_pages.py'
+      - 'Tools/WorldCompiler/verify_v15_regional_face_pages.py'
+      - 'Tools/WorldCompiler/test_v15_regional_face_pages.py'
+      - '.github/workflows/v15-regional-face-pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_regional_face_pages.py
+          python3 Tools/WorldCompiler/test_v15_face_constant_roads.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-${{ matrix.sector }}
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/RegionalRoads
+      - run: |
+          python3 Tools/WorldCompiler/package_v15_regional_face_pages.py Build/RegionalRoads Build/RegionalFace ${{ matrix.sector }}
+          python3 Tools/WorldCompiler/verify_v15_regional_face_pages.py Build/RegionalRoads Build/RegionalFace ${{ matrix.sector }} Build/RegionalFace/verification.json
+          sha256sum Build/RegionalFace/regional-face-pages.json Build/RegionalFace/verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-face-${{ matrix.sector }}
+          path: Build/RegionalFace/
+          if-no-files-found: error
+          retention-days: 14
