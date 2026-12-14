@@ -31,6 +31,8 @@ from v15_urban_sources import sha,read_bytes
 from compile_v15_complete_urban import HALO_BUDGET,REQUEST_BUDGET
 
 NATIVE_SHA="e6d439bb9d29dce5b990fe6bc38ff766d94e60c9cad1ba4bfb7eb58ac7b2dcdd"
+SECOND_NATIVE_SHA="d901b314a16f7e2953a29b90e1de1e06f049a202a4e32d99bfc289877949a928"
+from verify_v15_expanded_native import SECOND_REVISION,SECOND_HANDOFF
 # Deliberately separate from measured native allocations. Same planning
 # allowance across both encodings, not a claim of complete street costs.
 SHARED=12*1024*1024
@@ -128,12 +130,14 @@ def analyze(costs,catalog):
         maximumOverlap=max((r["peak"] for r in edges if r["status"]=="modeled"),default=0),
         centers=list(states.values()),directions=edges,reachable=[list(k) for k in sorted(seen)])
 
-def build(root,native_path,out):
-    m=read(root/"expanded-world.json",REVISION)
-    hand=read(root/"world-handoff.json",HANDOFF_SHA)
-    native=read(native_path,NATIVE_SHA)
-    require(native["worldRevision"]==REVISION and native["nativeAcceptedCells"]==110
-            and native["sourceHandoffSHA256"]==HANDOFF_SHA,"native capacity ancestry")
+def build(root,native_path,out,second=False):
+    revision,handoff_sha,native_sha=(SECOND_REVISION,SECOND_HANDOFF,SECOND_NATIVE_SHA) if second else (REVISION,HANDOFF_SHA,NATIVE_SHA)
+    m=read(root/"expanded-world.json",revision)
+    hand=read(root/"world-handoff.json",handoff_sha)
+    native=read(native_path,native_sha)
+    require(native["worldRevision"]==revision and native["nativeAcceptedCells"]==110
+            and native["sourceHandoffSHA256"]==handoff_sha and hand["worldRevision"]==revision,
+            "native capacity ancestry")
     i=read(root/"Roads"/"expanded-indexed.json",m["roadIndexSHA256"])
     p=read(root/"Roads"/"expanded-parent.json",m["roadParentSHA256"])
     table_raw=(root/"Roads"/"materials.json").read_bytes()
@@ -188,13 +192,13 @@ def build(root,native_path,out):
                 before=before,after=after,
                 cells=[dict(x=k[0],z=k[1],baseline=baseline[k],compact=compact[k]) for k in sorted(mr)]))
         manifest=dict(schema="nyc-v15-expanded-compact-visual.v1",status="candidate-not-active",
-            sourceWorldRevision=REVISION,sourceHandoffSHA256=HANDOFF_SHA,sourceNativeSHA256=NATIVE_SHA,
+            sourceWorldRevision=revision,sourceHandoffSHA256=handoff_sha,sourceNativeSHA256=native_sha,
             sourceMaterialSHA256=sha(table_raw),totals=dict(totals),cells=records,
             limitations=["identical geometry and attributes","not an install or runtime manifest"])
         raw=json.dumps(manifest,separators=(",",":"),allow_nan=False).encode()
         (stage/"compact-visual.json").write_bytes(raw)
         report=dict(schema="nyc-v15-expanded-compact-residency.v1",status="diagnostic-only",
-            sourceWorldRevision=REVISION,sourceCompactSHA256=sha(raw),sourceNativeSHA256=NATIVE_SHA,
+            sourceWorldRevision=revision,sourceCompactSHA256=sha(raw),sourceNativeSHA256=native_sha,
             globalBudget=HALO_BUDGET,requestBudget=REQUEST_BUDGET,sharedAllowance=SHARED,
             stagingAllowance=STAGING,presentationAllowance=PRESENTATION,scenarios=scenarios,
             limitations=["actual native capacities, modeled GPU buffers","street overlays and actual driver allocations not measured",
@@ -211,4 +215,5 @@ def build(root,native_path,out):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for n in ("root","native","output"):p.add_argument(n,type=Path)
-    a=p.parse_args();build(a.root,a.native,a.output)
+    p.add_argument("--second",action="store_true")
+    a=p.parse_args();build(a.root,a.native,a.output,a.second)
