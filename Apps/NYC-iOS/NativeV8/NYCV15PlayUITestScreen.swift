@@ -26,7 +26,7 @@ struct V15PlayUITestScreen:View{
         if let proposal=model.recoveryProposal{
             return "protected credits=\(proposal.balance) visits=\(proposal.visits) completed=\(proposal.completedTours)"
         }
-        guard let s=model.snapshot else{return model.error == nil ? "loading":"protected error"}
+        guard let s=model.snapshot else{return model.error == nil ? "loading":"protected error "+(model.recoveryDiagnostic ?? String(describing:model.error))}
         let p=s.profile
         let route=p.currentTour == nil ? "idle":s.isReplay ? "revisit":"first"
         return "route=\(route) paused=\(s.isSuspended) credits=\(p.balance) visits=\(p.visits) records=\(p.recordedTours.count) completed=\(p.completedTours)"
