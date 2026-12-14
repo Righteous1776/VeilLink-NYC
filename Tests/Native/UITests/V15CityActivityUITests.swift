@@ -1,6 +1,7 @@
 import XCTest
 
 final class V15CityActivityUITests:XCTestCase{
+    override func setUpWithError()throws{continueAfterFailure=false}
     private func launch(_ id:String,reduced:Bool=false)->XCUIApplication{
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v15-activity-ui-test",id]
@@ -17,11 +18,9 @@ final class V15CityActivityUITests:XCTestCase{
     private func tap(_ app:XCUIApplication,_ id:String){
         let button=app.buttons[id]
         XCTAssertTrue(button.waitForExistence(timeout:10),id)
-        for _ in 0..<5{
-            if button.isHittable{break}
-            app.swipeUp()
-        }
-        XCTAssertTrue(button.isHittable,id)
+        // XCTest scrolls the identified child into view before tapping.
+        // Whole-app swipes are unreliable in landscape with a nested scroll view.
+        // The following exact state assertions prove the action was delivered.
         button.tap()
     }
     private func firstTourID(_ landmark:String="alpha")->String{
