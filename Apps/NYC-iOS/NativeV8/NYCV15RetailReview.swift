@@ -8,6 +8,7 @@ enum V15RetailReviewKind:Equatable{
     case use(String)
 }
 struct V15RetailReview:Equatable{
+    let confirmationID:UInt64
     let kind:V15RetailReviewKind
     let lease:V15RetailLease
     let profileRevision:UInt64
@@ -43,11 +44,11 @@ struct V15RetailReview:Equatable{
     /// Recompute the exact transaction on a copy. Never mutate the wallet,
     /// inventory or stock while the confirmation screen is visible.
     static func prepare(action:V15RetailInteraction,session:V15RetailSession,
-                        profileRevision:UInt64,account:V15RetailAccount,
+                        profileRevision:UInt64,confirmationID:UInt64,account:V15RetailAccount,
                         catalog:V15RetailCatalog,credits:Int,hp:Int,
                         eligible:Bool)throws->Self{
         guard eligible,let lease=session.lease,lease.station == .checkout,
-              lease.context==session.context,profileRevision<=1_000_000_000,
+              lease.context==session.context,profileRevision<=1_000_000_000,confirmationID>0,
               account.valid(catalog:catalog),(0...100000).contains(credits),
               (0...100).contains(hp) else{throw V15RetailError.unavailable}
         var copy=account
@@ -75,7 +76,7 @@ struct V15RetailReview:Equatable{
             kind = .use(id)
         default:throw V15RetailError.unavailable
         }
-        return .init(kind:kind,lease:lease,profileRevision:profileRevision,
+        return .init(confirmationID:confirmationID,kind:kind,lease:lease,profileRevision:profileRevision,
             accountRevision:account.revision,balance:credits,hp:hp,ownedUnits:account.ownedUnits,
             projectedBalance:balance,projectedHP:nextHP,projectedUnits:copy.ownedUnits)
     }
@@ -84,7 +85,11 @@ struct V15RetailReview:Equatable{
 /// the paid ledger. Repeated button events cannot consume one approval twice.
 struct V15RetailReviewGate{
     private(set) var pending:V15RetailReview?
-    mutating func begin(_ value:V15RetailReview){
+    private var lastID:UInt64=0
+    var nextID:UInt64?{lastID<UInt64.max ? lastID+1:nil}
+    mutating func begin(_ value:V15RetailReview)throws{
+        guard pending==nil,value.confirmationID==nextID else{throw V15RetailError.stale}
+        lastID=value.confirmationID
         pending=value
     }
     mutating func cancel(){pending=nil}
