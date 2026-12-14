@@ -35,6 +35,9 @@ struct V15PlayProfile: Codable, Equatable {
     var activeDefinition:V15ActivityDefinition?=nil
     // Optional for old saves; absence is an active, unsuspended route.
     var tourSuspended:Bool?=nil
+    // Repeat visits are separate from first-completion rewards.
+    var replayTour:V15ActivityProgress?=nil
+    var replayDefinition:V15ActivityDefinition?=nil
     var isTourSuspended:Bool{tourSuspended==true}
     var lifetimeEarned = 0
     var lifetimeSpent = 0
@@ -61,9 +64,19 @@ struct V15PlayProfile: Codable, Equatable {
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
         (0...10000).contains(visits) && retailValid && lodgingClaimsValid && activeDefinitionValid &&
-        (!isTourSuspended || activity.active != nil) && historyValid
+        (!isTourSuspended || activity.active != nil || replayTour != nil) && historyValid && replayValid
     }
 
+    var currentTour:V15ActivityProgress?{activity.active ?? replayTour}
+    var isReplay:Bool{replayTour != nil}
+    private var replayValid:Bool{
+        guard let replayTour else{return replayDefinition==nil}
+        guard activity.active==nil,activity.completed.contains(replayTour.id),
+              let definition=replayDefinition,definition.valid,definition.kind == .sightseeing,
+              definition.id==replayTour.id,definition.points.indices.contains(replayTour.next)
+        else{return false}
+        return true
+    }
     private var historyValid:Bool{
         let rows=tourHistory ?? []
         guard rows.count<=V15TourCompletion.capacity,
@@ -101,6 +114,9 @@ struct V15PlayProfile: Codable, Equatable {
             guard catalogSignature==catalog.signature else{return false}
             if let activeDefinition,activeDefinition != catalog.activities[active.id]{return false}
         }
+        if let replayTour{
+            guard catalogSignature==catalog.signature,replayDefinition==catalog.activities[replayTour.id] else{return false}
+        }
         return true
     }
 
@@ -120,6 +136,9 @@ struct V15PlayProfile: Codable, Equatable {
                 guard catalogSignature==catalog.signature else{throw V15PlayError.incompatibleActivity}
             }
             next.activeDefinition=definition
+        }else if let replayTour{
+            guard let definition=catalog.activities[replayTour.id],definition==replayDefinition,
+                  definition.points.indices.contains(replayTour.next) else{throw V15PlayError.incompatibleActivity}
         }else{next.activeDefinition=nil;next.tourSuspended=nil}
         next.catalogSignature=catalog.signature
         guard next.compatible(with:catalog) else{throw V15PlayError.incompatibleActivity}
@@ -179,7 +198,7 @@ final class V15PlayStore {
     func prepareRecovery(catalog:V15PlayCatalog)throws->V15PlayRecoveryProposal {
         let bytes=try readExisting()
         let original=try JSONDecoder().decode(V15PlayProfile.self,from:bytes)
-        guard original.valid,let active=original.activity.active else{throw V15PlayError.invalidProfile}
+        guard original.valid,let active=original.currentTour else{throw V15PlayError.invalidProfile}
         do{
             _=try original.reconciled(with:catalog)
             throw V15PlayError.unavailable
@@ -187,6 +206,8 @@ final class V15PlayStore {
         guard original.revision<1_000_000_000 else{throw V15PlayError.revisionLimit}
         var next=original
         next.activity.active=nil
+        next.replayTour=nil
+        next.replayDefinition=nil
         next.activeDefinition=nil
         next.tourSuspended=nil
         next.catalogSignature=catalog.signature
