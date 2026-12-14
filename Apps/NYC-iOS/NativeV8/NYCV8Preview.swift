@@ -4101,6 +4101,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentTexture(shadow,index:0)
                 encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
                 try parkingFrame.drawTransparent(encoder:encoder,params:params,mode:cameraMode,camera:trafficEye)
+                streetTriangles+=parkingFrame.triangles
                 encoder.setDepthStencilState(depth)
             }catch{encoder.endEncoding();parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","transparent rejected: \(error)");return}
         }
