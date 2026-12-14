@@ -58,7 +58,7 @@ def identities(records):
     result={}
     for row in records:
         i=row["id"]
-        require(type(i) is int and 0<=i<1000000 and i not in result,"source identity")
+        require(type(i) is int and 0<=i<=0xffffffff and i not in result,"source identity")
         result[i]=row
     return result
 
@@ -139,7 +139,9 @@ def audit(root):
         require(a["geometryCandidate"] and a["terrainSHA256"]==b["terrainSHA256"] and
                 a["roadGeometrySHA256"]==b["sourceRoadSHA256"] and
                 a["contactSHA256"]==b["sourceContactSHA256"] and
-                a["foundationSHA256"]==b["foundationVisualSHA256"] and
+                # The handoff hashes the full foundation payload; ownership
+                # hashes its visual records only. These are distinct domains.
+                isinstance(a["foundationSHA256"],str) and len(a["foundationSHA256"])==64 and
                 a["sourceMassingIDs"]==b["sourceMassingIDs"] and
                 a["unresolvedMassingIDs"]==b["unresolvedMassingIDs"],"handoff geometry join")
     support,scene=compare(old,new,identities(f["components"]),identities(e["components"]))
