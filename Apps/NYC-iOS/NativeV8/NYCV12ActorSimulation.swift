@@ -196,6 +196,7 @@ struct V12ActorPresentation {
     var simulatedStops:[V14SimulatedBusStop]=[]
     var stopGround:[Int:Float]=[:]
     var transitVehicles:[V15TransitVehicle]=[]
+    var civilian:V15CivilianLocalSnapshot?=nil
     /// Only the simulation owner samples native cells. A legacy world does
     /// not execute actor height queries. In mixed domains, missing surveyed
     /// surfaces suppress presentation instead of inventing a zero height.
@@ -283,7 +284,7 @@ struct V12ActorPresentation {
         for stop in localStops {
             if let h=sample(stop.position.x,stop.position.y){stopHeights[stop.lane]=Float(h)}
         }
-        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:localStops,stopGround:stopHeights,transitVehicles:surveyedTransit)
+        return Self(traffic:visibleTraffic,pedestrians:visiblePeople,signals:signals,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,trafficGround:heights,trafficSurface:supports,surveyedDomain:true,simulatedStops:localStops,stopGround:stopHeights,transitVehicles:surveyedTransit,civilian:civilian)
     }
     func groundY(for id:UInt32)->Float{trafficGround[id] ?? 0}
     func renderGroundY(for id:UInt32)->Float{
@@ -334,7 +335,7 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:assets?.pedestrians?.civilianLocalSnapshot)
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]

@@ -416,6 +416,12 @@ final class V12PedestrianSimulation {
     var civilianActivities:[V15CivilianActivity]{
         V15CivilianActivity.snapshot(capture(),routes:routes)
     }
+    var civilianLocalSnapshot:V15CivilianLocalSnapshot{
+        let state=capture()
+        return .init(tick:state.tick,destinations:V15CivilianDestinationIndex.snapshot(state:state,routes:routes),
+            events:civilianEvents.totals,scheduled:scheduledPeople,population:state.people.count+(state.passengers?.count ?? 0),
+            onboard:state.passengers?.count ?? 0,plannedTrips:plannedTrips,arrived:arrivals)
+    }
     private func planOne(_ policy:V13PopulationPolicy,rain:Double){
         guard !people.isEmpty else{return}
         var goals=[Int:Int]()
@@ -1023,5 +1029,251 @@ struct V15CivilianEventJournal {
         guard activities.count==active.count,
               Set(activities.map(\.id)).count==activities.count else {return false}
         return activities.allSatisfy{active[$0.id]==$0.purpose}
+    }
+}
+
+
+// MARK: - Main-world local civilian destination observation
+
+/// A destination is a midpoint of an existing admitted sidewalk segment.
+/// It is never a generated real address, new spawn or player reward.
+struct V15CivilianDestination:Equatable,Identifiable {
+    let route:Int
+    let position:SIMD2<Double>
+    let approaching:Int
+    let dwelling:Int
+    let purposes:[Int:Int]
+
+    var id:Int{route}
+    var population:Int{approaching+dwelling}
+    var valid:Bool{
+        (0..<500_000).contains(route) &&
+        position.x.isFinite && position.y.isFinite &&
+        abs(position.x)<=1e6 && abs(position.y)<=1e6 &&
+        (0...96).contains(approaching) && (0...96).contains(dwelling) &&
+        (1...96).contains(population) &&
+        purposes.keys.allSatisfy{V15CivilianPurpose(rawValue:$0) != nil} &&
+        purposes.values.allSatisfy{(1...96).contains($0)} &&
+        purposes.values.reduce(0,+)==population
+    }
+
+    var dominant:V15CivilianPurpose?{
+        let ordered=purposes.sorted{
+            if $0.value != $1.value{return $0.value>$1.value}
+            return $0.key<$1.key
+        }
+        return ordered.first.flatMap{V15CivilianPurpose(rawValue:$0.key)}
+    }
+}
+
+/// Pure aggregation; individual actor identity stays inside the simulation.
+/// A UI row describes a local sidewalk area, not tracking an individual NPC.
+enum V15CivilianDestinationIndex {
+    struct Accumulator{
+        var approaching=0
+        var dwelling=0
+        var purposes=[Int:Int]()
+
+        mutating func add(purpose:V15CivilianPurpose,dwell:Bool){
+            if dwell{dwelling+=1}else{approaching+=1}
+            purposes[purpose.rawValue,default:0]+=1
+        }
+    }
+
+    static func snapshot(state:V12PedestrianCheckpoint,
+                         routes:[V12PedestrianRoute])->[V15CivilianDestination]{
+        guard state.valid else{return []}
+        var groups=[Int:Accumulator]()
+        for person in state.people{
+            guard let plan=person.itinerary,
+                  !plan.path.isEmpty,plan.path.first==person.route,
+                  plan.path.allSatisfy({routes.indices.contains($0)}),
+                  zip(plan.path,plan.path.dropFirst()).allSatisfy({routes[$0.0].links.contains($0.1)}),
+                  let goal=plan.path.last,let purpose=V15CivilianIntent.make(
+                    id:person.id,visits:person.visits,phase:plan.phase,rain:0)?.purpose else{continue}
+            let source=routes[goal]
+            guard source.spawnable,!source.crossing,source.length.isFinite,source.length>0 else{continue}
+            let dwelling=plan.dwell>0
+            if dwelling{
+                guard plan.path.count==1,person.s>=source.length*0.5-1e-8,
+                      person.s<=source.length+1e-8 else{continue}
+            }
+            groups[goal,default:.init()].add(purpose:purpose,dwell:dwelling)
+        }
+        return groups.keys.sorted().compactMap{route in
+            guard let row=groups[route] else{return nil}
+            let r=routes[route]
+            let result=V15CivilianDestination(route:route,
+                position:SIMD2((r.ax+r.bx)*0.5,(r.az+r.bz)*0.5),
+                approaching:row.approaching,dwelling:row.dwelling,purposes:row.purposes)
+            return result.valid ? result:nil
+        }
+    }
+}
+
+struct V15CivilianAreaCell:Hashable{
+    let x:Int32
+    let z:Int32
+
+    init?(_ position:SIMD2<Double>){
+        guard position.x.isFinite,position.y.isFinite,
+              abs(position.x)<=1e6,abs(position.y)<=1e6 else{return nil}
+        x=Int32(floor(position.x/64))
+        z=Int32(floor(position.y/64))
+    }
+
+    init(x:Int32,z:Int32){
+        self.x=x
+        self.z=z
+    }
+}
+
+/// Value-only copy from the simulation owner. The renderer must qualify
+/// actual resident cells before the UI may navigate to a destination.
+struct V15CivilianLocalSnapshot:Equatable{
+    let tick:UInt64
+    let destinations:[V15CivilianDestination]
+    let events:V15CivilianEventJournal.Totals
+    let scheduled:Int
+    let population:Int
+    let onboard:Int
+    let plannedTrips:UInt64
+    let arrived:UInt64
+
+    var valid:Bool{
+        (0...96).contains(population) && (0...population).contains(onboard) &&
+        (0...population-onboard).contains(scheduled) &&
+        destinations.count<=96 && destinations.allSatisfy(\.valid) &&
+        Set(destinations.map(\.route)).count==destinations.count &&
+        destinations.reduce(0){$0+$1.population}<=scheduled &&
+        events.completed<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96) &&
+        events.streamedOut<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96) &&
+        events.boarded<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96)
+    }
+
+    /// Filter strictly by the same matched render/collision cell receipt.
+    func qualified(observer:SIMD2<Double>,ready:Set<V15CivilianAreaCell>)->[V15CivilianDestination]{
+        guard valid,V15CivilianAreaCell(observer) != nil else{return []}
+        return destinations.filter{ row in
+            guard let cell=V15CivilianAreaCell(row.position),ready.contains(cell) else{return false}
+            return hypot(row.position.x-observer.x,row.position.y-observer.y)<=175
+        }
+    }
+}
+
+/// A short-lived GPU-qualified snapshot, not a second simulation owner.
+/// Observations are consumed in monotonically increasing presentation order.
+struct V15CivilianAreaObservation:Equatable{
+    let epoch:UInt64
+    let frame:UInt64
+    let observedAt:Double
+    let observer:SIMD2<Double>
+    let worldHour:Double
+    let snapshot:V15CivilianLocalSnapshot
+    let visible:[V15CivilianDestination]
+
+    var valid:Bool{
+        epoch>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
+        V15CivilianAreaCell(observer) != nil &&
+        worldHour.isFinite && (0...24).contains(worldHour) &&
+        snapshot.valid && visible.count<=snapshot.destinations.count &&
+        Set(visible.map(\.route)).count==visible.count &&
+        visible.allSatisfy{row in
+            snapshot.destinations.contains(row) &&
+            hypot(row.position.x-observer.x,row.position.y-observer.y)<=175
+        }
+    }
+
+    func fresh(now:Double,scope:UInt64,maximumAge:Double=2.5)->Bool{
+        valid && scope==epoch && now.isFinite && maximumAge.isFinite &&
+        maximumAge>0 && maximumAge<=5 && now>=observedAt &&
+        now-observedAt<=maximumAge
+    }
+
+    enum Sort:String,CaseIterable,Hashable{
+        case nearest
+        case active
+        case approaching
+    }
+
+    struct Row:Equatable,Identifiable{
+        let destination:V15CivilianDestination
+        let distance:Double
+        var id:Int{destination.route}
+    }
+
+    func rows(observer:SIMD2<Double>,sort:Sort,limit:Int=12)->[Row]{
+        guard valid,V15CivilianAreaCell(observer) != nil,(1...16).contains(limit) else{return []}
+        let result=visible.compactMap{destination->Row? in
+            let distance=hypot(destination.position.x-observer.x,destination.position.y-observer.y)
+            guard distance<=175 else{return nil}
+            return .init(destination:destination,distance:distance)
+        }.sorted{lhs,rhs in
+            switch sort{
+            case .nearest:break
+            case .active:
+                if lhs.destination.dwelling != rhs.destination.dwelling{
+                    return lhs.destination.dwelling>rhs.destination.dwelling
+                }
+            case .approaching:
+                if lhs.destination.approaching != rhs.destination.approaching{
+                    return lhs.destination.approaching>rhs.destination.approaching
+                }
+            }
+            if lhs.distance != rhs.distance{return lhs.distance<rhs.distance}
+            return lhs.id<rhs.id
+        }
+        return Array(result.prefix(limit))
+    }
+
+    var purposes:[Int:Int]{
+        var result=[Int:Int]()
+        for row in visible{
+            for (key,value) in row.purposes{result[key,default:0]+=value}
+        }
+        return result
+    }
+}
+
+struct V15CivilianAreaMailbox{
+    private(set) var observation:V15CivilianAreaObservation?
+    private var epoch:UInt64=0
+    private var frame:UInt64=0
+
+    @discardableResult
+    mutating func accept(_ next:V15CivilianAreaObservation)->Bool{
+        guard next.valid,next.epoch>epoch || (next.epoch==epoch && next.frame>frame) else{return false}
+        epoch=next.epoch
+        frame=next.frame
+        observation=next
+        return true
+    }
+
+    /// Consume an unqualified presentation too: an older asynchronous
+    /// completion must not resurrect a now-invalid observation.
+    @discardableResult
+    mutating func invalidate(epoch nextEpoch:UInt64,frame nextFrame:UInt64)->Bool{
+        guard nextEpoch>0,nextFrame>0,
+              nextEpoch>epoch || (nextEpoch==epoch && nextFrame>frame) else{return false}
+        epoch=nextEpoch
+        frame=nextFrame
+        observation=nil
+        return true
+    }
+
+    func current(now:Double,scope:UInt64)->V15CivilianAreaObservation?{
+        guard let observation,observation.fresh(now:now,scope:scope) else{return nil}
+        return observation
+    }
+
+    /// Navigation is to the static observed sidewalk midpoint only. Recheck
+    /// scope, exact frame, row identity, distance and observed position.
+    func destination(route:Int,observed:V15CivilianAreaObservation,player:SIMD2<Double>,
+                     now:Double,scope:UInt64)->SIMD2<Double>?{
+        guard let current=current(now:now,scope:scope),current==observed,
+              V15CivilianAreaCell(player) != nil,
+              let row=current.visible.first(where:{$0.route==route}),
+              hypot(row.position.x-player.x,row.position.y-player.y)<=175 else{return nil}
+        return row.position
     }
 }

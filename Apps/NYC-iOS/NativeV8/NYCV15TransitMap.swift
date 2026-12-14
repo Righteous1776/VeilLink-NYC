@@ -145,3 +145,127 @@ struct V15TransitCard: View {
         .accessibilityIdentifier("nyc.map.shuttle.stop." + letter)
     }
 }
+
+
+/// Optional compact local area browser. Selection uses the existing offline
+/// map; it does not dispatch an NPC command or create an activity reward.
+struct V15CivilianAreaHUD:View{
+    let observation:V15CivilianAreaObservation
+    let player:SIMD2<Double>
+    let chinese:Bool
+    let select:(Int)->Void
+    @State private var expanded=false
+    @State private var sort:V15CivilianAreaObservation.Sort = .nearest
+
+    private func tr(_ en:String,_ zh:String)->String{chinese ? zh:en}
+
+    private func label(_ purpose:V15CivilianPurpose)->String{
+        switch purpose{
+        case .commute:return tr("Commute","通勤")
+        case .errands:return tr("Errands","采购")
+        case .recreation:return tr("Recreation","休闲")
+        case .neighborhood:return tr("Neighborhood","社区")
+        case .returnHome:return tr("Return home","返家")
+        case .eveningWalk:return tr("Evening walk","夜间散步")
+        }
+    }
+
+    private func symbol(_ purpose:V15CivilianPurpose)->String{
+        switch purpose{
+        case .commute:return "briefcase"
+        case .errands:return "basket"
+        case .recreation:return "leaf"
+        case .neighborhood:return "house"
+        case .returnHome:return "door.left.hand.open"
+        case .eveningWalk:return "moon.stars"
+        }
+    }
+
+    private var rows:[V15CivilianAreaObservation.Row]{
+        observation.rows(observer:player,sort:sort,limit:expanded ? 8:1)
+    }
+
+    var body:some View{
+        V10Glass{
+            VStack(alignment:.leading,spacing:5){
+                Button{
+                    expanded.toggle()
+                }label:{
+                    HStack(spacing:5){
+                        Image(systemName:"person.2.fill").foregroundColor(.mint)
+                        Text(tr("Local life","城市生活")).font(.caption2.bold())
+                        Text(String(observation.visible.count)).monospacedDigit().font(.caption2)
+                        Image(systemName:expanded ? "chevron.up":"chevron.down").font(.caption2)
+                    }.frame(minHeight:28)
+                }.buttonStyle(.plain)
+                    .accessibilityIdentifier("nyc.v15.civilian.open")
+                if expanded{
+                    Picker(tr("Sort","排序"),selection:$sort){
+                        Text(tr("Near","附近")).tag(V15CivilianAreaObservation.Sort.nearest)
+                        Text(tr("Active","活动")).tag(V15CivilianAreaObservation.Sort.active)
+                        Text(tr("Inbound","前往")).tag(V15CivilianAreaObservation.Sort.approaching)
+                    }.pickerStyle(.segmented)
+                    ScrollView{
+                        VStack(alignment:.leading,spacing:5){
+                            census
+                            ForEach(rows){row in area(row)}
+                            Text(tr("Observed sidewalk areas · fictional activity",
+                                    "已观测人行道区域 · 虚构游戏活动"))
+                                .font(.system(size:9)).foregroundColor(.white.opacity(0.65))
+                        }
+                    }.frame(maxHeight:160)
+                }else if let row=rows.first{
+                    Text(tr("Nearest area","最近活动区")+" \(Int(row.distance.rounded())) m")
+                        .font(.caption2.monospacedDigit()).foregroundColor(.white.opacity(0.75))
+                }
+            }.frame(width:expanded ? 194:112)
+        }.accessibilityIdentifier("nyc.v15.civilian.hud")
+    }
+
+    private var census:some View{
+        let active=observation.visible.reduce(0){$0+$1.dwelling}
+        let inbound=observation.visible.reduce(0){$0+$1.approaching}
+        return VStack(alignment:.leading,spacing:4){
+            HStack{
+                Label(String(active),systemImage:"person.2")
+                Spacer()
+                Label(String(inbound),systemImage:"arrow.right")
+            }.font(.caption.bold()).monospacedDigit()
+            HStack{
+                Text(tr("At areas","区域停留"))
+                Spacer()
+                Text(tr("Approaching","前往区域"))
+            }.font(.system(size:9)).foregroundColor(.white.opacity(0.65))
+            if let main=observation.purposes.sorted(by:{
+                $0.value==$1.value ? $0.key<$1.key:$0.value>$1.value
+            }).first,let purpose=V15CivilianPurpose(rawValue:main.key){
+                Label(label(purpose),systemImage:symbol(purpose))
+                    .font(.caption2).foregroundColor(.mint)
+            }
+        }.padding(6)
+            .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:6))
+    }
+
+    private func area(_ row:V15CivilianAreaObservation.Row)->some View{
+        Button{select(row.id)}label:{
+            VStack(alignment:.leading,spacing:4){
+                HStack{
+                    if let purpose=row.destination.dominant{
+                        Label(label(purpose),systemImage:symbol(purpose)).font(.caption2.bold())
+                    }
+                    Spacer()
+                    Text("\(Int(row.distance.rounded())) m").font(.caption2.monospacedDigit())
+                }
+                HStack{
+                    Text(tr("At","停留")+" \(row.destination.dwelling)")
+                    Text(tr("Inbound","前往")+" \(row.destination.approaching)")
+                    Spacer()
+                    Image(systemName:"location")
+                }.font(.system(size:9)).foregroundColor(.white.opacity(0.75))
+            }.padding(6)
+                .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:6))
+        }.buttonStyle(.plain)
+            .accessibilityLabel(tr("Navigate to observed sidewalk area","导航至已观测人行道区域"))
+            .accessibilityIdentifier("nyc.v15.civilian.area.\(row.id)")
+    }
+}

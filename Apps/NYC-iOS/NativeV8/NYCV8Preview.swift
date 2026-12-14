@@ -485,6 +485,16 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedVisit:V13VisitSample?
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
+    private var civilianMailbox=V15CivilianAreaMailbox()
+    @Published private(set) var qualifiedCivilian:V15CivilianAreaObservation?
+    func civilianDestination(route:Int,observed:V15CivilianAreaObservation)->SIMD2<Double>?{
+        civilianMailbox.destination(route:route,observed:observed,player:SIMD2(mapPose.x,mapPose.z),
+            now:ProcessInfo.processInfo.systemUptime,scope:journal.scope())
+    }
+    func expireCivilian(){
+        if civilianMailbox.current(now:ProcessInfo.processInfo.systemUptime,scope:journal.scope())==nil,
+           qualifiedCivilian != nil{qualifiedCivilian=nil}
+    }
     private var retailStockVisual:V15RetailDisplayStock?
     func setRetailStockVisual(_ stock:V15RetailDisplayStock?){lock.lock();retailStockVisual=stock;lock.unlock()}
     func retailStockSnapshot()->V15RetailDisplayStock?{lock.lock();defer{lock.unlock()};return retailStockVisual}
@@ -495,8 +505,15 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedCare:V15CareObservation?
     @Published private(set) var qualifiedHospital:V15HospitalEvidence?
     @Published private(set) var qualifiedCourt:V15CourtEvidence?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false)->Bool{
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false,civilian:V15CivilianAreaObservation?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
+        if let civilian,state==nil,civilian.epoch==receipt.epoch,civilian.frame==receipt.id,
+           civilianMailbox.accept(civilian){
+            // Keep the displayed evidence and mailbox in sync for exact-frame navigation.
+            qualifiedCivilian=civilian
+        }else if civilianMailbox.invalidate(epoch:receipt.epoch,frame:receipt.id){
+            qualifiedCivilian=nil
+        }
         let care:V15CareObservation? = {
             guard Self.candidateEnabled,let state,careReady || (hospitalReady && state.hospitalRoom == .ward) else{return nil}
             let observation=V15CareObservation(epoch:receipt.epoch,frame:receipt.id,room:state.room.rawValue,layout:state.sourceLayout,x:state.x,z:state.z,observedAt:ProcessInfo.processInfo.systemUptime,hospitalRoom:state.hospitalRoom)
@@ -1415,6 +1432,16 @@ private struct NYCV8SessionScreen: View {
                     if V12RuntimeComposition.candidateEnabled,let snapshot=cityPlay.snapshot,!controllerModeActive{
                         V15PlayReadout(snapshot:snapshot,catalog:cityPlay.catalog,chinese:language == .simplifiedChinese)
                     }
+                    if walking,!controllerModeActive,!model.passengerView.aboard,model.indoorRoom==nil,
+                       let observation=model.qualifiedCivilian,!observation.visible.isEmpty{
+                        V15CivilianAreaHUD(observation:observation,player:SIMD2(model.mapPose.x,model.mapPose.z),
+                            chinese:language == .simplifiedChinese,select:{route in
+                                guard !paused,!photoMode,!environmentOpen,!rideWheel.open,
+                                      let point=model.civilianDestination(route:route,observed:observation) else{return}
+                                map.choose(point,pose:model.mapPose)
+                                openMap()
+                            })
+                    }
                     Spacer()
                     if map.waypoint != nil || map.missionTitle != nil {V10Glass{VStack(alignment:.leading,spacing:3){if let mission=map.localizedMissionTitle(language){Text(mission).font(.caption2.bold()).lineLimit(2).accessibilityIdentifier("nyc.mission.active")};Text(tr(map.navigationText)).font(.caption2).lineLimit(2);if let meters=map.remainingMeters{Text(meters>=1000 ? String(format:"%.1f km",Double(meters)/1000):"\(meters) m").font(.system(size:16,weight:.bold))}}.frame(maxWidth:150)}}
                     if let portal=visibleRetailPortals.min(by:{a,b in
@@ -1635,6 +1662,7 @@ private struct NYCV8SessionScreen: View {
         }
         .onReceive(model.healthPoll){_ in
             model.sampleHUDFPS(active:!paused && !model.retiring)
+            model.expireCivilian()
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
@@ -4464,7 +4492,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                 return readyActorCells.contains(V8CellID(x:portal.cell.x,z:portal.cell.z)) &&
                                        readyActorCells.contains(V8CellID(x:approach.x,z:approach.z))
                             }:[]
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby)
+                            let civilian:V15CivilianAreaObservation? = {
+                                guard separateSimulation,!self.libertyCapture,!facadeComparison,walking,
+                                      !frame.passenger.aboard,let source=frame.actors.civilian,source.valid else{return nil}
+                                let observer=SIMD2(stats.x,stats.z)
+                                let cells=Set(readyActorCells.map{V15CivilianAreaCell(x:$0.x,z:$0.z)})
+                                let result=V15CivilianAreaObservation(epoch:receipt.epoch,frame:receipt.id,
+                                    observedAt:ProcessInfo.processInfo.systemUptime,observer:observer,
+                                    worldHour:frame.worldHour,snapshot:source,
+                                    visible:source.qualified(observer:observer,ready:cells))
+                                return result.valid ? result:nil
+                            }()
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby,civilian:civilian)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

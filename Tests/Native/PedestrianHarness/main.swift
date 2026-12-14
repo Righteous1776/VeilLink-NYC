@@ -394,3 +394,72 @@ for step in 0..<1000{
 check(journalSim.civilianEvents.totals.began>0,"runtime activity events observed")
 check(journalSim.civilianEvents.recent.count<=64,"bounded runtime journal")
 print("V15 civilian committed event receipts: start, complete, stream, board, restore, ring and live state consistency PASS")
+
+
+// Local area aggregation reflects only checkpointed sidewalk itineraries.
+let areaRoutes=[route(0,0,20,0,[1]),route(20,0,40,0,[2]),
+                route(40,0,0,0,[0])]
+let areaState=V12PedestrianCheckpoint(people:[
+    .init(id:1,route:0,s:5,speed:1,distance:5,visits:0,deferred:0,
+          itinerary:.init(phase:0,path:[0,1],dwell:0,retry:0)),
+    .init(id:2,route:1,s:10,speed:0,distance:30,visits:1,deferred:0,
+          itinerary:.init(phase:1,path:[1],dwell:4,retry:0)),
+    .init(id:3,route:2,s:4,speed:1,distance:4,visits:0,deferred:0,
+          itinerary:.init(phase:3,path:[2,0],dwell:0,retry:0)),
+    .init(id:4,route:0,s:0,speed:0,distance:0,visits:0,deferred:0)
+],nextID:5,tick:10)
+let areas=V15CivilianDestinationIndex.snapshot(state:areaState,routes:areaRoutes)
+check(areas.count==2 && areas.map(\.route)==[0,1],"group by admitted goal")
+check(areas[1].approaching==1 && areas[1].dwelling==1,"approaching and dwell split")
+check(areas[1].position==SIMD2(30,0),"actual sidewalk midpoint")
+check(areas.allSatisfy(\.valid),"area validity")
+check(areas.reduce(0){$0+$1.population}==3,"unscheduled actor not counted")
+var badAreaState=areaState
+badAreaState=V12PedestrianCheckpoint(people:[
+    .init(id:1,route:0,s:0,speed:0,distance:0,visits:0,deferred:0,
+          itinerary:.init(phase:0,path:[0,2],dwell:0,retry:0))
+],nextID:2,tick:10)
+check(V15CivilianDestinationIndex.snapshot(state:badAreaState,routes:areaRoutes).isEmpty,"unlinked goal rejected")
+
+let localSnapshot=V15CivilianLocalSnapshot(tick:10,destinations:areas,
+    events:.init(),scheduled:3,population:4,onboard:0,plannedTrips:3,arrived:1)
+check(localSnapshot.valid,"local snapshot")
+let areaCell=V15CivilianAreaCell(SIMD2<Double>(30,0))!
+check(localSnapshot.qualified(observer:.zero,ready:[]).isEmpty,"no unmatched resident area")
+check(localSnapshot.qualified(observer:.zero,ready:[areaCell])==areas,"resident area match")
+check(localSnapshot.qualified(observer:SIMD2(500,0),ready:[areaCell]).isEmpty,"observer range")
+check(V15CivilianAreaCell(SIMD2(-0.1,-64.1))==V15CivilianAreaCell(x:-1,z:-2),"signed cell coordinates")
+check(V15CivilianAreaCell(SIMD2(.nan,0))==nil,"invalid coordinate")
+
+func areaObservation(epoch:UInt64=2,frame:UInt64=1,at:Double=100,
+                     visible:[V15CivilianDestination]=areas)->V15CivilianAreaObservation{
+    .init(epoch:epoch,frame:frame,observedAt:at,observer:.zero,worldHour:8,
+          snapshot:localSnapshot,visible:visible)
+}
+let areaSample=areaObservation()
+check(areaSample.valid && areaSample.fresh(now:101,scope:2),"fresh committed observation")
+check(!areaSample.fresh(now:103,scope:2),"expired observation")
+check(!areaSample.fresh(now:99,scope:2),"future observation")
+check(!areaSample.fresh(now:101,scope:1),"wrong scope")
+check(!areaSample.fresh(now:101,scope:2,maximumAge:100),"unbounded freshness denied")
+check(!areaObservation(visible:[areas[0],areas[0]]).valid,"duplicate area")
+check(areaSample.rows(observer:.zero,sort:.nearest).map(\.id)==[0,1],"nearest sort")
+check(areaSample.rows(observer:.zero,sort:.active).map(\.id)==[1,0],"dwell sort")
+check(areaSample.rows(observer:.zero,sort:.approaching,limit:1).count==1,"bounded report")
+check(areaSample.rows(observer:SIMD2(1000,0),sort:.nearest).isEmpty,"out of range")
+check(areaSample.purposes.values.reduce(0,+)==3,"visible purpose totals")
+var mailbox=V15CivilianAreaMailbox()
+check(mailbox.accept(areaSample),"first qualified receipt")
+check(!mailbox.accept(areaSample),"duplicate receipt rejected")
+check(mailbox.destination(route:1,observed:areaSample,player:.zero,now:101,scope:2)==SIMD2(30,0),"exact map target")
+check(mailbox.destination(route:10,observed:areaSample,player:.zero,now:101,scope:2)==nil,"unknown map target")
+check(mailbox.destination(route:1,observed:areaSample,player:SIMD2(500,0),now:101,scope:2)==nil,"out of range selection")
+check(mailbox.destination(route:1,observed:areaSample,player:.zero,now:103,scope:2)==nil,"stale selection")
+check(mailbox.invalidate(epoch:2,frame:2),"invalid presentation consumes frame")
+check(mailbox.current(now:101,scope:2)==nil && !mailbox.accept(areaSample),"no resurrection")
+let nextArea=areaObservation(epoch:3,frame:1,at:105)
+check(mailbox.accept(nextArea),"new epoch")
+check(!mailbox.invalidate(epoch:2,frame:999),"old epoch cannot erase")
+check(mailbox.destination(route:1,observed:areaSample,player:.zero,now:105,scope:3)==nil,"no old selection")
+check(mailbox.destination(route:1,observed:nextArea,player:.zero,now:105,scope:3)==SIMD2(30,0),"new exact target")
+print("V15 local civilian areas: actual directed goals, aggregate purposes, matched residency, frame freshness and static map target PASS")
