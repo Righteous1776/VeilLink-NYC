@@ -672,7 +672,7 @@ struct V15CivilianIntent: Equatable {
     static func make(id: UInt32, visits: UInt32, phase: Int, rain: Double) -> Self? {
         guard id > 0, (0...3).contains(phase), rain.isFinite, (0...1).contains(rain) else { return nil }
         let seed = hash(id, visits/4, phase)
-        let bucket = Int(seed % 100)
+        let bucket = Int(hash(id, 0, phase) % 100)
         let purpose: V15CivilianPurpose
         switch phase {
         case 0:

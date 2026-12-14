@@ -226,6 +226,8 @@ struct V15JourneyPanel: View {
             station(row.destination.position,marker:"B",title:tr("Arrival","到达站"))
             Text(liveStatus(row)).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                 .accessibilityIdentifier("nyc.map.journey.live")
+            V15TransitObservationCard(leg:row,observation:observation,
+                player:SIMD2(pose.x,pose.z),chinese:chinese)
             if let vehicle=observation?.vehicles(for:row).first(where:{$0.surveyedGround != nil}),
                let ground=vehicle.surveyedGround{
                 Text(tr("Bus contact height","公交接触面高程")+" · "+String(format:"%.2f m",ground.center))
@@ -254,5 +256,136 @@ struct V15JourneyPanel: View {
                 Image(systemName:"location.fill").font(.caption2).foregroundColor(.cyan)
             }.frame(minHeight:44)
         }.buttonStyle(.plain)
+    }
+}
+
+
+/// Local service report displayed inside the existing offline journey card.
+/// It never enables the pilot, moves the player or advances the guide.
+private struct V15TransitObservationCard: View {
+    let leg: V15JourneyLeg
+    let observation: V15TransitObservation?
+    let player: SIMD2<Double>
+    let chinese: Bool
+
+    @State private var expanded=false
+
+    private func tr(_ en:String,_ zh:String)->String { chinese ? zh:en }
+
+    private var report: V15TransitLineReport {
+        .report(leg:leg,observation:observation,player:player,limit:expanded ? 8:3)
+    }
+
+    private func meters(_ value:Double)->String {
+        guard value.isFinite,value>=0,value<=2_000_000 else { return "—" }
+        return value>=1000 ? String(format:"%.1f km",value/1000):"\(Int(value.rounded())) m"
+    }
+
+    private func stage(_ value:V15TransitLineReport.Stage)->String {
+        switch value {
+        case .departureOpen: return tr("Boarding stop · doors open","出发站 · 已开门")
+        case .departureClosed: return tr("Boarding stop · doors closed","出发站 · 未开门")
+        case .travelling: return tr("On directed route","线路行驶中")
+        case .arrivalOpen: return tr("Arrival stop · doors open","终点站 · 已开门")
+        case .arrivalClosed: return tr("Arrival stop · doors closed","终点站 · 未开门")
+        case .stoppedEnRoute: return tr("Stopped in local service","线路内停车")
+        }
+    }
+
+    private func reason(_ value:V15TransitRouteGeometry.Rejection?)->String {
+        switch value {
+        case .ambiguous: return tr("Overlapping route segments","线路重叠，位置不唯一")
+        case .offRoute: return tr("Outside route geometry","超出线路几何范围")
+        case .opposedHeading: return tr("Direction not confirmed","行驶方向未确认")
+        case .invalidTerminal: return tr("Terminal position not confirmed","站点位置未确认")
+        case .invalidVehicle,.wrongDirection: return tr("Service observation rejected","车辆观测不匹配")
+        case nil: return tr("Route position unavailable","线路位置不可用")
+        }
+    }
+
+    var body: some View {
+        let sample=report
+        if sample.observed && sample.totalVehicles>0 {
+            VStack(alignment:.leading,spacing:5) {
+                HStack(spacing:8) {
+                    counter(tr("Open","开门"),sample.openAtDeparture,icon:"door.left.hand.open")
+                    counter(tr("Moving","行驶"),sample.travelling,icon:"bus")
+                    counter(tr("Arrival","到站"),sample.openAtArrival,icon:"flag.checkered")
+                }
+                if let bus=sample.boardingApproach {
+                    Label(tr("Nearby open door · bus","附近已开门 · 车辆")+" #\(bus.id)",
+                          systemImage:"location.circle")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.mint)
+                }
+                ForEach(sample.vehicles) { bus in
+                    vehicle(bus)
+                }
+                if sample.omitted>0 || expanded {
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        HStack {
+                            Text(expanded ? tr("Show fewer","收起车辆"):tr("Show more local buses","显示更多附近车辆"))
+                            Spacer()
+                            Image(systemName:expanded ? "chevron.up":"chevron.down")
+                        }.frame(minHeight:34)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .accessibilityIdentifier("nyc.map.journey.live.expand")
+                }
+                Text(tr("Observed position on game route · no timetable or ETA",
+                        "游戏线路上的局部位置观测 · 非班次或到达时间预测"))
+                    .font(.caption2)
+                    .foregroundColor(V14ConsoleTheme.muted)
+            }
+            .padding(6)
+            .background(.black.opacity(0.12),in:RoundedRectangle(cornerRadius:5))
+            .accessibilityIdentifier("nyc.map.journey.live.report")
+        }
+    }
+
+    private func counter(_ title:String,_ count:Int,icon:String)->some View {
+        VStack(alignment:.leading,spacing:2) {
+            Image(systemName:icon)
+                .foregroundColor(.cyan)
+                .font(.caption2)
+            Text(String(count))
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+            Text(title).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
+    private func vehicle(_ bus:V15TransitLineReport.Vehicle)->some View {
+        VStack(alignment:.leading,spacing:3) {
+            HStack(spacing:4) {
+                Text("#\(bus.id)").font(.caption2.monospacedDigit().bold())
+                Spacer(minLength:2)
+                Text(stage(bus.stage)).font(.caption2)
+            }
+            if let progress=bus.progress,let remaining=bus.distanceRemaining {
+                ProgressView(value:progress,total:1)
+                    .tint(.cyan)
+                    .accessibilityLabel(tr("Observed route progress","观测线路进度"))
+                HStack {
+                    Text(tr("Remaining route","剩余线路")+" "+meters(remaining))
+                    Spacer(minLength:3)
+                    Text("\(Int((progress*100).rounded()))%").monospacedDigit()
+                }.font(.caption2)
+            } else {
+                Text(reason(bus.rejection))
+                    .font(.caption2)
+                    .foregroundColor(V14ConsoleTheme.muted)
+            }
+            if let door=bus.playerToDoor {
+                Text(tr("Direct to door","至车门直线")+" "+meters(door))
+                    .font(.caption2)
+            }
+        }
+        .padding(5)
+        .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:4))
+        .accessibilityIdentifier("nyc.map.journey.live.bus.\(bus.id)")
     }
 }

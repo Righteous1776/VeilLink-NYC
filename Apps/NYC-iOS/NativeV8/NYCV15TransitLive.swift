@@ -164,3 +164,295 @@ struct V15TransitLiveState{
         return observation
     }
 }
+
+
+// MARK: - Directed live shuttle progress
+
+/// Linear reference to the actual installed route polyline. This is a
+/// local geometric observation, not timetable prediction or a boarding
+/// authorization. A missing or ambiguous projection stays unknown.
+struct V15TransitRouteGeometry {
+    static let maximumPoints = 6645
+    static let maximumOffset = 12.0
+    static let terminalRadius = 25.0
+
+    struct Segment {
+        let index: Int
+        let start: SIMD2<Double>
+        let end: SIMD2<Double>
+        let unit: SIMD2<Double>
+        let length: Double
+        let startMeters: Double
+    }
+
+    struct Projection: Equatable {
+        let meters: Double
+        let offset: Double
+        let segment: Int
+        let fraction: Double
+        let point: SIMD2<Double>
+        let alignment: Double?
+
+        var valid: Bool {
+            meters.isFinite && meters >= 0 &&
+            offset.isFinite && offset >= 0 &&
+            segment >= 0 &&
+            fraction.isFinite && (0...1).contains(fraction) &&
+            V15JourneyNetwork.valid(point) &&
+            (alignment.map { $0.isFinite && abs($0) <= 1.000001 } ?? true)
+        }
+    }
+
+    enum Rejection: String, Equatable {
+        case wrongDirection
+        case invalidVehicle
+        case offRoute
+        case ambiguous
+        case opposedHeading
+        case invalidTerminal
+    }
+
+    enum Match: Equatable {
+        case located(Projection)
+        case rejected(Rejection)
+    }
+
+    let leg: V15JourneyLeg
+    let segments: [Segment]
+    let total: Double
+
+    init?(_ leg: V15JourneyLeg) {
+        guard (2...Self.maximumPoints).contains(leg.points.count),
+              leg.origin.lane != leg.destination.lane,
+              leg.meters.isFinite, leg.meters > 0,
+              leg.points.allSatisfy(V15JourneyNetwork.valid),
+              let first=leg.points.first,let last=leg.points.last,
+              V15TransitGuide.distance(first,leg.origin.position)<=Self.terminalRadius,
+              V15TransitGuide.distance(last,leg.destination.position)<=Self.terminalRadius else { return nil }
+        var rows=[Segment]()
+        var meters=0.0
+        for i in 0..<(leg.points.count-1) {
+            let start=leg.points[i]
+            let end=leg.points[i+1]
+            let delta=end-start
+            let length=hypot(delta.x,delta.y)
+            // Duplicate consecutive vertices occur at connector boundaries.
+            // Ignore those without manufacturing distance or direction.
+            if length<1e-8 { continue }
+            guard length.isFinite, length<=10_000 else { return nil }
+            let unit=delta/length
+            rows.append(.init(index:i,start:start,end:end,unit:unit,
+                              length:length,startMeters:meters))
+            meters+=length
+        }
+        guard !rows.isEmpty, meters.isFinite, meters<=2_000_000,
+              abs(meters-leg.meters)<=max(0.001,meters*1e-9) else { return nil }
+        self.leg=leg
+        segments=rows
+        total=meters
+    }
+
+    private func projection(_ p: SIMD2<Double>, _ segment: Segment,
+                            forward: SIMD2<Double>?) -> Projection {
+        let delta=p-segment.start
+        let along=delta.x*segment.unit.x+delta.y*segment.unit.y
+        let clipped=max(0,min(segment.length,along))
+        let point=segment.start+segment.unit*clipped
+        let offset=V15TransitGuide.distance(point,p)
+        let alignment=forward.map { $0.x*segment.unit.x+$0.y*segment.unit.y }
+        return .init(meters:segment.startMeters+clipped,offset:offset,
+                     segment:segment.index,fraction:clipped/segment.length,
+                     point:point,alignment:alignment)
+    }
+
+    private static func precedes(_ a:Projection,_ b:Projection)->Bool {
+        if a.offset != b.offset { return a.offset < b.offset }
+        if a.alignment != b.alignment { return (a.alignment ?? 0) > (b.alignment ?? 0) }
+        if a.meters != b.meters { return a.meters < b.meters }
+        return a.segment < b.segment
+    }
+
+    func point(at meters: Double) -> SIMD2<Double>? {
+        guard meters.isFinite,(0...total).contains(meters) else { return nil }
+        if meters==total { return segments.last?.end }
+        var low=0
+        var high=segments.count
+        while low<high {
+            let mid=(low+high)/2
+            let row=segments[mid]
+            if row.startMeters+row.length<=meters { low=mid+1 }
+            else { high=mid }
+        }
+        guard segments.indices.contains(low) else { return nil }
+        let row=segments[low]
+        return row.start+row.unit*max(0,min(row.length,meters-row.startMeters))
+    }
+
+    func locate(_ vehicle: V15TransitVehicle) -> Match {
+        guard vehicle.valid else { return .rejected(.invalidVehicle) }
+        guard vehicle.matches(leg) else { return .rejected(.wrongDirection) }
+
+        // Native directed terminal state is stronger than overlapping
+        // polyline geometry, but it must still be physically near that stop.
+        if vehicle.dwell>0 && vehicle.speed<=0.01 {
+            let atStart=vehicle.routeCursor==0 && vehicle.currentLane==leg.origin.lane
+            let atEnd=vehicle.routeCursor==vehicle.routeCount-1 && vehicle.currentLane==leg.destination.lane
+            if atStart || atEnd {
+                let station=atStart ? leg.origin:leg.destination
+                let gap=V15TransitGuide.distance(vehicle.position,station.position)
+                guard gap<=Self.terminalRadius,
+                      let row=atStart ? segments.first:segments.last else { return .rejected(.invalidTerminal) }
+                let p=atStart ? row.start:row.end
+                return .located(.init(meters:atStart ? 0:total,
+                    offset:V15TransitGuide.distance(vehicle.position,p),
+                    segment:row.index,fraction:atStart ? 0:1,
+                    point:p,alignment:nil))
+            }
+        }
+
+        let forward: SIMD2<Double>? = vehicle.speed>=0.5 ?
+            SIMD2(sin(vehicle.heading),-cos(vehicle.heading)):nil
+        var nearby=[Projection]()
+        nearby.reserveCapacity(min(segments.count,64))
+        for segment in segments {
+            let sample=projection(vehicle.position,segment,forward:forward)
+            if sample.valid && sample.offset<=Self.maximumOffset {
+                nearby.append(sample)
+            }
+        }
+        guard !nearby.isEmpty else { return .rejected(.offRoute) }
+        let facing=nearby.filter { ($0.alignment ?? 1) >= 0.15 }
+        guard !facing.isEmpty else { return .rejected(.opposedHeading) }
+        guard let best=facing.min(by:Self.precedes) else { return .rejected(.offRoute) }
+
+        // A close geometric tie between distant portions of a looping
+        // path is not reliable progress. Adjacent sampled segments at a
+        // corner are not ambiguous merely because they share a vertex.
+        let tolerance=1.5
+        let separated=max(18.0,total*0.025)
+        if facing.contains(where:{ other in
+            abs(other.meters-best.meters)>separated &&
+            other.offset<=best.offset+tolerance &&
+            abs((other.alignment ?? 0)-(best.alignment ?? 0))<=0.25
+        }) { return .rejected(.ambiguous) }
+        return .located(best)
+    }
+}
+
+/// Small, copy-only view of an exact qualified transit observation.
+/// Missing or ambiguous geometry never claims a live arrival time.
+struct V15TransitLineReport: Equatable {
+    enum Stage: String, Equatable {
+        case departureOpen
+        case departureClosed
+        case travelling
+        case arrivalOpen
+        case arrivalClosed
+        case stoppedEnRoute
+    }
+
+    struct Vehicle: Equatable, Identifiable {
+        let id: UInt32
+        let stage: Stage
+        let distanceAlong: Double?
+        let distanceRemaining: Double?
+        let progress: Double?
+        let playerToDoor: Double?
+        let speed: Double
+        let rejection: V15TransitRouteGeometry.Rejection?
+        let position: SIMD2<Double>
+
+        var hasLocation: Bool {
+            distanceAlong != nil && distanceRemaining != nil && progress != nil
+        }
+    }
+
+    let observed: Bool
+    let frame: UInt64?
+    let epoch: UInt64?
+    let totalVehicles: Int
+    let openAtDeparture: Int
+    let openAtArrival: Int
+    let travelling: Int
+    let unlocated: Int
+    let omitted: Int
+    let routeLength: Double?
+    let vehicles: [Vehicle]
+
+    private static func stage(_ bus:V15TransitVehicle)->Stage {
+        if bus.readyAtOrigin { return .departureOpen }
+        if bus.readyAtDestination { return .arrivalOpen }
+        if bus.dwell>0 && bus.routeCursor==0 && bus.speed<=0.01 { return .departureClosed }
+        if bus.dwell>0 && bus.routeCursor==bus.routeCount-1 && bus.speed<=0.01 { return .arrivalClosed }
+        if bus.speed<0.5 { return .stoppedEnRoute }
+        return .travelling
+    }
+
+    static func report(leg: V15JourneyLeg, observation: V15TransitObservation?,
+                       player: SIMD2<Double>, limit: Int = 8) -> Self {
+        guard let observation,observation.valid,V15JourneyNetwork.valid(player),
+              (1...8).contains(limit) else {
+            return .init(observed:false,frame:nil,epoch:nil,totalVehicles:0,
+                         openAtDeparture:0,openAtArrival:0,travelling:0,
+                         unlocated:0,omitted:0,routeLength:nil,vehicles:[])
+        }
+        let candidates=observation.vehicles(for:leg)
+        let geometry=V15TransitRouteGeometry(leg)
+        // Prefer boarding context, then the nearest local bus. Bound the
+        // number of full geometry scans independently of population count.
+        let sorted=candidates.sorted { lhs,rhs in
+            if lhs.readyAtOrigin != rhs.readyAtOrigin { return lhs.readyAtOrigin }
+            let a=V15TransitGuide.distance(player,lhs.position)
+            let b=V15TransitGuide.distance(player,rhs.position)
+            if a != b { return a<b }
+            return lhs.id<rhs.id
+        }
+        var rows=[Vehicle]()
+        for bus in sorted.prefix(limit) {
+            let match=geometry?.locate(bus)
+            let progress: Double?
+            let along: Double?
+            let remaining: Double?
+            let error: V15TransitRouteGeometry.Rejection?
+            if case .located(let p)?=match,let geometry {
+                along=max(0,min(geometry.total,p.meters))
+                remaining=geometry.total-along!
+                progress=along!/geometry.total
+                error=nil
+            } else {
+                along=nil
+                remaining=nil
+                progress=nil
+                if case .rejected(let reason)?=match { error=reason }
+                else { error=nil }
+            }
+            let status=stage(bus)
+            let doorDistance=status == .departureOpen || status == .arrivalOpen ?
+                V15TransitGuide.distance(player,bus.doorPosition):nil
+            rows.append(.init(id:bus.id,stage:status,distanceAlong:along,
+                              distanceRemaining:remaining,progress:progress,
+                              playerToDoor:doorDistance,speed:bus.speed,rejection:error,
+                              position:bus.position))
+        }
+        return .init(observed:true,frame:observation.frame,epoch:observation.epoch,
+                     totalVehicles:candidates.count,
+                     openAtDeparture:candidates.filter(\.readyAtOrigin).count,
+                     openAtArrival:candidates.filter(\.readyAtDestination).count,
+                     travelling:candidates.filter{stage($0) == .travelling}.count,
+                     unlocated:rows.filter{!$0.hasLocation}.count,
+                     omitted:candidates.count-rows.count,routeLength:geometry?.total,
+                     vehicles:rows)
+    }
+
+    var boardingApproach: Vehicle? {
+        vehicles.filter {
+            $0.stage == .departureOpen && $0.hasLocation &&
+            ($0.playerToDoor ?? .infinity)<=4
+        }.min {
+            if $0.playerToDoor != $1.playerToDoor {
+                return ($0.playerToDoor ?? .infinity)<($1.playerToDoor ?? .infinity)
+            }
+            return $0.id<$1.id
+        }
+    }
+}

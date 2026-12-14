@@ -830,6 +830,9 @@ final class V12SimulationHost {
                 model.journal.record("entityBudget","simMS=\(a.simulationMS) peakMS=\(a.peakSimulationMS) reusedFrames=\(a.skippedFrames) near=\(work.near) far=\(work.far) neighborChecks=\(work.checks) routeRebuilds=\(work.rebuilds) routeChecks=\(work.candidates)")
                 let population=a.populationMetrics
                 model.journal.record("populationSchedule","target=\(population.target) scheduled=\(population.scheduled) trips=\(population.trips) arrivals=\(population.arrivals)")
+                let civilian=a.civilianScheduleMetrics
+                let purposes=civilian.purposes.keys.sorted().map{"\($0):\(civilian.purposes[$0] ?? 0)"}.joined(separator:",")
+                model.journal.record("v15CivilianSchedule","expanded=\(civilian.expanded) discovered=\(civilian.discovered) active=\(civilian.activities) purposes=\(purposes)")
                 let crossing=a.crossingMetrics
                 model.journal.record("v15ActorHealth","rejected=\(a.rejectedActorTicks) consecutive=\(a.consecutiveActorRejects) recovered=\(a.recoveredActorStalls) preLeaseRetired=\(a.preLeaseRetirements)")
                 model.journal.record("pedestrianSimulation","active=\(a.pedestrianPoses.count) spawned=\(p.spawned) retired=\(p.retired) transitions=\(p.transitions) crossing=\(crossing.active) entries=\(crossing.entries) waits=\(crossing.waits)")
