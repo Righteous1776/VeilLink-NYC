@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'Tools/CI/convert-v15-walker.mjs'
+      - 'Tools/CI/verify-v15-walker-pack.py'
       - 'Tools/CI/prepare-v15-scenes.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15WalkerLOD.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15WalkerMotion.swift'
@@ -35,6 +36,8 @@ jobs:
       - run: python3 Tools/CI/prepare-v15-scenes.py walker-staging/third_party/asset_staging Build/V15WalkerIntake walker
       - run: node Tools/CI/convert-v15-walker.mjs Build/V15WalkerIntake/RiggedSource Build/V15Walker
       - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Walker
+      - name: Verify exact offline inventory and license receipt
+        run: python3 Tools/CI/verify-v15-walker-pack.py Build/V15Walker --lock Tools/CI/v15-scenes-lock.json --receipt Build/V15WalkerEvidence/receipt.json
       - name: Verify original motion catalogue and state transitions
         run: |
           swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RigContract.swift Apps/NYC-iOS/NativeV8/NYCV15RigCompatibility.swift Apps/NYC-iOS/NativeV8/NYCV15AnimationGraph.swift Apps/NYC-iOS/NativeV8/NYCV15WalkerMotion.swift Apps/NYC-iOS/NativeV8/NYCV15WalkerLOD.swift Tests/Native/WalkerHarness/main.swift -o /tmp/v15-walker
@@ -43,4 +46,9 @@ jobs:
         with:
           name: NYC-V15-Walker
           path: Build/V15Walker/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Walker-Evidence
+          path: Build/V15WalkerEvidence/
           if-no-files-found: error
