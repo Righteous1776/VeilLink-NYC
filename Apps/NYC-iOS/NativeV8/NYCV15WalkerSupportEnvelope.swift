@@ -61,14 +61,9 @@ struct V15WalkerSupportEnvelope:Equatable{
         let ordered=referenced.sorted()
         var low=Array(repeating:Float.infinity,count:row.vertices)
         var high=Array(repeating:-Float.infinity,count:row.vertices)
-        func frameSample(_ frame:Int)->V15WalkerSkinSample{
-            let v=Float(frame)
-            return .init(a:SIMD4(v,v,0,1),b:SIMD4(v,v,0,0))
-        }
         for frame in 0..<row.frames{
-            let sample=frameSample(frame)
             for vertex in ordered{
-                let y=try bank.evaluated(vertex:vertex,sample:sample).position.y
+                let y=try bank.supportHeight(vertex:vertex,frame:frame)
                 guard y.isFinite,abs(y)<=4 else{throw V15WalkerSupportFault.nonfinite}
                 low[vertex]=min(low[vertex],y)
                 high[vertex]=max(high[vertex],y)
@@ -85,9 +80,8 @@ struct V15WalkerSupportEnvelope:Equatable{
         var values=[Float]()
         values.reserveCapacity(row.frames*retained.count)
         for frame in 0..<row.frames{
-            let sample=frameSample(frame)
             for vertex in retained{
-                values.append(try bank.evaluated(vertex:vertex,sample:sample).position.y)
+                values.append(try bank.supportHeight(vertex:vertex,frame:frame))
             }
         }
         let envelope=Self(lod:row.lod,frames:row.frames,vertexCount:row.vertices,indexedVertexCount:referenced.count,
