@@ -242,6 +242,18 @@ struct V15ParkingRegistry {
         }
     }
 
+    /// Reconcile an independently qualified GPU frame. An omitted model
+    /// may be deferred by resources or the draw budget. Never clear proof
+    /// from a newer frame when an older completion is consumed.
+    mutating func reconcileCompletedFrame(rendered:Set<String>,frame:UInt64){
+        for id in states.keys.sorted() where !rendered.contains(id){
+            guard var state=states[id] else{continue}
+            state.presentationFloor=max(state.presentationFloor,frame)
+            if let sample=state.rendered,sample.frame<=frame{state.rendered=nil}
+            states[id]=state
+        }
+    }
+
     private func eligible(_ state:State,visitor:V15ParkingVisitor)->Bool {
         guard let world,visitor.valid,visitor.epoch==world.epoch,
               visitor.onFoot,visitor.outdoors,visitor.gameSeconds>=lastTime,
