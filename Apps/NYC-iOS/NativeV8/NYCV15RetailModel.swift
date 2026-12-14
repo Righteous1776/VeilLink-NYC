@@ -13,6 +13,8 @@ final class V15RetailModel:ObservableObject {
     @Published private(set) var error:V15RetailError?
     @Published private(set) var lastReceipt:V15RetailReceipt?
     @Published private(set) var wellbeing=100
+    @Published private(set) var review:V15RetailReview?
+    private var reviewGate=V15RetailReviewGate()
     @Published private(set) var context:V15RetailStockContext = .pavilion
     let catalog:V15RetailCatalog?=try? .standard()
     private var session=V15RetailSession()
@@ -37,16 +39,21 @@ final class V15RetailModel:ObservableObject {
     func sync(){
         guard let profile=play?.snapshot?.profile,let catalog else{
             if account != nil{account=nil}
+            cancelReview()
             return
         }
         let next=profile.retail ?? .fresh(catalog:catalog)
         if account != next{account=next}
         if credits != profile.balance{credits=profile.balance}
         if wellbeing != profile.activity.wellbeing.hp{wellbeing=profile.activity.wellbeing.hp}
+        reviewGate.reconcile(lease:session.lease,revision:profile.revision,accountRevision:next.revision,
+            balance:profile.balance,hp:wellbeing,eligible:activeEligible)
+        if review != reviewGate.pending{review=reviewGate.pending}
         reconcileFocus()
     }
     func observe(_ observation:V15RetailObservation,eligible:Bool){
         session.observe(observation)
+        sync()
         if active != nil && session.lease==nil{close()}
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:eligible)
     }
@@ -68,6 +75,7 @@ final class V15RetailModel:ObservableObject {
         sync()
         guard account != nil,session.open(now:ProcessInfo.processInfo.systemUptime,eligible:eligible) else{return false}
         activeEligible=true
+        cancelReview()
         lastReceipt=nil
         error=nil
         controller.reset()
@@ -75,7 +83,7 @@ final class V15RetailModel:ObservableObject {
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
         return true
     }
-    func resetController(){controller.suspend();reconcileFocus()}
+    func resetController(){controller.suspend();cancelReview();reconcileFocus()}
     private func reconcileFocus(){
         controller.reconcile(rows)
         if selection != controller.index{selection=controller.index}
@@ -83,6 +91,7 @@ final class V15RetailModel:ObservableObject {
     }
     func close(){
         session.close()
+        cancelReview()
         activeEligible=false
         controller.reset()
         selection=0
@@ -91,6 +100,7 @@ final class V15RetailModel:ObservableObject {
     }
     func invalidate(dropCart:Bool){
         session.invalidate(dropCart:dropCart)
+        cancelReview()
         activeEligible=false
         controller.reset()
         selection=0
@@ -102,8 +112,43 @@ final class V15RetailModel:ObservableObject {
         activeEligible=value && session.lease != nil
         if !activeEligible && active != nil{close()}
     }
+    func cancelReview(){
+        reviewGate.cancel()
+        if review != nil{review=nil}
+    }
+    private func proposal(_ action:V15RetailInteraction)throws->V15RetailReview{
+        guard activeEligible,let catalog,let profile=play?.snapshot?.profile else{throw V15RetailError.unavailable}
+        return try V15RetailReview.prepare(action:action,session:session,profileRevision:profile.revision,
+            account:profile.retail ?? .fresh(catalog:catalog),catalog:catalog,credits:profile.balance,
+            hp:profile.activity.wellbeing.hp,eligible:activeEligible)
+    }
+    func confirmReview(_ expected:V15RetailReview){
+        guard let catalog,let play else{cancelReview();return}
+        do{
+            let current=try proposal(expected.action)
+            guard current==expected else{throw V15RetailError.stale}
+            let approved=try reviewGate.consume(expected)
+            review=nil
+            switch approved.kind{
+            case .purchase(let quote):
+                lastReceipt=try play.checkoutRetail(quote,catalog:catalog)
+                session.didCheckout()
+            case .refund(let receipt):
+                lastReceipt=try play.refundRetail(receipt.id,context:approved.context,catalog:catalog)
+            case .use(let id):
+                try play.useRetail(id,catalog:catalog)
+            }
+            error=nil
+        }catch let failure as V15RetailError{cancelReview();error=failure}
+        catch{cancelReview();self.error = .protectedSave}
+        sync()
+        publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
+    }
     func perform(_ action:V15RetailInteraction){
-        guard activeEligible,let catalog,let account,let play else{return}
+        sync()
+        guard activeEligible,let catalog,let account,play != nil else{return}
+        if action == .close{close();return}
+        guard review==nil else{return}
         do{
             switch action{
             case .add(let id):
@@ -112,31 +157,31 @@ final class V15RetailModel:ObservableObject {
                 try session.remove(id,catalog:catalog,eligible:activeEligible)
             case .clear:
                 try session.clear(eligible:activeEligible)
-            case .checkout:
-                let quote=try session.checkout(catalog:catalog,account:account,eligible:activeEligible)
-                let receipt=try play.checkoutRetail(quote,catalog:catalog)
-                session.didCheckout()
-                lastReceipt=receipt
-            case .consume(let id):
-                guard session.canConsume(eligible:activeEligible) else{throw V15RetailError.unavailable}
-                try play.useRetail(id,catalog:catalog)
-            case .refund(let id):
-                guard session.canRefund(eligible:activeEligible) else{throw V15RetailError.unavailable}
-                lastReceipt=try play.refundRetail(id,context:session.context,catalog:catalog)
-            case .close:close()
+            case .checkout,.consume,.refund:
+                let value=try proposal(action)
+                reviewGate.begin(value)
+                review=value
+            case .close:break
             }
             error=nil
         }catch let failure as V15RetailError{error=failure}
         catch{self.error = .protectedSave}
         sync()
         publish(now:ProcessInfo.processInfo.systemUptime,eligible:false)
-        reconcileFocus()
     }
     func poll(_ buttons:Set<V15RetailButton>,eligible:Bool){
         let current=rows
         let command=controller.poll(buttons,eligible:eligible && activeEligible,rows:current)
         reconcileFocus()
         guard let command else{return}
+        if let review{
+            switch command{
+            case .confirm:confirmReview(review)
+            case .back:cancelReview()
+            case .move,.remove:break
+            }
+            return
+        }
         switch command{
         case .move:break
         case .back:close()
