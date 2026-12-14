@@ -500,3 +500,58 @@ do{
     check(title.utf8.count<=192 && !title.isEmpty,"bounded Unicode title")
 }
 print("V15_CITY_PLAY_COMPLETION_HISTORY PASS")
+
+do{
+    let path=root.appendingPathComponent("replay-tour.json")
+    let runtime=try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    expect(.unavailable){_=try runtime.beginReplay(multi.id)}
+    _=try runtime.beginTour(multi.id)
+    for (i,landmark) in multi.landmarks.enumerated(){
+        _=try runtime.observe(sample(UInt64(i+1),point:landmark),paused:false,blocked:false)
+    }
+    let original=runtime.profile
+    let start=try runtime.beginReplay(multi.id)
+    check(start == .replayStarted && runtime.snapshot.isReplay,"repeat route started")
+    check(runtime.profile.activity==original.activity,"first completion state intact")
+    expect(.unavailable){_=try runtime.beginTour(single.id)}
+    expect(.unavailable){_=try runtime.beginReplay(multi.id)}
+    let stage=try runtime.observe(sample(4,point:multi.landmarks[0]),paused:false,blocked:false)
+    check(stage == .stopReached(1),"repeat first stop")
+    _=try runtime.setTourSuspended(true)
+    let ignored=try runtime.observe(sample(5,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(ignored==nil && runtime.snapshot.mapStops.isEmpty,"repeat suspension")
+    let expanded=try V15PlayCatalog(landmarks:landmarks+[.init(id:"zzz-new",x:12000,z:12000)])
+    let restored=try V15PlayRuntime(catalog:expanded,store:.init(url:path))
+    check(restored.snapshot.isReplay && restored.snapshot.isSuspended &&
+          restored.profile.replayTour?.next==1,"repeat route survives additive migration")
+    _=try runtime.setTourSuspended(false)
+    let stale=try runtime.observe(sample(5,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(stale==nil,"repeat stale frame rejected")
+    _=try runtime.observe(sample(6,point:multi.landmarks[1]),paused:false,blocked:false)
+    let done=try runtime.observe(sample(7,point:multi.landmarks[2]),paused:false,blocked:false)
+    check(done == .replayCompleted && runtime.profile.currentTour==nil,"repeat completion")
+    check(runtime.profile.activity==original.activity &&
+          runtime.profile.tourHistory==original.tourHistory &&
+          runtime.profile.balance==original.balance &&
+          runtime.profile.visits==original.visits &&
+          runtime.profile.lifetimeEarned==original.lifetimeEarned,"no duplicate first-visit accounting")
+    _=try runtime.beginReplay(multi.id)
+    _=try runtime.setTourSuspended(true)
+    _=try runtime.cancelTour()
+    check(runtime.profile.currentTour==nil && runtime.profile.replayDefinition==nil &&
+          !runtime.profile.isTourSuspended,"cancel clears repeat state")
+    var invalid=runtime.profile
+    invalid.replayTour = .init(id:single.id,next:0)
+    invalid.replayDefinition=single.definition
+    check(!invalid.valid,"uncompleted repeat rejected")
+    _=try runtime.beginReplay(multi.id)
+    let reduced=try V15PlayCatalog(landmarks:[landmarks[0]])
+    let store=V15PlayStore(url:path)
+    expect(.incompatibleActivity){_=try store.load(catalog:reduced)}
+    let proposal=try store.prepareRecovery(catalog:reduced)
+    let recovered=try store.recover(proposal,catalog:reduced)
+    check(recovered.profile.currentTour==nil && recovered.profile.replayDefinition==nil &&
+          recovered.profile.tourHistory==original.tourHistory &&
+          recovered.profile.activity==original.activity,"repeat recovery retains original history")
+}
+print("V15_CITY_PLAY_REPEAT_TOUR PASS")
