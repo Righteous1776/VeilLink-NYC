@@ -361,6 +361,7 @@ do {
           proposal.visits==2,"read-only recovery summary")
     check((try! Data(contentsOf:oldURL))==bytes,"preview leaves original intact")
     let result=try store.recover(proposal,catalog:reduced)
+    check(store.recoveryStage=="committed","recovery bytes verified before publication")
     check(!store.isProtected && (try! Data(contentsOf:result.backup))==bytes,
           "backup is exact original")
     check(result.profile.activity.active==nil && result.profile.activeDefinition==nil,
@@ -373,6 +374,10 @@ do {
           "all other state retained")
     check(result.profile.revision==old.revision+1 &&
           result.profile.catalogSignature==reduced.signature,"one recovery revision")
+    let recoveredBytes=try Data(contentsOf:oldURL)
+    check(recoveredBytes.count != bytes.count,"fixture exercises different metadata size")
+    let sameOwner=try store.load(catalog:reduced)
+    check(sameOwner==result.profile,"same store reopens replacement after metadata change")
     let persisted=try V15PlayRuntime(catalog:reduced,store:.init(url:oldURL))
     check(persisted.profile==result.profile,"reopen recovered save")
     expect(.unavailable){_=try store.recover(proposal,catalog:reduced)}
