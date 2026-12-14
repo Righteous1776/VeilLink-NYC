@@ -116,16 +116,16 @@ final class V15RetailModel:ObservableObject {
         reviewGate.cancel()
         if review != nil{review=nil}
     }
-    private func proposal(_ action:V15RetailInteraction)throws->V15RetailReview{
+    private func proposal(_ action:V15RetailInteraction,confirmationID:UInt64)throws->V15RetailReview{
         guard activeEligible,let catalog,let profile=play?.snapshot?.profile else{throw V15RetailError.unavailable}
-        return try V15RetailReview.prepare(action:action,session:session,profileRevision:profile.revision,
+        return try V15RetailReview.prepare(action:action,session:session,profileRevision:profile.revision,confirmationID:confirmationID,
             account:profile.retail ?? .fresh(catalog:catalog),catalog:catalog,credits:profile.balance,
             hp:profile.activity.wellbeing.hp,eligible:activeEligible)
     }
     func confirmReview(_ expected:V15RetailReview){
         guard let catalog,let play else{cancelReview();return}
         do{
-            let current=try proposal(expected.action)
+            let current=try proposal(expected.action,confirmationID:expected.confirmationID)
             guard current==expected else{throw V15RetailError.stale}
             let approved=try reviewGate.consume(expected)
             review=nil
@@ -158,8 +158,9 @@ final class V15RetailModel:ObservableObject {
             case .clear:
                 try session.clear(eligible:activeEligible)
             case .checkout,.consume,.refund:
-                let value=try proposal(action)
-                reviewGate.begin(value)
+                guard let id=reviewGate.nextID else{throw V15RetailError.capacity}
+                let value=try proposal(action,confirmationID:id)
+                try reviewGate.begin(value)
                 review=value
             case .close:break
             }
@@ -171,6 +172,7 @@ final class V15RetailModel:ObservableObject {
     }
     func poll(_ buttons:Set<V15RetailButton>,eligible:Bool){
         let current=rows
+        if buttons.count>1{controller.suspend();return}
         let command=controller.poll(buttons,eligible:eligible && activeEligible,rows:current)
         reconcileFocus()
         guard let command else{return}
