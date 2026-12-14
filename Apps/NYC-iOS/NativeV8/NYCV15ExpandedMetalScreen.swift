@@ -270,14 +270,17 @@ private final class V15ExpandedMetalLab{
         return UIImage(cgImage:image)
     }
     private func snapshot(_ image:UIImage)->Snapshot{
-        Snapshot(center:center,cells:resident.count,triangles:resident.values.reduce(0){$0+$1.triangles},
+        let instances=facade?.plan.buildingIDs.count ?? 0
+        let pads=facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count} ?? 0
+        let excluded=facade == nil ? 0:resident.values.reduce(0){$0+$1.foundation.triangles}-pads
+        let drawFaces=resident.values.reduce(0){$0+$1.triangles}-excluded+instances*12
+        return Snapshot(center:center,cells:resident.count,triangles:drawFaces,
             contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes}+(facade?.bytes ?? 0),
             nativeBytes:resident.values.reduce(0){$0+$1.nativeBytes},peak:peak,frames:frames,installed:installed,
             retired:retired,outerVisited:outerVisited,walkingTicks:walkingTicks,
             walkedMillimeters:Int((walked*1000).rounded()),maxStepMicrometers:Int((maxStep*1000000).rounded()),
-            facadeInstances:facade?.plan.buildingIDs.count ?? 0,facadeBytes:facade?.bytes ?? 0,
-            padFaces:facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count} ?? 0,
-            excludedFaces:facade == nil ? 0:resident.values.reduce(0){$0+$1.foundation.triangles}-((facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count}) ?? 0),
+            facadeInstances:instances,facadeBytes:facade?.bytes ?? 0,
+            padFaces:pads,excludedFaces:excluded,
             facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,image:image)
     }
 
@@ -301,14 +304,19 @@ private final class V15ExpandedMetalLab{
             pos = .init(5,y,50);lastHeight=y
         }else{pos=try probe(center,in:w)}
         let proposedFacade=try stageFacade(staged,center:center)
+        let image:UIImage
         if let proposedFacade{
-            let baseline=try render(staged,position:pos,presentation:proposedFacade,drawFacades:false)
-            let rendered=try render(staged,position:pos,presentation:proposedFacade)
-            guard let a=baseline.cgImage?.dataProvider?.data,let b=rendered.cgImage?.dataProvider?.data,
-                  !CFEqual(a,b) else{throw Fault.frame}
-            facadePixelsChanged=true
-        }
-        let image=try render(staged,position:pos,presentation:proposedFacade)
+            // Keep readback scratch scoped to this diagnostic comparison.
+            // The result is also the frame published by start().
+            image=try autoreleasepool{
+                let baseline=try render(staged,position:pos,presentation:proposedFacade,drawFacades:false)
+                let rendered=try render(staged,position:pos,presentation:proposedFacade)
+                guard let a=baseline.cgImage?.dataProvider?.data,let b=rendered.cgImage?.dataProvider?.data,
+                      !CFEqual(a,b) else{throw Fault.frame}
+                facadePixelsChanged=true
+                return rendered
+            }
+        }else{image=try render(staged,position:pos)}
         let keys=p.load.flatMap{[$0.x,$0.z]}
         guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,w,$0.baseAddress,UInt32(p.load.count))}) != 0
         else{throw Fault.native}

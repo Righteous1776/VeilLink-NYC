@@ -73,17 +73,22 @@ final class V15ExpandedMetalUITests:XCTestCase{
         shot.name="ExpandedMetalContinuousWalk";shot.lifetime = .keepAlways;add(shot)
     }
     func testExpandedOriginalFacadeRoundtrip()throws{
+        try verifyFacade(walking:false)
+    }
+    func testExpandedOriginalFacadeContinuousWalk()throws{
+        try verifyFacade(walking:true)
+    }
+    private func verifyFacade(walking:Bool)throws{
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-facades"]
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-facades"]+(walking ? ["--nyc-v15-expanded-metal-walk"]:[])
         app.launch()
         let status=app.staticTexts["v15-expanded-status"]
         XCTAssertTrue(status.waitForExistence(timeout:30))
-        let done=NSPredicate{_,_ in
-            status.label=="Expanded Metal roundtrip PASS" || status.label.hasPrefix("Expanded Metal held:")
-        }
+        let expected=walking ? "Expanded Metal continuous walk PASS":"Expanded Metal roundtrip PASS"
+        let done=NSPredicate{_,_ in status.label==expected || status.label.hasPrefix("Expanded Metal held:")}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:done,object:nil)],timeout:600),.completed)
-        XCTAssertEqual(status.label,"Expanded Metal roundtrip PASS")
+        XCTAssertEqual(status.label,expected)
         let element=app.staticTexts["v15-expanded-facade"]
         let raw=try XCTUnwrap(element.value as? String,element.debugDescription)
         let v=try raw.split(separator:",").map{try XCTUnwrap(Int($0),raw)}
@@ -92,8 +97,14 @@ final class V15ExpandedMetalUITests:XCTestCase{
         XCTAssertGreaterThan(v[1],0);XCTAssertGreaterThan(v[2],0);XCTAssertGreaterThan(v[3],0)
         XCTAssertLessThanOrEqual(v[4],256*1024);XCTAssertEqual(v[5],1)
         XCTAssertTrue(app.staticTexts["v15-expanded-center"].label.contains("Center 0,0 · Cells 9"))
-        print("EXPANDED ORIGINAL FACADE METAL PASS "+raw)
+        if walking{
+            let walk=try XCTUnwrap(app.staticTexts["v15-expanded-walk"].value as? String)
+            let values=try walk.split(separator:",").map{try XCTUnwrap(Int($0))}
+            XCTAssertEqual(values.count,3);XCTAssertGreaterThanOrEqual(values[0],431900)
+            XCTAssertGreaterThan(values[1],6000);XCTAssertLessThanOrEqual(values[2],350001)
+        }
+        print("EXPANDED ORIGINAL FACADE METAL PASS walking=\(walking) "+raw)
         let shot=XCTAttachment(screenshot:app.screenshot())
-        shot.name="ExpandedOriginalFacadeRoundtrip";shot.lifetime = .keepAlways;add(shot)
+        shot.name=walking ? "ExpandedOriginalFacadeContinuousWalk":"ExpandedOriginalFacadeRoundtrip";shot.lifetime = .keepAlways;add(shot)
     }
 }

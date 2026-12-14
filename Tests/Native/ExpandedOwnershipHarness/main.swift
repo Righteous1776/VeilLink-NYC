@@ -205,3 +205,30 @@ rejects{_=try contract.expandedPresentation(center:spawn,surfaces:[surfaceByID[s
 rejects{_=try contract.expandedPresentation(center:spawn,surfaces:Array(repeating:surfaceByID[spawn]!,count:9))}
 rejects{_=try contract.expandedPresentationOverlap(from:p,to:p)}
 print("EXPANDED FACADE PRESENTATION PASS halos=\(presentations.count) held=\(rejected) cardinalPairs=\(pairs) maxInstances=\(maxInstances) maxSteady=\(maxSteady) maxOverlap=\(maxOverlap)")
+
+ // Exercise the exact same streaming callback as the Metal renderer.
+ // A failed ownership callback must stop before the foundation upload.
+let streamedID=V8CellID(x:0,z:0)
+var stageOrder=[String](),streamedSurface:V15PrimaryOwnership.Surface?
+let streamed=try reader.stream(streamedID,roadPage:{_ in stageOrder.append("road")},flatLayer:{layer in
+    stageOrder.append(layer.kind == .context ? "context":"foundation")
+},verifySurface:{road,contact,contextID,foundation,native in
+    streamedSurface=try contract.prepareExpandedSurface(road:road,contact:contact,
+        contextID:contextID,foundation:foundation,native:native)
+    stageOrder.append("ownership")
+})
+let expected=surfaceByID[streamedID]!
+precondition(streamedSurface?.buildingIDs==expected.buildingIDs && streamedSurface?.padRuns==expected.padRuns)
+precondition(streamed.road==expected.road && Array(stageOrder.suffix(3))==["context","ownership","foundation"])
+enum FacadeUploadFailure:Error{case rejected}
+var foundationUploads=0
+do{
+    _=try reader.stream(streamedID,roadPage:{_ in},flatLayer:{layer in
+        if layer.kind == .foundation{foundationUploads+=1}
+    },verifySurface:{_,_,_,_,_ in throw FacadeUploadFailure.rejected})
+    fatalError("rejected facade surface returned a native receipt")
+}catch FacadeUploadFailure.rejected{}
+precondition(foundationUploads==0)
+let retry=try reader.stream(streamedID,roadPage:{_ in},flatLayer:{_ in})
+precondition(retry.road==streamed.road && retry.contact==streamed.contact)
+print("EXPANDED FACADE STREAM PASS exact ownership before upload, rejected foundation, byte-exact retry")
