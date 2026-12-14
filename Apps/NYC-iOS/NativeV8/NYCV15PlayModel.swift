@@ -56,6 +56,34 @@ final class V15PlayModel: ObservableObject {
         }
         configure(landmarks:landmarks,url:url)
     }
+    /// Separate temporary storage. A test seed is never installed into the
+    /// ordinary player profile, and a relaunch never reseeds existing data.
+    func configureRetailSimulatorFixture(landmarks:[V13Landmark],id:UUID){
+        let url=FileManager.default.temporaryDirectory
+            .appendingPathComponent("NYC-Retail-UI-Fixtures",isDirectory:true)
+            .appendingPathComponent(id.uuidString,isDirectory:true)
+            .appendingPathComponent("fixture.json")
+        if !FileManager.default.fileExists(atPath:url.path){
+            do{
+                let catalog=try V15PlayCatalog(landmarks:landmarks)
+                let store=V15PlayStore(url:url)
+                let fixture=try V15PlayRuntime(catalog:catalog,store:store)
+                guard let tour=catalog.tours.first(where:{$0.landmarks.count==1}),
+                      let point=tour.landmarks.first else{throw V15PlayError.invalidCatalog}
+                _=try fixture.beginTour(tour.id)
+                _=try fixture.observe(.init(epoch:1,frame:1,x:point.x,z:point.z,speed:0,mode:"walk",indoors:false),
+                    paused:false,blocked:false)
+                var profile=fixture.profile
+                guard profile.activity.wellbeing.applyStatus(50) else{throw V15PlayError.invalidProfile}
+                try store.save(profile,catalog:catalog)
+            }catch{
+                attempted=true
+                self.error=(error as? V15PlayError) ?? .protectedSave
+                return
+            }
+        }
+        configure(landmarks:landmarks,url:url)
+    }
     #endif
 
     private func configure(landmarks:[V13Landmark],url:URL){
