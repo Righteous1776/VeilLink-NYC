@@ -140,6 +140,20 @@ final class V15ParkingMetalFrameEncoder {
         }catch{phase = .failed;throw error}
     }
 
+    /// Seal the immutable submission for the primary owner's existing
+    /// command completion handler. That handler must first qualify the
+    /// world journal frame; this closure never grants a lease.
+    func sealForOwner()throws->(MTLCommandBuffer)->V15ParkingMetalCompletion? {
+        guard phase == .transparent,command.status == .notEnqueued else{throw Fault.order}
+        phase = .sealed
+        let finalAccounting=accounting,finalFrame=frame
+        let commandID=ObjectIdentifier(command as AnyObject)
+        return {buffer in
+            guard ObjectIdentifier(buffer as AnyObject)==commandID,buffer.status == .completed,buffer.error==nil else{return nil}
+            return .init(accounting:finalAccounting,frame:finalFrame,succeeded:true)
+        }
+    }
+
     /// Install exactly once before the actual owner's command commit.
     /// Callback is on Metal's completion lane; do not mutate simulation
     /// state here. The caller enqueues the value for owner-lane revalidation.
