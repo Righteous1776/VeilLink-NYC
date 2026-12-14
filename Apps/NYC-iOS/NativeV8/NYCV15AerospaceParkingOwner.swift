@@ -43,6 +43,7 @@ struct V15ParkingOwnerSession {
     private var scope:UInt64=0
     private var tick:UInt64=0
     private var lastTime:Double=0
+    private var discardThrough:UInt64=0
 
     init(catalog:V15ParkingCatalog,world:V15ParkingWorldEvidence)throws {
         var registry=try V15ParkingRegistry(catalog:catalog)
@@ -51,6 +52,7 @@ struct V15ParkingOwnerSession {
     }
 
     mutating func suspend(){
+        discardThrough=max(discardThrough,tick)
         registry.retainPresentation(visible:[],throughFrame:tick)
     }
 
@@ -65,6 +67,7 @@ struct V15ParkingOwnerSession {
         var next=registry
         let changedScope=access.scope != scope
         if changedScope{next.retainPresentation(visible:[],throughFrame:access.tick)}
+        let completionFence=changedScope ? access.tick:discardThrough
         try next.advance(gameSeconds:access.gameSeconds)
         let residentIDs=Set(next.display.filter{access.resident.contains($0.slot.cell)}.map(\.id))
         let draw=access.drawable.intersection(residentIDs)
@@ -76,7 +79,7 @@ struct V15ParkingOwnerSession {
             for sample in completions.sorted(by:{
                 $0.frame==$1.frame ? $0.slotID<$1.slotID:$0.frame<$1.frame
             }){
-                guard confirmed.contains(sample.slotID),sample.frame<=access.tick,
+                guard confirmed.contains(sample.slotID),sample.frame>completionFence,sample.frame<=access.tick,
                       access.tick-sample.frame<=120 else{continue}
                 do{try next.acceptRendered(sample);accepted+=1}catch{continue}
             }
@@ -94,7 +97,7 @@ struct V15ParkingOwnerSession {
                       distance:visitor.position.horizontalDistance($0.slot.access))
             }
         }
-        registry=next;scope=access.scope;tick=access.tick;lastTime=access.gameSeconds
+        registry=next;scope=access.scope;tick=access.tick;lastTime=access.gameSeconds;discardThrough=completionFence
         return .init(scene:scene,hints:hints,acceptedCompletions:accepted)
     }
 }
