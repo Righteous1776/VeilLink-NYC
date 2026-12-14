@@ -7,6 +7,8 @@ on:
       - 'Tools/WorldCompiler/verify_v15_regional_terrain_mesh.py'
       - 'Tools/WorldCompiler/test_v15_regional_terrain_mesh.py'
       - '.github/workflows/v15-regional-terrain-mesh.yml'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift'
+      - 'Tests/Native/RegionalTerrainHarness/main.swift'
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,9 +54,21 @@ jobs:
           set -euo pipefail
           python3 Tools/WorldCompiler/build_v15_regional_terrain_mesh.py Build/RegionalSources/Survey Build/RegionalSources/Parent Build/RegionalMesh
           python3 Tools/WorldCompiler/verify_v15_regional_terrain_mesh.py Build/RegionalSources/Survey Build/RegionalSources/Parent Build/RegionalMesh Build/RegionalMesh/verification.json
+      - name: Print independently verified manifest hashes
+        run: sha256sum Build/RegionalMesh/regional-mesh.json Build/RegionalMesh/verification.json
       - uses: actions/upload-artifact@v4
         with:
           name: v15-regional-terrain-mesh-candidate
           path: Build/RegionalMesh/
           if-no-files-found: error
           retention-days: 14
+
+  native-reader:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Tests/Native/RegionalTerrainHarness/main.swift -o /tmp/regional-native
+          /tmp/regional-native
