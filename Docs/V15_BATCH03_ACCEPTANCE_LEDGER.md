@@ -1,0 +1,30 @@
+# V15 Batch 03 acceptance ledger
+
+First established 2026-12-14 in response to the Owner's requirement to report batch percentages every iteration. This is an explicit engineering estimate, not a change to the controlling V15_BATCH_PLAN.md, not a release gate waiver, and not Owner approval of new feature scope. Five original work packages have four equal implementation/targeted-evidence gates each (5 percentage points per gate). No partial gate credit; one gate cannot be counted twice. Batch 04/05 device performance and subjective visual acceptance remain separate. Do not count cancelled substitutes or diagnostic-only scenes as playable feature completion. This initial baseline is retrospective, not a historical measurement.
+
+| ID | Gate | Prior baseline | Current | Evidence / unresolved boundary |
+|---|---|---|---|---|
+| A1 | Outdoor exploration, completion history and revisit | PASS | PASS | Native 49289930025; UI 49289930125 |
+| A2 | Shop transaction lifecycle with exact review, durable paid ledger, refunds and retained receipt detail | Open | PASS | 49310036650 ledger job 151724791042: review, context fences, journal query, retention; UI gate C2 separate |
+| A3 | Venue geometry/navigation and functional lodging/local interactions | PASS | PASS | Native 49289930025 retail geometry/navigation and physical lodging lifecycle; this is not full-device venue visual acceptance |
+| A4 | Contextual exploration audio and transient feedback integration | PASS | PASS | Native 49289930025; existing original cue and HUD regressions; device listening remains open |
+| B1 | Bounded game HP, recovery and access rules | PASS | PASS | Native 49289930025 care access and HP caps |
+| B2 | HP HUD and explicit restart including actual simulator interaction | PASS | PASS | 49289930125 HP restart case |
+| B3 | Save compatibility, protected recovery and retained progression | PASS | PASS | Native 49289930025, UI 49289930125 |
+| B4 | Actual default world status-event and recovery integration across new activities | Open | Open | HP exhaustion only exercised by isolated fixture; remaining live gameplay integration |
+| C1 | Actual exploration touch/controller command parity | PASS | PASS | 49289930125 four simulator cases; not physical controller/device acceptance |
+| C2 | Actual retail/venue modal touch/controller lifecycle | Open | Open | New 49310036650 simulator job pending; synthetic station samples cannot substitute for main-world entry proof |
+| C3 | Main-world spatial entry/exit and external mobility ownership | Open | Open | Joint issue #22; no production parking admission |
+| C4 | Integrated interaction transitions and camera continuity in default world | Open | Open | Missing authored actions/scene handoff |
+| D1 | Verified offline source inventory and original geometry for delivered character assets | PASS | PASS | 49289770676 exact walker inventory; 49300806322 source reference |
+| D2 | Rig/pose contract, state graph and original walker runtime binding | PASS | PASS | 49289770676 59,235 palettes; 49300806322 portable original mesh/presentation audit |
+| D3 | Actual upgraded character GPU and lighting readback | Open | Open | 49306977089 shared JourneyPanel compile error; latest SDK/GPU checks outstanding |
+| D4 | Matched required animation roles and reviewed live cross-rig bindings | Open | Open | Ten missing source roles and live mapping not admitted |
+| E1 | Original licensed civilian/science-fiction ride asset pack and isolated Metal readback | PASS | PASS | 49201314318 parking model pixels, 49200458421 original asset bundle |
+| E2 | Bounded parking identity, optional residency, frame accounting and portable owner interface | PASS | PASS | 49277713221 scope fence and parking plan regression; no main-world admission claimed |
+| E3 | Actual fixed parked vehicles deployed in expanded default world with player entry/exit | Open | Open | Waiting on jointly qualified world and ownership |
+| E4 | Integrated fictional mobility domain transitions, controls and save round trip | Open | Open | Isolated diagnostics are not acceptance |
+
+Initial retrospective baseline 11/20 = 55%. Current targeted implementation acceptance 12/20 = 60%, +5 percentage points. New retail transaction ledger gate passed; actual UI gate remains open. The count is intentionally not equated to total V15 milestone completion or real-device acceptance. The requested +20 percentage points was not achieved this turn. No IPA.
+
+Current evidence: 49310036650 ledger PASS; four new markers V15_RETAIL_REVIEW_PURCHASE_REFUND_USE, V15_RETAIL_REVIEW_CONTEXT_FENCES, V15_RETAIL_JOURNAL_QUERY, V15_RETAIL_JOURNAL_RETENTION. Existing retail ledger and outlet harnesses PASS. Simulator job 151725224033 was still in progress at measurement. b99b955 fixed ambiguous Apple Data raw buffer overload. Subsequent GPU run 49306977089 stopped in Batch 02 JourneyPanel syntax, reported to issue #22. Latest SDK 49310036614 not confirmed at measurement. No claim of true-device playback, current full-world acceptance or new default vehicle admission.
