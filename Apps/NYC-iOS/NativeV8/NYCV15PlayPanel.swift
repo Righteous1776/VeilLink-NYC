@@ -18,6 +18,7 @@ struct V15PlayPanel: View {
     @State private var showCancel = false
     @State private var showRecovery=false
     @State private var padRecoveryArmed=false
+    @State private var pendingRestart:V15PlayRestartProposal?
     @State private var aerospaceLab = false
     // Retain the prior scene solely as an explicit developer diagnostic.
     // Normal gameplay must use world-owned parked vehicle instances.
@@ -81,12 +82,14 @@ struct V15PlayPanel: View {
         .onChange(of: controller) { active in
             padCancelArmed = false
             padRecoveryArmed=false
+            pendingRestart=nil
             if active { reconcileFocus() }
         }
         .onChange(of: tourFilter) { _ in reconcileFocus() }
         .onChange(of: tourOrder) { _ in reconcileFocus() }
         .onChange(of: search) { _ in reconcileFocus() }
         .onChange(of: model.snapshot) { _ in
+            pendingRestart=nil
             padCancelArmed = false
             reconcileFocus()
         }
@@ -164,6 +167,14 @@ struct V15PlayPanel: View {
             }else{padRecoveryArmed=false}
             return
         }
+        if let proposal=model.snapshot?.restartProposal{
+            if key == .back{
+                if pendingRestart != nil{pendingRestart=nil}else{close()}
+            }else if key == .confirm{
+                confirmRestart(proposal)
+            }else{pendingRestart=nil}
+            return
+        }
         if key == .back {
             if padCancelArmed { padCancelArmed = false }
             else { close() }
@@ -221,6 +232,9 @@ struct V15PlayPanel: View {
             Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序"))
             if model.recoveryProposal != nil {
                 Text(padRecoveryArmed ? tr("Press A again to back up and cancel only the old route; B to keep the file.","再按 A 备份并仅取消旧路线；B 保留原文件。") : tr("A Review recovery · B Back","A 确认恢复方案 · B 返回"))
+                    .foregroundColor(.orange)
+            }else if model.snapshot?.requiresRestart==true{
+                Text(pendingRestart==nil ? tr("A Review activity restart · B Back","A 查看重启方案 · B 返回") : tr("A Confirm restart · B Keep current state","A 确认重启 · B 保留当前状态"))
                     .foregroundColor(.orange)
             }else if padCancelArmed {
                 Text(model.snapshot?.isSuspended==true ? tr("Press X again to cancel; B to keep it.","再按 X 取消；B 保留路线。") : tr("Y Pause · X Cancel · B Keep exploring","Y 暂停 · X 取消 · B 继续探索"))
@@ -314,7 +328,10 @@ struct V15PlayPanel: View {
             V15PlayMetric(title: tr("Sites reached", "到达地点"), value: "\(profile.visits)")
             V15PlayMetric(title: tr("Earned", "累计积分"), value: "\(profile.lifetimeEarned)")
         }
-        if let tour = snapshot.tour, let next = snapshot.nextLandmark {
+        V15PlayHealthBar(hp:profile.activity.wellbeing.hp,chinese:chinese)
+        if let proposal=snapshot.restartProposal{
+            restartPanel(proposal)
+        }else if let tour = snapshot.tour, let next = snapshot.nextLandmark {
             VStack(alignment: .leading, spacing: 10) {
                 HStack{
                     Text(tour.title).font(.headline)
@@ -404,6 +421,46 @@ struct V15PlayPanel: View {
                 }
             }
         }
+    }
+
+    private func confirmRestart(_ proposal:V15PlayRestartProposal){
+        if pendingRestart==proposal{
+            pendingRestart=nil
+            model.restartActivity(proposal)
+        }else{pendingRestart=proposal}
+    }
+
+    private func restartPanel(_ proposal:V15PlayRestartProposal)->some View{
+        VStack(alignment:.leading,spacing:10){
+            Label(tr("Activity restart required","需要重启当前活动"),systemImage:"arrow.clockwise.circle")
+                .font(.headline).foregroundColor(.orange)
+            Text(tr("Game HP is empty. Restart only the current activity to continue; the city, completed history and wallet are not reset.",
+                    "游戏 HP 已耗尽。仅重启当前活动即可继续；城市、已完成历史和钱包不会重置。"))
+                .font(.caption)
+            HStack{
+                V15PlayMetric(title:tr("Credits kept","保留积分"),value:String(proposal.balance))
+                V15PlayMetric(title:tr("Completed kept","保留完成数"),value:String(proposal.completedTours))
+            }
+            if proposal.currentTourID != nil{
+                Text(tr("Current unfinished route will end; visited stops recorded before restart remain in the lifetime statistics.",
+                        "当前未完成路线将结束；已计入的到访统计仍然保留。"))
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            if pendingRestart==proposal{
+                Text(tr("Confirm the activity restart?","确认重启活动？")).font(.subheadline.bold())
+            }
+            HStack{
+                Button{confirmRestart(proposal)}label:{
+                    Label(pendingRestart==proposal ? tr("Confirm restart","确认重启"):tr("Review restart","查看重启方案"),systemImage:"arrow.clockwise")
+                }.buttonStyle(.borderedProminent).tint(accent)
+                    .accessibilityIdentifier("nyc.v15.play.restart")
+                if pendingRestart != nil{
+                    Button(tr("Keep state","保留状态")){pendingRestart=nil}
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("nyc.v15.play.restart.cancel")
+                }
+            }
+        }.padding(12).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
     }
 
     private func completionHistory(_ profile:V15PlayProfile)->some View{
@@ -602,11 +659,7 @@ struct V15PlayReadout: View {
     let chinese: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: "heart.fill").foregroundColor(.pink)
-                Text("HP \(snapshot.profile.activity.wellbeing.hp)/100")
-                    .font(.caption2.monospacedDigit())
-            }
+            V15PlayHealthBar(hp:snapshot.profile.activity.wellbeing.hp,chinese:chinese,compact:true)
             if let next = snapshot.nextLandmark {
                 Text(next.title).font(.caption2.bold()).lineLimit(1)
                 Text((snapshot.isSuspended ? (chinese ? "探索暂停":"Tour paused"):(chinese ? "步行探索" : "Walk to discover")) + " · \(snapshot.currentStep)/\(snapshot.tour?.landmarks.count ?? 1)")
@@ -639,5 +692,30 @@ struct V15PlayFeedbackHUD:View{
         .allowsHitTesting(false)
         .accessibilityElement(children:.combine)
         .accessibilityIdentifier("nyc.v15.play.feedback")
+    }
+}
+
+
+/// Normalized game status only, separate from device power or stamina.
+struct V15PlayHealthBar:View{
+    let hp:Int
+    let chinese:Bool
+    var compact=false
+    private var value:Int{max(0,min(100,hp))}
+    private var tint:Color{value==0 ? .orange:value<=25 ? .yellow:.mint}
+    var body:some View{
+        VStack(alignment:.leading,spacing:4){
+            HStack(spacing:5){
+                Image(systemName:"heart.fill").foregroundColor(tint)
+                Text("HP \(value)/100").monospacedDigit()
+                if !compact{Spacer()}
+                if value==0{Text(chinese ? "待重启":"Restart").foregroundColor(.orange)}
+            }.font(compact ? .caption2:.caption.bold())
+            ProgressView(value:Double(value),total:100).tint(tint)
+                .frame(maxWidth:compact ? 88:.infinity)
+        }.accessibilityElement(children:.combine)
+            .accessibilityIdentifier("nyc.v15.play.hp")
+            .accessibilityLabel(chinese ? "游戏 HP":"Game HP")
+            .accessibilityValue("\(value)/100")
     }
 }
