@@ -69,6 +69,32 @@ precondition(parked.valid && V8ObserverCheckpoint.decode(parkedBytes)==parked)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[bike,bike]).valid)
 precondition(!V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:.init(x:20,z:30,y:0,heading:0),parkedVehicles:[bike]).valid)
 
+// Surveyed-ground ride parking uses the same absolute support elevation
+// domain as road vehicles. The wire format and helicopter limit are unchanged.
+func heightRide(_ mode:String,_ height:Double,_ x:Double)->V13ParkedVehicle{
+    .init(mode:mode,x:x,z:30,y:height,heading:0,wheel:0.5,crank:0,rotor:0)
+}
+for mode in ["bicycle","motorcycle"]{
+    for height in [-10000.0,-12.25,-0.101,0,0.501,7.5,23.75,10000]{
+        let ride=heightRide(mode,height,20)
+        precondition(ride.valid,"surveyed parked elevation")
+        let observer=V8ObserverCheckpoint(x:15,z:30,yaw:0,parkedVehicles:[ride])
+        precondition(observer.schema==1 && observer.valid)
+        precondition(V8ObserverCheckpoint.decode(try JSONEncoder().encode(observer))==observer)
+        var restored=state
+        restored.observer=observer
+        precondition(restored.valid)
+        precondition(try JSONDecoder().decode(V12CheckpointState.self,from:JSONEncoder().encode(restored))==restored)
+    }
+    for height in [-10000.01,10000.01,Double.nan,Double.infinity,-Double.infinity]{
+        precondition(!heightRide(mode,height,20).valid,"invalid elevation rejected")
+    }
+}
+for height in [0.25,0.5]{precondition(heightRide("helicopter",height,50).valid)}
+for height in [-1.0,0.249,0.501,8.0,Double.nan]{precondition(!heightRide("helicopter",height,50).valid)}
+precondition(!heightRide("unknown",10,20).valid)
+print("V15 terrain-compatible parked ground ride checkpoint PASS")
+
 var waterState=state
 var regionalWater=V13SurfaceWater()
 regionalWater.seed(global:0.6,time:2)

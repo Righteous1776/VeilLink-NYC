@@ -31,12 +31,17 @@ struct V13ParkedVehicle:Codable,Equatable {
     let x,z,y,heading,wheel,crank,rotor:Double
     var id:UInt32 {mode=="bicycle" ? 2:mode=="motorcycle" ? 3:4}
     var radius:Double {mode=="helicopter" ? 6.5:mode=="motorcycle" ? 1.2:0.8}
+    // Ground rides store the native absolute support elevation, just like
+    // parked sedans. The legacy helicopter field remains its existing
+    // bounded parked altitude; do not reinterpret old checkpoint bytes.
+    var validParkedHeight:Bool{
+        y.isFinite && (mode=="helicopter" ? (0.25...0.5).contains(y):(-10000...10000).contains(y))
+    }
     var valid:Bool{
         ["bicycle","motorcycle","helicopter"].contains(mode) &&
         [x,z,y,heading,wheel,crank,rotor].allSatisfy{$0.isFinite} &&
-        abs(x)<=1_000_000 && abs(z)<=1_000_000 && (-0.1...0.5).contains(y) &&
-        [heading,wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001} &&
-        (mode != "helicopter" || y>=0.25)
+        abs(x)<=1_000_000 && abs(z)<=1_000_000 && validParkedHeight &&
+        [heading,wheel,crank,rotor].allSatisfy{abs($0)<=Double.pi+0.001}
     }
 }
 // Each admitted family owns at most one parked slot. This is a bounded
