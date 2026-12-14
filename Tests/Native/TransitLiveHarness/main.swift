@@ -83,7 +83,7 @@ precondition(quarterProjection.meters==250 && quarterProjection.offset==3 &&
 precondition(abs(quarterProjection.fraction-0.25)<1e-9)
 precondition(geometry.locate(directedBus(position:SIMD2(250,13))) == .rejected(.offRoute))
 precondition(geometry.locate(directedBus(position:SIMD2(250,0),heading:-Double.pi/2)) == .rejected(.opposedHeading))
-precondition(geometry.locate(directedBus(position:.zero,speed:0,dwell:50,door:1,origin:2,destination:1,lane:2)) == .rejected(.wrongDirection))
+precondition(geometry.locate(directedBus(position:.zero,speed:0,dwell:50,door:1,lane:2,origin:2,destination:1)) == .rejected(.wrongDirection))
 precondition(geometry.locate(directedBus(position:SIMD2(400,0),speed:0,dwell:50,door:1)) == .rejected(.invalidTerminal))
 precondition(located(geometry.locate(open)).meters==0)
 let terminal=directedBus(position:SIMD2(1000,1),speed:0,dwell:50,door:1,lane:2,cursor:1)
