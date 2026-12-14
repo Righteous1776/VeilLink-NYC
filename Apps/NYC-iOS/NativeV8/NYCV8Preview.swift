@@ -2733,6 +2733,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
     private let runtime:V12RuntimeComposition
     private var simulation:V12SimulationHost{runtime.simulation}
+    private lazy var parkingRenderLane=V15ParkingWorldRenderLane(completions:simulation.parkingCompletions)
     // Explicit simulator diagnostic only; normal game spawn and inputs unchanged.
     private let libertyCapture=ProcessInfo.processInfo.arguments.contains("--nyc-v11-liberty-capture")
     private var queue: MTLCommandQueue?
@@ -2798,7 +2799,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
-        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+roadFleetRenderers.values.flatMap{$0.renderer.trackedResources}+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])+(cafeCounter?.resources ?? [])
+        return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+roadFleetRenderers.values.flatMap{$0.renderer.trackedResources}+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])+(cafeCounter?.resources ?? [])+parkingRenderLane.trackedResources
     }
     private let staticMaterials=V11MaterialBinding()
     private let sceneryMaterials=V11MaterialBinding()
@@ -2936,7 +2937,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard simulationPaused != paused else{return}
         simulationPaused=paused;lastTime=nil;retryRenderAt=0
         if !simulation.candidate {simulation.legacyPause()}
-        if paused {model.frameGovernor.resetCadence();audio.setActive(false);audioMixer.reset();audioElapsed=0}
+        if paused {parkingRenderLane.suspend(now:ProcessInfo.processInfo.systemUptime);model.frameGovernor.resetCadence();audio.setActive(false);audioMixer.reset();audioElapsed=0}
     }
     private var audio:V12CityAudio{runtime.audio}
     private var audioMixer=V12AudioMixer()
@@ -2988,6 +2989,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if !model.journal.retirementStatus().acknowledged.contains(.render){
                     simulationPaused=true
                     dynamicVehicleSlot.close();dynamicVehicleRoot=nil;dynamicVehicleLibrary=nil;dropDynamicVehicle();trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;roadFleetRenderers.removeAll()
+                    parkingRenderLane.close()
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
@@ -3268,6 +3270,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let reserveBootstrap:((Int)->(() -> Void)?)? = simulation.candidate ? {bytes in
                 ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
             }:nil
+            if simulation.candidate{parkingRenderLane.configure(root:directory.appendingPathComponent("V15ParkingMetal",isDirectory:true),library:library,depth:view.depthStencilPixelFormat)}
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
@@ -3398,6 +3401,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         personRenderer?.serviceBootstrap()
         furnitureRenderer?.serviceAuthoredReplies(start:false)
         serviceDynamicVehicleReply()
+        parkingRenderLane.service(ledger:model.journal.resources){model.journal.record("v15Parking",$0)}
         if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
         if simulation.candidate && CACurrentMediaTime()<retryRenderAt{model.frameGovernor.skipRetryTick();return}
         guard frames.wait(timeout:.now()) == .success else {startupBlocked("frame slots busy");model.frameGovernor.skip();return}
@@ -3780,12 +3784,22 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             roadLightCandidates.append((SIMD4(0,Float(drive.groundY),0,Float.pi-Float(drive.heading)),2.4))
         }
         let roadLights=V14VehicleDrawPlan.roadLights(roadLightCandidates,enabled:authoredPolicy?.traffic==true && pilotAllowed && pressureLevel==0 && environment.state.x>0.35)
+        let parkingFrame:V15ParkingMetalFrameEncoder?
+        do{
+            let activeParking=separateSimulation && pilotAllowed && frame.interior==nil ? frame.parkingScene:nil
+            let parkingCells=Set(readyActorCells.map{V15ParkingCell(x:Int($0.x),z:Int($0.z))})
+            parkingFrame=try parkingRenderLane.prepare(snapshot:activeParking,scope:frameEpoch,sceneTick:frame.tick,now:now,
+                pressure:pressureLevel,resident:parkingCells,originX:Double(params.x),originZ:Double(params.y),
+                device:device,command:command,ledger:model.journal.resources,reserve:reserveAllocation){model.journal.record("v15Parking",$0)}
+        }catch{parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","frame preparation rejected: \(error)");return}
+        var parkingShadowError:String?
         var pilotShadowError:String?,trafficShadowError:String?
         let additionalCaster:((MTLRenderCommandEncoder)->Bool)? = {e in
             if let pilot{
                 do{try pilot.drawShadow(encoder:e,pose:pilotPose,overrides:pilotJoints)}
                 catch{pilotShadowError=String(describing:error);return false}
             }
+            do{try parkingFrame?.drawShadow(encoder:e)}catch{parkingShadowError=String(describing:error);return false}
             do{
                 for (renderer,instances) in trafficBatches where !instances.isEmpty{try renderer.drawTrafficShadow(encoder:e,instances:instances)}
                 return true
@@ -3796,6 +3810,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let shadow=shadows?.encode(device:device,command:command,params:params,buildings:massBuffer,count:massCount,
             staticChunks:staticSnapshot.chunks,staticBuffers:staticBuffers,sceneryChunks:scenery.chunks,sceneryBuffers:sceneryBuffers,
             legacy:cameraMode.w>0.5,environment:environment,frameSlot:scene.slot,reserve:reserveAllocation,shadowSize:preferences.shadowSize,additionalCaster:additionalCaster,report:{shadowSubmission=$0}) else {
+            if let parkingShadowError{parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","shadow rejected: "+parkingShadowError);return}
             if let pilotShadowError{disablePilot("shadow fallback: "+pilotShadowError);return}
             if let trafficShadowError{trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;roadFleetRenderers.removeAll();model.journal.record("v14Traffic","shadow fallback: "+trafficShadowError);return}
             if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
@@ -3862,6 +3877,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // after the world opaque queue. No per-vehicle asset or physics state.
         let trafficEye=V14SedanPilot.eye(params:params,mode:cameraMode)
         var trafficTriangles=0
+        if let parkingFrame{
+            do{
+                encoder.setFragmentTexture(shadow,index:0)
+                encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+                try parkingFrame.drawOpaque(encoder:encoder,params:params,mode:cameraMode,camera:trafficEye)
+                encoder.setDepthStencilState(depth)
+            }catch{encoder.endEncoding();parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","opaque rejected: \(error)");return}
+        }
         do{
             encoder.setFragmentTexture(shadow,index:0)
             encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
@@ -4073,6 +4096,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             encoder.endEncoding();trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;roadFleetRenderers.removeAll()
             model.journal.record("v14Traffic","glass fallback: "+String(describing:error));return
         }
+        if let parkingFrame{
+            do{
+                encoder.setFragmentTexture(shadow,index:0)
+                encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
+                try parkingFrame.drawTransparent(encoder:encoder,params:params,mode:cameraMode,camera:trafficEye)
+                encoder.setDepthStencilState(depth)
+            }catch{encoder.endEncoding();parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","transparent rejected: \(error)");return}
+        }
         if !facadeComparison{streetTriangles+=actorRenderer?.drawContactShadows(encoder:encoder,params:params,mode:cameraMode) ?? 0}
         if !facadeComparison{streetTriangles+=steamRenderer?.drawShafts(encoder:encoder,params:params,mode:cameraMode,time:frame.seconds) ?? 0}
         actorRenderer?.drawBusGlazing(encoder:encoder,params:params,mode:cameraMode)
@@ -4129,7 +4160,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let needResourceMetrics=logMetrics || shouldReport
         let nearCPU=snapshot.bytes+staticSnapshot.bytes+scenery.bytes+skyline.bytes+street.bytes
         let coarseCPU=(boroughRenderer?.cpuBytes ?? 0)+(terrainRenderer?.cpuBytes ?? 0)+(treeRenderer?.cpuBytes ?? 0)+(sedanPilot?.cpuBytes ?? 0)+(mobilityPilot?.renderer.cpuBytes ?? 0)+(trafficTaxi?.cpuBytes ?? 0)+(trafficBus?.cpuBytes ?? 0)+(trafficSedan?.cpuBytes ?? 0)+(trafficSUV?.cpuBytes ?? 0)+roadFleetRenderers.values.reduce(0){$0+$1.renderer.cpuBytes}
-        let cpuBytes=nearCPU+coarseCPU
+        let cpuBytes=nearCPU+coarseCPU+parkingRenderLane.cpuBytes
         // These totals only feed the periodic report/ledger. Avoid scanning
         // all cache dictionaries on every 60 Hz frame.
         var nearGPU=0,coarseGPU=0,hdrBytes=0,gpuBytes=0
@@ -4142,6 +4173,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let terrainGPU=(boroughRenderer?.gpuBytes ?? 0)+(terrainRenderer?.gpuBytes ?? 0)
             let actorGPU=(treeRenderer?.gpuBytes ?? 0)+(actorRenderer?.gpuBytes ?? 0)+(furnitureRenderer?.gpuBytes ?? 0)
             coarseGPU=terrainGPU+actorGPU+(personRenderer?.gpuBytes ?? 0)+(sedanPilot?.residentBytes ?? 0)+(mobilityPilot?.renderer.residentBytes ?? 0)+(trafficTaxi?.residentBytes ?? 0)+(trafficBus?.residentBytes ?? 0)+(trafficSedan?.residentBytes ?? 0)+(trafficSUV?.residentBytes ?? 0)+roadFleetRenderers.values.reduce(0){$0+$1.renderer.residentBytes}
+            coarseGPU+=parkingRenderLane.residentBytes
             hdrBytes=hdr.allocatedBytes();gpuBytes=nearGPU+coarseGPU+(shadows?.allocatedBytes ?? 0)+hdrBytes
         }
         let metalAllocated=logMetrics ? Int(device.currentAllocatedSize):0
@@ -4193,6 +4225,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let reportedGPUBytes=gpuBytes
         // Capture immutable evidence before the asynchronous completion.
         // The three CPU timings are encoder costs, NOT individual GPU times.
+        let parkingSeal=try? parkingFrame?.sealForOwner()
+        let parkingInbox=simulation.parkingCompletions
         let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges) meshFrustumCulled=\(meshFrustumCulled) meshFrustumTriangles=\(meshFrustumTriangles)"
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
@@ -4210,6 +4244,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard let self else{return}
             if let photo{self.completePhoto(photo,qualified:accepted && cb.status == .completed && candidateResult?.qualified==true,epoch:frameEpoch)}
             guard accepted else{return}
+            if candidateResult?.qualified==true,journal.accepts(frameEpoch),let completion=parkingSeal?(cb){
+                _ = parkingInbox.offer(scope:frameEpoch,frame:completion.frame,value:completion)
+            }
             if cb.status != .completed {
                 let detail="GPU \(cb.error?.localizedDescription ?? "command error")"
                 if journal.scopedFailure(detail,epoch:frameEpoch){
