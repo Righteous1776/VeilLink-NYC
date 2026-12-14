@@ -18,8 +18,9 @@ enum V15RoadRuntimePack {
     }
     struct Loaded {
         let renderer:V14VehicleCandidateRenderer
-        let fit:V15RoadAssetBinding.Fit
+        let fit:V15RoadAssetBinding.Fit?
         let family:UInt32
+        var isNativeMetreTrial:Bool{family==5 && fit==nil}
     }
     static func open(directory:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
                      requested:UInt32,reserve:((Int)->(() -> Void)?)?,
@@ -80,5 +81,54 @@ enum V15RoadRuntimePack {
         }
     }
     static var qualifiedMask:UInt32{V15RoadPackInventory.qualifiedMask}
+
+    struct PickupTrial {
+        let loaded:Loaded
+        let budget:V15PickupReviewBudget
+        let binding:V15RoadAssetBinding.NativeMetreReceipt
+        let combinedResident:Int
+    }
+    /// Used by the isolated Metal regression and the simulator-only city
+    /// trial. No physical-device or default admission. The caller retains
+    /// the existing renderers and passes the common allocation authority.
+    static func openPickupTrial(directory:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
+                                fleet:[UInt32:Loaded],reserve:(Int)->(() -> Void)?)throws->PickupTrial{
+        #if targetEnvironment(simulator)
+        let mask=fleet.keys.reduce(UInt32(0)){$0 | (1<<$1)}
+        try require(fleet.keys.allSatisfy{$0>=1 && $0<=4} &&
+                    fleet.allSatisfy{$0.key==$0.value.family && $0.value.fit != nil},"pickup fleet identity")
+        let fleetBytes=fleet.values.reduce(0){$0+$1.renderer.residentBytes}
+        let combined=try V15PickupTrialPolicy.validate(fleet:.init(mask:mask,bytes:fleetBytes),
+            pickupResident:V15PickupReviewPack.residentBytes,pickupLoad:V15PickupReviewPack.loadReservation)
+        guard let finish=reserve(V15PickupReviewPack.loadReservation) else{
+            throw V14VehicleDrawPlan.Fault.invalid("pickup trial allocation denied")
+        }
+        defer{finish()}
+        let root=directory.appendingPathComponent(V15PickupTrialPolicy.folder,isDirectory:true)
+        let prepared=try V15PickupReviewPack.open(root:root,digest:sha)
+        var native=NYCRoadDriveProfile()
+        try require(nyc_road_drive_profile(5,&native) != 0 && native.id==5,"pickup native profile")
+        let profile=V15RoadAssetBinding.Profile(id:5,asset:"futuristic-electric-pickup",
+            halfX:native.halfX,halfZ:native.halfZ,halfTrack:native.halfTrack,
+            halfWheelbase:native.halfWheelbase,wheelRadius:native.wheelRadius,mass:native.mass)
+        let binding=try V15RoadAssetBinding.nativeMetrePickup(
+            V15RoadAssetBinding.measure(prepared.candidate),profile:profile)
+        try require(binding.withinBodyEnvelope && binding.transformIsIdentity,"pickup native metre envelope")
+        let renderer=try V14VehicleCandidateRenderer(device:device,library:library,
+            color:.rgba16Float,depth:depth,candidate:prepared.candidate,
+            textureRoot:prepared.root.appendingPathComponent("GPU",isDirectory:true),
+            textureManifest:prepared.manifest,budget:prepared.budget.rendererBytes-V15RoadResidency.rendererOverhead,
+            rootFit:binding.rootTransform)
+        try renderer.prepareRoadWheelRig()
+        try require(renderer.residentBytes==prepared.budget.rendererBytes &&
+                    renderer.trackedResources.reduce(0){$0+$1.bytes}==renderer.residentBytes,
+                    "pickup actual resource census")
+        try require(fleetBytes+renderer.residentBytes==combined,"pickup combined resource census")
+        return .init(loaded:.init(renderer:renderer,fit:nil,family:5),budget:prepared.budget,
+                     binding:binding,combinedResident:combined)
+        #else
+        throw V15PickupTrialPolicy.Fault.unsupportedPlatform
+        #endif
+    }
 }
 #endif

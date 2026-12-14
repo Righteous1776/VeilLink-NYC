@@ -189,3 +189,76 @@ enum V15RoadPackInventory {
         return receipt
     }
 }
+
+
+/// Separate experimental simulator capability, never included in the
+/// default road pack. Exact policy is resolved before configuring traffic.
+enum V15PickupTrialPolicy {
+    static let argument="--nyc-v15-pickup-trial"
+    static let bit:UInt32=32
+    static let legacyMask:UInt32=30
+    static let completeMask:UInt32=62
+    static let folder="V15PickupReview"
+    static let maxCombinedResident=24*1024*1024
+    static let maxCombinedLoad=48*1024*1024
+    static let exactLegacyResident=2_503_400
+
+    enum Fault:Error,Equatable {
+        case unsupportedPlatform
+        case invalidMask
+        case incompleteFleet
+        case invalidEvidence
+        case budget
+    }
+    struct Request:Equatable {
+        let mask:UInt32
+        let requiresExactMask:Bool
+        let pickupRequested:Bool
+        var legacyRequest:UInt32{mask & legacyMask}
+    }
+    /// Existing checkpoint identities never change because of a launch flag.
+    /// A fresh explicitly requested trial must load all five renderers.
+    static func request(savedMask:UInt32?,flag:Bool,simulator:Bool)throws->Request{
+        if let savedMask {
+            guard savedMask & ~completeMask == 0 else{throw Fault.invalidMask}
+            if savedMask & bit != 0{
+                guard savedMask==completeMask else{throw Fault.incompleteFleet}
+                guard flag && simulator else{throw Fault.unsupportedPlatform}
+            }
+            return .init(mask:savedMask,requiresExactMask:true,
+                         pickupRequested:savedMask & bit != 0)
+        }
+        if flag{
+            guard simulator else{throw Fault.unsupportedPlatform}
+            return .init(mask:completeMask,requiresExactMask:true,pickupRequested:true)
+        }
+        return .init(mask:legacyMask,requiresExactMask:false,pickupRequested:false)
+    }
+    /// Exact current candidate and all four original renderers. This is
+    /// a bounded local diagnostic cap, not an increase of the 8 MiB
+    /// production pack or an assertion about physical GPU allocation.
+    static func validate(fleet:FleetCensus,pickupResident:Int,pickupLoad:Int)throws->Int{
+        guard fleet.mask==legacyMask && fleet.bytes==exactLegacyResident else{
+            throw Fault.incompleteFleet
+        }
+        guard pickupResident==V15PickupReviewPack.residentBytes &&
+              pickupLoad==V15PickupReviewPack.loadReservation else{
+            throw Fault.invalidEvidence
+        }
+        let combined=fleet.bytes+pickupResident
+        guard combined<=maxCombinedResident &&
+              fleet.bytes+pickupLoad<=maxCombinedLoad else{throw Fault.budget}
+        return combined
+    }
+    struct FleetCensus:Equatable{
+        let mask:UInt32
+        let bytes:Int
+    }
+    static func resolved(_ request:Request,loadedMask:UInt32)throws->UInt32{
+        guard loadedMask & ~request.mask == 0 else{throw Fault.invalidMask}
+        if request.requiresExactMask && loadedMask != request.mask{
+            throw Fault.incompleteFleet
+        }
+        return loadedMask
+    }
+}

@@ -3399,16 +3399,36 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if simulation.candidate,policy.traffic,
                arguments.contains(V15RoadRuntimePack.argument){
                 let saved=model.continuation?.actors?.traffic
-                let requested=saved.map{$0.roadPolicy?.roadFamilyMask ?? 0} ?? V15RoadRuntimePack.qualifiedMask
-                roadFleetRenderers=V15RoadRuntimePack.open(directory:directory,device:device,library:library,
-                    depth:view.depthStencilPixelFormat,requested:requested,reserve:reserveBootstrap){message in
-                    model.journal.record("v15RoadFleet",message)
-                }
-                let loaded=roadFleetRenderers.keys.reduce(UInt32(0)){$0 | (1<<$1)}
-                if saved?.roadPolicy != nil && loaded != requested{
+                let pickupFlag=arguments.contains(V15PickupTrialPolicy.argument)
+                #if targetEnvironment(simulator)
+                let pickupPlatform=true
+                #else
+                let pickupPlatform=false
+                #endif
+                do{
+                    let request=try V15PickupTrialPolicy.request(
+                        savedMask:saved.map{$0.roadPolicy?.roadFamilyMask ?? 0},
+                        flag:pickupFlag,simulator:pickupPlatform)
+                    roadFleetRenderers=V15RoadRuntimePack.open(directory:directory,device:device,library:library,
+                        depth:view.depthStencilPixelFormat,requested:request.legacyRequest,reserve:reserveBootstrap){message in
+                        model.journal.record("v15RoadFleet",message)
+                    }
+                    if request.pickupRequested{
+                        let trial=try V15RoadRuntimePack.openPickupTrial(directory:directory,device:device,
+                            library:library,depth:view.depthStencilPixelFormat,fleet:roadFleetRenderers,
+                            reserve:reserveBootstrap)
+                        roadFleetRenderers[5]=trial.loaded
+                        model.journal.record("v15RoadFleet","explicit simulator pickup trial; combined logical bytes \(trial.combinedResident)")
+                    }
+                    let loaded=roadFleetRenderers.keys.reduce(UInt32(0)){$0 | (1<<$1)}
+                    roadMask=try V15PickupTrialPolicy.resolved(request,loadedMask:loaded)
+                }catch{
                     roadFleetRenderers.removeAll()
-                    model.journal.record("v15RoadFleet","saved fleet unavailable; legacy actor restore protected")
-                }else{roadMask=loaded}
+                    model.journal.record("v15RoadFleet","road trial rejected: "+String(describing:error))
+                    if pickupFlag || saved?.roadPolicy != nil{
+                        fatal("Requested road fleet unavailable: original checkpoint protected");return
+                    }
+                }
                 model.journal.record("v15RoadFleet","qualified NPC mask \(roadMask)")
             }
             if let saved=model.continuation,saved.requiresRoadPack,

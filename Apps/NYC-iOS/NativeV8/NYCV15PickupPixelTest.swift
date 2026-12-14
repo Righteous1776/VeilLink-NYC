@@ -57,24 +57,15 @@ enum V15PickupPixelRegression{
                     fleetTracked.reduce(0){$0+$1.bytes}==fleetBytes,"actual fleet resource census")
         ledger.updateTrackedGPUResident(fleetTracked)
         defer{ledger.updateTrackedGPUResident([])}
-        // The existing GPU objects stay alive during the entire pickup load
-        // and all eight frames. The reservation counts only new load bytes.
-        guard let finishLoad=ledger.reserveAllocation(bytes:V15PickupReviewPack.loadReservation,
-                headroom:UInt64(os_proc_available_memory())) else{
-            throw Fault.receipt("diagnostic load headroom")
-        }
-        let renderer:V14VehicleCandidateRenderer
-        let budget:V15PickupReviewBudget
-        do{
-            defer{finishLoad()}
-            let prepared=try V15PickupReviewPack.open(root:root,digest:hash)
-            budget=prepared.budget
-            renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:.depth32Float,
-                candidate:prepared.candidate,textureRoot:prepared.root.appendingPathComponent("GPU",isDirectory:true),
-                textureManifest:prepared.manifest,budget:resident-12)
-            try require(renderer.residentBytes==resident,"intact renderer bytes")
-            try renderer.prepareRoadWheelRig()
-        }
+        // The exact loader used by the simulator city trial also serves
+        // the isolated pixel regression. No alternative GPU load path.
+        let trial=try V15RoadRuntimePack.openPickupTrial(directory:root.deletingLastPathComponent(),
+            device:device,library:library,depth:.depth32Float,fleet:fleet,reserve:{bytes in
+                ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+            })
+        let renderer=trial.loaded.renderer,budget=trial.budget
+        try require(trial.loaded.isNativeMetreTrial && trial.binding.withinBodyEnvelope &&
+                    trial.combinedResident==coexistResident,"trial loader parity")
         let tracked=renderer.trackedResources
         try require(tracked.reduce(0){$0+$1.bytes}==budget.rendererBytes,"actual renderer resource census")
         let combined=fleetTracked+tracked

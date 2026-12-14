@@ -203,3 +203,40 @@ try encoder.encode(coexist).write(to:coOutput,options:.atomic)
 print("V15_PICKUP_ROAD_COEXISTENCE PASS fleet",fleet.bytes,"pickup",coexist.pickupResidentBytes,
       "combinedResident",coexist.combinedResidentBytes,"combinedLoadPeak",coexist.combinedLoadPeak,
       "combinedFramePeak",coexist.combinedFramePeak,"runtimeAdmitted false")
+
+
+// Production bootstrap policy is exercised independently of Metal.
+let census=V15PickupTrialPolicy.FleetCensus(mask:fleet.mask,bytes:fleet.bytes)
+try require(try V15PickupTrialPolicy.validate(fleet:census,pickupResident:accounting.rendererBytes,
+    pickupLoad:accounting.loadReservation)==coexist.combinedResidentBytes,"trial budget parity")
+for flag in [false,true]{
+    for simulator in [false,true]{
+        for mask:UInt32 in 0...63{
+            let valid=mask & ~UInt32(62)==0
+            let pickup=mask & 32 != 0
+            let allowed=valid && (!pickup || (mask==62 && flag && simulator))
+            if allowed{
+                let request=try V15PickupTrialPolicy.request(savedMask:mask,flag:flag,simulator:simulator)
+                try require(request.mask==mask && request.requiresExactMask &&
+                            request.pickupRequested==pickup,"saved policy exact identity")
+                try require(try V15PickupTrialPolicy.resolved(request,loadedMask:mask)==mask,"saved mask")
+                if mask != 0{try reject{_ = try V15PickupTrialPolicy.resolved(request,loadedMask:0)}}
+            }else{
+                try reject{_ = try V15PickupTrialPolicy.request(savedMask:mask,flag:flag,simulator:simulator)}
+            }
+        }
+    }
+}
+let fresh=try V15PickupTrialPolicy.request(savedMask:nil,flag:true,simulator:true)
+try require(fresh.mask==62 && fresh.requiresExactMask && fresh.legacyRequest==30,"fresh explicit trial")
+try reject{_ = try V15PickupTrialPolicy.resolved(fresh,loadedMask:30)}
+try reject{_ = try V15PickupTrialPolicy.request(savedMask:nil,flag:true,simulator:false)}
+let defaultRequest=try V15PickupTrialPolicy.request(savedMask:nil,flag:false,simulator:false)
+try require(defaultRequest.mask==30 && !defaultRequest.pickupRequested &&
+            (try V15PickupTrialPolicy.resolved(defaultRequest,loadedMask:18))==18,"legacy fresh subset")
+try reject{_ = try V15PickupTrialPolicy.resolved(defaultRequest,loadedMask:62)}
+try reject{_ = try V15PickupTrialPolicy.validate(fleet:.init(mask:18,bytes:fleet.bytes),
+    pickupResident:accounting.rendererBytes,pickupLoad:accounting.loadReservation)}
+try reject{_ = try V15PickupTrialPolicy.validate(fleet:census,
+    pickupResident:accounting.rendererBytes-1,pickupLoad:accounting.loadReservation)}
+print("V15_PICKUP_TRIAL_POLICY PASS 256 saved-mask/platform/flag cases; explicit simulator-only admission")

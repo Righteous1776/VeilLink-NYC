@@ -1243,10 +1243,10 @@ extern "C" uint32_t nyc_world_restore_motion(NYCWorld*w,const NYCPlayerMotion*m,
 
 extern "C" uint32_t nyc_world_restore_road_family(NYCWorld*w,uint32_t family,uint32_t revision,
     const NYCPlayerMotion*m,const NYCDriveContinuation*d,uint32_t apply){
-    // Only the four source-qualified road families have a revision-1
-    // saved representation. Pickup remains held by source asset admission.
+    // Structural native restore includes all five nondefault profiles.
+    // Asset admission remains the Swift session owner's exact mask gate.
     const auto*p=nyc15fleet::find(family);
-    if(!w||!p||family<NYC_FLEET_GT||family>NYC_FLEET_FORMULA||revision!=1||apply>1||
+    if(!w||!p||family<NYC_FLEET_GT||family>NYC_FLEET_PICKUP||revision!=1||apply>1||
        !m||m->mode!=1||w->passenger.token||w->driveFamily!=NYC_FLEET_SEDAN||
        !validDriveContinuation(d,*p))return NYC_DRIVE_COLLISION;
     for(double v:{m->heading,m->speed,m->altitude,m->verticalSpeed,m->walkDistance,m->lean,
