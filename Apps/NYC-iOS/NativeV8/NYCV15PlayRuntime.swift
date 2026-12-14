@@ -2,6 +2,8 @@ import Foundation
 
 enum V15PlayEvent: Equatable {
     case tourStarted
+    case replayStarted
+    case replayCompleted
     case tourCancelled
     case tourSuspended
     case tourResumed
@@ -36,12 +38,13 @@ struct V15PlaySnapshot: Equatable {
     let tour: V15PlayTour?
 
     private var activeIndex: Int? {
-        guard let tour, let progress = profile.activity.active, progress.id == tour.id,
+        guard let tour, let progress = profile.currentTour, progress.id == tour.id,
               tour.landmarks.indices.contains(progress.next) else { return nil }
         return progress.next
     }
 
     var isSuspended:Bool { profile.isTourSuspended }
+    var isReplay:Bool { profile.isReplay }
     var mapStops:[V15PlayStop] { isSuspended ? []:stops }
     var nextLandmark: V15PlayLandmark? {
         guard let tour, let index = activeIndex else { return nil }
@@ -77,13 +80,13 @@ final class V15PlayRuntime {
     }
 
     var snapshot: V15PlaySnapshot {
-        .init(profile: profile, tour: profile.activity.active.flatMap { catalog.tour($0.id) })
+        .init(profile: profile, tour: profile.currentTour.flatMap { catalog.tour($0.id) })
     }
 
     private func commit(_ proposed: V15PlayProfile) throws {
         var next = proposed
         next.activeDefinition=next.activity.active.flatMap{catalog.activities[$0.id]}
-        if next.activity.active==nil{next.tourSuspended=nil}
+        if next.currentTour==nil{next.tourSuspended=nil}
         next.catalogSignature=catalog.signature
         guard next != profile else { return }
         guard profile.revision < 1_000_000_000 else { throw V15PlayError.revisionLimit }
@@ -94,7 +97,7 @@ final class V15PlayRuntime {
     }
 
     func beginTour(_ id: String) throws -> V15PlayEvent {
-        guard catalog.tour(id) != nil else { throw V15PlayError.unavailable }
+        guard profile.currentTour==nil,catalog.tour(id) != nil else { throw V15PlayError.unavailable }
         var engine = try V15ActivityEngine(catalog: catalog.activities, state: profile.activity)
         guard engine.begin(id) else { throw V15PlayError.unavailable }
         var next = profile
@@ -104,8 +107,26 @@ final class V15PlayRuntime {
         return .tourStarted
     }
 
+    func beginReplay(_ id:String)throws->V15PlayEvent{
+        guard profile.currentTour==nil,profile.activity.completed.contains(id),
+              !profile.activity.wellbeing.requiresRestart,
+              let definition=catalog.activities[id],definition.kind == .sightseeing
+        else{throw V15PlayError.unavailable}
+        var next=profile
+        next.replayTour = .init(id:id,next:0)
+        next.replayDefinition=definition
+        try commit(next)
+        return .replayStarted
+    }
+
     func cancelTour() throws -> V15PlayEvent {
-        guard profile.activity.active != nil else { throw V15PlayError.unavailable }
+        guard profile.currentTour != nil else { throw V15PlayError.unavailable }
+        if profile.isReplay{
+            var next=profile
+            next.replayTour=nil;next.replayDefinition=nil
+            try commit(next)
+            return .tourCancelled
+        }
         var engine = try V15ActivityEngine(catalog: catalog.activities, state: profile.activity)
         engine.cancel()
         var next = profile
@@ -115,7 +136,7 @@ final class V15PlayRuntime {
     }
 
     func setTourSuspended(_ suspended:Bool)throws->V15PlayEvent{
-        guard profile.activity.active != nil,profile.isTourSuspended != suspended else{throw V15PlayError.unavailable}
+        guard profile.currentTour != nil,profile.isTourSuspended != suspended else{throw V15PlayError.unavailable}
         var next=profile
         next.tourSuspended=suspended ? true:nil
         try commit(next)
@@ -139,6 +160,19 @@ final class V15PlayRuntime {
               sample.ground, sample.mode == "walk", abs(sample.speed) <= 1,
               let target = snapshot.nextLandmark,
               hypot(sample.x - target.x, sample.z - target.z) <= 35 else { return nil }
+        if let replay=profile.replayTour {
+            guard !profile.activity.wellbeing.requiresRestart,let definition=profile.replayDefinition,
+                  definition.points.indices.contains(replay.next) else{return nil}
+            var next=profile
+            if replay.next+1<definition.points.count{
+                next.replayTour?.next+=1
+                try commit(next)
+                return .stopReached(replay.next+1)
+            }
+            next.replayTour=nil;next.replayDefinition=nil
+            try commit(next)
+            return .replayCompleted
+        }
         var engine = try V15ActivityEngine(catalog: catalog.activities, state: profile.activity)
         guard engine.openEpoch(sample.epoch) else { return nil }
         let receipt = V15ActivityReceipt(epoch: sample.epoch, sequence: sample.frame,
