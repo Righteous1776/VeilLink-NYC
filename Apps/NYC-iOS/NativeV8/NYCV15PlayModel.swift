@@ -169,6 +169,12 @@ final class V15PlayModel: ObservableObject {
     func beginReplay(_ id:String){perform{try $0.beginReplay(id)}}
     func cancelTour() { perform { try $0.cancelTour() } }
     func setTourSuspended(_ suspended:Bool){perform{try $0.setTourSuspended(suspended)}}
+    func commitRetailReview(_ review:V15RetailReview,catalog:V15RetailCatalog)throws->V15RetailCommittedReview{
+        guard let runtime else{throw V15RetailError.unavailable}
+        let committed=try runtime.commitRetailReview(review,catalog:catalog)
+        publish(committed.event,runtime:runtime)
+        return committed
+    }
     func checkoutRetail(_ quote:V15RetailQuote,catalog:V15RetailCatalog)throws->V15RetailReceipt{
         guard let runtime else{throw V15RetailError.unavailable}
         let receipt=try runtime.checkoutRetail(quote,catalog:catalog)
