@@ -1,5 +1,39 @@
 import Foundation
 
+/// Render-budget selection for original static models. Admission does not
+/// alter world state, ownership, LOD or the catalog. Deferred models have
+/// no submitted-frame evidence. Ordering is independent of dictionary order.
+struct V15ParkingDrawSelection {
+    let selected:[V15ParkingDisplay]
+    let deferred:[String]
+    let triangles:Int
+
+    static func choose(display:[V15ParkingDisplay],assets:[V15ParkingAssetEnvelope.Asset],
+                       originX:Double,originZ:Double,budget:Int)throws->Self {
+        guard display.count<=64,Set(display.map(\.id)).count==display.count,
+              display.allSatisfy({$0.slot.valid && $0.generation>0}),
+              assets.count<=4,Set(assets.map(\.id)).count==assets.count,
+              assets.allSatisfy(\.valid),originX.isFinite,originZ.isFinite,
+              abs(originX)<=1e6,abs(originZ)<=1e6,
+              (0...2_000_000).contains(budget) else{throw V15ParkingFramePlan.Fault.identity}
+        let ordered=display.sorted{a,b in
+            let da=hypot(a.slot.model.x-originX,a.slot.model.z-originZ)
+            let db=hypot(b.slot.model.x-originX,b.slot.model.z-originZ)
+            return da==db ? a.id<b.id:da<db
+        }
+        var selected=[V15ParkingDisplay](),deferred=[String](),count=0
+        for item in ordered{
+            guard case .parked=item.availability else{continue}
+            guard let asset=assets.first(where:{$0.family==item.slot.family}),
+                  asset.triangles<=budget-count else{
+                deferred.append(item.id);continue
+            }
+            selected.append(item);count+=asset.triangles
+        }
+        return .init(selected:selected,deferred:deferred,triangles:count)
+    }
+}
+
 /// Immutable per-frame plan for static, world-owned fictional game models.
 /// The primary renderer supplies its real resident/visible cells and world
 /// receipt; an asset inventory alone cannot yield a drawable slot.
