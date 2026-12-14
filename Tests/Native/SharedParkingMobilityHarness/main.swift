@@ -444,3 +444,52 @@ do{
     check(gate.take(scope:3,owner:token,now:10)==nil,"no repeated return")
     print("V15_FIXED_VEHICLE_OWNER PASS attach rollback, exact live scope, stale scene freeze, no remote return, atomic detach and refresh")
 }
+
+
+// Touch is another producer of the exact same generic game input gate.
+// It cannot steal an actively held pad, survive a replaced instance,
+// or leave held axes behind after an interrupted gesture.
+do{
+    let token=V15ExternalMobilityOwner(slotID:"fixed-touch",revision:revision,epoch:1,serial:1,instanceGeneration:1)
+    let replaced=V15ExternalMobilityOwner(slotID:"fixed-touch",revision:revision,epoch:1,serial:2,instanceGeneration:2)
+    var source=V15FixedVehicleTouchSource()
+    var gate=V15ExternalInputGate()
+    gate.bind(token)
+    var now=1.0
+    func submit(_ owner:V15ExternalMobilityOwner,_ axes:V15ExternalInputAxes)->Bool{
+        gate.submitLocal(owner:owner,source:.touch,axes:axes,now:now)
+    }
+    check(gate.submitLocal(owner:token,source:.controller,axes:.init(),now:now),"pad neutral")
+    now+=0.01
+    check(gate.submitLocal(owner:token,source:.controller,axes:.init(positive:0.8),now:now),"active pad")
+    check(!source.bind(token,eligible:true,prime:submit),"touch cannot steal held pad")
+    check(source.held.isEmpty && !source.armed,"rejected touch remains idle")
+    now+=0.01
+    check(gate.submitLocal(owner:token,source:.controller,axes:.init(),now:now),"pad idle")
+    check(source.bind(token,eligible:true,prime:submit),"neutral touch acquires idle pad")
+    now+=0.01
+    check(source.set(.positive,pressed:true,owner:token,eligible:true,submit:submit),"game forward touch")
+    check(source.set(.left,pressed:true,owner:token,eligible:true,submit:submit),"combined touch")
+    check(source.axes.positive==1 && source.axes.x == -1,"combined axes")
+    check(source.set(.right,pressed:true,owner:token,eligible:true,submit:submit),"opposing touch")
+    check(source.axes.x==0,"opposing cancel")
+    check(source.set(.left,pressed:false,owner:token,eligible:true,submit:submit),"release one direction")
+    check(source.axes.x==1,"other direction retained")
+    for i in 1...30{
+        now=1.04+Double(i)/60
+        check(source.refresh(owner:token,eligible:true,submit:submit),"held touch refresh")
+        check(gate.axes(owner:token,now:now)==source.axes,"shared input source exact")
+    }
+    check(!source.refresh(owner:replaced,eligible:true,submit:submit),"old touch cannot move new instance")
+    check(!source.refresh(owner:token,eligible:false,submit:submit),"modal blocks refresh")
+    check(gate.releaseLocal(owner:token,source:.touch,now:now),"release active touch")
+    source.reset()
+    check(source.axes.neutral && source.held.isEmpty,"complete local reset")
+    check(gate.axes(owner:token,now:now).neutral,"shared release neutral")
+    gate.bind(replaced)
+    check(!source.bind(replaced,eligible:false,prime:submit),"unqualified scene cannot arm")
+    check(source.bind(replaced,eligible:true,prime:submit),"new instance neutral")
+    check(!source.set(.positive,pressed:true,owner:token,eligible:true,submit:submit),"stale gesture rejected")
+    check(source.axes.neutral,"new instance unaffected")
+    print("V15_FIXED_VEHICLE_TOUCH PASS exact owner, neutral handoff, opposing gestures, modal cancellation and instance replacement")
+}

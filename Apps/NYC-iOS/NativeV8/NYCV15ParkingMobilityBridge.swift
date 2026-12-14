@@ -551,3 +551,57 @@ struct V15FixedVehicleOwnerDriver{
         recoveryRequired=false
     }
 }
+
+
+// MARK: - Fixed vehicle touch source
+
+/// A touch gesture is bound to the exact occupied game instance. A
+/// replacement, modal or lost scene cancels all held buttons.
+struct V15FixedVehicleTouchSource{
+    enum Key:Hashable{case positive,negative,left,right}
+    private(set) var owner:V15ExternalMobilityOwner?
+    private(set) var held=Set<Key>()
+    private(set) var armed=false
+
+    var axes:V15ExternalInputAxes{
+        guard armed,owner != nil else{return .init()}
+        return .init(x:(held.contains(.right) ? 1:0)-(held.contains(.left) ? 1:0),
+                     positive:held.contains(.positive) ? 1:0,
+                     negative:held.contains(.negative) ? 1:0)
+    }
+
+    /// Neutral must be accepted by the shared input gate before held
+    /// controls are sent. No touch input may bypass the controller owner.
+    mutating func bind(_ next:V15ExternalMobilityOwner,eligible:Bool,
+                      prime:(V15ExternalMobilityOwner,V15ExternalInputAxes)->Bool)->Bool{
+        guard eligible,next.valid else{reset();return false}
+        if owner != next{reset();owner=next}
+        if !armed{armed=prime(next,.init())}
+        return armed
+    }
+
+    @discardableResult mutating func set(_ key:Key,pressed:Bool,
+        owner expected:V15ExternalMobilityOwner,eligible:Bool,
+        submit:(V15ExternalMobilityOwner,V15ExternalInputAxes)->Bool)->Bool{
+        guard eligible,owner==expected,armed else{return false}
+        if pressed{held.insert(key)}else{held.remove(key)}
+        if !submit(expected,axes){
+            reset()
+            return false
+        }
+        return true
+    }
+
+    /// UI timer refreshes only an already armed, actively held gesture.
+    /// An idle view never takes the shared input source from a gamepad.
+    @discardableResult mutating func refresh(owner expected:V15ExternalMobilityOwner,
+        eligible:Bool,submit:(V15ExternalMobilityOwner,V15ExternalInputAxes)->Bool)->Bool{
+        guard eligible,owner==expected,armed,!held.isEmpty else{return false}
+        if !submit(expected,axes){reset();return false}
+        return true
+    }
+
+    mutating func reset(){
+        owner=nil;held.removeAll();armed=false
+    }
+}

@@ -1171,6 +1171,60 @@ private struct NYCV8SessionScreen: View {
     @State private var controllerWakeArmed=false
     @GestureState private var touchInputActive=false
     @State private var controllerRestartConfirm:Int?
+    @State private var fixedTouch=V15FixedVehicleTouchSource()
+    private var fixedOwner:V15ExternalMobilityOwner?{
+        model.fixedVehicleStatus?.owner == model.inputSnapshot().externalOwner ? model.fixedVehicleStatus?.owner:nil
+    }
+    private var fixedControlsEligible:Bool{
+        guard let status=model.fixedVehicleStatus,let fixedOwner,status.owner==fixedOwner else{return false}
+        return status.scope==model.journal.scope() && status.sceneReady &&
+            phase == .active && !paused && !model.retiring && !settingsOpen && !mapOpen &&
+            !cityPlayOpen && !photoMode && !environmentOpen && !rideWheel.open &&
+            !exporting && !exportingPhoto
+    }
+    private func releaseFixedTouch(){
+        if let owner=fixedTouch.owner{
+            _=model.releaseParkedVehicleInput(owner:owner,source:.touch)
+        }
+        fixedTouch.reset()
+    }
+    private func fixedTouchKey(_ key:V15FixedVehicleTouchSource.Key,pressed:Bool){
+        guard let owner=fixedOwner,fixedControlsEligible else{releaseFixedTouch();return}
+        if pressed && fixedTouch.owner==nil{
+            guard fixedTouch.bind(owner,eligible:true,prime:{owner,axes in
+                model.submitParkedVehicleInput(owner:owner,source:.touch,axes:axes)
+            }) else{return}
+        }
+        if fixedTouch.owner==owner{
+            let accepted=fixedTouch.set(key,pressed:pressed,owner:owner,eligible:true,submit:{owner,axes in
+                model.submitParkedVehicleInput(owner:owner,source:.touch,axes:axes)
+            })
+            if !accepted || fixedTouch.held.isEmpty{releaseFixedTouch()}
+        }
+    }
+    private func refreshFixedTouch(){
+        guard let owner=fixedOwner,fixedControlsEligible else{releaseFixedTouch();return}
+        if fixedTouch.owner != nil && fixedTouch.owner != owner{releaseFixedTouch();return}
+        if !fixedTouch.held.isEmpty{
+            _=fixedTouch.refresh(owner:owner,eligible:true,submit:{owner,axes in
+                model.submitParkedVehicleInput(owner:owner,source:.touch,axes:axes)
+            })
+        }
+    }
+    private func fixedHold(_ key:V15FixedVehicleTouchSource.Key,title:String,icon:String)->some View{
+        VStack(spacing:3){
+            Image(systemName:icon).font(.headline)
+            Text(title).font(.caption2.bold())
+        }
+        .frame(width:64,height:47)
+        .background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:9))
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance:0)
+            .onChanged{_ in fixedTouchKey(key,pressed:true)}
+            .onEnded{_ in fixedTouchKey(key,pressed:false)})
+        .accessibilityLabel(title)
+        .disabled(!fixedControlsEligible)
+    }
     private func preferTouch(){
         indoorGuide.resetPad()
         guard controllerModeActive || controllerWakeArmed else{return}
@@ -1382,7 +1436,8 @@ private struct NYCV8SessionScreen: View {
     @State private var gyroReadout=SIMD2<Double>.zero
     private var wheelEligible:Bool{
         !paused && !environmentOpen && !photoMode && !model.retiring &&
-        model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard
+        model.requestedMode==nil && model.indoorTitle==nil && !model.passengerView.aboard &&
+        model.inputSnapshot().legacyControlsAllowed
     }
     private func openRideWheel(controller:Bool){
         guard wheelEligible,!rideWheel.open else{return}
@@ -1642,7 +1697,15 @@ private struct NYCV8SessionScreen: View {
                 if diagnostics || model.status.hasPrefix("FAIL:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
-                if !controllerModeActive{
+                if fixedOwner != nil && fixedControlsEligible{
+                    HStack(spacing:8){
+                        fixedHold(.left,title:language == .simplifiedChinese ? "左":"LEFT",icon:"arrow.left")
+                        fixedHold(.right,title:language == .simplifiedChinese ? "右":"RIGHT",icon:"arrow.right")
+                        Spacer(minLength:4)
+                        fixedHold(.negative,title:language == .simplifiedChinese ? "减速":"SLOW",icon:"stop.fill")
+                        fixedHold(.positive,title:language == .simplifiedChinese ? "前进":"DRIVE",icon:"arrow.up")
+                    }.accessibilityIdentifier("nyc.parking.touch.controls")
+                }else if !controllerModeActive && model.inputSnapshot().legacyControlsAllowed{
                 HStack(alignment:.bottom,spacing:layout.spacing){
                     if mode == .helicopter{
                         V15FlightTouchStick(orientation:false,size:layout.flightStick,chinese:language == .simplifiedChinese){x,y,held in
@@ -1666,7 +1729,8 @@ private struct NYCV8SessionScreen: View {
                 }
             }.padding(.horizontal,layout.padding).padding(.vertical,layout.spacing).foregroundColor(.white)
              .opacity(photoMode ? 0:1).allowsHitTesting(!paused && !photoMode && !environmentOpen && !rideWheel.open).accessibilityHidden(mapOpen || settingsOpen || cityPlayOpen || photoMode || environmentOpen || rideWheel.open)
-            if controllerModeActive && !photoMode && !mapOpen && !settingsOpen && !cityPlayOpen && !environmentOpen{
+            if controllerModeActive && model.inputSnapshot().legacyControlsAllowed &&
+                !photoMode && !mapOpen && !settingsOpen && !cityPlayOpen && !environmentOpen{
                 // One right-edge layout reserves distinct vertical space for
                 // the ride rail and readout, including short phone landscapes.
                 VStack(alignment:.trailing,spacing:4){
@@ -1708,7 +1772,9 @@ private struct NYCV8SessionScreen: View {
         .background(Color.black)
         .onAppear{retail.connect(cityPlay);map.load();model.sampleQAEvidence();loadNovaCalibration();if V12RuntimeComposition.candidateEnabled && map.ready{cityPlay.configure(landmarks:map.landmarks)}}
         .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
-        .onReceive(model.controllerPoll){_ in pollGameController()}
+        .onReceive(model.controllerPoll){_ in refreshFixedTouch();pollGameController()}
+        .onChange(of:fixedControlsEligible){eligible in if !eligible{releaseFixedTouch()}}
+        .onChange(of:fixedOwner){_ in releaseFixedTouch()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
         .onChange(of:paused){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
         .onChange(of:photoMode){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
@@ -2611,7 +2677,7 @@ private struct NYCV8SessionScreen: View {
         // interpretation and the valid exit/return transaction.
         if let owner=currentExternal{
             controllerEdges.reset();model.resetNovaEvents();rideHold.reset()
-            if inputContext != .gameplay || touchInputActive || rideWheel.open{
+            if inputContext != .gameplay || touchInputActive || !fixedTouch.held.isEmpty || rideWheel.open{
                 externalPadArmed=false;model.releaseController()
                 stopControllerMotion();return
             }
@@ -2823,6 +2889,7 @@ private struct NYCV8SessionScreen: View {
         model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting || exportingPhoto)
     }
     private func resetInput(cancel:Bool=false){
+        releaseFixedTouch()
         indoorGuide.resetPad()
         if cancel{rideWheel.cancel();wheelController=false;rideHold.reset();model.cancelPendingControls()}else{model.releaseControls()}
         model.setVehicleHapticController(nil)
