@@ -82,6 +82,23 @@ struct V15ParkingFramePlan {
     }
 }
 
+/// Explicit completed submission, including an empty frame. Omitted
+/// instances have no current presentation proof, regardless of why
+/// they were deferred. This is not an independent world authority.
+struct V15ParkingCompletedFrame {
+    let revision:String
+    let epoch,frame:UInt64
+    let rendered:[V15ParkingRendered]
+    var valid:Bool{
+        V15ParkingCatalog.validDigest(revision) && epoch>0 && frame>0 &&
+        rendered.count<=64 && Set(rendered.map(\.slotID)).count==rendered.count &&
+        rendered.allSatisfy{
+            $0.originalModel && $0.epoch==epoch && $0.worldRevision==revision &&
+            $0.frame==frame && $0.generation>0 && V15ParkingCatalog.validID($0.slotID)
+        }
+    }
+}
+
 /// A frame may contain both opaque and transparent passes. No receipt is
 /// published unless both passes account for the complete original mesh and
 /// the actual GPU completion owner also confirms visibility and identity.
@@ -107,14 +124,21 @@ struct V15ParkingFrameAccounting {
     func completed(current:V15ParkingWorldEvidence,actualFrame:UInt64,
                    gpuCompleted:Bool,visibleSlots:Set<String>,
                    currentDisplay:[V15ParkingDisplay])->[V15ParkingRendered] {
+        completedFrame(current:current,actualFrame:actualFrame,gpuCompleted:gpuCompleted,
+                       visibleSlots:visibleSlots,currentDisplay:currentDisplay)?.rendered ?? []
+    }
+
+    func completedFrame(current:V15ParkingWorldEvidence,actualFrame:UInt64,
+                        gpuCompleted:Bool,visibleSlots:Set<String>,
+                        currentDisplay:[V15ParkingDisplay])->V15ParkingCompletedFrame? {
         guard !failed,gpuCompleted,current.valid,current.epoch==plan.epoch,
               current.revision==plan.revision,actualFrame==plan.frame,
               Set(currentDisplay.map(\.id)).count==currentDisplay.count,
               plan.items.allSatisfy({item in
                   guard let a=opaque[item.display.id],let b=transparent[item.display.id] else{return false}
                   return a+b==item.asset.triangles
-              }) else{return []}
-        return plan.items.compactMap{item in
+              }) else{return nil}
+        let rendered:[V15ParkingRendered]=plan.items.compactMap{item in
             guard visibleSlots.contains(item.display.id),
                   let latest=currentDisplay.first(where:{$0.id==item.display.id}),
                   latest==item.display else{return nil}
@@ -125,5 +149,7 @@ struct V15ParkingFrameAccounting {
                 submittedOriginal:true,completedGPU:true,visible:true)
             return witness.rendered(slot:latest,asset:item.asset,current:current)
         }
+        let result=V15ParkingCompletedFrame(revision:plan.revision,epoch:plan.epoch,frame:plan.frame,rendered:rendered)
+        return result.valid ? result:nil
     }
 }
