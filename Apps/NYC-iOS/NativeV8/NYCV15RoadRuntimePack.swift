@@ -8,8 +8,8 @@ import CryptoKit
 enum V15RoadRuntimePack {
     static let argument="--nyc-v15-road-fleet"
     static let folder="V15RoadRuntime"
-    static let totalBudget=8*1024*1024
-    static let variantBudget=4*1024*1024
+    static let totalBudget=V15RoadResidency.fleetLimit
+    static let variantBudget=V15RoadResidency.variantLimit
     private struct File:Decodable {
         let path,sha256:String
         let bytes:Int
@@ -66,12 +66,13 @@ enum V15RoadRuntimePack {
                         receipt.conversionRun==48207647807 &&
                         ((receipt.bindingRun==48309739251 && receipt.rows.count==2 && Set(receipt.rows.map(\.family))==Set([UInt32(1),4])) ||
                          (receipt.bindingRun==48962103468 && receipt.rows.count==4 && Set(receipt.rows.map(\.family))==Set(sourcePins.keys))),"receipt provenance")
-            var loaded=[UInt32:Loaded](),resident=0
+            var loaded=[UInt32:Loaded](),residency=V15RoadResidency.Fleet()
             for row in receipt.rows.sorted(by:{$0.family<$1.family}) where (requested & (1<<row.family)) != 0 {
                 do{
                     guard let (id,pin)=sourcePins[row.family],row.asset==id,row.sourceSHA256==pin,row.lod==2 else{
                         throw V14VehicleDrawPlan.Fault.invalid("V15 source identity")
                     }
+                    let allowance=try residency.planAllowance(family:row.family)
                     guard let finish=reserve(variantBudget*2) else{
                         throw V14VehicleDrawPlan.Fault.invalid("V15 resource admission")
                     }
@@ -89,12 +90,16 @@ enum V15RoadRuntimePack {
                     let fit=try V15RoadAssetBinding.fit(measurement,profile:profile)
                     try require(fit.animationCandidate && measurement.wheels.count==4,"source envelope")
                     let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:tex)
+                    // Reject the full draw plan before creating a Metal
+                    // buffer or texture; include the renderer's 12 B fallback.
+                    let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:textures,budget:allowance)
+                    _ = try residency.proposed(family:row.family,planBytes:plan.residentBytes)
                     let renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:depth,
                         candidate:candidate,textureRoot:root.appendingPathComponent("GPU"),textureManifest:textures,
-                        budget:variantBudget,rootFit:fit.transform)
+                        budget:allowance,rootFit:fit.transform)
                     try renderer.prepareRoadWheelRig()
-                    try require(resident+renderer.residentBytes<=totalBudget,"combined GPU budget")
-                    resident+=renderer.residentBytes
+                    residency=try residency.accepting(family:row.family,planBytes:plan.residentBytes,
+                                                      actualBytes:renderer.residentBytes)
                     loaded[row.family] = .init(renderer:renderer,fit:fit,family:row.family)
                     notice("V15 road LOD2 admitted \(id), \(renderer.residentBytes) GPU bytes")
                 }catch{notice("V15 road \(row.asset) rejected: \(error)")}

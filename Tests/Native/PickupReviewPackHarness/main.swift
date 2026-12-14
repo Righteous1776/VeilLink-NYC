@@ -24,7 +24,7 @@ func reject(_ operation:()throws->Void)throws{
     do{try operation()}catch{return}
     throw V14VehicleDrawPlan.Fault.invalid("unexpected admission")
 }
-precondition(CommandLine.arguments.count==3,"review pack and native profile dump required")
+precondition(CommandLine.arguments.count==4,"review pack, native profile dump and road pack required")
 let root=URL(fileURLWithPath:CommandLine.arguments[1])
 let prepared=try V15PickupReviewPack.open(root:root,digest:sha)
 let receipt=prepared.receipt,candidate=prepared.candidate,manifest=prepared.manifest,plan=prepared.plan
@@ -129,3 +129,58 @@ try receiptData.write(to:output,options:.atomic)
 print("V15_PICKUP_NATIVE_METRE PASS",metre.maximumHubError,metre.frontTrack,metre.rearTrack,metre.wheelbase,
       "bodyOverflow",metre.lateralOverflow,metre.longitudinalOverflow,metre.belowGround,
       "withinBodyEnvelope",metre.withinBodyEnvelope,"runtimeAdmitted false")
+
+ 
+// Real coexistence audit: independent pinned four-family runtime bundle,
+// verified by the existing exact inventory verifier before Swift runs.
+struct CoResidentRoadReceipt:Decodable{
+    struct Row:Decodable{
+        let family:UInt32
+        let asset:String
+        struct File:Decodable{let path,sha256:String;let bytes:Int}
+        let index,geometry,textureManifest:File
+    }
+    let rows:[Row]
+}
+let roadRoot=URL(fileURLWithPath:CommandLine.arguments[3])
+let roadReceipt=try JSONDecoder().decode(CoResidentRoadReceipt.self,
+    from:Data(contentsOf:roadRoot.appendingPathComponent("ROAD_RUNTIME.json")))
+try require(roadReceipt.rows.count==4 && Set(roadReceipt.rows.map(\.family))==Set([UInt32(1),2,3,4]),"road coexistence census")
+var fleet=V15RoadResidency.Fleet()
+for row in roadReceipt.rows.sorted(by:{$0.family<$1.family}){
+    func read(_ f:CoResidentRoadReceipt.Row.File)throws->Data{
+        let bytes=try Data(contentsOf:roadRoot.appendingPathComponent(f.path))
+        try require(bytes.count==f.bytes && sha(bytes)==f.sha256,"coexistence digest")
+        return bytes
+    }
+    let raw=try read(row.index),geometry=try read(row.geometry)
+    let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:read(row.textureManifest))
+    let roadCandidate=try V14IndexedVehicle.validate(indexData:raw,geometry:geometry,
+        expectedIndexHash:row.index.sha256,digest:sha)
+    let allowance=try fleet.planAllowance(family:row.family)
+    let roadPlan=try V14VehicleDrawPlan.build(candidate:roadCandidate,textures:textures,budget:allowance)
+    fleet=try fleet.accepting(family:row.family,planBytes:roadPlan.residentBytes,
+        actualBytes:roadPlan.residentBytes+V15RoadResidency.rendererOverhead)
+}
+try require(fleet.mask==30 && fleet.bytes>0 && fleet.bytes<=V15RoadResidency.fleetLimit,"existing qualified fleet")
+let coexist=try V15RoadResidency.coexistence(fleet:fleet,pickupResident:accounting.rendererBytes,
+    pickupLoad:accounting.loadReservation,pickupCPU:accounting.modelCPUBytes,diagnosticFrame:accounting.frameBytes)
+try require(!coexist.runtimeAdmitted && !coexist.fitsLegacyFleetBudget &&
+    coexist.combinedResidentBytes==fleet.bytes+accounting.rendererBytes &&
+    !coexist.fits(allowance:coexist.minimumLogicalAllowance-1) &&
+    coexist.fits(allowance:coexist.minimumLogicalAllowance),"coexistence boundaries")
+try reject{_ = try fleet.planAllowance(family:5)}
+try reject{_ = try fleet.planAllowance(family:1)}
+var boundary=V15RoadResidency.Fleet()
+let limit=V15RoadResidency.variantLimit-V15RoadResidency.rendererOverhead
+try reject{_ = try boundary.proposed(family:1,planBytes:limit+1)}
+try reject{_ = try boundary.accepting(family:1,planBytes:limit,actualBytes:limit)}
+boundary=try boundary.accepting(family:1,planBytes:limit,actualBytes:V15RoadResidency.variantLimit)
+boundary=try boundary.accepting(family:2,planBytes:limit,actualBytes:V15RoadResidency.variantLimit)
+try require(boundary.bytes==V15RoadResidency.fleetLimit,"exact legacy cap")
+try reject{_ = try boundary.planAllowance(family:3)}
+let coOutput=output.deletingLastPathComponent().appendingPathComponent("PickupRoadCoexistence.json")
+try encoder.encode(coexist).write(to:coOutput,options:.atomic)
+print("V15_PICKUP_ROAD_COEXISTENCE PASS fleet",fleet.bytes,"pickup",coexist.pickupResidentBytes,
+      "combinedResident",coexist.combinedResidentBytes,"combinedLoadPeak",coexist.combinedLoadPeak,
+      "combinedFramePeak",coexist.combinedFramePeak,"runtimeAdmitted false")
