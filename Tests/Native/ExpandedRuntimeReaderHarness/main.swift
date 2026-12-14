@@ -68,6 +68,30 @@ for id in source.ids{
 }
 precondition(source.ids.count==110 && held==10 && pages==376 && road==5249947 && contact==3336335)
 precondition(context==1360465 && foundation==111844 && ground==582 && air==898)
+// Check the new serial upload seam independently of Metal and compare
+// its exact contact and native source receipts to the full reader.
+let probeID=V8CellID(x:0,z:0)
+let reference=try source.prepare(probeID)
+var streamedPages=0
+var kinds=[V15FlatLayer.Kind]()
+let streamed=try source.stream(probeID,roadPage:{p in
+    precondition(p.bytes>0);streamedPages+=1
+},flatLayer:{layer in
+    kinds.append(layer.kind)
+    let expected=layer.kind == .context ? reference.context:reference.foundation
+    precondition(layer.vertices==expected.vertices && layer.indices==expected.indices)
+})
+precondition(streamed.road==reference.road && streamed.contact==reference.contact &&
+    streamed.obstacles.originalPayload==reference.obstacles.originalPayload)
+precondition(streamedPages==reference.road.pageCount && kinds==[.context,.foundation])
+enum UploadFailure:Error{case cancelled}
+do{
+    _=try source.stream(probeID,roadPage:{_ in throw UploadFailure.cancelled},flatLayer:{_ in fatalError("flat stage after failed road")})
+    fatalError("failed upload returned native receipt")
+}catch UploadFailure.cancelled{}
+let retry=try source.stream(probeID,roadPage:{_ in},flatLayer:{_ in})
+precondition(retry.contact==reference.contact)
+print("EXPANDED STREAM STAGING PASS exact CPU payload parity, cancelled upload, retry")
 let world=root.appendingPathComponent("World")
 do{
     _=try V15FaceRoadPack(root:root.appendingPathComponent("FaceRoads"),complete:world,
