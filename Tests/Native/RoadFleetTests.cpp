@@ -33,7 +33,7 @@ int main(){
     // A parked car beside the player should not block entry solely due
     // to the empty corners of its conservative outer circle.
     {
-        static_assert(NYC_DYNAMIC_VEHICLE_CAPACITY==NYC_TRAFFIC_CAPACITY+5);
+        static_assert(NYC_DYNAMIC_VEHICLE_CAPACITY==NYC_TRAFFIC_CAPACITY+6);
         auto w=fixture();
         std::array<NYCDynamicCircle,NYC_DYNAMIC_VEHICLE_CAPACITY+1> circles{};
         std::array<NYCObstacle,NYC_DYNAMIC_VEHICLE_CAPACITY+1> boxes{};

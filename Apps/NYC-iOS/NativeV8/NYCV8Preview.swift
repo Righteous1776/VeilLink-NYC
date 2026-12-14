@@ -576,7 +576,7 @@ final class NYCV8PreviewModel: ObservableObject {
         if roadFamilySelection>=32 || (mask & (1<<roadFamilySelection))==0{roadFamilySelection=0}
         let selected=roadFamilySelection;lock.unlock()
         DispatchQueue.main.async{[weak self] in
-            self?.roadFamilyOptions=[UInt32(1),2,3,4].filter{mask & (1<<$0) != 0}
+            self?.roadFamilyOptions=[UInt32(1),2,3,4,5].filter{mask & (1<<$0) != 0}
             self?.roadFamilyChoice=selected
         }
     }

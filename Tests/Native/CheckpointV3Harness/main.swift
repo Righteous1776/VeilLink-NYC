@@ -181,7 +181,7 @@ do{
     }
     precondition(fleet.valid && fleet.cars.map(\.roadFamily)==[0,1,2,3,4])
     precondition(!fleet.park(parked(1,100)))
-    precondition(!fleet.park(parked(5,100)))
+    precondition(!fleet.park(parked(6,100)))
     precondition(fleet.selected(requested:4,fallback:0)==4)
     precondition(fleet.selected(requested:nil,fallback:2)==2)
     precondition(fleet.selected(requested:nil,fallback:99)==0)
@@ -267,4 +267,49 @@ do{
     let bad=V15RoadFootprint(x:.nan,z:0,yaw:0,halfX:1,halfZ:2)
     precondition(!bad.valid && !bad.clearTransfer(ax:0,az:0,bx:2,bz:0,radius:0.3,endRadius:0.35))
     print("V15 dense parked fleet and continuous OBB transfer PASS")
+}
+
+
+// Family 5 can be represented structurally, but only a matching nonzero
+// policy can restore it. Existing family masks and observer schemas stay
+// byte-compatible. No production renderer is admitted by this harness.
+do{
+    let pickup=V12ParkedSedan(x:100,z:60,y:8,heading:0,family:5)
+    precondition(pickup.valid && pickup.footprint.halfX==1.20 && pickup.footprint.halfZ==2.88)
+    precondition(!roadState(5).valid)
+    for speed in [-6.0,0,43]{
+        let saved=roadState(5,mask:62,speed:speed)
+        precondition(saved.valid && saved.requiresRoadPack && saved.roadMask==62)
+        let decoded=try JSONDecoder().decode(V12CheckpointState.self,from:JSONEncoder().encode(saved))
+        precondition(decoded==saved)
+    }
+    precondition(!roadState(5,mask:62,speed:43.001).valid)
+    precondition(!roadState(5,mask:62,speed:-6.001).valid)
+    precondition(!roadState(5,revision:2,mask:62).valid)
+    precondition(!roadState(6,mask:126).valid)
+    var fleet=V15ParkedRoadFleet()
+    for family:UInt32 in [5,2,4,0,3,1]{
+        precondition(fleet.park(.init(x:Double(family)*12,z:60,y:8,heading:0,family:family==0 ? nil:family)))
+    }
+    precondition(fleet.valid && fleet.cars.count==6 && fleet.cars.map(\.roadFamily)==[0,1,2,3,4,5])
+    precondition(!fleet.park(pickup))
+    let observer=V8ObserverCheckpoint(x:15,z:30,yaw:0,roadFleet:fleet)
+    precondition(observer.schema==2 && observer.valid)
+    let bytes=try JSONEncoder().encode(observer)
+    precondition(V8ObserverCheckpoint.decode(bytes)==observer)
+    let active=roadState(5,mask:62)
+    func saved(_ observer:V8ObserverCheckpoint,_ source:V12CheckpointState)->V12CheckpointState{
+        .init(observer:observer,mode:source.mode,heading:source.heading,speed:source.speed,
+              altitude:source.altitude,firstPerson:source.firstPerson,tick:source.tick,
+              timeMode:source.timeMode,weatherMode:source.weatherMode,weatherPhase:source.weatherPhase,
+              cycleElapsed:source.cycleElapsed,weatherElapsed:source.weatherElapsed,cloud:source.cloud,
+              rain:source.rain,fog:source.fog,water:source.water,actors:source.actors,motion:source.motion)
+    }
+    precondition(!saved(observer,active).valid)
+    precondition(fleet.take(5)?.roadFamily==5)
+    precondition(saved(.init(x:15,z:30,yaw:0,roadFleet:fleet),active).valid)
+    let pickupOnly=V8ObserverCheckpoint(x:15,z:30,yaw:0,parked:pickup)
+    precondition(!saved(pickupOnly,roadState(1)).valid)
+    precondition(saved(pickupOnly,roadState(1,mask:62)).valid)
+    print("V15 pickup structural identity, six parked slots and exact saved mask PASS")
 }

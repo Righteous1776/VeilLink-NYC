@@ -86,6 +86,7 @@ struct V12ParkedSedan: Codable, Equatable {
         case 2:return hypot(1.05,2.52)+0.03
         case 3:return hypot(1.05,2.32)+0.03
         case 4:return hypot(1.08,2.72)+0.03
+        case 5:return hypot(1.20,2.88)+0.03
         default:return 2.35
         }
     }
@@ -98,6 +99,7 @@ struct V12ParkedSedan: Codable, Equatable {
         case 2:size=(1.05,2.52)
         case 3:size=(1.05,2.32)
         case 4:size=(1.08,2.72)
+        case 5:size=(1.20,2.88)
         default:size=(1.04,2.25)
         }
         return .init(x:x,z:z,yaw:Double.pi-heading,halfX:size.0,halfZ:size.1)
@@ -105,7 +107,7 @@ struct V12ParkedSedan: Codable, Equatable {
     var valid:Bool {
         x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
         abs(x)<=1_000_000 && abs(z)<=1_000_000 &&
-        [UInt32(0),1,2,3,4].contains(roadFamily) &&
+        (0...5).contains(roadFamily) &&
         (-10000...10000).contains(y) &&
         abs(heading)<=Double.pi+0.001
     }
@@ -131,7 +133,9 @@ struct V13ParkedVehicle:Codable,Equatable {
 // Each admitted family owns at most one parked slot. This is a bounded
 // inventory, not an unbounded entity list; family IDs remain stable.
 struct V15ParkedRoadFleet:Equatable {
-    static let capacity=5
+    // Structural capacity, not an asset admission. Family 5 may only
+    // enter a live session through its exact renderer-backed road mask.
+    static let capacity=6
     private(set) var cars:[V12ParkedSedan]
     init(_ cars:[V12ParkedSedan]=[]){self.cars=cars.sorted{$0.roadFamily<$1.roadFamily}}
     var valid:Bool{

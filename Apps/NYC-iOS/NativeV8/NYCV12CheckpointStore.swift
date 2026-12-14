@@ -26,10 +26,10 @@ struct V12PlayerMotionState:Codable,Equatable {
 }
 struct V15RoadSavedIdentity:Codable,Equatable {
     let schema,family,profileRevision:UInt32
-    var valid:Bool{schema==1 && profileRevision==1 && (1...4).contains(family)}
-    var forwardLimit:Double{switch family{case 1:return 49;case 2:return 48;case 3:return 55;case 4:return 58;default:return 0}}
-    var reverseLimit:Double{family==4 ? 5:7}
-    var steeringLimit:Double{switch family{case 1:return 0.51;case 2,3:return 0.48;case 4:return 0.43;default:return 0}}
+    var valid:Bool{schema==1 && profileRevision==1 && (1...5).contains(family)}
+    var forwardLimit:Double{switch family{case 1:return 49;case 2:return 48;case 3:return 55;case 4:return 58;case 5:return 43;default:return 0}}
+    var reverseLimit:Double{family==4 ? 5:family==5 ? 6:7}
+    var steeringLimit:Double{switch family{case 1:return 0.51;case 2,3,5:return 0.48;case 4:return 0.43;default:return 0}}
 }
 struct V12CheckpointState:Codable,Equatable {
     let observer:V8ObserverCheckpoint
@@ -47,10 +47,12 @@ struct V12CheckpointState:Codable,Equatable {
     var requiresRoadPack:Bool{roadMask != 0 || motion?.road != nil || observer.parkedRoads.contains{$0.roadFamily != 0}}
     var roadIdentityValid:Bool{
         let mask=roadMask
-        guard mask & ~UInt32(30)==0 else{return false}
+        // Recognize the sixth structural family without granting admission.
+        // Bootstrap must still load the exact saved mask or protect the save.
+        guard mask & ~UInt32(62)==0 else{return false}
         for parked in observer.parkedRoads where parked.roadFamily != 0{
             let family=parked.roadFamily
-            guard family<=4 && mask & (1<<family) != 0 else{return false}
+            guard family<=5 && mask & (1<<family) != 0 else{return false}
         }
         if mode=="sedan",observer.parkedRoads.contains(where:{$0.roadFamily==(motion?.road?.family ?? 0)}){return false}
         if let identity=motion?.road{

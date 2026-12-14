@@ -450,7 +450,7 @@ struct V15RoadSelection:Equatable {
         replacing=parked != nil && !returning
     }
     func admitted(mask:UInt32)->Bool{
-        family==0 || (family<32 && (mask & (1<<family)) != 0)
+        family==0 || ((1...5).contains(family) && (mask & (1<<family)) != 0)
     }
 }
 /// Identity is shared across batches; the registry retains slot lifecycle.
