@@ -338,13 +338,18 @@ final class V12ActorSimulation {
         return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:localCivilianSnapshot())
     }
     private var cachedCivilianSnapshot:V15CivilianLocalSnapshot?
-    private var civilianLastElapsed:Double = -1
+    private var civilianLastKey:V12PedestrianSimulation.CivilianSnapshotKey?
     private func localCivilianSnapshot()->V15CivilianLocalSnapshot?{
-        guard let pedestrians=assets?.pedestrians else{return nil}
-        if let cached=cachedCivilianSnapshot,elapsed==civilianLastElapsed{return cached}
+        guard let pedestrians=assets?.pedestrians else{
+            cachedCivilianSnapshot=nil
+            civilianLastKey=nil
+            return nil
+        }
+        let key=pedestrians.civilianSnapshotKey
+        if civilianLastKey==key{return cachedCivilianSnapshot}
         let snapshot=pedestrians.civilianLocalSnapshot
         cachedCivilianSnapshot=snapshot.valid ? snapshot:nil
-        civilianLastElapsed=elapsed
+        civilianLastKey=key
         return cachedCivilianSnapshot
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]

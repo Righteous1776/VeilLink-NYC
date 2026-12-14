@@ -513,3 +513,21 @@ let removedArea=areaObservation(frame:3,at:101.5,visible:[areas[0]])
 check(stableMailbox.accept(removedArea),"area no longer qualified")
 check(stableMailbox.destination(route:1,observed:newerArea,player:.zero,now:101.5,scope:2)==nil,"retired target cannot navigate")
 print("V15 civilian qualified event feed, committed reasons, local expiry and stable area revalidation PASS")
+
+
+// A cached area snapshot is invalidated by an actual actor tick or by a
+// transfer/stream retirement outside the ordinary walking update.
+let keyed=try V12PedestrianSimulation(rows:routes)
+check(keyed.restore(passengerFixture),"cache fixture")
+let initialKey=keyed.civilianSnapshotKey
+keyed.advance(x:0,z:0,dt:0.01,target:0)
+check(keyed.civilianSnapshotKey==initialKey,"substep does not rebuild source snapshot")
+keyed.exchangeTransit([stopA],liveBuses:[12],trafficTick:18)
+let boardedKey=keyed.civilianSnapshotKey
+check(boardedKey != initialKey && boardedKey.tick==initialKey.tick,"transfer invalidates even without pedestrian tick")
+keyed.exchangeTransit([],liveBuses:[],trafficTick:19)
+check(keyed.civilianSnapshotKey != boardedKey,"retired passenger invalidates")
+let beforeTick=keyed.civilianSnapshotKey
+keyed.advance(x:0,z:0,dt:0.1,target:0)
+check(keyed.civilianSnapshotKey.tick>beforeTick.tick,"committed tick invalidates")
+print("V15 civilian snapshot key follows committed simulation ticks and out-of-step transfers PASS")

@@ -416,6 +416,18 @@ final class V12PedestrianSimulation {
     var civilianActivities:[V15CivilianActivity]{
         V15CivilianActivity.snapshot(capture(),routes:routes)
     }
+    struct CivilianSnapshotKey:Equatable{
+        let tick:UInt64
+        let boarded:Int
+        let alighted:Int
+        let retired:Int
+        let retiredPassengers:Int
+        let eventSequence:UInt64
+    }
+    var civilianSnapshotKey:CivilianSnapshotKey{
+        .init(tick:tick,boarded:boarded,alighted:alighted,retired:retired,
+              retiredPassengers:retiredPassengers,eventSequence:civilianEvents.sequence)
+    }
     var civilianLocalSnapshot:V15CivilianLocalSnapshot{
         let state=capture()
         return .init(tick:state.tick,destinations:V15CivilianDestinationIndex.snapshot(state:state,routes:routes),
