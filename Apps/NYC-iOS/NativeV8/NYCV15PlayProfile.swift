@@ -1,5 +1,20 @@
 import Foundation
 
+/// Historical receipt of an actual completed civilian exploration.
+/// Sequence is the committing save revision, not a wall-clock claim.
+struct V15TourCompletion:Codable,Equatable,Identifiable {
+    let id:String
+    let title:String
+    let revision:UInt64
+    let stopCount:Int
+    let awarded:Int
+    var valid:Bool{
+        V15ActivityRules.token(id) && !title.isEmpty && title.utf8.count<=768 &&
+        (1...1_000_000_000).contains(revision) && (1...16).contains(stopCount) &&
+        (0...500).contains(awarded)
+    }
+}
+
 struct V15PlayProfile: Codable, Equatable {
     var schema = 1
     var revision: UInt64 = 0
@@ -16,6 +31,7 @@ struct V15PlayProfile: Codable, Equatable {
     var visits = 0
     var retail:V15RetailAccount?=nil
     var lodgingRestClaims:[String]?=nil
+    var tourHistory:[V15TourCompletion]?=nil
 
     init(catalog: V15PlayCatalog) {
         catalogSignature = catalog.signature
@@ -35,8 +51,22 @@ struct V15PlayProfile: Codable, Equatable {
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
         (0...10000).contains(visits) && retailValid && lodgingClaimsValid && activeDefinitionValid &&
-        (!isTourSuspended || activity.active != nil)
+        (!isTourSuspended || activity.active != nil) && historyValid
     }
+
+    private var historyValid:Bool{
+        let rows=tourHistory ?? []
+        guard rows.count<=V15ActivityRules.maxCompleted,
+              Set(rows.map(\.id)).count==rows.count,
+              Set(rows.map(\.revision)).count==rows.count,
+              rows.allSatisfy({$0.valid && $0.revision<=revision && activity.completed.contains($0.id)}),
+              zip(rows,rows.dropFirst()).allSatisfy({$0.revision<$1.revision})
+        else{return false}
+        return rows.reduce(0){$0+$1.awarded}<=lifetimeEarned
+    }
+    var recordedTours:[V15TourCompletion]{Array((tourHistory ?? []).reversed())}
+    var legacyCompletedCount:Int{max(0,activity.completed.count-(tourHistory?.count ?? 0))}
+    var recordedTourCredits:Int{(tourHistory ?? []).reduce(0){$0+$1.awarded}}
 
     private var activeDefinitionValid:Bool{
         guard let definition=activeDefinition else{return true}
