@@ -193,6 +193,26 @@ enum V15RailPassengerAction:Equatable {
 struct V15RailJourneyState:Equatable {
     private(set) var passenger=V15RailPassengerState()
     var camera:V15RailCameraMode = .platform
+    init(stations:Int=3){
+        passenger.destination=min(2,max(0,stations-1))
+    }
+    mutating func prepareNextRide(destination:Int,frame:V15RailSnapshot,stations:Int)->Bool{
+        guard passenger.phase == .complete, frame.doorsOpen,frame.speed==0,
+              frame.nextStop==passenger.station,
+              destination>passenger.station,destination<stations else{return false}
+        passenger.phase = .platform
+        passenger.destination=destination
+        passenger.boardedTick=nil
+        passenger.completedTick=nil
+        passenger.car=0
+        camera = .platform
+        return true
+    }
+    mutating func selectCar(_ index:Int,cars:Int)->Bool{
+        guard passenger.phase == .aboard,(0..<cars).contains(index) else{return false}
+        passenger.car=index
+        return true
+    }
     mutating func destination(_ index:Int,stations:Int) {
         guard passenger.phase == .platform,index>passenger.station,index<stations else { return }
         passenger.destination=index
@@ -227,8 +247,19 @@ struct V15RailJourneyState:Equatable {
         guard state.valid(stations:stations,cars:cars,tick:frame.tick) else {
             throw V15RailDistrictFault.invalidPassenger
         }
-        if state.phase == .aboard && frame.nextStop>state.destination {
-            throw V15RailDistrictFault.invalidPassenger
+        switch state.phase{
+        case .platform:
+            guard frame.nextStop==state.station,frame.speed==0,frame.doorsOpen else{
+                throw V15RailDistrictFault.invalidPassenger
+            }
+        case .aboard:
+            guard frame.nextStop>=state.station,frame.nextStop<=state.destination else{
+                throw V15RailDistrictFault.invalidPassenger
+            }
+        case .complete:
+            guard frame.nextStop>=state.station else{
+                throw V15RailDistrictFault.invalidPassenger
+            }
         }
         passenger=state
         self.camera=camera

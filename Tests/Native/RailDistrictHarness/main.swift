@@ -69,3 +69,91 @@ do {
 try store.clear()
 check(!FileManager.default.fileExists(atPath:store.url.path),"explicit reset")
 print("V15 fictional rail district: authored layers, board/exit, destination hold, pause, camera, save protection PASS")
+
+
+// Continue from a completed intermediate platform without resetting the
+// fictional service or awarding a ride for a destination selection.
+check(game.frame!.trip.verifiedRides==1 && game.frame!.trip.totalRides==1,"actual first receipt")
+check(game.frame!.trip.recentRides[0].origin==0 && game.frame!.trip.recentRides[0].destination==1,"exact first leg")
+check(game.frame!.trip.nextDestinations==[2],"next platform selection")
+check(game.frame!.trip.passengerProgress==1,"completed passenger progress")
+check(game.frame!.trip.distanceTravelled==district.route.stops[1].offset-district.route.stops[0].offset,"measured ride distance")
+check(!game.prepareNextRide(1),"same station rejected")
+check(!game.prepareNextRide(0),"backward station rejected")
+check(!game.prepareNextRide(3),"out of range station rejected")
+check(game.prepareNextRide(2),"prepare second ride")
+check(game.frame!.passenger.phase == .platform && game.frame!.action == .board,"next explicit board")
+check(game.frame!.trip.totalRides==1 && game.frame!.trip.passengerProgress==nil,"selection grants no completion")
+let waitingSave=game.save
+var waitingResume=try V15RailGame(district:district)
+try waitingResume.restore(waitingSave,visibleSections:ready)
+check(waitingResume.save==waitingSave && waitingResume.frame!.action == .board,"next boarding save")
+check(game.interact(),"board next leg")
+check(game.frame!.trip.passengerProgress==0,"second leg starts at zero")
+check(game.selectCar(1),"select original second car")
+check(game.frame!.trip.currentCar==1,"car selection reflected")
+let secondCabin=V15RailCameraMath.frame(game.frame!,district:district)!
+check(secondCabin.position.distance(game.frame!.rail.cars[1].center.position)<5,"camera uses selected car")
+check(!game.selectCar(-1) && !game.selectCar(2),"invalid car rejection")
+let secondBoard=game.save
+let secondBytes=try V15RailGameStore.encode(secondBoard)
+var secondResume=try V15RailGame(district:district)
+try secondResume.restore(V15RailGameStore.decode(secondBytes),visibleSections:ready)
+check(secondResume.save==secondBoard,"aboard second-leg restore")
+var lastProgress=0.0
+var secondReached=false
+for i in 0..<40000{
+    game.advance(1.0/60,visibleSections:ready)
+    secondResume.advance(1.0/60,visibleSections:ready)
+    if i%60==0{
+        check(game.save==secondResume.save,"same saved trip continuation")
+        let trip=game.frame!.trip
+        if let progress=trip.passengerProgress{
+            check(progress>=lastProgress-1e-9 && progress<=1,"passenger progress monotonic")
+            lastProgress=progress
+        }
+        check(trip.sections.contains(where:{$0.occupied}),"consist section census")
+        check(trip.stations.count==3,"platform report")
+    }
+    if game.frame!.action == .exit{secondReached=true;break}
+}
+check(secondReached,"second destination reached")
+check(game.interact() && secondResume.interact(),"exact second exit")
+check(game.save==secondResume.save,"matching receipts")
+check(game.frame!.trip.totalRides==2 && game.frame!.trip.verifiedRides==2,"two completed rides")
+check(game.frame!.trip.recentRides.map(\.id)==[1,2],"stable record sequence")
+check(game.frame!.trip.recentRides.map(\.origin)==[0,1],"connected journeys")
+check(game.frame!.trip.recentRides.map(\.destination)==[1,2],"exact destination sequence")
+check(game.frame!.trip.nextDestinations.isEmpty,"no destination past terminal")
+check(game.frame!.trip.measuredMeters==district.route.stops[2].offset-district.route.stops[0].offset,"connected distance")
+check(!game.interact() && !game.prepareNextRide(2),"no duplicate completion")
+let terminalSave=game.save
+var finalResume=try V15RailGame(district:district)
+try finalResume.restore(terminalSave,visibleSections:ready)
+check(finalResume.save==terminalSave,"terminal ledger round trip")
+
+// Legacy saves preserve known count without pretending that historical
+// distance or elapsed-time evidence existed in schema 1.
+let legacy=V15RailGameSave(schema:1,route:save.route,passenger:save.passenger,
+                           camera:save.camera,automatic:save.automatic)
+var migrated=try V15RailGame(district:district)
+try migrated.restore(legacy,visibleSections:ready)
+check(migrated.frame!.trip.totalRides==1 && migrated.frame!.trip.legacyRides==1,"legacy count preserved")
+check(migrated.frame!.trip.verifiedRides==0 && migrated.frame!.trip.measuredMeters==0,"no fabricated history")
+check(migrated.prepareNextRide(2) && migrated.interact(),"legacy continuation")
+let activeLegacy=V15RailGameSave(schema:1,route:secondBoard.route,passenger:secondBoard.passenger,
+                                 camera:secondBoard.camera,automatic:secondBoard.automatic)
+var oldAboard=try V15RailGame(district:district)
+try oldAboard.restore(activeLegacy,visibleSections:ready)
+check(oldAboard.frame!.trip.legacyRides==1 && oldAboard.ledger.active?.origin==1,"legacy onboard identity")
+let wrongLedger=V15RailTravelLedger(route:district.route)
+let invalid=V15RailGameSave(schema:1,route:terminalSave.route,passenger:terminalSave.passenger,
+                            camera:terminalSave.camera,automatic:terminalSave.automatic,
+                            travelLedger:wrongLedger)
+let preserved=finalResume.save
+do{
+    try finalResume.restore(invalid,visibleSections:ready)
+    fatalError("accepted mismatched trip ledger")
+}catch V15RailDistrictFault.incompatible{}
+check(finalResume.save==preserved,"invalid ledger restore atomic")
+print("V15 rail connected passenger legs, selected cabin, route projection, committed receipts, old save migration and exact restore PASS")

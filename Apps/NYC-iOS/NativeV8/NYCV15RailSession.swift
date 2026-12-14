@@ -6,6 +6,7 @@ struct V15RailGameSave:Codable,Equatable {
     let passenger:V15RailPassengerState
     let camera:V15RailCameraMode
     let automatic:Bool
+    var travelLedger:V15RailTravelLedger? = nil
 }
 struct V15RailGameFrame:Equatable {
     let rail:V15RailSnapshot
@@ -15,11 +16,14 @@ struct V15RailGameFrame:Equatable {
     let paused:Bool
     let action:V15RailPassengerAction
     let ready:Bool
+    let trip:V15RailTripReport
 }
 struct V15RailGame {
     let district:V15RailDistrict
     private(set) var runtime:V15RailRuntime
-    private(set) var journey=V15RailJourneyState()
+    private(set) var journey:V15RailJourneyState
+    private(set) var ledger:V15RailTravelLedger
+    private(set) var feedback:V15RailInteractionFeedback?
     private(set) var automatic=true
     private(set) var paused=false
     private var throttle=0.0
@@ -27,15 +31,19 @@ struct V15RailGame {
     init(district:V15RailDistrict)throws {
         self.district=district
         runtime=try V15RailRuntime(route:district.route,profile:district.source.vehicle)
+        journey=V15RailJourneyState(stations:district.platforms.count)
+        ledger=V15RailTravelLedger(route:district.route)
     }
     var frame:V15RailGameFrame? {
         guard let rail=runtime.snapshot() else { return nil }
         return .init(rail:rail,passenger:journey.passenger,camera:journey.camera,
-                     automatic:automatic,paused:paused,action:journey.available(rail),ready:true)
+                     automatic:automatic,paused:paused,action:journey.available(rail),ready:true,
+                     trip:V15RailTripReport.make(district:district,rail:rail,passenger:journey.passenger,
+                                                 ledger:ledger,feedback:feedback))
     }
     var save:V15RailGameSave {
         .init(schema:1,route:runtime.checkpoint,passenger:journey.passenger,
-              camera:journey.camera,automatic:automatic)
+              camera:journey.camera,automatic:automatic,travelLedger:ledger)
     }
     mutating func setInput(throttle:Double,brake:Double) {
         guard !paused else { release();return }
@@ -64,8 +72,55 @@ struct V15RailGame {
         journey.destination(index,stations:district.platforms.count)
     }
     mutating func interact()->Bool {
-        guard !paused,let rail=runtime.snapshot() else { return false }
-        return journey.interact(rail)
+        guard !paused,let rail=runtime.snapshot() else {
+            feedback = .paused
+            return false
+        }
+        let action=journey.available(rail)
+        guard action != .none else{
+            feedback = .notAtPlatform
+            return false
+        }
+        var candidate=journey
+        var journal=ledger
+        guard candidate.interact(rail) else{return false}
+        if action == .board {
+            guard journal.begin(passenger:candidate.passenger,rail:rail,route:district.route) else{
+                feedback = .incompatible
+                return false
+            }
+            feedback = .boarded
+        }else{
+            guard journal.finish(passenger:candidate.passenger,rail:rail,route:district.route) else{
+                feedback = .incompatible
+                return false
+            }
+            feedback = .arrived
+        }
+        journey=candidate
+        ledger=journal
+        return true
+    }
+    mutating func prepareNextRide(_ destination:Int)->Bool{
+        guard !paused,let rail=runtime.snapshot() else{
+            feedback = .paused
+            return false
+        }
+        var candidate=journey
+        guard ledger.active==nil,
+              candidate.prepareNextRide(destination:destination,frame:rail,
+                                        stations:district.platforms.count) else{
+            feedback = .notAtPlatform
+            return false
+        }
+        journey=candidate
+        feedback = .nextRide
+        release()
+        return true
+    }
+    mutating func selectCar(_ index:Int)->Bool{
+        guard !paused,journey.selectCar(index,cars:district.source.vehicle.cars) else{return false}
+        return true
     }
     mutating func advance(_ seconds:Double,visibleSections:Set<String>) {
         let district=self.district
@@ -86,8 +141,15 @@ struct V15RailGame {
         var nextJourney=journey
         try nextJourney.restore(save.passenger,camera:save.camera,frame:frame,
             stations:district.platforms.count,cars:district.source.vehicle.cars)
+        let nextLedger=try save.travelLedger ?? V15RailTravelLedger.migrating(
+            passenger:save.passenger,rail:frame,route:district.route)
+        guard nextLedger.valid(route:district.route,passenger:save.passenger,rail:frame) else{
+            throw V15RailDistrictFault.incompatible
+        }
         runtime=next
         journey=nextJourney
+        ledger=nextLedger
+        feedback=nil
         automatic=save.automatic
         paused=false
         release()
@@ -172,8 +234,9 @@ enum V15RailCameraMath {
         let sample=first.center
         switch game.camera {
         case .cabin:
-            return .init(position:relative(sample,right:0,up:2.1,back:-3),
-                         target:relative(sample,right:0,up:2.0,back:-24),fieldOfView:72)
+            let selected=game.rail.cars.first(where:{$0.index==game.passenger.car})?.center ?? sample
+            return .init(position:relative(selected,right:0,up:2.1,back:-3),
+                         target:relative(selected,right:0,up:2.0,back:-24),fieldOfView:72)
         case .chase:
             let tunnel=sample.layer == .tunnel
             return .init(position:relative(sample,right:tunnel ? 0:9,up:tunnel ? 4:8,back:22),
@@ -191,5 +254,305 @@ enum V15RailCameraMath {
             return .init(position:relative(sample,right:36,up:48,back:42),
                          target:relative(sample,right:0,up:0,back:0),fieldOfView:55)
         }
+    }
+}
+
+
+// MARK: - Offline passenger journey receipts
+
+enum V15RailInteractionFeedback:String,Equatable {
+    case paused
+    case notAtPlatform
+    case incompatible
+    case boarded
+    case arrived
+    case nextRide
+}
+
+/// This ledger records only actual fictional-district interactions.
+/// It has no fare, reward, or effect on the main-world player profile.
+struct V15RailTravelLedger:Codable,Equatable {
+    struct Boarding:Codable,Equatable {
+        let origin:Int
+        let destination:Int
+        let tick:UInt64
+        let offset:Double
+
+        func valid(route:V15RailRoute)->Bool {
+            route.stops.indices.contains(origin) &&
+            route.stops.indices.contains(destination) &&
+            destination>origin &&
+            offset.isFinite &&
+            abs(offset-route.stops[origin].offset)<1e-8
+        }
+    }
+    struct Ride:Codable,Equatable,Identifiable {
+        let id:Int
+        let origin:Int
+        let destination:Int
+        let boarded:UInt64
+        let arrived:UInt64
+        let distance:Double
+
+        var elapsed:Double {
+            guard arrived>=boarded else{return 0}
+            return Double(arrived-boarded)*V15RailRuntime.step
+        }
+
+        func valid(route:V15RailRoute)->Bool {
+            guard id>0,
+                  route.stops.indices.contains(origin),
+                  route.stops.indices.contains(destination),
+                  origin<destination,arrived>=boarded,
+                  distance.isFinite,distance>0 else{return false}
+            return abs(distance-(route.stops[destination].offset-route.stops[origin].offset))<1e-8
+        }
+    }
+    static let historyLimit=16
+    static let maximumRides=10000
+    let schema:Int
+    let route:String
+    let revision:String
+    private(set) var legacyRides:Int
+    private(set) var completed:Int
+    private(set) var measuredMeters:Double
+    private(set) var records:[Ride]
+    private(set) var active:Boarding?
+
+    init(route:V15RailRoute){
+        schema=1
+        self.route=route.id
+        revision=route.revision
+        legacyRides=0
+        completed=0
+        measuredMeters=0
+        records=[]
+    }
+
+    var totalRides:Int {legacyRides+completed}
+
+    static func migrating(passenger:V15RailPassengerState,rail:V15RailSnapshot,
+                          route:V15RailRoute)throws->Self{
+        var result=Self(route:route)
+        result.legacyRides=passenger.rides
+        if passenger.phase == .aboard {
+            guard let tick=passenger.boardedTick,route.stops.indices.contains(passenger.station) else{
+                throw V15RailDistrictFault.incompatible
+            }
+            result.active = .init(origin:passenger.station,destination:passenger.destination,
+                                  tick:tick,offset:route.stops[passenger.station].offset)
+        }
+        guard result.valid(route:route,passenger:passenger,rail:rail) else{
+            throw V15RailDistrictFault.incompatible
+        }
+        return result
+    }
+
+    private func identityValid(_ value:V15RailRoute)->Bool {
+        schema==1 && route==value.id && revision==value.revision &&
+        (0...Self.maximumRides).contains(legacyRides) &&
+        (0...Self.maximumRides-legacyRides).contains(completed) &&
+        measuredMeters.isFinite && measuredMeters>=0 &&
+        measuredMeters<=Double(completed)*value.length+1e-8
+    }
+
+    func valid(route value:V15RailRoute,passenger:V15RailPassengerState,
+               rail:V15RailSnapshot)->Bool {
+        guard identityValid(value),passenger.rides==totalRides,
+              records.count==min(completed,Self.historyLimit),
+              records.allSatisfy({$0.valid(route:value) && $0.arrived<=rail.tick}),
+              (completed==0 ? measuredMeters==0 : measuredMeters>0) else{return false}
+        let firstID=completed-records.count+1
+        for (i,record) in records.enumerated(){
+            guard record.id==firstID+i else{return false}
+            if i>0 {
+                let previous=records[i-1]
+                guard previous.destination==record.origin,
+                      previous.arrived<=record.boarded else{return false}
+            }
+        }
+        let recordedMeters=records.reduce(0){$0+$1.distance}
+        guard measuredMeters>=recordedMeters-1e-8 else{return false}
+        if completed<=Self.historyLimit && abs(measuredMeters-recordedMeters)>1e-8{return false}
+
+        switch passenger.phase{
+        case .platform:
+            guard active==nil else{return false}
+            if let last=records.last,passenger.station != last.destination{return false}
+        case .aboard:
+            guard let active,active.valid(route:value),active.tick<=rail.tick,
+                  active.origin==passenger.station,active.destination==passenger.destination,
+                  passenger.boardedTick==active.tick,rail.offset>=active.offset,
+                  rail.offset<=value.stops[active.destination].offset else{return false}
+            if let last=records.last,
+               last.destination != active.origin || last.arrived>active.tick{return false}
+        case .complete:
+            guard active==nil else{return false}
+            if let last=records.last{
+                guard passenger.station==last.destination,
+                      passenger.destination==last.destination,
+                      passenger.completedTick==last.arrived,
+                      passenger.boardedTick==last.boarded else{return false}
+            }
+        }
+        return true
+    }
+
+    mutating func begin(passenger:V15RailPassengerState,rail:V15RailSnapshot,
+                        route value:V15RailRoute)->Bool {
+        guard identityValid(value),active==nil,totalRides<Self.maximumRides,
+              passenger.phase == .aboard,passenger.rides==totalRides,
+              rail.doorsOpen,rail.speed==0,rail.nextStop==passenger.station,
+              passenger.boardedTick==rail.tick else{return false}
+        let boarding=Boarding(origin:passenger.station,destination:passenger.destination,
+                              tick:rail.tick,offset:rail.offset)
+        guard boarding.valid(route:value) else{return false}
+        var candidate=self
+        candidate.active=boarding
+        guard candidate.valid(route:value,passenger:passenger,rail:rail) else{return false}
+        self=candidate
+        return true
+    }
+
+    mutating func finish(passenger:V15RailPassengerState,rail:V15RailSnapshot,
+                         route value:V15RailRoute)->Bool {
+        guard identityValid(value),let active,active.valid(route:value),
+              passenger.phase == .complete,passenger.rides==totalRides+1,
+              passenger.station==active.destination,passenger.destination==active.destination,
+              passenger.boardedTick==active.tick,passenger.completedTick==rail.tick,
+              rail.doorsOpen,rail.speed==0,rail.nextStop==active.destination,
+              abs(rail.offset-value.stops[active.destination].offset)<1e-8,
+              rail.tick>=active.tick,totalRides<Self.maximumRides else{return false}
+        let record=Ride(id:completed+1,origin:active.origin,destination:active.destination,
+                        boarded:active.tick,arrived:rail.tick,distance:rail.offset-active.offset)
+        guard record.valid(route:value) else{return false}
+        var candidate=self
+        candidate.completed+=1
+        candidate.measuredMeters+=record.distance
+        candidate.records.append(record)
+        if candidate.records.count>Self.historyLimit{
+            candidate.records.removeFirst(candidate.records.count-Self.historyLimit)
+        }
+        candidate.active=nil
+        guard candidate.valid(route:value,passenger:passenger,rail:rail) else{return false}
+        self=candidate
+        return true
+    }
+}
+
+/// UI projection of the current service and actual passenger receipts.
+/// A station is passed only according to authoritative route progress,
+/// never because of a UI tap, estimated speed or wall-clock time.
+struct V15RailTripReport:Equatable {
+    enum StationStage:String,Equatable {
+        case passed
+        case current
+        case upcoming
+    }
+    struct Station:Equatable,Identifiable {
+        let id:Int
+        let title:String
+        let chinese:String
+        let stage:StationStage
+        let layer:V15RailLayer
+        let distance:Double
+        let selected:Bool
+        let boarding:Bool
+        let exit:Bool
+    }
+    struct Section:Equatable,Identifiable {
+        let id:String
+        let layer:V15RailLayer
+        let start:Double
+        let end:Double
+        let occupied:Bool
+        let progress:Double
+    }
+    let route:String
+    let revision:String
+    let stations:[Station]
+    let sections:[Section]
+    let distanceTravelled:Double
+    let distanceRemaining:Double?
+    let passengerProgress:Double?
+    let routeProgress:Double
+    let currentCar:Int
+    let carCount:Int
+    let totalRides:Int
+    let verifiedRides:Int
+    let legacyRides:Int
+    let measuredMeters:Double
+    let recentRides:[V15RailTravelLedger.Ride]
+    let nextDestinations:[Int]
+    let feedback:V15RailInteractionFeedback?
+
+    static func make(district:V15RailDistrict,rail:V15RailSnapshot,
+                     passenger:V15RailPassengerState,ledger:V15RailTravelLedger,
+                     feedback:V15RailInteractionFeedback?)->Self {
+        let route=district.route
+        let first=route.stops.first?.offset ?? 0
+        let last=route.stops.last?.offset ?? route.length
+        let serviceSpan=max(1,last-first)
+        let serviceProgress=max(0,min(1,(rail.offset-first)/serviceSpan))
+        let atPlatform=rail.doorsOpen && rail.speed==0
+        let rows=district.platforms.enumerated().map{index,platform in
+            let stage:StationStage
+            if index<rail.nextStop || (rail.phase == .finished && index==rail.nextStop){
+                stage = .passed
+            }else if index==rail.nextStop && atPlatform{
+                stage = .current
+            }else{
+                stage = .upcoming
+            }
+            return Station(id:index,title:platform.info.title,chinese:platform.info.chinese,
+                           stage:stage,layer:platform.center.layer,
+                           distance:platform.stop.offset-rail.offset,
+                           selected:index==passenger.destination,
+                           boarding:atPlatform && passenger.phase == .platform && index==passenger.station,
+                           exit:atPlatform && passenger.phase == .aboard && index==passenger.destination)
+        }
+        let rear=rail.offset-district.source.vehicle.span
+        var sections=[Section]()
+        var low=0.0
+        for segment in district.source.route.segments{
+            let length=zip(segment.points,segment.points.dropFirst()).reduce(0.0){
+                $0+$1.0.distance($1.1)
+            }
+            let high=low+length
+            let fraction=max(0,min(1,(rail.offset-low)/max(length,0.001)))
+            sections.append(.init(id:segment.id,layer:segment.layer,start:low,end:high,
+                                  occupied:rail.offset>=low && rear<=high,progress:fraction))
+            low=high
+        }
+        let travelled:Double
+        let remaining:Double?
+        let progress:Double?
+        if let boarding=ledger.active,route.stops.indices.contains(boarding.destination){
+            let span=route.stops[boarding.destination].offset-boarding.offset
+            travelled=max(0,min(span,rail.offset-boarding.offset))
+            remaining=max(0,span-travelled)
+            progress=span>0 ? travelled/span:nil
+        }else if passenger.phase == .complete,let record=ledger.records.last{
+            travelled=record.distance
+            remaining=0
+            progress=1
+        }else{
+            travelled=0
+            remaining=nil
+            progress=nil
+        }
+        let destinations:[Int]
+        if passenger.phase == .complete,atPlatform,rail.nextStop==passenger.station{
+            destinations=district.platforms.indices.filter{$0>passenger.station}
+        }else{
+            destinations=[]
+        }
+        return .init(route:route.id,revision:route.revision,stations:rows,sections:sections,
+                     distanceTravelled:travelled,distanceRemaining:remaining,passengerProgress:progress,
+                     routeProgress:serviceProgress,currentCar:passenger.car,
+                     carCount:district.source.vehicle.cars,totalRides:ledger.totalRides,
+                     verifiedRides:ledger.completed,legacyRides:ledger.legacyRides,
+                     measuredMeters:ledger.measuredMeters,recentRides:ledger.records,
+                     nextDestinations:destinations,feedback:feedback)
     }
 }

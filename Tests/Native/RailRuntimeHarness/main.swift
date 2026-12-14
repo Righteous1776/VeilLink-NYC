@@ -92,3 +92,31 @@ let finished=train.checkpoint
 train.advance(seconds:0.1,input:.init()){_ in true}
 check(train.checkpoint==finished,"terminal stable")
 print("V15 fictional 3D railway: validated independent layers, consist, manual/automatic travel, station dwell, streaming hold and deterministic checkpoint PASS")
+
+
+// Independent layer seams shorter than the old sampling interval cannot
+// disappear from the complete-consist residency contract.
+let microSegments:[V15RailSegment]=[
+    .init(id:"first",layer:.surface,authority:"fixture",points:[point(0,0,0),point(0,0,-40.2)]),
+    .init(id:"short",layer:.elevated,authority:"fixture",points:[point(0,0,-40.2),point(0,0,-40.3)]),
+    .init(id:"last",layer:.surface,authority:"fixture",points:[point(0,0,-40.3),point(0,0,-140)])
+]
+let microStops:[V15RailStop]=[.init(id:"one",offset:30,dwellTicks:10),.init(id:"two",offset:100,dwellTicks:10)]
+let micro=try V15RailRoute(source(microSegments,microStops))
+check(!micro.covered(from:40,to:41){$0.segment != "short"},"sub-sample span cannot be skipped")
+check(!micro.covered(from:41,to:40){$0.segment != "short"},"reverse coverage retains span")
+check(micro.covered(from:40,to:41){_ in true},"covered short span")
+check(!micro.covered(from:40,to:41,limit:2){_ in true},"witness cap")
+var microTrain=try V15RailRuntime(route:micro,profile:.shuttle)
+var held=false
+for _ in 0..<10000{
+    microTrain.advance(seconds:dt,input:.init()){$0.segment != "short"}
+    if microTrain.checkpoint.phase == .held{held=true;break}
+}
+check(held && microTrain.checkpoint.offset<40.2,"consist waits at missing span")
+let stoppedMicro=microTrain.checkpoint
+for _ in 0..<10{microTrain.advance(seconds:dt,input:.init()){$0.segment != "short"}}
+check(microTrain.checkpoint.offset==stoppedMicro.offset,"no travel through missing source")
+microTrain.advance(seconds:dt,input:.init()){_ in true}
+check(microTrain.checkpoint.phase == .moving,"source recovery")
+print("V15 rail exact short-span and layer seam coverage PASS")

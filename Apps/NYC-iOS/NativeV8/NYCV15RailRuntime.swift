@@ -133,10 +133,31 @@ struct V15RailRoute{
               a>=0,b>=0,a<=length,b<=length else{return false}
         let count=max(1,Int(ceil(abs(b-a)/0.5)))
         guard count<=limit else{return false}
+        let lower=min(a,b),upper=max(a,b)
+        // Preserve the original half-metre probes, and independently
+        // witness every touched span, including very short layer seams.
         for i in 0...count{
             guard let point=sample(a+(b-a)*Double(i)/Double(count)),resident(point) else{return false}
         }
-        return true
+        var low=0,high=spans.count-1
+        while low<high{
+            let middle=(low+high)/2
+            if spans[middle].end<lower{low=middle+1}else{high=middle}
+        }
+        var witnesses=0
+        for i in low..<spans.count{
+            let span=spans[i]
+            if span.start>upper{break}
+            guard witnesses<limit else{return false}
+            witnesses+=1
+            let left=max(lower,span.start),right=min(upper,span.end)
+            let offset=(left+right)*0.5
+            let ratio=max(0,min(1,(offset-span.start)/(span.end-span.start)))
+            let point=Sample(position:span.a.mix(span.b,ratio),heading:span.heading,pitch:span.pitch,
+                             layer:span.layer,segment:span.segment,offset:offset)
+            guard resident(point) else{return false}
+        }
+        return witnesses>0
     }
 }
 struct V15RailVehicleProfile:Codable,Equatable{
