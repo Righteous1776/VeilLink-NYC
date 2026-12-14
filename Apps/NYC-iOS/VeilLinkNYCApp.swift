@@ -5,6 +5,34 @@ struct VeilLinkNYCApp: App {
     var body: some Scene {
         WindowGroup {
             #if NYC_V8_RC
+            #if targetEnvironment(simulator)
+            if V15PlayUITestScreen.fixtureID != nil{
+                V15PlayUITestScreen()
+            }else{nativeRC}
+            #else
+            nativeRC
+            #endif
+            #elseif NYC_V7_PREVIEW
+            if #available(iOS 26.0, *) {
+                NYCV7DebugScreen()
+            } else {
+                NYCGameScreen()
+            }
+            #elseif DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--nyc-v8-native-preview") {
+                NYCV8PreviewScreen()
+            } else if ProcessInfo.processInfo.arguments.contains("--nyc-v7-webgl2-integration") {
+                NYCV7DebugScreen()
+            } else {
+                NYCGameScreen()
+            }
+            #else
+            NYCGameScreen()
+            #endif
+        }
+    }
+    #if NYC_V8_RC
+    @ViewBuilder private var nativeRC:some View{
             if V15PickupPixelRegression.enabled{
                 V15PickupPixelTestScreen()
             }else if V15ParkingPixelRegression.enabled{
@@ -44,23 +72,7 @@ struct VeilLinkNYCApp: App {
             }else{
                 NYCV8PreviewScreen()
             }
-            #elseif NYC_V7_PREVIEW
-            if #available(iOS 26.0, *) {
-                NYCV7DebugScreen()
-            } else {
-                NYCGameScreen()
-            }
-            #elseif DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v8-native-preview") {
-                NYCV8PreviewScreen()
-            } else if ProcessInfo.processInfo.arguments.contains("--nyc-v7-webgl2-integration") {
-                NYCV7DebugScreen()
-            } else {
-                NYCGameScreen()
-            }
-            #else
-            NYCGameScreen()
-            #endif
-        }
     }
+    #endif
+
 }
