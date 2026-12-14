@@ -492,6 +492,16 @@ struct V15ExternalInputGate {
     private var lastTime:Double = -1
     private var sample:V15ExternalInputFrame?
     private var armed=false
+    private(set) var presentationActive=true
+    mutating func setPresentationActive(_ active:Bool,now:Double){
+        if presentationActive != active{interrupt(now:now)}
+        presentationActive=active
+    }
+    // A legacy controller poll may release every frame. Never cancel a
+    // held touch gesture merely because the other source disconnected.
+    mutating func interrupt(source:V15ExternalInputSource,now:Double){
+        if self.source==source{interrupt(now:now)}
+    }
     mutating func bind(_ owner:V15ExternalMobilityOwner?){
         self.owner=owner;source=nil;serial=0;lastTime = -1;sample=nil;armed=false
     }
@@ -500,7 +510,7 @@ struct V15ExternalInputGate {
         sample=nil;source=nil;armed=false
     }
     @discardableResult mutating func submit(_ next:V15ExternalInputFrame,now:Double)->Bool{
-        guard let owner,next.owner==owner,next.serial>serial,next.axes.valid,
+        guard presentationActive,let owner,next.owner==owner,next.serial>serial,next.axes.valid,
               now.isFinite,now>=0,next.time.isFinite,next.time>=0,
               next.time>=lastTime,next.time<=now,now-next.time<=Self.maxAge else{return false}
         if source != nil,now-lastTime>Self.maxAge{sample=nil;source=nil;armed=false}
@@ -521,8 +531,19 @@ struct V15ExternalInputGate {
         interrupt(now:now)
         return true
     }
+    // Local producers can let the existing lock-protected owner assign
+    // sequence numbers. Both explicit and local submissions share the floor.
+    @discardableResult mutating func submitLocal(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,
+                                                  axes:V15ExternalInputAxes,now:Double)->Bool{
+        guard serial<UInt64.max else{return false}
+        return submit(.init(owner:owner,source:source,serial:serial+1,time:now,axes:axes),now:now)
+    }
+    @discardableResult mutating func releaseLocal(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,now:Double)->Bool{
+        guard serial<UInt64.max else{return false}
+        return release(owner:owner,source:source,serial:serial+1,now:now)
+    }
     func axes(owner:V15ExternalMobilityOwner,now:Double)->V15ExternalInputAxes{
-        guard self.owner==owner,armed,let sample,now.isFinite,now>=sample.time,
+        guard presentationActive,self.owner==owner,armed,let sample,now.isFinite,now>=sample.time,
               now-sample.time<=Self.maxAge else{return .init()}
         return sample.axes
     }
@@ -557,6 +578,17 @@ struct V10MobilityState {
         return externalInput.axes(owner:owner,now:now)
     }
     mutating func interruptExternalInput(now:Double){externalInput.interrupt(now:now)}
+    mutating func interruptExternalController(now:Double){externalInput.interrupt(source:.controller,now:now)}
+    mutating func externalPresentation(active:Bool,now:Double){externalInput.setPresentationActive(active,now:now)}
+    @discardableResult mutating func submitLocalExternalInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,
+                                                                axes:V15ExternalInputAxes,now:Double)->Bool{
+        guard externalOwner==owner,!externalRecoveryRequired else{return false}
+        return externalInput.submitLocal(owner:owner,source:source,axes:axes,now:now)
+    }
+    @discardableResult mutating func releaseLocalExternalInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,now:Double)->Bool{
+        guard externalOwner==owner,!externalRecoveryRequired else{return false}
+        return externalInput.releaseLocal(owner:owner,source:source,now:now)
+    }
     private(set) var externalRecoveryRequired=false
     private var externalHandoffRevision:UInt64=0
     var legacyControlsAllowed:Bool{externalOwner==nil && !externalRecoveryRequired}

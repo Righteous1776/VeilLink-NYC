@@ -175,6 +175,9 @@ final class NYCV8PreviewModel: ObservableObject {
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
+        lock.lock()
+        mobility.externalPresentation(active:active,now:ProcessInfo.processInfo.systemUptime)
+        lock.unlock()
         journal.deviceTrace.presentationLifecycle(active:active)
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
@@ -861,6 +864,16 @@ final class NYCV8PreviewModel: ObservableObject {
         lock.lock();defer{lock.unlock()}
         return mobility.releaseExternalInput(owner:owner,source:source,serial:serial,now:ProcessInfo.processInfo.systemUptime)
     }
+    // Local touch and pad producers share the model's sequence allocator,
+    // so neither needs to maintain its own competing counter.
+    func submitParkedVehicleInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource,axes:V15ExternalInputAxes)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return mobility.submitLocalExternalInput(owner:owner,source:source,axes:axes,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func releaseParkedVehicleInput(owner:V15ExternalMobilityOwner,source:V15ExternalInputSource)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return mobility.releaseLocalExternalInput(owner:owner,source:source,now:ProcessInfo.processInfo.systemUptime)
+    }
     func parkedVehicleAxes(owner:V15ExternalMobilityOwner)->V15ExternalInputAxes{
         lock.lock();defer{lock.unlock()}
         return mobility.externalAxes(owner:owner,now:ProcessInfo.processInfo.systemUptime)
@@ -872,7 +885,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func releaseController(){
         lock.lock();defer{lock.unlock()}
         mobility.releaseController()
-        mobility.interruptExternalInput(now:ProcessInfo.processInfo.systemUptime)
+        mobility.interruptExternalController(now:ProcessInfo.processInfo.systemUptime)
     }
     func sampleController(_ sample:V13ControllerSample?,dt:Double,mode:V10MobilityMode){
         lock.lock();defer{lock.unlock()};mobility.sampleController(sample,mode:mode,dt:dt)

@@ -137,6 +137,8 @@ do{
     check(!state.submitExternalInput(frame(6,1.32,held),now:1.32),"late input after release")
     check(state.submitExternalInput(frame(8,1.32,neutral,source:.touch),now:1.32),"touch owns after neutral")
     check(state.submitExternalInput(frame(9,1.33,held,source:.touch),now:1.33),"touch active")
+    state.interruptExternalController(now:1.335)
+    check(state.externalAxes(owner:token,now:1.336)==held,"legacy pad release preserves external touch")
     state.interruptExternalInput(now:1.34)
     check(state.externalAxes(owner:token,now:1.35)==neutral,"modal interruption")
     check(!state.submitExternalInput(frame(10,1.33,neutral,source:.touch),now:1.35),"delayed sample cannot rearm")
@@ -151,4 +153,45 @@ do{
     check(state.retireExternal(stale),"retired instance")
     check(!state.submitExternalInput(frame(2,1.39,neutral,owner:stale),now:1.39),"retired input rejected")
     print("V15_SHARED_EXTERNAL_INPUT PASS token, source, neutral, freshness, sequence and lifecycle")
+}
+
+
+// All sources share one sequence floor, but disconnects are source scoped.
+// The presentation barrier must survive repeated background samples.
+do{
+    let token=V15ExternalMobilityOwner(slotID:"local-input",revision:revision,epoch:7,serial:1,instanceGeneration:1)
+    let zero=V15ExternalInputAxes(),held=V15ExternalInputAxes(x:0.5,y:0.3)
+    var gate=V15ExternalInputGate()
+    gate.bind(token)
+    check(gate.submitLocal(owner:token,source:.touch,axes:zero,now:2),"local touch neutral")
+    check(gate.submitLocal(owner:token,source:.touch,axes:held,now:2.01),"local touch active")
+    for i in 1...12{
+        let now=2.01+Double(i)/120
+        gate.interrupt(source:.controller,now:now)
+        check(gate.axes(owner:token,now:now)==held,"unrelated controller release")
+        check(!gate.submitLocal(owner:token,source:.controller,axes:zero,now:now),"no controller takeover")
+    }
+    check(gate.releaseLocal(owner:token,source:.touch,now:2.12),"local touch release")
+    check(!gate.submit(.init(owner:token,source:.touch,serial:2,time:2.13,axes:held),now:2.13),"explicit replay below shared floor")
+    check(gate.submitLocal(owner:token,source:.controller,axes:zero,now:2.13),"controller rearm")
+    check(gate.submitLocal(owner:token,source:.controller,axes:held,now:2.14),"controller held")
+    gate.interrupt(source:.controller,now:2.15)
+    check(gate.axes(owner:token,now:2.15)==zero,"controller disconnect")
+    check(!gate.submitLocal(owner:token,source:.controller,axes:held,now:2.16),"disconnect neutral required")
+    gate.setPresentationActive(false,now:2.17)
+    for i in 0...60{
+        let now=2.18+Double(i)/60
+        check(!gate.submitLocal(owner:token,source:.touch,axes:zero,now:now),"suspended neutral cannot arm")
+        check(!gate.submitLocal(owner:token,source:.controller,axes:held,now:now),"suspended held rejected")
+        check(gate.axes(owner:token,now:now)==zero,"suspended axes neutral")
+    }
+    gate.setPresentationActive(true,now:3.3)
+    check(!gate.submit(.init(owner:token,source:.touch,serial:100,time:3.2,axes:zero),now:3.3),"pre-resume packet rejected")
+    check(!gate.submitLocal(owner:token,source:.controller,axes:held,now:3.31),"resume needs neutral")
+    check(gate.submitLocal(owner:token,source:.controller,axes:zero,now:3.32),"resume rearm")
+    check(gate.submitLocal(owner:token,source:.controller,axes:held,now:3.33),"resume active")
+    gate.setPresentationActive(false,now:3.34)
+    gate.bind(token)
+    check(!gate.submitLocal(owner:token,source:.touch,axes:zero,now:3.35),"bind cannot bypass background barrier")
+    print("V15_SHARED_INPUT_PRESENTATION PASS source-scoped disconnect, shared local serial, background barrier")
 }
