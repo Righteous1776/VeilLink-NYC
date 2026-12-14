@@ -99,3 +99,36 @@ precondition(V14AudioPreferences.authoredMusicIndex(zone:.outdoor,count:2)==0)
 precondition(V14AudioPreferences.authoredMusicIndex(zone:.cabin,count:2)==1)
 precondition(V14AudioPreferences.authoredMusicIndex(zone:.cabin,count:1)==0)
 print("V14_AUTHORED_MUSIC_SELECTION PASS")
+
+do{
+    let waves=V15ActivityCue.allCases.map{$0.samples()}
+    check(waves.count==3 && Set(waves.map{$0.count}).count==2,"three distinct cue designs")
+    for wave in waves{
+        check(wave.count>0 && wave.count<=V15ActivityCue.rate/2,"short bounded cue")
+        check(wave.allSatisfy{$0.isFinite && abs($0)<=0.45},"finite bounded samples")
+        check(wave.first==0 && abs(wave.last ?? 1)<0.001,"smooth transient endpoints")
+        check(wave.contains{abs($0)>0.05},"nonempty audio")
+    }
+    check(waves[0] != waves[2],"stop and revisit distinguishable")
+    var box=V15ActivityCueMailbox()
+    func receipt(_ epoch:UInt64,_ frame:UInt64,_ time:Double,_ cue:V15ActivityCue = .stop)->V15ActivityCueReceipt{
+        .init(cue:cue,epoch:epoch,frame:frame,observedAt:time)
+    }
+    check(box.offer(receipt(1,1,10),now:10,epoch:1),"first")
+    check(!box.offer(receipt(1,1,10),now:10,epoch:1),"duplicate")
+    check(box.offer(receipt(1,2,10.01,.completed),now:10.01,epoch:1),"coalesce")
+    check(box.take(now:10.02,epoch:1,eligible:true)?.cue == .completed,"newest only")
+    check(box.take(now:10.02,epoch:1,eligible:true)==nil,"consume once")
+    check(!box.offer(receipt(1,2,10.02),now:10.02,epoch:1),"high water retained")
+    check(box.offer(receipt(1,3,10.03),now:10.03,epoch:1),"next")
+    check(box.take(now:10.04,epoch:1,eligible:false)==nil,"muted or paused")
+    check(!box.offer(receipt(1,3,10.04),now:10.04,epoch:1),"no reactivation replay")
+    check(box.offer(receipt(1,4,10.05),now:10.05,epoch:1),"new")
+    check(box.take(now:10.5,epoch:1,eligible:true)==nil,"expired")
+    check(box.offer(receipt(2,1,11,.revisit),now:11,epoch:2),"new epoch")
+    box.discard()
+    check(box.take(now:11,epoch:2,eligible:true)==nil,"interruption discards")
+    check(!box.offer(receipt(1,99,11),now:11,epoch:2),"stale scope")
+    check(!box.offer(receipt(2,2,12),now:11,epoch:2),"future receipt")
+}
+print("V15_ACTIVITY_AUDIO_CUES PASS")
