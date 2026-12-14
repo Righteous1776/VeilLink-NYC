@@ -224,6 +224,19 @@ struct V15ParkingRegistry {
         states[sample.slotID]=state
     }
 
+    /// On the simulation owner, clear stale presentation before exposing
+    /// contextual interactions. This does not change ownership or refresh.
+    mutating func retainPresentation(visible:Set<String>,throughFrame:UInt64) {
+        for id in states.keys.sorted() {
+            guard var state=states[id],let sample=state.rendered else{continue}
+            if !visible.contains(id) || sample.frame>throughFrame ||
+                throughFrame-sample.frame>120 {
+                state.rendered=nil
+                states[id]=state
+            }
+        }
+    }
+
     private func eligible(_ state:State,visitor:V15ParkingVisitor)->Bool {
         guard let world,visitor.valid,visitor.epoch==world.epoch,
               visitor.onFoot,visitor.outdoors,visitor.gameSeconds>=lastTime,
