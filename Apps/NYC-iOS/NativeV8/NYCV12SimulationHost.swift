@@ -43,6 +43,9 @@ struct V12SimulationFrame {
     var passenger:V15PassengerViewState = .disabled
     var retailEntrance:V15RetailPortal?=nil
     var retailNearby:[V15RetailPortal]=[]
+    // Only the live simulation authority may publish this snapshot.
+    // Candidate expansion inventories never populate it.
+    var parkingScene:V15ParkingSceneSnapshot?=nil
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -99,6 +102,9 @@ final class V12SimulationHost {
     private var failure:((String)->Void)?
     private let executor=DispatchQueue(label:"nyc.native.simulation.owner",qos:.userInteractive)
     private let exchange=V12ScopedMailbox<V12SimulationFrame>()
+    // Raw completed command receipts, not parking authorization. Future
+    // owner-lane publication revalidates live slot and visibility evidence.
+    let parkingCompletions=V15ParkingCompletionInbox<V15ParkingMetalCompletion>()
     // Only copied control data crosses this short lock; never run physics,
     // camera probes, pack decoding, Metal work or arbitrary callbacks under it.
     private let control=NSLock()
