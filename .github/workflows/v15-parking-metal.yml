@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/v15-parking-metal.yml'
       - 'Tools/CI/stage-v15-parking-metal.py'
+      - 'Tools/CI/verify-v15-parking-bundle.py'
+      - 'Tools/CI/test-v15-parking-bundle.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingMetal.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingDraw.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingWorldRender.swift'
@@ -51,6 +53,10 @@ jobs:
           aviation=$(dirname "$(find Build/AviationSource -name AEROSPACE_MODELS.json -type f)")
           space=$(dirname "$(find Build/SpaceSource -name AEROSPACE_MODELS.json -type f)")
           python3 Tools/CI/stage-v15-parking-metal.py "$aviation" "$space" Build/Envelope/asset-envelopes.json Build/NativeWorld/V15ParkingMetal
+      - name: Verify exact pack membership and negative cases
+        run: |
+          python3 Tools/CI/verify-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
+          python3 Tools/CI/test-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
       - name: Verify exact original geometry, fit and native material plan
         run: |
           swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingMetal.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingDraw.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingWorldRender.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingOwner.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHUD.swift Tests/Native/AerospaceParkingMetalHarness/main.swift -o /tmp/nyc-parking-metal
