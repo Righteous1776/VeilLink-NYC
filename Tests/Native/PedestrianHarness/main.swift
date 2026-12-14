@@ -206,3 +206,124 @@ check(parkingWalk.poses[0].x<=13.25 && parkingWalk.poses[0].x>12,"pedestrian hol
 for _ in 0..<100{parkingWalk.advance(x:0,z:0,dt:0.1,target:0)}
 check(parkingWalk.poses[0].x>15,"pedestrian continues after parked entity removed")
 print("V13 parked obstacle pedestrian approach and release PASS")
+
+
+// V15 civilian destination planning: the live simulation uses the same
+// bounded weighted directed search tested here.
+func route(_ ax:Double,_ az:Double,_ bx:Double,_ bz:Double,
+           _ links:[Int],crossing:Bool=false,spawnable:Bool=true)->V12PedestrianRoute{
+    .init(ax:ax,az:az,bx:bx,bz:bz,length:hypot(bx-ax,bz-az),
+          spawnable:spawnable,crossing:crossing,links:links)
+}
+let fork:[V12PedestrianRoute]=[
+    route(0,0,10,0,[1,2]),
+    route(10,0,40,0,[3],crossing:true,spawnable:false),
+    route(10,0,10,40,[4]),
+    route(40,0,75,0,[5]),
+    route(10,40,40,40,[6]),
+    route(75,0,0,0,[0]),
+    route(40,40,0,0,[0])
+]
+let fixed=V15CivilianIntent(purpose:.recreation,heading:0,desiredDistance:60,
+                           crossingPenalty:18,maxWalkingDistance:260,phase:1)
+let query=V15CivilianRoutePlanner.Query(actor:1,route:0,offset:0,origin:.zero,intent:fixed,rain:0)
+let firstPlan=V15CivilianRoutePlanner.plan(query,routes:fork,occupiedGoals:[:],
+                                          landUse:{_,_ in nil},density:{_,_ in 0.7})
+check(firstPlan.found && firstPlan.valid,"weighted plan")
+check(firstPlan.path.first==0 && firstPlan.path.last==firstPlan.goal,"exact route chain")
+for (one,two) in zip(firstPlan.path,firstPlan.path.dropFirst()){
+    check(fork[one].links.contains(two),"no invented link")
+}
+check(fork[firstPlan.goal!].spawnable && !fork[firstPlan.goal!].crossing,"only sidewalk goal")
+let reordered=fork.map{route($0.ax,$0.az,$0.bx,$0.bz,Array($0.links.reversed()),
+                             crossing:$0.crossing,spawnable:$0.spawnable)}
+let reorderedPlan=V15CivilianRoutePlanner.plan(query,routes:reordered,occupiedGoals:[:],
+                                               landUse:{_,_ in nil},density:{_,_ in 0.7})
+check(firstPlan==reorderedPlan,"stable link order")
+let congested=V15CivilianRoutePlanner.plan(query,routes:fork,
+    occupiedGoals:[firstPlan.goal!:12],landUse:{_,_ in nil},density:{_,_ in 0.7})
+check(congested.found && congested.goal != firstPlan.goal,"congested goal preference")
+let invalidQuery=V15CivilianRoutePlanner.Query(actor:1,route:0,offset:11,origin:.zero,intent:fixed,rain:0)
+check(!V15CivilianRoutePlanner.plan(invalidQuery,routes:fork,occupiedGoals:[:],
+                                  landUse:{_,_ in nil},density:{_,_ in 1}).found,"offset bound")
+let crossingQuery=V15CivilianRoutePlanner.Query(actor:1,route:1,offset:0,origin:SIMD2(10,0),intent:fixed,rain:0)
+check(!V15CivilianRoutePlanner.plan(crossingQuery,routes:fork,occupiedGoals:[:],
+                                  landUse:{_,_ in nil},density:{_,_ in 1}).found,"no midcrossing replan")
+
+var phasePurposes=[Set<V15CivilianPurpose>]()
+for phase in 0...3{
+    var purposes=Set<V15CivilianPurpose>()
+    for id in UInt32(1)...UInt32(512){
+        let dry=V15CivilianIntent.make(id:id,visits:4,phase:phase,rain:0)!
+        let wet=V15CivilianIntent.make(id:id,visits:4,phase:phase,rain:1)!
+        check(dry.valid && wet.valid,"intent domain")
+        check(dry==V15CivilianIntent.make(id:id,visits:4,phase:phase,rain:0),"stable identity")
+        check(dry.purpose==wet.purpose && dry.heading==wet.heading,"weather changes preference, not identity")
+        check(wet.desiredDistance<dry.desiredDistance &&
+              wet.maxWalkingDistance<dry.maxWalkingDistance &&
+              wet.crossingPenalty>dry.crossingPenalty,"rain preference")
+        purposes.insert(dry.purpose)
+    }
+    check(purposes.count>=3,"phase archetype diversity")
+    phasePurposes.append(purposes)
+}
+check(phasePurposes[0].contains(.commute) && !phasePurposes[3].contains(.commute),"commute phase")
+check(phasePurposes[1].contains(.recreation) && phasePurposes[3].contains(.eveningWalk),"day night diversity")
+check(V15CivilianIntent.make(id:0,visits:0,phase:0,rain:0)==nil,"invalid actor")
+check(V15CivilianIntent.make(id:1,visits:0,phase:4,rain:0)==nil,"invalid phase")
+check(V15CivilianIntent.make(id:1,visits:0,phase:0,rain:.nan)==nil,"invalid weather")
+
+// Stress a large local fan-out without generating independent NPCs.
+var fan=[route(0,0,10,0,Array(1...400))]
+for index in 1...400{
+    let angle=Double(index)*Double.pi/200
+    fan.append(route(10,0,10+80*cos(angle),80*sin(angle),[0]))
+}
+let limited=V15CivilianRoutePlanner.plan(query,routes:fan,occupiedGoals:[:],
+                                       landUse:{_,_ in nil},density:{_,_ in 1})
+check(limited.valid && limited.expanded<=128 && limited.discovered<=256,"planner budget")
+check(limited.discovered==256,"frontier bounded under fanout")
+
+let liveWet=try V12PedestrianSimulation(rows:network)
+let replayWet=try V12PedestrianSimulation(rows:network)
+for i in 0..<900{
+    let hour=i<300 ? 8.0:i<600 ? 13.0:19.0
+    let rain=i<450 ? 0.0:0.9
+    liveWet.advance(x:0,z:0,dt:0.1,target:18,hour:hour,rain:rain)
+    replayWet.advance(x:0,z:0,dt:0.1,target:18,hour:hour,rain:rain)
+    if i%30==0{
+        check(liveWet.capture()==replayWet.capture(),"weather/phase deterministic simulation")
+        check(liveWet.civilianActivities==replayWet.civilianActivities,"activity identity parity")
+        check(liveWet.poses.count+liveWet.passengerCount<=18,"no additional actors")
+    }
+}
+check(liveWet.itineraryExpanded<=900*128 && liveWet.itineraryDiscovered<=900*256,"runtime planner work")
+let wetState=liveWet.capture()
+let wetRestore=try V12PedestrianSimulation(rows:network)
+check(wetRestore.restore(wetState),"weather schedule restore")
+check(wetRestore.civilianActivities==liveWet.civilianActivities,"restore active activity IDs")
+for _ in 0..<120{
+    liveWet.advance(x:0,z:0,dt:0.1,target:18,hour:19,rain:0.9)
+    wetRestore.advance(x:0,z:0,dt:0.1,target:18,hour:19,rain:0.9)
+}
+check(liveWet.capture()==wetRestore.capture(),"weather itinerary save continuation")
+
+// Exact activity lifetime is derived from committed dwell state, never
+// spawned merely by previewing a destination or by standing on a crossing.
+let eventRoute=[route(0,0,20,0,[1]),route(20,0,0,0,[0])]
+let eventState=V12PedestrianCheckpoint(people:[
+    .init(id:1,route:0,s:10,speed:0,distance:10,visits:2,deferred:0,
+          itinerary:.init(phase:1,path:[0],dwell:3,retry:0))
+],nextID:2,tick:5)
+let events=V15CivilianActivity.snapshot(eventState,routes:eventRoute)
+check(events.count==1 && events[0].remainingTicks==3 && events[0].position==SIMD2(10,0),"actual dwell event")
+let eventSim=try V12PedestrianSimulation(rows:[[0,0,20,0,1,1],[20,0,0,0,1,0]])
+check(eventSim.restore(eventState),"event checkpoint")
+for remaining in [2,1]{
+    eventSim.advance(x:0,z:0,dt:0.1,target:0,hour:13,rain:1)
+    check(eventSim.civilianActivities.first?.id==events[0].id,"stable event ID")
+    check(eventSim.civilianActivities.first?.remainingTicks==remaining,"event counts committed ticks")
+}
+eventSim.advance(x:0,z:0,dt:0.1,target:0,hour:13,rain:1)
+check(eventSim.civilianActivities.isEmpty,"event expires on dwell completion")
+print("V15 civilian weighted directed itinerary, weather diversity, bounded search, activity lifecycle and checkpoint PASS")

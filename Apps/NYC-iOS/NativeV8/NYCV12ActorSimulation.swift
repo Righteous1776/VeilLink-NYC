@@ -495,7 +495,7 @@ final class V12ActorSimulation {
         elapsed=saved.elapsed;actorAccumulator=0
         return true
     }
-    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,parkedRoads:[V12ParkedSedan]=[],parkedVehicles:[V13ParkedVehicle]=[]) -> [V12EntityObservation] {
+    func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,populationRain:Double=0,parkedRoads:[V12ParkedSedan]=[],parkedVehicles:[V13ParkedVehicle]=[]) -> [V12EntityObservation] {
         lock.lock();let received=reply;reply=nil;lock.unlock()
         var restored=false
         if let received {
@@ -547,7 +547,7 @@ final class V12ActorSimulation {
             if crossingsAccepted {
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
                 let parkedObstacles=obstacles.dropFirst(playerRadius>0 ? 1:0).map{V13PedestrianObstacle(x:Double($0.x),z:Double($0.z),radius:Double($0.radius))}
-                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,parkedObstacles:parkedObstacles,reserveCrossing:entry)
+                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,rain:populationRain,parkedObstacles:parkedObstacles,reserveCrossing:entry)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 stepped=true
                 if consecutiveActorRejects>0{recoveredActorStalls &+= 1;consecutiveActorRejects=0}

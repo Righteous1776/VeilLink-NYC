@@ -406,43 +406,37 @@ final class V12PedestrianSimulation {
         guard let phase,let sample=landUse?.sample(x:x,z:z) else{return street}
         return max(0.40,street*sample.activity(phase:phase))
     }
-    private func planOne(_ policy:V13PopulationPolicy){
+    private(set) var itineraryExpanded:UInt64=0
+    private(set) var itineraryDiscovered:UInt64=0
+    var civilianActivities:[V15CivilianActivity]{
+        V15CivilianActivity.snapshot(capture(),routes:routes)
+    }
+    private func planOne(_ policy:V13PopulationPolicy,rain:Double){
         guard !people.isEmpty else{return}
+        var goals=[Int:Int]()
+        for person in people{
+            if let goal=person.itinerary?.path.last{goals[goal,default:0]+=1}
+        }
         for k in 0..<people.count{
             let i=(itineraryOwner+k)%people.count,p=people[i]
             if routes[p.route].crossing{continue}
             if let old=p.itinerary,old.dwell>0 || (old.phase==policy.phase && (!old.path.isEmpty || tick<old.retry)){continue}
+            guard let intent=V15CivilianIntent.make(id:p.id,visits:p.visits,phase:policy.phase,rain:rain) else{continue}
             let origin=pose(p)
-            // Bounded directed graph walk. Only real reachable sidewalks
-            // may become goals; crossing and corner tracks are transit edges.
-            var queue=[p.route],parent=[p.route:-1],head=0
-            var best:Int?=nil,score = -Double.infinity
-            let angle=Double((UInt64(p.id)*37+UInt64(policy.phase)*73)%360)*Double.pi/180
-            while head<queue.count && head<128{
-                let id=queue[head];head+=1
-                let r=routes[id],gx=(r.ax+r.bx)*0.5,gz=(r.az+r.bz)*0.5
-                let dx=gx-origin.x,dz=gz-origin.z,d=hypot(dx,dz)
-                if id != p.route && r.spawnable && d>=18 && d<=160 {
-                    let alignment=(dx*cos(angle)+dz*sin(angle))/d
-                    let local=density(gx,gz,phase:policy.phase)
-                    let distanceWeight=policy.phase==0 ? 100.0:policy.phase==3 ? 30.0:60.0
-                    let value=alignment*0.4-abs(d-distanceWeight)/120 + local*0.45
-                    if value>score{best=id;score=value}
-                }
-                for n in r.links where parent[n]==nil && parent.count<256{parent[n]=id;queue.append(n)}
-            }
-            var path=[Int]()
-            if var n=best{
-                while n>=0 && path.count<64{path.append(n);n=parent[n] ?? -1}
-                if path.last==p.route{path.reverse()}else{path.removeAll()}
-            }
-            people[i].itinerary = .init(phase:policy.phase,path:path,dwell:0,retry:tick+50)
-            if !path.isEmpty{plannedTrips &+= 1}
+            let result=V15CivilianRoutePlanner.plan(
+                .init(actor:p.id,route:p.route,offset:p.s,origin:SIMD2(origin.x,origin.z),intent:intent,rain:rain),
+                routes:routes,occupiedGoals:goals,
+                landUse:{ [self] x,z in landUse?.sample(x:x,z:z) },
+                density:{ [self] x,z in density(x,z,phase:policy.phase) })
+            itineraryExpanded &+= UInt64(result.expanded)
+            itineraryDiscovered &+= UInt64(result.discovered)
+            people[i].itinerary = .init(phase:policy.phase,path:result.path,dwell:0,retry:tick+50)
+            if result.found{plannedTrips &+= 1}
             itineraryOwner=(i+1)%people.count
             return
         }
     }
-    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,hour:Double?=nil,parkedObstacles:[V13PedestrianObstacle]=[],reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
+    func advance(x:Double,z:Double,dt:Double,target:Int,playerRadius:Double=0,hour:Double?=nil,rain:Double=0,parkedObstacles:[V13PedestrianObstacle]=[],reserveCrossing:(V12PedestrianRoute)->Bool={_ in false}) {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000,dt.isFinite,dt>0 else{return}
         accumulator+=min(dt,0.1)
         while accumulator>=0.1-1e-10 {
@@ -451,10 +445,10 @@ final class V12PedestrianSimulation {
             let cap=max(0,min(Self.capacity,target))
             let demand=policy.map{$0.target(cap:cap,streetDensity:density(x,z,phase:$0.phase))} ?? cap
             scheduledTarget=demand
-            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(6.5,playerRadius)):0,policy:policy,parkedObstacles:Array(parkedObstacles.filter{$0.valid}.prefix(4)),reserveCrossing:reserveCrossing)
+            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(6.5,playerRadius)):0,policy:policy,rain:rain.isFinite ? max(0,min(1,rain)):0,parkedObstacles:Array(parkedObstacles.filter{$0.valid}.prefix(4)),reserveCrossing:reserveCrossing)
         }
     }
-    private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,parkedObstacles:[V13PedestrianObstacle],reserveCrossing:(V12PedestrianRoute)->Bool) {
+    private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,rain:Double,parkedObstacles:[V13PedestrianObstacle],reserveCrossing:(V12PedestrianRoute)->Bool) {
         tick &+= 1
         retireOutsideObserver(x:x,z:z)
         if let policy{
@@ -469,7 +463,7 @@ final class V12PedestrianSimulation {
                }){
                 people.remove(at:i);retired+=1
             }
-            planOne(policy)
+            planOne(policy,rain:rain)
         }
         // Snapshot-based avoidance; no order-dependent position reads.
         let old=people.map{pose($0)}
@@ -587,5 +581,343 @@ final class V12PedestrianSimulation {
             people.append(p);spawned+=1;added+=1;nextID &+= 1
         }
         cursor=(start+max(1,scanned))%candidates.count
+    }
+}
+
+ // MARK: - V15 bounded civilian itinerary authority
+
+/// Game-world activity profiles. These are fictional behavioral archetypes,
+/// not demographic classifications or real city population statistics.
+enum V15CivilianPurpose: Int, CaseIterable, Codable {
+    case commute
+    case errands
+    case recreation
+    case neighborhood
+    case returnHome
+    case eveningWalk
+
+    var desiredDistance: Double {
+        switch self {
+        case .commute: return 108
+        case .errands: return 56
+        case .recreation: return 82
+        case .neighborhood: return 42
+        case .returnHome: return 70
+        case .eveningWalk: return 38
+        }
+    }
+
+    var crossingCost: Double {
+        switch self {
+        case .commute: return 5
+        case .errands: return 10
+        case .recreation: return 18
+        case .neighborhood: return 20
+        case .returnHome: return 9
+        case .eveningWalk: return 22
+        }
+    }
+
+    var dwellTicks: Int {
+        switch self {
+        case .commute: return 20
+        case .errands: return 35
+        case .recreation: return 55
+        case .neighborhood: return 40
+        case .returnHome: return 45
+        case .eveningWalk: return 65
+        }
+    }
+
+    func landAffinity(_ sample: V13PopulationLandUse.Sample?) -> Double {
+        guard let sample else { return 0.5 }
+        let weights: [Double]
+        switch self {
+        case .commute: weights = [0.3, 1.0, 0.45, 0.1]
+        case .errands: weights = [0.5, 0.55, 0.8, 0.1]
+        case .recreation: weights = [1.0, 0.15, 0.5, 0.1]
+        case .neighborhood: weights = [0.6, 0.15, 1.0, 0.1]
+        case .returnHome: weights = [0.35, 0.2, 1.0, 0.1]
+        case .eveningWalk: weights = [0.85, 0.1, 0.8, 0.1]
+        }
+        let channels = [sample.park, sample.industry, sample.suburb, sample.marsh]
+        guard channels.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { return 0.5 }
+        let total = channels.reduce(0, +)
+        let weighted = zip(channels, weights).reduce(0.0) { $0 + $1.0 * $1.1 }
+        return (max(0, 1-total)*0.5 + weighted)/max(1, total)
+    }
+}
+
+struct V15CivilianIntent: Equatable {
+    let purpose: V15CivilianPurpose
+    let heading: Double
+    let desiredDistance: Double
+    let crossingPenalty: Double
+    let maxWalkingDistance: Double
+    let phase: Int
+
+    /// Hash only stable, checkpointed identity. No system RNG, wall clock,
+    /// process hash seed, or dictionary order influences a saved itinerary.
+    static func hash(_ id: UInt32, _ visits: UInt32, _ phase: Int) -> UInt64 {
+        var x = UInt64(id) &* 0x9e3779b97f4a7c15
+        x ^= UInt64(visits) &* 0xbf58476d1ce4e5b9
+        x ^= UInt64(clamping:phase) &* 0x94d049bb133111eb
+        x ^= x >> 30
+        x = x &* 0xbf58476d1ce4e5b9
+        x ^= x >> 27
+        x = x &* 0x94d049bb133111eb
+        return x ^ (x >> 31)
+    }
+
+    static func make(id: UInt32, visits: UInt32, phase: Int, rain: Double) -> Self? {
+        guard id > 0, (0...3).contains(phase), rain.isFinite, (0...1).contains(rain) else { return nil }
+        let seed = hash(id, visits/4, phase)
+        let bucket = Int(seed % 100)
+        let purpose: V15CivilianPurpose
+        switch phase {
+        case 0:
+            purpose = bucket < 65 ? .commute : bucket < 85 ? .errands : .neighborhood
+        case 1:
+            purpose = bucket < 45 ? .errands : bucket < 80 ? .recreation : .neighborhood
+        case 2:
+            purpose = bucket < 55 ? .returnHome : bucket < 80 ? .recreation : .errands
+        default:
+            purpose = bucket < 65 ? .returnHome : bucket < 85 ? .neighborhood : .eveningWalk
+        }
+        let variation = 0.85 + Double((seed >> 8) % 31)/100
+        let desired = max(20, purpose.desiredDistance * variation * (1-0.25*rain))
+        return .init(purpose: purpose,
+                     heading: Double((seed >> 20)%360)*Double.pi/180,
+                     desiredDistance: desired,
+                     crossingPenalty: purpose.crossingCost * (1+rain),
+                     maxWalkingDistance: 260 - 70*rain,
+                     phase: phase)
+    }
+
+    var valid: Bool {
+        (0...3).contains(phase) && heading.isFinite &&
+        desiredDistance.isFinite && (20...160).contains(desiredDistance) &&
+        crossingPenalty.isFinite && (0...60).contains(crossingPenalty) &&
+        maxWalkingDistance.isFinite && (120...300).contains(maxWalkingDistance)
+    }
+}
+
+/// Planner uses only admitted directed sidewalk links. It chooses a goal;
+/// the existing movement owner still controls separation, crossing leases,
+/// and actual movement. A route is never a grant to cross a street.
+enum V15CivilianRoutePlanner {
+    static let expansionLimit = 128
+    static let discoveryLimit = 256
+    static let pathLimit = 64
+
+    struct Query {
+        let actor: UInt32
+        let route: Int
+        let offset: Double
+        let origin: SIMD2<Double>
+        let intent: V15CivilianIntent
+        let rain: Double
+
+        var valid: Bool {
+            actor > 0 && route >= 0 && offset.isFinite && offset >= 0 &&
+            origin.x.isFinite && origin.y.isFinite && abs(origin.x) <= 1e6 &&
+            abs(origin.y) <= 1e6 && intent.valid && rain.isFinite &&
+            (0...1).contains(rain)
+        }
+    }
+
+    struct Result: Equatable {
+        let path: [Int]
+        let goal: Int?
+        let walkMeters: Double
+        let crossings: Int
+        let score: Double?
+        let expanded: Int
+        let discovered: Int
+
+        var found: Bool { goal != nil && path.count > 1 }
+        var valid: Bool {
+            expanded >= 0 && expanded <= expansionLimit &&
+            discovered >= expanded && discovered <= discoveryLimit &&
+            path.count <= pathLimit && Set(path).count == path.count &&
+            crossings >= 0 && walkMeters.isFinite && walkMeters >= 0 &&
+            score.map { $0.isFinite } != false &&
+            (goal == nil ? path.isEmpty : path.last == goal)
+        }
+    }
+
+    private struct Record {
+        let id: Int
+        let parent: Int?
+        let distance: Double
+        let cost: Double
+        let crossings: Int
+        let depth: Int
+    }
+
+    private struct Choice {
+        let id: Int
+        let score: Double
+        let distance: Double
+        let crossings: Int
+    }
+
+    private static func better(_ a: Record, than b: Record) -> Bool {
+        if a.cost != b.cost { return a.cost < b.cost }
+        if a.distance != b.distance { return a.distance < b.distance }
+        if a.crossings != b.crossings { return a.crossings < b.crossings }
+        if a.depth != b.depth { return a.depth < b.depth }
+        if a.id != b.id { return a.id < b.id }
+        return (a.parent ?? -1) < (b.parent ?? -1)
+    }
+
+    private static func betterGoal(_ a: Choice, than b: Choice) -> Bool {
+        if a.score != b.score { return a.score > b.score }
+        if a.crossings != b.crossings { return a.crossings < b.crossings }
+        if a.distance != b.distance { return a.distance < b.distance }
+        return a.id < b.id
+    }
+
+    private static func usable(_ r: V12PedestrianRoute) -> Bool {
+        [r.ax, r.az, r.bx, r.bz, r.length].allSatisfy { $0.isFinite } &&
+        r.length > 0 && r.length <= 10_000 && r.links.count <= 507 &&
+        abs(r.ax) <= 1e6 && abs(r.az) <= 1e6 &&
+        abs(r.bx) <= 1e6 && abs(r.bz) <= 1e6
+    }
+
+    static func plan(
+        _ q: Query,
+        routes: [V12PedestrianRoute],
+        occupiedGoals: [Int:Int],
+        landUse: (Double, Double) -> V13PopulationLandUse.Sample?,
+        density: (Double, Double) -> Double
+    ) -> Result {
+        let empty = Result(path: [], goal: nil, walkMeters: 0, crossings: 0,
+                           score: nil, expanded: 0, discovered: 0)
+        guard q.valid, routes.indices.contains(q.route), usable(routes[q.route]),
+              !routes[q.route].crossing, q.offset <= routes[q.route].length else { return empty }
+
+        // Every edge has positive cost. Settle lowest total cost first;
+        // the bounded frontier avoids a global city graph traversal.
+        let initial = Record(id: q.route, parent: nil, distance: 0,
+                             cost: 0, crossings: 0, depth: 1)
+        var best: [Int:Record] = [q.route:initial]
+        var frontier: [Int:Record] = [q.route:initial]
+        var settled = Set<Int>()
+        var choice: Choice?
+        let headingX = cos(q.intent.heading)
+        let headingZ = sin(q.intent.heading)
+
+        while settled.count < expansionLimit,
+              let current = frontier.values.min(by: { better($0, than: $1) }) {
+            frontier.removeValue(forKey:current.id)
+            guard settled.insert(current.id).inserted else { continue }
+            let r = routes[current.id]
+            let midpointX = (r.ax+r.bx)*0.5
+            let midpointZ = (r.az+r.bz)*0.5
+            let dx = midpointX-q.origin.x
+            let dz = midpointZ-q.origin.y
+            let direct = hypot(dx,dz)
+            // Record distance to entry of this segment, then its midpoint.
+            let walk = current.distance+r.length*0.5
+            if current.id != q.route, r.spawnable, !r.crossing,
+               direct >= 18, direct <= 160, walk <= q.intent.maxWalkingDistance {
+                let demand = density(midpointX,midpointZ)
+                let affinity = q.intent.purpose.landAffinity(landUse(midpointX,midpointZ))
+                let safeDemand = demand.isFinite ? min(1,max(0,demand)) : 0.5
+                let occupancy = min(12,max(0,occupiedGoals[current.id] ?? 0))
+                let heading = (dx*headingX+dz*headingZ)/direct
+                let distanceLoss = abs(walk-q.intent.desiredDistance)/120
+                let detour = max(0,walk-direct)/160
+                let crossingLoss = Double(current.crossings)*q.intent.crossingPenalty/120
+                let score = heading*0.28 + affinity*0.65 + safeDemand*0.24
+                    - distanceLoss - detour - crossingLoss - Double(occupancy)*0.18
+                let candidate = Choice(id:current.id,score:score,distance:walk,crossings:current.crossings)
+                if choice.map({ betterGoal(candidate, than:$0) }) ?? true { choice=candidate }
+            }
+            guard current.depth < pathLimit else { continue }
+            let travel = current.id == q.route ? r.length-q.offset : r.length
+            let nextDistance = current.distance+travel
+            guard nextDistance <= q.intent.maxWalkingDistance else { continue }
+            // Sorted links and total comparison make equal-cost results stable.
+            for next in Set(r.links).sorted() {
+                guard routes.indices.contains(next), !settled.contains(next),
+                      usable(routes[next]) else { continue }
+                let n = routes[next]
+                guard hypot(r.bx-n.ax,r.bz-n.az) <= 0.05 else { continue }
+                let crossing = n.crossing ? 1 : 0
+                let cost = current.cost+max(0.001,travel)+Double(crossing)*q.intent.crossingPenalty
+                let record = Record(id:next,parent:current.id,distance:nextDistance,
+                                    cost:cost,crossings:current.crossings+crossing,depth:current.depth+1)
+                if let previous=best[next] {
+                    guard better(record,than:previous) else { continue }
+                } else if best.count >= discoveryLimit { continue }
+                best[next]=record
+                frontier[next]=record
+            }
+        }
+
+        guard let choice else {
+            return .init(path:[],goal:nil,walkMeters:0,crossings:0,score:nil,
+                         expanded:settled.count,discovered:best.count)
+        }
+        var chain=[Int]()
+        var seen=Set<Int>()
+        var cursor:Int?=choice.id
+        while let id=cursor,chain.count<pathLimit,seen.insert(id).inserted {
+            chain.append(id)
+            cursor=best[id]?.parent
+        }
+        guard chain.last==q.route, cursor==nil else {
+            return .init(path:[],goal:nil,walkMeters:0,crossings:0,score:nil,
+                         expanded:settled.count,discovered:best.count)
+        }
+        return .init(path:Array(chain.reversed()),goal:choice.id,
+                     walkMeters:choice.distance,crossings:choice.crossings,score:choice.score,
+                     expanded:settled.count,discovered:best.count)
+    }
+}
+
+/// Copy-only local activity records. No additional actors, collision
+/// objects, or independent simulation clock. Active records are rebuilt
+/// from the exact saved itinerary and expire with its committed dwell.
+struct V15CivilianActivity: Equatable, Identifiable {
+    struct ID: Hashable {
+        let actor: UInt32
+        let visits: UInt32
+        let route: Int
+        let phase: Int
+    }
+
+    let id: ID
+    let purpose: V15CivilianPurpose
+    let position: SIMD2<Double>
+    let remainingTicks: Int
+
+    var valid: Bool {
+        id.actor > 0 && id.route >= 0 && (0...3).contains(id.phase) &&
+        position.x.isFinite && position.y.isFinite &&
+        abs(position.x)<=1e6 && abs(position.y)<=1e6 &&
+        (1...90).contains(remainingTicks)
+    }
+
+    static func snapshot(_ state: V12PedestrianCheckpoint,
+                         routes: [V12PedestrianRoute]) -> [Self] {
+        guard state.valid else { return [] }
+        return state.people.compactMap { p -> Self? in
+            guard let itinerary=p.itinerary, itinerary.dwell>0,
+                  itinerary.path==[p.route],routes.indices.contains(p.route),
+                  let intent=V15CivilianIntent.make(id:p.id,visits:p.visits,
+                                                   phase:itinerary.phase,rain:0) else { return nil }
+            let r=routes[p.route]
+            guard r.spawnable,!r.crossing,r.length>0,
+                  p.s>=r.length*0.5-1e-8,p.s<=r.length+1e-8 else { return nil }
+            let f=p.s/r.length
+            let result=Self(id:.init(actor:p.id,visits:p.visits,route:p.route,phase:itinerary.phase),
+                            purpose:intent.purpose,
+                            position:SIMD2(r.ax+(r.bx-r.ax)*f,r.az+(r.bz-r.az)*f),
+                            remainingTicks:itinerary.dwell)
+            return result.valid ? result:nil
+        }.sorted { $0.id.actor < $1.id.actor }
     }
 }
