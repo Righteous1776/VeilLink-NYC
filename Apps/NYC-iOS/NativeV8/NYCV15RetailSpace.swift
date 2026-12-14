@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 struct V15RetailPoint:Equatable {
     let x,z:Double
@@ -22,7 +25,7 @@ struct V15RetailRect:Equatable {
         minX-margin<other.maxX && maxX+margin>other.minX &&
         minZ-margin<other.maxZ && maxZ+margin>other.minZ
     }
-    var cgRect:CGRect{.init(x:minX,y:minZ,width:width,height:depth)}
+    var cgRect:CGRect{CGRect(x:CGFloat(minX),y:CGFloat(minZ),width:CGFloat(width),height:CGFloat(depth))}
     func expanded(_ margin:Double)->Self{
         .init(minX:minX-margin,maxX:maxX+margin,minZ:minZ-margin,maxZ:maxZ+margin)
     }
