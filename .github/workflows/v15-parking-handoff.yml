@@ -31,6 +31,13 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/ExpandedWorld
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16709189293
+          run-id: 49193798749
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/ExpandedWorldII
       - name: Verify Batch 01 packet and measure original asset envelopes
         run: |
           set -euo pipefail
@@ -41,6 +48,10 @@ jobs:
           receipt=$(sha256sum Build/ParkingSource/AEROSPACE_PREVIEW.json | cut -d' ' -f1)
           swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Tests/Native/AerospaceParkingHandoffHarness/main.swift -o /tmp/nyc-parking-handoff
           /tmp/nyc-parking-handoff "$world" Build/ParkingHandoff/asset-envelopes.json "$receipt"
+          world2=$(find Build/ExpandedWorldII -type f -name world-handoff.json)
+          test -f "$world2"
+          echo "dc226d52ff836999da81fff40bbdbef17b0ebf28c97518c2b259cbcb0e5b77e9  $world2" | sha256sum -c -
+          /tmp/nyc-parking-handoff "$world2" Build/ParkingHandoff/asset-envelopes.json "$receipt" c6cd4925fe751b1454635725384a1d0d4c364dd440b9ad3784cdc8805b1a479a
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift Tests/Native/SharedParkingMobilityHarness/main.swift -o /tmp/nyc-shared-mobility
           /tmp/nyc-shared-mobility
       - uses: actions/upload-artifact@v4
