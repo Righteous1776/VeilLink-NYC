@@ -1,0 +1,52 @@
+name: V15 regional compact real asset Swift verification (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift'
+      - 'Tests/Native/RegionalFaceRealHarness/main.swift'
+      - '.github/workflows/v15-regional-face-real-reader.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-face-${{ matrix.sector }}
+          run-id: 49311826960
+          github-token: ${{ github.token }}
+          path: Build/RegionalFace
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-${{ matrix.sector }}
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/RegionalRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - name: Verify every retained compact road page using the app's native reader
+        run: |
+          set -euo pipefail
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Tests/Native/RegionalFaceRealHarness/main.swift -o /tmp/real-regional-face
+          /tmp/real-regional-face Build/RegionalFace Build/RegionalRoads Build/RegionalMesh Build/Original/world-static.index.json ${{ matrix.sector }}

@@ -52,6 +52,31 @@ final class V15RegionalFacePack {
     }
     static let maximumPageBytes=32+16000*76
     static let maximumPageRequest=16*1024*1024
+    struct Retained:Equatable{
+        let sector:Sector
+        let revision,verification:String
+        let cells,triangles,vertices,contactCandidates,pages,bytes,sourceBytes:Int
+        var valid:Bool{
+            V15RegionalRoadPack.digestOK(revision) && V15RegionalRoadPack.digestOK(verification) &&
+                (1...576).contains(cells) && triangles>0 && vertices>0 && pages>=cells &&
+                contactCandidates>0 && contactCandidates<=triangles &&
+                bytes>0 && sourceBytes==triangles*86
+        }
+    }
+    static let retained:[Sector:Retained]=[
+        .nw:.init(sector:.nw,revision:"979aa4963443ec251aef49423d9b5126a8fc8a5b601e7855b14e62f42e682a08",
+            verification:"97d4568e3a09401262ce729139709cf25afc183967c41386979ce0fcd36e5df3",
+            cells:551,triangles:20386691,vertices:10299102,contactCandidates:12534775,pages:1535,bytes:532218216,sourceBytes:1753255426),
+        .ne:.init(sector:.ne,revision:"4729b66375aff4abbf89b8f9a37a0c5787099736cd2666edacd65619d44741c3",
+            verification:"2a3819be8a79a93c1578bbbbd57ec68a28f56f845181695251a456a839328d20",
+            cells:476,triangles:18138597,vertices:9329958,contactCandidates:11079755,pages:1381,bytes:476860904,sourceBytes:1559919342),
+        .sw:.init(sector:.sw,revision:"354e78fb23d1c4ccdeb0601ed60f29a15afa60f6c30e604e92b3d7d1406dcc91",
+            verification:"26bd215b0792949e1a88c7b2b5560a0bc48df9595c8d9851f4de5684f4e48e6a",
+            cells:551,triangles:21366325,vertices:10564705,contactCandidates:13010257,pages:1591,bytes:553206212,sourceBytes:1837503950),
+        .se:.init(sector:.se,revision:"d2f3b27a1972f85f948ec8eb03568a3601883da2e08813cd05d742ca5156b526",
+            verification:"3b629b10b08ff0ab388615b4d194636ed2cb94bea7dd2071a3a9fb10c8a48144",
+            cells:485,triangles:18209557,vertices:9170861,contactCandidates:11160014,pages:1390,bytes:474814612,sourceBytes:1566021902)
+    ]
     let sector:Sector
     let revision,sourceRevision:String
     let materialTable:[V11MaterialDescriptor]
@@ -174,6 +199,21 @@ final class V15RegionalFacePack {
         sector=source.sector;revision=expectedRevision;sourceRevision=source.revision
         materialTable=source.materialTable;cellCount=receipts.count;triangleCount=triangles
         totalPayloadBytes=bytes;totalSourceBytes=oldBytes
+    }
+    /// A real, previously verified producer can be selected only by its
+    /// exact retained identity. This does not create a world activation.
+    convenience init(retained root:URL,source:V15RegionalRoadPack,
+                     verify:((Data,String)->Bool)?=nil)throws{
+        guard let pin=Self.retained[source.sector],pin.valid,
+              source.revision==source.sector.pin else{throw Invalid.identity}
+        try self.init(root:root,source:source,expectedRevision:pin.revision,
+                      expectedVerification:pin.verification,verify:verify)
+        let all=receipts.values
+        guard cellCount==pin.cells,triangleCount==pin.triangles,
+              totalPayloadBytes==pin.bytes,totalSourceBytes==pin.sourceBytes,
+              all.reduce(0,{$0+$1.vertices})==pin.vertices,
+              all.reduce(0,{$0+$1.contactCandidates})==pin.contactCandidates,
+              all.reduce(0,{$0+$1.pageCount})==pin.pages else{throw Invalid.identity}
     }
     func receipt(_ key:Key)->Receipt?{receipts[key]}
     var keys:[Key]{receipts.keys.sorted{a,b in a.x==b.x ? a.z<b.z:a.x<b.x}}

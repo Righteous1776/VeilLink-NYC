@@ -16,3 +16,8 @@ This is a newly introduced, equal-weight implementation checklist derived from V
 | 10 | Full-world compatibility, offline integration, source completeness and coherent candidate activation contract | Open | Open | Legacy save migration, remaining unclassified layers/held terrain, cross-batch authority and default activation not qualified |
 
 Implementation milestone coverage reconstructed under this fixed checklist: 4/10 before (40%), 6/10 after (60%), +20 percentage points. Independently verified milestone coverage (source/geometry/asset or scoped core, not end-to-end release): 4/10 before (40%), 5/10 after (50%), +10 points while the real foundation producer/verification remains pending. Reconcile later results against these same rows; never count a submitted or queued task as verified. Row 04 is implementation credit only, not real asset or runtime credit. Keep the complete Owner scope and do not substitute this checklist for device or release evidence.
+
+
+## Regional rendering increment — 2026-12-14
+
+The fixed implementation checklist is unchanged at 6/10 (60%); no new whole milestone is claimed. Row 04's real producer and independent verifier now passed, run 49306816803, yielding 5385 groups, 13133 original components, 1771 cells, 1889963 candidate foundation triangles, 17173 ground and 19918 air membership records. Independently verified milestone coverage therefore advances from 50% to 60%. Row 07 is still open: the regional road codec, reader and Metal staging are useful intermediate work, not an installed composed city or continuous traversal. Original implementation percentage is not a release percentage. No IPA.

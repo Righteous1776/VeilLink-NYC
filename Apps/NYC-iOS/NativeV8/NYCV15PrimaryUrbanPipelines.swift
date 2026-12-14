@@ -13,6 +13,7 @@ final class V15PrimaryUrbanPipelines{
     private let shadowRoad,shadowRaw,shadow16,shadow32:MTLRenderPipelineState
     let materialTable:MTLBuffer
     let materialCount:Int
+    private let materialDescriptors:[V11MaterialDescriptor]
     var tableBytes:Int{V15MetalBufferCharge.bytes(materialTable)}
 
     init(device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
@@ -49,7 +50,7 @@ final class V15PrimaryUrbanPipelines{
                   guard let base=p.baseAddress else{return nil}
                   return device.makeBuffer(bytes:base,length:bytes,options:.storageModeShared)
               }) else{throw Invalid.allocation}
-        materialTable=buffer;materialCount=materials.count
+        materialTable=buffer;materialCount=materials.count;materialDescriptors=materials
     }
     private func uniforms(_ encoder:MTLRenderCommandEncoder,id:V8CellID,
                           params:SIMD4<Float>,mode:SIMD4<Float>){
@@ -63,21 +64,38 @@ final class V15PrimaryUrbanPipelines{
     /// material table must belong to the same pinned complete manifest.
     func drawRoad(_ geometry:V15FaceRoadGPU,encoder:MTLRenderCommandEncoder,
                   params:SIMD4<Float>,mode:SIMD4<Float>)throws->Int{
-        guard geometry.receipt.pageCount==geometry.pages.count,!geometry.pages.isEmpty,
-              geometry.pages.reduce(0,{$0+$1.triangles})==geometry.receipt.triangles else{throw Invalid.identity}
+        try drawRoadPages(geometry.pages,id:geometry.receipt.id,triangles:geometry.receipt.triangles,
+                          pageCount:geometry.receipt.pageCount,encoder:encoder,params:params,mode:mode)
+    }
+    /// A regional visual candidate uses exactly the same material table,
+    /// HDR shader, environment bindings, and source per-face attributes.
+    /// This overload does not alter simulation or authorize a live cell.
+    func drawRegionalRoad(_ geometry:V15RegionalFaceGPU,encoder:MTLRenderCommandEncoder,
+                          params:SIMD4<Float>,mode:SIMD4<Float>)throws->Int{
+        guard geometry.materials==materialDescriptors else{throw Invalid.material}
+        return try drawRoadPages(geometry.pages,id:geometry.id,triangles:geometry.receipt.triangles,
+            pageCount:geometry.receipt.pageCount,encoder:encoder,params:params,mode:mode)
+    }
+    private func drawRoadPages(_ pages:[V15FaceRoadGPU.Page],id:V8CellID,triangles:Int,pageCount:Int,
+                               encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>)throws->Int{
+        guard pageCount==pages.count,!pages.isEmpty,
+              pages.reduce(0,{$0+$1.triangles})==triangles else{throw Invalid.identity}
+        guard pages.allSatisfy({p in
+            p.triangles>0 && p.vertices.length>0 && p.vertices.length%20==0 &&
+                p.indices.length==p.triangles*6 && p.materials.length==p.triangles*2 &&
+                p.faces.length==p.triangles*8
+        }) else{throw Invalid.identity}
         encoder.setRenderPipelineState(road)
-        uniforms(encoder,id:geometry.receipt.id,params:params,mode:mode)
+        uniforms(encoder,id:id,params:params,mode:mode)
         encoder.setFragmentBuffer(materialTable,offset:0,index:8)
-        for p in geometry.pages{
-            guard p.triangles>0,p.indices.length==p.triangles*6,
-                  p.materials.length==p.triangles*2,p.faces.length==p.triangles*8 else{throw Invalid.identity}
+        for p in pages{
             encoder.setVertexBuffer(p.vertices,offset:0,index:0)
             encoder.setVertexBuffer(p.indices,offset:0,index:4)
             encoder.setVertexBuffer(p.materials,offset:0,index:5)
             encoder.setVertexBuffer(p.faces,offset:0,index:6)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.triangles*3)
         }
-        return geometry.receipt.triangles
+        return triangles
     }
     /// Visual-only road paint. The final receipt gives a 12 mm clearance;
     /// no extra shader bias, terrain changes or shadow caster is introduced.
@@ -151,18 +169,30 @@ final class V15PrimaryUrbanPipelines{
     /// immutable compact vertices and indices as the color pass.
     func drawRoadShadow(_ geometry:V15FaceRoadGPU,encoder:MTLRenderCommandEncoder,
                         params:SIMD4<Float>,environment:V9Environment)throws->Int{
-        guard geometry.receipt.pageCount==geometry.pages.count,!geometry.pages.isEmpty,
-              geometry.pages.reduce(0,{$0+$1.triangles})==geometry.receipt.triangles else{throw Invalid.identity}
+        try drawRoadShadowPages(geometry.pages,id:geometry.receipt.id,triangles:geometry.receipt.triangles,
+            pageCount:geometry.receipt.pageCount,encoder:encoder,params:params,environment:environment)
+    }
+    func drawRegionalRoadShadow(_ geometry:V15RegionalFaceGPU,encoder:MTLRenderCommandEncoder,
+                                params:SIMD4<Float>,environment:V9Environment)throws->Int{
+        guard geometry.materials==materialDescriptors else{throw Invalid.material}
+        return try drawRoadShadowPages(geometry.pages,id:geometry.id,triangles:geometry.receipt.triangles,
+            pageCount:geometry.receipt.pageCount,encoder:encoder,params:params,environment:environment)
+    }
+    private func drawRoadShadowPages(_ pages:[V15FaceRoadGPU.Page],id:V8CellID,triangles:Int,pageCount:Int,
+                                     encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,
+                                     environment:V9Environment)throws->Int{
+        guard pageCount==pages.count,!pages.isEmpty,
+              pages.reduce(0,{$0+$1.triangles})==triangles,
+              pages.allSatisfy({p in p.triangles>0 && p.indices.length==p.triangles*6 &&
+                p.vertices.length>0 && p.vertices.length%20==0}) else{throw Invalid.identity}
         encoder.setRenderPipelineState(shadowRoad)
-        shadowUniforms(encoder,id:geometry.receipt.id,params:params,environment:environment)
-        for p in geometry.pages{
-            guard p.triangles>0,p.indices.length==p.triangles*6,
-                  p.vertices.length>0,p.vertices.length%20==0 else{throw Invalid.identity}
+        shadowUniforms(encoder,id:id,params:params,environment:environment)
+        for p in pages{
             encoder.setVertexBuffer(p.vertices,offset:0,index:0)
             encoder.setVertexBuffer(p.indices,offset:0,index:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:p.triangles*3)
         }
-        return geometry.receipt.triangles
+        return triangles
     }
     func drawFlatShadow(_ geometry:V15FlatLayerGPU,encoder:MTLRenderCommandEncoder,
                         params:SIMD4<Float>,environment:V9Environment,
