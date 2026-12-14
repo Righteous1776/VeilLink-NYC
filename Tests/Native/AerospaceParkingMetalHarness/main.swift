@@ -90,3 +90,41 @@ let occupied=V15ParkingDisplay(slot:slot,availability:.occupied(.init(slotID:slo
 let occupiedSnapshot=V15ParkingSceneSnapshot(world:world,display:[occupied],candidateDrawSlots:[slot.id],sharedHeadroom:16*1024*1024)
 check(occupiedSnapshot.wanted(resident:[cell],originX:780,originZ:780).isEmpty,"owned instance excluded")
 print("V15_PARKING_WORLD_RENDER_CONTRACT PASS")
+
+var owner=try V15ParkingOwnerSession(catalog:.init(schema:1,worldRevision:revision,slots:[slot]),world:world)
+func access(_ scope:UInt64,_ tick:UInt64,_ visible:Set<String>=[slot.id],_ residents:Set<V15ParkingCell>=[cell],_ clearance:Set<String>=[slot.id])->V15ParkingOwnerAccess {
+    .init(world:world,scope:scope,tick:tick,gameSeconds:Double(tick),resident:residents,
+          drawable:[slot.id],confirmedVisible:visible,clearance:clearance,sharedHeadroom:16*1024*1024)
+}
+func visitor(_ tick:UInt64)->V15ParkingVisitor {
+    .init(epoch:world.epoch,frame:tick,position:point,onFoot:true,outdoors:true,gameSeconds:Double(tick))
+}
+func receipt(_ tick:UInt64,_ generation:UInt64=1)->V15ParkingRendered {
+    .init(slotID:slot.id,epoch:world.epoch,frame:tick,worldRevision:revision,originalModel:true,generation:generation)
+}
+let initial=try owner.step(access:access(1,1),visitor:visitor(1),completions:[receipt(1)])
+check(initial.hints.isEmpty && initial.acceptedCompletions==0,"new scope refuses old reply")
+let confirmed=try owner.step(access:access(1,2),visitor:visitor(2),completions:[receipt(2)])
+check(confirmed.hints.count==1 && confirmed.acceptedCompletions==1,"context hint with current presentation")
+let noClearance=try owner.step(access:access(1,3,[slot.id],[cell],[]),visitor:visitor(3),completions:[])
+check(noClearance.hints.isEmpty,"clearance removed")
+let invisible=try owner.step(access:access(1,4,[]),visitor:visitor(4),completions:[receipt(4)])
+check(invisible.hints.isEmpty && invisible.acceptedCompletions==0,"not visible")
+let reappear=try owner.step(access:access(1,5),visitor:visitor(5),completions:[])
+check(reappear.hints.isEmpty,"new proof required")
+let unloaded=try owner.step(access:access(1,6,[slot.id],[]),visitor:visitor(6),completions:[receipt(6)])
+check(unloaded.scene.candidateDrawSlots.isEmpty && unloaded.hints.isEmpty,"unloaded")
+owner.suspend()
+let late=try owner.step(access:access(1,7),visitor:visitor(7),completions:[receipt(6)])
+check(late.hints.isEmpty,"suspended frame fence")
+let fresh=try owner.step(access:access(1,8),visitor:visitor(8),completions:[receipt(8)])
+check(fresh.hints.count==1,"fresh frame after suspension")
+let nextScope=try owner.step(access:access(2,9),visitor:visitor(9),completions:[receipt(8)])
+check(nextScope.hints.isEmpty,"scope transition")
+do{_=try owner.step(access:access(1,10),visitor:visitor(10),completions:[]);fatalError("old scope accepted")}
+catch V15ParkingOwnerSession.Fault.staleScope{}
+let expired=try owner.step(access:access(2,200),visitor:visitor(200),completions:[receipt(10)])
+check(expired.hints.isEmpty,"expired completion")
+let future=try owner.step(access:access(2,201),visitor:visitor(201),completions:[receipt(202)])
+check(future.hints.isEmpty,"future completion")
+print("V15_PARKING_OWNER_SESSION PASS")
