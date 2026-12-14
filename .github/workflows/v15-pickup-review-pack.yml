@@ -1,0 +1,42 @@
+name: V15 Pickup Full Resolution Review Pack
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-pickup-review-pack.yml'
+      - 'Tools/CI/stage-v15-pickup-review.py'
+      - 'Tests/Native/PickupReviewPackHarness/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V15-Pickup-Donor-Graft-Review
+          path: Build/GraftReview
+          run-id: 49116991649
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V15-Transport-GPU-Extended
+          path: Build/ExtendedGPU
+          run-id: 49115942310
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Stage exact candidate and full original GPU blocks
+        run: python3 Tools/CI/stage-v15-pickup-review.py Build/GraftReview/PickupGraftExact Build/ExtendedGPU Build/PickupReviewPack
+      - name: Verify exact provenance, wheel rig and intact headroom
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/PickupReviewPackHarness/main.swift -o /tmp/pickup-review-pack
+          /tmp/pickup-review-pack Build/PickupReviewPack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Pickup-Intact-Review-Pack
+          path: Build/PickupReviewPack/
+          if-no-files-found: error
+          retention-days: 7
