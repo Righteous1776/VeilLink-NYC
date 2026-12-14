@@ -3,13 +3,23 @@ import Foundation
 /// Historical receipt of an actual completed civilian exploration.
 /// Sequence is the committing save revision, not a wall-clock claim.
 struct V15TourCompletion:Codable,Equatable,Identifiable {
+    static let capacity=48
     let id:String
     let title:String
     let revision:UInt64
     let stopCount:Int
     let awarded:Int
+    static func boundedTitle(_ value:String)->String{
+        var result=""
+        for scalar in value.unicodeScalars{
+            let part=String(scalar)
+            guard result.utf8.count+part.utf8.count<=192 else{break}
+            result+=part
+        }
+        return result
+    }
     var valid:Bool{
-        V15ActivityRules.token(id) && !title.isEmpty && title.utf8.count<=768 &&
+        V15ActivityRules.token(id) && !title.isEmpty && title.utf8.count<=192 &&
         (1...1_000_000_000).contains(revision) && (1...16).contains(stopCount) &&
         (0...500).contains(awarded)
     }
@@ -56,7 +66,7 @@ struct V15PlayProfile: Codable, Equatable {
 
     private var historyValid:Bool{
         let rows=tourHistory ?? []
-        guard rows.count<=V15ActivityRules.maxCompleted,
+        guard rows.count<=V15TourCompletion.capacity,
               Set(rows.map(\.id)).count==rows.count,
               Set(rows.map(\.revision)).count==rows.count,
               rows.allSatisfy({$0.valid && $0.revision<=revision && activity.completed.contains($0.id)}),
@@ -65,7 +75,7 @@ struct V15PlayProfile: Codable, Equatable {
         return rows.reduce(0){$0+$1.awarded}<=lifetimeEarned
     }
     var recordedTours:[V15TourCompletion]{Array((tourHistory ?? []).reversed())}
-    var legacyCompletedCount:Int{max(0,activity.completed.count-(tourHistory?.count ?? 0))}
+    var unrecordedCompletedCount:Int{max(0,activity.completed.count-(tourHistory?.count ?? 0))}
     var recordedTourCredits:Int{(tourHistory ?? []).reduce(0){$0+$1.awarded}}
 
     private var activeDefinitionValid:Bool{
