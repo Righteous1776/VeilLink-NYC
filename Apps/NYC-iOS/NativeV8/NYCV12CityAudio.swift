@@ -26,6 +26,10 @@ final class V12CityAudio {
     private var rotor:Voice?
     private var beds:[AVAudioPlayerNode]=[]
     private var foot:AVAudioPlayerNode?
+    private var activityNode:AVAudioPlayerNode?
+    private var activityBuffers:[V15ActivityCue:AVAudioPCMBuffer]=[:]
+    private var activityMailbox=V15ActivityCueMailbox()
+    private var activityScheduled=false
     private var musicNode:AVAudioPlayerNode?
     private var authoredMusic:[AVAudioPlayer]=[]
     private var fieldAudio:[AVAudioPlayer]=[]
@@ -47,7 +51,7 @@ final class V12CityAudio {
             self.queue.async{[weak self] in
                 guard let self else{return}
                 self.interrupted = !ended || options & AVAudioSession.InterruptionOptions.shouldResume.rawValue == 0
-                self.lock.lock();self.exchange.discard();self.lock.unlock()
+                self.lock.lock();self.exchange.discard();self.activityMailbox.discard();self.lock.unlock()
                 if self.interrupted {self.teardown()}
                 else if self.isWanted {self.failed=false;self.startIfNeeded()}
                 self.publishDeviceAudio()
@@ -87,6 +91,7 @@ final class V12CityAudio {
         lock.lock()
         guard !retired else{lock.unlock();return}
         let changed=exchange.setActive(desired,epoch:epoch)
+        if changed{activityMailbox.discard()}
         lock.unlock()
         guard changed else{return}
         queue.async{[weak self] in
@@ -112,8 +117,29 @@ final class V12CityAudio {
         scheduled=true;lock.unlock()
         queue.async{[weak self] in self?.drain()}
     }
+    func submitActivityCue(_ cue:V15ActivityCueReceipt){
+        guard journal.accepts(cue.epoch) else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        guard !retired,exchange.active,activityMailbox.offer(cue,now:now,epoch:exchange.epoch) else{lock.unlock();return}
+        guard !activityScheduled else{lock.unlock();return}
+        activityScheduled=true;lock.unlock()
+        queue.async{[weak self] in self?.drainActivityCue()}
+    }
+    private func drainActivityCue(){
+        lock.lock()
+        let cue=activityMailbox.take(now:ProcessInfo.processInfo.systemUptime,epoch:exchange.epoch,eligible:exchange.active && !retired)
+        activityScheduled=false;lock.unlock()
+        guard !interrupted,let cue,journal.accepts(cue.epoch),isWanted,
+              engine?.isRunning==true,let activityNode,let buffer=activityBuffers[cue.cue] else{return}
+        let gain=V14AudioPreferences.effects
+        guard gain>0 else{return}
+        activityNode.volume=gain*0.48
+        activityNode.scheduleBuffer(buffer,at:nil,options:.interrupts,completionHandler:nil)
+        if !activityNode.isPlaying{activityNode.play()}
+    }
     func retire(epoch:UInt64){
-        lock.lock();retired=true;_ = exchange.setActive(false,epoch:epoch);exchange.discard();lock.unlock()
+        lock.lock();retired=true;_ = exchange.setActive(false,epoch:epoch);exchange.discard();activityMailbox.discard();lock.unlock()
         queue.async{[self] in
             teardown()
             _ = journal.acknowledgeRetirement(.audio,epoch:epoch)
@@ -242,6 +268,7 @@ final class V12CityAudio {
         cafeAmbience?.stop();cafeAmbience=nil
         for p in authoredMusic+fieldAudio{p.stop()}
         authoredMusic=[];fieldAudio=[];selectedMusic=nil;activeField=nil;lastZone=nil
+        activityNode?.stop();activityNode=nil;activityBuffers=[:]
         engine?.stop();engine=nil;environment=nil;motors=[];sourceBuffers=[:];player=nil;rotor=nil;beds=[];foot=nil;footBuffer=nil;musicNode=nil
         publishDeviceAudio()
     }
@@ -314,6 +341,15 @@ final class V12CityAudio {
             music.volume=0;music.scheduleBuffer(buffers[.music]!,at:nil,options:.loops,completionHandler:nil);musicNode=music
             let foot=AVAudioPlayerNode();graph.attach(foot);graph.connect(foot,to:graph.mainMixerNode,format:format)
             self.foot=foot;footBuffer=buffers[.footstep]
+            let activity=AVAudioPlayerNode();graph.attach(activity);graph.connect(activity,to:graph.mainMixerNode,format:format)
+            for cue in V15ActivityCue.allCases{
+                let samples=cue.samples()
+                guard let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(samples.count)),let channel=buffer.floatChannelData?[0] else{continue}
+                buffer.frameLength=AVAudioFrameCount(samples.count)
+                samples.withUnsafeBufferPointer{if let p=$0.baseAddress{channel.update(from:p,count:$0.count)}}
+                activityBuffers[cue]=buffer
+            }
+            activityNode=activity
             graph.mainMixerNode.outputVolume=0.55
             configureSpatial(env)
             graph.prepare();try graph.start()
