@@ -20,6 +20,10 @@ on:
       - 'Tests/Native/CheckpointV3Harness/**'
       - 'Apps/NYC-iOS/NativeV8/NYCV12SimulationHost.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Rig*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Walker*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15AnimationGraph.swift'
+      - 'Tools/CI/verify-v15-walker-pack.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Retail*'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Indoor*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV14EnvironmentModel.swift'
@@ -83,6 +87,18 @@ jobs:
           path: Build/NativeWorld/V15ParkingMetal
       - name: Verify staged parking Metal inventory
         run: python3 Tools/CI/verify-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
+      - name: Stage verified original walker local-rig pack
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16752101676
+          run-id: 49289770676
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld/V15Walker
+      - name: Verify exact walker source inventory
+        run: |
+          python3 Tools/CI/verify-v15-walker-pack.py Build/NativeWorld/V15Walker --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerBefore.json
+          echo "fce06d15804dbc93b2f6d171c2a9b9b806b9c0d21a0789f37f29c89760e31bfc  Build/WalkerBefore.json" | shasum -a 256 -c -
       - name: Reuse qualified V15 road runtime artifact when retained
         id: road-runtime
         continue-on-error: true
@@ -111,6 +127,10 @@ jobs:
           python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospaceExhibits exhibits
       - name: Verify actual simulator app parking resource membership
         run: python3 Tools/CI/verify-v15-parking-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15ParkingMetal
+      - name: Verify walker membership in actual Apple simulator app
+        run: |
+          python3 Tools/CI/verify-v15-walker-pack.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15Walker --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerAfter.json
+          cmp Build/WalkerBefore.json Build/WalkerAfter.json
       - name: Verify actual simulator app resource membership
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
