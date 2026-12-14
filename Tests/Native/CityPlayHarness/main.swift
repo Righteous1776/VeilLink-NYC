@@ -286,3 +286,49 @@ do {
     check(recovered.profile==lastGood,"last good profile restorable")
 }
 print("V15 integrated city credits and retail persistence passed")
+
+do {
+    let routeURL=root.appendingPathComponent("expanded-route.json")
+    let old=try V15PlayRuntime(catalog:catalog,store:.init(url:routeURL))
+    _=try old.beginTour(multi.id)
+    let progress=try old.observe(sample(1,point:multi.landmarks[0]),paused:false,blocked:false)
+    check(progress == .stopReached(1),"migration fixture progress")
+    check(old.profile.activeDefinition==multi.definition,"exact witness persisted")
+    let expanded=try V15PlayCatalog(landmarks:landmarks+[.init(id:"zzz-new",x:12000,z:12000)])
+    check(expanded.signature != catalog.signature,"additive catalog signature changed")
+    check(expanded.tour(multi.id)?.definition==multi.definition,"unchanged active definition")
+    let migrated=try V15PlayRuntime(catalog:expanded,store:.init(url:routeURL))
+    check(migrated.profile.catalogSignature==expanded.signature,"updated catalog signature")
+    check(migrated.profile.activity==old.profile.activity && migrated.profile.visits==old.profile.visits,
+          "preserved progress and credits")
+    check(migrated.profile.revision==old.profile.revision+1,"one migration revision")
+    let bytes=try Data(contentsOf:routeURL)
+    let reopened=try V15PlayRuntime(catalog:expanded,store:.init(url:routeURL))
+    check(reopened.profile==migrated.profile && (try! Data(contentsOf:routeURL))==bytes,"idempotent migration")
+    _=try reopened.cancelTour()
+    check(reopened.profile.activeDefinition==nil,"cancel clears witness")
+    // A legacy active route without evidence remains protected across
+    // an unknown catalog; loading against its exact original catalog
+    // first can bind the definition safely.
+    let legacyURL=root.appendingPathComponent("legacy-active-route.json")
+    var legacyProfile=old.profile
+    legacyProfile.activeDefinition=nil
+    let legacyData=try JSONEncoder().encode(legacyProfile)
+    try legacyData.write(to:legacyURL)
+    let protected=V15PlayStore(url:legacyURL)
+    expect(.incompatibleActivity){_=try protected.load(catalog:expanded)}
+    check(protected.isProtected && (try! Data(contentsOf:legacyURL))==legacyData,"unknown legacy preserved")
+    let bound=try V15PlayStore(url:legacyURL).load(catalog:catalog)
+    check(bound.activeDefinition==multi.definition,"legacy binds only exact catalog")
+    let rebound=try V15PlayStore(url:legacyURL).load(catalog:expanded)
+    check(rebound.activity==old.profile.activity,"bound legacy preserves route")
+    var bad=old.profile
+    let definition=multi.definition
+    bad.activeDefinition = .init(id:definition.id,kind:definition.kind,points:definition.points,reward:definition.reward+1)
+    let badURL=root.appendingPathComponent("changed-reward.json")
+    let badBytes=try JSONEncoder().encode(bad)
+    try badBytes.write(to:badURL)
+    expect(.incompatibleActivity){_=try V15PlayStore(url:badURL).load(catalog:catalog)}
+    check((try! Data(contentsOf:badURL))==badBytes,"changed definition protected")
+}
+print("V15_CITY_PLAY_CATALOG_MIGRATION PASS")
