@@ -555,3 +555,31 @@ do{
           recovered.profile.activity==original.activity,"repeat recovery retains original history")
 }
 print("V15_CITY_PLAY_REPEAT_TOUR PASS")
+
+do{
+    var gate=V15PlayFeedbackGate()
+    func sample(_ event:V15PlayEvent,_ epoch:UInt64,_ frame:UInt64,_ revision:UInt64,_ time:Double)->V15PlayFeedback{
+        .init(event:event,epoch:epoch,frame:frame,revision:revision,observedAt:time)
+    }
+    let stop=sample(.stopReached(1),1,10,2,10)
+    check(stop.valid && stop.duration==1.8,"stop timing")
+    check(stop.opacity(now:10)==0 && stop.opacity(now:10.14)>0.99,"smooth entry")
+    check(stop.opacity(now:11.7)<0.5 && stop.opacity(now:11.9)==0,"automatic expiry")
+    check(gate.offer(stop,scope:1,now:10),"qualified visual receipt")
+    check(gate.visible(now:10.2,scope:1,eligible:true)==stop,"visible feedback")
+    check(gate.visible(now:10.2,scope:1,eligible:false)==nil,"modal hidden")
+    check(gate.visible(now:10.2,scope:2,eligible:true)==nil,"old scope hidden")
+    check(!gate.offer(stop,scope:1,now:10.1),"duplicate rejected")
+    let done=sample(.tourCompleted(80),1,11,3,10.2)
+    check(gate.offer(done,scope:1,now:10.2),"new completion replaces stop")
+    check(gate.visible(now:10.5,scope:1,eligible:true)==done,"completion visible")
+    check(!gate.offer(sample(.replayCompleted,1,12,3,10.3),scope:1,now:10.3),"duplicate revision")
+    gate.clear()
+    check(gate.current==nil && !gate.offer(done,scope:1,now:10.3),"clear retains replay fence")
+    check(!gate.offer(sample(.tourCompleted(501),1,12,4,10.4),scope:1,now:10.4),"invalid award")
+    check(!gate.offer(sample(.tourStarted,1,12,4,10.4),scope:1,now:10.4),"not a completion")
+    check(!gate.offer(sample(.replayCompleted,2,1,4,10.4),scope:2,now:11),"late")
+    check(gate.offer(sample(.replayCompleted,2,1,4,11),scope:2,now:11),"new scope")
+    check(gate.visible(now:14,scope:2,eligible:true)==nil,"expired completion")
+}
+print("V15_CITY_PLAY_FEEDBACK PASS")
