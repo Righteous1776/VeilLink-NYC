@@ -260,6 +260,7 @@ func rejectRestore(_ invalid:V15RailGameSave,label:String)throws{
         fatalError("accepted invalid receipt: "+label)
     }catch V15RailDistrictFault.incompatible{
     }catch V15RailDistrictFault.invalidPassenger{
+    }catch V15RailFault.invalidCheckpoint{
     }
     check(finalResume.save==accepted,"atomic invalid receipt: "+label)
 }
