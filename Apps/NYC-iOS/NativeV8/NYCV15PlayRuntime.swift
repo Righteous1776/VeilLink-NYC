@@ -260,11 +260,19 @@ final class V15PlayRuntime {
         try commit(next)
     }
     func recoverCare(_ sample:V15CareObservation,now:Double,epoch:UInt64)throws->V15PlayEvent?{
-        guard epoch>closedEpoch,careAdmission.accept(sample,now:now,currentEpoch:epoch,eligible:true) else{return nil}
+        guard epoch>closedEpoch else{return nil}
+        var admission=careAdmission
+        guard admission.accept(sample,now:now,currentEpoch:epoch,eligible:true) else{return nil}
         var next=profile
         let old=next.activity.wellbeing.hp
-        guard next.activity.wellbeing.recover(V15CareAccess.recovery) else{return nil}
+        guard next.activity.wellbeing.recover(V15CareAccess.recovery) else{
+            careAdmission=admission
+            return nil
+        }
+        // Consume a recovery receipt only after the authoritative profile
+        // write. A failed disk write can be retried while the receipt is fresh.
         try commit(next)
+        careAdmission=admission
         return .careRecovered(next.activity.wellbeing.hp-old)
     }
     func claimLodgingRest(_ id:String)throws->V15PlayEvent?{

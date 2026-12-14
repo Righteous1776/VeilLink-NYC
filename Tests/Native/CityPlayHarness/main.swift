@@ -661,3 +661,59 @@ do{
     check(blocked.profile==before && blocked.snapshot.requiresRestart,"atomic restart failure")
 }
 print("V15_CITY_PLAY_HP_RESTART PASS")
+
+do {
+    let directory=FileManager.default.temporaryDirectory
+        .appendingPathComponent("v15-care-commit-"+UUID().uuidString,isDirectory:true)
+    let url=directory.appendingPathComponent("CityPlay.json")
+    defer{try? FileManager.default.removeItem(at:directory)}
+    let store=V15PlayStore(url:url)
+    var initial=V15PlayProfile(catalog:catalog)
+    check(initial.activity.wellbeing.applyStatus(60),"care fixture")
+    try store.save(initial,catalog:catalog)
+    let player=try V15PlayRuntime(catalog:catalog,store:store)
+    func receipt(_ epoch:UInt64,_ frame:UInt64,_ time:Double=10)->V15CareObservation{
+        .init(epoch:epoch,frame:frame,room:0,layout:15,
+              x:V15CareAccess.approachX,z:V15CareAccess.approachZ,observedAt:time)
+    }
+    let saved=try Data(contentsOf:url)
+    let sample=receipt(1,1)
+    check(sample.valid,"qualified care fixture")
+    let expired=try player.recoverCare(sample,now:12,epoch:1)
+    check(expired==nil && player.profile==initial,"expired care receipt")
+    let foreign=try player.recoverCare(sample,now:10,epoch:2)
+    check(foreign==nil && player.profile==initial,"foreign care receipt")
+    try FileManager.default.removeItem(at:directory)
+    try Data([1]).write(to:directory)
+    do{
+        _=try player.recoverCare(sample,now:10,epoch:1)
+        fatalError("failed care write published")
+    }catch{}
+    check(player.profile==initial,"failed atomic write preserves profile")
+    try FileManager.default.removeItem(at:directory)
+    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    try saved.write(to:url)
+    let retried=try player.recoverCare(sample,now:10.5,epoch:1)
+    check(retried == .careRecovered(25),"fresh recovery receipt retry")
+    check(player.profile.activity.wellbeing.hp==65,"one recovery applied")
+    check(player.profile.revision==initial.revision+1,"exactly one committed recovery")
+    let committed=player.profile
+    let replay=try player.recoverCare(sample,now:10.5,epoch:1)
+    check(replay==nil && player.profile==committed,"successful receipt consumed")
+    player.invalidateScene(epoch:1)
+    let retired=try player.recoverCare(receipt(1,2),now:10,epoch:1)
+    check(retired==nil && player.profile==committed,"retired scene rejected")
+    let fresh=try player.recoverCare(receipt(2,1),now:10,epoch:2)
+    check(fresh == .careRecovered(25),"fresh scene may recover")
+    check(player.profile.activity.wellbeing.hp==90,"recovery remains bounded")
+    let final=try player.recoverCare(receipt(2,2),now:10,epoch:2)
+    check(final == .careRecovered(10),"clamped final recovery")
+    let full=player.profile
+    let noOp=try player.recoverCare(receipt(2,3),now:10,epoch:2)
+    check(noOp==nil && player.profile==full,"full HP no-op")
+    let reopened=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    check(reopened.profile==full,"committed recovery survives reopen")
+    check(reopened.profile.balance==initial.balance && reopened.profile.visits==initial.visits &&
+          reopened.profile.tourHistory==initial.tourHistory,"recovery preserves unrelated state")
+}
+print("V15_CITY_PLAY_CARE_ATOMIC_RECEIPT PASS")
