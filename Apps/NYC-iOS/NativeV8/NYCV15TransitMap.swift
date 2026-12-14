@@ -156,6 +156,8 @@ struct V15CivilianAreaHUD:View{
     let select:(Int)->Void
     @State private var expanded=false
     @State private var sort:V15CivilianAreaObservation.Sort = .nearest
+    @State private var showEvents=false
+    @State private var eventFilter:V15CivilianEventJournal.Reason?=nil
 
     private func tr(_ en:String,_ zh:String)->String{chinese ? zh:en}
 
@@ -200,15 +202,24 @@ struct V15CivilianAreaHUD:View{
                 }.buttonStyle(.plain)
                     .accessibilityIdentifier("nyc.v15.civilian.open")
                 if expanded{
-                    Picker(tr("Sort","排序"),selection:$sort){
-                        Text(tr("Near","附近")).tag(V15CivilianAreaObservation.Sort.nearest)
-                        Text(tr("Active","活动")).tag(V15CivilianAreaObservation.Sort.active)
-                        Text(tr("Inbound","前往")).tag(V15CivilianAreaObservation.Sort.approaching)
+                    Picker(tr("View","视图"),selection:$showEvents){
+                        Text(tr("Areas","区域")).tag(false)
+                        Text(tr("Events","事件")).tag(true)
                     }.pickerStyle(.segmented)
+                    if !showEvents{
+                        Picker(tr("Sort","排序"),selection:$sort){
+                            Text(tr("Near","附近")).tag(V15CivilianAreaObservation.Sort.nearest)
+                            Text(tr("Active","活动")).tag(V15CivilianAreaObservation.Sort.active)
+                            Text(tr("Inbound","前往")).tag(V15CivilianAreaObservation.Sort.approaching)
+                        }.pickerStyle(.segmented)
+                    }
                     ScrollView{
                         VStack(alignment:.leading,spacing:5){
-                            census
-                            ForEach(rows){row in area(row)}
+                            if showEvents{events}
+                            else{
+                                census
+                                ForEach(rows){row in area(row)}
+                            }
                             Text(tr("Observed sidewalk areas · fictional activity",
                                     "已观测人行道区域 · 虚构游戏活动"))
                                 .font(.system(size:9)).foregroundColor(.white.opacity(0.65))
@@ -217,6 +228,9 @@ struct V15CivilianAreaHUD:View{
                 }else if let row=rows.first{
                     Text(tr("Nearest area","最近活动区")+" \(Int(row.distance.rounded())) m")
                         .font(.caption2.monospacedDigit()).foregroundColor(.white.opacity(0.75))
+                }else if let feed=observation.feed{
+                    Text(tr("Recent events","近期事件")+" \(feed.groups.count)")
+                        .font(.caption2.monospacedDigit())
                 }
             }.frame(width:expanded ? 194:112)
         }.accessibilityIdentifier("nyc.v15.civilian.hud")
@@ -244,6 +258,74 @@ struct V15CivilianAreaHUD:View{
             }
         }.padding(6)
             .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:6))
+    }
+
+    private func reason(_ value:V15CivilianEventJournal.Reason)->String{
+        switch value{
+        case .began:return tr("Activity began","活动开始")
+        case .completed:return tr("Activity completed","活动完成")
+        case .streamedOut:return tr("Left local simulation","离开模拟区域")
+        case .boarded:return tr("Boarded bus","登上公交")
+        }
+    }
+
+    private func reasonIcon(_ value:V15CivilianEventJournal.Reason)->String{
+        switch value{
+        case .began:return "play.circle"
+        case .completed:return "checkmark.circle"
+        case .streamedOut:return "arrow.up.right.circle"
+        case .boarded:return "bus"
+        }
+    }
+
+    @ViewBuilder private var events:some View{
+        if let feed=observation.feed{
+            HStack{
+                Label(String(feed.count(reason:.began)),systemImage:"play.circle")
+                Spacer()
+                Label(String(feed.count(reason:.completed)),systemImage:"checkmark.circle")
+                Spacer()
+                Label(String(feed.count(reason:.boarded)),systemImage:"bus")
+            }.font(.caption2.bold()).monospacedDigit()
+            Menu{
+                Button(tr("All events","全部事件")){eventFilter=nil}
+                ForEach([V15CivilianEventJournal.Reason.began,.completed,.streamedOut,.boarded],id:\.self){value in
+                    Button(reason(value)){eventFilter=value}
+                }
+            }label:{
+                HStack{
+                    Text(eventFilter.map(reason) ?? tr("All events","全部事件"))
+                    Spacer()
+                    Image(systemName:"line.3.horizontal.decrease.circle")
+                }.font(.caption2)
+            }.accessibilityIdentifier("nyc.v15.civilian.event.filter")
+            let rows=feed.filtered(eventFilter)
+            if rows.isEmpty{
+                Text(tr("No recent qualified event","暂无符合条件的近期事件"))
+                    .font(.caption2).foregroundColor(.white.opacity(0.65))
+            }
+            ForEach(rows){row in
+                VStack(alignment:.leading,spacing:4){
+                    HStack{
+                        Label(reason(row.id.reason),systemImage:reasonIcon(row.id.reason))
+                            .font(.caption2.bold())
+                        Spacer()
+                        Text("×\(row.count)").monospacedDigit().font(.caption2)
+                    }
+                    HStack{
+                        Label(label(row.id.purpose),systemImage:symbol(row.id.purpose))
+                        Spacer()
+                        if let elapsed=feed.elapsed(row){
+                            Text("\(Int(elapsed.rounded())) s")
+                                .monospacedDigit()
+                        }
+                    }.font(.system(size:9)).foregroundColor(.white.opacity(0.75))
+                }.padding(6)
+                    .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:6))
+            }
+        }else{
+            Text(tr("No event observation","暂无事件观测")).font(.caption2)
+        }
     }
 
     private func area(_ row:V15CivilianAreaObservation.Row)->some View{

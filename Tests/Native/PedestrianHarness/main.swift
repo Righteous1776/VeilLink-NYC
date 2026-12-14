@@ -463,3 +463,53 @@ check(!mailbox.invalidate(epoch:2,frame:999),"old epoch cannot erase")
 check(mailbox.destination(route:1,observed:areaSample,player:.zero,now:105,scope:3)==nil,"no old selection")
 check(mailbox.destination(route:1,observed:nextArea,player:.zero,now:105,scope:3)==SIMD2(30,0),"new exact target")
 print("V15 local civilian areas: actual directed goals, aggregate purposes, matched residency, frame freshness and static map target PASS")
+
+
+// Event history is derived from real committed journal receipts. A
+// successful arrival, stream retirement and bus transfer stay distinct.
+let eventGroups=V15CivilianEventGroup.snapshot(receipts:journal.recent,routes:eventRoute)
+check(eventGroups.isEmpty,"restored journal has no replayed receipts")
+let actualGroups=V15CivilianEventGroup.snapshot(receipts:retiredEvent.civilianEvents.recent,routes:eventRoute)
+check(actualGroups.count==1 && actualGroups[0].id.reason == .streamedOut,"streamed out reason preserved")
+let transferGroups=V15CivilianEventGroup.snapshot(receipts:boardedEvent.civilianEvents.recent,routes:eventRoute)
+check(transferGroups.count==1 && transferGroups[0].id.reason == .boarded,"boarding reason preserved")
+let completedGroups=V15CivilianEventGroup.snapshot(receipts:eventSim.civilianEvents.recent,routes:eventRoute)
+check(completedGroups.count==1 && completedGroups[0].id.reason == .completed,"committed end reason")
+let one=V15CivilianEventJournal.Receipt(id:.init(actor:1,visits:0,route:0,phase:1),
+    purpose:.errands,reason:.began,tick:100,sequence:1)
+let two=V15CivilianEventJournal.Receipt(id:.init(actor:2,visits:0,route:0,phase:1),
+    purpose:.errands,reason:.began,tick:100,sequence:2)
+let three=V15CivilianEventJournal.Receipt(id:.init(actor:1,visits:0,route:0,phase:1),
+    purpose:.errands,reason:.completed,tick:103,sequence:3)
+let grouped=V15CivilianEventGroup.snapshot(receipts:[one,two,three],routes:areaRoutes)
+check(grouped.count==2 && grouped[0].id.reason == .completed && grouped[1].count==2,"aggregate same tick and purpose")
+check(grouped[1].lastSequence==2 && grouped[0].lastSequence==3,"actual sequence order")
+check(V15CivilianEventGroup.snapshot(receipts:[two,one],routes:areaRoutes).isEmpty,"reject out of order source")
+check(V15CivilianEventGroup.snapshot(receipts:[one,one],routes:areaRoutes).isEmpty,"reject duplicate receipt")
+let feedSnapshot=V15CivilianLocalSnapshot(tick:110,destinations:areas,events:.init(),
+    scheduled:3,population:4,onboard:0,plannedTrips:3,arrived:1,eventFeed:grouped)
+let feed=V15CivilianEventFeed(snapshot:feedSnapshot,observer:.zero,ready:[areaCell])
+check(feed.valid && feed.groups==grouped,"qualified event feed")
+check(feed.count(reason:.began)==2 && feed.count(reason:.completed)==1,"event count semantics")
+check(feed.filtered(.completed).count==1 && feed.filtered(.boarded).isEmpty,"event filter")
+check(abs(feed.elapsed(grouped[0])!-0.7)<1e-8,"simulated elapsed not wall time")
+check(V15CivilianEventFeed(snapshot:feedSnapshot,observer:.zero,ready:[]).groups.isEmpty,"events require loaded area")
+check(V15CivilianEventFeed(snapshot:feedSnapshot,observer:SIMD2(1000,0),ready:[areaCell]).groups.isEmpty,"events require local area")
+let expiredSnapshot=V15CivilianLocalSnapshot(tick:500,destinations:areas,events:.init(),
+    scheduled:3,population:4,onboard:0,plannedTrips:3,arrived:1,eventFeed:grouped)
+check(V15CivilianEventFeed(snapshot:expiredSnapshot,observer:.zero,ready:[areaCell]).groups.isEmpty,"old events expire")
+let qualifiedFeed=V15CivilianAreaObservation(epoch:4,frame:1,observedAt:100,observer:.zero,
+    worldHour:8,snapshot:feedSnapshot,visible:areas,feed:feed)
+check(qualifiedFeed.valid,"event observation exact source")
+let staleFeed=V15CivilianAreaObservation(epoch:4,frame:2,observedAt:100,observer:.zero,
+    worldHour:8,snapshot:expiredSnapshot,visible:areas,feed:feed)
+check(!staleFeed.valid,"stale feed tick rejected")
+var stableMailbox=V15CivilianAreaMailbox()
+check(stableMailbox.accept(areaSample),"first observation")
+let newerArea=areaObservation(frame:2,at:101)
+check(stableMailbox.accept(newerArea),"new source frame")
+check(stableMailbox.destination(route:1,observed:areaSample,player:.zero,now:101,scope:2)==SIMD2(30,0),"new receipt revalidates static target")
+let removedArea=areaObservation(frame:3,at:101.5,visible:[areas[0]])
+check(stableMailbox.accept(removedArea),"area no longer qualified")
+check(stableMailbox.destination(route:1,observed:newerArea,player:.zero,now:101.5,scope:2)==nil,"retired target cannot navigate")
+print("V15 civilian qualified event feed, committed reasons, local expiry and stable area revalidation PASS")

@@ -420,7 +420,8 @@ final class V12PedestrianSimulation {
         let state=capture()
         return .init(tick:state.tick,destinations:V15CivilianDestinationIndex.snapshot(state:state,routes:routes),
             events:civilianEvents.totals,scheduled:scheduledPeople,population:state.people.count+(state.passengers?.count ?? 0),
-            onboard:state.passengers?.count ?? 0,plannedTrips:plannedTrips,arrived:arrivals)
+            onboard:state.passengers?.count ?? 0,plannedTrips:plannedTrips,arrived:arrivals,
+            eventFeed:V15CivilianEventGroup.snapshot(receipts:civilianEvents.recent,routes:routes))
     }
     private func planOne(_ policy:V13PopulationPolicy,rain:Double){
         guard !people.isEmpty else{return}
@@ -952,7 +953,7 @@ struct V15CivilianActivity: Equatable, Identifiable {
 /// rebuilds active IDs without replaying historical start/arrival effects.
 /// Ending an event requires an explicit simulation-owner transition.
 struct V15CivilianEventJournal {
-    enum Reason: String, Equatable {
+    enum Reason: String, Equatable, Hashable {
         case began
         case completed
         case streamedOut
@@ -1139,6 +1140,7 @@ struct V15CivilianLocalSnapshot:Equatable{
     let onboard:Int
     let plannedTrips:UInt64
     let arrived:UInt64
+    var eventFeed:[V15CivilianEventGroup]=[]
 
     var valid:Bool{
         (0...96).contains(population) && (0...population).contains(onboard) &&
@@ -1146,6 +1148,8 @@ struct V15CivilianLocalSnapshot:Equatable{
         destinations.count<=96 && destinations.allSatisfy(\.valid) &&
         Set(destinations.map(\.route)).count==destinations.count &&
         destinations.reduce(0){$0+$1.population}<=scheduled &&
+        eventFeed.count<=64 && eventFeed.allSatisfy{$0.valid && $0.tick<=tick} &&
+        Set(eventFeed.map(\.id)).count==eventFeed.count &&
         events.completed<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96) &&
         events.streamedOut<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96) &&
         events.boarded<=(events.began>UInt64.max-96 ? UInt64.max:events.began+96)
@@ -1171,12 +1175,16 @@ struct V15CivilianAreaObservation:Equatable{
     let worldHour:Double
     let snapshot:V15CivilianLocalSnapshot
     let visible:[V15CivilianDestination]
+    var feed:V15CivilianEventFeed?=nil
 
     var valid:Bool{
         epoch>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
         V15CivilianAreaCell(observer) != nil &&
         worldHour.isFinite && (0...24).contains(worldHour) &&
-        snapshot.valid && visible.count<=snapshot.destinations.count &&
+        snapshot.valid && (feed.map{$0.valid && $0.tick==snapshot.tick &&
+            $0.groups.allSatisfy{snapshot.eventFeed.contains($0) &&
+                hypot($0.position.x-observer.x,$0.position.y-observer.y)<=175}} ?? true) &&
+        visible.count<=snapshot.destinations.count &&
         Set(visible.map(\.route)).count==visible.count &&
         visible.allSatisfy{row in
             snapshot.destinations.contains(row) &&
@@ -1270,10 +1278,112 @@ struct V15CivilianAreaMailbox{
     /// scope, exact frame, row identity, distance and observed position.
     func destination(route:Int,observed:V15CivilianAreaObservation,player:SIMD2<Double>,
                      now:Double,scope:UInt64)->SIMD2<Double>?{
-        guard let current=current(now:now,scope:scope),current==observed,
+        guard let current=current(now:now,scope:scope),
+              observed.fresh(now:now,scope:scope) else{return nil}
+        return current.revalidate(route:route,against:observed,player:player)
+    }
+}
+
+
+/// Aggregate receipts by location and committed tick. Actor identifiers
+/// are deliberately not exposed to the presentation or navigation layer.
+struct V15CivilianEventGroup:Equatable,Identifiable{
+    struct ID:Hashable{
+        let route:Int
+        let tick:UInt64
+        let purpose:V15CivilianPurpose
+        let reason:V15CivilianEventJournal.Reason
+    }
+
+    let id:ID
+    let position:SIMD2<Double>
+    let count:Int
+    let lastSequence:UInt64
+
+    var tick:UInt64{id.tick}
+    var valid:Bool{
+        (0..<500_000).contains(id.route) &&
+        V15CivilianAreaCell(position) != nil &&
+        (1...96).contains(count) &&
+        lastSequence>0
+    }
+
+    static func snapshot(receipts:[V15CivilianEventJournal.Receipt],
+                         routes:[V12PedestrianRoute])->[Self]{
+        guard receipts.count<=64 else{return []}
+        var grouped=[ID:(count:Int,sequence:UInt64)]()
+        var previous:UInt64=0
+        for receipt in receipts{
+            guard receipt.sequence>previous else{return []}
+            previous=receipt.sequence
+            let route=receipt.id.route
+            guard routes.indices.contains(route),routes[route].spawnable,!routes[route].crossing else{continue}
+            let key=ID(route:route,tick:receipt.tick,purpose:receipt.purpose,reason:receipt.reason)
+            let old=grouped[key] ?? (0,0)
+            grouped[key]=(old.count+1,receipt.sequence)
+        }
+        return grouped.compactMap{key,value -> Self? in
+            let route=routes[key.route]
+            let group=Self(id:key,position:SIMD2((route.ax+route.bx)*0.5,(route.az+route.bz)*0.5),
+                           count:value.count,lastSequence:value.sequence)
+            return group.valid ? group:nil
+        }.sorted{$0.lastSequence>$1.lastSequence}
+    }
+}
+
+/// The local feed has its own short-lived presentation fence. Historical
+/// simulation receipts may be inspected but never reused as an action.
+struct V15CivilianEventFeed:Equatable{
+    let groups:[V15CivilianEventGroup]
+    let tick:UInt64
+
+    static let maximumAgeTicks:UInt64=300
+    static let maximumRows=12
+
+    init(snapshot:V15CivilianLocalSnapshot,observer:SIMD2<Double>,
+         ready:Set<V15CivilianAreaCell>){
+        tick=snapshot.tick
+        guard snapshot.valid,V15CivilianAreaCell(observer) != nil else{groups=[];return}
+        groups=Array(snapshot.eventFeed.filter{event in
+            guard event.tick<=snapshot.tick,
+                  snapshot.tick-event.tick<=Self.maximumAgeTicks,
+                  let cell=V15CivilianAreaCell(event.position),ready.contains(cell) else{return false}
+            return hypot(event.position.x-observer.x,event.position.y-observer.y)<=175
+        }.sorted{$0.lastSequence>$1.lastSequence}.prefix(Self.maximumRows))
+    }
+
+    var valid:Bool{
+        groups.count<=Self.maximumRows &&
+        Set(groups.map(\.id)).count==groups.count &&
+        groups.allSatisfy{$0.valid && $0.tick<=tick && tick-$0.tick<=Self.maximumAgeTicks} &&
+        zip(groups,groups.dropFirst()).allSatisfy{$0.0.lastSequence>$0.1.lastSequence}
+    }
+
+    func elapsed(_ group:V15CivilianEventGroup)->Double?{
+        guard valid,groups.contains(group) else{return nil}
+        return Double(tick-group.tick)*0.1
+    }
+
+    func count(reason:V15CivilianEventJournal.Reason)->Int{
+        groups.filter{$0.id.reason==reason}.reduce(0){$0+$1.count}
+    }
+
+    func filtered(_ reason:V15CivilianEventJournal.Reason?)->[V15CivilianEventGroup]{
+        guard let reason else{return groups}
+        return groups.filter{$0.id.reason==reason}
+    }
+}
+
+extension V15CivilianAreaObservation{
+    /// Stable area selection tolerates newer receipts from the same scope
+    /// if the currently admitted static destination has not changed.
+    func revalidate(route:Int,against older:Self,player:SIMD2<Double>)->SIMD2<Double>?{
+        guard valid,older.valid,epoch==older.epoch,frame>=older.frame,
               V15CivilianAreaCell(player) != nil,
-              let row=current.visible.first(where:{$0.route==route}),
-              hypot(row.position.x-player.x,row.position.y-player.y)<=175 else{return nil}
-        return row.position
+              let before=older.visible.first(where:{$0.route==route}),
+              let now=visible.first(where:{$0.route==route}),
+              now.position==before.position,
+              hypot(now.position.x-player.x,now.position.y-player.y)<=175 else{return nil}
+        return now.position
     }
 }

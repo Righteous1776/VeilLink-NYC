@@ -564,7 +564,7 @@ private struct V15RailJourneySheet:View{
     }
 
     var body:some View{
-        NavigationStack{
+        NavigationView{
             ScrollView{
                 VStack(alignment:.leading,spacing:14){
                     heading
@@ -587,6 +587,7 @@ private struct V15RailJourneySheet:View{
                 }
             }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("nyc.v15.rail.records")
     }

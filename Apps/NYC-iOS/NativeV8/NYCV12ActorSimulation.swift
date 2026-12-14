@@ -335,7 +335,17 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:assets?.pedestrians?.civilianLocalSnapshot)
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:localCivilianSnapshot())
+    }
+    private var cachedCivilianSnapshot:V15CivilianLocalSnapshot?
+    private var civilianLastElapsed:Double = -1
+    private func localCivilianSnapshot()->V15CivilianLocalSnapshot?{
+        guard let pedestrians=assets?.pedestrians else{return nil}
+        if let cached=cachedCivilianSnapshot,elapsed==civilianLastElapsed{return cached}
+        let snapshot=pedestrians.civilianLocalSnapshot
+        cachedCivilianSnapshot=snapshot.valid ? snapshot:nil
+        civilianLastElapsed=elapsed
+        return cachedCivilianSnapshot
     }
     private var previousPedestrians:[UInt32:V12PedestrianPose]=[:]
     private var transitMotions:[V13TransitMotion]=[]

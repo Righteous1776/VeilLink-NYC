@@ -486,6 +486,7 @@ final class NYCV8PreviewModel: ObservableObject {
     private(set) var qualifiedRideEvidence:(epoch:UInt64,frame:UInt64,evidence:V15JourneyPassengerEvidence?)?
     @Published private(set) var qualifiedTransit:V15TransitObservation?
     private var civilianMailbox=V15CivilianAreaMailbox()
+    private var civilianPublishedAt:Double = -1
     @Published private(set) var qualifiedCivilian:V15CivilianAreaObservation?
     func civilianDestination(route:Int,observed:V15CivilianAreaObservation)->SIMD2<Double>?{
         civilianMailbox.destination(route:route,observed:observed,player:SIMD2(mapPose.x,mapPose.z),
@@ -509,10 +510,16 @@ final class NYCV8PreviewModel: ObservableObject {
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         if let civilian,state==nil,civilian.epoch==receipt.epoch,civilian.frame==receipt.id,
            civilianMailbox.accept(civilian){
-            // Keep the displayed evidence and mailbox in sync for exact-frame navigation.
-            qualifiedCivilian=civilian
+            // Keep the last receipt authoritative but avoid a 60 Hz SwiftUI
+            // redraw. A click revalidates against the latest static area.
+            if qualifiedCivilian==nil || qualifiedCivilian?.epoch != civilian.epoch ||
+                civilian.observedAt-civilianPublishedAt>=0.25{
+                qualifiedCivilian=civilian
+                civilianPublishedAt=civilian.observedAt
+            }
         }else if civilianMailbox.invalidate(epoch:receipt.epoch,frame:receipt.id){
             qualifiedCivilian=nil
+            civilianPublishedAt = -1
         }
         let care:V15CareObservation? = {
             guard Self.candidateEnabled,let state,careReady || (hospitalReady && state.hospitalRoom == .ward) else{return nil}
@@ -1433,7 +1440,8 @@ private struct NYCV8SessionScreen: View {
                         V15PlayReadout(snapshot:snapshot,catalog:cityPlay.catalog,chinese:language == .simplifiedChinese)
                     }
                     if walking,!controllerModeActive,!model.passengerView.aboard,model.indoorRoom==nil,
-                       let observation=model.qualifiedCivilian,!observation.visible.isEmpty{
+                       let observation=model.qualifiedCivilian,
+                       !observation.visible.isEmpty || !(observation.feed?.groups.isEmpty ?? true){
                         V15CivilianAreaHUD(observation:observation,player:SIMD2(model.mapPose.x,model.mapPose.z),
                             chinese:language == .simplifiedChinese,select:{route in
                                 guard !paused,!photoMode,!environmentOpen,!rideWheel.open,
@@ -4500,7 +4508,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                 let result=V15CivilianAreaObservation(epoch:receipt.epoch,frame:receipt.id,
                                     observedAt:ProcessInfo.processInfo.systemUptime,observer:observer,
                                     worldHour:frame.worldHour,snapshot:source,
-                                    visible:source.qualified(observer:observer,ready:cells))
+                                    visible:source.qualified(observer:observer,ready:cells),
+                                    feed:V15CivilianEventFeed(snapshot:source,observer:observer,ready:cells))
                                 return result.valid ? result:nil
                             }()
                             model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby,civilian:civilian)
