@@ -3860,7 +3860,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let parkingCells=Set(readyActorCells.map{V15ParkingCell(x:Int($0.x),z:Int($0.z))})
             parkingFrame=try parkingRenderLane.prepare(snapshot:activeParking,scope:frameEpoch,sceneTick:frame.tick,now:now,
                 pressure:pressureLevel,resident:parkingCells,originX:Double(params.x),originZ:Double(params.y),
-                device:device,command:command,ledger:model.journal.resources,reserve:reserveAllocation){model.journal.record("v15Parking",$0)}
+                device:device,command:command,ledger:model.journal.resources,reserve:{bytes in
+                    guard model.journal.accepts(frameEpoch) else{return nil}
+                    return model.journal.resources.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+                }){model.journal.record("v15Parking",$0)}
         }catch{parkingRenderLane.suspend(now:now);model.journal.record("v15Parking","frame preparation rejected: \(error)");return}
         var parkingShadowError:String?
         var pilotShadowError:String?,trafficShadowError:String?
