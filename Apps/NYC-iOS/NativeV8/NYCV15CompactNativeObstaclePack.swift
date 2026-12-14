@@ -11,6 +11,7 @@ final class V15CompactNativeObstaclePack{
     enum Invalid:Error,Equatable{case digest,manifest,identity,extent,geometry}
     private struct Parent:Decodable{
         let schema,status,sourceAuthoritySHA256:String
+        let sourceWorldRevision:String?
         let cells:[ParentCell]
     }
     private struct ParentCell:Decodable{
@@ -22,6 +23,7 @@ final class V15CompactNativeObstaclePack{
     }
     private struct Manifest:Decodable{
         let schema,status,sourceCompleteSHA256,sourceAuthoritySHA256:String
+        let sourceWorldRevision:String?
         let cells:[Entry]
         let totals:[String:Int]
     }
@@ -91,22 +93,30 @@ final class V15CompactNativeObstaclePack{
         var word=value.littleEndian
         withUnsafeBytes(of:&word){data.append(contentsOf:$0)}
     }
-    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
+    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil,
+         expandedWorld:String?=nil,expandedParent:String?=nil)throws{
         let check=verify ?? Self.hash
         let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,max:limit)}
-        guard Self.validHash(expectedRevision) else{throw Invalid.digest}
+        let expanded=expandedWorld != nil
+        let parentRevision=expandedParent ?? V15ContactStoragePack.completeRevision
+        guard expanded==(expandedParent != nil),expandedWorld.map(Self.validHash) != false,
+              Self.validHash(parentRevision),Self.validHash(expectedRevision) else{throw Invalid.digest}
         let complete=try read(completeManifest,8*1024*1024)
         let data=try read(root.appendingPathComponent("obstacles.json"),8*1024*1024)
-        guard check(complete,V15ContactStoragePack.completeRevision),check(data,expectedRevision) else{throw Invalid.digest}
+        guard check(complete,parentRevision),check(data,expectedRevision) else{throw Invalid.digest}
         let p=try JSONDecoder().decode(Parent.self,from:complete)
         let m=try JSONDecoder().decode(Manifest.self,from:data)
-        guard p.schema=="nyc-v15-complete-urban.v1",p.status=="diagnostic-only",p.cells.count==81,
-              m.schema=="nyc-v15-native-obstacles.v1",m.status=="candidate-not-active",m.cells.count==81,
-              m.sourceCompleteSHA256==V15ContactStoragePack.completeRevision,
+        guard p.schema==(expanded ? "nyc-v15-expanded-runtime-view.v1":"nyc-v15-complete-urban.v1"),
+              p.status==(expanded ? "candidate-not-active":"diagnostic-only"),p.cells.count==(expanded ? 110:81),
+              m.schema==(expanded ? "nyc-v15-expanded-obstacle-view.v1":"nyc-v15-native-obstacles.v1"),
+              m.status=="candidate-not-active",m.cells.count==p.cells.count,
+              p.sourceWorldRevision==expandedWorld,m.sourceWorldRevision==expandedWorld,
+              m.sourceCompleteSHA256==parentRevision,
               m.sourceAuthoritySHA256==p.sourceAuthoritySHA256 else{throw Invalid.manifest}
         var parents=[V8CellID:ParentCell]()
         for row in p.cells{
-            guard (-4...4).contains(row.x),(-4...4).contains(row.z),row.status=="admitted",
+            guard (expanded ? (-5...5):(-4...4)).contains(row.x),
+                  (expanded ? (-5...4):(-4...4)).contains(row.z),row.status=="admitted",
                   parents.updateValue(row,forKey:row.id)==nil else{throw Invalid.identity}
         }
         var rows=[V8CellID:Entry](),bytes=0,ground=0,air=0
@@ -127,7 +137,7 @@ final class V15CompactNativeObstaclePack{
                   old.groupIDs.allSatisfy({(0..<1_000_000).contains($0)}) else{throw Invalid.identity}
             rows[r.id]=r;bytes+=r.bytes;ground+=r.groundBoxes;air+=r.airBoxes
         }
-        guard m.totals["cells"]==81,m.totals["bytes"]==bytes,
+        guard m.totals["cells"]==p.cells.count,m.totals["bytes"]==bytes,
               m.totals["groundBoxes"]==ground,m.totals["airBoxes"]==air else{throw Invalid.manifest}
         self.root=root;self.rows=rows;self.parents=parents;self.verify=check;self.resourceRead=read
         revision=expectedRevision;ids=rows.keys.sorted{$0.x==$1.x ? $0.z<$1.z:$0.x<$1.x}

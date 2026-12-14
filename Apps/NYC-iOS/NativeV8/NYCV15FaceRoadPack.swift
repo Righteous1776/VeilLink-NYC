@@ -51,6 +51,7 @@ final class V15FaceRoadPack{
     enum Invalid:Error{case digest,manifest,extent,identity,vertex,face,material,contact}
     private struct Complete:Decodable{
         let schema,status,roadParentSHA256,roadIndexSHA256,materialTableSHA256:String
+        let sourceWorldRevision:String?
         let totals:[String:Int]
         let cells:[CompleteRow]
     }
@@ -62,7 +63,8 @@ final class V15FaceRoadPack{
         var id:V8CellID{.init(x:x,z:z)}
     }
     private struct Source:Decodable{
-        let schema,status,sourceRoadSHA256,materialTableSHA256:String
+        let schema,status,materialTableSHA256:String
+        let sourceRoadSHA256,parentSHA256:String?
         let cells:[SourceRow]
     }
     private struct SourceRow:Decodable{
@@ -79,6 +81,7 @@ final class V15FaceRoadPack{
     }
     private struct Manifest:Decodable{
         let schema,status,sourceCompleteSHA256,sourceIndexedSHA256,sourceParentSHA256,materialTableSHA256:String
+        let sourceWorldRevision:String?
         let vertexBytes,triangleSidecarBytes:Int
         let totals:[String:Int]
         let cells:[Row]
@@ -140,19 +143,21 @@ final class V15FaceRoadPack{
         guard data.count==size else{throw Invalid.extent}
         return data
     }
-    private static func map<T>(_ array:[T],id:(T)->V8CellID)throws->[V8CellID:T]{
-        guard array.count==81 else{throw Invalid.manifest}
+    private static func map<T>(_ array:[T],expanded:Bool,id:(T)->V8CellID)throws->[V8CellID:T]{
+        guard array.count==(expanded ? 110:81) else{throw Invalid.manifest}
         var result=[V8CellID:T]()
         for item in array{
             let key=id(item)
-            guard (-4...4).contains(key.x),(-4...4).contains(key.z),
+            guard (expanded ? (-5...5):(-4...4)).contains(key.x),
+                  (expanded ? (-5...4):(-4...4)).contains(key.z),
                   result.updateValue(item,forKey:key)==nil else{throw Invalid.manifest}
         }
         return result
     }
 
     init(root:URL,complete:URL,expectedComplete:String,expectedCompact:String,
-         verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
+         verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil,
+         expandedWorld:String?=nil)throws{
         guard Self.validHash(expectedComplete),Self.validHash(expectedCompact) else{throw Invalid.digest}
         let check=verify ?? Self.hash
         let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,limit)}
@@ -162,8 +167,12 @@ final class V15FaceRoadPack{
         let decoder=JSONDecoder()
         let c=try decoder.decode(Complete.self,from:completeData)
         let f=try decoder.decode(Manifest.self,from:manifestData)
-        guard c.schema=="nyc-v15-complete-urban.v1",c.status=="diagnostic-only",
-              f.schema=="nyc-v15-face-constant-roads.v1",f.status=="candidate-not-active",
+        let expanded=expandedWorld != nil
+        guard c.schema==(expanded ? "nyc-v15-expanded-runtime-view.v1":"nyc-v15-complete-urban.v1"),
+              c.status==(expanded ? "candidate-not-active":"diagnostic-only"),
+              f.schema==(expanded ? "nyc-v15-expanded-face-view.v1":"nyc-v15-face-constant-roads.v1"),
+              c.sourceWorldRevision==expandedWorld,f.sourceWorldRevision==expandedWorld,
+              expandedWorld.map(Self.validHash) != false,f.status=="candidate-not-active",
               f.sourceCompleteSHA256==expectedComplete,f.sourceIndexedSHA256==c.roadIndexSHA256,
               f.sourceParentSHA256==c.roadParentSHA256,f.materialTableSHA256==c.materialTableSHA256,
               f.vertexBytes==20,f.triangleSidecarBytes==16 else{throw Invalid.manifest}
@@ -173,13 +182,13 @@ final class V15FaceRoadPack{
         guard check(index,c.roadIndexSHA256),check(originalMat,c.materialTableSHA256),
               compactMat==originalMat else{throw Invalid.digest}
         let source=try decoder.decode(Source.self,from:index)
-        guard source.schema=="nyc-v15-indexed-curve-roads.v1",source.status=="candidate-not-active",
-              source.sourceRoadSHA256==c.roadParentSHA256,source.materialTableSHA256==c.materialTableSHA256 else{throw Invalid.identity}
+        guard source.schema==(expanded ? "nyc-v15-expanded-indexed-roads.v1":"nyc-v15-indexed-curve-roads.v1"),source.status=="candidate-not-active",
+              (expanded ? source.parentSHA256:source.sourceRoadSHA256)==c.roadParentSHA256,source.materialTableSHA256==c.materialTableSHA256 else{throw Invalid.identity}
         let table=try decoder.decode([V11MaterialDescriptor].self,from:compactMat)
         guard !table.isEmpty,table.count<=65535,table.allSatisfy(\.valid) else{throw Invalid.material}
-        let completeMap=try Self.map(c.cells,id:{$0.id})
-        let sourceMap=try Self.map(source.cells,id:{$0.id})
-        let compactMap=try Self.map(f.cells,id:{$0.id})
+        let completeMap=try Self.map(c.cells,expanded:expanded,id:{$0.id})
+        let sourceMap=try Self.map(source.cells,expanded:expanded,id:{$0.id})
+        let compactMap=try Self.map(f.cells,expanded:expanded,id:{$0.id})
         var n=0,k=0,bytes=0,pages=0,oldBytes=0,oldVertices=0,admitted=0,expanded=0
         for (id,row) in compactMap{
             guard let original=completeMap[id],let previous=sourceMap[id] else{throw Invalid.identity}

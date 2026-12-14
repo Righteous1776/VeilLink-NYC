@@ -56,6 +56,7 @@ final class V15FlatLayerPack{
     enum Invalid:Error,Equatable{case manifest,digest,identity,extent,geometry,index,revision}
     private struct Parent:Decodable{
         let schema,status,sourceAuthoritySHA256:String
+        let sourceWorldRevision:String?
         let cells:[ParentRow]
     }
     private struct ParentRow:Decodable{
@@ -68,6 +69,7 @@ final class V15FlatLayerPack{
     }
     private struct Manifest:Decodable{
         let schema,status,sourceCompleteSHA256,sourceAuthoritySHA256:String
+        let sourceWorldRevision:String?
         let cells:[Row]
         let totals:[String:Int]
     }
@@ -128,8 +130,8 @@ final class V15FlatLayerPack{
         guard data.count==size else{throw Invalid.extent}
         return data
     }
-    private static func validID(_ id:V8CellID)->Bool{
-        (-4...4).contains(id.x) && (-4...4).contains(id.z)
+    private static func validID(_ id:V8CellID,expanded:Bool)->Bool{
+        (expanded ? (-5...5):(-4...4)).contains(id.x) && (expanded ? (-5...4):(-4...4)).contains(id.z)
     }
     private static func validate(_ r:LayerRow,id:V8CellID,kind:V15FlatLayer.Kind,
                                  parentHash:String,parentTriangles:Int)throws{
@@ -149,23 +151,29 @@ final class V15FlatLayerPack{
                   r.renderBytes<r.sourceVisualBytes else{throw Invalid.manifest}
         }
     }
-    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil)throws{
+    init(root:URL,completeManifest:URL,expectedRevision:String,verify:((Data,String)->Bool)?=nil,resourceRead:((URL,Int)throws->Data)?=nil,
+         expandedWorld:String?=nil,expandedParent:String?=nil)throws{
         let check=verify ?? Self.hash
         let read:(URL,Int)throws->Data=resourceRead ?? {url,limit in try Self.read(url,limit)}
-        guard Self.validHash(expectedRevision) else{throw Invalid.revision}
+        let expanded=expandedWorld != nil
+        let parentRevision=expandedParent ?? Self.sourceRevision
+        guard expanded==(expandedParent != nil),expandedWorld.map(Self.validHash) != false,
+              Self.validHash(parentRevision),Self.validHash(expectedRevision) else{throw Invalid.revision}
         let parentBytes=try read(completeManifest,8*1024*1024)
         let manifestBytes=try read(root.appendingPathComponent("flat-layers.json"),8*1024*1024)
-        guard check(parentBytes,Self.sourceRevision),check(manifestBytes,expectedRevision) else{throw Invalid.digest}
+        guard check(parentBytes,parentRevision),check(manifestBytes,expectedRevision) else{throw Invalid.digest}
         let decoder=JSONDecoder()
         let parent=try decoder.decode(Parent.self,from:parentBytes)
         let m=try decoder.decode(Manifest.self,from:manifestBytes)
-        guard parent.schema=="nyc-v15-complete-urban.v1",parent.status=="diagnostic-only",
-              m.schema=="nyc-v15-flat-layers.v1",m.status=="candidate-not-active",
-              m.sourceCompleteSHA256==Self.sourceRevision,m.sourceAuthoritySHA256==parent.sourceAuthoritySHA256,
-              parent.cells.count==81,m.cells.count==81 else{throw Invalid.manifest}
+        guard parent.schema==(expanded ? "nyc-v15-expanded-runtime-view.v1":"nyc-v15-complete-urban.v1"),
+              parent.status==(expanded ? "candidate-not-active":"diagnostic-only"),
+              m.schema==(expanded ? "nyc-v15-expanded-flat-view.v1":"nyc-v15-flat-layers.v1"),m.status=="candidate-not-active",
+              parent.sourceWorldRevision==expandedWorld,m.sourceWorldRevision==expandedWorld,
+              m.sourceCompleteSHA256==parentRevision,m.sourceAuthoritySHA256==parent.sourceAuthoritySHA256,
+              parent.cells.count==(expanded ? 110:81),m.cells.count==parent.cells.count else{throw Invalid.manifest}
         var p=[V8CellID:ParentRow]()
         for r in parent.cells{
-            guard Self.validID(r.id),r.status=="admitted",p.updateValue(r,forKey:r.id)==nil else{throw Invalid.identity}
+            guard Self.validID(r.id,expanded:expanded),r.status=="admitted",p.updateValue(r,forKey:r.id)==nil else{throw Invalid.identity}
         }
         var result=[V8CellID:Row](),original=0,render=0,encoded=0,context=0,foundation=0
         for r in m.cells{
@@ -179,7 +187,7 @@ final class V15FlatLayerPack{
             context+=r.context.triangles;foundation+=r.foundation.triangles
             result[r.id]=r
         }
-        guard m.totals["layers"]==162,m.totals["contextTriangles"]==context,
+        guard m.totals["layers"]==parent.cells.count*2,m.totals["contextTriangles"]==context,
               m.totals["foundationTriangles"]==foundation,m.totals["sourceVisualBytes"]==original,
               m.totals["renderBytes"]==render,m.totals["encodedBytes"]==encoded,render<original else{throw Invalid.manifest}
         self.root=root;self.rows=result;self.verify=check;self.resourceRead=read
