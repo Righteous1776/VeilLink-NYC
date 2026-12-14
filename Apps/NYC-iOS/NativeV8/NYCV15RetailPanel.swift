@@ -11,7 +11,10 @@ struct V15RetailPanel:View{
     var body:some View{
         ZStack{
             Color.black.opacity(0.42).ignoresSafeArea()
-            if let station=model.active,let account=model.account,let catalog=model.catalog{
+            if let review=model.review,let catalog=model.catalog{
+                V15RetailReviewPanel(review:review,catalog:catalog,chinese:chinese,controller:controller,
+                    confirm:{model.confirmReview(review)},cancel:{model.cancelReview()})
+            }else if let station=model.active,let account=model.account,let catalog=model.catalog{
                 VStack(alignment:.leading,spacing:10){
                     header(station)
                     V15RetailWalletView(credits:model.credits,total:model.basketTotal,
@@ -171,7 +174,7 @@ struct V15RetailCheckoutPanel:View{
                     }
                 }
                 HStack{
-                    Button(tr("Pay","结算")+" · \(model.basketTotal)"){model.perform(.checkout)}
+                    Button(tr("Review payment","核对结算")+" · \(model.basketTotal)"){model.perform(.checkout)}
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(model.basketTotal>model.credits)
                         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
