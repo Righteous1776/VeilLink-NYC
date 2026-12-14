@@ -588,3 +588,76 @@ do{
     check(gate.visible(now:14,scope:2,eligible:true)==nil,"expired completion")
 }
 print("V15_CITY_PLAY_FEEDBACK PASS")
+
+do{
+    let directory=root.appendingPathComponent("activity-restart")
+    let url=directory.appendingPathComponent("profile.json")
+    let seed=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    _=try seed.beginTour(single.id)
+    _=try seed.observe(sample(1,point:single.landmarks[0]),paused:false,blocked:false)
+    _=try seed.beginTour(multi.id)
+    _=try seed.observe(sample(2,point:multi.landmarks[0]),paused:false,blocked:false)
+    _=try seed.setTourSuspended(true)
+    var exhausted=seed.profile
+    check(exhausted.activity.wellbeing.applyStatus(100),"abstract HP fixture")
+    try V15PlayStore(url:url).save(exhausted,catalog:catalog)
+    let player=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    let original=player.profile
+    let originalBytes=try Data(contentsOf:url)
+    let proposal=player.snapshot.restartProposal!
+    check(proposal.visitedStops==1 && proposal.currentTourID==multi.id,"restart identifies unfinished route")
+    check(proposal.completedTours==1 && proposal.balance==20,"retained ledger preview")
+    check(player.snapshot.requiresRestart && player.snapshot.mapStops.isEmpty &&
+        player.snapshot.nextLandmark==nil,"restart required hides active navigation")
+    check(player.snapshot.stops.count==3,"retain itinerary for confirmation")
+    expect(.unavailable){_=try player.setTourSuspended(false)}
+    expect(.unavailable){_=try player.beginTour(single.id)}
+    let ignored=try player.observe(sample(1,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(ignored==nil && player.profile==original,"zero HP cannot progress")
+    check(try! Data(contentsOf:url)==originalBytes,"preview never writes")
+    let event=try player.restartActivity(proposal)
+    check(event == .activityRestarted,"committed restart")
+    check(player.profile.activity.wellbeing.hp==100 && player.profile.currentTour==nil,
+        "HP and current route reset")
+    check(player.profile.tourSuspended==nil && player.profile.activeDefinition==nil,
+        "route flags cleared")
+    check(player.profile.balance==original.balance && player.profile.visits==original.visits &&
+        player.profile.tourHistory==original.tourHistory && player.profile.activity.completed==original.activity.completed &&
+        player.profile.lifetimeEarned==original.lifetimeEarned && player.profile.lifetimeSpent==original.lifetimeSpent,
+        "no economy or history reset")
+    check(player.profile.revision==original.revision+1,"exactly one commit")
+    expect(.unavailable){_=try player.restartActivity(proposal)}
+    let reopened=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    check(reopened.profile==player.profile && reopened.snapshot.restartProposal==nil,"restart survives process reopen")
+    _=try reopened.beginReplay(single.id)
+    var replay=reopened.profile
+    check(replay.activity.wellbeing.applyStatus(100),"repeat route fixture")
+    try V15PlayStore(url:url).save(replay,catalog:catalog)
+    let repeatPlayer=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    let repeatProposal=repeatPlayer.snapshot.restartProposal!
+    check(repeatProposal.isReplay,"replay identity")
+    let stale=repeatProposal
+    let claim=UUID().uuidString.lowercased()
+    _=try repeatPlayer.claimLodgingRest(claim)
+    check(repeatPlayer.profile.revision==stale.revision+1,"new revision before confirmation")
+    expect(.unavailable){_=try repeatPlayer.restartActivity(stale)}
+    check(repeatPlayer.profile.isReplay,"stale approval cannot clear route")
+    let fresh=repeatPlayer.snapshot.restartProposal!
+    _=try repeatPlayer.restartActivity(fresh)
+    check(repeatPlayer.profile.replayTour==nil && repeatPlayer.profile.replayDefinition==nil,
+        "repeat route cleared")
+    check(repeatPlayer.profile.lodgingRestClaims?.contains(claim)==true &&
+        repeatPlayer.profile.tourHistory==original.tourHistory,"other saved domains preserved")
+    var failure=repeatPlayer.profile
+    check(failure.activity.wellbeing.applyStatus(100),"I/O failure fixture")
+    try V15PlayStore(url:url).save(failure,catalog:catalog)
+    let blocked=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    let before=blocked.profile
+    let approval=blocked.snapshot.restartProposal!
+    try FileManager.default.removeItem(at:directory)
+    try Data([1]).write(to:directory)
+    do{_=try blocked.restartActivity(approval);fatalError("failed write published")}
+    catch{}
+    check(blocked.profile==before && blocked.snapshot.requiresRestart,"atomic restart failure")
+}
+print("V15_CITY_PLAY_HP_RESTART PASS")
