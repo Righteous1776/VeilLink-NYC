@@ -301,6 +301,7 @@ final class V12SimulationHost {
     private func updateAudio(_ f:V12SimulationFrame,epoch:UInt64,pressure:UInt32){
         let enable=model.journal.accepts(epoch) && model.journal.hasCurrentRenderProof() && model.wantsSound()
         audio.setActive(enable,epoch:epoch)
+        if let cue=model.takeActivityCue(epoch:epoch,eligible:enable){audio.submitActivityCue(cue)}
         guard enable else{audio.setActive(false,epoch:epoch);audioMixer.reset();audioElapsed=0;return}
         audioElapsed+=f.timestep
         guard audioElapsed>=0.1-1e-10 else{return}
