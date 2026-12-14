@@ -6,7 +6,9 @@ struct VeilLinkNYCApp: App {
         WindowGroup {
             #if NYC_V8_RC
             #if targetEnvironment(simulator)
-            if V15PlayUITestScreen.fixtureID != nil{
+            if V15WalkerGPURegression.enabled{
+                V15WalkerGPUTestScreen()
+            }else if V15PlayUITestScreen.fixtureID != nil{
                 V15PlayUITestScreen()
             }else{nativeRC}
             #else
