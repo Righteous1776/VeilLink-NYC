@@ -153,12 +153,17 @@ final class V15PlayRuntime {
             next.visits = min(10000, next.visits + 1)
             try commit(next)
             return .stopReached(index)
-        case .completed(_, let award):
+        case .completed(let id, let award):
             // Lifetime accounting has a separate hard limit; clamp the last award
             // if an exceptionally old profile reaches it.
             let accepted = min(award, 1_000_000 - next.lifetimeEarned)
             next.activity.credits -= award - accepted
-            guard next.recordExistingAward(accepted) else { throw V15PlayError.invalidProfile }
+            guard next.recordExistingAward(accepted),let tour=catalog.tour(id),
+                  profile.revision<1_000_000_000 else { throw V15PlayError.invalidProfile }
+            var history=next.tourHistory ?? []
+            history.append(.init(id:id,title:V15TourCompletion.boundedTitle(tour.title),
+                revision:profile.revision+1,stopCount:tour.landmarks.count,awarded:accepted))
+            next.tourHistory=Array(history.suffix(V15TourCompletion.capacity))
             next.visits = min(10000, next.visits + 1)
             try commit(next)
             return .tourCompleted(accepted)
