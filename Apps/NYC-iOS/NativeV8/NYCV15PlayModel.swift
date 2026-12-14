@@ -54,15 +54,17 @@ final class V15PlayModel: ObservableObject {
         }
     }
 
-    func observe(_ sample: V13VisitSample, paused: Bool, blocked: Bool) {
-        guard let runtime else { return }
+    @discardableResult func observe(_ sample: V13VisitSample, paused: Bool, blocked: Bool)->V15PlayEvent? {
+        guard let runtime else { return nil }
         do {
             if let event = try runtime.observe(sample, paused: paused, blocked: blocked) {
                 publish(event, runtime: runtime)
+                return event
             }
         } catch {
             self.error = (error as? V15PlayError) ?? .protectedSave
         }
+        return nil
     }
 
     private func perform(_ operation: (V15PlayRuntime) throws -> V15PlayEvent) {
