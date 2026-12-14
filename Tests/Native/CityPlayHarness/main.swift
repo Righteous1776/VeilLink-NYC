@@ -332,3 +332,72 @@ do {
     check((try! Data(contentsOf:badURL))==badBytes,"changed definition protected")
 }
 print("V15_CITY_PLAY_CATALOG_MIGRATION PASS")
+
+do {
+    // Seed a valid old profile with nonempty history and an incompatible
+    // in-progress route. The only approved loss is its active itinerary.
+    let oldURL=root.appendingPathComponent("recovery-live.json")
+    var old=V15PlayProfile(catalog:catalog)
+    old.activity.completed=[single.id]
+    old.activity.active = .init(id:multi.id,next:1)
+    old.activeDefinition=multi.definition
+    old.activity.credits=73
+    old.lifetimeEarned=100
+    old.lifetimeSpent=27
+    old.visits=2
+    check(old.activity.wellbeing.applyStatus(19),"recovery game status fixture")
+    old.lodgingRestClaims=[UUID().uuidString.lowercased()]
+    let retail=try V15RetailCatalog.standard()
+    old.retail = .fresh(catalog:retail)
+    try V15PlayStore(url:oldURL).save(old,catalog:catalog)
+    let bytes=try Data(contentsOf:oldURL)
+    let reduced=try V15PlayCatalog(landmarks:[landmarks[0]])
+    check(reduced.tour(multi.id)==nil,"old active route removed")
+    let store=V15PlayStore(url:oldURL)
+    expect(.incompatibleActivity){_=try store.load(catalog:reduced)}
+    let proposal=try store.prepareRecovery(catalog:reduced)
+    check(proposal.routeID==multi.id && proposal.visitedStops==1 &&
+          proposal.balance==73 && proposal.completedTours==1 && proposal.hp==81 &&
+          proposal.visits==2,"read-only recovery summary")
+    check((try! Data(contentsOf:oldURL))==bytes,"preview leaves original intact")
+    let result=try store.recover(proposal,catalog:reduced)
+    check(!store.isProtected && (try! Data(contentsOf:result.backup))==bytes,
+          "backup is exact original")
+    check(result.profile.activity.active==nil && result.profile.activeDefinition==nil,
+          "only active route cleared")
+    check(result.profile.activity.completed==old.activity.completed &&
+          result.profile.activity.wellbeing==old.activity.wellbeing &&
+          result.profile.balance==old.balance && result.profile.lifetimeEarned==old.lifetimeEarned &&
+          result.profile.lifetimeSpent==old.lifetimeSpent && result.profile.visits==old.visits &&
+          result.profile.retail==old.retail && result.profile.lodgingRestClaims==old.lodgingRestClaims,
+          "all other state retained")
+    check(result.profile.revision==old.revision+1 &&
+          result.profile.catalogSignature==reduced.signature,"one recovery revision")
+    let persisted=try V15PlayRuntime(catalog:reduced,store:.init(url:oldURL))
+    check(persisted.profile==result.profile,"reopen recovered save")
+    expect(.unavailable){_=try store.recover(proposal,catalog:reduced)}
+    // Stale approval cannot replace a changed original.
+    let staleURL=root.appendingPathComponent("stale-recovery.json")
+    try bytes.write(to:staleURL)
+    let staleStore=V15PlayStore(url:staleURL)
+    expect(.incompatibleActivity){_=try staleStore.load(catalog:reduced)}
+    let stale=try staleStore.prepareRecovery(catalog:reduced)
+    var newer=old
+    newer.revision+=1
+    let newerBytes=try JSONEncoder().encode(newer)
+    try newerBytes.write(to:staleURL,options:.atomic)
+    expect(.incompatibleActivity){_=try staleStore.recover(stale,catalog:reduced)}
+    check(staleStore.isProtected && (try! Data(contentsOf:staleURL))==newerBytes,
+          "stale approval preserves changed file")
+    let corruptURL=root.appendingPathComponent("corrupt-recovery.json")
+    var corrupt=old
+    corrupt.lifetimeSpent+=1
+    let corruptBytes=try JSONEncoder().encode(corrupt)
+    try corruptBytes.write(to:corruptURL)
+    expect(.invalidProfile){_=try V15PlayStore(url:corruptURL).prepareRecovery(catalog:reduced)}
+    check((try! Data(contentsOf:corruptURL))==corruptBytes,"corrupt ledger never recoverable")
+    let compatibleURL=root.appendingPathComponent("compatible-recovery.json")
+    try bytes.write(to:compatibleURL)
+    expect(.unavailable){_=try V15PlayStore(url:compatibleURL).prepareRecovery(catalog:catalog)}
+}
+print("V15_CITY_PLAY_PROTECTED_RECOVERY PASS")
