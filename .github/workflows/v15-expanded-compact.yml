@@ -1,0 +1,42 @@
+name: V15 expanded lossless compact visual and residency audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/build_v15_expanded_compact.py'
+      - 'Tools/WorldCompiler/test_v15_expanded_compact.py'
+      - '.github/workflows/v15-expanded-compact.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_face_constant_roads.py
+          python3 Tools/WorldCompiler/test_v15_flat_layers.py
+          python3 Tools/WorldCompiler/test_v15_expanded_compact.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-world-candidate
+          run-id: 49117632662
+          github-token: ${{ github.token }}
+          path: Build/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-native-verification
+          run-id: 49118823121
+          github-token: ${{ github.token }}
+          path: Build/Native
+      - run: python3 Tools/WorldCompiler/build_v15_expanded_compact.py Build/Expanded Build/Native/receipt.json Build/ExpandedCompact
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-compact-visual
+          path: Build/ExpandedCompact/
+          if-no-files-found: error
+          retention-days: 14

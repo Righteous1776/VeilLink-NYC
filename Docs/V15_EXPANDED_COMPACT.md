@@ -1,0 +1,3 @@
+# Expanded compact resource candidate
+
+Use the same verified 110-cell revision for both baseline indexed and compact face/flat models. Encode every page and visual layer and independently expand to identical bytes, regenerate identical world contact hashes, retain measured native capacity. Run nine alignment/key-overhead scenarios under the same 128 MiB global and 20 MiB request limits, explicit 12 MiB shared + 1 MiB staging + 256 KiB presentation allowances, and actual ownership blockers. No street or device allocation claims. This is an intermediate visual resource pack and model, not a new entropy runtime install. The second building revision must separately repeat the codec and native audit before activation.
