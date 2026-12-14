@@ -7,6 +7,8 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
       - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
       - 'Tests/Native/RetailReviewHarness/**'
+      - 'Tests/Native/RetailCommitHarness/**'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15JourneyPanel.swift'
       - 'Tests/Native/UITests/V15RetailUITests.swift'
       - '.github/workflows/v15-retail-transaction.yml'
   workflow_dispatch:
@@ -24,6 +26,12 @@ jobs:
           N=Apps/NYC-iOS/NativeV8
           swiftc "$N/NYCV15RetailCatalog.swift" "$N/NYCV15RetailSpace.swift" "$N/NYCV15RetailLedger.swift" "$N/NYCV15RetailOutlet.swift" "$N/NYCV15RetailAdmission.swift" "$N/NYCV15RetailReview.swift" "$N/NYCV15RetailJournal.swift" Tests/Native/RetailReviewHarness/main.swift -o /tmp/v15-retail-review
           /tmp/v15-retail-review
+      - name: Verify actual CityPlay reviewed save commit
+        run: |
+          set -euo pipefail
+          N=Apps/NYC-iOS/NativeV8
+          swiftc "$N/NYCV15Hospital.swift" "$N/NYCV13Gameplay.swift" "$N/NYCV15Activity.swift" "$N/NYCV15PlayCatalog.swift" "$N/NYCV15PlayProfile.swift" "$N/NYCV15CareAccess.swift" "$N/NYCV15PlayRuntime.swift" "$N/NYCV15RetailCatalog.swift" "$N/NYCV15RetailLedger.swift" "$N/NYCV15RetailOutlet.swift" "$N/NYCV15RetailSpace.swift" "$N/NYCV15RetailAdmission.swift" "$N/NYCV15RetailReview.swift" "$N/NYCV15RetailCommit.swift" Tests/Native/RetailCommitHarness/main.swift -o /tmp/v15-retail-commit
+          /tmp/v15-retail-commit
       - name: Preserve existing retail stock and controller regression
         run: |
           set -euo pipefail
