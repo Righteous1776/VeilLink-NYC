@@ -619,3 +619,25 @@ struct V15PlayReadout: View {
         .allowsHitTesting(false)
     }
 }
+
+
+/// Compact passive feedback; a timeline owns only the visual fade.
+struct V15PlayFeedbackHUD:View{
+    let feedback:V15PlayFeedback
+    let now:Double
+    let chinese:Bool
+    var body:some View{
+        HStack(spacing:7){
+            Image(systemName:"checkmark.circle.fill").foregroundColor(.mint)
+            Text(V15PlayCopy.event(feedback.event,chinese:chinese))
+                .font(.caption2.bold()).lineLimit(2)
+        }
+        .padding(.horizontal,10).padding(.vertical,6)
+        .foregroundColor(.white)
+        .background(.black.opacity(0.72),in:Capsule())
+        .opacity(feedback.opacity(now:now))
+        .allowsHitTesting(false)
+        .accessibilityElement(children:.combine)
+        .accessibilityIdentifier("nyc.v15.play.feedback")
+    }
+}
