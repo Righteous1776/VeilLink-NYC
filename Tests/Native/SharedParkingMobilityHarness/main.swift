@@ -463,7 +463,7 @@ do{
     now+=0.01
     check(gate.submitLocal(owner:token,source:.controller,axes:.init(positive:0.8),now:now),"active pad")
     check(!source.bind(token,eligible:true,prime:submit),"touch cannot steal held pad")
-    check(source.held.isEmpty && !source.armed,"rejected touch remains idle")
+    check(source.held.isEmpty && !source.armed && source.owner==nil,"rejected touch remains idle and retryable")
     now+=0.01
     check(gate.submitLocal(owner:token,source:.controller,axes:.init(),now:now),"pad idle")
     check(source.bind(token,eligible:true,prime:submit),"neutral touch acquires idle pad")

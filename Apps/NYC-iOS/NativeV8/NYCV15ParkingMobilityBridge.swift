@@ -576,7 +576,10 @@ struct V15FixedVehicleTouchSource{
                       prime:(V15ExternalMobilityOwner,V15ExternalInputAxes)->Bool)->Bool{
         guard eligible,next.valid else{reset();return false}
         if owner != next{reset();owner=next}
-        if !armed{armed=prime(next,.init())}
+        if !armed{
+            armed=prime(next,.init())
+            if !armed{reset()}
+        }
         return armed
     }
 

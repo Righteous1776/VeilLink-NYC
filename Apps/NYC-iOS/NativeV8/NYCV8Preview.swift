@@ -506,6 +506,13 @@ final class NYCV8PreviewModel: ObservableObject {
             mobilityGeneration:mobility.generation,observedAt:sample.observedAt)
         return fixedVehicleEntries.offer(request,currentScope:scope,now:now)
     }
+    func fixedVehicleControlsCurrent(now:Double)->Bool{
+        let scope=journal.scope()
+        guard let status=fixedVehicleStatus,status.valid,status.sceneReady,
+              status.scope==scope,journal.accepts(scope),
+              now.isFinite,now>=fixedVehicleStatusAt,now-fixedVehicleStatusAt<=0.8 else{return false}
+        return inputSnapshot().externalOwner==status.owner
+    }
     @discardableResult func requestFixedVehicleReturn()->Bool{
         let scope=journal.scope(),now=ProcessInfo.processInfo.systemUptime
         guard journal.accepts(scope),let status=fixedVehicleStatus,status.scope==scope,
@@ -1177,7 +1184,7 @@ private struct NYCV8SessionScreen: View {
     }
     private var fixedControlsEligible:Bool{
         guard let status=model.fixedVehicleStatus,let fixedOwner,status.owner==fixedOwner else{return false}
-        return status.scope==model.journal.scope() && status.sceneReady &&
+        return model.fixedVehicleControlsCurrent(now:ProcessInfo.processInfo.systemUptime) &&
             phase == .active && !paused && !model.retiring && !settingsOpen && !mapOpen &&
             !cityPlayOpen && !photoMode && !environmentOpen && !rideWheel.open &&
             !exporting && !exportingPhoto
@@ -1190,10 +1197,10 @@ private struct NYCV8SessionScreen: View {
     }
     private func fixedTouchKey(_ key:V15FixedVehicleTouchSource.Key,pressed:Bool){
         guard let owner=fixedOwner,fixedControlsEligible else{releaseFixedTouch();return}
-        if pressed && fixedTouch.owner==nil{
+        if pressed && !fixedTouch.armed{
             guard fixedTouch.bind(owner,eligible:true,prime:{owner,axes in
                 model.submitParkedVehicleInput(owner:owner,source:.touch,axes:axes)
-            }) else{return}
+            }) else{releaseFixedTouch();return}
         }
         if fixedTouch.owner==owner{
             let accepted=fixedTouch.set(key,pressed:pressed,owner:owner,eligible:true,submit:{owner,axes in
