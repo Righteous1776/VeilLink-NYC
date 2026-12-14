@@ -54,6 +54,10 @@ final class V15ParkingCompletionInbox<Value> {
         lock.lock();defer{lock.unlock()}
         activeScope=nil;pending=nil
     }
+    func discardThrough(frame:UInt64){
+        lock.lock();defer{lock.unlock()}
+        highestFrame=max(highestFrame,frame);pending=nil
+    }
     func offer(scope:UInt64,frame:UInt64,value:Value)->Bool{
         lock.lock();defer{lock.unlock()}
         guard activeScope==scope,frame>highestFrame else{return false}
@@ -82,8 +86,10 @@ final class V15ParkingWorldRenderLane {
     private var library:MTLLibrary?
     private var depth:MTLPixelFormat = .invalid
     private var cooldown=0.0
-    private var renderSerial:UInt64=0
-    let completions=V15ParkingCompletionInbox<V15ParkingMetalCompletion>()
+    private var lastEncodedTick:UInt64=0
+    private var lastScope:UInt64?
+    let completions:V15ParkingCompletionInbox<V15ParkingMetalCompletion>
+    init(completions:V15ParkingCompletionInbox<V15ParkingMetalCompletion>){self.completions=completions}
     private static let costs:[V15ParkingResidencyPlan.Cost]=[
         .init(family:.service,bytes:13034476),.init(family:.passenger,bytes:11702924),
         .init(family:.freighter,bytes:22429028),.init(family:.shuttle,bytes:17705444)
@@ -106,8 +112,7 @@ final class V15ParkingWorldRenderLane {
     }
     func suspend(now:Double){
         slot.select(nil);wantedKey=nil;evict();cooldown=max(cooldown,now+3)
-        // A pause is not a new journal scope; retain its high-water mark
-        // and allow the next owner to consume no stale result.
+        completions.discardThrough(frame:lastEncodedTick)
     }
     func service(ledger:V12ResourceAuthority,notice:(String)->Void){
         guard let key=wantedKey,let result=slot.takeReady(key:key) else{return}
@@ -126,7 +131,7 @@ final class V15ParkingWorldRenderLane {
         _=ledger
     }
 
-    func prepare(snapshot:V15ParkingSceneSnapshot?,scope:UInt64,now:Double,pressure:UInt32,
+    func prepare(snapshot:V15ParkingSceneSnapshot?,scope:UInt64,sceneTick:UInt64,now:Double,pressure:UInt32,
                  resident:Set<V15ParkingCell>,originX:Double,originZ:Double,
                  device:MTLDevice,command:MTLCommandBuffer,ledger:V12ResourceAuthority,
                  reserve:@escaping (Int)->(() -> Void)?,notice:(String)->Void)throws->V15ParkingMetalFrameEncoder?{
@@ -135,6 +140,7 @@ final class V15ParkingWorldRenderLane {
             if wantedKey != nil || !loaded.isEmpty{suspend(now:now)}
             return nil
         }
+        if lastScope != scope{lastScope=scope;lastEncodedTick=0}
         let wanted=snapshot.wanted(resident:resident,originX:originX,originZ:originZ)
         var requested=[V15ParkingFamily]()
         for item in wanted where !requested.contains(item.slot.family){requested.append(item.slot.family)}
@@ -162,9 +168,9 @@ final class V15ParkingWorldRenderLane {
             if let result{install(result,ledger:ledger,notice:notice)}
         }
         let drawable=wanted.filter{loaded[$0.slot.family] != nil}
-        guard !drawable.isEmpty,renderSerial<UInt64.max else{return nil}
-        renderSerial+=1
-        let frame=try V15ParkingFramePlan.prepare(current:snapshot.world,frame:renderSerial,
+        guard !drawable.isEmpty,sceneTick>0,sceneTick>=lastEncodedTick else{return nil}
+        lastEncodedTick=sceneTick
+        let frame=try V15ParkingFramePlan.prepare(current:snapshot.world,frame:sceneTick,
             display:drawable,assets:loaded.values.map(\.asset),residentCells:resident,
             visibleSlots:Set(drawable.map(\.id)),originX:originX,originZ:originZ,triangleBudget:2_000_000)
         return try V15ParkingMetalFrameEncoder(plan:frame,loaded:loaded,command:command)
