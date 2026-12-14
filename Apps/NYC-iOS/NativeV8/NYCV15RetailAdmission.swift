@@ -85,15 +85,15 @@ enum V15RetailInteraction:Equatable {
 struct V15RetailSession {
     private(set) var admission=V15RetailAdmission()
     private(set) var cart=V15RetailCart()
+    private var basketEpoch:UInt64?
     private(set) var lease:V15RetailLease?
     private(set) var context:V15RetailStockContext = .pavilion
     var station:V15RetailStation?{lease?.station}
     mutating func observe(_ value:V15RetailObservation){
-        let priorEpoch=admission.observation?.epoch ?? lease?.epoch
         guard admission.observe(value) else{return}
         if admission.lease != lease{lease=nil}
         // Leaving the actual retail room drops unpaid basket items.
-        if value.room != 2 || value.layout != 15 || !value.sourceReady || value.context != context || (priorEpoch != nil && priorEpoch != value.epoch){cart.clear()}
+        if value.room != 2 || value.layout != 15 || !value.sourceReady || value.context != context || (basketEpoch != nil && basketEpoch != value.epoch){cart.clear();basketEpoch=nil}
         context=value.context
     }
     func available(now:Double,eligible:Bool)->V15RetailStation?{
@@ -112,6 +112,7 @@ struct V15RetailSession {
         guard let product=catalog.product(id),
               permits(.shelf(product.department),eligible:eligible) else{throw V15RetailError.unavailable}
         try cart.add(product,account:account,context:context,catalog:catalog)
+        basketEpoch=lease?.epoch
     }
     mutating func remove(_ id:String,catalog:V15RetailCatalog,eligible:Bool)throws{
         guard let product=catalog.product(id),
@@ -119,10 +120,11 @@ struct V15RetailSession {
             throw V15RetailError.unavailable
         }
         try cart.remove(id)
+        if cart.empty{basketEpoch=nil}
     }
     mutating func clear(eligible:Bool)throws{
         guard permits(.checkout,eligible:eligible) else{throw V15RetailError.unavailable}
-        cart.clear()
+        cart.clear();basketEpoch=nil
     }
     func checkout(catalog:V15RetailCatalog,account:V15RetailAccount,eligible:Bool)throws->V15RetailQuote{
         guard permits(.checkout,eligible:eligible) else{throw V15RetailError.unavailable}
@@ -130,7 +132,7 @@ struct V15RetailSession {
     }
     func canConsume(eligible:Bool)->Bool{permits(.checkout,eligible:eligible)}
     func canRefund(eligible:Bool)->Bool{permits(.checkout,eligible:eligible) && cart.empty}
-    mutating func didCheckout(){cart.clear()}
+    mutating func didCheckout(){cart.clear();basketEpoch=nil}
     mutating func close(){
         admission.close()
         lease=nil
@@ -138,6 +140,6 @@ struct V15RetailSession {
     mutating func invalidate(dropCart:Bool){
         admission.invalidate()
         lease=nil
-        if dropCart{cart.clear()}
+        if dropCart{cart.clear();basketEpoch=nil}
     }
 }
