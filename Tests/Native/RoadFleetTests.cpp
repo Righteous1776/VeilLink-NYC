@@ -28,7 +28,7 @@ void step(NYCWorld*w,int count,double steer,double gas,double brake=0,double wet
 }
 }
 int main(){
-    // At maximum traffic occupancy, the five parked cars still receive
+    // At maximum traffic occupancy, the six parked cars still receive
     // oriented footprints. The prefix stays aligned with its circles.
     // A parked car beside the player should not block entry solely due
     // to the empty corners of its conservative outer circle.
@@ -41,7 +41,8 @@ int main(){
             const float x=100+float(i)*5,z=100;
             circles[i]={x,z,2.6f};boxes[i]={x,z,1.04f,2.25f,0};
         }
-        const auto i=NYC_TRAFFIC_CAPACITY;
+        // Test the final newly reserved road slot, not the first one.
+        const auto i=NYC_DYNAMIC_VEHICLE_CAPACITY-1;
         circles[i]={18.4f,16,2.6f};
         boxes[i]={18.4f,16,1.04f,2.25f,0};
         assert(nyc_world_set_dynamic(w.get(),circles.data(),uint32_t(circles.size())));

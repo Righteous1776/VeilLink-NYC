@@ -45,7 +45,7 @@ typedef struct {
 NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld *world,int32_t x,int32_t z);
 // Bounded copied dynamic footprints; separate from static streamed collision.
 typedef struct { float x,z,radius; } NYCDynamicCircle;
-// The traffic population limit is unchanged. Five additional oriented
+// The traffic population limit is unchanged. Six additional oriented
 // footprints are reserved for the player's existing parked road fleet.
 enum { NYC_DYNAMIC_CAPACITY=192, NYC_DYNAMIC_VEHICLE_CAPACITY=54 };
 int nyc_world_set_dynamic(NYCWorld *world,const NYCDynamicCircle *circles,uint32_t count);
@@ -221,7 +221,7 @@ enum { NYC_TRAFFIC_SIGNAL_CAPACITY=256 };
 typedef struct { float x,z,dx,dz; uint32_t lane,state; } NYCTrafficSignalPose;
 uint32_t nyc_traffic_copy_signals(const NYCTraffic *traffic,double x,double z,NYCTrafficSignalPose *out,uint32_t capacity);
 // Player and parked vehicle only. Replaced atomically by simulation owner.
-// One player + five admitted road families + three other owned rides.
+// One player + six structural road slots + three other owned rides.
 enum { NYC_TRAFFIC_OBSTACLE_CAPACITY=10 };
 int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circles,uint32_t count);
 // Single-owner crossing leases. Rebuild from active pedestrians each actor tick.

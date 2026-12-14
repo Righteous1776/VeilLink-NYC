@@ -90,7 +90,7 @@ struct V12ParkedSedan: Codable, Equatable {
         default:return 2.35
         }
     }
-    // Save validator cannot depend on native handles. These five admitted
+    // Save validator cannot depend on native handles. These six structural
     // dimensions are pinned to native NYCV15RoadFleet profile revision 1.
     var footprint:V15RoadFootprint{
         let size:(Double,Double)

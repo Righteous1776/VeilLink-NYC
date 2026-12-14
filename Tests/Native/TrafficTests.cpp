@@ -136,12 +136,14 @@ int main(){
     NYCDynamicCircle obstacle{0,10,2.0f};
     NYCDynamicCircle five[5]={obstacle,{100,100,2.35f},{120,100,.8f},{130,100,1.2f},{150,100,6.5f}};
     assert(nyc_traffic_set_obstacles(blocked,five,5));
-    NYCDynamicCircle nine[NYC_TRAFFIC_OBSTACLE_CAPACITY] = {
+    static_assert(NYC_TRAFFIC_OBSTACLE_CAPACITY==10);
+    NYCDynamicCircle ten[NYC_TRAFFIC_OBSTACLE_CAPACITY+1] = {
         obstacle,{100,100,2.35f},{120,100,.8f},{130,100,1.2f},{150,100,6.5f},
-        {170,100,2.7f},{180,100,2.8f},{190,100,2.6f},{200,100,3.0f}
+        {170,100,2.7f},{180,100,2.8f},{190,100,2.6f},{200,100,3.0f},
+        {210,100,3.15f},{220,100,3.15f}
     };
-    assert(nyc_traffic_set_obstacles(blocked,nine,NYC_TRAFFIC_OBSTACLE_CAPACITY));
-    assert(!nyc_traffic_set_obstacles(blocked,nine,NYC_TRAFFIC_OBSTACLE_CAPACITY+1));
+    assert(nyc_traffic_set_obstacles(blocked,ten,NYC_TRAFFIC_OBSTACLE_CAPACITY));
+    assert(!nyc_traffic_set_obstacles(blocked,ten,NYC_TRAFFIC_OBSTACLE_CAPACITY+1));
     NYCDynamicCircle invalidObstacle{0,10,-1};
     assert(!nyc_traffic_set_obstacles(blocked,&invalidObstacle,1));
     for(int i=0;i<300;++i)nyc_traffic_step(blocked,0,0,.1);
