@@ -401,3 +401,57 @@ do {
     expect(.unavailable){_=try V15PlayStore(url:compatibleURL).prepareRecovery(catalog:catalog)}
 }
 print("V15_CITY_PLAY_PROTECTED_RECOVERY PASS")
+
+do {
+    let path=root.appendingPathComponent("suspended-tour.json")
+    let runtime=try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    expect(.unavailable){_=try runtime.setTourSuspended(true)}
+    _=try runtime.beginTour(multi.id)
+    let reached=try runtime.observe(sample(1,point:multi.landmarks[0]),paused:false,blocked:false)
+    check(reached == .stopReached(1),"first stop")
+    let progress=runtime.profile.activity
+    let revision=runtime.profile.revision
+    let paused=try runtime.setTourSuspended(true)
+    check(paused == .tourSuspended && runtime.profile.revision==revision+1,"one atomic suspension revision")
+    check(runtime.snapshot.isSuspended && runtime.snapshot.mapStops.isEmpty &&
+          runtime.snapshot.stops.count==3,"map hidden, itinerary retained")
+    let ignored=try runtime.observe(sample(2,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(ignored==nil && runtime.profile.activity==progress,"suspended visit ignored")
+    expect(.unavailable){_=try runtime.setTourSuspended(true)}
+    expect(.unavailable){_=try runtime.beginTour(single.id)}
+    let saved=try V15PlayRuntime(catalog:catalog,store:.init(url:path))
+    check(saved.profile==runtime.profile && saved.snapshot.isSuspended,"suspension survives restart")
+    _=try runtime.setTourSuspended(false)
+    let replay=try runtime.observe(sample(2,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(replay==nil,"suspended sample cannot replay")
+    let blocked=try runtime.observe(sample(3,point:multi.landmarks[1]),paused:true,blocked:false)
+    let old=try runtime.observe(sample(3,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(blocked==nil && old==nil,"paused sample cannot replay")
+    let next=try runtime.observe(sample(4,point:multi.landmarks[1]),paused:false,blocked:false)
+    check(next == .stopReached(2) && runtime.snapshot.mapStops.count==3,"resume advances on new frame")
+    let done=try runtime.observe(sample(5,point:multi.landmarks[2]),paused:false,blocked:false)
+    check(done == .tourCompleted(80) && runtime.profile.tourSuspended==nil,"completion clears suspension")
+    let cancelURL=root.appendingPathComponent("suspended-cancel.json")
+    let cancelled=try V15PlayRuntime(catalog:catalog,store:.init(url:cancelURL))
+    _=try cancelled.beginTour(multi.id)
+    _=try cancelled.setTourSuspended(true)
+    _=try cancelled.cancelTour()
+    check(cancelled.profile.tourSuspended==nil && cancelled.profile.activity.active==nil,"cancel clears suspension")
+    var invalid=cancelled.profile
+    invalid.tourSuspended=true
+    check(!invalid.valid,"orphan suspended flag rejected")
+    let migrationURL=root.appendingPathComponent("suspended-migration.json")
+    let original=try V15PlayRuntime(catalog:catalog,store:.init(url:migrationURL))
+    _=try original.beginTour(multi.id)
+    _=try original.setTourSuspended(true)
+    let expanded=try V15PlayCatalog(landmarks:landmarks+[.init(id:"zzz-new",x:12000,z:12000)])
+    let migrated=try V15PlayRuntime(catalog:expanded,store:.init(url:migrationURL))
+    check(migrated.snapshot.isSuspended && migrated.profile.activity==original.profile.activity,"compatible migration preserves suspension")
+    let reduced=try V15PlayCatalog(landmarks:[landmarks[0]])
+    let store=V15PlayStore(url:migrationURL)
+    expect(.incompatibleActivity){_=try store.load(catalog:reduced)}
+    let proposal=try store.prepareRecovery(catalog:reduced)
+    let recovery=try store.recover(proposal,catalog:reduced)
+    check(recovery.profile.tourSuspended==nil && recovery.profile.activity.active==nil,"explicit recovery clears suspension")
+}
+print("V15_CITY_PLAY_SUSPEND_RESUME PASS")
