@@ -15,6 +15,8 @@ struct V15PlayPanel: View {
     @State private var search = ""
     @State private var expandedTour: String?
     @State private var historyExpanded=false
+    @State private var walletOpen=false
+    private let walletCatalog=try? V15RetailCatalog.standard()
     @State private var showCancel = false
     @State private var showRecovery=false
     @State private var padRecoveryArmed=false
@@ -76,7 +78,7 @@ struct V15PlayPanel: View {
         .foregroundColor(.white)
         .accessibilityIdentifier("nyc.v15.play.panel")
         .onChange(of: padPulse) { pulse in
-            guard controller, !showRailDistrict, let key = pulse.key else { return }
+            guard controller, !showRailDistrict,!walletOpen, let key = pulse.key else { return }
             handlePad(key)
         }
         .onChange(of: controller) { active in
@@ -94,6 +96,12 @@ struct V15PlayPanel: View {
             reconcileFocus()
         }
         .onAppear { reconcileFocus() }
+        .overlay{
+            if walletOpen,let profile=model.snapshot?.profile,let catalog=walletCatalog{
+                V15RetailJournalPanel(account:profile.retail ?? .fresh(catalog:catalog),balance:profile.balance,
+                    catalog:catalog,chinese:chinese,controller:controller,pulse:padPulse,close:{walletOpen=false})
+            }
+        }
         .fullScreenCover(isPresented:$showRailDistrict){
             if aerospaceLab && aerospaceDiagnostic { V15AerospacePanel(chinese:chinese) }
             else { V15RailPanel(chinese:chinese) }
@@ -180,7 +188,10 @@ struct V15PlayPanel: View {
             else { close() }
             return
         }
-        if key == .aerospace && !aerospaceDiagnostic { return }
+        if key == .aerospace && !aerospaceDiagnostic {
+            if model.snapshot != nil{walletOpen=true}
+            return
+        }
         if key == .rail || key == .aerospace {
             padCancelArmed = false
             aerospaceLab = key == .aerospace
@@ -229,7 +240,7 @@ struct V15PlayPanel: View {
 
     private var padHelp: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序"))
+            Text(tr("↑ ↓ Select · ← → Filter · LB/RB Sort · Options Wallet", "↑ ↓ 选择 · ← → 筛选 · LB/RB 排序 · Options 账本"))
             if model.recoveryProposal != nil {
                 Text(padRecoveryArmed ? tr("Press A again to back up and cancel only the old route; B to keep the file.","再按 A 备份并仅取消旧路线；B 保留原文件。") : tr("A Review recovery · B Back","A 确认恢复方案 · B 返回"))
                     .foregroundColor(.orange)
@@ -273,6 +284,11 @@ struct V15PlayPanel: View {
                     .font(.headline.monospacedDigit())
                     .foregroundColor(accent)
                     .accessibilityIdentifier("nyc.v15.play.balance")
+            }
+            if model.snapshot != nil{
+                Button{walletOpen=true}label:{Image(systemName:"wallet.pass").padding(8)}
+                    .buttonStyle(.bordered).accessibilityLabel(tr("City wallet","城市账本"))
+                    .accessibilityIdentifier("nyc.v15.play.wallet")
             }
             if aerospaceDiagnostic {
                 Button{aerospaceLab=true;showRailDistrict=true}label:{
