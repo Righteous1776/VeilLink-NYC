@@ -150,3 +150,26 @@ let far=V15ParkingInteractionHint(id:slot.id,generation:1,family:slot.family,dis
 check(!hud.accept(hudSample(2,3,101.3,[far]),currentScope:2),"HUD out of range")
 check(!hud.accept(hudSample(2,4,Double.nan,[hudHint]),currentScope:2),"HUD invalid timestamp")
 print("V15_PARKING_HUD_GATE PASS")
+
+var batchOwner=try V15ParkingOwnerSession(catalog:.init(schema:1,worldRevision:revision,slots:[slot]),world:world)
+func batch(_ tick:UInt64,_ rendered:[V15ParkingRendered])->V15ParkingCompletedFrame {
+    .init(revision:revision,epoch:world.epoch,frame:tick,rendered:rendered)
+}
+_ = try batchOwner.step(access:access(1,1),visitor:visitor(1),completions:[])
+let b2=try batchOwner.step(access:access(1,2),visitor:visitor(2),completions:[],completedFrame:batch(2,[receipt(2)]))
+check(b2.hints.count==1,"completed rendered")
+let b3=try batchOwner.step(access:access(1,3),visitor:visitor(3),completions:[])
+check(b3.hints.count==1,"missing GPU result is not empty frame")
+let b4=try batchOwner.step(access:access(1,4),visitor:visitor(4),completions:[],completedFrame:batch(4,[]))
+check(b4.hints.isEmpty,"explicit empty frame withdraws hint")
+let b5=try batchOwner.step(access:access(1,5),visitor:visitor(5),completions:[],completedFrame:batch(2,[receipt(2)]))
+check(b5.hints.isEmpty,"older batch cannot restore")
+let b6=try batchOwner.step(access:access(1,6),visitor:visitor(6),completions:[],completedFrame:batch(6,[receipt(6)]))
+check(b6.hints.count==1,"new frame restores")
+let b7=try batchOwner.step(access:access(1,7),visitor:visitor(7),completions:[],completedFrame:batch(4,[]))
+check(b7.hints.count==1,"old empty batch cannot clear new frame")
+do{
+    _=try batchOwner.step(access:access(1,8),visitor:visitor(8),completions:[],completedFrame:batch(8,[receipt(7)]))
+    fatalError("mismatched batch accepted")
+}catch V15ParkingOwnerSession.Fault.invalidAccess{}
+print("V15_PARKING_OWNER_COMPLETED_MEMBERSHIP PASS")
