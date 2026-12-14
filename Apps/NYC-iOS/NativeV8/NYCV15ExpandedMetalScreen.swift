@@ -13,6 +13,8 @@ private final class V15ExpandedMetalLab{
         let cells,triangles,contacts,gpuBytes,nativeBytes,peak,frames,installed,retired:Int
         let outerVisited:Bool
         let walkingTicks,walkedMillimeters,maxStepMicrometers:Int
+        let facadeInstances,facadeBytes,padFaces,excludedFaces,facadeOverlap:Int
+        let facadePixelsChanged:Bool
         let image:UIImage
     }
     private struct Page{
@@ -25,10 +27,20 @@ private final class V15ExpandedMetalLab{
         let pages:[Page]
         let context,foundation:V15FlatLayerGPU
         let contactCount,nativeBytes:Int
+        let surface:V15PrimaryOwnership.Surface?
         var gpuBytes:Int{pages.reduce(0){$0+$1.bytes}+context.bytes+foundation.bytes}
         var triangles:Int{pages.reduce(0){$0+$1.triangles}+context.triangles+foundation.triangles}
         var bytes:Int{gpuBytes+nativeBytes}
     }
+    private struct FacadeGPU{
+        let plan:V15PrimaryOwnership.ExpandedPresentation
+        let buffer:MTLBuffer?
+        var bytes:Int{V15MetalBufferCharge.bytes(buffer)}
+    }
+    private var facade:FacadeGPU?
+    private var facadeOverlap=0,facadePixelsChanged=false
+    private let ownership:V15PrimaryOwnership?
+    private let facadePipeline:MTLRenderPipelineState?
     private struct FlatUniform{var matrix:simd_float4x4;var origin:SIMD4<Float>}
     private let device:MTLDevice
     private let queue:MTLCommandQueue
@@ -50,7 +62,7 @@ private final class V15ExpandedMetalLab{
     private var fixed:Int{V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.staging+V15ExpandedRuntimeSource.presentation}
     private var bytes:Int{fixed+resident.values.reduce(0){$0+$1.bytes}}
 
-    init(root:URL,continuousWalk:Bool=false)throws{
+    init(root:URL,continuousWalk:Bool=false,withFacades:Bool=false)throws{
         self.continuousWalk=continuousWalk
         guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue(),
               let library=device.makeDefaultLibrary() else{throw Fault.device}
@@ -66,6 +78,12 @@ private final class V15ExpandedMetalLab{
         }
         roadPipeline=try pipeline("nycV15FaceRoadVertex","nycV15FaceRoadFragment")
         flatPipeline=try pipeline("nycV15GroundPilotVertex","nycV15GroundPilotFragment")
+        if withFacades{
+            let data=try Data(contentsOf:root.appendingPathComponent("Ownership/ownership.json"))
+            ownership=try V15PrimaryOwnership(data:data,expectedRevision:V15PrimaryOwnership.expandedRevision,
+                expandedWorld:V15PrimaryOwnership.expandedWorld)
+            facadePipeline=try pipeline("nycV15ExpandedFacadeVertex","nycV15ExpandedFacadeFragment")
+        }else{ownership=nil;facadePipeline=nil}
         let ds=MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .lessEqual;ds.isDepthWriteEnabled=true
         guard let depth=device.makeDepthStencilState(descriptor:ds) else{throw Fault.device}
@@ -92,6 +110,7 @@ private final class V15ExpandedMetalLab{
               nyc_world_physics_memory(target,id.x,id.z).present==0 else{throw Fault.budget}
         var pages=[Page](),context:V15FlatLayerGPU?,foundation:V15FlatLayerGPU?
         var gpu=0
+        var surface:V15PrimaryOwnership.Surface?
         let n=try source.stream(id,roadPage:{p in
             guard p.bytes<=cost.gpuBufferModel-gpu else{throw Fault.budget}
             let page=try Page(vertex:upload(p.vertices),index:upload(p.indices),
@@ -105,6 +124,11 @@ private final class V15ExpandedMetalLab{
                 guard context==nil else{throw Fault.identity};context=staged
             }else{
                 guard foundation==nil else{throw Fault.identity};foundation=staged
+            }
+        },verifySurface:{road,contact,contextID,layer,native in
+            if let owner=self.ownership{
+                surface=try owner.prepareExpandedSurface(road:road,contact:contact,
+                    contextID:contextID,foundation:layer,native:native)
             }
         })
         guard let context,let foundation,n.road.id==id,n.road.pageCount==pages.count,
@@ -122,7 +146,7 @@ private final class V15ExpandedMetalLab{
         let r=nyc_world_physics_memory(target,id.x,id.z)
         let native=Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
         let cell=Cell(id:id,pages:pages,context:context,foundation:foundation,
-                      contactCount:n.road.contactTriangles,nativeBytes:native)
+                      contactCount:n.road.contactTriangles,nativeBytes:native,surface:surface)
         let temporary = n.contact.count*2 + n.obstacles.originalPayload.count +
             boxes.count*MemoryLayout<NYCObstacle>.stride + air.count*MemoryLayout<NYCAirObstacle>.stride +
             n.obstacles.ground.count*MemoryLayout<V15UrbanBox>.stride +
@@ -133,6 +157,29 @@ private final class V15ExpandedMetalLab{
         peak=max(peak,charged+cost.requestBytes)
         success=true
         return cell
+    }
+
+    private func stageFacade(_ cells:[V8CellID:Cell],center:V8CellID)throws->FacadeGPU?{
+        guard let owner=ownership else{return nil}
+        let surfaces=cells.values.compactMap(\.surface)
+        let plan=try owner.expandedPresentation(center:center,surfaces:surfaces)
+        let modeled=try facade.map{try owner.expandedPresentationOverlap(from:$0.plan,to:plan)}
+            ?? (plan.modeledGPUBytes+plan.modeledStagingBytes)
+        guard modeled<=V15PrimaryOwnership.expandedPresentationLimit else{throw Fault.budget}
+        let buffer:MTLBuffer?
+        if plan.rawBytes==0{buffer=nil}
+        else{
+            buffer=plan.instances.withUnsafeBytes{raw in
+                guard let base=raw.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+            }
+            guard buffer != nil else{throw Fault.buffer}
+        }
+        let next=FacadeGPU(plan:plan,buffer:buffer)
+        let actual=next.bytes+(facade?.bytes ?? 0)+plan.modeledStagingBytes+(facade?.plan.rawBytes ?? 0)
+        guard next.bytes<=plan.modeledGPUBytes,actual<=V15PrimaryOwnership.expandedPresentationLimit else{throw Fault.budget}
+        facadeOverlap=max(facadeOverlap,actual)
+        return next
     }
 
     private func probe(_ id:V8CellID,in w:OpaquePointer)throws->SIMD3<Double>{
@@ -161,7 +208,8 @@ private final class V15ExpandedMetalLab{
 
     /// Wait only in this independent diagnostic worker. A completion fence
     /// covers all previous draws before a later transaction can retire them.
-    private func render(_ cells:[V8CellID:Cell],position:SIMD3<Double>)throws->UIImage{
+    private func render(_ cells:[V8CellID:Cell],position:SIMD3<Double>,
+                        presentation:FacadeGPU?=nil,drawFacades:Bool=true)throws->UIImage{
         guard cells.count==9,let cmd=queue.makeCommandBuffer() else{throw Fault.frame}
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=colorTexture;p.colorAttachments[0].loadAction = .clear
@@ -178,7 +226,12 @@ private final class V15ExpandedMetalLab{
             var u=FlatUniform(matrix:matrix,origin:origin)
             enc.setRenderPipelineState(flatPipeline)
             enc.setVertexBytes(&u,length:MemoryLayout<FlatUniform>.stride,index:1)
-            c.context.draw(encoder:enc);c.foundation.draw(encoder:enc)
+            c.context.draw(encoder:enc)
+            if let presentation{
+                guard let spans=presentation.plan.padRuns[id],
+                      try c.foundation.draw(encoder:enc,spans:spans)==spans.reduce(0,{$0+$1.count})
+                else{enc.endEncoding();throw Fault.identity}
+            }else{c.foundation.draw(encoder:enc)}
             var translation=matrix_identity_float4x4;translation.columns.3=SIMD4(origin.x,origin.y,origin.z,1)
             var m=matrix*translation
             enc.setRenderPipelineState(roadPipeline)
@@ -188,6 +241,14 @@ private final class V15ExpandedMetalLab{
                 enc.setVertexBuffer(page.face,offset:0,index:3);enc.setFragmentBuffer(page.material,offset:0,index:0)
                 enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:page.triangles*3)
             }
+        }
+        if drawFacades,let presentation,let buffer=presentation.buffer{
+            guard let pipeline=facadePipeline else{enc.endEncoding();throw Fault.identity}
+            var u=FlatUniform(matrix:matrix,origin:SIMD4(Float(-position.x),Float(-position.y),Float(-position.z),0))
+            enc.setRenderPipelineState(pipeline)
+            enc.setVertexBuffer(buffer,offset:0,index:0)
+            enc.setVertexBytes(&u,length:MemoryLayout<FlatUniform>.stride,index:1)
+            enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:presentation.plan.buildingIDs.count)
         }
         enc.endEncoding();cmd.commit();cmd.waitUntilCompleted()
         guard cmd.status == .completed else{throw Fault.frame}
@@ -210,10 +271,14 @@ private final class V15ExpandedMetalLab{
     }
     private func snapshot(_ image:UIImage)->Snapshot{
         Snapshot(center:center,cells:resident.count,triangles:resident.values.reduce(0){$0+$1.triangles},
-            contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes},
+            contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes}+(facade?.bytes ?? 0),
             nativeBytes:resident.values.reduce(0){$0+$1.nativeBytes},peak:peak,frames:frames,installed:installed,
             retired:retired,outerVisited:outerVisited,walkingTicks:walkingTicks,
-            walkedMillimeters:Int((walked*1000).rounded()),maxStepMicrometers:Int((maxStep*1000000).rounded()),image:image)
+            walkedMillimeters:Int((walked*1000).rounded()),maxStepMicrometers:Int((maxStep*1000000).rounded()),
+            facadeInstances:facade?.plan.buildingIDs.count ?? 0,facadeBytes:facade?.bytes ?? 0,
+            padFaces:facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count} ?? 0,
+            excludedFaces:facade == nil ? 0:resident.values.reduce(0){$0+$1.foundation.triangles}-((facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count}) ?? 0),
+            facadeOverlap:facadeOverlap,facadePixelsChanged:facadePixelsChanged,image:image)
     }
 
     func start()throws->Snapshot{
@@ -235,11 +300,19 @@ private final class V15ExpandedMetalLab{
                   nyc_world_probe_walk(w,5,50).ready != 0 else{throw Fault.native}
             pos = .init(5,y,50);lastHeight=y
         }else{pos=try probe(center,in:w)}
-        let image=try render(staged,position:pos)
+        let proposedFacade=try stageFacade(staged,center:center)
+        if let proposedFacade{
+            let baseline=try render(staged,position:pos,presentation:proposedFacade,drawFacades:false)
+            let rendered=try render(staged,position:pos,presentation:proposedFacade)
+            guard let a=baseline.cgImage?.dataProvider?.data,let b=rendered.cgImage?.dataProvider?.data,
+                  !CFEqual(a,b) else{throw Fault.frame}
+            facadePixelsChanged=true
+        }
+        let image=try render(staged,position:pos,presentation:proposedFacade)
         let keys=p.load.flatMap{[$0.x,$0.z]}
         guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,w,$0.baseAddress,UInt32(p.load.count))}) != 0
         else{throw Fault.native}
-        resident=staged;installed=9;frames=1;peak=max(peak,p.peak)
+        resident=staged;facade=proposedFacade;installed=9;frames=1;peak=max(peak,p.peak)
         if continuousWalk{nyc_world_reset_walk(world,0)}
         return snapshot(image)
     }
@@ -286,7 +359,7 @@ private final class V15ExpandedMetalLab{
             let p=try stepWalk(dz)
             guard observerCell(p)==next else{throw Fault.route}
             if (dz<0 && p.z<=targetZ)||(dz>0 && p.z>=targetZ){
-                let image=try render(resident,position:p);frames+=1
+                let image=try render(resident,position:p,presentation:facade);frames+=1
                 return snapshot(image)
             }
         }
@@ -309,6 +382,7 @@ private final class V15ExpandedMetalLab{
         proposed.merge(entering){a,_ in a}
         guard Set(proposed.keys)==V15ExpandedRuntimeSource.halo(next),charged<=V15ExpandedRuntimeSource.global
         else{throw Fault.identity}
+        let proposedFacade=try stageFacade(proposed,center:next)
         let keys=plan.load.flatMap{[$0.x,$0.z]}
         guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,stageWorld,$0.baseAddress,UInt32(plan.load.count))}) != 0
         else{throw Fault.native}
@@ -324,9 +398,9 @@ private final class V15ExpandedMetalLab{
             guard abs(pos.y-observer.y)<0.000001,abs(pos.x-observer.x)<0.000001,
                   abs(pos.z-observer.z)<0.000001 else{throw Fault.native}
         }else{pos=try probe(next,in:world)}
-        let image=try render(proposed,position:pos)
+        let image=try render(proposed,position:pos,presentation:proposedFacade)
         for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
-        resident=proposed;center=next;installed+=plan.load.count;retired+=plan.retire.count;frames+=1
+        resident=proposed;facade=proposedFacade;center=next;installed+=plan.load.count;retired+=plan.retire.count;frames+=1
         outerVisited=outerVisited || abs(next.x)>3 || next.z < -3
         peak=max(peak,plan.modeledPeak)
         committed=true
@@ -369,7 +443,8 @@ private final class V15ExpandedLabModel:ObservableObject{
             do{
                 let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15ExpandedReader")
                 let walking=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-walk")
-                let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking)
+                let facades=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-facades")
+                let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking,withFacades:facades)
                 let initial=try lab.start()
                 DispatchQueue.main.async{self.snapshot=initial;self.status="Initial halo rendered"}
                 if walking{
@@ -423,6 +498,11 @@ struct V15ExpandedMetalScreen:View{
                     Text(verbatim:"Walk \(s.walkedMillimeters) mm · Ticks \(s.walkingTicks) · Step \(s.maxStepMicrometers) µm")
                         .accessibilityValue(Text(verbatim:"\(s.walkedMillimeters),\(s.walkingTicks),\(s.maxStepMicrometers)"))
                         .accessibilityIdentifier("v15-expanded-walk")
+                }
+                if let s=model.snapshot,s.facadeInstances>0{
+                    Text(verbatim:"Facades \(s.facadeInstances) · Pad \(s.padFaces) · Excluded \(s.excludedFaces)")
+                        .accessibilityValue(Text(verbatim:"\(s.facadeInstances),\(s.facadeBytes),\(s.padFaces),\(s.excludedFaces),\(s.facadeOverlap),\(s.facadePixelsChanged ? 1:0)"))
+                        .accessibilityIdentifier("v15-expanded-facade")
                 }
                 Text("Diagnostic only · no gameplay authority").font(.caption2)
             }.font(.caption).padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12)).padding()

@@ -58,8 +58,7 @@ struct MassOut {
     float seed [[flat]];
     uint face [[flat]];
 };
-vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
-    const device float4 *records [[buffer(0)]], constant float4 &u [[buffer(1)]], constant float4 &mode [[buffer(3)]]) {
+inline MassOut v8MassVertexImpl(uint vid,uint iid,const device float4 *records,float4 u,float4 mode) {
     const float3 corners[8]={float3(-1,-1,-1),float3(1,-1,-1),float3(1,-1,1),float3(-1,-1,1),
         float3(-1,1,-1),float3(1,1,-1),float3(1,1,1),float3(-1,1,1)};
     const uint indices[36]={0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
@@ -95,6 +94,20 @@ vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     out.legacy=mode.w;out.material=mat; out.seed=info.w; out.face=face;
     return out;
 }
+vertex MassOut nycV8MassVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+    const device float4 *records [[buffer(0)]], constant float4 &u [[buffer(1)]], constant float4 &mode [[buffer(3)]]) {
+    return v8MassVertexImpl(vid,iid,records,u,mode);
+}
+// Diagnostic matrix entry shares the production original-instance geometry.
+// The separate lab fragment below uses the existing legacy facade preview;
+// the production material, shadow and environment fragment is unchanged.
+struct V15ExpandedFacadeUniform {float4x4 viewProjection;float4 origin;};
+vertex MassOut nycV15ExpandedFacadeVertex(uint vid [[vertex_id]],uint iid [[instance_id]],
+    const device float4 *records [[buffer(0)]],constant V15ExpandedFacadeUniform &u [[buffer(1)]]){
+    MassOut out=v8MassVertexImpl(vid,iid,records,float4(0,0,1,0),float4(0,0,0,1));
+    out.position=u.viewProjection*float4(out.shadowPosition+u.origin.xyz,1);
+    return out;
+}
 inline float4 v8LegacyFacade(MassOut in) {
     if(in.face<2||in.material>=6||in.wallKind>=3)return float4(in.color,1);
     const float widths[6]={2.6,2.4,2.2,2.7,2.5,2.9};
@@ -116,6 +129,9 @@ inline float4 v8LegacyFacade(MassOut in) {
     return float4(mix(in.color,glass,window*.82),1);
 }
 
+fragment float4 nycV15ExpandedFacadeFragment(MassOut in [[stage_in]]){
+    return v8LegacyFacade(in);
+}
 fragment float4 nycV8MassFragment(MassOut in [[stage_in]],depth2d<float> shadow [[texture(0)]],constant V9Environment &e [[buffer(6)]],constant V9LampSet &lamps [[buffer(7)]],constant float4 &urban [[buffer(9)]],texture2d<float> landUse [[texture(1)]],constant float4 &atmosphere [[buffer(10)]],constant float*surfaceWater [[buffer(11)]],constant float4*roadLights [[buffer(13)]],constant float4 &surfaceState [[buffer(14)]],texture2d<float> roadColor [[texture(7)]],texture2d<float> roadNormal [[texture(8)]],texture2d<float> roadARM [[texture(9)]],texture2d<float> asphaltColor [[texture(16)]],texture2d<float> asphaltNormal [[texture(17)]],texture2d<float> asphaltARM [[texture(18)]]) {
     if(in.legacy>.5)return v8LegacyFacade(in);
     if(in.material>=6){

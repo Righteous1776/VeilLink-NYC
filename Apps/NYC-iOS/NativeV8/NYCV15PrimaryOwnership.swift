@@ -347,9 +347,17 @@ extension V15PrimaryOwnership {
     func prepareExpandedSurface(road:V15FaceRoadReceipt,contact:Data,
                                 context:V15FlatLayer,foundation:V15FlatLayer,
                                 native:V15CompactNativeObstaclePack.Cell)throws->Surface{
+        guard context.kind == .context else{throw Invalid.identity}
+        return try prepareExpandedSurface(road:road,contact:contact,contextID:context.id,
+                                          foundation:foundation,native:native)
+    }
+
+    func prepareExpandedSurface(road:V15FaceRoadReceipt,contact:Data,
+                                contextID:V8CellID,foundation:V15FlatLayer,
+                                native:V15CompactNativeObstaclePack.Cell)throws->Surface{
         let id=road.id
         guard worldRevision==Self.expandedWorld,let row=cells[id],native.id==id,
-              context.id==id,context.kind == .context,foundation.id==id,
+              contextID==id,foundation.id==id,
               foundation.kind == .foundation,
               road.sourceRoadRevision==row.sourceRoadSHA256,
               road.sourceContactRevision==row.sourceContactSHA256,

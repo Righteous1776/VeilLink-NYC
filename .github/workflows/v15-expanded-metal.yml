@@ -5,6 +5,9 @@ on:
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15ExpandedMetalScreen.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15ExpandedRuntimeSource.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryOwnership.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15FlatLayerGPU.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Massing.metal'
       - 'Tests/Native/UITests/V15ExpandedMetalUITests.swift'
       - '.github/workflows/v15-expanded-metal.yml'
   workflow_dispatch:
@@ -23,6 +26,12 @@ jobs:
           run-id: 49195818587
           github-token: ${{ github.token }}
           path: Build/NativeWorld/V15ExpandedReader
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-facade-ownership
+          run-id: 49207333830
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15ExpandedReader/Ownership
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml

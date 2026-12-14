@@ -213,7 +213,8 @@ final class V15ExpandedRuntimeSource{
     /// Scope CPU visual layers to one upload at a time. The caller owns
     /// staged buffers until the final hash and native sidecar succeed.
     func stream(_ id:V8CellID,roadPage:(V15FaceRoadPage)throws->Void,
-                flatLayer:(V15FlatLayer)throws->Void)throws->StreamedNative{
+                flatLayer:(V15FlatLayer)throws->Void,
+                verifySurface:((V15FaceRoadReceipt,Data,V8CellID,V15FlatLayer,V15CompactNativeObstaclePack.Cell)throws->Void)?=nil)throws->StreamedNative{
         lock.lock();defer{lock.unlock()}
         guard let row=catalog[id],let cost=costs[id] else{throw Fault.identity}
         guard qualified.contains(id) else{throw Fault.held}
@@ -221,11 +222,17 @@ final class V15ExpandedRuntimeSource{
               road.receipt.sourceRoadRevision==row.roadGeometrySHA256,
               road.receipt.sourceContactRevision==row.contactSHA256,
               road.bytes.count==road.receipt.contactTriangles*36 else{throw Fault.identity}
-        try flatLayer(flat.load(id,.context))
+        let contextID:V8CellID
+        do{
+            let context=try flat.load(id,.context)
+            contextID=context.id
+            try flatLayer(context)
+        }
         let native:V15CompactNativeObstaclePack.Cell
         do{
             let layer=try flat.load(id,.foundation)
             native=try obstacles.load(id,foundation:layer)
+            try verifySurface?(road.receipt,road.bytes,contextID,layer,native)
             try flatLayer(layer)
         }
         guard native.terrainRevision==row.terrainSHA256 else{throw Fault.identity}

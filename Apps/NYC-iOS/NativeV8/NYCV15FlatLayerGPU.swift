@@ -33,6 +33,24 @@ final class V15FlatLayerGPU{
             guard vertices != nil,(mode == .raw)==(indices==nil) else{throw Invalid.extent}
         }
     }
+    /// Draw only authenticated triangle ordinals without expanding or
+    /// uploading a second visual stream. Indexed offsets are byte offsets.
+    func draw(encoder:MTLRenderCommandEncoder,spans:[V15PrimaryOwnership.Span])throws->Int{
+        let count=try V15PrimaryOwnership.count(spans,limit:triangles)
+        guard count>0 else{return 0}
+        guard let vertices else{throw Invalid.extent}
+        encoder.setVertexBuffer(vertices,offset:0,index:0)
+        if let indices{
+            let size=mode == .index16 ? 2:4
+            for span in spans{
+                encoder.drawIndexedPrimitives(type:.triangle,indexCount:span.count*3,
+                    indexType:mode == .index16 ? .uint16:.uint32,indexBuffer:indices,indexBufferOffset:span.first*3*size)
+            }
+        }else{
+            for span in spans{encoder.drawPrimitives(type:.triangle,vertexStart:span.first*3,vertexCount:span.count*3)}
+        }
+        return count
+    }
     func draw(encoder:MTLRenderCommandEncoder){
         guard triangles>0,let vertices else{return}
         encoder.setVertexBuffer(vertices,offset:0,index:0)

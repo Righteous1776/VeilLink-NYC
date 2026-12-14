@@ -72,4 +72,28 @@ final class V15ExpandedMetalUITests:XCTestCase{
         let shot=XCTAttachment(screenshot:app.screenshot())
         shot.name="ExpandedMetalContinuousWalk";shot.lifetime = .keepAlways;add(shot)
     }
+    func testExpandedOriginalFacadeRoundtrip()throws{
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-facades"]
+        app.launch()
+        let status=app.staticTexts["v15-expanded-status"]
+        XCTAssertTrue(status.waitForExistence(timeout:30))
+        let done=NSPredicate{_,_ in
+            status.label=="Expanded Metal roundtrip PASS" || status.label.hasPrefix("Expanded Metal held:")
+        }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:done,object:nil)],timeout:600),.completed)
+        XCTAssertEqual(status.label,"Expanded Metal roundtrip PASS")
+        let element=app.staticTexts["v15-expanded-facade"]
+        let raw=try XCTUnwrap(element.value as? String,element.debugDescription)
+        let v=try raw.split(separator:",").map{try XCTUnwrap(Int($0),raw)}
+        XCTAssertEqual(v.count,6)
+        XCTAssertGreaterThan(v[0],0);XCTAssertLessThanOrEqual(v[0],87)
+        XCTAssertGreaterThan(v[1],0);XCTAssertGreaterThan(v[2],0);XCTAssertGreaterThan(v[3],0)
+        XCTAssertLessThanOrEqual(v[4],256*1024);XCTAssertEqual(v[5],1)
+        XCTAssertTrue(app.staticTexts["v15-expanded-center"].label.contains("Center 0,0 · Cells 9"))
+        print("EXPANDED ORIGINAL FACADE METAL PASS "+raw)
+        let shot=XCTAttachment(screenshot:app.screenshot())
+        shot.name="ExpandedOriginalFacadeRoundtrip";shot.lifetime = .keepAlways;add(shot)
+    }
 }
