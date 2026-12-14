@@ -113,3 +113,18 @@ struct V15PrimaryHaloPlan{
         return .init(a,b)
     }
 }
+
+
+/// Radial dead zone and saturation for the expanded native input preview.
+/// Preserve direction and analog magnitude. The halo owner separately
+/// serializes seam crossings, so a diagonal stick cannot publish two halos.
+enum V15ExpandedAnalogInput{
+    static func vector(x:Double,z:Double,radius:Double=60,deadZone:Double=12)->SIMD2<Double>{
+        guard x.isFinite,z.isFinite,radius.isFinite,deadZone.isFinite,
+              radius>0,deadZone>=0,deadZone<radius else{return .zero}
+        let length=hypot(x,z)
+        guard length.isFinite,length>deadZone else{return .zero}
+        let magnitude=min(1,(length-deadZone)/(radius-deadZone))
+        return .init(x/length*magnitude,z/length*magnitude)
+    }
+}

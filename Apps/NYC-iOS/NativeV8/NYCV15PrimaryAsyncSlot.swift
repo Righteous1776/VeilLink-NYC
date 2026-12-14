@@ -62,3 +62,27 @@ final class V15PrimaryRetirementSignal{
     func complete(){advance(publication:false)}
     var finished:Bool{lock.lock();defer{lock.unlock()};return done}
 }
+
+
+/// Owner-thread ticket for exactly one speculative arrival. A cancelled
+/// request remains reserved until its worker completion is drained. Returning
+/// to the same direction cannot revive the cancelled generation.
+struct V15ExpandedPreparationTicket{
+    private(set) var target:V8CellID?
+    private(set) var valid=false
+    var busy:Bool{target != nil}
+    mutating func begin(_ next:V8CellID)->Bool{
+        guard target==nil else{return false}
+        target=next;valid=true
+        return true
+    }
+    mutating func want(_ next:V8CellID?){
+        if target != next{valid=false}
+    }
+    mutating func cancel(){valid=false}
+    mutating func finish(wanted:V8CellID?)->Bool{
+        let accept=valid && target != nil && target==wanted
+        target=nil;valid=false
+        return accept
+    }
+}

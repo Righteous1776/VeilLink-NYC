@@ -84,7 +84,8 @@ private final class V15ExpandedMetalLab{
     private let prefetchEnabled:Bool
     private let preparationQueue=DispatchQueue(label:"NYC.expanded.prepare",qos:.userInitiated)
     private let preparationSlot=V15PrimaryAsyncSlot<StagedHalo>()
-    private var requested:V8CellID?
+    private var preparationTicket=V15ExpandedPreparationTicket()
+    private var lastCompletedFrame:RenderedFrame?
     private var prepared:StagedHalo?
     private var prefetchRequests=0,prefetchHits=0,prefetchWaits=0,prefetchDiscards=0
     private var walkingTicks=0,walked=0.0,maxStep=0.0
@@ -323,6 +324,7 @@ private final class V15ExpandedMetalLab{
         return RenderedFrame(image:UIImage(cgImage:image),census:census)
     }
     private func snapshot(_ frame:RenderedFrame)->Snapshot{
+        lastCompletedFrame=frame
         let instances=facade?.plan.buildingIDs.count ?? 0
         let pads=facade?.plan.padRuns.values.flatMap{$0}.reduce(0){$0+$1.count} ?? 0
         let excluded=facade == nil ? 0:resident.values.reduce(0){$0+$1.foundation.triangles}-pads
@@ -432,18 +434,16 @@ private final class V15ExpandedMetalLab{
     /// A direction reversal invalidates the old result; its memory stays
     /// charged until the worker returns and the result is discarded.
     private func pollPreparation(wanted:V8CellID?)throws{
+        preparationTicket.want(wanted)
         if let completed=preparationSlot.take(){
-            let target=requested
-            requested=nil
+            let accepted=preparationTicket.finish(wanted:wanted)
             switch completed{
             case .success(let arrival):
-                if wanted==target,arrival.plan.source==center,arrival.plan.target==target{
+                if accepted,arrival.plan.source==center,arrival.plan.target==wanted{
                     prepared=arrival
                 }else{prefetchDiscards+=1}
-            case .failure:
-                // Do not hide the failure by falling back to synchronous
-                // allocation. The next command may request a clean retry.
-                if wanted==target{throw Fault.budget}
+            case .failure(let error):
+                if accepted{throw error}
                 prefetchDiscards+=1
             }
         }
@@ -452,50 +452,77 @@ private final class V15ExpandedMetalLab{
         }
     }
     private func requestPreparation(_ wanted:V8CellID)throws{
-        guard prepared==nil,!preparationSlot.busy,requested==nil else{return}
+        guard prepared==nil,!preparationSlot.busy,!preparationTicket.busy else{return}
         let charge=bytes
         guard let plan=try? source.transition(from:center,to:wanted,active:Set(resident.keys),
                                              observedBytes:charge) else{return}
+        guard preparationTicket.begin(wanted) else{throw Fault.identity}
         if preparationSlot.start(queue:preparationQueue,work:{[self] in
             try prepareArrival(plan,charge:charge)
         }){
-            requested=wanted
             prefetchRequests+=1
             peak=max(peak,plan.modeledPeak)
+        }else{
+            _=preparationTicket.finish(wanted:nil)
+            throw Fault.identity
         }
+    }
+
+    /// Stop/release invalidates the outstanding ticket immediately. The
+    /// staged native world is released only when the worker has finished.
+    func cancelSpeculation(){
+        preparationTicket.cancel()
+        if prepared != nil{prepared=nil;prefetchDiscards+=1}
+    }
+    /// Called only on the serial owner. Never invalidates a new valid
+    /// request started after the cancellation. No new frame/readback.
+    func drainCancelled()->(Snapshot?,Bool){
+        guard preparationTicket.busy,!preparationTicket.valid else{
+            return (lastCompletedFrame.map{snapshot($0)},false)
+        }
+        if preparationSlot.take() != nil{
+            _=preparationTicket.finish(wanted:nil)
+            prefetchDiscards+=1
+        }
+        return (lastCompletedFrame.map{snapshot($0)},preparationTicket.busy && !preparationTicket.valid)
     }
 
     /// User-selected movement on the same surveyed physics and renderer.
     /// Bounded commands run on the serial owner, not on the UI thread.
     func manualMove(dx:Double,dz:Double,ticks:Int=120)throws->Snapshot{
-        guard continuousWalk,(-1...1).contains(dx),(-1...1).contains(dz),
-              abs(dx)+abs(dz)==1,(1...120).contains(ticks),
+        let magnitude=hypot(dx,dz)
+        guard continuousWalk,dx.isFinite,dz.isFinite,magnitude>0,magnitude<=1.000001,
+              (prefetchEnabled || abs(dx)+abs(dz)==1),(1...120).contains(ticks),
               resident.count==9 else{throw Fault.route}
         var held=false
         for _ in 0..<ticks{
             let old=try livePosition()
             guard observerCell(old)==center else{throw Fault.identity}
-            guard let intended=V15PrimaryHaloPlan.intent(x:old.x,z:old.z,dx:dx,dz:dz)
-            else{throw Fault.route}
+            var input=SIMD2(dx,dz)
             if prefetchEnabled{
                 let predicted=V15PrimaryHaloPlan.forward(x:old.x,z:old.z,dx:dx,dz:dz,from:center)
                 try pollPreparation(wanted:predicted)
                 if let predicted{try requestPreparation(predicted)}
+                // Restrict only axes that would cross an unprepared seam.
+                // At a corner the existing planner admits one axis first.
+                input=V15PrimaryHaloPlan.crossing(x:old.x,z:old.z,dx:dx,dz:dz,
+                                                 from:center,ready:prepared?.plan.target)
+                if input == .zero{
+                    prefetchWaits+=1;held=true;break
+                }
             }
+            guard let intended=V15PrimaryHaloPlan.intent(x:old.x,z:old.z,dx:input.x,dz:input.y)
+            else{throw Fault.route}
             if intended != center{
                 guard (try? source.transition(from:center,to:intended,
                     active:Set(resident.keys),observedBytes:bytes)) != nil else{
                     held=true;break
                 }
-                if prefetchEnabled{
-                    // No crossing while IO is incomplete. Return the old
-                    // rendered halo so subsequent input remains responsive.
-                    guard prepared?.plan.target==intended else{
-                        prefetchWaits+=1;held=true;break
-                    }
+                if prefetchEnabled,prepared?.plan.target != intended{
+                    prefetchWaits+=1;held=true;break
                 }
             }
-            let p=try nativeWalkTick(dx:dx,dz:dz)
+            let p=try nativeWalkTick(dx:input.x,dz:input.y)
             let actual=observerCell(p)
             if actual != center{
                 guard actual==intended else{throw Fault.identity}
@@ -677,6 +704,32 @@ private final class V15ExpandedLabModel:ObservableObject{
     // Only the serial worker accesses the live diagnostic owner.
     private var interactiveLab:V15ExpandedMetalLab?
     private var started=false
+    // Serial owner queue: at most one cancellation drain chain. A new
+    // request can begin only after its predecessor is fully reclaimed.
+    private var drainingCancellation=false
+    func stopInput(){
+        guard prefetch else{return}
+        worker.async{[weak self] in
+            guard let self,let lab=self.interactiveLab else{return}
+            lab.cancelSpeculation()
+            guard !self.drainingCancellation else{return}
+            self.drainingCancellation=true
+            self.drainCancellation()
+        }
+    }
+    private func drainCancellation(){
+        guard let lab=interactiveLab else{drainingCancellation=false;return}
+        let (receipt,pending)=lab.drainCancelled()
+        if let receipt{
+            DispatchQueue.main.async{[weak self] in
+                guard let self,self.manualReady else{return}
+                self.snapshot=receipt
+            }
+        }
+        if pending{
+            worker.asyncAfter(deadline:.now()+0.1){[weak self] in self?.drainCancellation()}
+        }else{drainingCancellation=false}
+    }
     func move(dx:Double,dz:Double,ticks:Int=120){
         guard manual,manualReady else{return}
         manualReady=false
@@ -831,8 +884,10 @@ struct V15ExpandedMetalScreen:View{
                 // stale commands. Every accepted sample is six fixed ticks.
                 model.move(dx:joystick.x,dz:joystick.y,ticks:6)
             }
-            .onChange(of:scenePhase){phase in if phase != .active{joystick = .zero}}
-            .onDisappear{joystick = .zero}
+            .onChange(of:scenePhase){phase in
+                if phase != .active{joystick = .zero;model.stopInput()}
+            }
+            .onDisappear{joystick = .zero;model.stopInput()}
     }
     private var joystickView:some View{
         ZStack{
@@ -847,12 +902,11 @@ struct V15ExpandedMetalScreen:View{
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
                 .onChanged{v in
                     guard scenePhase == .active else{joystick = .zero;return}
-                    let x=Double(v.location.x-60),z=Double(v.location.y-60)
-                    if hypot(x,z)<12{joystick = .zero}
-                    else if abs(x)>abs(z){joystick = .init(x>0 ? 1:-1,0)}
-                    else{joystick = .init(0,z>0 ? 1:-1)}
-                }.onEnded{_ in joystick = .zero})
-            .accessibilityLabel("Continuous cardinal movement")
+                    let next=V15ExpandedAnalogInput.vector(x:Double(v.location.x-60),z:Double(v.location.y-60))
+                    if next == .zero,joystick != .zero{model.stopInput()}
+                    joystick=next
+                }.onEnded{_ in joystick = .zero;model.stopInput()})
+            .accessibilityLabel("Continuous analog movement")
             .accessibilityIdentifier("v15-expanded-joystick")
     }
     private func control(_ name:String,symbol:String,dx:Double,dz:Double)->some View{

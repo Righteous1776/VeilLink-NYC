@@ -124,3 +124,46 @@ let bounded=concurrent.snapshot()
 precondition(bounded.completed==1000 && bounded.windowCount==240 && bounded.gpu.count==0)
 precondition(bounded.receipt.contains("GPU P95 NA"))
 print("V15 frame evidence PASS: rolling bounded window, percentile math, unavailable GPU timing, concurrency, two-phase retirement")
+
+
+// Cancelled requests retain their reservation until completion; changing
+// direction A->B->A may not resurrect an obsolete staging generation.
+var ticket=V15ExpandedPreparationTicket()
+let north=id(0,-1),east=id(1,0)
+precondition(ticket.begin(north) && ticket.busy && ticket.valid)
+ticket.want(east)
+precondition(ticket.busy && !ticket.valid)
+ticket.want(north)
+precondition(!ticket.valid && !ticket.begin(east))
+precondition(!ticket.finish(wanted:north) && !ticket.busy)
+precondition(ticket.begin(east))
+ticket.cancel()
+precondition(!ticket.begin(north) && !ticket.finish(wanted:east))
+precondition(ticket.begin(north) && ticket.finish(wanted:north))
+precondition(!ticket.finish(wanted:north) && !ticket.busy)
+precondition(ticket.begin(north))
+ticket.want(nil)
+precondition(!ticket.finish(wanted:nil))
+precondition(ticket.begin(east) && ticket.finish(wanted:east))
+typealias Stick=V15ExpandedAnalogInput
+precondition(Stick.vector(x:0,z:0) == .zero)
+precondition(Stick.vector(x:12,z:0) == .zero)
+precondition(Stick.vector(x:36,z:0) == SIMD2(0.5,0))
+precondition(Stick.vector(x:100,z:0) == SIMD2(1,0))
+precondition(Stick.vector(x:.nan,z:1) == .zero)
+precondition(Stick.vector(x:1,z:1,radius:0) == .zero)
+let diagonalStick=Stick.vector(x:60,z:60)
+precondition(abs(hypot(diagonalStick.x,diagonalStick.y)-1)<1e-12)
+let tangent=Plan.crossing(x:63.95,z:32,dx:diagonalStick.x,dz:diagonalStick.y,
+                          from:start,ready:nil)
+precondition(tangent.x==0 && tangent.y==diagonalStick.y)
+let safeCorner=Plan.crossing(x:63.95,z:63.95,dx:diagonalStick.x,dz:diagonalStick.y,
+                             from:start,ready:id(1,0))
+precondition(abs(safeCorner.x)+abs(safeCorner.y)<=1)
+for i in -80...80{
+    for j in -80...80{
+        let v=Stick.vector(x:Double(i),z:Double(j))
+        precondition(v.x.isFinite && v.y.isFinite && hypot(v.x,v.y)<=1.0000001)
+    }
+}
+print("V15 expanded input PASS: invalidated tickets cannot revive, single reservation, radial analog samples=25921, tangential seam confinement")
