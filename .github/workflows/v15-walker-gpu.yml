@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15Walker*'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10Person.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
+      - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AnimationGraph.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Rig*.swift'
       - 'Tests/Native/UITests/V15WalkerGPUUITests.swift'
