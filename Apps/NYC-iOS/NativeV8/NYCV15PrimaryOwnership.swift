@@ -11,6 +11,9 @@ final class V15PrimaryOwnership{
     static let staticRevision="9e250ad9df8f09d21c7c22cbdb5fc83332cd85ff83a4140b9b8491c34c2218b6"
     static let massRevision="bc8ebcdac956814e853dc72677480abd8b871bc71510843c5ca23dab0dc9da65"
     static let pinnedRevision="d53a7cec22f464e7e531705e7cf49ce3ab91352e7b8cd0574df48ea924fde8f5"
+    static let expandedRevision="203b27393f9d4a784a166d53408d01bde3bd92ab041cc34252db6635ce744781"
+    static let expandedWorld="c6cd4925fe751b1454635725384a1d0d4c364dd440b9ad3784cdc8805b1a479a"
+    static let expandedHandoff="dc226d52ff836999da81fff40bbdbef17b0ebf28c97518c2b259cbcb0e5b77e9"
     static let maxReceipt=8*1024*1024
     static let maxTriangles=262144
     static let requiredBlockers:Set<String>=["legacy-road-strips","street-scene-anchors","outside-domain-transition"]
@@ -50,6 +53,7 @@ final class V15PrimaryOwnership{
     }
     private struct Manifest:Decodable{
         let schema,status,sourceCompleteSHA256,sourceFoundationSHA256,sourceRoadSHA256:String
+        let worldRevision,sourceHandoffSHA256,sourceOuterRoadSHA256,sourceFirstDeltaSHA256,sourceSecondDeltaSHA256:String?
         let sourceLegacyStaticSHA256,sourceLegacyMassingSHA256,sourceLegacyMaterialSHA256,sourceLegacyAttributeSHA256:String
         let groups:Int
         let components:[Component]
@@ -57,6 +61,7 @@ final class V15PrimaryOwnership{
         let totals,blockerCells:[String:Int]
     }
     let revision:String
+    let worldRevision:String?
     let cells:[V8CellID:Cell]
     let components:[Int:Component]
     let groupCount:Int
@@ -113,28 +118,39 @@ final class V15PrimaryOwnership{
         c.yaw.isFinite && abs(c.yaw)<=7 && c.tone.isFinite && (0...1).contains(c.tone) &&
         c.seed.isFinite && c.seed>=0 && c.seed<1000
     }
-    init(data:Data,expectedRevision:String,verify:((Data,String)->Bool)?=nil)throws{
+    init(data:Data,expectedRevision:String,verify:((Data,String)->Bool)?=nil,expandedWorld:String?=nil)throws{
         let check=verify ?? Self.hash
-        guard !data.isEmpty,data.count<=Self.maxReceipt,expectedRevision==Self.pinnedRevision,
+        let expanded=expandedWorld != nil
+        guard !data.isEmpty,data.count<=Self.maxReceipt,
+              expectedRevision==(expanded ? Self.expandedRevision:Self.pinnedRevision),
+              !expanded || expandedWorld==Self.expandedWorld,
               check(data,expectedRevision) else{throw Invalid.digest}
         let m=try JSONDecoder().decode(Manifest.self,from:data)
-        guard m.schema=="nyc-v15-primary-ownership.v1",m.status=="candidate-not-active",
+        guard m.schema==(expanded ? "nyc-v15-expanded-ownership.v1":"nyc-v15-primary-ownership.v1"),
+              m.status=="candidate-not-active",m.worldRevision==expandedWorld,
+              m.sourceHandoffSHA256==(expanded ? Self.expandedHandoff:nil),
               m.sourceCompleteSHA256==Self.completeRevision,m.sourceLegacyStaticSHA256==Self.staticRevision,
-              m.sourceLegacyMassingSHA256==Self.massRevision,m.groups==95,
-              m.components.count==294,m.cells.count==81,
+              m.sourceLegacyMassingSHA256==Self.massRevision,m.groups==(expanded ? 131:95),
+              m.components.count==(expanded ? 433:294),m.cells.count==(expanded ? 110:81),
               [m.sourceFoundationSHA256,m.sourceRoadSHA256,m.sourceLegacyMaterialSHA256,m.sourceLegacyAttributeSHA256].allSatisfy(Self.validHash) else{throw Invalid.schema}
+        if expanded{
+            guard m.sourceOuterRoadSHA256=="23cbc88c187a75e31249205e402c9d8cda37dcd72189a9bf608f9763da789f79",
+                  m.sourceFirstDeltaSHA256=="76b67a83436de00dbacd4d759e14ae929834e9e1baa017b2d4320a451e258899",
+                  m.sourceSecondDeltaSHA256=="88f9660279f87d72390cfee5138d19797cbdbdad08792f7e43fd9f24054a2852" else{throw Invalid.schema}
+        }
         var map=[Int:Component](),groups=[Int:[Component]]()
         for c in m.components{
             guard Self.valid(c),map.updateValue(c,forKey:c.id)==nil else{throw Invalid.identity}
             groups[c.group,default:[]].append(c)
         }
-        guard groups.count==95,groups.values.allSatisfy({g in
+        guard groups.count==m.groups,groups.values.allSatisfy({g in
             g.contains(where:{$0.ground}) && Set(g.map{$0.offsetY.bitPattern}).count==1
         }) else{throw Invalid.identity}
         var cells=[V8CellID:Cell](),totals=[String:Int](),blockers=[String:Int]()
         var represented=Set<Int>()
         for c in m.cells{
-            guard (-4...4).contains(c.x),(-4...4).contains(c.z),cells[c.id]==nil,
+            guard (expanded ? (-5...5):(-4...4)).contains(c.x),
+                  (expanded ? (-5...4):(-4...4)).contains(c.z),cells[c.id]==nil,
                   c.status=="migration-review",c.legacyStaticOffset>=0,c.legacyStaticOffset<=512*1024*1024,
                   c.legacyStaticOffset%48==0,c.legacyStaticTriangles>0,
                   (0...Self.maxTriangles).contains(c.legacyStaticTriangles),
@@ -169,10 +185,15 @@ final class V15PrimaryOwnership{
             cells[c.id]=c
         }
         guard represented==Set(map.keys),totals==m.totals,blockers==m.blockerCells,
-              totals["padTriangles"]==81215 else{throw Invalid.identity}
+              totals["padTriangles"]==(expanded ? 103010:81215),
+              totals["buildingTriangles"]==(expanded ? 8834:6524),
+              totals["retainStaticTriangles"]==(expanded ? 20288:16224),
+              totals["replaceStaticTriangles"]==(expanded ? 2754:2162),
+              totals["unresolvedMassingMemberships"]==(expanded ? 51:65)
+        else{throw Invalid.identity}
         self.cells=cells;components=map;groupCount=m.groups;self.totals=totals;blockerCells=blockers
         materialRevision=m.sourceLegacyMaterialSHA256;attributeRevision=m.sourceLegacyAttributeSHA256
-        revision=expectedRevision;self.verify=check
+        revision=expectedRevision;worldRevision=expandedWorld;self.verify=check
     }
     /// No caller may mistake a verified candidate contract for a release
     /// approval. The current schema always declares unresolved ownership.
@@ -293,7 +314,7 @@ extension V15PrimaryOwnership {
                         contact: Data, context: V15FlatLayer,
                         foundation: V15FlatLayer) throws -> PreparedSurface {
         let id = road.id
-        guard let row = cells[id], context.id == id, context.kind == .context,
+        guard worldRevision==nil,let row = cells[id], context.id == id, context.kind == .context,
               foundation.id == id, foundation.kind == .foundation,
               row.sourceRoadSHA256 == road.sourceRoadRevision,
               row.sourceContactSHA256 == road.sourceContactRevision,
@@ -318,6 +339,36 @@ extension V15PrimaryOwnership {
                              buildingIDs: row.airIDs, blockers: row.blockers,
                              owner: ObjectIdentifier(self))
         return PreparedSurface(visual: visual, physics: native)
+    }
+
+    /// Expanded candidate surface join. The reader already authenticated the
+    /// complete foundation bytes and its obstacle sidecar. Verify the same
+    /// original body identities and exact pad partition here before drawing.
+    func prepareExpandedSurface(road:V15FaceRoadReceipt,contact:Data,
+                                context:V15FlatLayer,foundation:V15FlatLayer,
+                                native:V15CompactNativeObstaclePack.Cell)throws->Surface{
+        let id=road.id
+        guard worldRevision==Self.expandedWorld,let row=cells[id],native.id==id,
+              context.id==id,context.kind == .context,foundation.id==id,
+              foundation.kind == .foundation,
+              road.sourceRoadRevision==row.sourceRoadSHA256,
+              road.sourceContactRevision==row.sourceContactSHA256,
+              contact.count==road.contactTriangles*36,verify(contact,row.sourceContactSHA256),
+              native.terrainRevision==row.terrainSHA256,
+              native.groups.sorted()==row.groupIDs,
+              native.ground.map({Int($0.id)})==row.groundIDs,
+              native.air.map({Int($0.box.id)})==row.airIDs,
+              native.padTriangles==row.padTriangles,native.buildingTriangles==row.buildingTriangles
+        else{throw Invalid.identity}
+        for obstacle in native.air{
+            let b=obstacle.box
+            guard let c=components[Int(b.id)],b.x==c.center[0],b.z==c.center[1],
+                  b.halfX==c.dimensions[0]*0.5,b.halfZ==c.dimensions[2]*0.5,b.yaw==c.yaw,
+                  abs(obstacle.maxY-(c.translatedY+c.dimensions[1]*0.5))<0.001,
+                  obstacle.minY<=c.translatedY-c.dimensions[1]*0.5+0.001 else{throw Invalid.geometry}
+        }
+        return .init(id:id,road:road,padRuns:try foundationPads(foundation),
+            buildingIDs:row.airIDs,blockers:row.blockers,owner:ObjectIdentifier(self))
     }
 
     /// A building can span several cells. Keep stable IDs on the CPU and

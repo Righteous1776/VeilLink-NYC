@@ -1,0 +1,41 @@
+name: V15 expanded facade Swift ownership (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryOwnership.swift'
+      - 'Tests/Native/ExpandedOwnershipHarness/main.swift'
+      - '.github/workflows/v15-expanded-ownership-swift.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-facade-ownership
+          run-id: 49207333830
+          github-token: ${{ github.token }}
+          path: Build/Ownership
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-runtime-reader-candidate
+          run-id: 49195818587
+          github-token: ${{ github.token }}
+          path: Build/Reader
+      - run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O -I Engine/Native/Interop/StorageZlib "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15PilotResidency.swift" "$SRC/NYCV15UrbanPilotPack.swift" "$SRC/NYCV15IndexedRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15ContactStoragePack.swift" "$SRC/NYCV15CompactNativeObstaclePack.swift" "$SRC/NYCV15CombinedVisualBudget.swift" "$SRC/NYCV15CompleteUrbanPack.swift" "$SRC/NYCV15ColumnStorageCodec.swift" "$SRC/NYCV15ColumnInstallPack.swift" "$SRC/NYCV15EntropyInstallPack.swift" "$SRC/NYCV15FrozenUrbanSource.swift" "$SRC/NYCV15PrimaryOwnership.swift" "$SRC/NYCV15ExpandedWorldHandoff.swift" "$SRC/NYCV15ExpandedRuntimeSource.swift" "$SRC/NYCV15PrimaryHaloPlan.swift" Tests/Native/ExpandedOwnershipHarness/main.swift -o /tmp/v15-expanded-ownership
+          /tmp/v15-expanded-ownership Build/Ownership/ownership.json "$(realpath Build/Original)" "$(realpath Build/Reader)"
