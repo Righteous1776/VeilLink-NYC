@@ -467,7 +467,7 @@ final class NYCV8PreviewModel: ObservableObject {
     func visibleParkingHints(now:Double,eligible:Bool)->[V15ParkingInteractionHint]{
         let scope=journal.scope()
         return parkingHUDGate.visible(now:now,currentScope:scope,
-            eligible:eligible && journal.accepts(scope))
+            eligible:eligible && journal.accepts(scope) && inputSnapshot().legacyControlsAllowed)
     }
     private var activityCueMailbox=V15ActivityCueMailbox()
     func offerActivityCue(_ cue:V15ActivityCue,visit:V13VisitSample){
@@ -477,6 +477,7 @@ final class NYCV8PreviewModel: ObservableObject {
         _=activityCueMailbox.offer(.init(cue:cue,epoch:visit.epoch,frame:visit.frame,observedAt:now),
             now:now,epoch:visit.epoch)
     }
+    func discardActivityCue(){lock.lock();activityCueMailbox.discard();lock.unlock()}
     func takeActivityCue(epoch:UInt64,eligible:Bool)->V15ActivityCueReceipt?{
         lock.lock();defer{lock.unlock()}
         return activityCueMailbox.take(now:ProcessInfo.processInfo.systemUptime,epoch:epoch,eligible:eligible)
@@ -606,7 +607,9 @@ final class NYCV8PreviewModel: ObservableObject {
     private var soundEnabled=UserDefaults.standard.object(forKey:"NYC.V12.sound") as? Bool ?? true
     @Published private(set) var soundLabel="Sound"
     func toggleSound(){
-        lock.lock();soundEnabled.toggle();let value=soundEnabled;lock.unlock()
+        lock.lock();soundEnabled.toggle();let value=soundEnabled
+        if !value{activityCueMailbox.discard()}
+        lock.unlock()
         UserDefaults.standard.set(value,forKey:"NYC.V12.sound")
         soundLabel=value ? "Sound: On":"Sound: Off"
     }
@@ -1552,23 +1555,29 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
-        .onChange(of:paused){value in if value{cityPlay.clearFeedback()}}
-        .onChange(of:photoMode){value in if value{cityPlay.clearFeedback()}}
-        .onChange(of:environmentOpen){value in if value{cityPlay.clearFeedback()}}
-        .onChange(of:rideWheel.open){value in if value{cityPlay.clearFeedback()}}
+        .onChange(of:paused){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
+        .onChange(of:photoMode){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
+        .onChange(of:environmentOpen){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
+        .onChange(of:rideWheel.open){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
         .onChange(of:model.qualifiedVisit){sample in
-            if !paused,let sample{
+            guard let sample else{return}
+            let current=model.journal.accepts(sample.epoch)
+            if !paused && current{
                 let pair=model.qualifiedRideEvidence
                 let evidence=pair?.epoch==sample.epoch && pair?.frame==sample.frame ? pair?.evidence:nil
                 map.observe(sample,passenger:evidence)
-                if V12RuntimeComposition.candidateEnabled{
-                    if let event=cityPlay.observe(sample,paused:paused,blocked:environmentOpen || photoMode || model.requestedMode != nil){
-                        switch event{
-                        case .stopReached:model.offerActivityCue(.stop,visit:sample)
-                        case .tourCompleted:model.offerActivityCue(.completed,visit:sample)
-                        case .replayCompleted:model.offerActivityCue(.revisit,visit:sample)
-                        default:break
-                        }
+            }
+            if V12RuntimeComposition.candidateEnabled{
+                // The runtime must consume receipt high-water marks even
+                // while a modal is open, but may never award a stale scope.
+                let blocked = !current || environmentOpen || photoMode || rideWheel.open ||
+                    model.retiring || model.requestedMode != nil || !model.inputSnapshot().legacyControlsAllowed
+                if let event=cityPlay.observe(sample,paused:paused,blocked:blocked){
+                    switch event{
+                    case .stopReached:model.offerActivityCue(.stop,visit:sample)
+                    case .tourCompleted:model.offerActivityCue(.completed,visit:sample)
+                    case .replayCompleted:model.offerActivityCue(.revisit,visit:sample)
+                    default:break
                     }
                 }
             }
