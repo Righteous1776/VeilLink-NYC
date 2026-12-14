@@ -42,3 +42,19 @@ catch V15ParkingMetalPack.Fault.invalid {}
 do{_=try V15ParkingMetalPack.open(root:root,digest:{_ in String(repeating:"0",count:64)});fatalError("forged digest accepted")}
 catch V15ParkingMetalPack.Fault.invalid {}
 print("V15_PARKING_METAL_PLAN PASS models=\(models.count) triangles=\(triangles) resident=\(bytes)")
+
+let costs=models.map{V15ParkingResidencyPlan.Cost(family:$0.asset.family!,bytes:$0.plan.residentBytes+12)}
+let requested:[V15ParkingFamily]=[.passenger,.service,.shuttle,.freighter]
+let full=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:V15ParkingMetalPack.packBudget)
+check(full.selected==requested && full.deferred.isEmpty && full.residentBytes==bytes,"full intact residency")
+let one=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:16*1024*1024)
+check(one.selected==[.passenger] && one.deferred==[.service,.shuttle,.freighter],"16 MiB selective residency")
+let two=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:32*1024*1024)
+check(two.selected==[.passenger,.service] && two.deferred==[.shuttle,.freighter],"32 MiB selective residency")
+let zero=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:0)
+check(zero.selected.isEmpty && zero.residentBytes==0 && zero.deferred==requested,"zero headroom")
+do{_=try V15ParkingResidencyPlan.choose(costs:costs,requested:[.service,.service],headroom:100);fatalError("duplicate request")}
+catch V15ParkingResidencyPlan.Fault.invalid{}
+do{_=try V15ParkingResidencyPlan.choose(costs:costs,requested:requested,headroom:-1);fatalError("negative headroom")}
+catch V15ParkingResidencyPlan.Fault.invalid{}
+print("V15_PARKING_RESIDENCY PASS full=\(full.residentBytes) 16MiB=\(one.residentBytes) 32MiB=\(two.residentBytes)")
