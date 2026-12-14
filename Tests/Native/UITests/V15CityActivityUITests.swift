@@ -1,9 +1,10 @@
 import XCTest
 
 final class V15CityActivityUITests:XCTestCase{
-    private func launch(_ id:String)->XCUIApplication{
+    private func launch(_ id:String,reduced:Bool=false)->XCUIApplication{
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v15-activity-ui-test",id]
+        if reduced{app.launchArguments.append("--nyc-v15-activity-ui-reduced")}
         app.launch()
         XCTAssertTrue(app.staticTexts["nyc.fixture.state"].waitForExistence(timeout:20))
         return app
@@ -23,9 +24,9 @@ final class V15CityActivityUITests:XCTestCase{
         XCTAssertTrue(button.isHittable,id)
         button.tap()
     }
-    private func firstTourID()->String{
+    private func firstTourID(_ landmark:String="alpha")->String{
         var hash:UInt64=14695981039346656037
-        for byte in "alpha".utf8{hash=(hash ^ UInt64(byte)) &* 1099511628211}
+        for byte in landmark.utf8{hash=(hash ^ UInt64(byte)) &* 1099511628211}
         return "nyc.v15.play.tour.visit-"+String(hash,radix:16)
     }
     func testTouchPauseRestartCompletionAndRevisit(){
@@ -71,4 +72,40 @@ final class V15CityActivityUITests:XCTestCase{
         tap(app,"nyc.fixture.x")
         state(app,"route=idle paused=false credits=0 visits=0 records=0 completed=0")
     }
+    func testProtectedMapRecoveryRequiresConfirmation(){
+        let id=UUID().uuidString
+        var app=launch(id)
+        state(app,"route=idle paused=false credits=0 visits=0 records=0 completed=0")
+        tap(app,firstTourID())
+        tap(app,"nyc.fixture.arrive")
+        state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
+        tap(app,firstTourID("beta"))
+        state(app,"route=first paused=false credits=20 visits=1 records=1 completed=1")
+        app.terminate()
+        app=launch(id,reduced:true)
+        state(app,"protected credits=20 visits=1 completed=1")
+        // Reopening with the original map must still find the old route.
+        app.terminate()
+        app=launch(id)
+        state(app,"route=first paused=false credits=20 visits=1 records=1 completed=1")
+        app.terminate()
+        app=launch(id,reduced:true)
+        state(app,"protected credits=20 visits=1 completed=1")
+        tap(app,"nyc.fixture.controller")
+        tap(app,"nyc.fixture.a")
+        state(app,"protected credits=20 visits=1 completed=1")
+        tap(app,"nyc.fixture.b")
+        state(app,"protected credits=20 visits=1 completed=1")
+        tap(app,"nyc.fixture.a")
+        tap(app,"nyc.fixture.a")
+        state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
+        app.terminate()
+        app=launch(id,reduced:true)
+        state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
+        let evidence=XCTAttachment(screenshot:app.screenshot())
+        evidence.name="Recovered incompatible route with retained first completion"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
 }
