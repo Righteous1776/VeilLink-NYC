@@ -153,7 +153,7 @@ final class V15ParkingWorldRenderLane {
         let plan=try V15ParkingResidencyPlan.choose(costs:Self.costs,requested:requested,headroom:snapshot.sharedHeadroom)
         let key=plan.selected.isEmpty ? nil:snapshot.world.revision+":"+String(snapshot.world.epoch)+":"+plan.selected.map(\.rawValue).sorted().joined(separator:",")
         if key != wantedKey{
-            completions.discardThrough(frame:lastEncodedTick)
+            completions.discardThrough(scope:scope,frame:lastEncodedTick)
             evict();slot.select(key);wantedKey=key
         }
         if !ledger.hasTrackedInFlight(retiredKeys){retiredKeys.removeAll()}
