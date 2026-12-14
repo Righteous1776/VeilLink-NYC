@@ -8,7 +8,7 @@ enum V15WalkerSupportFault:Error,Equatable{
 }
 struct V15WalkerSupportEnvelope:Equatable{
     static let maximumVertices=512
-    let lod,frames,vertexCount:Int
+    let lod,frames,vertexCount,indexedVertexCount:Int
     let meshSHA256,paletteSHA256:String
     let candidates:[Int]
     /// Frame-major heights for the retained source vertices.
@@ -20,6 +20,7 @@ struct V15WalkerSupportEnvelope:Equatable{
     func compatible(record:V15WalkerRecord)->Bool{
         guard lod==record.lod,frames==record.frames,vertexCount==record.vertices,
               meshSHA256==record.mesh.sha256,paletteSHA256==record.palette.sha256,
+              indexedVertexCount>=candidates.count,indexedVertexCount<=vertexCount,
               (1...Self.maximumVertices).contains(candidates.count),
               Set(candidates).count==candidates.count,
               candidates==candidates.sorted(),candidates.allSatisfy({(0..<vertexCount).contains($0)}),
@@ -28,7 +29,7 @@ struct V15WalkerSupportEnvelope:Equatable{
               candidates.contains(witness),witnessMaximum.isFinite else{return false}
         if let excludedMinimum{
             guard excludedMinimum.isFinite,excludedMinimum>witnessMaximum else{return false}
-        }else if candidates.count != vertexCount{return false}
+        }else if candidates.count != indexedVertexCount{return false}
         guard let column=candidates.firstIndex(of:witness) else{return false}
         let maximum=(0..<frames).map{heights[$0*candidates.count+column]}.max()
         return maximum==witnessMaximum
@@ -89,12 +90,12 @@ struct V15WalkerSupportEnvelope:Equatable{
                 values.append(try bank.evaluated(vertex:vertex,sample:sample).position.y)
             }
         }
-        let envelope=Self(lod:row.lod,frames:row.frames,vertexCount:row.vertices,
+        let envelope=Self(lod:row.lod,frames:row.frames,vertexCount:row.vertices,indexedVertexCount:referenced.count,
             meshSHA256:row.mesh.sha256,paletteSHA256:row.palette.sha256,
             candidates:retained,heights:values,excludedMinimum:excluded,witness:witness,witnessMaximum:maximum)
         // Unreferenced vertices do not contribute to the source index draw.
         // If all indexed vertices are retained the complement is empty.
-        guard envelope.compatible(record:row) || (excluded==nil && kept==referenced)
+        guard envelope.compatible(record:row)
         else{throw V15WalkerSupportFault.proof}
         return envelope
     }
