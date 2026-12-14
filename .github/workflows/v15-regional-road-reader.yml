@@ -1,0 +1,22 @@
+name: V15 regional road page reader (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift'
+      - 'Tests/Native/RegionalRoadHarness/main.swift'
+      - '.github/workflows/v15-regional-road-reader.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Tests/Native/RegionalRoadHarness/main.swift -o /tmp/regional-road-reader
+          /tmp/regional-road-reader

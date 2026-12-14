@@ -163,6 +163,8 @@ final class V15RegionalTerrainPack {
         heldCount=m.held.count;absentCount=m.absent.count
     }
     deinit{try? file.close()}
+    /// Geometry ancestry only; never an authorization to install collision.
+    func meshDigest(_ key:Key)->String?{rows[key]?.sha256}
     func contains(_ key:Key)->Bool{rows[key] != nil}
     func requestCharge(_ key:Key)->Int?{rows[key]?.requestBytes}
     var residentBytes:Int{lock.lock();defer{lock.unlock()};return charged}
