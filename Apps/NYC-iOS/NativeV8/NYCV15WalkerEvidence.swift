@@ -67,7 +67,7 @@ struct V15WalkerPixelEvidence:Equatable,Codable{
         _=try decode(data:data,width:width,height:height,rowBytes:rowBytes)
         var result=Data(count:width*height*4)
         data.withUnsafeBytes{source in
-            result.withUnsafeMutableBytes{target in
+            result.withUnsafeMutableBytes{(target:UnsafeMutableRawBufferPointer) in
                 for y in 0..<height{
                     for x in 0..<width{
                         let a=y*rowBytes+x*8,b=(y*width+x)*4
