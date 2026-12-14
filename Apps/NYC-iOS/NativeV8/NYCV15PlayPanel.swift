@@ -426,16 +426,7 @@ struct V15PlayPanel: View {
                     Text(tr("Newly completed tours will appear here.","新完成的探索将显示在这里。")).font(.caption).foregroundColor(.secondary)
                 }
                 ForEach(profile.recordedTours){row in
-                    HStack(alignment:.top,spacing:10){
-                        Image(systemName:"checkmark.circle.fill").foregroundColor(.green)
-                        VStack(alignment:.leading,spacing:3){
-                            Text(row.title).font(.subheadline).lineLimit(2)
-                            Text(String(row.stopCount)+" "+tr("stops","站")+" · "+tr("Save revision","存档版本")+" "+String(row.revision))
-                                .font(.caption2).foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Text("+\(row.awarded)").font(.caption.monospacedDigit().bold()).foregroundColor(accent)
-                    }.accessibilityElement(children:.combine)
+                    historyRow(row)
                 }
                 if profile.unrecordedCompletedCount>0{
                     Text(String(profile.unrecordedCompletedCount)+" "+tr("older completions have no retained detail. Completion status is preserved.","项较早探索未保留明细，完成状态仍然保留。"))
@@ -443,6 +434,21 @@ struct V15PlayPanel: View {
                 }
             }
         }.padding(12).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+    }
+
+    private func historyRow(_ row:V15TourCompletion)->some View{
+        let stops=String(row.stopCount)+" "+tr("stops","站")
+        let revision=tr("Save revision","存档版本")+" "+String(row.revision)
+        let metadata=stops+" · "+revision
+        return HStack(alignment:.top,spacing:10){
+            Image(systemName:"checkmark.circle.fill").foregroundColor(.green)
+            VStack(alignment:.leading,spacing:3){
+                Text(row.title).font(.subheadline).lineLimit(2)
+                Text(metadata).font(.caption2).foregroundColor(.secondary)
+            }
+            Spacer()
+            Text("+\(row.awarded)").font(.caption.monospacedDigit().bold()).foregroundColor(accent)
+        }.accessibilityElement(children:.combine)
     }
 
     private func filterTitle(_ filter: V15TourFilter) -> String {
