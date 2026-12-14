@@ -86,62 +86,83 @@ struct V15WalkerMotion {
     private(set) var current:V15WalkerClip = .idle
     private(set) var previous:V15WalkerClip = .idle
     private(set) var blend:Double=1
-    private var clock:Double=0
-    private var stationary:Double=0
-    private var previousPhase:Double=0
-    private var phase:Double=0
-    private var initialized=false
-    private var lastDistance:Double=0
-    private var cycleDistance:Double=0
+    private var controller:V15AnimationController?
+    private var stationary=0.0
+    private var lastDistance:Double?
     private var idleSequence=0
     private var nextGestureAt:Double=3
-    private var gestureStart:Double=0
+    private var requestedGesture:V15WalkerClip?
+    private var moving=false
+
+    static func graph(record:V15WalkerRecord)throws->V15AnimationGraph{
+        guard record.valid else{throw V15AnimationFault.invalidClip}
+        let clips=record.clips.map{clip in
+            V15AnimationSpec(id:clip.name.rawValue,
+                duration:clip.name == .walk ? 1.55:clip.duration,
+                clock:clip.name == .walk ? .travel:.elapsed,
+                loop:clip.name == .walk || clip.name == .idle ? .cycle:.once,
+                markers:[]) // Original asset provides no authored event markers.
+        }
+        let edges=clips.flatMap{from in
+            clips.filter{$0.id != from.id}.map{to in
+                V15AnimationTransition(from:from.id,to:to.id,blendSeconds:0.24)
+            }
+        }
+        return try .init(initial:V15WalkerClip.idle.rawValue,clips:clips,transitions:edges)
+    }
+
+    private func pair(record:V15WalkerRecord,sample:V15AnimationBlendSample)->(SIMD4<Float>,SIMD4<Float>){
+        let a=V15WalkerClip(rawValue:sample.from.clip).flatMap{record.clip($0)}?.sample(phase:sample.from.phase) ?? .zero
+        let b=V15WalkerClip(rawValue:sample.to.clip).flatMap{record.clip($0)}?.sample(phase:sample.to.phase) ?? .zero
+        return (.init(a.x,a.y,a.z,Float(sample.blend)),.init(b.x,b.y,b.z,0))
+    }
     mutating func sample(record:V15WalkerRecord,id:UInt32,speed:Double,distance:Double,dt:Double)->(SIMD4<Float>,SIMD4<Float>){
         let delta=dt.isFinite ? max(0,min(0.1,dt)):0
         let speed=speed.isFinite ? max(0,min(10,speed)):0
-        if !initialized{
-            initialized=true
-            lastDistance=distance.isFinite ? distance:0
-            cycleDistance=Double(id%100)/100
-            clock=Double(id%127)/127
+        if controller==nil{
+            if let graph=try? Self.graph(record:record){
+                controller=try? V15AnimationController(graph:graph,initialPhase:Double(id%127)/127)
+            }
             nextGestureAt=3+Double(id%7)
         }
-        clock+=delta
-        if distance.isFinite{
-            cycleDistance+=max(0,min(0.5,distance-lastDistance))
-            lastDistance=distance
+        guard var state=controller else{
+            let idle=record.clip(.idle)?.sample(phase:0) ?? .zero
+            return (.init(idle.x,idle.y,idle.z,1),.init(idle.x,idle.y,idle.z,0))
         }
-        let moving=speed>(current == .walk ? 0.20:0.38)
+        // A teleport/reset or a nonfinite distance never manufactures gait
+        // progress. The next measured continuous increment starts afresh.
+        var travel=0.0
+        if distance.isFinite,distance>=0{
+            if let old=lastDistance,distance>=old,distance-old<=0.5{travel=distance-old}
+            lastDistance=distance
+        }else{lastDistance=nil}
+        moving=speed>(moving ? 0.20:0.38)
         var target:V15WalkerClip = moving ? .walk:.idle
         if moving{
-            stationary=0;nextGestureAt=3+Double(id%7)
+            stationary=0
+            nextGestureAt=3+Double(id%7)
+            requestedGesture=nil
         }else{
             stationary+=delta
-            if current == .look || current == .wave{
-                if let clip=record.clip(current),clock-gestureStart<clip.duration{target=current}
-                else{nextGestureAt=stationary+6+Double(id%5)}
+            if let gesture=requestedGesture{
+                if state.current==gesture.rawValue && state.completed{
+                    requestedGesture=nil
+                    nextGestureAt=stationary+6+Double(id%5)
+                }else{target=gesture}
             }else if stationary>=nextGestureAt{
                 idleSequence=(idleSequence+1)%4
-                target=idleSequence==3 ? .wave:.look
-                gestureStart=clock
+                let gesture:V15WalkerClip=idleSequence==3 ? .wave:.look
+                requestedGesture=gesture
+                target=gesture
             }
         }
-        if target != current{
-            previous=current;previousPhase=phase
-            current=target;blend=0
-        }
-        if let clip=record.clip(current){
-            switch current{
-            case .walk:phase=(cycleDistance/1.55).truncatingRemainder(dividingBy:1)
-            case .idle:phase=(clock/clip.duration).truncatingRemainder(dividingBy:1)
-            case .look,.wave:phase=max(0,min(1,(clock-gestureStart)/clip.duration))
-            }
-        }
-        blend=min(1,blend+delta/0.24)
-        let from=record.clip(previous)?.sample(phase:previousPhase) ?? .zero
-        let to=record.clip(current)?.sample(phase:phase) ?? .zero
-        let w=Float(blend*blend*(3-2*blend))
-        return (.init(from.x,from.y,from.z,w),.init(to.x,to.y,to.z,0))
+        let result=try? state.step(.init(requested:target.rawValue,elapsed:delta,travel:travel,paused:delta==0))
+        controller=state
+        let output=result?.sample ?? state.sample
+        current=V15WalkerClip(rawValue:output.to.clip) ?? .idle
+        previous=V15WalkerClip(rawValue:output.from.clip) ?? .idle
+        blend=output.blend
+        return pair(record:record,sample:output)
     }
 }
 struct V15WalkerSelection {
