@@ -2,10 +2,11 @@ import XCTest
 
 final class V15CityActivityUITests:XCTestCase{
     override func setUpWithError()throws{continueAfterFailure=false}
-    private func launch(_ id:String,reduced:Bool=false)->XCUIApplication{
+    private func launch(_ id:String,reduced:Bool=false,exhausted:Bool=false)->XCUIApplication{
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v15-activity-ui-test",id]
         if reduced{app.launchArguments.append("--nyc-v15-activity-ui-reduced")}
+        if exhausted{app.launchArguments.append("--nyc-v15-activity-ui-exhausted")}
         app.launch()
         XCTAssertTrue(app.staticTexts["nyc.fixture.state"].waitForExistence(timeout:20))
         return app
@@ -103,6 +104,44 @@ final class V15CityActivityUITests:XCTestCase{
         state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
         let evidence=XCTAttachment(screenshot:app.screenshot())
         evidence.name="Recovered incompatible route with retained first completion"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
+    private func hp(_ app:XCUIApplication,_ value:Int){
+        let label=app.staticTexts["nyc.fixture.hp"]
+        let predicate=NSPredicate(format:"label == %@",String(value))
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:label)],timeout:10),
+            .completed,label.label)
+    }
+    func testHPActivityRestartTouchAndControllerConfirmation(){
+        let id=UUID().uuidString
+        var app=launch(id,exhausted:true)
+        state(app,"route=first paused=false credits=20 visits=1 records=1 completed=1")
+        hp(app,0)
+        tap(app,"nyc.v15.play.restart")
+        hp(app,0)
+        tap(app,"nyc.v15.play.restart.cancel")
+        hp(app,0)
+        app.terminate()
+        app=launch(id,exhausted:true)
+        hp(app,0)
+        tap(app,"nyc.fixture.controller")
+        tap(app,"nyc.fixture.a")
+        hp(app,0)
+        tap(app,"nyc.fixture.b")
+        hp(app,0)
+        tap(app,"nyc.fixture.a")
+        hp(app,0)
+        tap(app,"nyc.fixture.a")
+        state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
+        hp(app,100)
+        app.terminate()
+        app=launch(id,exhausted:true)
+        state(app,"route=idle paused=false credits=20 visits=1 records=1 completed=1")
+        hp(app,100)
+        let evidence=XCTAttachment(screenshot:app.screenshot())
+        evidence.name="HP restored while city progress and wallet retained"
         evidence.lifetime = .keepAlways
         add(evidence)
     }
