@@ -3,11 +3,12 @@ import Foundation
 func check(_ value:@autoclosure ()->Bool,_ label:String){
     precondition(value(),label)
 }
-guard CommandLine.arguments.count==4 else{fatalError("world packet, asset packet, receipt digest")}
+guard CommandLine.arguments.count==4 || CommandLine.arguments.count==5 else{fatalError("world packet, asset packet, receipt digest, optional pinned world revision")}
 let worldData=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
 let assetData=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
 let receipt=CommandLine.arguments[3]
-let revision="cc093e551b0d2329d7585f90839763d5a2dedd151bb32c1fae847c714b5b8f25"
+let revision=CommandLine.arguments.count==5 ? CommandLine.arguments[4] : "cc093e551b0d2329d7585f90839763d5a2dedd151bb32c1fae847c714b5b8f25"
+check(["cc093e551b0d2329d7585f90839763d5a2dedd151bb32c1fae847c714b5b8f25","c6cd4925fe751b1454635725384a1d0d4c364dd440b9ad3784cdc8805b1a479a"].contains(revision),"explicit candidate revision")
 let world=try V15ExpandedWorldHandoff.decode(worldData,expectedRevision:revision)
 let assets=try V15ParkingAssetEnvelope.decode(assetData,expectedReceipt:receipt)
 let inventory=V15ParkingIntegrationInventory(world:world,envelopes:assets)
