@@ -1372,7 +1372,7 @@ private struct NYCV8SessionScreen: View {
                                     if controllerModeActive{Text("−").font(.system(size:10,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
                                     Text(map.street(model.mapPose)).font(.system(size:11,weight:.bold)).lineLimit(1)
                                 }
-                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34,retailPortals:visibleRetailPortals,explorationStops:cityPlay.snapshot?.stops ?? [])
+                                V10MapCanvas(map:map,pose:model.mapPose,center:SIMD2(model.mapPose.x,model.mapPose.z),scale:0.34,retailPortals:visibleRetailPortals,explorationStops:cityPlay.snapshot?.mapStops ?? [])
                                     .frame(width:layout.mapWidth,height:layout.mapHeight).clipShape(RoundedRectangle(cornerRadius:10))
                             }.padding(6).background(.black.opacity(0.64),in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain).accessibilityLabel(tr("Open offline city map")).accessibilityIdentifier("nyc.map.minimap")
@@ -1592,7 +1592,7 @@ private struct NYCV8SessionScreen: View {
         .overlay {
             if mapOpen {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
-                           controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.stops ?? [],
+                           controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.mapStops ?? [],
                            startExplorationWalk:startExplorationWalk,canPreviewExplorationWalk:canPreviewExplorationWalk){closeMap()}
                     .background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)
             }
