@@ -24,6 +24,7 @@ struct V15RailGame {
     private(set) var journey:V15RailJourneyState
     private(set) var ledger:V15RailTravelLedger
     private(set) var feedback:V15RailInteractionFeedback?
+    private(set) var visibleSections:Set<String>
     private(set) var automatic=true
     private(set) var paused=false
     private var throttle=0.0
@@ -33,13 +34,23 @@ struct V15RailGame {
         runtime=try V15RailRuntime(route:district.route,profile:district.source.vehicle)
         journey=V15RailJourneyState(stations:district.platforms.count)
         ledger=V15RailTravelLedger(route:district.route)
+        visibleSections=Set(district.sections)
+    }
+    var coverageReady:Bool{
+        let district=self.district
+        let visible=visibleSections
+        return runtime.currentCoverage{district.resident($0) && visible.contains($0.segment)}
+    }
+    mutating func updateVisibility(_ sections:Set<String>){
+        visibleSections=sections.intersection(district.sections)
     }
     var frame:V15RailGameFrame? {
         guard let rail=runtime.snapshot() else { return nil }
         return .init(rail:rail,passenger:journey.passenger,camera:journey.camera,
-                     automatic:automatic,paused:paused,action:journey.available(rail),ready:true,
+                     automatic:automatic,paused:paused,action:coverageReady ? journey.available(rail):.none,
+                     ready:coverageReady,
                      trip:V15RailTripReport.make(district:district,rail:rail,passenger:journey.passenger,
-                                                 ledger:ledger,feedback:feedback))
+                                                 ledger:ledger,feedback:feedback,coverageReady:coverageReady))
     }
     var save:V15RailGameSave {
         .init(schema:1,route:runtime.checkpoint,passenger:journey.passenger,
@@ -76,6 +87,7 @@ struct V15RailGame {
             feedback = .paused
             return false
         }
+        guard coverageReady else{feedback = .unavailableScene;return false}
         let action=journey.available(rail)
         guard action != .none else{
             feedback = .notAtPlatform
@@ -106,6 +118,7 @@ struct V15RailGame {
             feedback = .paused
             return false
         }
+        guard coverageReady else{feedback = .unavailableScene;return false}
         var candidate=journey
         guard ledger.active==nil,
               candidate.prepareNextRide(destination:destination,frame:rail,
@@ -119,15 +132,15 @@ struct V15RailGame {
         return true
     }
     mutating func selectCar(_ index:Int)->Bool{
-        guard !paused,journey.selectCar(index,cars:district.source.vehicle.cars) else{return false}
+        guard !paused,coverageReady,journey.selectCar(index,cars:district.source.vehicle.cars) else{return false}
         return true
     }
     mutating func advance(_ seconds:Double,visibleSections:Set<String>) {
+        updateVisibility(visibleSections)
         let district=self.district
         let input=V15RailInput(throttle:throttle,brake:brake,automatic:automatic,paused:paused)
-        // Pause the simulated service for the player at a boarding or
-        // destination platform until an explicit interaction or skip action.
-        if let frame=frame,frame.action != .none { return }
+        // A pending player action never masks unavailable track data.
+        if coverageReady,let rail=runtime.snapshot(),journey.available(rail) != .none { return }
         runtime.advance(seconds:seconds,input:input){sample in
             district.resident(sample) && visibleSections.contains(sample.segment)
         }
@@ -149,6 +162,7 @@ struct V15RailGame {
         runtime=next
         journey=nextJourney
         ledger=nextLedger
+        updateVisibility(visibleSections)
         feedback=nil
         automatic=save.automatic
         paused=false
@@ -197,20 +211,46 @@ struct V15RailGameStore {
         return save
     }
     func load()throws->V15RailGameSave? {
-        guard FileManager.default.fileExists(atPath:url.path) else { return nil }
-        let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Self.maxBytes+1
-        guard size<=Self.maxBytes else { throw V15RailSaveFault.tooLarge }
-        return try Self.decode(Data(contentsOf:url))
+        let metadata:URLResourceValues
+        do{
+            var fresh=URL(fileURLWithPath:url.path)
+            fresh.removeAllCachedResourceValues()
+            metadata=try fresh.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        }catch{
+            if !FileManager.default.fileExists(atPath:url.path){
+                // A dangling symbolic link is not an empty save slot.
+                if (try? FileManager.default.destinationOfSymbolicLink(atPath:url.path)) != nil{
+                    throw V15RailSaveFault.protected
+                }
+                return nil
+            }
+            throw error
+        }
+        guard metadata.isRegularFile==true,metadata.isSymbolicLink != true,
+              let size=metadata.fileSize,size>0 else{throw V15RailSaveFault.invalid}
+        guard size<=Self.maxBytes else{throw V15RailSaveFault.tooLarge}
+        let data=try Data(contentsOf:url)
+        guard data.count==size else{throw V15RailSaveFault.invalid}
+        return try Self.decode(data)
     }
     func write(_ value:V15RailGameSave)throws {
         // Do not overwrite an incompatible or unreadable existing file.
-        if FileManager.default.fileExists(atPath:url.path) {
-            do { _=try load() }
-            catch { throw V15RailSaveFault.protected }
-        }
+        do{
+            if let old=try load(){
+                guard old.route.route==value.route.route,
+                      old.route.revision==value.route.revision,
+                      old.route.profile==value.route.profile,
+                      value.route.tick>=old.route.tick,
+                      value.passenger.rides>=old.passenger.rides else{
+                    throw V15RailSaveFault.protected
+                }
+            }
+        }catch{throw V15RailSaveFault.protected}
         let data=try Self.encode(value)
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try data.write(to:url,options:.atomic)
+        let fresh=V15RailGameStore(url:URL(fileURLWithPath:url.path))
+        guard try fresh.load()==value else{throw V15RailSaveFault.invalid}
     }
     func clear()throws {
         if FileManager.default.fileExists(atPath:url.path) {
@@ -264,6 +304,7 @@ enum V15RailInteractionFeedback:String,Equatable {
     case paused
     case notAtPlatform
     case incompatible
+    case unavailableScene
     case boarded
     case arrived
     case nextRide
@@ -488,13 +529,13 @@ struct V15RailTripReport:Equatable {
 
     static func make(district:V15RailDistrict,rail:V15RailSnapshot,
                      passenger:V15RailPassengerState,ledger:V15RailTravelLedger,
-                     feedback:V15RailInteractionFeedback?)->Self {
+                     feedback:V15RailInteractionFeedback?,coverageReady:Bool=true)->Self {
         let route=district.route
         let first=route.stops.first?.offset ?? 0
         let last=route.stops.last?.offset ?? route.length
         let serviceSpan=max(1,last-first)
         let serviceProgress=max(0,min(1,(rail.offset-first)/serviceSpan))
-        let atPlatform=rail.doorsOpen && rail.speed==0
+        let atPlatform=coverageReady && rail.doorsOpen && rail.speed==0
         let rows=district.platforms.enumerated().map{index,platform in
             let stage:StationStage
             if index<rail.nextStop || (rail.phase == .finished && index==rail.nextStop){

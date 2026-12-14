@@ -238,6 +238,9 @@ struct V15RailRuntime{
               route.stops.allSatisfy({$0.offset>=profile.span && $0.offset<=route.length}) else{throw V15RailFault.invalidStation}
         self.route=route;self.profile=profile;offset=first.offset;dwell=first.dwellTicks
     }
+    func currentCoverage(resident:(V15RailRoute.Sample)->Bool)->Bool{
+        occupied(offset,resident:resident)
+    }
     private func occupied(_ front:Double,resident:(V15RailRoute.Sample)->Bool)->Bool{
         // One sample per metre along the entire consist, with a bounded count.
         // Source spans may change layer independently within a consist.

@@ -157,3 +157,64 @@ do{
 }catch V15RailDistrictFault.incompatible{}
 check(finalResume.save==preserved,"invalid ledger restore atomic")
 print("V15 rail connected passenger legs, selected cabin, route projection, committed receipts, old save migration and exact restore PASS")
+
+
+// Scene residency gates the player action itself, not just train movement.
+var visibilityGame=try V15RailGame(district:district)
+visibilityGame.updateVisibility([])
+check(!visibilityGame.frame!.ready && visibilityGame.frame!.action == .none,"missing scene suppresses action")
+check(!visibilityGame.interact() && visibilityGame.ledger.active==nil,"no boarding without scene")
+check(visibilityGame.frame!.trip.feedback == .unavailableScene,"explicit unavailable feedback")
+visibilityGame.advance(1.0/60,visibleSections:[])
+check(visibilityGame.frame!.rail.phase == .held,"boarding wait does not mask unavailable scene")
+let heldSave=visibilityGame.save
+var heldResume=try V15RailGame(district:district)
+try heldResume.restore(heldSave,visibleSections:ready)
+check(heldResume.save==heldSave,"held platform save restored with coverage")
+heldResume.advance(1.0/60,visibleSections:ready)
+check(heldResume.frame!.action == .board,"available platform returns")
+check(heldResume.interact(),"scene recovery allows board")
+heldResume.updateVisibility([])
+check(!heldResume.selectCar(1),"missing scene prevents cabin change")
+heldResume.updateVisibility(ready)
+check(heldResume.selectCar(1),"valid scene cabin change")
+
+// File protection detects revision conflicts, rollback and symlink paths.
+let stableFolder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer{try? FileManager.default.removeItem(at:stableFolder)}
+let stableStore=V15RailGameStore(url:stableFolder.appendingPathComponent("stable.json"))
+try stableStore.write(save)
+try stableStore.write(terminalSave)
+check((try? stableStore.load())==terminalSave,"write and independent readback")
+do{
+    try stableStore.write(save)
+    fatalError("older tick overwrote later journey")
+}catch V15RailSaveFault.protected{}
+check((try? stableStore.load())==terminalSave,"older save rejection atomic")
+let conflictRoute=V15RailCheckpoint(schema:1,route:terminalSave.route.route,revision:"incompatible",
+                                    profile:terminalSave.route.profile,offset:terminalSave.route.offset,
+                                    speed:0,nextStop:terminalSave.route.nextStop,dwell:terminalSave.route.dwell,
+                                    tick:terminalSave.route.tick,phase:terminalSave.route.phase)
+let conflictSave=V15RailGameSave(schema:1,route:conflictRoute,passenger:terminalSave.passenger,
+                                 camera:terminalSave.camera,automatic:terminalSave.automatic)
+do{
+    try stableStore.write(conflictSave)
+    fatalError("different revision overwrote protected save")
+}catch V15RailSaveFault.protected{}
+check((try? stableStore.load())==terminalSave,"revision conflict preserves bytes")
+let alias=stableFolder.appendingPathComponent("alias.json")
+try FileManager.default.createSymbolicLink(at:alias,withDestinationURL:stableStore.url)
+let aliasStore=V15RailGameStore(url:alias)
+do{
+    try aliasStore.write(terminalSave)
+    fatalError("symbolic-link save accepted")
+}catch V15RailSaveFault.protected{}
+check((try? stableStore.load())==terminalSave,"linked target untouched")
+let dangling=stableFolder.appendingPathComponent("dangling.json")
+try FileManager.default.createSymbolicLink(at:dangling,withDestinationURL:stableFolder.appendingPathComponent("missing"))
+do{
+    try V15RailGameStore(url:dangling).write(terminalSave)
+    fatalError("dangling symlink accepted")
+}catch V15RailSaveFault.protected{}
+check(!FileManager.default.fileExists(atPath:stableFolder.appendingPathComponent("missing").path),"no unintended file")
+print("V15 rail scene-gated interaction, held checkpoint recovery, protected save revision and readback PASS")

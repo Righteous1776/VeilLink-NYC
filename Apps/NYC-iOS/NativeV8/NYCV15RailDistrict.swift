@@ -249,7 +249,8 @@ struct V15RailJourneyState:Equatable {
         }
         switch state.phase{
         case .platform:
-            guard frame.nextStop==state.station,frame.speed==0,frame.doorsOpen else{
+            guard frame.nextStop==state.station,frame.speed==0,
+                  frame.doorsOpen || (frame.phase == .held && frame.dwellRemaining>0) else{
                 throw V15RailDistrictFault.invalidPassenger
             }
         case .aboard:
