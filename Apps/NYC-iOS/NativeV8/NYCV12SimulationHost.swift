@@ -123,8 +123,8 @@ final class V12SimulationHost {
             owner.suspend();parkingOwner=owner
             parkingCompletions.discardThrough(frame:frame.tick);return
         }
-        let receipts=parkingCompletions.take(scope:epoch)?.receipts(current:access.world,
-            visibleSlots:access.confirmedVisible,currentDisplay:owner.registry.display) ?? []
+        let completed=parkingCompletions.take(scope:epoch)?.completedFrame(current:access.world,
+            visibleSlots:access.confirmedVisible,currentDisplay:owner.registry.display)
         let walking=frame.active == .walk && frame.walk.ready != 0 &&
             frame.interior==nil && !frame.passenger.aboard &&
             model.inputSnapshot().externalOwner==nil
@@ -132,7 +132,7 @@ final class V12SimulationHost {
             position:.init(x:frame.stats.x,y:frame.walk.groundY,z:frame.stats.z),
             onFoot:walking,outdoors:frame.interior==nil,gameSeconds:access.gameSeconds)
         do{
-            let output=try owner.step(access:access,visitor:visitor,completions:receipts)
+            let output=try owner.step(access:access,visitor:visitor,completions:[],completedFrame:completed)
             frame.parkingScene=output.scene;frame.parkingHints=output.hints
             parkingOwner=owner
         }catch{
