@@ -1,0 +1,64 @@
+name: V15 retail transaction and journal (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Retail*.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
+      - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
+      - 'Tests/Native/RetailReviewHarness/**'
+      - 'Tests/Native/UITests/V15RetailUITests.swift'
+      - '.github/workflows/v15-retail-transaction.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute isolated review, identity and history invariants
+        run: |
+          set -euo pipefail
+          N=Apps/NYC-iOS/NativeV8
+          swiftc "$N/NYCV15RetailCatalog.swift" "$N/NYCV15RetailSpace.swift" "$N/NYCV15RetailLedger.swift" "$N/NYCV15RetailOutlet.swift" "$N/NYCV15RetailAdmission.swift" "$N/NYCV15RetailReview.swift" "$N/NYCV15RetailJournal.swift" Tests/Native/RetailReviewHarness/main.swift -o /tmp/v15-retail-review
+          /tmp/v15-retail-review
+      - name: Preserve existing retail stock and controller regression
+        run: |
+          set -euo pipefail
+          N=Apps/NYC-iOS/NativeV8
+          swiftc "$N/NYCV15RetailCatalog.swift" "$N/NYCV15RetailSpace.swift" "$N/NYCV15RetailLedger.swift" "$N/NYCV15RetailOutlet.swift" "$N/NYCV15RetailAdmission.swift" "$N/NYCV15RetailController.swift" Tests/Native/RetailLedgerHarness/main.swift -o /tmp/v15-retail-ledger
+          /tmp/v15-retail-ledger
+          swiftc "$N/NYCV15RetailCatalog.swift" "$N/NYCV15RetailSpace.swift" "$N/NYCV15RetailLedger.swift" "$N/NYCV15RetailOutlet.swift" "$N/NYCV15RetailAdmission.swift" Tests/Native/RetailOutletHarness/main.swift -o /tmp/v15-retail-outlet
+          /tmp/v15-retail-outlet
+  simulator:
+    needs: ledger
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: mkdir -p Build/NativeWorld
+      - run: xcodegen generate --spec project.yml
+      - name: Actual shop, journal and controller-command lifecycle
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/RetailUIDerived -resultBundlePath Build/RetailUI.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15RetailUITests test
+      - name: Preserve actual simulator evidence
+        if: always()
+        run: |
+          mkdir -p Build/RetailUIEvidence
+          if [ -d Build/RetailUI.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/RetailUI.xcresult > Build/RetailUIEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/RetailUI.xcresult --output-path Build/RetailUIEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-retail-ui-evidence
+          path: Build/RetailUIEvidence/
+          if-no-files-found: warn
+          retention-days: 14
