@@ -47,6 +47,7 @@ struct V12SimulationFrame {
     // Candidate expansion inventories never populate it.
     var parkingScene:V15ParkingSceneSnapshot?=nil
     var parkingHints:[V15ParkingInteractionHint]=[]
+    var roadTelemetry:V15RoadTelemetryReading?=nil
 }
 
 /// Sole owner of the C++ world and mutable actor state after preflight.
@@ -70,6 +71,7 @@ final class V12SimulationHost {
     private var roadFleet=V15ParkedRoadFleet()
     private var admittedRoadMask:UInt32=0
     private var roadTrialUnsaved=false
+    private var roadTrip=V15RoadTripAccumulator()
     private var parkedVehicles:[V13ParkedVehicle]=[]
     private var authorityVehicles:[V13ParkedVehicle]=[]
     private func parkedCircles(excluding:String?=nil,roadFamily:UInt32?=nil)->[NYCDynamicCircle]{
@@ -849,9 +851,34 @@ final class V12SimulationHost {
             if family != 0{motion.road = .init(schema:1,family:family,profileRevision:1)}
         }
         let continuation:V12CheckpointState? = candidate && intent.checkpointAllowed && !roadTrialUnsaved && !passengerOccupied && !facadeComparison && pendingPlayerRestore==nil && !playerRestoreRejected && actorSimulation?.checkpoint != nil && actorSimulation?.restoreRejected != true ? .init(observer:.init(x:stats.x,z:stats.z,yaw:Double(camera?.yaw ?? yaw),roadFleet:roadFleet,parkedVehicles:parkedVehicles.isEmpty ? nil:parkedVehicles),mode:active.rawValue,heading:heading,speed:speed,altitude:active == .helicopter ? flight.altitude:0,firstPerson:intent.firstPerson,tick:worldAuthority.clock.tick,timeMode:timeMode.rawValue,weatherMode:selection.1.rawValue,weatherPhase:weather.current.rawValue,cycleElapsed:cycleElapsed,weatherElapsed:weather.elapsed,cloud:weather.cloud,rain:weather.rain,fog:weather.fog,water:weather.water,actors:actorSimulation?.checkpoint,motion:motion,surfaceWater:surfaceWater,interior:interior):nil
+        let dynamics=nyc_world_drive_dynamics(world)
+        var roadReading:V15RoadTelemetryReading?
+        if active == .sedan && intent.pending==nil && pendingPlayerRestore==nil &&
+            !playerRestoreRejected && !passengerOccupied && !facadeComparison && canMove{
+            let family=nyc_world_drive_family(world)
+            var profile=NYCRoadDriveProfile()
+            if nyc_road_drive_profile(family,&profile) != 0,
+               let blocked=V15RoadContactState(rawValue:drive.blocked){
+                let wheels=(0..<4).map{index -> V15RoadWheelTelemetry in
+                    let force=nyc_world_drive_wheel_force(world,UInt32(index))
+                    return .init(load:force.load,longitudinal:force.longitudinal,lateral:force.lateral,
+                                 utilization:force.utilization)
+                }
+                let sample=V15RoadTelemetrySample(profile:.init(family:family,mass:profile.mass,
+                    wheelRadius:profile.wheelRadius,forwardLimit:profile.forwardLimit,
+                    reverseLimit:profile.reverseLimit,steeringLimit:profile.steeringLimit),
+                    tick:worldAuthority.clock.tick,seconds:worldAuthority.clock.seconds,x:stats.x,y:drive.groundY,
+                    z:stats.z,heading:drive.heading,speed:drive.speed,steering:dynamics.steering,
+                    wheelPhase:dynamics.wheel,pitch:dynamics.pitch,roll:dynamics.roll,heave:dynamics.heave,
+                    grip:dynamics.grip,slip:dynamics.slip,wetness:min(1,max(0,Double(weatherUniform.w))),
+                    contacts:dynamics.contacts,blocked:blocked,reverse:intent.reverseSelected,ready:drive.ready != 0,
+                    wheels:wheels)
+                roadReading=roadTrip.observe(sample)
+            }else{roadTrip.clear()}
+        }else{roadTrip.clear()}
         return .init(active:active,yaw:yaw,lookOffset:lookOffset,viewPitch:intent.viewPitch,firstPerson:intent.firstPerson,
-            stats:stats,drive:drive,driveDynamics:nyc_world_drive_dynamics(world),walk:walk,ride:ride,flight:flight,timeMode:timeMode,
-            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,roadFleet:roadFleet,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,mobilityFence:intent.checkpointFence,roadFamily:active == .sedan ? nyc_world_drive_family(world):0,roadTrialUnsaved:roadTrialUnsaved || (admittedRoadMask != 0 && continuation == nil),passenger:passengerPilot?.state ?? .disabled,retailEntrance:active == .walk && intent.legacyControlsAllowed && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil ? qualifiedMarket(world:world):nil,retailNearby:nearbyMarkets(world:world,now:now,eligible:active == .walk && intent.legacyControlsAllowed && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil))
+            stats:stats,drive:drive,driveDynamics:dynamics,walk:walk,ride:ride,flight:flight,timeMode:timeMode,
+            environment:environment,weatherUniform:weatherUniform,worldHour:populationHour,roofCovered:roofCovered,surfaceWater:surfaceWater,interior:interior,interiorNotice:interiorNotice,weatherPhase:weatherPhase,timestep:timestep,actors:(actorSimulation?.presentation ?? .empty).grounded(world:world),tiles:Array(tiles.prefix(count)),installed:physics.installed,physicsVersions:physics.versions,physicsError:physicsError,actorError:actorSimulation?.error,roadFleet:roadFleet,parkedVehicles:parkedVehicles,seconds:worldAuthority.clock.seconds,tick:worldAuthority.clock.tick,camera:camera,continuation:continuation,mobilityFence:intent.checkpointFence,roadFamily:active == .sedan ? nyc_world_drive_family(world):0,roadTrialUnsaved:roadTrialUnsaved || (admittedRoadMask != 0 && continuation == nil),passenger:passengerPilot?.state ?? .disabled,retailEntrance:active == .walk && intent.legacyControlsAllowed && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil ? qualifiedMarket(world:world):nil,retailNearby:nearbyMarkets(world:world,now:now,eligible:active == .walk && intent.legacyControlsAllowed && !passengerOccupied && !facadeComparison && canMove && intent.pending==nil),roadTelemetry:roadReading)
     }
 
 

@@ -92,7 +92,7 @@ enum V15RoadRuntimePack {
     /// trial. No physical-device or default admission. The caller retains
     /// the existing renderers and passes the common allocation authority.
     static func openPickupTrial(directory:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
-                                fleet:[UInt32:Loaded],reserve:(Int)->(() -> Void)?)throws->PickupTrial{
+                                fleet:[UInt32:Loaded],reserve:((Int)->(() -> Void)?)?)throws->PickupTrial{
         #if targetEnvironment(simulator)
         let mask=fleet.keys.reduce(UInt32(0)){$0 | (1<<$1)}
         try require(fleet.keys.allSatisfy{$0>=1 && $0<=4} &&
@@ -100,7 +100,7 @@ enum V15RoadRuntimePack {
         let fleetBytes=fleet.values.reduce(0){$0+$1.renderer.residentBytes}
         let combined=try V15PickupTrialPolicy.validate(fleet:.init(mask:mask,bytes:fleetBytes),
             pickupResident:V15PickupReviewPack.residentBytes,pickupLoad:V15PickupReviewPack.loadReservation)
-        guard let finish=reserve(V15PickupReviewPack.loadReservation) else{
+        guard let reserve,let finish=reserve(V15PickupReviewPack.loadReservation) else{
             throw V14VehicleDrawPlan.Fault.invalid("pickup trial allocation denied")
         }
         defer{finish()}

@@ -565,6 +565,17 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var roadFamilyOptions:[UInt32]=[]
     @Published private(set) var roadFamilyChoice:UInt32=0
     @Published private(set) var ownedRoadFamily:UInt32?
+    private var roadTelemetryGate=V15RoadTelemetryGate()
+    @Published private(set) var roadTelemetryReceipt:V15RoadTelemetryReceipt?
+    static let roadTelemetryEnabled=ProcessInfo.processInfo.arguments.contains("--nyc-v15-road-telemetry") || ProcessInfo.processInfo.arguments.contains(V15PickupTrialPolicy.argument)
+    func publishRoadTelemetry(_ sample:V15RoadTelemetryReceipt){
+        guard Self.roadTelemetryEnabled,journal.accepts(sample.epoch),
+              roadTelemetryGate.accept(sample,currentEpoch:journal.scope()) else{return}
+        if roadTelemetryReceipt != sample{roadTelemetryReceipt=sample}
+    }
+    func visibleRoadTelemetry(now:Double,eligible:Bool)->V15RoadTelemetryReading?{
+        roadTelemetryGate.visible(now:now,currentEpoch:journal.scope(),family:ownedRoadFamily,eligible:eligible)
+    }
     @Published private(set) var parkedRoadFamilies:[UInt32]=[]
     func publishOwnedRoadFamily(_ family:UInt32?,parked:[UInt32]){
         if ownedRoadFamily != family{ownedRoadFamily=family}
@@ -1142,6 +1153,14 @@ private struct NYCV8SessionScreen: View {
             }
         }.accessibilityIdentifier("nyc.controller.hud").allowsHitTesting(false)
     }
+    private func roadTelemetryHUD(compact:Bool)->some View{
+        TimelineView(.periodic(from:.now,by:0.25)){_ in
+            if let reading=model.visibleRoadTelemetry(now:ProcessInfo.processInfo.systemUptime,
+                eligible:driving && model.requestedMode==nil && !paused && !photoMode && !environmentOpen && !rideWheel.open && !model.retiring){
+                V15RoadTelemetryHUD(reading:reading,chinese:language == .simplifiedChinese,compact:compact)
+            }
+        }
+    }
     private var controllerDriveReadout:some View{
         VStack(alignment:.trailing,spacing:2){
             if driving{Text(model.reverseSelected ? "R":"D").font(.system(size:15,weight:.bold,design:.monospaced)).foregroundColor(V14ConsoleTheme.accent)}
@@ -1149,6 +1168,7 @@ private struct NYCV8SessionScreen: View {
                 Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:30,weight:.bold,design:.rounded)).monospacedDigit()
                 Text("MPH").font(.system(size:9,weight:.medium))
             }
+            if driving && NYCV8PreviewModel.roadTelemetryEnabled{roadTelemetryHUD(compact:true)}
             if rideMode==3{
                 Text("ALT \(model.altitude) m").font(.system(size:12,weight:.semibold)).monospacedDigit()
                 Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.system(size:10,weight:.medium)).monospacedDigit()
@@ -1432,6 +1452,7 @@ private struct NYCV8SessionScreen: View {
                         if let notice=model.indoorNotice{Text(notice).font(.caption2).lineLimit(1)}
                     }}}
                     if poweredControls && !controllerModeActive{V10Glass{VStack(alignment:.trailing,spacing:1){Text(tr(rideMode==3 ? "HELICOPTER":rideMode==1 ? "BICYCLE":rideMode==2 ? "MOTORCYCLE":"SEDAN")).font(.caption2).foregroundColor(.white.opacity(0.65));if driving && controllerModeActive{padHint("X",tr(model.reverseSelected ? "R · Reverse":"D · Drive"))};if driving && !controllerModeActive {Button{model.toggleGear()}label:{Text(tr(model.reverseSelected ? "R · Reverse":"D · Drive")).font(.caption.bold()).frame(minWidth:76,minHeight:44)}.buttonStyle(V10HUDButtonStyle()).disabled(abs(model.speedKPH)>1 || model.requestedMode != nil).accessibilityLabel(tr("Change drive gear")).accessibilityValue(model.reverseSelected ? "Reverse":"Drive").accessibilityIdentifier("nyc.control.gear")};HStack(alignment:.firstTextBaseline,spacing:4){Text("\(Int(Double(model.speedKPH)*0.621371))").font(.system(size:34,weight:.bold,design:.rounded));Text("MPH").font(.caption2)}
+                            if driving && NYCV8PreviewModel.roadTelemetryEnabled{roadTelemetryHUD(compact:true)}
                             if rideMode==3 {Text("ALT \(model.altitude) m").font(.system(size:16,weight:.bold));Text(String(format:"V/S %+.1f m/s",model.flightVertical)).font(.caption2);Text(model.flightStatus).font(.caption2).foregroundColor(.yellow).lineLimit(1)
                                 Text(language == .simplifiedChinese ? "双摇杆 · 松手悬停":"DUAL STICK · RELEASE TO HOVER")
                                     .font(.system(size:9,weight:.medium)).foregroundColor(.white.opacity(0.65)).lineLimit(1)
@@ -4420,6 +4441,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         DispatchQueue.main.async{[weak model=self.model] in
                             guard let model,model.journal.accepts(frameEpoch) else{return}
                             model.publishOwnedRoadFamily(frame.active == .sedan ? frame.roadFamily:nil,parked:frame.roadFleet.cars.map(\.roadFamily))
+                            model.publishRoadTelemetry(.init(epoch:frameEpoch,frame:receipt.id,observedAt:now,
+                                reading:frame.active == .sedan && !facadeComparison && !self.libertyCapture ? frame.roadTelemetry:nil))
                             let speed=frame.passenger.aboard ? frame.passenger.speed:active == .sedan ? abs(drive.speed):riding ? abs(ride.speed):walking ? abs(walk.speed):0
                             model.publishPassenger(frame.passenger,epoch:frameEpoch)
                             if separateSimulation{
