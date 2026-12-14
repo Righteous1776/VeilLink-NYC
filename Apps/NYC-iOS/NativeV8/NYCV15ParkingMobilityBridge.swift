@@ -685,3 +685,152 @@ struct V15FixedVehiclePresentationMailbox{
         status(owner:owner,scope:scope,now:now)?.canReturn==true
     }
 }
+
+
+// MARK: - Qualified fixed-point atlas
+
+/// Read-only atlas markers are produced by the actual world owner from
+/// admitted registry rows. An asset candidate never supplies coordinates.
+/// A parked marker does not mean that the model, controller, or local
+/// collision data are ready for acquisition.
+struct V15FixedVehicleMapIndex:Equatable{
+    enum State:String,Equatable{
+        case parked
+        case occupied
+        case refreshing
+    }
+    struct Marker:Equatable,Identifiable{
+        let slot:V15ParkingSlot
+        let generation:UInt64
+        let state:State
+        let refreshAt:Double?
+        var id:String{slot.id}
+        var point:SIMD2<Double>{SIMD2(slot.access.x,slot.access.z)}
+        var valid:Bool{
+            slot.valid && generation>0 &&
+            (state == .refreshing ? (refreshAt.map{$0.isFinite && $0>=0} ?? false):refreshAt==nil)
+        }
+
+        func distance(from position:SIMD2<Double>)->Double?{
+            guard position.x.isFinite,position.y.isFinite,
+                  abs(position.x)<=1_000_000,abs(position.y)<=1_000_000 else{return nil}
+            return hypot(position.x-slot.access.x,position.y-slot.access.z)
+        }
+
+        func remaining(at seconds:Double)->Double?{
+            guard state == .refreshing,let refreshAt,seconds.isFinite,seconds>=0 else{return nil}
+            return max(0,refreshAt-seconds)
+        }
+    }
+    struct Parcel:Identifiable,Equatable{
+        let id:String
+        let markers:[Marker]
+    }
+
+    let revision:String
+    let worldEpoch:UInt64
+    let tick:UInt64
+    let gameSeconds:Double
+    let markers:[Marker]
+
+    var valid:Bool{
+        V15ParkingCatalog.validDigest(revision) && worldEpoch>0 && tick>0 &&
+        gameSeconds.isFinite && gameSeconds>=0 && markers.count<=64 &&
+        Set(markers.map(\.id)).count==markers.count &&
+        markers.allSatisfy{$0.valid && ($0.refreshAt.map{$0>gameSeconds} ?? true)} &&
+        markers.filter{$0.state == .occupied}.count<=1
+    }
+
+    static func make(world:V15ParkingWorldEvidence,display:[V15ParkingDisplay],
+                     tick:UInt64,gameSeconds:Double)->Self?{
+        guard world.valid,tick>0,gameSeconds.isFinite,gameSeconds>=0,
+              display.count<=64,
+              Set(display.map(\.id))==world.admittedSlots,
+              Set(display.map(\.id)).count==display.count else{return nil}
+        var rows=[Marker]()
+        for item in display.sorted(by:{$0.id<$1.id}){
+            guard item.slot.valid,item.generation>0,
+                  world.expandedCells.contains(item.slot.cell) else{return nil}
+            let state:State
+            let deadline:Double?
+            switch item.availability{
+            case .parked:
+                state = .parked;deadline=nil
+            case .occupied(let lease):
+                guard lease.slotID==item.id,lease.epoch==world.epoch,lease.serial>0 else{return nil}
+                state = .occupied;deadline=nil
+            case .waiting(let until):
+                guard until.isFinite,until>gameSeconds else{return nil}
+                state = .refreshing;deadline=until
+            }
+            rows.append(.init(slot:item.slot,generation:item.generation,state:state,refreshAt:deadline))
+        }
+        let result=Self(revision:world.revision,worldEpoch:world.epoch,tick:tick,
+                        gameSeconds:gameSeconds,markers:rows)
+        return result.valid ? result:nil
+    }
+
+    /// Deterministic map grouping uses the exact authored map/parcel ID.
+    /// Ordering does not depend on dictionary insertion or camera order.
+    func parcels(observer:SIMD2<Double>,family:V15ParkingFamily?=nil,
+                 parkedOnly:Bool=false)->[Parcel]{
+        guard valid,observer.x.isFinite,observer.y.isFinite,
+              abs(observer.x)<=1_000_000,abs(observer.y)<=1_000_000 else{return []}
+        let filtered=markers.filter{
+            (family==nil || $0.slot.family==family) && (!parkedOnly || $0.state == .parked)
+        }
+        let groups=Dictionary(grouping:filtered,by:{$0.slot.parcel})
+        return groups.keys.sorted().map{key in
+            let rows=(groups[key] ?? []).sorted{
+                let a=$0.distance(from:observer) ?? .infinity
+                let b=$1.distance(from:observer) ?? .infinity
+                return a==b ? $0.id<$1.id:a<b
+            }
+            return .init(id:key,markers:rows)
+        }
+    }
+
+    /// The only map action is an existing navigation waypoint. It never
+    /// requests mobility, alters collision, spawns a vehicle or moves the
+    /// observer. An occupied slot may still be shown as a static place.
+    func waypoint(id:String)->SIMD2<Double>?{
+        guard valid,let marker=markers.first(where:{$0.id==id}),
+              abs(marker.point.x)<=100_000,abs(marker.point.y)<=100_000 else{return nil}
+        return marker.point
+    }
+}
+
+struct V15FixedVehicleMapReceipt:Equatable{
+    let scope:UInt64
+    let frame:UInt64
+    let observedAt:Double
+    let index:V15FixedVehicleMapIndex?
+    var valid:Bool{
+        scope>0 && frame>0 && observedAt.isFinite && observedAt>=0 &&
+        (index?.valid ?? true)
+    }
+    func fresh(scope:UInt64,now:Double)->Bool{
+        valid && self.scope==scope && now.isFinite && now>=observedAt && now-observedAt<=1.2
+    }
+}
+
+/// Capture once before the existing map pause. The map may display this
+/// frozen advisory snapshot while the world clock is stopped; it is not
+/// reusable after a new open or retirement.
+struct V15FixedVehicleMapMailbox{
+    private(set) var receipt:V15FixedVehicleMapReceipt?
+    private var scope:UInt64=0
+    private var frame:UInt64=0
+    @discardableResult
+    mutating func accept(_ sample:V15FixedVehicleMapReceipt,currentScope:UInt64)->Bool{
+        guard sample.valid,sample.scope==currentScope,
+              sample.scope>scope || (sample.scope==scope && sample.frame>frame) else{return false}
+        scope=sample.scope;frame=sample.frame
+        receipt=sample
+        return true
+    }
+    func capture(scope:UInt64,now:Double)->V15FixedVehicleMapIndex?{
+        guard let receipt,receipt.fresh(scope:scope,now:now) else{return nil}
+        return receipt.index
+    }
+}

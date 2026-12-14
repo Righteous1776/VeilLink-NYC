@@ -47,6 +47,7 @@ struct V12SimulationFrame {
     // Candidate expansion inventories never populate it.
     var parkingScene:V15ParkingSceneSnapshot?=nil
     var parkingHints:[V15ParkingInteractionHint]=[]
+    var fixedVehicleMap:V15FixedVehicleMapIndex?
     var fixedVehicleReadySlots:Set<String>=[]
     var fixedVehicleStatus:V15FixedVehicleStatus?
     var roadTelemetry:V15RoadTelemetryReading?=nil
@@ -189,6 +190,10 @@ final class V12SimulationHost {
             let output=try owner.step(access:access,visitor:visitor,completions:[],completedFrame:completed)
             frame.parkingScene=output.scene;frame.parkingHints=output.hints
             serviceFixedVehicle(&frame,owner:&owner,access:access,visitor:visitor,epoch:epoch)
+            // Use post-transaction registry state so the map never shows a
+            // just-claimed vehicle as parked for another visitor.
+            frame.fixedVehicleMap=V15FixedVehicleMapIndex.make(world:owner.world,
+                display:owner.registry.display,tick:frame.tick,gameSeconds:access.gameSeconds)
             parkingOwner=owner
         }catch{
             owner.suspend();parkingOwner=owner

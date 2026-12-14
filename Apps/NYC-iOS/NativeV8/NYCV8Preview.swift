@@ -489,6 +489,17 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var fixedVehicleStatus:V15FixedVehicleStatus?
     private var fixedVehicleStatusAt:Double = -1
     private var fixedVehiclePresentation=V15FixedVehiclePresentationMailbox()
+    private var fixedVehicleMapMailbox=V15FixedVehicleMapMailbox()
+    func publishFixedVehicleMap(_ index:V15FixedVehicleMapIndex?,scope:UInt64,frame:UInt64,now:Double){
+        guard journal.accepts(scope) else{return}
+        _=fixedVehicleMapMailbox.accept(.init(scope:scope,frame:frame,observedAt:now,index:index),
+            currentScope:journal.scope())
+    }
+    func captureFixedVehicleMap(now:Double)->V15FixedVehicleMapIndex?{
+        let scope=journal.scope()
+        guard journal.accepts(scope),inputSnapshot().legacyControlsAllowed else{return nil}
+        return fixedVehicleMapMailbox.capture(scope:scope,now:now)
+    }
     func publishFixedVehicle(_ status:V15FixedVehicleStatus?,ready:Set<String>,scope:UInt64,frame:UInt64,now:Double){
         guard journal.accepts(scope) else{return}
         let owner=inputSnapshot().externalOwner
@@ -1171,6 +1182,7 @@ private struct NYCV8SessionScreen: View {
     @State private var lastLookTranslation: Float = 0
     @State private var lastPitchTranslation:Float=0
     @State private var mapOpen=false
+    @State private var fixedVehicleMapSnapshot:V15FixedVehicleMapIndex?
     @State private var settingsOpen=false
     // An in-game panel, not a system Menu whose presentation may be
     // invalidated by continuously published frame/HUD state.
@@ -1882,7 +1894,7 @@ private struct NYCV8SessionScreen: View {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
                            controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.mapStops ?? [],
                            startExplorationWalk:startExplorationWalk,canPreviewExplorationWalk:canPreviewExplorationWalk,
-                           retailPortals:visibleRetailPortals){closeMap()}
+                           retailPortals:visibleRetailPortals,fixedVehicles:fixedVehicleMapSnapshot){closeMap()}
                     .background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)
             }
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}
@@ -2898,12 +2910,16 @@ private struct NYCV8SessionScreen: View {
         model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
     }
     private func openMap(explorationWalk:Bool=false){
+        if !mapOpen{
+            fixedVehicleMapSnapshot=model.captureFixedVehicleMap(now:ProcessInfo.processInfo.systemUptime)
+        }
         startExplorationWalk=explorationWalk
         resetInput(cancel:true);V10HUDMotion.feedback()
         model.journal.setSurfacePaused(true)
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}
     }
     private func closeMap(){
+        fixedVehicleMapSnapshot=nil
         startExplorationWalk=false
         resetInput(cancel:true)
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
@@ -4690,6 +4706,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     observedAt:now,hints:parkingHints))
                                 model.publishFixedVehicle(frame.fixedVehicleStatus,
                                     ready:frame.fixedVehicleReadySlots.intersection(Set(parkingHints.map(\.id))),
+                                    scope:frameEpoch,frame:receipt.id,now:now)
+                                model.publishFixedVehicleMap(!facadeComparison && !self.libertyCapture ? frame.fixedVehicleMap:nil,
                                     scope:frameEpoch,frame:receipt.id,now:now)
                             }
                             let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)

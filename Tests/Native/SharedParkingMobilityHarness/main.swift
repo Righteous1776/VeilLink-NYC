@@ -586,3 +586,62 @@ do{
     check(!mailbox.accept(invalid,currentScope:2,owner:replacement),"simultaneous parked/occupied status invalid")
     print("V15_FIXED_PRESENTATION PASS exact frame, scene loss, scope, stale lease and expiry")
 }
+
+
+// Fixed-point map data comes from the exact admitted registry, not an
+// imported asset envelope or the old wheel. It does not authorize entry.
+do{
+    var registry=try V15ParkingRegistry(catalog:fixedCatalog)
+    try registry.qualify(fixedEvidence)
+    let initial=V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display,tick:1,gameSeconds:0)!
+    check(initial.valid && initial.markers.count==4,"all qualified fixed points")
+    check(initial.markers.allSatisfy{$0.state == .parked},"initial parked state")
+    check(initial.parcels(observer:.zero).count==4,"separate authored map parcels")
+    for slot in fixedSlots{
+        let row=initial.markers.first{$0.id==slot.id}!
+        check(row.slot==slot && initial.waypoint(id:slot.id)==row.point,"exact static access coordinate")
+        check(initial.parcels(observer:.zero,family:slot.family).flatMap(\.markers)==[row],"family filter exact")
+    }
+    check(initial.waypoint(id:"unregistered")==nil,"unknown slot has no target")
+    check(initial.parcels(observer:SIMD2(.nan,0)).isEmpty,"invalid observer")
+    check(V15FixedVehicleMapIndex.make(world:fixedEvidence,display:Array(registry.display.dropFirst()),tick:1,gameSeconds:0)==nil,"incomplete registry index")
+    check(V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display+[registry.display[0]],tick:1,gameSeconds:0)==nil,"duplicate registry index")
+    let slot=fixedSlots[0]
+    try registry.acceptRendered(.init(slotID:slot.id,epoch:9,frame:10,worldRevision:revision,
+        originalModel:true,generation:1))
+    let visitor=V15ParkingVisitor(epoch:9,frame:10,position:slot.access,onFoot:true,outdoors:true,gameSeconds:0)
+    let lease=try registry.claim(slotID:slot.id,visitor:visitor)
+    let occupied=V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display,tick:10,gameSeconds:0)!
+    check(occupied.markers.first{$0.id==slot.id}?.state == .occupied,"same slot occupied")
+    check(occupied.parcels(observer:.zero,parkedOnly:true).flatMap(\.markers).count==3,"occupied filtered")
+    check(occupied.waypoint(id:slot.id)==initial.waypoint(id:slot.id),"location static during occupation")
+    try registry.returnRide(lease,gameSeconds:5)
+    let waiting=V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display,tick:20,gameSeconds:5)!
+    let marker=waiting.markers.first{$0.id==slot.id}!
+    check(marker.state == .refreshing && marker.remaining(at:5)==10,"refresh game clock")
+    check(marker.remaining(at:9)==6,"refresh countdown")
+    check(V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display,tick:30,gameSeconds:15)==nil,"stale waiting registry not published")
+    try registry.advance(gameSeconds:15)
+    let refreshed=V15FixedVehicleMapIndex.make(world:fixedEvidence,display:registry.display,tick:30,gameSeconds:15)!
+    check(refreshed.markers.first{$0.id==slot.id}?.generation==2,"refresh identity")
+    check(refreshed.markers.first{$0.id==slot.id}?.state == .parked,"fixed point reappears")
+    check(refreshed.waypoint(id:slot.id)==initial.waypoint(id:slot.id),"no moved spawn")
+    check(registry.nearby(.init(epoch:9,frame:30,position:slot.access,onFoot:true,outdoors:true,gameSeconds:15)).isEmpty,
+          "map marker alone cannot supply render evidence")
+    var mailbox=V15FixedVehicleMapMailbox()
+    let first=V15FixedVehicleMapReceipt(scope:1,frame:10,observedAt:100,index:initial)
+    check(mailbox.accept(first,currentScope:1),"qualified map receipt")
+    let captured=mailbox.capture(scope:1,now:100.5)
+    check(captured==initial,"freeze map on open")
+    check(mailbox.capture(scope:1,now:102)==nil,"no stale new open")
+    let lost=V15FixedVehicleMapReceipt(scope:1,frame:11,observedAt:101,index:nil)
+    check(mailbox.accept(lost,currentScope:1),"new invalidation")
+    check(mailbox.capture(scope:1,now:101)==nil,"no unqualified map")
+    check(!mailbox.accept(first,currentScope:1),"no stale resurrection")
+    let next=V15FixedVehicleMapReceipt(scope:2,frame:1,observedAt:103,index:refreshed)
+    check(mailbox.accept(next,currentScope:2),"new scope")
+    check(mailbox.capture(scope:1,now:103)==nil,"old world scope")
+    check(mailbox.capture(scope:2,now:103)==refreshed,"new map")
+    check(captured==initial,"paused map snapshot immutable")
+    print("V15_FIXED_ATLAS PASS exact admitted points, family/parcel filtering, occupied/refresh states and advisory-only navigation")
+}

@@ -281,6 +281,7 @@ struct V10MapCanvas:View {
     var journeyPreview:V15JourneyPlan?
     var walkingPreview:V15WalkItinerary?
     var retailPortals:[V15RetailPortal]=[]
+    var fixedVehicleMarkers:[V15FixedVehicleMapIndex.Marker]=[]
     var explorationStops:[V15PlayStop]=[]
     var explorationWalk:V15WalkRoute?
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
@@ -466,6 +467,22 @@ struct V10MapCanvas:View {
                 context.stroke(marker,with:.color(.black),lineWidth:1)
                 context.draw(Text("S").font(.system(size:7,weight:.bold)).foregroundColor(.black),at:p)
             }
+            for row in fixedVehicleMarkers where detailed{
+                let p=point(row.point)
+                guard p.x>=10,p.y>=10,p.x<=size.width-10,p.y<=size.height-10 else{continue}
+                let color:Color=row.state == .parked ? .cyan:row.state == .occupied ? .orange:.gray
+                let marker=Path(roundedRect:CGRect(x:p.x-7,y:p.y-7,width:14,height:14),cornerRadius:3)
+                context.fill(marker,with:.color(.black.opacity(0.85)))
+                context.stroke(marker,with:.color(color),lineWidth:1.5)
+                let icon:String
+                switch row.slot.family{
+                case .service:icon="T"
+                case .passenger:icon="A"
+                case .shuttle:icon="S"
+                case .freighter:icon="F"
+                }
+                context.draw(Text(icon).font(.system(size:9,weight:.bold)).foregroundColor(color),at:p)
+            }
             let player=point(SIMD2(pose.x,pose.z))
             if let target=map.waypoint{
                 let p=point(target)
@@ -527,6 +544,10 @@ struct V10FullMap:View{
     let startExplorationWalk:Bool
     let canPreviewExplorationWalk:Bool
     let retailPortals:[V15RetailPortal]
+    let fixedVehicles:V15FixedVehicleMapIndex?
+    @State private var fixedVehicleFamily:V15ParkingFamily?=nil
+    @State private var fixedVehicleParkedOnly=false
+    @State private var showFixedVehicles=false
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var explorationWalk=V15WalkPreviewModel<V15WalkRoute>()
     @State private var controllerLandmarkIndex:Int?
@@ -595,6 +616,41 @@ struct V10FullMap:View{
     @AppStorage(V14Language.key) private var languageRaw=V14Language.english.rawValue
     private var language:V14Language{V14Language(rawValue:languageRaw) ?? .english}
     private func tr(_ value:String)->String{language.text(value)}
+    private var fixedVehicleParcels:[V15FixedVehicleMapIndex.Parcel]{
+        fixedVehicles?.parcels(observer:SIMD2(pose.x,pose.z),family:fixedVehicleFamily,
+                              parkedOnly:fixedVehicleParkedOnly) ?? []
+    }
+    private func fixedVehicleTitle(_ family:V15ParkingFamily)->String{
+        if language == .simplifiedChinese{return family.title}
+        switch family{
+        case .service:return "Baggage tractor"
+        case .passenger:return "Civilian airliner"
+        case .shuttle:return "Fictional shuttle"
+        case .freighter:return "Fictional freighter"
+        }
+    }
+    private func fixedVehicleRowLabel(_ row:V15FixedVehicleMapIndex.Marker,index:V15FixedVehicleMapIndex)->String{
+        let chinese=language == .simplifiedChinese
+        let state:String
+        switch row.state{
+        case .parked:state=chinese ? "停放":"Parked"
+        case .occupied:state=chinese ? "占用":"Occupied"
+        case .refreshing:
+            let seconds=Int(ceil(min(600,row.remaining(at:index.gameSeconds) ?? 0)))
+            state=(chinese ? "刷新中 ":"Refresh ")+String(seconds)+"s"
+        }
+        let distance=row.distance(from:SIMD2(pose.x,pose.z)) ?? 0
+        let label=distance>=1000 ? String(format:"%.1f km",distance/1000):"\(Int(distance.rounded())) m"
+        return fixedVehicleTitle(row.slot.family)+" · "+state+" · "+label
+    }
+    private func focusFixedVehicle(_ row:V15FixedVehicleMapIndex.Marker){
+        guard let point=fixedVehicles?.waypoint(id:row.id) else{return}
+        explorationWalk.cancel()
+        journeyDestination=nil;journeyPreview=nil;walkingPreview=nil;shuttleServiceID=nil
+        center=point
+        map.choose(point,pose:pose)
+        terrain.probe(point)
+    }
     private var shuttleServices:[V15TransitGuide.Service]{map.transitGuide?.services ?? []}
     private var selectedShuttleIndex:Int?{shuttleServices.firstIndex{$0.id==shuttleServiceID}}
 
@@ -613,11 +669,12 @@ struct V10FullMap:View{
     init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),
          controllerConnected:Bool=false,explorationStops:[V15PlayStop]=[],
          startExplorationWalk:Bool=false,canPreviewExplorationWalk:Bool=false,
-         retailPortals:[V15RetailPortal]=[],close:@escaping()->Void){
+         retailPortals:[V15RetailPortal]=[],fixedVehicles:V15FixedVehicleMapIndex?=nil,close:@escaping()->Void){
         self.map=map;self.pose=pose;self.controllerCommand=controllerCommand
         self.controllerConnected=controllerConnected;self.explorationStops=explorationStops;self.close=close
         self.startExplorationWalk=startExplorationWalk;self.canPreviewExplorationWalk=canPreviewExplorationWalk
         self.retailPortals=retailPortals
+        self.fixedVehicles=fixedVehicles
         _center=State(initialValue:SIMD2(pose.x,pose.z))
     }
     @ViewBuilder private var explorationWalkReadout:some View{
@@ -649,7 +706,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,surveyCoverage:showSurveyCoverage ? terrain.coverage:nil,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,retailPortals:retailPortals,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,surveyCoverage:showSurveyCoverage ? terrain.coverage:nil,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,retailPortals:retailPortals,fixedVehicleMarkers:showFixedVehicles ? fixedVehicleParcels.flatMap(\.markers):[],explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -705,6 +762,56 @@ struct V10FullMap:View{
                         }label:{Image(systemName:"point.topleft.down.curvedto.point.bottomright.up")}
                         .accessibilityLabel(language == .simplifiedChinese ? "公交行程规划":"Transit journey planner")
                         .accessibilityIdentifier("nyc.map.journey.open")
+                    }
+                    if let fixedVehicles,!fixedVehicles.markers.isEmpty{
+                        Menu{
+                            Button{
+                                showFixedVehicles.toggle()
+                            }label:{
+                                Label(language == .simplifiedChinese ? (showFixedVehicles ? "隐藏固定载具点":"显示固定载具点") :
+                                    (showFixedVehicles ? "Hide fixed vehicle points":"Show fixed vehicle points"),
+                                    systemImage:showFixedVehicles ? "mappin.slash":"mappin")
+                            }
+                            Button{
+                                fixedVehicleFamily=nil
+                                showFixedVehicles=true
+                            }label:{
+                                Text(language == .simplifiedChinese ? "所有载具":"All vehicle families")
+                            }
+                            ForEach(V15ParkingFamily.allCases,id:\.rawValue){family in
+                                Button{
+                                    fixedVehicleFamily=family
+                                    showFixedVehicles=true
+                                }label:{
+                                    Label(fixedVehicleTitle(family),systemImage:fixedVehicleFamily==family ? "checkmark.circle.fill":"circle")
+                                }
+                            }
+                            Button{
+                                fixedVehicleParkedOnly.toggle()
+                                showFixedVehicles=true
+                            }label:{
+                                Label(language == .simplifiedChinese ? "仅显示停放状态":"Parked status only",
+                                    systemImage:fixedVehicleParkedOnly ? "checkmark.square":"square")
+                            }
+                            Divider()
+                            ForEach(fixedVehicleParcels){parcel in
+                                Section(header:Text(parcel.id)){
+                                    ForEach(parcel.markers){row in
+                                        Button{
+                                            showFixedVehicles=true
+                                            focusFixedVehicle(row)
+                                        }label:{
+                                            Text(fixedVehicleRowLabel(row,index:fixedVehicles))
+                                        }
+                                        .disabled(fixedVehicles.waypoint(id:row.id)==nil)
+                                        .accessibilityIdentifier("nyc.map.parking.\(row.id)")
+                                    }
+                                }
+                            }
+                            Text(language == .simplifiedChinese ? "仅导航至固定点；抵达后重新检查驾驶资格。":"Waypoint only. Entry is revalidated at the fixed point.")
+                        }label:{Image(systemName:"parkingsign.circle")}
+                            .accessibilityLabel(language == .simplifiedChinese ? "固定载具刷新点":"Fixed vehicle points")
+                            .accessibilityIdentifier("nyc.map.parking")
                     }
                     if !retailPortals.isEmpty{
                         Menu{
