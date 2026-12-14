@@ -67,7 +67,7 @@ private final class V15ExpandedMetalLab{
         self.depth=depth
         let c=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:Self.width,height:Self.height,mipmapped:false)
         c.usage=[.renderTarget];c.storageMode = .shared
-        let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:width,height:height,mipmapped:false)
+        let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:Self.width,height:Self.height,mipmapped:false)
         d.usage=[.renderTarget];d.storageMode = .private
         guard let color=device.makeTexture(descriptor:c),let depths=device.makeTexture(descriptor:d),
               let w=nyc_world_create() else{throw Fault.device}
