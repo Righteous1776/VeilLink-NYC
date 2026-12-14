@@ -5,7 +5,9 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {BLOCKS} from '../../Engine/Scene/js/city-config.js';
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const [world,out]=process.argv.slice(2);
+const [world,out,extent]=process.argv.slice(2);
+if(extent!==undefined&&extent!=='regional')throw Error('domain extent');
+const radius=extent==='regional'?1536:512;
 if(!world||!out)throw Error('world and output required');
 const index=JSON.parse(await readFile(resolve(world,'world-static.index.json')));
 const provenance={};
@@ -24,7 +26,7 @@ function rectangle(rect,angle,px,pz){
 }
 const blocks=[];
 for(const b of BLOCKS){
-    if(b.maxX< -512||b.minX>512||b.maxZ< -512||b.minZ>512)continue;
+    if(b.maxX< -radius||b.minX>radius||b.maxZ< -radius||b.minZ>radius)continue;
     if(!Number.isInteger(b.id)||!Number.isFinite(b.park)||!b.poly.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))throw Error('invalid block');
     const lots=[];
     if(!(b.park>.6||b.median)){

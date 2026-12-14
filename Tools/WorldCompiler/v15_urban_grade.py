@@ -146,7 +146,7 @@ class GradedGroup:
                     footprintArea=self.footprint.area,
                     footprint=[dict(exterior=list(p.exterior.coords),holes=[list(r.coords) for r in p.interiors]) for p in parts(self.footprint)])
 
-def classify(masses,domains,roads,lanes,landmarks,protected,survey,limit=1.5):
+def classify(masses,domains,roads,lanes,landmarks,protected,survey,limit=1.5,*,domain=PILOT,excluded=None):
     if not 0<limit<=2:
         raise ValueError("grade policy")
     groups,shapes=connected_building_components(masses)
@@ -163,8 +163,11 @@ def classify(masses,domains,roads,lanes,landmarks,protected,survey,limit=1.5):
             continue
         footprint=unary_union([shapes[m.id] for m in base])
         full=unary_union([shapes[m.id] for m in rows])
-        if not PILOT.covers(full):
+        if not domain.covers(full):
             reject(ident,ids,"survey-boundary-review")
+            continue
+        if excluded is not None and full.intersects(excluded):
+            reject(ident,ids,"inherited-world-boundary-review")
             continue
         lot=domains.owner(full)
         if lot is None:

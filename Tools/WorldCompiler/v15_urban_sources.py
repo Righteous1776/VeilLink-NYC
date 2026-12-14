@@ -142,7 +142,7 @@ def pack_rows(root, stem, schema, expected=None):
         raise ValueError("source pack coverage")
     return index,raw
 
-def load_masses(root):
+def load_masses(root,domain=PILOT):
     index,raw=pack_rows(root,"world-massing","nyc-native-massing.v2",MASS_SHA)
     records={}
     membership=defaultdict(set)
@@ -162,7 +162,7 @@ def load_masses(root):
     roads=[]
     for ident,m in records.items():
         p=m.footprint()
-        if not p.intersects(PILOT):
+        if not p.intersects(domain):
             continue
         if m.material==6:
             roads.append((ident,p))
@@ -218,7 +218,7 @@ def load_domains(root,path):
         raise ValueError("wrong original static source")
     return LotDomains(read_json(path),static["sourceProvenance"])
 
-def lane_hazards(root):
+def lane_hazards(root,domain=PILOT):
     # Original generator's LANE_CLEAR=1.2 m. This protects the actual
     # authored travel graph, not a guess based on the island-wide asphalt.
     raw=(root/"actors.index.json").read_bytes()
@@ -236,7 +236,7 @@ def lane_hazards(root):
         if lane["id"]!=i or not finite((x,z,dx,dz,length)) or not 0<length<=10000 or abs(math.hypot(dx,dz)-1)>1e-5:
             raise ValueError("actor lane")
         path=LineString([(x,z),(x+dx*length,z+dz*length)])
-        if path.buffer(1.2).intersects(PILOT):
+        if path.buffer(1.2).intersects(domain):
             edges.append(("lane:"+str(i),path.buffer(1.2,cap_style=2)))
     links={(l["id"],t) for l in lanes for t in l["links"]}
     for c in data["curves"]:
@@ -250,13 +250,13 @@ def lane_hazards(root):
         # Bézier curve is contained by its control-point convex hull.
         # Conservative exclusion avoids accepting an unsampled bend.
         hull=MultiPoint(pts).convex_hull.buffer(1.2)
-        if hull.intersects(PILOT):
+        if hull.intersects(domain):
             edges.append(("curve:"+str(key),hull))
     if links:
         raise ValueError("actor graph missing links")
     return Spatial(edges),sha(raw)
 
-def protected_landmarks(root):
+def protected_landmarks(root,domain=PILOT):
     index=read_json(root/"world-static.index.json")
     descriptor=index["landmarkCollision"]
     if descriptor["file"]!="landmark-collision-manhattan.json":
@@ -271,11 +271,11 @@ def protected_landmarks(root):
         if not finite(values) or any(values[j]>=values[j+3] for j in range(3)):
             raise ValueError("landmark bounds")
         p=box(values[0],values[2],values[3],values[5])
-        if p.intersects(PILOT):
+        if p.intersects(domain):
             shapes.append((i,p))
     return Spatial(shapes),descriptor["sha256"]
 
-def protected_static_surfaces(root):
+def protected_static_surfaces(root,domain=None):
     index,raw=pack_rows(root,"world-static","nyc-native-static.v1",STATIC_SHA)
     protocol=index["materialProtocol"]
     material=read_bytes(root/"world-static.materials.bin",protocol["bytes"],protocol["sha256"])
@@ -285,7 +285,9 @@ def protected_static_surfaces(root):
     protected=[]
     for row in index["chunks"]:
         x,z=row["x"],row["z"]
-        if not -8<=x<=7 or not -8<=z<=7:
+        if domain is None:
+            if not -8<=x<=7 or not -8<=z<=7:continue
+        elif not domain.intersects(box(x*64,z*64,(x+1)*64,(z+1)*64)):
             continue
         # Landmark scope survives static compilation. It distinguishes
         # authored landmark geometry from generic ground even if both use

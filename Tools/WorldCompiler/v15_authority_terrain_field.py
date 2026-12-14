@@ -47,7 +47,7 @@ def cell_candidates(bounds, extent):
 
 
 class TriangleTile:
-    def __init__(self, key, vertices, triangles):
+    def __init__(self, key, vertices, triangles, expected_area=4096):
         self.key=key
         self.xyz=vertices[triangles].astype(np.float64)
         self.xyz[:,:,0]+=key[0]*CELL
@@ -65,7 +65,8 @@ class TriangleTile:
         self.base=self.xyz[:,0,1]-self.gx*self.xyz[:,0,0]-self.gz*self.xyz[:,0,2]
         require(np.isfinite(self.gx).all() and np.isfinite(self.gz).all() and
                 np.isfinite(self.base).all(),"field planes")
-        require(abs(float(shapely.area(self.polygons).sum())-CELL*CELL)<=1e-7,
+        require(0<expected_area<=CELL*CELL and
+                abs(float(shapely.area(self.polygons).sum())-expected_area)<=1e-7,
                 "field tile area")
 
     def plane(self,i,x,z):

@@ -52,11 +52,12 @@ def height_on(tri,x,z):
     v=((b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]))/d
     return a[1]+u*(b[1]-a[1])+v*(c[1]-a[1])
 
-def quantize(p,origin):
+def quantize(p,origin,step=POSITION_STEP):
     x,y,z=p
     ox,oz=origin
-    X=round(x*POSITION_STEP)/POSITION_STEP
-    Z=round(z*POSITION_STEP)/POSITION_STEP
+    if step not in (8192,POSITION_STEP):raise ValueError("urban position step")
+    X=round(x*step)/step
+    Z=round(z*step)/step
     local=(f32(X-ox),f32(y),f32(Z-oz))
     if not 0<=local[0]<=64 or not 0<=local[2]<=64 or not finite(local,10000):
         raise ValueError("urban cell vertex")
@@ -121,6 +122,7 @@ class CellMesh:
     removed_area:float=0
     retained_area:float=0
     quantized_area:float=0
+    position_step:int=POSITION_STEP
 
     @property
     def origin(self):
@@ -144,7 +146,7 @@ class CellMesh:
             if not all(0<=p[0]<=64 and 0<=p[2]<=64 and finite(p,10000) for p in q):
                 raise ValueError("preserved vertex")
         else:
-            q=[quantize(p,self.origin) for p in tri]
+            q=[quantize(p,self.origin,self.position_step) for p in tri]
         if area3(q)<=1e-10:
             self.counters["quantizedSlivers"]+=1
             return 0
