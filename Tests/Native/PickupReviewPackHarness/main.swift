@@ -3,59 +3,31 @@ import Foundation
 func require(_ value:Bool,_ message:String)throws{
     if !value{throw V14VehicleDrawPlan.Fault.invalid(message)}
 }
-struct Receipt:Decodable{
-    struct File:Decodable{let path,sha256:String;let bytes:Int}
-    let schema,graftRun,gpuRun,triangles,payloadBytes:Int
-    let recipe,bodySourceSHA256,donorSourceSHA256,derivedSourceSHA256:String
-    let runtimeAdmitted,fullTextureMips:Bool
-    let files:[File]
-}
-func sha(_ url:URL)throws->String{
-    let p=Process(),pipe=Pipe()
-    p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
-    p.arguments=[url.path];p.standardOutput=pipe
-    try p.run()
-    let data=pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    try require(p.terminationStatus==0,"hash process")
-    return String(String(decoding:data,as:UTF8.self).split(separator:" ")[0])
+func sha(_ bytes:Data)->String{
+    // Portable harness hashes precisely the Data supplied by the reader.
+    // The production Apple caller uses CryptoKit directly.
+    let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer{try? FileManager.default.removeItem(at:url)}
+    do{
+        try bytes.write(to:url,options:.atomic)
+        let p=Process(),pipe=Pipe()
+        p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+        p.arguments=[url.path];p.standardOutput=pipe
+        try p.run()
+        let result=pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus==0 else{return ""}
+        return String(String(decoding:result,as:UTF8.self).split(separator:" ").first ?? "")
+    }catch{return ""}
 }
 func reject(_ operation:()throws->Void)throws{
     do{try operation()}catch{return}
     throw V14VehicleDrawPlan.Fault.invalid("unexpected admission")
 }
 let root=URL(fileURLWithPath:CommandLine.arguments[1])
-let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:root.appendingPathComponent("PICKUP_REVIEW_PACK.json")))
-try require(receipt.schema==1 && receipt.graftRun==49116991649 && receipt.gpuRun==49115942310 &&
-    receipt.triangles==18175 && !receipt.runtimeAdmitted && receipt.fullTextureMips &&
-    receipt.recipe=="pickup-gt-wheel-graft-boundary-v2","receipt")
-try require(receipt.bodySourceSHA256=="304caa308fcedf3650eb9786ebf9274ff86e3f2333f102a3322c7c12a7076a9c" &&
-    receipt.donorSourceSHA256=="0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837","source pins")
-let files=receipt.files
-try require(files.count>4 && files.count<=36 && Set(files.map(\.path)).count==files.count &&
-    files.allSatisfy{$0.bytes>0 && $0.bytes<=32*1024*1024} &&
-    files.reduce(0){$0+$1.bytes}==receipt.payloadBytes && receipt.payloadBytes<=32*1024*1024,"pack extent")
-var expected=Set(["lod0.json","lod0.meshbin","PICKUP_WHEEL_GRAFT.json","GPU_TEXTURE_MANIFEST.json"])
-let manifest=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:root.appendingPathComponent("GPU_TEXTURE_MANIFEST.json")))
-try V14GPUTexture.validate(manifest)
-expected.formUnion(manifest.textures.map{"GPU/"+$0.path})
-try require(expected==Set(files.map(\.path)),"complete file membership")
-for file in files{
-    let url=root.appendingPathComponent(file.path)
-    let meta=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-    try require(meta.isRegularFile==true && meta.isSymbolicLink != true && meta.fileSize==file.bytes,"file size")
-    try require(sha(url)==file.sha256,"file hash")
-}
-for entry in manifest.textures{
-    let file=files.first{$0.path=="GPU/"+entry.path}
-    try require(file?.sha256==entry.sha256 && file?.bytes==entry.bytes,"GPU receipt parity")
-}
-let raw=try Data(contentsOf:root.appendingPathComponent("lod0.json"))
-let geo=try Data(contentsOf:root.appendingPathComponent("lod0.meshbin"))
-let ih=try sha(root.appendingPathComponent("lod0.json")),gh=try sha(root.appendingPathComponent("lod0.meshbin"))
-let candidate=try V14IndexedVehicle.validate(indexData:raw,geometry:geo,expectedIndexHash:ih,digest:{$0==raw ? ih:$0==geo ? gh:""})
-try require(candidate.index.sourceSHA256==receipt.derivedSourceSHA256 && candidate.index.triangles==receipt.triangles,"candidate binding")
-let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:manifest,budget:32*1024*1024)
+let prepared=try V15PickupReviewPack.open(root:root,digest:sha)
+let receipt=prepared.receipt,candidate=prepared.candidate,manifest=prepared.manifest,plan=prepared.plan
+let raw=candidate.indexData
 let required=plan.residentBytes+12
 try require(plan.residentBytes==17792020 && required==17792032,"pinned full-resolution plan")
 let rig=try V14VehicleDrawPlan.RoadWheelRig(nodes:plan.nodes)
@@ -94,3 +66,26 @@ try reject{_ = try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:
 try reject{_ = try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:raw.count,payloadBytes:1)}
 print("V15_PICKUP_ALLOCATION_MODEL PASS renderer",accounting.rendererBytes,"uploadScratch",accounting.uploadScratchBytes,
       "loadReservation",accounting.loadReservation,"frame",accounting.frameBytes,"peak",accounting.modeledPeak)
+
+
+// Verify fail-closed reader behavior without modifying the pinned artifact.
+let scratch=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+defer{try? FileManager.default.removeItem(at:scratch)}
+try FileManager.default.copyItem(at:root,to:scratch)
+let extra=scratch.appendingPathComponent("unexpected")
+try Data([1]).write(to:extra)
+try reject{_ = try V15PickupReviewPack.open(root:scratch,digest:sha)}
+try FileManager.default.removeItem(at:extra)
+let receiptURL=scratch.appendingPathComponent(V15PickupReviewPack.receiptName)
+let original=try Data(contentsOf:receiptURL)
+var object=try JSONSerialization.jsonObject(with:original) as! [String:Any]
+object["runtimeAdmitted"]=true
+try JSONSerialization.data(withJSONObject:object).write(to:receiptURL)
+try reject{_ = try V15PickupReviewPack.open(root:scratch,digest:sha)}
+try original.write(to:receiptURL)
+let geometryURL=scratch.appendingPathComponent("lod0.meshbin")
+var corrupt=try Data(contentsOf:geometryURL)
+corrupt[0] ^= 1
+try corrupt.write(to:geometryURL)
+try reject{_ = try V15PickupReviewPack.open(root:scratch,digest:sha)}
+print("V15_PICKUP_SHARED_READER PASS exact artifact, unexpected file, false admission and corrupt geometry")

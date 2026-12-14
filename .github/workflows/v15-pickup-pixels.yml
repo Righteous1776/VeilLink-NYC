@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15PickupPixelTest.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewPack.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewBudget.swift'
       - 'Tests/Native/UITests/V15PickupPixelUITests.swift'
       - '.github/workflows/v15-pickup-pixels.yml'
       - 'Tools/CI/verify-v15-pickup-review.py'

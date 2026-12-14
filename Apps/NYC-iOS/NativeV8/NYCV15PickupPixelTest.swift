@@ -26,13 +26,6 @@ enum V15PickupPixelRegression{
         let digest:String
         let image:UIImage
     }
-    struct Receipt:Decodable{
-        struct File:Decodable{let path,sha256:String;let bytes:Int}
-        let schema,graftRun,gpuRun,triangles,payloadBytes:Int
-        let recipe,bodySourceSHA256,donorSourceSHA256,derivedSourceSHA256:String
-        let runtimeAdmitted,fullTextureMips:Bool
-        let files:[File]
-    }
     private static let side=V15PickupReviewBudget.side
     private static let rowBytes=side*8
     private static let resident=17792032
@@ -45,52 +38,22 @@ enum V15PickupPixelRegression{
     static func run(root:URL)throws->[ResultRow]{
         guard enabled,let device=MTLCreateSystemDefaultDevice(),let library=device.makeDefaultLibrary(),
               let queue=device.makeCommandQueue() else{throw Fault.device}
-        let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:root.appendingPathComponent("PICKUP_REVIEW_PACK.json")))
-        try require(receipt.schema==1 && receipt.graftRun==49116991649 && receipt.gpuRun==49115942310 &&
-                    receipt.recipe=="pickup-gt-wheel-graft-boundary-v2" && receipt.triangles==18175 &&
-                    !receipt.runtimeAdmitted && receipt.fullTextureMips,"candidate receipt")
-        try require(receipt.bodySourceSHA256=="304caa308fcedf3650eb9786ebf9274ff86e3f2333f102a3322c7c12a7076a9c" &&
-                    receipt.donorSourceSHA256=="0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837","source identities")
-        try require(receipt.files.count==10 && Set(receipt.files.map(\.path)).count==10 &&
-                    receipt.files.allSatisfy{(1...32*1024*1024).contains($0.bytes)} &&
-                    receipt.files.reduce(0){$0+$1.bytes}==receipt.payloadBytes &&
-                    receipt.payloadBytes==18018897,"complete bounded payload")
-        let manifest=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:Data(contentsOf:root.appendingPathComponent("GPU_TEXTURE_MANIFEST.json")))
-        try V14GPUTexture.validate(manifest)
-        try require(manifest.textures.count==6,"source texture count")
-        var expected=Set(["lod0.json","lod0.meshbin","PICKUP_WHEEL_GRAFT.json","GPU_TEXTURE_MANIFEST.json"])
-        expected.formUnion(manifest.textures.map{"GPU/"+$0.path})
-        try require(Set(receipt.files.map(\.path))==expected,"file membership")
-        for file in receipt.files{
-            let url=root.appendingPathComponent(file.path)
-            let meta=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-            try require(meta.isRegularFile==true && meta.isSymbolicLink != true && meta.fileSize==file.bytes,"file extent")
-            let data=try Data(contentsOf:url,options:.mappedIfSafe)
-            try require(data.count==file.bytes && hash(data)==file.sha256,"file hash")
-        }
-        for entry in manifest.textures{
-            let file=receipt.files.first{$0.path=="GPU/"+entry.path}
-            try require(file?.sha256==entry.sha256 && file?.bytes==entry.bytes,"texture parity")
-        }
-        let raw=try Data(contentsOf:root.appendingPathComponent("lod0.json"))
-        let geometry=try Data(contentsOf:root.appendingPathComponent("lod0.meshbin"))
-        let candidate=try V14IndexedVehicle.validate(indexData:raw,geometry:geometry,expectedIndexHash:hash(raw),digest:hash)
-        try require(candidate.index.sourceSHA256==receipt.derivedSourceSHA256 && candidate.index.triangles==18175,"candidate binding")
-        let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:manifest,budget:resident-12)
-        let budget=try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:raw.count,payloadBytes:receipt.payloadBytes)
-        try require(budget.rendererBytes==resident,"intact plan bytes")
-        // Same authority implementation as the city renderer, but a
-        // separate diagnostic instance: never grant a production lease.
+        // Reserve before reading, hashing or decoding the candidate.
+        // This instance remains diagnostic-only; no live road mask changes.
         let ledger=V12ResourceAuthority()
-        guard let finishLoad=ledger.reserveAllocation(bytes:budget.loadReservation,headroom:UInt64(os_proc_available_memory())) else{
+        guard let finishLoad=ledger.reserveAllocation(bytes:V15PickupReviewPack.loadReservation,
+                headroom:UInt64(os_proc_available_memory())) else{
             throw Fault.receipt("diagnostic load headroom")
         }
         let renderer:V14VehicleCandidateRenderer
+        let budget:V15PickupReviewBudget
         do{
             defer{finishLoad()}
+            let prepared=try V15PickupReviewPack.open(root:root,digest:hash)
+            budget=prepared.budget
             renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:.depth32Float,
-                candidate:candidate,textureRoot:root.appendingPathComponent("GPU",isDirectory:true),
-                textureManifest:manifest,budget:resident-12)
+                candidate:prepared.candidate,textureRoot:prepared.root.appendingPathComponent("GPU",isDirectory:true),
+                textureManifest:prepared.manifest,budget:resident-12)
             try require(renderer.residentBytes==resident,"intact renderer bytes")
             try renderer.prepareRoadWheelRig()
         }
