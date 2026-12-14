@@ -55,3 +55,46 @@ for step in 0..<200{
     precondition(test.valid && test.triangles<=60000)
 }
 print("V15_WALKER_LOD PASS",plan.triangles,low.triangles)
+
+let rigManifest=try JSONDecoder().decode(V15RigManifest.self,from:Data(contentsOf:root.appendingPathComponent("RIG.json")))
+let contract=V15WalkerRigCompatibility(catalogue:catalogue,manifest:rigManifest)
+let roles=try contract.validate()
+precondition(Set(roles.bound.map(\.role))==[.idle,.walk,.look,.wave])
+precondition(roles.missing.contains(.run) && roles.missing.contains(.entry) && roles.missing.contains(.seat))
+precondition(!roles.complete)
+var comparisons=0,interpolations=0,maxError=0.0
+for row in catalogue.records{
+    let rig=rigManifest.record(lod:row.lod)!
+    let bank=try V15RigPoseBank(definition:rig,data:Data(contentsOf:root.appendingPathComponent(rig.localSamples.path)))
+    let palette=try Data(contentsOf:root.appendingPathComponent(row.palette.path))
+    let result=try V15RigPaletteAudit.audit(bank:bank,palette:palette)
+    precondition(result.matrixComparisons==row.frames*row.jointCount)
+    comparisons+=result.matrixComparisons
+    maxError=max(maxError,result.maxAbsoluteError)
+    interpolations+=try V15RigPaletteAudit.verifyInterpolation(bank:bank)
+    let paths=try contract.jointPaths(lod:row.lod)
+    precondition(paths.count==55 && Set(paths).count==55)
+    print("V15_WALKER_RIG_PALETTE",row.lod,result.matrixComparisons,result.maxAbsoluteError,result.maxRelativeError)
+}
+precondition(comparisons==3*359*55 && interpolations==3*4*33)
+print("V15_WALKER_RIG_TOPOLOGY",try contract.sameJointPaths(0,1),try contract.sameJointPaths(1,2))
+print("V15_WALKER_RIG_COMPATIBILITY PASS matrices=\(comparisons) interpolation=\(interpolations) maxError=\(maxError) missing=\(roles.missing.map(\.rawValue))")
+
+// The actual source motion path must stay bounded under interrupted blends,
+// repeated LOD changes, distance resets and inactive render ticks.
+var interrupted=V15WalkerMotion()
+var priorDistance=0.0
+for i in 0..<3600{
+    let row=catalogue.records[i%3]
+    let speed=(i/4)%2==0 ? 1.4:0.0
+    priorDistance+=speed/60
+    if i%300==0{priorDistance=0}
+    let dt=i%13==0 ? 0:1.0/60
+    let pair=interrupted.sample(record:row,id:7,speed:speed,distance:priorDistance,dt:dt)
+    let values=[pair.0.x,pair.0.y,pair.0.z,pair.0.w,pair.1.x,pair.1.y,pair.1.z]
+    precondition(values.allSatisfy(\.isFinite))
+    precondition(pair.0.x>=0 && pair.0.y<Float(row.frames))
+    precondition(pair.1.x>=0 && pair.1.y<Float(row.frames))
+    precondition((0...1).contains(pair.0.w))
+}
+print("V15_WALKER_INTERRUPTED_TRANSITIONS PASS")
