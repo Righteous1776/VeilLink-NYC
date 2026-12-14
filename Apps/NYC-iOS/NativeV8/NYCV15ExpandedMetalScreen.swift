@@ -40,7 +40,9 @@ private final class V15ExpandedMetalLab{
     private var center=V8CellID(x:0,z:0)
     private var peak=0,frames=0,installed=0,retired=0
     private var outerVisited=false
-    private let width=640,height=360
+    private static let width=640,height=360
+    private var width:Int{Self.width}
+    private var height:Int{Self.height}
     private var fixed:Int{V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.staging+V15ExpandedRuntimeSource.presentation}
     private var bytes:Int{fixed+resident.values.reduce(0){$0+$1.bytes}}
 
@@ -63,7 +65,7 @@ private final class V15ExpandedMetalLab{
         ds.depthCompareFunction = .lessEqual;ds.isDepthWriteEnabled=true
         guard let depth=device.makeDepthStencilState(descriptor:ds) else{throw Fault.device}
         self.depth=depth
-        let c=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+        let c=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:Self.width,height:Self.height,mipmapped:false)
         c.usage=[.renderTarget];c.storageMode = .shared
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:width,height:height,mipmapped:false)
         d.usage=[.renderTarget];d.storageMode = .private
@@ -116,9 +118,9 @@ private final class V15ExpandedMetalLab{
         let native=Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
         let cell=Cell(id:id,pages:pages,context:context,foundation:foundation,
                       contactCount:n.road.contactTriangles,nativeBytes:native)
-        let temporary=n.contact.count*2+n.obstacles.originalPayload.count+
-            boxes.count*MemoryLayout<NYCObstacle>.stride+air.count*MemoryLayout<NYCAirObstacle>.stride+
-            n.obstacles.ground.count*MemoryLayout<V15UrbanBox>.stride+
+        let temporary = n.contact.count*2 + n.obstacles.originalPayload.count +
+            boxes.count*MemoryLayout<NYCObstacle>.stride + air.count*MemoryLayout<NYCAirObstacle>.stride +
+            n.obstacles.ground.count*MemoryLayout<V15UrbanBox>.stride +
             n.obstacles.air.count*MemoryLayout<V15UrbanAirBox>.stride
         guard r.present != 0,r.groundCount==UInt32(cell.contactCount),native>0,
               cell.gpuBytes==gpu,cell.bytes<=cost.finalBytes,
@@ -185,7 +187,7 @@ private final class V15ExpandedMetalLab{
         enc.endEncoding();cmd.commit();cmd.waitUntilCompleted()
         guard cmd.status == .completed else{throw Fault.frame}
         var pixels=Data(count:width*height*4)
-        pixels.withUnsafeMutableBytes{raw in
+        pixels.withUnsafeMutableBytes{(raw:UnsafeMutableRawBufferPointer) in
             colorTexture.getBytes(raw.baseAddress!,bytesPerRow:width*4,
                 from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
         }
