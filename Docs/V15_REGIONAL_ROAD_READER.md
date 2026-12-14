@@ -1,3 +1,7 @@
 # Regional road page reader
 
 Read the four already verified classified-road sectors through a native Foundation ABI rather than consuming complete sectors in memory. The reader pins each road manifest, verifies its source terrain cell digest, preserves all local Float32 positions, material IDs and packed attributes, and performs a bounded per-page read. Original static-index material metadata is pinned by the road manifest. A consumer must discard incomplete staged cells; the reader exposes no collision installation or gameplay authorization. This is an independent regional resource reader, not the previous blocked street-overlay integration. The synthetic harness exercises sector inventory, source identity, exact bytes and rejection. Real producer readback, Metal rendering, composition with the building and ground packs, device tests and default admission remain open. No IPA.
+
+## Regional planner extension
+
+The original primary halo planner now accepts an explicit regional extent, with no default change. It retains the same nine-cell transaction, resident/request/presentation budget, old resource ownership and seam confinement. Missing domain cells do not qualify merely because their coordinates fit. Synthetic regression exhausts 2,116 possible centers, 8,280 cardinal and 8,100 diagonal transactions. The larger region is not connected to the live render/simulation owner by this change.

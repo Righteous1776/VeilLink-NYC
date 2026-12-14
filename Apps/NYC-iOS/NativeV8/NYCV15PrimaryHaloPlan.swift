@@ -5,6 +5,13 @@ import Foundation
 /// presentation and a GPU fence have succeeded. No eviction on failure.
 struct V15PrimaryHaloPlan{
     enum Invalid:Error,Equatable{case identity,domain,ownership,budget}
+    /// Explicit opt-in only. The existing small-world runtime keeps its
+    /// original defaults; a region candidate cannot authorize itself.
+    enum Extent:Equatable{case legacy,regional}
+    private static func bounded(_ id:V8CellID,extent:Extent)->Bool{
+        let range:ClosedRange<Int32> = extent == .regional ? -24...23 : -8...7
+        return range.contains(id.x) && range.contains(id.z)
+    }
     struct Cost:Equatable{
         let resident,request:Int
     }
@@ -13,22 +20,25 @@ struct V15PrimaryHaloPlan{
     let load:[V8CellID]
     let modeledPeak:Int
 
-    static func halo(_ center:V8CellID,domain:Set<V8CellID>?=nil)->Set<V8CellID>{
+    static func halo(_ center:V8CellID,domain:Set<V8CellID>?=nil,extent:Extent = .legacy)->Set<V8CellID>{
         if let domain{
             // Bound arithmetic before adding offsets to untrusted IDs.
-            guard domain.contains(center),(-8...7).contains(center.x),(-8...7).contains(center.z) else{return []}
+            guard domain.contains(center),bounded(center,extent:extent) else{return []}
         }else{
-            guard (-3...3).contains(center.x),(-3...3).contains(center.z) else{return []}
+            guard extent == .legacy,(-3...3).contains(center.x),(-3...3).contains(center.z) else{return []}
         }
         var out=Set<V8CellID>()
         for x in -1...1{for z in -1...1{
             out.insert(.init(x:center.x+Int32(x),z:center.z+Int32(z)))
         }}
-        if let domain,!out.isSubset(of:domain){return []}
+        if let domain,(!out.isSubset(of:domain) || (extent == .regional && !out.allSatisfy{bounded($0,extent:extent)})){return []}
         return out
     }
-    static func center(x:Double,z:Double)->V8CellID?{
-        guard x.isFinite,z.isFinite,abs(x)<1000,abs(z)<1000 else{return nil}
+    static func center(x:Double,z:Double,extent:Extent = .legacy)->V8CellID?{
+        guard x.isFinite,z.isFinite else{return nil}
+        if extent == .regional{
+            guard x >= -1536,x < 1536,z >= -1536,z < 1536 else{return nil}
+        }else{guard abs(x)<1000,abs(z)<1000 else{return nil}}
         return .init(x:Int32(floor(x/64)),z:Int32(floor(z/64)))
     }
     static func order(_ a:V8CellID,_ b:V8CellID)->Bool{
@@ -37,8 +47,8 @@ struct V15PrimaryHaloPlan{
 
     init(source:V8CellID,target:V8CellID,active:Set<V8CellID>,
          qualified:Set<V8CellID>,costs:[V8CellID:Cost],currentBytes:Int,
-         presentationAllowance:Int,limit:Int,domain:Set<V8CellID>?=nil)throws{
-        let old=Self.halo(source,domain:domain),next=Self.halo(target,domain:domain)
+         presentationAllowance:Int,limit:Int,domain:Set<V8CellID>?=nil,extent:Extent = .legacy)throws{
+        let old=Self.halo(source,domain:domain,extent:extent),next=Self.halo(target,domain:domain,extent:extent)
         guard old.count==9,active==old,source != target else{throw Invalid.identity}
         guard next.count==9,abs(source.x-target.x)<=1,
               abs(source.z-target.z)<=1 else{throw Invalid.domain}
@@ -73,16 +83,16 @@ struct V15PrimaryHaloPlan{
     /// the maximum native 4.2 m/s displacement per 1/60 s step (7 cm).
     /// Refused axes stop before a forbidden center; tangential movement is
     /// preserved where it remains within the current committed center.
-    static func intent(x:Double,z:Double,dx:Double,dz:Double)->V8CellID?{
+    static func intent(x:Double,z:Double,dx:Double,dz:Double,extent:Extent = .legacy)->V8CellID?{
         guard dx.isFinite,dz.isFinite else{return nil}
         func shift(_ v:Double)->Double{v>0.000001 ? 0.12:v < -0.000001 ? -0.12:0}
-        return center(x:x+shift(dx),z:z+shift(dz))
+        return center(x:x+shift(dx),z:z+shift(dz),extent:extent)
     }
     /// Choose one cardinal neighbor first at a corner. Predict early enough
     /// to overlap IO/Metal allocation with several seconds of walking.
     static func forward(x:Double,z:Double,dx:Double,dz:Double,
-                        from active:V8CellID,lookahead:Double=12)->V8CellID?{
-        guard center(x:x,z:z)==active,dx.isFinite,dz.isFinite,
+                        from active:V8CellID,lookahead:Double=12,extent:Extent = .legacy)->V8CellID?{
+        guard center(x:x,z:z,extent:extent)==active,dx.isFinite,dz.isFinite,
               lookahead.isFinite,lookahead>=0,lookahead<=32 else{return nil}
         var options=[(Double,V8CellID)]()
         if abs(dx)>0.02{
@@ -95,21 +105,22 @@ struct V15PrimaryHaloPlan{
             let d=abs(edge-z)
             if d<=lookahead{options.append((d/abs(dz),.init(x:active.x,z:active.z+(dz>0 ? 1:-1))))}
         }
+        if extent == .regional{options.removeAll{!bounded($0.1,extent:extent)}}
         return options.sorted{a,b in a.0==b.0 ? order(a.1,b.1):a.0<b.0}.first?.1
     }
     static func crossing(x:Double,z:Double,dx:Double,dz:Double,from active:V8CellID,
-                         ready:V8CellID?)->SIMD2<Double>{
-        let safe=confined(x:x,z:z,dx:dx,dz:dz,to:active)
-        guard let ready,forward(x:x,z:z,dx:dx,dz:dz,from:active,lookahead:0.12)==ready else{return safe}
+                         ready:V8CellID?,extent:Extent = .legacy)->SIMD2<Double>{
+        let safe=confined(x:x,z:z,dx:dx,dz:dz,to:active,extent:extent)
+        guard let ready,forward(x:x,z:z,dx:dx,dz:dz,from:active,lookahead:0.12,extent:extent)==ready else{return safe}
         // At a diagonal corner, suppress the other crossing axis. This
         // avoids publishing a different center than the staged transaction.
         return ready.x != active.x ? .init(dx,safe.y):.init(safe.x,dz)
     }
-    static func confined(x:Double,z:Double,dx:Double,dz:Double,to active:V8CellID)->SIMD2<Double>{
+    static func confined(x:Double,z:Double,dx:Double,dz:Double,to active:V8CellID,extent:Extent = .legacy)->SIMD2<Double>{
         guard dx.isFinite,dz.isFinite,
-              center(x:x,z:z)==active else{return .zero}
-        let a=intent(x:x,z:z,dx:dx,dz:0)==active ? dx:0
-        let b=intent(x:x,z:z,dx:0,dz:dz)==active ? dz:0
+              center(x:x,z:z,extent:extent)==active else{return .zero}
+        let a=intent(x:x,z:z,dx:dx,dz:0,extent:extent)==active ? dx:0
+        let b=intent(x:x,z:z,dx:0,dz:dz,extent:extent)==active ? dz:0
         return .init(a,b)
     }
 }

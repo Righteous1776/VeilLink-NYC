@@ -167,3 +167,59 @@ for i in -80...80{
     }
 }
 print("V15 expanded input PASS: invalidated tickets cannot revive, single reservation, radial analog samples=25921, tangential seam confinement")
+
+
+// The same legacy planner supports a larger explicit grid without altering
+// old defaults. Synthetic full-grid tests do not admit any real-world cell.
+let regionalDomain=Set((-24...23).flatMap{x in (-24...23).map{z in id(Int32(x),Int32(z))}})
+let regionalCosts=Dictionary(uniqueKeysWithValues:regionalDomain.map{($0,Plan.Cost(resident:1_000_000,request:2_000_000))})
+var regionalCardinal=0,regionalDiagonal=0,regionalCenters=0
+for x in -23...22{for z in -23...22{
+    let a=id(Int32(x),Int32(z))
+    let old=Plan.halo(a,domain:regionalDomain,extent:.regional)
+    precondition(old.count==9)
+    regionalCenters+=1
+    for dx in -1...1{for dz in -1...1 where dx != 0 || dz != 0{
+        let b=id(a.x+Int32(dx),a.z+Int32(dz))
+        let next=Plan.halo(b,domain:regionalDomain,extent:.regional)
+        if next.isEmpty{continue}
+        let p=try Plan(source:a,target:b,active:old,qualified:regionalDomain,costs:regionalCosts,
+                       currentBytes:9_000_000,presentationAllowance:500_000,limit:128*1024*1024,
+                       domain:regionalDomain,extent:.regional)
+        precondition(p.keep.union(p.retire)==old && p.keep.union(Set(p.load))==next)
+        precondition(p.modeledPeak<=128*1024*1024)
+        if dx==0 || dz==0{regionalCardinal+=1;precondition(p.load.count==3)}
+        else{regionalDiagonal+=1;precondition(p.load.count==5)}
+    }}
+}}
+precondition(regionalCenters==2116 && regionalCardinal==8280 && regionalDiagonal==8100)
+precondition(Plan.center(x:-1536,z:1535.999,extent:.regional)==id(-24,23))
+precondition(Plan.center(x:1536,z:0,extent:.regional)==nil)
+precondition(Plan.center(x:-1536.01,z:0,extent:.regional)==nil)
+precondition(Plan.center(x:1200,z:0)==nil)
+precondition(Plan.halo(id(15,0),domain:regionalDomain).isEmpty)
+precondition(Plan.halo(id(15,0),extent:.regional).isEmpty)
+precondition(Plan.halo(id(23,0),domain:regionalDomain,extent:.regional).isEmpty)
+let remote=id(18,18),remoteNext=id(19,18)
+let remoteOld=Plan.halo(remote,domain:regionalDomain,extent:.regional)
+let missingDomain=regionalDomain.subtracting([id(20,18)])
+reject(.domain){
+    _=try Plan(source:remote,target:remoteNext,active:remoteOld,qualified:regionalDomain,costs:regionalCosts,
+               currentBytes:9_000_000,presentationAllowance:0,limit:128*1024*1024,
+               domain:missingDomain,extent:.regional)
+}
+reject(.ownership){
+    _=try Plan(source:remote,target:remoteNext,active:remoteOld,qualified:missingDomain,costs:regionalCosts,
+               currentBytes:9_000_000,presentationAllowance:0,limit:128*1024*1024,
+               domain:regionalDomain,extent:.regional)
+}
+reject(.budget){
+    _=try Plan(source:remote,target:remoteNext,active:remoteOld,qualified:regionalDomain,costs:regionalCosts,
+               currentBytes:127*1024*1024,presentationAllowance:0,limit:128*1024*1024,
+               domain:regionalDomain,extent:.regional)
+}
+let edgeX=19.0*64-0.05,z=18.0*64+32
+precondition(Plan.crossing(x:edgeX,z:z,dx:1,dz:0,from:remote,ready:nil,extent:.regional) == .zero)
+precondition(Plan.crossing(x:edgeX,z:z,dx:1,dz:0,from:remote,ready:remoteNext,extent:.regional)==SIMD2(1,0))
+precondition(Plan.forward(x:1535.9,z:0,dx:1,dz:0,from:id(23,0),extent:.regional)==nil)
+print("REGIONAL_HALO PASS: centers=\(regionalCenters) cardinal=\(regionalCardinal) diagonal=\(regionalDiagonal), legacy default unchanged, missing/ownership/budget held")
