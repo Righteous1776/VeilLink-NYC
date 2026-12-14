@@ -441,8 +441,8 @@ private struct V15JourneyReceiptCard:View{
                 counter(tr("Legacy","旧版"),ledger.unknownCount,icon:"archivebox")
             }
             if ledger.nativeCount>0{
-                Text(tr("Nominal completed bus line distance","已确认乘车线路名义距离")+" · "+
-                    distance(ledger.nominalPassengerRouteMeters))
+                Text(tr("Nominal completed bus line distance","已确认乘车线路名义距离")
+                    + " · " + distance(ledger.nominalPassengerRouteMeters))
                     .font(.caption2).foregroundColor(.mint)
             }
             if expanded{

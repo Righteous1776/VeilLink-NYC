@@ -220,7 +220,7 @@ final class V12SimulationHost {
             resetFraction();audioMixer.reset();audioElapsed=0
             actorSimulation=nil
             if var owner=parkingOwner{
-                owner.transactRegistry{model.retireParkingWorld(registry:&$0)}
+                owner.transactRegistry{registry in model.retireParkingWorld(registry:&registry)}
             }
             parkingOwner=nil;parkingAccess=nil;parkingCompletions.close()
             control.lock();inbox.reset();pendingMeshes=nil;control.unlock()
