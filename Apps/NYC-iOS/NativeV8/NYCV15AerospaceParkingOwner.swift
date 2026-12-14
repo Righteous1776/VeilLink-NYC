@@ -44,6 +44,7 @@ struct V15ParkingOwnerSession {
     private var tick:UInt64=0
     private var lastTime:Double=0
     private var discardThrough:UInt64=0
+    private var lastCompletedFrame:UInt64=0
 
     init(catalog:V15ParkingCatalog,world:V15ParkingWorldEvidence)throws {
         var registry=try V15ParkingRegistry(catalog:catalog)
@@ -57,9 +58,14 @@ struct V15ParkingOwnerSession {
     }
 
     mutating func step(access:V15ParkingOwnerAccess,visitor:V15ParkingVisitor?,
-                       completions:[V15ParkingRendered])throws->V15ParkingOwnerOutput {
+                       completions:[V15ParkingRendered],
+                       completedFrame:V15ParkingCompletedFrame?=nil)throws->V15ParkingOwnerOutput {
         guard access.valid,completions.count<=64 else{throw Fault.invalidAccess}
         guard access.world==world else{throw Fault.wrongWorld}
+        if let completedFrame {
+            guard completedFrame.valid,completedFrame.revision==world.revision,
+                  completedFrame.epoch==world.epoch,completions.isEmpty else{throw Fault.invalidAccess}
+        }
         guard access.scope>=scope else{throw Fault.staleScope}
         guard access.tick>=tick,access.gameSeconds>=lastTime else{throw Fault.staleTick}
         // Work on a copy. An invalid clock or malformed context cannot
@@ -74,9 +80,16 @@ struct V15ParkingOwnerSession {
         let confirmed=access.confirmedVisible.intersection(draw)
         next.retainPresentation(visible:confirmed,throughFrame:access.tick)
         var accepted=0
+        var completedFloor=changedScope ? access.tick:lastCompletedFrame
+        var samples=completions
+        if let completedFrame,!changedScope,completedFrame.frame>max(completedFloor,completionFence),
+           completedFrame.frame<=access.tick,access.tick-completedFrame.frame<=120 {
+            next.reconcileCompletedFrame(rendered:Set(completedFrame.rendered.map(\.slotID)).intersection(confirmed),frame:completedFrame.frame)
+            samples=completedFrame.rendered;completedFloor=completedFrame.frame
+        }
         // Replies in the first pulse of a new scope are never consumed.
         if !changedScope {
-            for sample in completions.sorted(by:{
+            for sample in samples.sorted(by:{
                 $0.frame==$1.frame ? $0.slotID<$1.slotID:$0.frame<$1.frame
             }){
                 guard confirmed.contains(sample.slotID),sample.frame>completionFence,sample.frame<=access.tick,
@@ -97,7 +110,7 @@ struct V15ParkingOwnerSession {
                       distance:visitor.position.horizontalDistance($0.slot.access))
             }
         }
-        registry=next;scope=access.scope;tick=access.tick;lastTime=access.gameSeconds;discardThrough=completionFence
+        registry=next;scope=access.scope;tick=access.tick;lastTime=access.gameSeconds;discardThrough=completionFence;lastCompletedFrame=completedFloor
         return .init(scene:scene,hints:hints,acceptedCompletions:accepted)
     }
 }
