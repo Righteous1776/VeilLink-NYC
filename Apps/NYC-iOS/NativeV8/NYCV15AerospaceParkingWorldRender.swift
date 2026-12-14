@@ -172,12 +172,15 @@ final class V15ParkingWorldRenderLane {
             })
             if let result{install(result,ledger:ledger,notice:notice)}
         }
-        let drawable=wanted.filter{loaded[$0.slot.family] != nil}
+        let selection=try V15ParkingDrawSelection.choose(display:wanted,assets:loaded.values.map(\.asset),
+            originX:originX,originZ:originZ,budget:2_000_000)
+        let drawable=selection.selected
         guard !drawable.isEmpty,sceneTick>0,sceneTick>=lastEncodedTick else{return nil}
         lastEncodedTick=sceneTick
         let frame=try V15ParkingFramePlan.prepare(current:snapshot.world,frame:sceneTick,
             display:drawable,assets:loaded.values.map(\.asset),residentCells:resident,
             visibleSlots:Set(drawable.map(\.id)),originX:originX,originZ:originZ,triangleBudget:2_000_000)
+        guard frame.triangles==selection.triangles else{throw V15ParkingFramePlan.Fault.identity}
         return try V15ParkingMetalFrameEncoder(plan:frame,loaded:loaded,command:command)
     }
 }
