@@ -1,0 +1,40 @@
+name: V15 city activity UI lifecycle (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15Play*.swift'
+      - 'Tests/Native/UITests/V15CityActivityUITests.swift'
+      - '.github/workflows/v15-city-activity-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - name: Real activity panel lifecycle (isolated synthetic arrival fixtures)
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/ActivityUIDerived -resultBundlePath Build/ActivityUI.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15CityActivityUITests test
+      - name: Export UI evidence
+        if: always()
+        run: |
+          mkdir -p Build/ActivityUIEvidence
+          if [ -d Build/ActivityUI.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/ActivityUI.xcresult > Build/ActivityUIEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/ActivityUI.xcresult --output-path Build/ActivityUIEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-activity-ui-evidence
+          path: Build/ActivityUIEvidence/
+          if-no-files-found: warn
+          retention-days: 14
