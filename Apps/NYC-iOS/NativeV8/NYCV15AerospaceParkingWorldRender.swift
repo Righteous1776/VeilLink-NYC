@@ -154,10 +154,9 @@ final class V15ParkingWorldRenderLane {
             completions.discardThrough(frame:lastEncodedTick)
             evict();slot.select(key);wantedKey=key
         }
-        guard let key else{return nil}
         if !ledger.hasTrackedInFlight(retiredKeys){retiredKeys.removeAll()}
         let depth=self.depth,selected=plan.selected,headroom=snapshot.sharedHeadroom
-        if loaded.isEmpty {
+        if let key,loaded.isEmpty {
             let result=slot.poll(key:key,now:now,mayStart:retiredKeys.isEmpty && now>=cooldown,
                 admit:{reserve(V15ParkingMetalPack.packBudget*2)},load:{
                 Result{
@@ -175,7 +174,9 @@ final class V15ParkingWorldRenderLane {
         let selection=try V15ParkingDrawSelection.choose(display:wanted,assets:loaded.values.map(\.asset),
             originX:originX,originZ:originZ,budget:2_000_000)
         let drawable=selection.selected
-        guard !drawable.isEmpty,sceneTick>0,sceneTick>=lastEncodedTick else{return nil}
+        // An empty selection is still an explicit, completed GPU frame.
+        // The simulation owner can revoke previously displayed instances.
+        guard sceneTick>0,sceneTick>=lastEncodedTick else{return nil}
         lastEncodedTick=sceneTick
         let frame=try V15ParkingFramePlan.prepare(current:snapshot.world,frame:sceneTick,
             display:drawable,assets:loaded.values.map(\.asset),residentCells:resident,
