@@ -235,6 +235,8 @@ final class V12PedestrianSimulation {
     @discardableResult func retireOutsideObserver(x:Double,z:Double)->Int {
         guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{return 0}
         let before=people.count
+        let departed=people.filter{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
+        for person in departed {civilianEvents.end(actor:person.id,reason:.streamedOut,tick:tick)}
         people.removeAll{let p=pose($0);return hypot(p.x-x,p.z-z)>176}
         let count=before-people.count
         if count>0{retired+=count;poseCache=people.map{pose($0)}}
@@ -328,6 +330,7 @@ final class V12PedestrianSimulation {
             candidateCell=cell;candidates=candidateRoutes(cell)
         }
         poseCache=people.map{pose($0)}
+        _ = civilianEvents.restore(civilianActivities,tick:tick)
         return true
     }
     // Transfer only at a validated sidewalk near a fully open stopped bus.
@@ -377,6 +380,7 @@ final class V12PedestrianSimulation {
             }.sorted{people[$0].id<people[$1].id}
             if let i=eligible.first{
                 let p=people.remove(at:i),q=pose(p)
+                civilianEvents.end(actor:p.id,reason:.boarded,tick:tick)
                 transitMotions.append(.init(id:p.id,bus:service.bus,tick:trafficTick,boarding:true,
                     ax:q.x,az:q.z,bx:service.doorX,bz:service.doorZ,distance:p.distance))
                 let occupied=occupiedCabinSlots(bus:service.bus)
@@ -406,6 +410,7 @@ final class V12PedestrianSimulation {
         guard let phase,let sample=landUse?.sample(x:x,z:z) else{return street}
         return max(0.40,street*sample.activity(phase:phase))
     }
+    private(set) var civilianEvents=V15CivilianEventJournal()
     private(set) var itineraryExpanded:UInt64=0
     private(set) var itineraryDiscovered:UInt64=0
     var civilianActivities:[V15CivilianActivity]{
@@ -461,6 +466,7 @@ final class V12PedestrianSimulation {
                    let p=pose(people[a]),q=pose(people[b])
                    return hypot(p.x-x,p.z-z)<hypot(q.x-x,q.z-z)
                }){
+                civilianEvents.end(actor:people[i].id,reason:.streamedOut,tick:tick)
                 people.remove(at:i);retired+=1
             }
             planOne(policy,rain:rain)
@@ -488,10 +494,23 @@ final class V12PedestrianSimulation {
             if policy != nil,var plan=p.itinerary,plan.path.count==1,plan.path.first==p.route,
                p.s>=r.length*0.5 && !r.crossing {
                 if plan.dwell==0 {
-                    plan.dwell=20+plan.phase*15+Int(p.id%11);arrivals &+= 1
+                    let purpose=V15CivilianIntent.make(id:p.id,visits:p.visits,phase:plan.phase,rain:0)?.purpose
+                    // Stable per-purpose dwell length; existing in-progress
+                    // checkpoint dwell values are left unchanged.
+                    plan.dwell=min(90,(purpose?.dwellTicks ?? 20)+Int(p.id%11))
+                    arrivals &+= 1
+                    if let purpose {
+                        _ = civilianEvents.begin(.init(
+                            id:.init(actor:p.id,visits:p.visits,route:p.route,phase:plan.phase),
+                            purpose:purpose,position:SIMD2(point.x,point.z),
+                            remainingTicks:plan.dwell),tick:tick)
+                    }
                 }
                 plan.dwell-=1
-                if plan.dwell==0{plan.path=[];plan.retry=tick}
+                if plan.dwell==0{
+                    civilianEvents.end(actor:p.id,reason:.completed,tick:tick)
+                    plan.path=[];plan.retry=tick
+                }
                 p.itinerary=plan;p.speed=0;p.deferred=0;people[i]=p;continue
             }
             // Near actors retain 10 Hz. Outside 128 m, stagger alternate
@@ -919,5 +938,90 @@ struct V15CivilianActivity: Equatable, Identifiable {
                             remainingTicks:itinerary.dwell)
             return result.valid ? result:nil
         }.sorted { $0.id.actor < $1.id.actor }
+    }
+}
+
+
+/// Bounded lifecycle receipts for actual civilian dwell events. A restore
+/// rebuilds active IDs without replaying historical start/arrival effects.
+/// Ending an event requires an explicit simulation-owner transition.
+struct V15CivilianEventJournal {
+    enum Reason: String, Equatable {
+        case began
+        case completed
+        case streamedOut
+        case boarded
+    }
+    struct Receipt: Equatable {
+        let id: V15CivilianActivity.ID
+        let purpose: V15CivilianPurpose
+        let reason: Reason
+        let tick: UInt64
+        let sequence: UInt64
+    }
+    struct Totals: Equatable {
+        var began: UInt64=0
+        var completed: UInt64=0
+        var streamedOut: UInt64=0
+        var boarded: UInt64=0
+    }
+    static let historyLimit=64
+    private(set) var active=[V15CivilianActivity.ID:V15CivilianPurpose]()
+    private(set) var recent=[Receipt]()
+    private(set) var totals=Totals()
+    private(set) var sequence:UInt64=0
+    private(set) var lastTick:UInt64=0
+
+    private mutating func append(_ id:V15CivilianActivity.ID,_ purpose:V15CivilianPurpose,
+                                 reason:Reason,tick:UInt64) {
+        sequence+=1
+        lastTick=tick
+        switch reason {
+        case .began: totals.began+=1
+        case .completed: totals.completed+=1
+        case .streamedOut: totals.streamedOut+=1
+        case .boarded: totals.boarded+=1
+        }
+        recent.append(.init(id:id,purpose:purpose,reason:reason,tick:tick,sequence:sequence))
+        if recent.count>Self.historyLimit {recent.removeFirst(recent.count-Self.historyLimit)}
+    }
+
+    @discardableResult
+    mutating func restore(_ activities:[V15CivilianActivity],tick:UInt64)->Bool {
+        guard activities.count<=V12PedestrianSimulation.capacity,
+              activities.allSatisfy(\.valid),
+              Set(activities.map(\.id)).count==activities.count,
+              Set(activities.map{$0.id.actor}).count==activities.count else {return false}
+        active=Dictionary(uniqueKeysWithValues:activities.map{($0.id,$0.purpose)})
+        recent=[]
+        totals=Totals()
+        sequence=0
+        lastTick=tick
+        return true
+    }
+
+    @discardableResult
+    mutating func begin(_ activity:V15CivilianActivity,tick:UInt64)->Bool {
+        guard activity.valid,tick>=lastTick,sequence<UInt64.max,
+              active.count<V12PedestrianSimulation.capacity,
+              !active.keys.contains(where:{$0.actor==activity.id.actor}) else {return false}
+        active[activity.id]=activity.purpose
+        append(activity.id,activity.purpose,reason:.began,tick:tick)
+        return true
+    }
+
+    @discardableResult
+    mutating func end(actor:UInt32,reason:Reason,tick:UInt64)->Bool {
+        guard reason != .began,tick>=lastTick,sequence<UInt64.max,
+              let id=active.keys.first(where:{$0.actor==actor}),
+              let purpose=active.removeValue(forKey:id) else {return false}
+        append(id,purpose,reason:reason,tick:tick)
+        return true
+    }
+
+    func consistent(with activities:[V15CivilianActivity])->Bool {
+        guard activities.count==active.count,
+              Set(activities.map(\.id)).count==activities.count else {return false}
+        return activities.allSatisfy{active[$0.id]==$0.purpose}
     }
 }

@@ -195,7 +195,8 @@ check(abs(shortGoal.poses[0].x-0.05)<0.000001,"short goal midpoint clamp")
 shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:8)
 check(shortGoal.arrivals==1 && shortGoal.poses[0].speed==0,"short goal dwell")
 shortGoal.advance(x:0,z:0,dt:0.1,target:0,hour:23)
-check(shortGoal.capture().people[0].itinerary?.dwell==19,"phase change preserves active dwell")
+let expectedShortDwell=V15CivilianIntent.make(id:1,visits:0,phase:0,rain:0)!.purpose.dwellTicks-1
+check(shortGoal.capture().people[0].itinerary?.dwell==expectedShortDwell,"phase change preserves active dwell")
 print("V13 schedule continuation and short destination boundary PASS")
 
 let parkingWalk=try V12PedestrianSimulation(rows:[[0,0,100,0,1,1],[100,0,0,0,1,0]])
@@ -327,3 +328,69 @@ for remaining in [2,1]{
 eventSim.advance(x:0,z:0,dt:0.1,target:0,hour:13,rain:1)
 check(eventSim.civilianActivities.isEmpty,"event expires on dwell completion")
 print("V15 civilian weighted directed itinerary, weather diversity, bounded search, activity lifecycle and checkpoint PASS")
+
+
+// The event journal tracks the exact owner transitions rather than treating
+// actor retirement, boarding or restore as successful activity completion.
+check(eventSim.civilianEvents.active.isEmpty,"completed restored activity removed")
+check(eventSim.civilianEvents.totals.completed==1 &&
+      eventSim.civilianEvents.totals.began==0,"restore never replays start")
+check(eventSim.civilianEvents.recent.last?.reason == .completed,"committed completion receipt")
+
+let retiredEvent=try V12PedestrianSimulation(rows:[[0,0,20,0,1,1],[20,0,0,0,1,0]])
+check(retiredEvent.restore(eventState),"retirement activity restore")
+check(retiredEvent.civilianEvents.consistent(with:retiredEvent.civilianActivities),"restored active journal")
+check(retiredEvent.retireOutsideObserver(x:1000,z:1000)==1,"activity owner retired")
+check(retiredEvent.civilianEvents.totals.streamedOut==1 &&
+      retiredEvent.civilianEvents.totals.completed==0,"retirement is not completion")
+check(retiredEvent.civilianEvents.active.isEmpty && retiredEvent.civilianEvents.consistent(with:[]),"retired event absent")
+
+let boardedEvent=try V12PedestrianSimulation(rows:[[0,0,20,0,1,1],[20,0,0,0,1,0]])
+let boardState=V12PedestrianCheckpoint(people:[
+    .init(id:3,route:0,s:10,speed:0,distance:10,visits:2,deferred:0,
+          itinerary:.init(phase:1,path:[0],dwell:3,retry:0))
+],nextID:4,tick:5)
+check(boardedEvent.restore(boardState),"board activity restore")
+boardedEvent.exchangeTransit([.init(bus:12,token:5,doorX:10,doorZ:1)],
+                             liveBuses:[12],trafficTick:18)
+check(boardedEvent.passengerCount==1,"existing native transfer")
+check(boardedEvent.civilianEvents.totals.boarded==1 &&
+      boardedEvent.civilianEvents.totals.completed==0,"boarding closes activity without false completion")
+check(boardedEvent.civilianEvents.consistent(with:boardedEvent.civilianActivities),"boarding reconciled")
+
+var journal=V15CivilianEventJournal()
+let event=events[0]
+check(journal.restore([],tick:10),"empty scope")
+check(!journal.begin(event,tick:9),"stale event tick")
+check(journal.begin(event,tick:10),"start exact identity")
+check(!journal.begin(event,tick:10),"duplicate start")
+check(!journal.end(actor:2,reason:.completed,tick:10),"unknown actor cannot end")
+check(!journal.end(actor:event.id.actor,reason:.began,tick:10),"invalid ending")
+check(!journal.end(actor:event.id.actor,reason:.completed,tick:9),"stale end")
+check(journal.end(actor:event.id.actor,reason:.completed,tick:11),"exact actor completion")
+check(!journal.end(actor:event.id.actor,reason:.completed,tick:11),"duplicate completion")
+for i in 0..<100{
+    let activity=V15CivilianActivity(id:.init(actor:UInt32(i+10),visits:0,route:0,phase:0),
+                                     purpose:.commute,position:.zero,remainingTicks:20)
+    check(journal.begin(activity,tick:UInt64(i*2+12)),"bounded receipt start")
+    check(journal.end(actor:activity.id.actor,reason:.completed,tick:UInt64(i*2+13)),"bounded receipt end")
+}
+check(journal.recent.count==64 && journal.active.isEmpty,"ring capacity")
+check(journal.recent.last?.sequence==202 && journal.recent.first?.sequence==139,"monotonic receipt sequence")
+check(journal.totals.began==101 && journal.totals.completed==101,"complete counters")
+let previous=journal.recent
+check(!journal.restore([event,event],tick:1000) && journal.recent==previous,"atomic duplicate restore rejection")
+check(journal.restore([event],tick:1000) && journal.recent.isEmpty &&
+      journal.totals==V15CivilianEventJournal.Totals(),"new scope never replays history")
+check(journal.consistent(with:[event]),"seed active identity")
+let changedPurpose=V15CivilianActivity(id:event.id,purpose:event.purpose == .commute ? .recreation:.commute,
+                                      position:event.position,remainingTicks:event.remainingTicks)
+check(!journal.consistent(with:[changedPurpose]),"wrong purpose rejected")
+let journalSim=try V12PedestrianSimulation(rows:network)
+for step in 0..<1000{
+    journalSim.advance(x:0,z:0,dt:0.1,target:18,hour:step<500 ? 8:13,rain:step<500 ? 0:1)
+    check(journalSim.civilianEvents.consistent(with:journalSim.civilianActivities),"runtime event/state consistency")
+}
+check(journalSim.civilianEvents.totals.began>0,"runtime activity events observed")
+check(journalSim.civilianEvents.recent.count<=64,"bounded runtime journal")
+print("V15 civilian committed event receipts: start, complete, stream, board, restore, ring and live state consistency PASS")

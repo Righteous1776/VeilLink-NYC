@@ -347,12 +347,14 @@ final class V12ActorSimulation {
         guard let p=assets?.pedestrians else{return (0,0,0,0)}
         return (p.scheduledTarget,p.scheduledPeople,p.plannedTrips,p.arrivals)
     }
-    var civilianScheduleMetrics:(expanded:UInt64,discovered:UInt64,activities:Int,purposes:[Int:Int]){
-        guard let p=assets?.pedestrians else{return (0,0,0,[:])}
+    var civilianScheduleMetrics:(expanded:UInt64,discovered:UInt64,activities:Int,purposes:[Int:Int],
+                                 events:V15CivilianEventJournal.Totals,consistent:Bool){
+        guard let p=assets?.pedestrians else{return (0,0,0,[:],.init(),true)}
         let activities=p.civilianActivities
         var counts=[Int:Int]()
         for item in activities{counts[item.purpose.rawValue,default:0]+=1}
-        return (p.itineraryExpanded,p.itineraryDiscovered,activities.count,counts)
+        return (p.itineraryExpanded,p.itineraryDiscovered,activities.count,counts,
+                p.civilianEvents.totals,p.civilianEvents.consistent(with:activities))
     }
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0)}
