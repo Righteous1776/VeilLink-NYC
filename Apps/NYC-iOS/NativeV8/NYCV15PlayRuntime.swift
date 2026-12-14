@@ -263,3 +263,54 @@ final class V15PlayRuntime {
     }
 
 }
+
+/// Passive transient feedback for committed exploration events. It has no
+/// authority to advance a route, modify credits, or consume player input.
+struct V15PlayFeedback:Equatable {
+    let event:V15PlayEvent
+    let epoch,frame,revision:UInt64
+    let observedAt:Double
+    var duration:Double{
+        switch event{
+        case .stopReached:return 1.8
+        case .tourCompleted,.replayCompleted:return 2.8
+        default:return 0
+        }
+    }
+    var valid:Bool{
+        guard epoch>0,frame>0,revision>0,revision<=1_000_000_000,
+              observedAt.isFinite,observedAt>=0,duration>0 else{return false}
+        switch event{
+        case .stopReached(let index):return (1...16).contains(index)
+        case .tourCompleted(let amount):return (0...500).contains(amount)
+        case .replayCompleted:return true
+        default:return false
+        }
+    }
+    func opacity(now:Double)->Double{
+        guard valid,now.isFinite,now>=observedAt else{return 0}
+        let age=now-observedAt
+        guard age<duration else{return 0}
+        return max(0,min(1,age/0.14,(duration-age)/0.32))
+    }
+}
+
+struct V15PlayFeedbackGate {
+    private var epoch:UInt64=0
+    private var frame:UInt64=0
+    private var revision:UInt64=0
+    private(set) var current:V15PlayFeedback?
+    @discardableResult mutating func offer(_ value:V15PlayFeedback,scope:UInt64,now:Double)->Bool{
+        guard value.valid,value.epoch==scope,value.epoch>=epoch,
+              value.epoch>epoch || value.frame>frame,value.revision>revision,
+              now.isFinite,now>=value.observedAt,now-value.observedAt<=0.35
+        else{return false}
+        epoch=value.epoch;frame=value.frame;revision=value.revision;current=value
+        return true
+    }
+    mutating func clear(){current=nil}
+    func visible(now:Double,scope:UInt64,eligible:Bool)->V15PlayFeedback?{
+        guard eligible,let current,current.epoch==scope,current.opacity(now:now)>0 else{return nil}
+        return current
+    }
+}
