@@ -9,6 +9,8 @@ on:
       - 'Tests/Native/UITests/V15PrimarySurfaceUITests.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryHaloPlan.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15PrimaryUrbanPipelines.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15FaceRoadGPU.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ExpandedRuntimeSource.swift'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,6 +53,18 @@ jobs:
           pathlib.Path("Build/PrimaryEvidence/producers.json").write_text(json.dumps(receipts,indent=2))
           PY
       - run: python3 Tools/CI/stage-v15-primary-surface.py Build/PrimaryArchives Build/NativeWorld --street
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-runtime-reader-candidate
+          run-id: 49195818587
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15ExpandedReader
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-facade-ownership
+          run-id: 49207333830
+          github-token: ${{ github.token }}
+          path: Build/NativeWorld/V15ExpandedReader/Ownership
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml

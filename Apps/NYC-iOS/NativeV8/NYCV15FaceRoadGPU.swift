@@ -63,6 +63,24 @@ final class V15FaceRoadGPU {
         pipeline=state;receipt=r;pages=staged;allocatedBytes=charge
     }
 
+    /// Adopt pages after the expanded reader has verified the entire
+    /// geometry/contact receipt. No duplicate decoding or GPU upload.
+    init(verified receipt:V15FaceRoadReceipt,pages:[Page],
+         diagnosticPipeline:MTLRenderPipelineState,limit:Int)throws{
+        guard limit>0,!pages.isEmpty,receipt.pageCount==pages.count,
+              receipt.triangles==pages.reduce(0,{$0+$1.triangles}) else{throw Invalid.receipt}
+        var charge=0
+        for p in pages{
+            guard p.triangles>0,p.vertices.length>0,p.vertices.length%20==0,
+                  p.indices.length==p.triangles*6,p.faces.length==p.triangles*8,
+                  p.materials.length==p.triangles*2,p.allocatedBytes<=limit-charge
+            else{throw Invalid.receipt}
+            charge+=p.allocatedBytes
+        }
+        self.receipt=receipt;self.pages=pages;pipeline=diagnosticPipeline
+        allocatedBytes=charge;derivedContact=nil
+    }
+
     func draw(encoder:MTLRenderCommandEncoder,matrix:simd_float4x4){
         var uniform=Uniform(matrix:matrix)
         encoder.setRenderPipelineState(pipeline)

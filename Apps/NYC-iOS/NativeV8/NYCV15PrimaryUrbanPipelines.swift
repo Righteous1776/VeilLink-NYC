@@ -189,7 +189,8 @@ final class V15PrimaryUrbanPipelines{
 /// Fixed nine-cell review inside the primary renderer. The native world is
 /// private so incomplete surroundings cannot mutate city saves or simulation.
 final class V15PrimarySurfaceReview {
-    static let enabled = ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-surface")
+    static let expandedEnabled = ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-expanded")
+    static let enabled = expandedEnabled || ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-surface")
     typealias Failure = V15PrimaryUrbanPipelines.Invalid
     private struct Resident {
         let road: V15FaceRoadGPU
@@ -220,6 +221,8 @@ final class V15PrimarySurfaceReview {
     private let qualified:Set<V8CellID>
     private let sharedBytes:Int
     private let streaming:Bool
+    private let expandedSource:V15ExpandedRuntimeSource?
+    private let domain:Set<V8CellID>?
     private(set) var activeCenter=V8CellID(x:0,z:0)
     private(set) var transitions=0
     private(set) var heldTransitions=0
@@ -260,7 +263,17 @@ final class V15PrimarySurfaceReview {
     private var interest:V8CellID?
     private let stagingAllowance=1024*1024
 
-    init(root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
+    convenience init(root:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
+                     reserve:@escaping (Int)->(() -> Void)?)throws{
+        if Self.expandedEnabled{
+            try self.init(expandedRoot:root.appendingPathComponent("V15ExpandedReader"),
+                device:device,library:library,depth:depth,reserve:reserve)
+        }else{
+            try self.init(frozenRoot:root,device:device,library:library,depth:depth,reserve:reserve)
+        }
+    }
+
+    private init(frozenRoot root: URL, device: MTLDevice, library: MTLLibrary, depth: MTLPixelFormat,
          reserve: @escaping (Int) -> (() -> Void)?) throws {
         let limit = V15CombinedVisualBudget.globalLimit
         guard let finish = reserve(limit) else { throw Failure.budget }
@@ -422,8 +435,137 @@ final class V15PrimarySurfaceReview {
         loader=prepare;present=presentation;reserveTransition=reserve
         costs=allCosts;sharedBytes=fixedCharge
         qualified=Set(ownership.cells.values.filter{!$0.blockers.contains("unresolved-massing")}.map(\.id))
+        expandedSource=nil;domain=nil
         streaming=ProcessInfo.processInfo.arguments.contains("--nyc-v15-primary-streaming")
         streamStatus=streaming ? "ready":"fixed"
+        committed=true
+    }
+    /// Reuse the existing primary HDR camera, material/shadow shaders and
+    /// asynchronous world publication. Frozen overlay packs have a
+    /// different identity: refuse their flags rather than silently mix.
+    private init(expandedRoot root:URL,device:MTLDevice,library:MTLLibrary,depth:MTLPixelFormat,
+         reserve:@escaping (Int)->(() -> Void)?)throws{
+        let args=ProcessInfo.processInfo.arguments
+        let incompatible=["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture",
+                          "--nyc-v15-primary-trees","--nyc-v15-primary-lamps"]
+        guard !incompatible.contains(where:{args.contains($0)}) else{throw Failure.identity}
+        let limit=V15ExpandedRuntimeSource.global
+        guard let finish=reserve(limit) else{throw Failure.budget}
+        defer{finish()}
+        let source=try V15ExpandedRuntimeSource(root:root)
+        let ownership=try V15PrimaryOwnership(data:V15CombinedVisualBudget.read(
+            root.appendingPathComponent("Ownership/ownership.json"),limit:V15PrimaryOwnership.maxReceipt),
+            expectedRevision:V15PrimaryOwnership.expandedRevision,expandedWorld:V15PrimaryOwnership.expandedWorld)
+        let states=try V15PrimaryUrbanPipelines(device:device,library:library,depth:depth,
+            materials:source.face.materialTable,reserve:reserve)
+        guard states.tableBytes<=V15ExpandedRuntimeSource.shared else{throw Failure.budget}
+        guard let roadVS=library.makeFunction(name:"nycV15FaceRoadVertex"),
+              let roadFS=library.makeFunction(name:"nycV15FaceRoadFragment") else{throw Failure.pipeline}
+        let desc=MTLRenderPipelineDescriptor()
+        desc.vertexFunction=roadVS;desc.fragmentFunction=roadFS
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
+        desc.depthAttachmentPixelFormat=depth
+        let diagnosticState=try device.makeRenderPipelineState(descriptor:desc)
+        func upload(_ data:Data)throws->MTLBuffer{
+            guard !data.isEmpty,let buffer=data.withUnsafeBytes({p -> MTLBuffer? in
+                guard let base=p.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+            }) else{throw Failure.allocation}
+            return buffer
+        }
+        func prepare(_ w:OpaquePointer,_ id:V8CellID,_ available:Int)throws->Resident{
+            guard let cost=source.costs[id],cost.requestBytes<=available,
+                  nyc_world_physics_memory(w,id.x,id.z).present==0 else{throw Failure.budget}
+            var pages=[V15FaceRoadGPU.Page](),gpu=0
+            var context:V15FlatLayerGPU?,foundation:V15FlatLayerGPU?
+            var visual:V15PrimaryOwnership.Surface?
+            let native=try source.stream(id,roadPage:{p in
+                guard p.bytes<=cost.gpuBufferModel-gpu else{throw Failure.budget}
+                let page=try V15FaceRoadGPU.Page(vertices:upload(p.vertices),indices:upload(p.indices),
+                    faces:upload(p.faces),materials:upload(p.materials),triangles:p.triangles)
+                guard page.allocatedBytes<=cost.gpuBufferModel-gpu else{throw Failure.budget}
+                pages.append(page);gpu+=page.allocatedBytes
+            },flatLayer:{layer in
+                let value=try V15FlatLayerGPU(layer:layer,device:device,limit:cost.gpuBufferModel-gpu)
+                gpu+=value.bytes
+                if layer.kind == .context{
+                    guard context==nil else{throw Failure.identity}
+                    context=value
+                }else{
+                    guard foundation==nil else{throw Failure.identity}
+                    foundation=value
+                }
+            },verifySurface:{road,contact,contextID,layer,obstacles in
+                visual=try ownership.prepareExpandedSurface(road:road,contact:contact,
+                    contextID:contextID,foundation:layer,native:obstacles)
+            })
+            guard let context,let foundation,let visual,native.road.id==id,
+                  context.id==id,foundation.id==id,native.road.contactTriangles>0,
+                  MemoryLayout<NYCGroundTriangle>.stride==36,
+                  native.contact.count==native.road.contactTriangles*36 else{throw Failure.identity}
+            let road=try V15FaceRoadGPU(verified:native.road,pages:pages,
+                diagnosticPipeline:diagnosticState,limit:cost.gpuBufferModel)
+            guard road.allocatedBytes+context.bytes+foundation.bytes==gpu else{throw Failure.identity}
+            var triangles=[NYCGroundTriangle](repeating:NYCGroundTriangle(),count:native.road.contactTriangles)
+            _=triangles.withUnsafeMutableBytes{native.contact.copyBytes(to:$0)}
+            let boxes=native.obstacles.ground.map{NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw)}
+            let air=native.obstacles.air.map{NYCAirObstacle(x:$0.box.x,z:$0.box.z,halfX:$0.box.halfX,
+                halfZ:$0.box.halfZ,yaw:$0.box.yaw,minY:$0.minY,maxY:$0.maxY)}
+            guard V8PhysicsBridge.installComplete(world:w,id:id,boxes:boxes,triangles:triangles,air:air,surveyed:true)
+            else{throw Failure.identity}
+            var accepted=false
+            defer{if !accepted{nyc_world_remove_physics_cell(w,id.x,id.z)}}
+            let r=nyc_world_physics_memory(w,id.x,id.z)
+            let physics=Int(r.groundBytes+r.binBytes+r.obstacleBytes+r.airBytes+r.cellBytes)
+            let charge=gpu+physics
+            let scratch=native.contact.count*2+native.obstacles.originalPayload.count +
+                boxes.count*MemoryLayout<NYCObstacle>.stride+air.count*MemoryLayout<NYCAirObstacle>.stride +
+                native.obstacles.ground.count*MemoryLayout<V15UrbanBox>.stride +
+                native.obstacles.air.count*MemoryLayout<V15UrbanAirBox>.stride
+            guard r.present != 0,r.groundCount==UInt32(native.road.contactTriangles),
+                  physics>0,charge<=cost.finalBytes,charge+scratch<=cost.requestBytes else{throw Failure.budget}
+            accepted=true
+            return Resident(road:road,context:context,foundation:foundation,visual:visual,
+                paint:nil,street:nil,paintTriangles:0,streetTriangles:0,trees:nil,bytes:charge,lampProps:[])
+        }
+        func presentation(_ cells:[Resident],_ available:Int)throws->Presentation{
+            let ids=cells.map{$0.context.id}
+            guard ids.count==9,let minX=ids.map(\.x).min(),let minZ=ids.map(\.z).min()
+            else{throw Failure.identity}
+            let center=V8CellID(x:minX+1,z:minZ+1)
+            let plan=try ownership.expandedPresentation(center:center,surfaces:cells.map(\.visual))
+            let vectors=plan.instances.isEmpty ? [SIMD4<Float>.zero]:plan.instances
+            let raw=vectors.count*16
+            guard raw<=available,let buffer=vectors.withUnsafeBufferPointer({p -> MTLBuffer? in
+                guard let base=p.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:raw,options:.storageModeShared)
+            }) else{throw Failure.allocation}
+            let charge=V15MetalBufferCharge.bytes(buffer)+raw*2
+            guard charge<=V15ExpandedRuntimeSource.presentation/2,charge<=available else{throw Failure.budget}
+            return .init(buildings:buffer,count:plan.buildingIDs.count,lamps:nil)
+        }
+        let initialPlan=try source.initialPlan(.init(x:0,z:0))
+        guard let w=nyc_world_create() else{throw Failure.allocation}
+        var committed=false
+        defer{if !committed{nyc_world_destroy(w)}}
+        guard nyc_world_restore_observer(w,5,50) != 0 else{throw Failure.identity}
+        let fixed=V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.presentation
+        var charged=fixed+V15ExpandedRuntimeSource.staging,staged=[Resident]()
+        for id in initialPlan.load{
+            let cell=try prepare(w,id,limit-charged)
+            staged.append(cell);charged+=cell.bytes
+        }
+        let initial=try presentation(staged,limit-charged+V15ExpandedRuntimeSource.presentation)
+        nyc_world_reset_walk(w,0)
+        var y=0.0
+        guard nyc_world_actor_ground(w,5,50,&y)==2,y.isFinite,
+              nyc_world_probe_walk(w,5,50).ready != 0 else{throw Failure.identity}
+        world=w;cells=staged;pipeline=states;buildings=initial.buildings;count=initial.count
+        treeGPU=nil;lamps=nil;loader=prepare;present=presentation;reserveTransition=reserve
+        costs=source.costs.mapValues{.init(resident:$0.finalBytes,request:$0.requestBytes)}
+        qualified=source.qualified;sharedBytes=fixed;expandedSource=source
+        domain=V15ExpandedRuntimeSource.domain();streaming=true;streamStatus="ready"
+        peakModeledBytes=initialPlan.peak
         committed=true
     }
     deinit { nyc_world_destroy(world) }
@@ -432,7 +574,7 @@ final class V15PrimarySurfaceReview {
         sharedBytes+cells.reduce(0){$0+$1.bytes}+V15MetalBufferCharge.bytes(buildings)
     }
     var streamReceipt:String{
-        "Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus) · Prepared \(preparedCount) · Discarded \(discardedCount) · Peak \(peakModeledBytes) · PrepMS \(preparedMilliseconds) · Retired \(retiredCells)"
+        (expandedSource == nil ? "" : "Expanded110 · ")+"Halo \(activeCenter.x),\(activeCenter.z) · Moves \(transitions) · Held \(heldTransitions) · Resident \(residentBytes) · Stream \(streamStatus) · Prepared \(preparedCount) · Discarded \(discardedCount) · Peak \(peakModeledBytes) · PrepMS \(preparedMilliseconds) · Retired \(retiredCells)"
     }
 
     var framePhase:V15PrimaryFrameEvidence.Phase{
@@ -491,15 +633,25 @@ final class V15PrimarySurfaceReview {
             let limit=V15CombinedVisualBudget.globalLimit
             let active=Set(cells.map{$0.context.id})
             let current=residentBytes
-            let plan=try V15PrimaryHaloPlan(source:activeCenter,target:target,active:active,
-                qualified:qualified,costs:costs,currentBytes:current,
-                presentationAllowance:256*1024,limit:limit-stagingAllowance)
-            let extra=plan.modeledPeak-current+stagingAllowance
+            let plan:V15PrimaryHaloPlan
+            let extra:Int
+            if let expandedSource{
+                plan=try expandedSource.transition(from:activeCenter,to:target,active:active,
+                    observedBytes:current+stagingAllowance)
+                extra=plan.modeledPeak-current
+            }else{
+                plan=try V15PrimaryHaloPlan(source:activeCenter,target:target,active:active,
+                    qualified:qualified,costs:costs,currentBytes:current,
+                    presentationAllowance:256*1024,limit:limit-stagingAllowance)
+                extra=plan.modeledPeak-current+stagingAllowance
+            }
             guard extra>0,let finish=reserveTransition(extra) else{throw Failure.budget}
             let lease=V15PrimaryAllocationLease(finish)
             let retained=cells.filter{plan.keep.contains($0.context.id)}
             let load=loader,makePresentation=present
             let allowance=stagingAllowance
+            let worldDomain=domain
+            let expanded=expandedSource != nil
             let started=ProcessInfo.processInfo.systemUptime
             guard mailbox.start(queue:worker,work:{
                 let staging=try StagingWorld()
@@ -509,14 +661,14 @@ final class V15PrimarySurfaceReview {
                     entering.append(cell);charged+=cell.bytes
                 }
                 let next=retained+entering
-                guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target)
+                guard next.count==9,Set(next.map{$0.context.id})==V15PrimaryHaloPlan.halo(target,domain:worldDomain)
                     else{throw Failure.identity}
-                let presentation=try makePresentation(next,limit-charged)
+                let presentation=try makePresentation(next,limit-charged+(expanded ? V15ExpandedRuntimeSource.presentation:0))
                 return Prepared(plan:plan,staging:staging,cells:next,presentation:presentation,lease:lease,
                     milliseconds:Int(max(0,ProcessInfo.processInfo.systemUptime-started)*1000))
             }) else{throw Failure.identity}
             requested=target
-            peakModeledBytes=max(peakModeledBytes,plan.modeledPeak+allowance)
+            peakModeledBytes=max(peakModeledBytes,plan.modeledPeak+(expanded ? 0:allowance))
             streamStatus="preparing"
         }catch{hold(target,error)}
     }

@@ -40,10 +40,13 @@ final class V15PrimarySurfaceUITests: XCTestCase {
     func testPrimaryStreamingStreetWalk() throws{
         try streamingWalk(street:true)
     }
-    private func streamingWalk(street:Bool) throws{
+    func testExpandedPrimaryHDRStreamingWalk() throws{
+        try streamingWalk(street:false,expanded:true)
+    }
+    private func streamingWalk(street:Bool,expanded:Bool=false) throws{
         continueAfterFailure=false
         let app=XCUIApplication()
-        app.launchArguments=["--nyc-v15-primary-surface","--nyc-v15-primary-streaming"]
+        app.launchArguments=expanded ? ["--nyc-v15-primary-expanded"]:["--nyc-v15-primary-surface","--nyc-v15-primary-streaming"]
         if street{
             app.launchArguments += ["--nyc-v15-primary-street-paint","--nyc-v15-primary-street-furniture",
                 "--nyc-v15-primary-trees","--nyc-v15-primary-lamps","--nyc-v15-primary-night"]
@@ -71,6 +74,7 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         XCTAssertTrue(line.contains("Halo 0,-1 · Moves 1"),line)
         XCTAssertLessThan(p.z,-1)
         XCTAssertTrue(line.contains("Prepared 1"),line)
+        XCTAssertEqual(line.contains("Expanded110"),expanded,line)
         let resident=line.components(separatedBy:" · ").first{$0.hasPrefix("Resident ")}
         let bytes=try XCTUnwrap(Int(resident?.dropFirst(9) ?? ""))
         XCTAssertTrue((1...128*1024*1024).contains(bytes),line)
@@ -90,7 +94,7 @@ final class V15PrimarySurfaceUITests: XCTestCase {
         XCTAssertTrue(line.contains("CPU P95 "),line)
         // Attach exact completed-frame telemetry separately from pixels.
         let metrics=XCTAttachment(string:line)
-        metrics.name=street ? "street-streaming-frame-evidence":"streaming-frame-evidence"
+        metrics.name=expanded ? "expanded-HDR-streaming-frame-evidence":(street ? "street-streaming-frame-evidence":"streaming-frame-evidence")
         metrics.lifetime = .keepAlways
         add(metrics)
         print("PRIMARY_STREAM_EVIDENCE "+line)
