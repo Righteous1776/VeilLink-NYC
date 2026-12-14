@@ -1636,7 +1636,8 @@ private struct NYCV8SessionScreen: View {
             if mapOpen {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
                            controllerConnected:controllerModeActive,explorationStops:cityPlay.snapshot?.mapStops ?? [],
-                           startExplorationWalk:startExplorationWalk,canPreviewExplorationWalk:canPreviewExplorationWalk){closeMap()}
+                           startExplorationWalk:startExplorationWalk,canPreviewExplorationWalk:canPreviewExplorationWalk,
+                           retailPortals:visibleRetailPortals){closeMap()}
                     .background(Color.black).ignoresSafeArea().transition(.opacity).zIndex(1)
             }
             if settingsOpen {Group{if controllerModeActive{controllerSettingsPanel}else{settingsPanel}}.zIndex(2)}

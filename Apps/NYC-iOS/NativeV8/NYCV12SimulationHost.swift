@@ -280,7 +280,9 @@ final class V12SimulationHost {
             physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)
             if retailAssetAvailable,physicsError==nil{
                 let sources=batch.massing.map{V15RetailPortalSource(cell:.init(x:$0.id.x,z:$0.id.z),revision:$0.revision,vertices:$0.vertices)}
-                retailPortals.reconcile(sources,installed:retailInstalled())
+                if retailPortals.reconcile(sources,installed:retailInstalled()){
+                    retailNearbyCache=[];retailNearbySample = -1
+                }
             }else{retailPortals.clear();retailNearbyCache=[];retailNearbySample = -1}
         }
         guard model.journal.accepts(epoch) else{return}
@@ -357,6 +359,17 @@ final class V12SimulationHost {
         return .init(yaw:renderedYaw,distance:active != .orbit && firstPerson ? -active.eyeHeight:chase,pitch:cameraRig.samplePitch(viewPitch,dt:dt))
     }
     private func retailInstalled()->Set<V15RetailPortalCell>{Set(physics.installed.map{.init(x:$0.x,z:$0.z)})}
+    private func retailGround(world:OpaquePointer,point:SIMD2<Double>)->V15RetailGroundSample?{
+        var height=0.0
+        let code=nyc_world_actor_ground(world,point.x,point.y,&height)
+        let datum:V15RetailGroundSample.Datum
+        if code==2{datum = .surveyed}
+        else if code==1{datum = .legacy}
+        else{return nil}
+        let probe=nyc_world_probe_walk(world,point.x,point.y)
+        guard probe.ready != 0,abs(probe.groundY-height)<=0.02 else{return nil}
+        return .init(height:height,datum:datum,walkable:true)
+    }
     private func nearbyMarkets(world:OpaquePointer,now:Double,eligible:Bool)->[V15RetailPortal]{
         guard eligible,candidate,retailAssetAvailable,physicsError==nil,interior==nil else{
             retailNearbyCache=[];retailNearbySample = -1;return []
@@ -368,9 +381,7 @@ final class V12SimulationHost {
             retailNearbySample=now
             let nearby=retailPortals.nearby(x:stats.x,z:stats.z,installed:installed)
             retailNearbyCache=Array(nearby.filter{portal in
-                var ground:Double=0
-                return nyc_world_actor_ground(world,portal.approachX,portal.approachZ,&ground) != 0 &&
-                       abs(ground-portal.base)<=0.60
+                V15RetailAccess.frontage(portal:portal,sample:{self.retailGround(world:world,point:$0)}) != nil
             }.prefix(8))
         }
         return retailNearbyCache.filter{portal in
@@ -386,8 +397,8 @@ final class V12SimulationHost {
         let candidates=retailPortals.candidates(x:stats.x,z:stats.z,ground:walk.groundY,installed:retailInstalled())
         return candidates.first{portal in
             guard requested==nil || requested==portal.id else{return false}
-            var ground:Double=0
-            return nyc_world_actor_ground(world,portal.approachX,portal.approachZ,&ground) != 0 && abs(ground-walk.groundY)<=0.4
+            return V15RetailAccess.entry(portal:portal,actor:.init(stats.x,stats.z),ground:walk.groundY,
+                sample:{self.retailGround(world:world,point:$0)}) != nil
         }
     }
     private func stepSimulation(world:OpaquePointer,now:Double,dt:Double,intent:V10MobilityState,

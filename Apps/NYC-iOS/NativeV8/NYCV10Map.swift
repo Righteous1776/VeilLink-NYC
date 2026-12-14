@@ -513,6 +513,7 @@ struct V10FullMap:View{
     let explorationStops:[V15PlayStop]
     let startExplorationWalk:Bool
     let canPreviewExplorationWalk:Bool
+    let retailPortals:[V15RetailPortal]
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var explorationWalk=V15WalkPreviewModel<V15WalkRoute>()
     @State private var controllerLandmarkIndex:Int?
@@ -597,10 +598,12 @@ struct V10FullMap:View{
     }
     init(map:V10OfflineMap,pose:V10MapPose,controllerCommand:V14PadMapCommand = .init(),
          controllerConnected:Bool=false,explorationStops:[V15PlayStop]=[],
-         startExplorationWalk:Bool=false,canPreviewExplorationWalk:Bool=false,close:@escaping()->Void){
+         startExplorationWalk:Bool=false,canPreviewExplorationWalk:Bool=false,
+         retailPortals:[V15RetailPortal]=[],close:@escaping()->Void){
         self.map=map;self.pose=pose;self.controllerCommand=controllerCommand
         self.controllerConnected=controllerConnected;self.explorationStops=explorationStops;self.close=close
         self.startExplorationWalk=startExplorationWalk;self.canPreviewExplorationWalk=canPreviewExplorationWalk
+        self.retailPortals=retailPortals
         _center=State(initialValue:SIMD2(pose.x,pose.z))
     }
     @ViewBuilder private var explorationWalkReadout:some View{
@@ -632,7 +635,7 @@ struct V10FullMap:View{
             let current=terrain.frame.flatMap{$0.request==request ? $0:nil}
             let shuttle=selectedShuttleIndex.map{shuttleServices[$0].direction(reversed:shuttleReversed)}
             ZStack(alignment:.top){
-                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
+                V10MapCanvas(map:map,pose:pose,center:center,scale:scale,detailed:true,terrain:current,terrainMode:terrainMode,reliefCamera:reliefCamera,terrainProbe:terrain.selectedPoint,shuttleDirection:shuttle,journeyPreview:journeyPreview,walkingPreview:walkingPreview,retailPortals:retailPortals,explorationStops:explorationStops,explorationWalk:explorationWalkRoute)
                     .gesture(DragGesture(minimumDistance:0).onChanged{v in
                         if panStart==nil{panStart=center}
                         if let start=panStart,hypot(v.translation.width,v.translation.height)>8{
@@ -688,6 +691,21 @@ struct V10FullMap:View{
                         }label:{Image(systemName:"point.topleft.down.curvedto.point.bottomright.up")}
                         .accessibilityLabel(language == .simplifiedChinese ? "公交行程规划":"Transit journey planner")
                         .accessibilityIdentifier("nyc.map.journey.open")
+                    }
+                    if !retailPortals.isEmpty{
+                        Menu{
+                            ForEach(retailPortals.prefix(8)){portal in
+                                Button{
+                                    let point=SIMD2(portal.approachX,portal.approachZ)
+                                    center=point;map.choose(point,pose:pose);terrain.probe(point)
+                                }label:{
+                                    let meters=Int(portal.distance(x:pose.x,z:pose.z).rounded())
+                                    Text((language == .simplifiedChinese ? "市场入口 ":"Market entrance ")+String(portal.building)+" · "+String(meters)+" m")
+                                }
+                            }
+                        }label:{Image(systemName:"storefront")}
+                        .accessibilityLabel(language == .simplifiedChinese ? "附近已发现市场入口":"Nearby discovered market entrances")
+                        .accessibilityIdentifier("nyc.map.retail.entrances")
                     }
                     Menu{
                         Button(language == .simplifiedChinese ? "街道地图":"Street map"){terrainMode = .street}

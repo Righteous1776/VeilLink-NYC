@@ -105,6 +105,14 @@ struct V15RetailPortal:Equatable,Identifiable{
         hypot(approachX-wallX-normalX*1.05,approachZ-wallZ-normalZ*1.05)<0.001
     }
     var approachCell:V15RetailPortalCell?{.at(x:approachX,z:approachZ)}
+    /// Identical original frontage may be indexed by more than one cell.
+    /// A divergent translated duplicate must never win by iteration order.
+    func agrees(with other:Self)->Bool{
+        guard id==other.id,building==other.building,facade==other.facade else{return false}
+        let a=[wallX,wallZ,normalX,normalZ,base,approachX,approachZ]
+        let b=[other.wallX,other.wallZ,other.normalX,other.normalZ,other.base,other.approachX,other.approachZ]
+        return zip(a,b).allSatisfy{abs($0.0-$0.1)<=0.0002}
+    }
     func distance(x:Double,z:Double)->Double{hypot(x-approachX,z-approachZ)}
     func near(x:Double,z:Double,ground:Double)->Bool{
         guard valid,x.isFinite,z.isFinite,ground.isFinite,abs(ground-base)<=0.60 else{return false}
@@ -129,15 +137,20 @@ struct V15RetailPortalIndex {
     static let maximumPortalsPerCell=192
     var count:Int{cells.values.reduce(0){$0+$1.portals.count}}
     mutating func clear(){cells.removeAll(keepingCapacity:true)}
-    mutating func reconcile(_ sources:[V15RetailPortalSource],installed:Set<V15RetailPortalCell>){
-        guard sources.count<=Self.maximumCells,installed.count<=Self.maximumCells else{clear();return}
+    @discardableResult mutating func reconcile(_ sources:[V15RetailPortalSource],installed:Set<V15RetailPortalCell>)->Bool{
+        guard sources.count<=Self.maximumCells,installed.count<=Self.maximumCells else{
+            let changed = !cells.isEmpty;clear();return changed
+        }
         let ids=Set(sources.map{$0.cell})
-        guard ids.count==sources.count else{clear();return}
+        guard ids.count==sources.count else{let changed = !cells.isEmpty;clear();return changed}
+        let oldCount=cells.count
         cells=cells.filter{installed.contains($0.key) && ids.contains($0.key)}
+        var changed=cells.count != oldCount
         for source in sources where installed.contains(source.cell){
             guard source.cell.valid,!source.revision.isEmpty,source.revision.utf8.count<=128,
                   source.vertices.count%3==0,source.vertices.count<=300000 else{
-                cells.removeValue(forKey:source.cell);continue
+                if cells.removeValue(forKey:source.cell) != nil{changed=true}
+                continue
             }
             if cells[source.cell]?.revision==source.revision{continue}
             var portals=[V15RetailPortal]()
@@ -155,50 +168,47 @@ struct V15RetailPortalIndex {
                 if portals.count>=Self.maximumPortalsPerCell{break}
             }
             cells[source.cell] = .init(revision:source.revision,portals:portals.sorted{$0.id<$1.id})
+            changed=true
         }
+        return changed
     }
-    /// Discovery markers are not an entry authorization or a route proof.
-    func nearby(x:Double,z:Double,installed:Set<V15RetailPortalCell>,radius:Double=48,limit:Int=12)->[V15RetailPortal]{
-        guard let cell=V15RetailPortalCell.at(x:x,z:z),
-              radius.isFinite,(1...64).contains(radius),(1...24).contains(limit) else{return []}
-        var byID=[String:V15RetailPortal]()
+    /// Resolve overlapping source memberships before filtering by actor
+    /// height. An inconsistent duplicate at another height must not become
+    /// a valid entrance merely because only one copy is near the walker.
+    private func localPortals(cell:V15RetailPortalCell,installed:Set<V15RetailPortalCell>)->[V15RetailPortal]{
+        var byID=[String:V15RetailPortal](),conflicts=Set<String>()
         for dx in Int32(-1)...1{
             for dz in Int32(-1)...1{
                 let key=V15RetailPortalCell(x:cell.x+dx,z:cell.z+dz)
                 guard installed.contains(key),let entry=cells[key] else{continue}
                 for portal in entry.portals{
                     guard let approach=portal.approachCell,installed.contains(approach),
-                          portal.distance(x:x,z:z)<=radius else{continue}
-                    if let previous=byID[portal.id]{
-                        if previous.cell.x<portal.cell.x ||
-                           (previous.cell.x==portal.cell.x && previous.cell.z<=portal.cell.z){continue}
+                          !conflicts.contains(portal.id) else{continue}
+                    if let prior=byID[portal.id]{
+                        guard prior.agrees(with:portal) else{
+                            conflicts.insert(portal.id);byID.removeValue(forKey:portal.id);continue
+                        }
+                        if prior.cell.x<portal.cell.x ||
+                           (prior.cell.x==portal.cell.x && prior.cell.z<=portal.cell.z){continue}
                     }
                     byID[portal.id]=portal
                 }
             }
         }
-        return Array(byID.values.sorted{
+        return Array(byID.values)
+    }
+    /// Discovery markers are not an entry authorization or a route proof.
+    func nearby(x:Double,z:Double,installed:Set<V15RetailPortalCell>,radius:Double=48,limit:Int=12)->[V15RetailPortal]{
+        guard let cell=V15RetailPortalCell.at(x:x,z:z),
+              radius.isFinite,(1...64).contains(radius),(1...24).contains(limit) else{return []}
+        return Array(localPortals(cell:cell,installed:installed).filter{$0.distance(x:x,z:z)<=radius}.sorted{
             let a=$0.distance(x:x,z:z),b=$1.distance(x:x,z:z)
             return a==b ? $0.id<$1.id:a<b
         }.prefix(limit))
     }
     func candidates(x:Double,z:Double,ground:Double,installed:Set<V15RetailPortalCell>)->[V15RetailPortal]{
         guard let cell=V15RetailPortalCell.at(x:x,z:z),ground.isFinite else{return []}
-        var seen=Set<String>()
-        var result=[V15RetailPortal]()
-        for dx in Int32(-1)...1{
-            for dz in Int32(-1)...1{
-                let key=V15RetailPortalCell(x:cell.x+dx,z:cell.z+dz)
-                guard installed.contains(key),let entry=cells[key] else{continue}
-                for portal in entry.portals{
-                    guard let approach=portal.approachCell,installed.contains(approach),
-                          portal.near(x:x,z:z,ground:ground),
-                          seen.insert(portal.id).inserted else{continue}
-                    result.append(portal)
-                }
-            }
-        }
-        return result.sorted{
+        return localPortals(cell:cell,installed:installed).filter{$0.near(x:x,z:z,ground:ground)}.sorted{
             let a=$0.distance(x:x,z:z),b=$1.distance(x:x,z:z)
             return a==b ? $0.id<$1.id:a<b
         }
@@ -254,5 +264,91 @@ struct V15RetailBearing:Equatable{
         meters=length
         let angle=length<0.05 ? 0:atan2(dx,-dz)-heading
         radians=atan2(sin(angle),cos(angle))
+    }
+}
+
+
+/// Ground evidence is a short-lived observation from the simulation owner,
+/// not a route, asset admission, survey authority or persisted permission.
+struct V15RetailGroundSample:Equatable{
+    enum Datum:Equatable{case legacy,surveyed}
+    let height:Double
+    let datum:Datum
+    let walkable:Bool
+    var valid:Bool{
+        walkable && height.isFinite && abs(height)<=10000 && (datum == .surveyed || abs(height)<=0.0002)
+    }
+}
+struct V15RetailAccessProof:Equatable{
+    let portalID:String
+    let approachHeight:Double
+    let datum:V15RetailGroundSample.Datum
+    let maximumStep:Double
+    let samples:Int
+}
+
+/// The exterior access path stays outside the facade. Check the actual
+/// walker footprint through the native walk probe at every sample. A flat
+/// legacy surface remains a legacy candidate, never surveyed evidence.
+enum V15RetailAccess{
+    static let maximumBaseDifference=0.60
+    static let maximumSampleStep=0.18
+    static let spacing=0.20
+    static let maximumSamples=32
+    private static func checkPath(from:SIMD2<Double>,to:SIMD2<Double>,
+                                  datum:V15RetailGroundSample.Datum,base:Double,
+                                  sample:(SIMD2<Double>)->V15RetailGroundSample?) -> (height:Double,step:Double,count:Int)?{
+        let length=hypot(to.x-from.x,to.y-from.y)
+        guard length.isFinite,length<=3 else{return nil}
+        let divisions=max(1,Int(ceil(length/spacing)))
+        guard divisions+1<=maximumSamples else{return nil}
+        var previous:Double?,maximum=0.0
+        for i in 0...divisions{
+            let f=Double(i)/Double(divisions)
+            let p=from+(to-from)*f
+            guard let v=sample(p),v.valid,v.datum==datum,abs(v.height-base)<=maximumBaseDifference else{return nil}
+            if let previous{
+                let difference=abs(v.height-previous)
+                guard difference<=maximumSampleStep else{return nil}
+                maximum=max(maximum,difference)
+            }
+            previous=v.height
+        }
+        guard let height=previous else{return nil}
+        return (height,maximum,divisions+1)
+    }
+    /// A discovery marker requires a clear short frontage, not just a
+    /// height at its center. The width checks are centerline walk probes,
+    /// not a claim that the fictional entrance is wheelchair-accessible.
+    static func frontage(portal:V15RetailPortal,
+                         sample:(SIMD2<Double>)->V15RetailGroundSample?)->V15RetailAccessProof?{
+        guard portal.valid else{return nil}
+        let approach=SIMD2(portal.approachX,portal.approachZ)
+        let normal=SIMD2(portal.normalX,portal.normalZ),tangent=SIMD2(-normal.y,normal.x)
+        guard let center=sample(approach),center.valid,abs(center.height-portal.base)<=maximumBaseDifference else{return nil}
+        var maximum=0.0,count=1
+        let outer=approach+normal*0.65
+        for side in [-0.25,0,0.25]{
+            guard let p=checkPath(from:outer+tangent*side,to:approach+tangent*side,
+                                  datum:center.datum,base:portal.base,sample:sample),
+                  abs(p.height-center.height)<=0.22 else{return nil}
+            maximum=max(maximum,p.step);count+=p.count
+        }
+        return .init(portalID:portal.id,approachHeight:center.height,datum:center.datum,maximumStep:maximum,samples:count)
+    }
+    /// Revalidate each time interaction is offered or consumed, using the
+    /// actor's real position and current native ground. Do not teleport.
+    static func entry(portal:V15RetailPortal,actor:SIMD2<Double>,ground:Double,
+                      sample:(SIMD2<Double>)->V15RetailGroundSample?)->V15RetailAccessProof?{
+        guard portal.near(x:actor.x,z:actor.y,ground:ground),
+              let front=frontage(portal:portal,sample:sample),
+              let current=sample(actor),current.valid,current.datum==front.datum,
+              abs(current.height-ground)<=0.02,abs(front.approachHeight-ground)<=0.4,
+              let path=checkPath(from:actor,to:.init(portal.approachX,portal.approachZ),
+                                 datum:front.datum,base:portal.base,sample:sample),
+              abs(path.height-front.approachHeight)<=0.02
+        else{return nil}
+        return .init(portalID:portal.id,approachHeight:front.approachHeight,datum:front.datum,
+                     maximumStep:max(front.maximumStep,path.step),samples:front.samples+path.count+1)
     }
 }
