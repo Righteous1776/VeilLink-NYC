@@ -54,9 +54,11 @@ final class V15ParkingCompletionInbox<Value> {
         lock.lock();defer{lock.unlock()}
         activeScope=nil;pending=nil
     }
-    func discardThrough(frame:UInt64){
+    func discardThrough(scope:UInt64,frame:UInt64){
         lock.lock();defer{lock.unlock()}
-        highestFrame=max(highestFrame,frame);pending=nil
+        guard activeScope==scope else{return}
+        highestFrame=max(highestFrame,frame)
+        if let pending,pending.0<=frame{self.pending=nil}
     }
     func offer(scope:UInt64,frame:UInt64,value:Value)->Bool{
         lock.lock();defer{lock.unlock()}
@@ -112,7 +114,7 @@ final class V15ParkingWorldRenderLane {
     }
     func suspend(now:Double){
         slot.select(nil);wantedKey=nil;evict();cooldown=max(cooldown,now+3)
-        completions.discardThrough(frame:lastEncodedTick)
+        if let lastScope{completions.discardThrough(scope:lastScope,frame:lastEncodedTick)}
     }
     func service(ledger:V12ResourceAuthority,notice:(String)->Void){
         guard let key=wantedKey,let result=slot.takeReady(key:key) else{return}
@@ -135,21 +137,21 @@ final class V15ParkingWorldRenderLane {
                  resident:Set<V15ParkingCell>,originX:Double,originZ:Double,
                  device:MTLDevice,command:MTLCommandBuffer,ledger:V12ResourceAuthority,
                  reserve:@escaping (Int)->(() -> Void)?,notice:(String)->Void)throws->V15ParkingMetalFrameEncoder?{
-        guard let snapshot,snapshot.valid,let root,let library,pressure==0,
-              completions.open(scope:scope) else {
-            if wantedKey != nil || !loaded.isEmpty{suspend(now:now)}
-            else{completions.discardThrough(frame:lastEncodedTick)}
-            return nil
-        }
+        guard completions.open(scope:scope) else{return nil}
         if lastScope != scope{
             evict();slot.select(nil);wantedKey=nil
             lastScope=scope;lastEncodedTick=0
+        }
+        guard let snapshot,snapshot.valid,let root,let library,pressure==0 else{
+            if wantedKey != nil || !loaded.isEmpty{suspend(now:now)}
+            completions.discardThrough(scope:scope,frame:sceneTick)
+            return nil
         }
         let wanted=snapshot.wanted(resident:resident,originX:originX,originZ:originZ)
         var requested=[V15ParkingFamily]()
         for item in wanted where !requested.contains(item.slot.family){requested.append(item.slot.family)}
         let plan=try V15ParkingResidencyPlan.choose(costs:Self.costs,requested:requested,headroom:snapshot.sharedHeadroom)
-        let key=plan.selected.isEmpty ? nil:plan.selected.map(\.rawValue).sorted().joined(separator:",")
+        let key=plan.selected.isEmpty ? nil:snapshot.world.revision+":"+String(snapshot.world.epoch)+":"+plan.selected.map(\.rawValue).sorted().joined(separator:",")
         if key != wantedKey{
             completions.discardThrough(frame:lastEncodedTick)
             evict();slot.select(key);wantedKey=key
