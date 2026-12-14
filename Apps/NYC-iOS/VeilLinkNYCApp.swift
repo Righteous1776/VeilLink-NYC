@@ -8,6 +8,8 @@ struct VeilLinkNYCApp: App {
             #if targetEnvironment(simulator)
             if V15WalkerGPURegression.enabled{
                 V15WalkerGPUTestScreen()
+            }else if V15RetailUITestScreen.fixtureID != nil{
+                V15RetailUITestScreen()
             }else if V15PlayUITestScreen.fixtureID != nil{
                 V15PlayUITestScreen()
             }else{nativeRC}
