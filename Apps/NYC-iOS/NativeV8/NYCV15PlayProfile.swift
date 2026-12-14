@@ -97,6 +97,20 @@ struct V15PlayProfile: Codable, Equatable {
     }
 }
 
+/// Explicit player-approved recovery of an incompatible active tour.
+/// The byte witness is private to this file; the UI only sees a summary.
+struct V15PlayRecoveryProposal:Equatable {
+    fileprivate let original:Data
+    fileprivate let replacement:V15PlayProfile
+    let routeID:String
+    let visitedStops:Int
+    let balance,completedTours,visits,hp:Int
+}
+struct V15PlayRecoveryResult {
+    let profile:V15PlayProfile
+    let backup:URL
+}
+
 final class V15PlayStore {
     static let maximumBytes = 96 * 1024
     private let url: URL
@@ -105,21 +119,66 @@ final class V15PlayStore {
     init(url: URL) {
         self.url = url
     }
+    private func readExisting()throws->Data{
+        let metadata=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard metadata.isRegularFile==true,metadata.isSymbolicLink != true,
+              let size=metadata.fileSize,(1...Self.maximumBytes).contains(size)
+        else{throw V15PlayError.oversizedSave}
+        let data=try Data(contentsOf:url)
+        guard data.count==size,(1...Self.maximumBytes).contains(data.count) else{throw V15PlayError.oversizedSave}
+        return data
+    }
+
+    /// Only offer recovery for a valid profile that cannot migrate because
+    /// of its active route. Corrupt, oversized and unreadable saves stay
+    /// protected. Preparing the proposal never writes to disk.
+    func prepareRecovery(catalog:V15PlayCatalog)throws->V15PlayRecoveryProposal {
+        let bytes=try readExisting()
+        let original=try JSONDecoder().decode(V15PlayProfile.self,from:bytes)
+        guard original.valid,let active=original.activity.active else{throw V15PlayError.invalidProfile}
+        do{
+            _=try original.reconciled(with:catalog)
+            throw V15PlayError.unavailable
+        }catch V15PlayError.incompatibleActivity{}
+        guard original.revision<1_000_000_000 else{throw V15PlayError.revisionLimit}
+        var next=original
+        next.activity.active=nil
+        next.activeDefinition=nil
+        next.catalogSignature=catalog.signature
+        next.revision+=1
+        guard next.compatible(with:catalog) else{throw V15PlayError.invalidProfile}
+        return .init(original:bytes,replacement:next,routeID:active.id,
+            visitedStops:active.next,balance:original.balance,completedTours:original.completedTours,
+            visits:original.visits,hp:original.activity.wellbeing.hp)
+    }
+
+    /// Called only on the original UI owner after explicit confirmation.
+    /// A stale proposal cannot overwrite a newer file. An independently
+    /// readable byte-for-byte backup must exist before replacing the save.
+    func recover(_ proposal:V15PlayRecoveryProposal,catalog:V15PlayCatalog)throws->V15PlayRecoveryResult{
+        guard isProtected else{throw V15PlayError.unavailable}
+        let current=try prepareRecovery(catalog:catalog)
+        guard current==proposal else{throw V15PlayError.incompatibleActivity}
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys]
+        let replacement=try encoder.encode(proposal.replacement)
+        guard (1...Self.maximumBytes).contains(replacement.count) else{throw V15PlayError.oversizedSave}
+        let backup=url.deletingLastPathComponent().appendingPathComponent(
+            url.lastPathComponent+".recovery-"+UUID().uuidString.lowercased()+".backup")
+        try proposal.original.write(to:backup,options:.withoutOverwriting)
+        guard try Data(contentsOf:backup)==proposal.original,
+              try readExisting()==proposal.original else{throw V15PlayError.incompatibleActivity}
+        try replacement.write(to:url,options:.atomic)
+        isProtected=false
+        return .init(profile:proposal.replacement,backup:backup)
+    }
+
     func load(catalog: V15PlayCatalog) throws -> V15PlayProfile {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .init(catalog: catalog)
         }
         do {
-            let metadata = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard metadata.isRegularFile == true,
-                  let size = metadata.fileSize,
-                  (1...Self.maximumBytes).contains(size) else {
-                throw V15PlayError.oversizedSave
-            }
-            let data = try Data(contentsOf: url)
-            guard (1...Self.maximumBytes).contains(data.count) else {
-                throw V15PlayError.oversizedSave
-            }
+            let data=try readExisting()
             let profile = try JSONDecoder().decode(V15PlayProfile.self, from: data)
             var next=try profile.reconciled(with:catalog)
             if next != profile {
