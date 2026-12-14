@@ -226,3 +226,122 @@ do{
     check(gate.submitLocal(owner:owner,source:.controller,axes:zero,now:4.22),"pad neutral after touch")
     print("V15_SHARED_PAD_ROUTE PASS conditioned game input and idle handoff")
 }
+
+
+// Every delivered parking family resolves to the same stable controller
+// ID, with no wheel choice or synthetic spawn. These are fixture parcels,
+// not claims of main-world placement or production admission.
+check(V15FixedVehicleBinding.complete,"all current parking/controller family IDs match")
+check(V15FixedVehicleBinding.supported.count==V15ParkingFamily.allCases.count,"no omitted family")
+let fixedSlots=V15ParkingFamily.allCases.enumerated().map{index,family in
+    V15ParkingSlot(id:"fixed-\(index)",parcel:"fixture-\(index)",family:family,
+        cell:.init(x:20+index,z:20),
+        model:.init(x:Double((20+index)*64+10),y:8,z:1290),
+        access:.init(x:Double((20+index)*64+15),y:8,z:1290),
+        refreshSeconds:10,heading:0)
+}
+let fixedCatalog=V15ParkingCatalog(schema:1,worldRevision:revision,slots:fixedSlots)
+check(fixedCatalog.valid,"four fictional map fixtures")
+let fixedWorld=V15ParkingMobilityBridge.World(revision:revision,epoch:9)
+let fixedEvidence=V15ParkingWorldEvidence(revision:revision,epoch:9,
+    expandedCells:Set(fixedSlots.map(\.cell)),admittedSlots:Set(fixedSlots.map(\.id)))
+var fixedRegistry=try V15ParkingRegistry(catalog:fixedCatalog)
+try fixedRegistry.qualify(fixedEvidence)
+func scene(_ slot:V15ParkingSlot,generation:UInt64=1,frame:UInt64=10,
+           ready:Bool=true,parcel:String?=nil)->V15FixedVehicleSceneEvidence{
+    .init(world:fixedWorld,parcel:parcel ?? slot.parcel,slotID:slot.id,family:slot.family,
+          generation:generation,frame:frame,controllerRevision:revision,
+          sceneReady:ready,controllerReady:ready,entryClear:ready,exitContractReady:ready)
+}
+let none=V15FixedVehicleCoverage.inspect(catalog:fixedCatalog,display:fixedRegistry.display,
+    world:fixedWorld,frame:10,evidence:[])!
+check(none.allFamiliesAuthored && none.readyFamilies==0,"asset and world slots alone are not controllers")
+let all=V15FixedVehicleCoverage.inspect(catalog:fixedCatalog,display:fixedRegistry.display,
+    world:fixedWorld,frame:10,evidence:fixedSlots.map{scene($0)})!
+check(all.readyFamilies==4,"all four fixture controller receipts")
+check(V15FixedVehicleCoverage.inspect(catalog:fixedCatalog,display:fixedRegistry.display,
+    world:fixedWorld,frame:10,evidence:[scene(fixedSlots[0]),scene(fixedSlots[0])])==nil,"duplicate slot evidence rejected")
+let staleCoverage=V15FixedVehicleCoverage.inspect(catalog:fixedCatalog,display:fixedRegistry.display,
+    world:fixedWorld,frame:11,evidence:fixedSlots.map{scene($0)})!
+check(staleCoverage.readyFamilies==0,"old controller readiness never counts")
+
+var fixedMobility=V10MobilityState()
+fixedMobility.request(.walk)
+check(fixedMobility.resolve(.walk,generation:fixedMobility.generation,decision:.accept,heading:0),"fixed walk fixture")
+for (index,slot) in fixedSlots.enumerated(){
+    let tick=UInt64(20+index*200)
+    let seconds=Double(index*30)
+    try fixedRegistry.advance(gameSeconds:seconds)
+    let row=fixedRegistry.display.first{$0.id==slot.id}!
+    try fixedRegistry.acceptRendered(.init(slotID:slot.id,epoch:9,frame:tick,worldRevision:revision,
+        originalModel:true,generation:row.generation))
+    let visitor=V15ParkingVisitor(epoch:9,frame:tick,position:slot.access,onFoot:true,outdoors:true,gameSeconds:seconds)
+    let request=V15FixedVehicleRequest(scope:3,presentationFrame:tick,slotID:slot.id,
+        instanceGeneration:row.generation,mobilityGeneration:fixedMobility.generation,observedAt:seconds)
+    func prepare(_ receipt:V15FixedVehicleSceneEvidence,walking:Bool=true,free:Bool=true,
+                 visitor value:V15ParkingVisitor?=nil,now:Double?=nil)->V15FixedVehicleAdmission.Prepared?{
+        V15FixedVehicleAdmission.prepare(request:request,scope:3,now:now ?? seconds,
+            current:fixedWorld,registry:fixedRegistry,visitor:value ?? visitor,
+            mobilityGeneration:fixedMobility.generation,walking:walking,passengerFree:free,evidence:receipt)
+    }
+    let evidence=scene(slot,generation:row.generation,frame:tick)
+    check(prepare(scene(slot,generation:row.generation,frame:tick,ready:false))==nil,"controller not ready")
+    check(prepare(scene(slot,generation:row.generation,frame:tick,parcel:"wrong-map"))==nil,"wrong map")
+    check(prepare(scene(slot,generation:row.generation,frame:tick-1))==nil,"stale scene")
+    check(prepare(evidence,walking:false)==nil && prepare(evidence,free:false)==nil,"exclusive player")
+    check(prepare(evidence,now:seconds+1)==nil,"stale HUD")
+    let remote=V15ParkingVisitor(epoch:9,frame:tick,position:.init(x:0,y:8,z:0),onFoot:true,outdoors:true,gameSeconds:seconds)
+    check(prepare(evidence,visitor:remote)==nil,"remote acquisition rejected")
+    let prepared=prepare(evidence)!
+    let owner=try V15ParkingMobilityBridge.claim(registry:&fixedRegistry,mobility:&fixedMobility,
+        entry:prepared.entry,visitor:visitor,current:fixedWorld)
+    check(owner.slotID==slot.id && fixedMobility.externalOwner==owner,"fixed slot exact lease")
+    var session=try V15FixedVehicleDriveSession(prepared:prepared,owner:owner)
+    check(session.frame.ride.rawValue==slot.family.rawValue,"exact dedicated game controller")
+    try session.advance(owner:owner,frame:tick+1,seconds:0.1,axes:.init(positive:1),sceneReady:true)
+    check(session.frame.speed==0,"held input cannot arm new session")
+    try session.advance(owner:owner,frame:tick+2,seconds:0.1,axes:.init(),sceneReady:true)
+    for step in 3...30{
+        try session.advance(owner:owner,frame:tick+UInt64(step),seconds:0.1,
+            axes:.init(x:0.3,positive:1),sceneReady:true)
+    }
+    check(session.frame.speed>0 && session.frame.distance>0,"actual isolated game motion")
+    check(session.returnEvidence(world:fixedWorld,frame:tick+30,gameSeconds:seconds+3,
+        walkPose:slot.access,groundReady:true,collisionClear:true)==nil,"moving return rejected")
+    let prior=session.frame
+    try session.advance(owner:owner,frame:tick+31,seconds:0.1,axes:.init(),sceneReady:false)
+    check(session.paused && session.frame.distance==prior.distance,"missing scene suspends")
+    do{
+        try session.advance(owner:owner,frame:tick+31,seconds:0.1,axes:.init(),sceneReady:true)
+        fatalError("duplicate simulation step")
+    }catch V15FixedVehicleDriveSession.Fault.staleTick{}
+    try session.advance(owner:owner,frame:tick+32,seconds:0.1,axes:.init(),sceneReady:true)
+    for step in 33...150{
+        try session.advance(owner:owner,frame:tick+UInt64(step),seconds:0.1,
+            axes:.init(negative:1),sceneReady:true)
+    }
+    check(session.stopped,"stopped game controller")
+    check(session.returnEvidence(world:fixedWorld,frame:tick+150,gameSeconds:seconds+15,
+        walkPose:slot.access,groundReady:false,collisionClear:true)==nil,"missing return contact")
+    let exit=session.returnEvidence(world:fixedWorld,frame:tick+150,gameSeconds:seconds+15,
+        walkPose:slot.access,groundReady:true,collisionClear:true)!
+    try V15ParkingMobilityBridge.returnRide(registry:&fixedRegistry,mobility:&fixedMobility,exit:exit,current:fixedWorld)
+    check(fixedMobility.externalOwner==nil && fixedRegistry.activeLease==nil,"shared return committed")
+    let waiting=fixedRegistry.display.first{$0.id==slot.id}!
+    check(waiting.availability == .waiting(until:seconds+25),"same slot refresh")
+    try fixedRegistry.advance(gameSeconds:seconds+25)
+    let refreshed=fixedRegistry.display.first{$0.id==slot.id}!
+    check(refreshed.slot==slot && refreshed.generation==row.generation+1,"same point new instance")
+    check(refreshed.availability == .parked,"refresh exactly one fixed instance")
+}
+var requestGate=V15FixedVehicleRequestGate()
+let pending=V15FixedVehicleRequest(scope:8,presentationFrame:1,slotID:fixedSlots[0].id,
+    instanceGeneration:1,mobilityGeneration:1,observedAt:100)
+check(requestGate.offer(pending,currentScope:8,now:100),"single request")
+check(!requestGate.offer(pending,currentScope:8,now:100),"duplicate request")
+check(requestGate.take(currentScope:8,now:100)==pending,"consume once")
+check(requestGate.take(currentScope:8,now:100)==nil,"cannot replay")
+check(!requestGate.offer(pending,currentScope:8,now:100),"consumed frame floor")
+requestGate.invalidate(scope:9)
+check(!requestGate.offer(pending,currentScope:9,now:100),"scope invalidation")
+print("V15_FIXED_VEHICLE_CONTRACT PASS all source families, scene/slot/proximity identity, shared ownership, isolated game motion, same-point refresh")

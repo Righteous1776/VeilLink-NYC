@@ -40,6 +40,7 @@ struct V15ParkingOwnerSession {
     enum Fault:Error,Equatable {case staleScope,staleTick,wrongWorld,invalidAccess}
     private(set) var registry:V15ParkingRegistry
     let world:V15ParkingWorldEvidence
+    private let catalog:V15ParkingCatalog
     private var scope:UInt64=0
     private var tick:UInt64=0
     private var lastTime:Double=0
@@ -49,9 +50,18 @@ struct V15ParkingOwnerSession {
     init(catalog:V15ParkingCatalog,world:V15ParkingWorldEvidence)throws {
         var registry=try V15ParkingRegistry(catalog:catalog)
         try registry.qualify(world)
-        self.registry=registry;self.world=world
+        self.registry=registry;self.world=world;self.catalog=catalog
     }
 
+    func fixedCoverage(frame:UInt64,evidence:[V15FixedVehicleSceneEvidence])->V15FixedVehicleCoverage?{
+        V15FixedVehicleCoverage.inspect(catalog:catalog,display:registry.display,
+            world:.init(revision:world.revision,epoch:world.epoch),frame:frame,evidence:evidence)
+    }
+    /// The caller is the same serialized simulation owner. The closure
+    /// may use the existing model's atomic mobility transaction only.
+    mutating func transactRegistry<T>(_ body:(inout V15ParkingRegistry)throws->T)rethrows->T{
+        try body(&registry)
+    }
     mutating func suspend(){
         discardThrough=max(discardThrough,tick)
         registry.retainPresentation(visible:[],throughFrame:tick)

@@ -219,6 +219,9 @@ final class V12SimulationHost {
             timer?.cancel();timer=nil
             resetFraction();audioMixer.reset();audioElapsed=0
             actorSimulation=nil
+            if var owner=parkingOwner{
+                owner.transactRegistry{model.retireParkingWorld(registry:&$0)}
+            }
             parkingOwner=nil;parkingAccess=nil;parkingCompletions.close()
             control.lock();inbox.reset();pendingMeshes=nil;control.unlock()
             if let world{nyc_world_destroy(world);self.world=nil}
