@@ -1,0 +1,34 @@
+name: V15 Pickup Wheel Clearance Review
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-pickup-wheel-clearance.yml'
+      - 'Tools/CI/audit-v15-pickup-wheel-clearance.py'
+      - 'Tests/Native/test-v15-pickup-wheel-clearance.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tests/Native/test-v15-pickup-wheel-clearance.py
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16715088560
+          run-id: 49208782548
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/PickupReviewPack
+      - run: python3 Tools/CI/verify-v15-pickup-review.py Build/PickupReviewPack
+      - run: python3 Tools/CI/audit-v15-pickup-wheel-clearance.py Build/PickupReviewPack Build/PickupClearance
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-Pickup-Wheel-Clearance-Review
+          path: Build/PickupClearance/
+          if-no-files-found: error
+          retention-days: 14
