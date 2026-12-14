@@ -40,10 +40,10 @@ struct V15ParkingMetalCompletion {
     let frame:UInt64
     let succeeded:Bool
 
-    func receipts(current:V15ParkingWorldEvidence,
-                  visibleSlots:Set<String>,
-                  currentDisplay:[V15ParkingDisplay])->[V15ParkingRendered] {
-        accounting.completed(current:current,actualFrame:frame,
+    func completedFrame(current:V15ParkingWorldEvidence,
+                        visibleSlots:Set<String>,
+                        currentDisplay:[V15ParkingDisplay])->V15ParkingCompletedFrame? {
+        accounting.completedFrame(current:current,actualFrame:frame,
                              gpuCompleted:succeeded,visibleSlots:visibleSlots,
                              currentDisplay:currentDisplay)
     }
