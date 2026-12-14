@@ -207,7 +207,7 @@ struct V14AudioPreferences {
 
 /// Original short non-spatial feedback, separate from ambient music.
 /// No source recording, no network, no change to environmental gain.
-enum V15ActivityCue:CaseIterable,Equatable {
+enum V15ActivityCue:CaseIterable,Hashable {
     case stop,completed,revisit
     static let rate=24000
     var notes:[Double]{
