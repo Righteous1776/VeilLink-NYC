@@ -5,6 +5,7 @@ import CryptoKit
 import SwiftUI
 import UIKit
 import CoreGraphics
+import Darwin
 
 /// Isolated simulator diagnostic. No player, traffic, world slot, or
 /// production admission is granted by this renderer regression.
@@ -32,7 +33,7 @@ enum V15PickupPixelRegression{
         let runtimeAdmitted,fullTextureMips:Bool
         let files:[File]
     }
-    private static let side=256
+    private static let side=V15PickupReviewBudget.side
     private static let rowBytes=side*8
     private static let resident=17792032
     private static func hash(_ bytes:Data)->String{
@@ -75,17 +76,44 @@ enum V15PickupPixelRegression{
         let geometry=try Data(contentsOf:root.appendingPathComponent("lod0.meshbin"))
         let candidate=try V14IndexedVehicle.validate(indexData:raw,geometry:geometry,expectedIndexHash:hash(raw),digest:hash)
         try require(candidate.index.sourceSHA256==receipt.derivedSourceSHA256 && candidate.index.triangles==18175,"candidate binding")
-        let renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:.depth32Float,
-            candidate:candidate,textureRoot:root.appendingPathComponent("GPU",isDirectory:true),
-            textureManifest:manifest,budget:resident-12)
-        try require(renderer.residentBytes==resident,"intact renderer bytes")
-        try renderer.prepareRoadWheelRig()
+        let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:manifest,budget:resident-12)
+        let budget=try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:raw.count,payloadBytes:receipt.payloadBytes)
+        try require(budget.rendererBytes==resident,"intact plan bytes")
+        // Same authority implementation as the city renderer, but a
+        // separate diagnostic instance: never grant a production lease.
+        let ledger=V12ResourceAuthority()
+        guard let finishLoad=ledger.reserveAllocation(bytes:budget.loadReservation,headroom:UInt64(os_proc_available_memory())) else{
+            throw Fault.receipt("diagnostic load headroom")
+        }
+        let renderer:V14VehicleCandidateRenderer
+        do{
+            defer{finishLoad()}
+            renderer=try V14VehicleCandidateRenderer(device:device,library:library,color:.rgba16Float,depth:.depth32Float,
+                candidate:candidate,textureRoot:root.appendingPathComponent("GPU",isDirectory:true),
+                textureManifest:manifest,budget:resident-12)
+            try require(renderer.residentBytes==resident,"intact renderer bytes")
+            try renderer.prepareRoadWheelRig()
+        }
+        let tracked=renderer.trackedResources
+        try require(tracked.reduce(0){$0+$1.bytes}==budget.rendererBytes,"actual renderer resource census")
+        ledger.updateTrackedGPUResident(tracked)
+        defer{ledger.updateTrackedGPUResident([])}
         var rows=[ResultRow]()
         for yaw:Float in [0.45,2.15]{
             for steering in [-0.48,0.0,0.48]{
-                rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:steering))
+                rows.append(try render(renderer:renderer,device:device,queue:queue,yaw:yaw,steering:steering,
+                    budget:budget,ledger:ledger,frameID:UInt64(rows.count+1)))
             }
         }
+        let census=ledger.snapshot()
+        try require(census.leases==0 && census.allocationTickets==0 && census.allocationReservedBytes==0 &&
+                    census.trackedGPUInFlightBytes==0 && census.trackedGPUResidentBytes==resident &&
+                    census.trackedGPURetiredBytes==0 && census.allocationDenied==0 && census.duplicateReleases==0,
+                    "diagnostic resource fence balance")
+        ledger.updateTrackedGPUResident([])
+        try require(ledger.snapshot().trackedGPUResidentBytes==0,"diagnostic retirement")
+        print("V15_PICKUP_RESOURCE_LEDGER",budget.rendererBytes,budget.uploadScratchBytes,budget.loadReservation,
+              budget.frameBytes,budget.modeledPeak,census.peakAllocationReservedBytes ?? -1,"balanced")
         try require(rows.count==6 && rows.reduce(0){$0+$1.triangles}==109050,"draw census")
         // Same camera, lighting and wheel phase. A changed steering state
         // must produce a changed raw rendered frame at least at one view.
@@ -102,14 +130,33 @@ enum V15PickupPixelRegression{
     }
 
     private static func render(renderer:V14VehicleCandidateRenderer,
-                               device:MTLDevice,queue:MTLCommandQueue,yaw:Float,steering:Double)throws->ResultRow {
+                               device:MTLDevice,queue:MTLCommandQueue,yaw:Float,steering:Double,
+                               budget:V15PickupReviewBudget,ledger:V12ResourceAuthority,frameID:UInt64)throws->ResultRow {
         let overrides=try renderer.roadWheelOverrides(steering:steering,wheel:0.9)
+        guard let finish=ledger.reserveAllocation(bytes:budget.frameBytes,headroom:UInt64(os_proc_available_memory())) else{
+            throw Fault.receipt("frame target headroom")
+        }
+        defer{finish()}
         let color=try texture(device,.rgba16Float)
         let depth=try texture(device,.depth32Float)
         let shadow=try texture(device,.depth32Float,shaderRead:true)
         guard let command=queue.makeCommandBuffer(),
               let read=device.makeBuffer(length:rowBytes*side,options:.storageModeShared)
         else{throw Fault.target}
+        let rendererResources=renderer.trackedResources
+        let targets:[V12ResourceAuthority.TrackedGPUResource]=[
+            .init(object:color as AnyObject,bytes:budget.colorBytes),
+            .init(object:depth as AnyObject,bytes:budget.depthBytes),
+            .init(object:shadow as AnyObject,bytes:budget.shadowBytes),
+            .init(object:read as AnyObject,bytes:budget.readbackBytes)
+        ]
+        try require(read.length==budget.readbackBytes,"readback buffer extent")
+        ledger.updateTrackedGPUResident(rendererResources+targets)
+        defer{ledger.updateTrackedGPUResident(rendererResources)}
+        guard ledger.admit(id:frameID,epoch:1,bytes:budget.rendererBytes+budget.frameBytes,tracked:rendererResources+targets)
+        else{throw Fault.receipt("diagnostic GPU frame lease")}
+        defer{_ = ledger.release(id:frameID,epoch:1)}
+        finish()
         command.label="V15 offscreen pickup wheel and material regression"
         // Deliberately use the existing scene camera conventions and
         // original lighting; all coordinates here are local to a test.

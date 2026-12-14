@@ -81,3 +81,16 @@ for headroom in [0,4*1024*1024,8*1024*1024,16*1024*1024,required-1,required,24*1
 }
 print("V15_PICKUP_REVIEW_BUDGET PASS geometry",plan.geometryBytes,"textures",plan.textureBytes,
       "renderer",required,"triangles",receipt.triangles,"runtimeAdmitted false")
+
+
+let accounting=try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:raw.count,payloadBytes:receipt.payloadBytes)
+try require(accounting.rendererBytes==17792032 && accounting.maxMipLogical==4194304 &&
+            accounting.maxMipStaging==4194304 && accounting.uploadScratchBytes==8388608 &&
+            accounting.frameBytes==1572864 && accounting.loadReservation==44199537 &&
+            accounting.modeledPeak==44199537,"exact load and frame accounting")
+try require(!accounting.fits(allowance:accounting.modeledPeak-1) &&
+            accounting.fits(allowance:accounting.modeledPeak),"peak boundary")
+try reject{_ = try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:0,payloadBytes:receipt.payloadBytes)}
+try reject{_ = try V15PickupReviewBudget(plan:plan,manifest:manifest,indexBytes:raw.count,payloadBytes:1)}
+print("V15_PICKUP_ALLOCATION_MODEL PASS renderer",accounting.rendererBytes,"uploadScratch",accounting.uploadScratchBytes,
+      "loadReservation",accounting.loadReservation,"frame",accounting.frameBytes,"peak",accounting.modeledPeak)

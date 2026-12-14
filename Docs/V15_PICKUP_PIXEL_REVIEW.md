@@ -5,3 +5,7 @@ Simulator-only diagnostic using pinned intact pack artifact 16715088560, run 492
 ## CI preflight correction
 
 Run 49209202967 failed before Xcode because an unrelated parking-bundle validator remained in the copied workflow; the test selector also did not match the actual method. The corrected workflow validates the exact ten-file payload and receipt, all six full mip chains, hashes, derived source binding and exact file membership before Xcode, then checks the selector and simulator diagnostic contract. The six Metal views have not yet run. No production admission.
+
+## Shared allocation authority diagnostic
+
+The simulator now uses an isolated instance of the existing V12ResourceAuthority, with live OS headroom for load and per-frame reservations. The portable budget accounts for verified input payload, full resident renderer, largest simultaneous logical and aligned GPU mip upload buffers, retained CPU geometry/index and four offscreen targets. Expected load reservation: 44,199,537 B; transient upload scratch: 8,388,608 B; one frame: 1,572,864 B. The six real draws use tracked resource leases released only after completion (or before submission on error), and the test checks no outstanding allocations, leases or retired resources, with exact renderer resource census. This is conservative logical accounting, not RSS or physical GPU heap measurement. No production ledger entry or road-family mask changes.
