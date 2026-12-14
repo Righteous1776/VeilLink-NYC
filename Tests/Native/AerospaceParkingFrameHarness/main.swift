@@ -83,3 +83,17 @@ check(reversed.selected==large.selected && reversed.deferred==large.deferred,"st
 do{_=try choose([near,near],asset.triangles);fatalError("duplicate")}
 catch V15ParkingFramePlan.Fault.identity{}
 print("V15_PARKING_DRAW_BUDGET PASS selected=\(large.selected.count) deferred=\(large.deferred.count) triangles=\(large.triangles)")
+
+let emptyAccounting=V15ParkingFrameAccounting(plan:hidden)
+let emptyProof=emptyAccounting.completedFrame(current:world,actualFrame:19,gpuCompleted:true,
+    visibleSlots:[slot.id],currentDisplay:[display])
+check(emptyProof?.valid==true && emptyProof?.rendered.isEmpty==true,"explicit empty completed frame")
+check(emptyAccounting.completedFrame(current:world,actualFrame:19,gpuCompleted:false,
+    visibleSlots:[slot.id],currentDisplay:[display])==nil,"no completion differs from empty")
+var validAccounting=V15ParkingFrameAccounting(plan:plan)
+validAccounting.record(id:slot.id,triangles:asset.triangles,transparentPass:false)
+validAccounting.record(id:slot.id,triangles:0,transparentPass:true)
+let proof=validAccounting.completedFrame(current:world,actualFrame:19,gpuCompleted:true,
+    visibleSlots:[slot.id],currentDisplay:[display])
+check(proof?.rendered.count==1 && proof?.valid==true,"complete visible membership")
+print("V15_PARKING_COMPLETED_MEMBERSHIP PASS")
