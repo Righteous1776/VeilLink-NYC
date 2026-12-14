@@ -1,0 +1,242 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+/// Compact regional visual pages. Source-road and terrain ancestry are
+/// checked through an already verified V15RegionalRoadPack. This class
+/// intentionally has no contact-installation, scene or player authority.
+final class V15RegionalFacePack {
+    typealias Key=V15RegionalRoadPack.Key
+    typealias Sector=V15RegionalRoadPack.Sector
+    enum Invalid:Error,Equatable{
+        case identity,digest,extent,geometry,budget
+    }
+    struct Receipt:Equatable{
+        let key:Key
+        let triangles,vertices,contactCandidates,pageCount:Int
+        let payloadBytes,sourceBytes,requestBytes:Int
+        let terrainSHA256,worldGeometrySHA256:String
+        var renderBytes:Int{payloadBytes-pageCount*32}
+    }
+    private struct PageRow:Decodable{
+        let page,firstTriangle,triangles,vertices,bytes:Int
+        let offset:UInt64
+        let sha256,sourceGeometrySHA256,sourceAttributeSHA256,sourceMaterialSHA256:String
+        // A page is simultaneously held as packed raw bytes, expanded
+        // source verification bytes, and four render slices. The extra
+        // workspace covers vertex/reference validation and temporary data.
+        var request:Int{bytes*3+triangles*86+vertices*64+65536}
+    }
+    private struct Row:Decodable{
+        let x,z:Int
+        let status:String
+        let reason,sourceMeshSHA256,sourceCellSHA256,sourceWorldGeometrySHA256:String?
+        let triangles,contactCandidates,vertices,bytes,sourceBytes:Int?
+        let pages:[PageRow]?
+        var key:Key{.init(x:x,z:z)}
+    }
+    private struct Manifest:Decodable{
+        let schema,status,sector,sourceRoadSHA256,sourceRoadVerificationSHA256,sourceTerrainSHA256:String
+        let materialTableSHA256:String
+        let vertexBytes,faceBytes,indexBytes,materialBytes,cellMeters:Int
+        let byteCount:UInt64
+        let cells:[Row]
+        let totals:[String:Int]
+        let runtimeQualifiedCells:[Key]
+    }
+    private struct Verification:Decodable{
+        let schema,status,sector,sourceFaceSHA256,sourceRoadSHA256,sourceTerrainSHA256:String
+        let totals:[String:Int]
+        let runtimeQualifiedCells:[Key]
+    }
+    static let maximumPageBytes=32+16000*76
+    static let maximumPageRequest=16*1024*1024
+    let sector:Sector
+    let revision,sourceRevision:String
+    let materialTable:[V11MaterialDescriptor]
+    let cellCount,triangleCount,totalPayloadBytes,totalSourceBytes:Int
+    private let payload:URL
+    private let rows:[Key:Row]
+    private let receipts:[Key:Receipt]
+    private let check:(Data,String)->Bool
+
+    private static func hash(_ bytes:Data,_ expected:String)->Bool{
+        #if canImport(CryptoKit)
+        return SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()==expected
+        #else
+        return false
+        #endif
+    }
+    private static func extent(_ url:URL)throws->Int{
+        let r=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard r.isRegularFile==true,r.isSymbolicLink != true,let size=r.fileSize,size>0 else{throw Invalid.extent}
+        return size
+    }
+    private static func read(_ url:URL,limit:Int)throws->Data{
+        let size=try extent(url)
+        guard size<=limit else{throw Invalid.extent}
+        let d=try Data(contentsOf:url)
+        guard d.count==size else{throw Invalid.extent}
+        return d
+    }
+    private static func exactRead(_ f:FileHandle,offset:UInt64,length:Int)throws->Data{
+        guard (33...maximumPageBytes).contains(length) else{throw Invalid.extent}
+        try f.seek(toOffset:offset)
+        var data=Data(capacity:length)
+        while data.count<length{
+            guard let part=try f.read(upToCount:length-data.count),!part.isEmpty else{throw Invalid.extent}
+            data.append(part)
+        }
+        return data
+    }
+
+    /// Expected hashes are externally retained producer/independent verifier
+    /// pins, not checksum strings read from the untrusted candidate itself.
+    init(root:URL,source:V15RegionalRoadPack,expectedRevision:String,
+         expectedVerification:String,verify:((Data,String)->Bool)?=nil)throws{
+        let check=verify ?? Self.hash
+        guard V15RegionalRoadPack.digestOK(expectedRevision),
+              V15RegionalRoadPack.digestOK(expectedVerification) else{throw Invalid.identity}
+        let raw=try Self.read(root.appendingPathComponent("regional-face-pages.json"),limit:16*1024*1024)
+        let proof=try Self.read(root.appendingPathComponent("verification.json"),limit:65536)
+        guard check(raw,expectedRevision),check(proof,expectedVerification) else{throw Invalid.digest}
+        let m=try JSONDecoder().decode(Manifest.self,from:raw)
+        let v=try JSONDecoder().decode(Verification.self,from:proof)
+        guard m.schema=="nyc-v15-regional-face-pages.v1",m.status=="render-candidate-not-active",
+              m.sector==source.sector.rawValue,m.sourceRoadSHA256==source.revision,
+              m.sourceTerrainSHA256==V15RegionalRoadPack.terrainPin,
+              V15RegionalRoadPack.digestOK(m.sourceRoadVerificationSHA256),
+              m.vertexBytes==20,m.faceBytes==8,m.indexBytes==2,m.materialBytes==2,m.cellMeters==64,
+              m.cells.count==576,m.runtimeQualifiedCells.isEmpty,
+              v.schema=="nyc-v15-regional-face-verification.v1",v.status=="exact-render-bytes-verified",
+              v.sector==m.sector,v.sourceFaceSHA256==expectedRevision,v.sourceRoadSHA256==source.revision,
+              v.sourceTerrainSHA256==m.sourceTerrainSHA256,v.totals==m.totals,v.runtimeQualifiedCells.isEmpty
+        else{throw Invalid.identity}
+        let mat=try Self.read(root.appendingPathComponent("materials.json"),limit:8*1024*1024)
+        guard V15RegionalRoadPack.digestOK(m.materialTableSHA256),check(mat,m.materialTableSHA256),
+              try JSONDecoder().decode([V11MaterialDescriptor].self,from:mat)==source.materialTable
+        else{throw Invalid.digest}
+        var rows=[Key:Row](),receipts=[Key:Receipt]()
+        var next:UInt64=0
+        var triangles=0,vertices=0,contacts=0,bytes=0,oldBytes=0,pageCount=0,held=0
+        for r in m.cells{
+            let k=r.key
+            guard source.sector.contains(k),rows.updateValue(r,forKey:k)==nil,
+                  let original=source.sourceCell(k),r.status==original.status,
+                  r.sourceMeshSHA256==original.terrainSHA256,r.sourceCellSHA256==original.sourceSHA256
+            else{throw Invalid.identity}
+            if r.status=="review"{
+                guard r.reason==original.reason,r.pages==nil,r.triangles==nil,
+                      source.receipt(k)==nil else{throw Invalid.identity}
+                held+=1;continue
+            }
+            guard r.status=="classified-candidate",r.reason==nil,
+                  let originalReceipt=source.receipt(k),
+                  let terrain=r.sourceMeshSHA256,let world=r.sourceWorldGeometrySHA256,
+                  world==original.worldGeometrySHA256,V15RegionalRoadPack.digestOK(world),
+                  let n=r.triangles,n==originalReceipt.triangles,
+                  let c=r.contactCandidates,c==originalReceipt.contactCandidates,
+                  let list=r.pages,list.count==originalReceipt.pageCount,list.count==original.pages.count
+            else{throw Invalid.identity}
+            var cursor=0,kVertices=0,kBytes=0,kOld=0,request=0
+            for (i,p) in list.enumerated(){
+                let q=original.pages[i]
+                guard p.page==i,q.page==i,p.firstTriangle==cursor,q.firstTriangle==cursor,
+                      p.triangles==q.triangles,(1...16000).contains(p.triangles),
+                      (1...3*p.triangles).contains(p.vertices),p.vertices<=48000,
+                      p.bytes==32+p.vertices*20+p.triangles*16,p.bytes<=Self.maximumPageBytes,
+                      p.offset==next,p.request<=Self.maximumPageRequest,
+                      V15RegionalRoadPack.digestOK(p.sha256),
+                      p.sourceGeometrySHA256==q.geometrySHA256,
+                      p.sourceAttributeSHA256==q.attributeSHA256,
+                      p.sourceMaterialSHA256==q.materialSHA256
+                else{throw Invalid.identity}
+                next+=UInt64(p.bytes);cursor+=p.triangles;kVertices+=p.vertices
+                kBytes+=p.bytes;kOld+=p.triangles*86;request=max(request,p.request)
+            }
+            guard cursor==n,kVertices==r.vertices,kBytes==r.bytes,kOld==r.sourceBytes,
+                  kOld==originalReceipt.bytes else{throw Invalid.extent}
+            receipts[k] = .init(key:k,triangles:n,vertices:kVertices,contactCandidates:c,pageCount:list.count,
+                               payloadBytes:kBytes,sourceBytes:kOld,requestBytes:request,
+                               terrainSHA256:terrain,worldGeometrySHA256:world)
+            triangles+=n;vertices+=kVertices;contacts+=c;bytes+=kBytes;oldBytes+=kOld;pageCount+=list.count
+        }
+        let totals=["cells":receipts.count,"triangles":triangles,"contactCandidates":contacts,
+                    "vertices":vertices,"bytes":bytes,"sourceBytes":oldBytes,"pages":pageCount,"reviewCells":held]
+        guard totals.allSatisfy({m.totals[$0.key] ?? 0 == $0.value}),
+              m.totals.keys.allSatisfy({totals[$0] != nil}),
+              receipts.count==source.cellCount,triangles==source.triangleCount,
+              rows.count==576,next==m.byteCount,UInt64(bytes)==next else{throw Invalid.identity}
+        let payload=root.appendingPathComponent("pages.bin")
+        guard try Self.extent(payload)==bytes else{throw Invalid.extent}
+        self.payload=payload;self.rows=rows;self.receipts=receipts;self.check=check
+        sector=source.sector;revision=expectedRevision;sourceRevision=source.revision
+        materialTable=source.materialTable;cellCount=receipts.count;triangleCount=triangles
+        totalPayloadBytes=bytes;totalSourceBytes=oldBytes
+    }
+    func receipt(_ key:Key)->Receipt?{receipts[key]}
+    var keys:[Key]{receipts.keys.sorted{a,b in a.x==b.x ? a.z<b.z:a.x<b.x}}
+    /// Independent file handle per visit. Caller owns transactional staging;
+    /// no partial receipt escapes a failed read or callback.
+    @discardableResult
+    func stream(_ key:Key,budget:Int,consume:(V15FaceRoadPage)throws->Void)throws->Receipt?{
+        guard let row=rows[key],let pages=row.pages,let receipt=receipts[key] else{return nil}
+        guard budget>=receipt.requestBytes else{throw Invalid.budget}
+        let f=try FileHandle(forReadingFrom:payload)
+        defer{try? f.close()}
+        var n=0,k=0,b=0,c=0
+        for p in pages{
+            let raw=try Self.exactRead(f,offset:p.offset,length:p.bytes)
+            guard check(raw,p.sha256) else{throw Invalid.digest}
+            let page=try Self.decode(raw,key:key,index:p.page,triangles:p.triangles,vertices:p.vertices)
+            let expanded=page.expand()
+            guard check(expanded.positions,p.sourceGeometrySHA256),check(expanded.attributes,p.sourceAttributeSHA256),
+                  check(page.materials,p.sourceMaterialSHA256) else{throw Invalid.digest}
+            c+=try V15RegionalRoadPack.validate(geometry:expanded.positions,materials:page.materials,
+                                               attributes:expanded.attributes,triangles:page.triangles,table:materialTable)
+            n+=page.triangles;k+=page.vertexCount;b+=page.bytes
+            try consume(page)
+        }
+        guard n==receipt.triangles,k==receipt.vertices,b==receipt.renderBytes,c==receipt.contactCandidates
+        else{throw Invalid.identity}
+        return receipt
+    }
+
+    private struct VertexWords:Hashable{
+        let x,y,z,u,v:UInt32
+    }
+    static func decode(_ raw:Data,key:Key,index:Int,triangles:Int,vertices:Int)throws->V15FaceRoadPage{
+        guard key.valid,(0...16).contains(index),(1...16000).contains(triangles),
+              (1...min(48000,triangles*3)).contains(vertices),
+              raw.count==32+vertices*20+triangles*16,raw.count<=maximumPageBytes,
+              raw.prefix(8)==Data("NYCFC001".utf8) else{throw Invalid.extent}
+        return try raw.withUnsafeBytes{p in
+            func word(_ at:Int)->UInt32{UInt32(littleEndian:p.loadUnaligned(fromByteOffset:at,as:UInt32.self))}
+            func short(_ at:Int)->UInt16{UInt16(littleEndian:p.loadUnaligned(fromByteOffset:at,as:UInt16.self))}
+            guard Int32(bitPattern:word(8))==key.x,Int32(bitPattern:word(12))==key.z,
+                  word(16)==index,word(20)==triangles,word(24)==vertices,word(28)==0 else{throw Invalid.identity}
+            let endV=32+vertices*20,endI=endV+triangles*6,endF=endI+triangles*8
+            var used=Array(repeating:false,count:vertices)
+            var unique=Set<VertexWords>()
+            unique.reserveCapacity(vertices)
+            for i in 0..<vertices{
+                let at=32+i*20
+                let w=VertexWords(x:word(at),y:word(at+4),z:word(at+8),u:word(at+12),v:word(at+16))
+                let x=Float(bitPattern:w.x),y=Float(bitPattern:w.y),z=Float(bitPattern:w.z)
+                let u=Float(bitPattern:w.u),v=Float(bitPattern:w.v)
+                guard [x,y,z,u,v].allSatisfy(\.isFinite), (0...64).contains(x),(0...64).contains(z),
+                      abs(y)<=10000,abs(u)<=1e6,abs(v)<=1e6,unique.insert(w).inserted else{throw Invalid.geometry}
+            }
+            for i in 0..<(triangles*3){
+                let j=Int(short(endV+i*2))
+                guard j<vertices else{throw Invalid.geometry}
+                used[j]=true
+            }
+            guard used.allSatisfy({$0}) else{throw Invalid.geometry}
+            return .init(vertices:raw.subdata(in:32..<endV),indices:raw.subdata(in:endV..<endI),
+                         faces:raw.subdata(in:endI..<endF),materials:raw.subdata(in:endF..<raw.count),
+                         vertexCount:vertices,triangles:triangles)
+        }
+    }
+}

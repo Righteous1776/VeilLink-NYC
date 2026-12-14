@@ -49,7 +49,7 @@ var reasons=[String:Int]()
 for x in 0..<24{for z in 0..<24{
     if x==target.x && z==target.z{
         rows.append(["x":x,"z":z,"status":"classified-candidate","sourceMeshSHA256":digest,
-            "sourceCellSHA256":digest,"triangles":1,"contactTriangles":1,"sourceTriangles":1,
+            "sourceCellSHA256":digest,"geometrySHA256":digest,"triangles":1,"contactTriangles":1,"sourceTriangles":1,
             "pages":[["page":0,"firstTriangle":0,"triangles":1,"stem":"10_10_p0",
             "geometrySHA256":digest,"materialSHA256":digest,"attributeSHA256":digest]]])
     }else{

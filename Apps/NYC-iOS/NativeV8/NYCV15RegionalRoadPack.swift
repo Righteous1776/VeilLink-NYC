@@ -45,6 +45,15 @@ final class V15RegionalRoadPack {
         let triangles,contactCandidates,pageCount:Int
         let bytes,largestPageRequest:Int
     }
+    struct SourcePage:Equatable{
+        let page,firstTriangle,triangles:Int
+        let geometrySHA256,materialSHA256,attributeSHA256:String
+    }
+    struct SourceCell:Equatable{
+        let status:String
+        let reason,terrainSHA256,sourceSHA256,worldGeometrySHA256:String?
+        let pages:[SourcePage]
+    }
     private struct StaticIndex:Decodable{
         struct Materials:Decodable{
             let materials:[V11MaterialDescriptor]
@@ -64,7 +73,7 @@ final class V15RegionalRoadPack {
     private struct Row:Decodable{
         let x,z:Int
         let status:String
-        let reason,sourceMeshSHA256,sourceCellSHA256:String?
+        let reason,sourceMeshSHA256,sourceCellSHA256,geometrySHA256:String?
         let triangles,contactTriangles,sourceTriangles:Int?
         let pages:[PageRow]?
         var key:Key{.init(x:x,z:z)}
@@ -193,6 +202,18 @@ final class V15RegionalRoadPack {
     }
     var keys:[Key]{receipts.keys.sorted{a,b in a.x==b.x ? a.z<b.z:a.x<b.x}}
     func receipt(_ key:Key)->CellReceipt?{receipts[key]}
+    /// Original immutable manifest facts, including held rows. This is a
+    /// provenance query and does not read or install any geometry.
+    func sourceCell(_ key:Key)->SourceCell?{
+        guard let row=rows[key] else{return nil}
+        let pages=(row.pages ?? []).map{
+            SourcePage(page:$0.page,firstTriangle:$0.firstTriangle,triangles:$0.triangles,
+                       geometrySHA256:$0.geometrySHA256,materialSHA256:$0.materialSHA256,
+                       attributeSHA256:$0.attributeSHA256)
+        }
+        return .init(status:row.status,reason:row.reason,terrainSHA256:row.sourceMeshSHA256,
+                     sourceSHA256:row.sourceCellSHA256,worldGeometrySHA256:row.geometrySHA256,pages:pages)
+    }
     /// Only one uncompressed page is held internally. The callback must
     /// account for its own retained copies and discard the entire staged
     /// cell if any later page or final census fails.
