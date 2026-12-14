@@ -14,6 +14,10 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingOwner.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHUD.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceMotion.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift'
       - 'Tests/Native/AerospaceParkingMetalHarness/**'
       - 'Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingFrame.swift'
       - 'Tests/Native/AerospaceParkingFrameHarness/**'
@@ -59,7 +63,7 @@ jobs:
           python3 Tools/CI/test-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
       - name: Verify exact original geometry, fit and native material plan
         run: |
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingMetal.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingDraw.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingWorldRender.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingOwner.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHUD.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingFrame.swift Tests/Native/AerospaceParkingMetalHarness/main.swift -o /tmp/nyc-parking-metal
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceMotion.swift Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingMetal.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingDraw.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingWorldRender.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingOwner.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHUD.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingFrame.swift Tests/Native/AerospaceParkingMetalHarness/main.swift -o /tmp/nyc-parking-metal
           /tmp/nyc-parking-metal Build/NativeWorld/V15ParkingMetal
           swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15ExpandedWorldHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParking.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingHandoff.swift Apps/NYC-iOS/NativeV8/NYCV15AerospaceParkingFrame.swift Tests/Native/AerospaceParkingFrameHarness/main.swift -o /tmp/nyc-parking-frame
           /tmp/nyc-parking-frame Build/Envelope/asset-envelopes.json

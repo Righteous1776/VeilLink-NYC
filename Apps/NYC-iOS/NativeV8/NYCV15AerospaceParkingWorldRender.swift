@@ -92,10 +92,9 @@ final class V15ParkingWorldRenderLane {
     private var lastScope:UInt64?
     let completions:V15ParkingCompletionInbox<V15ParkingMetalCompletion>
     init(completions:V15ParkingCompletionInbox<V15ParkingMetalCompletion>){self.completions=completions}
-    private static let costs:[V15ParkingResidencyPlan.Cost]=[
-        .init(family:.service,bytes:13034476),.init(family:.passenger,bytes:11702924),
-        .init(family:.freighter,bytes:22429028),.init(family:.shuttle,bytes:17705444)
-    ]
+    private static let costs:[V15ParkingResidencyPlan.Cost]=V15ParkingFamily.allCases.compactMap{family in
+        V15ParkingMetalPack.sourceCensus[family].map{.init(family:family,bytes:$0.bytes)}
+    }
 
     func configure(root:URL,library:MTLLibrary,depth:MTLPixelFormat){
         self.root=root;self.library=library;self.depth=depth

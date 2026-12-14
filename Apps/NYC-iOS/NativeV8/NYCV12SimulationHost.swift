@@ -255,6 +255,7 @@ final class V12SimulationHost {
         for row in nearby where access.clearance.contains(row.id) &&
                                 access.confirmedVisible.contains(row.id){
             if let evidence=adapter.entry(frame,access,row),
+               let source=evidence.source,V15ParkingMetalPack.qualifiesSource(source),
                evidence.matches(row,current:current,frame:frame.tick){
                 receipts[row.id]=evidence
             }

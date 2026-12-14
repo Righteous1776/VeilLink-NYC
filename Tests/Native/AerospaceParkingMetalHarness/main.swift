@@ -184,3 +184,166 @@ do{
     fatalError("mismatched batch accepted")
 }catch V15ParkingOwnerSession.Fault.invalidAccess{}
 print("V15_PARKING_OWNER_COMPLETED_MEMBERSHIP PASS")
+
+
+// Cross-batch regression with all four real original source draw plans.
+// Positions, native-world and GPU completion outcomes below are explicit
+// synthetic fixtures. This is not a real primary-map or Metal pixel test.
+do{
+    let identities=models.compactMap{
+        V15ParkingMetalPack.sourceIdentity(asset:$0.asset,residentBytes:$0.plan.residentBytes+12)
+    }
+    check(identities.count==4 && Set(identities.map(\.family))==Set(V15ParkingFamily.allCases),"exact four source identities")
+    check(identities.reduce(0){$0+$1.triangles}==197470,"unchanged original triangles")
+    check(identities.reduce(0){$0+$1.residentBytes}==64871872,"unchanged original resident census")
+    let fixtures=V15ParkingFamily.allCases.enumerated().map{index,family in
+        V15ParkingSlot(id:"chain-\(index)",parcel:"fixture-map-\(index)",family:family,
+            cell:.init(x:40+index,z:40),
+            model:.init(x:Double((40+index)*64+16),y:2,z:2576),
+            access:.init(x:Double((40+index)*64+22),y:2,z:2576),
+            refreshSeconds:10,heading:0)
+    }
+    let catalog=V15ParkingCatalog(schema:1,worldRevision:revision,slots:fixtures)
+    let world=V15ParkingWorldEvidence(revision:revision,epoch:12,
+        expandedCells:Set(fixtures.map(\.cell)),admittedSlots:Set(fixtures.map(\.id)))
+    var owner=try V15ParkingOwnerSession(catalog:catalog,world:world)
+    let bridgeWorld=V15ParkingMobilityBridge.World(revision:revision,epoch:12)
+    var mobility=V10MobilityState()
+    mobility.request(.walk)
+    check(mobility.resolve(.walk,generation:mobility.generation,decision:.accept,heading:0),"chain walk")
+    var driver=V15FixedVehicleOwnerDriver()
+    var totalRides=0
+    for (index,slot) in fixtures.enumerated(){
+        let original=models.first{$0.asset.family==slot.family}!
+        let source=identities.first{$0.family==slot.family}!
+        let base=UInt64(100+index*300)
+        let seconds=Double(index*100)
+        let scope=UInt64(index+1)
+        let generation=owner.registry.display.first{$0.id==slot.id}!.generation
+        func access(_ tick:UInt64,_ time:Double,visible:Bool=true,clear:Bool=true)->V15ParkingOwnerAccess{
+            .init(world:world,scope:scope,tick:tick,gameSeconds:time,resident:[slot.cell],
+                  drawable:[slot.id],confirmedVisible:visible ? [slot.id]:[],
+                  clearance:clear ? [slot.id]:[],sharedHeadroom:source.residentBytes)
+        }
+        func visitor(_ tick:UInt64,_ time:Double)->V15ParkingVisitor{
+            .init(epoch:world.epoch,frame:tick,position:slot.access,onFoot:true,outdoors:true,gameSeconds:time)
+        }
+        func completed(_ tick:UInt64,full:Bool=true,gpu:Bool=true)throws->V15ParkingCompletedFrame?{
+            let selection=try V15ParkingDrawSelection.choose(display:owner.registry.display.filter{$0.id==slot.id},
+                assets:[original.asset],originX:slot.access.x,originZ:slot.access.z,budget:source.triangles)
+            check(selection.selected.count==1 && selection.triangles==source.triangles,"intact render plan")
+            let plan=try V15ParkingFramePlan.prepare(current:world,frame:tick,
+                display:selection.selected,assets:[original.asset],residentCells:[slot.cell],
+                visibleSlots:[slot.id],originX:slot.access.x,originZ:slot.access.z,
+                triangleBudget:source.triangles)
+            let opaque=original.plan.opaque.reduce(0){$0+$1.primitive.triangles}
+            let transparent=original.plan.transparent.reduce(0){$0+$1.primitive.triangles}
+            check(opaque+transparent==source.triangles,"real source plan accounting")
+            var accounting=V15ParkingFrameAccounting(plan:plan)
+            accounting.record(id:slot.id,triangles:opaque,transparentPass:false)
+            if full{accounting.record(id:slot.id,triangles:transparent,transparentPass:true)}
+            return accounting.completedFrame(current:world,actualFrame:tick,gpuCompleted:gpu,
+                visibleSlots:[slot.id],currentDisplay:owner.registry.display)
+        }
+        let initial=try owner.step(access:access(base,seconds),visitor:visitor(base,seconds),completions:[])
+        check(initial.hints.isEmpty,"new scope requires proof")
+        let missingPass=try completed(base+1,full:false)
+        let failedGPU=try completed(base+1,gpu:false)
+        check(missingPass==nil && failedGPU==nil,"partial or failed GPU cannot authorize")
+        let notShown=try owner.step(access:access(base+1,seconds+1),visitor:visitor(base+1,seconds+1),completions:[])
+        check(notShown.hints.isEmpty,"no fixture completion no hint")
+        let exact=try completed(base+2)!
+        let accepted=try owner.step(access:access(base+2,seconds+2),visitor:visitor(base+2,seconds+2),
+            completions:[],completedFrame:exact)
+        check(accepted.hints.count==1 && accepted.hints[0].id==slot.id,"source proof reaches exact slot")
+        let blocked=try owner.step(access:access(base+3,seconds+3,clear:false),visitor:visitor(base+3,seconds+3),completions:[])
+        check(blocked.hints.isEmpty,"current collision gate required")
+        let available=try owner.step(access:access(base+4,seconds+4),visitor:visitor(base+4,seconds+4),completions:[])
+        check(available.hints.count==1,"clearance returns")
+        let request=V15FixedVehicleRequest(scope:scope,presentationFrame:base+4,slotID:slot.id,
+            instanceGeneration:generation,mobilityGeneration:mobility.generation,observedAt:seconds+4)
+        let wrong=V15FixedVehicleSourceIdentity(family:slot.family,packSHA256:source.packSHA256,
+            sourceSHA256:source.sourceSHA256,indexSHA256:source.indexSHA256,
+            geometrySHA256:source.geometrySHA256,triangles:source.triangles-1,residentBytes:source.residentBytes)
+        check(!V15ParkingMetalPack.qualifiesSource(wrong),"reduced geometry not qualified")
+        let tooSmall=V15FixedVehicleSourceIdentity(family:slot.family,packSHA256:source.packSHA256,
+            sourceSHA256:source.sourceSHA256,indexSHA256:source.indexSHA256,
+            geometrySHA256:source.geometrySHA256,triangles:source.triangles,residentBytes:source.residentBytes-1)
+        check(!V15ParkingMetalPack.qualifiesSource(tooSmall),"reduced resource census not qualified")
+        let evidence=V15FixedVehicleSceneEvidence(world:bridgeWorld,parcel:slot.parcel,slotID:slot.id,
+            family:slot.family,generation:generation,frame:base+4,controllerRevision:revision,
+            sceneReady:true,controllerReady:true,entryClear:true,exitContractReady:true,source:source)
+        let prepared=V15FixedVehicleAdmission.prepare(request:request,scope:scope,now:seconds+4,
+            current:bridgeWorld,registry:owner.registry,visitor:visitor(base+4,seconds+4),
+            mobilityGeneration:mobility.generation,walking:true,passengerFree:true,evidence:evidence)!
+        let result=owner.transactRegistry{registry in
+            driver.begin(prepared,observer:slot.access,
+                claim:{try V15ParkingMobilityBridge.claim(registry:&registry,mobility:&mobility,
+                    entry:prepared.entry,visitor:visitor(base+4,seconds+4),current:bridgeWorld)},
+                attach:{drive in drive.source==source && drive.binding.family==slot.family},
+                rollback:{token in try V15ParkingMobilityBridge.rollback(registry:&registry,mobility:&mobility,owner:token,current:bridgeWorld)})
+        }
+        check(result == .started,"one source-bound owner")
+        let token=driver.drive!.owner
+        let occupied=V15FixedVehicleMapIndex.make(world:world,display:owner.registry.display,
+            tick:base+4,gameSeconds:seconds+4)!
+        check(occupied.markers.first{$0.id==slot.id}?.state == .occupied,"atlas observes claim")
+        check(owner.registry.nearby(visitor(base+4,seconds+4)).isEmpty,"occupied vehicle unavailable to pedestrians")
+        func live(_ tick:UInt64,_ asset:V15FixedVehicleSourceIdentity?)->V15FixedVehicleLiveEvidence{
+            .init(owner:token,scope:scope,frame:tick,controllerRevision:revision,sceneReady:true,source:asset)
+        }
+        check(driver.step(scope:scope,frame:base+5,seconds:0.1,owner:token,axes:.init(),
+            evidence:live(base+5,nil)) == .suspended,"active scene cannot omit original model")
+        check(driver.step(scope:scope,frame:base+6,seconds:0.1,owner:token,axes:.init(),
+            evidence:live(base+6,wrong)) == .suspended,"active scene cannot substitute source")
+        check(driver.step(scope:scope,frame:base+7,seconds:0.1,owner:token,axes:.init(),
+            evidence:live(base+7,source)) == .running,"matching source scene resumes")
+        for delta in 8...25{
+            let tick=base+UInt64(delta)
+            check(driver.step(scope:scope,frame:tick,seconds:0.1,owner:token,
+                axes:.init(x:0.2,positive:1),evidence:live(tick,source)) == .running,"game controller step")
+        }
+        check(driver.drive!.frame.distance>0,"dedicated game controller produced motion")
+        let moved=driver.drive!.frame.distance
+        let wrongSource=identities.first{$0.family != source.family}!
+        check(driver.step(scope:scope,frame:base+26,seconds:0.1,owner:token,axes:.init(positive:1),
+            evidence:live(base+26,wrongSource)) == .suspended,"cross-family source substitution rejected")
+        check(driver.drive!.frame.distance==moved,"suspended scene does not move")
+        _=driver.step(scope:scope,frame:base+27,seconds:0.1,owner:token,axes:.init(),evidence:live(base+27,source))
+        for delta in 28...180{
+            let tick=base+UInt64(delta)
+            _=driver.step(scope:scope,frame:tick,seconds:0.1,owner:token,
+                axes:.init(negative:1),evidence:live(tick,source))
+        }
+        check(driver.drive!.stopped,"abstract game controller stopped")
+        let witness=V15FixedVehicleReturnWitness(live:live(base+180,source),walkPose:slot.access,
+            gameSeconds:seconds+20,groundReady:true,collisionClear:true)
+        let returnRequest=V15FixedVehicleReturnRequest(owner:token,scope:scope,observedAt:seconds+20)
+        let finish=owner.transactRegistry{registry in
+            driver.finish(request:returnRequest,scope:scope,frame:base+180,now:seconds+20,
+                observer:slot.access,gameSeconds:seconds+20,witness:witness,
+                commit:{exit in try V15ParkingMobilityBridge.returnRide(registry:&registry,mobility:&mobility,exit:exit,current:bridgeWorld)},
+                detach:{_ in})
+        }
+        check(finish == .returned && mobility.externalOwner==nil,"owner returns to original point")
+        let waiting=V15FixedVehicleMapIndex.make(world:world,display:owner.registry.display,
+            tick:base+180,gameSeconds:seconds+20)!
+        check(waiting.markers.first{$0.id==slot.id}?.state == .refreshing,"atlas observes refresh")
+        let refreshed=try owner.step(access:access(base+181,seconds+30),visitor:visitor(base+181,seconds+30),completions:[])
+        check(refreshed.hints.isEmpty,"fresh instance needs fresh render")
+        let restored=owner.registry.display.first{$0.id==slot.id}!
+        check(restored.slot==slot && restored.generation==generation+1,"same fixed map point new instance")
+        let stale=try owner.step(access:access(base+182,seconds+31),visitor:visitor(base+182,seconds+31),
+            completions:[],completedFrame:exact)
+        check(stale.hints.isEmpty,"stale old instance GPU result")
+        let newCompletion=try completed(base+183)!
+        let final=try owner.step(access:access(base+183,seconds+32),visitor:visitor(base+183,seconds+32),
+            completions:[],completedFrame:newCompletion)
+        check(final.hints.first?.generation==generation+1,"new complete source proof")
+        totalRides+=1
+        print("V15_FIXED_SOURCE_CHAIN",slot.family.rawValue,"triangles=\(source.triangles)",
+              "resident=\(source.residentBytes)","fixtureRide=PASS")
+    }
+    check(totalRides==4 && !driver.active && mobility.externalOwner==nil,"four cross-batch fixture rides")
+    print("V15_FIXED_SOURCE_CHAIN PASS families=4 triangles=197470 resident=64871872 primaryMapAdmitted=false actualGPU=false")
+}

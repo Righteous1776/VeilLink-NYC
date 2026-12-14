@@ -8,6 +8,35 @@ enum V15ParkingMetalPack {
     static let receiptSHA="76245ff2b0ead2e9db2bc92953f5ee8b871c478f18a26113b9f09380cdb32849"
     static let packBudget=96*1024*1024
     static let modelBudget=32*1024*1024
+
+    /// Single census shared by the original renderer and the game
+    /// acquisition adapter. A new asset revision requires requalification.
+    struct Census:Equatable{
+        let triangles:Int
+        let bytes:Int
+    }
+    static let sourceCensus:[V15ParkingFamily:Census]=[
+        .service:.init(triangles:66584,bytes:13034476),
+        .passenger:.init(triangles:82286,bytes:11702924),
+        .freighter:.init(triangles:25660,bytes:22429028),
+        .shuttle:.init(triangles:22940,bytes:17705444)
+    ]
+
+    static func qualifiesSource(_ identity:V15FixedVehicleSourceIdentity)->Bool{
+        guard identity.valid,identity.packSHA256==receiptSHA,
+              identity.sourceSHA256==V15ParkingAssetEnvelope.pins[identity.family],
+              let census=sourceCensus[identity.family] else{return false}
+        return identity.triangles==census.triangles && identity.residentBytes==census.bytes
+    }
+
+    static func sourceIdentity(asset:V15ParkingAssetEnvelope.Asset,
+                               residentBytes:Int)->V15FixedVehicleSourceIdentity?{
+        guard asset.valid,let family=asset.family else{return nil}
+        let result=V15FixedVehicleSourceIdentity(family:family,packSHA256:receiptSHA,
+            sourceSHA256:asset.sourceSHA256,indexSHA256:asset.indexSHA256,
+            geometrySHA256:asset.geometrySHA256,triangles:asset.triangles,residentBytes:residentBytes)
+        return qualifiesSource(result) ? result:nil
+    }
     struct File:Decodable,Equatable {
         let path,sha256:String
         let bytes:Int
@@ -154,6 +183,7 @@ enum V15ParkingMetalPack {
             }
             let rootFit=try fit(candidate,asset:asset)
             let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:manifest,budget:modelBudget)
+            try require(sourceIdentity(asset:asset,residentBytes:plan.residentBytes+12) != nil,"source census")
             try require(plan.residentBytes+12<=packBudget-resident,"aggregate resident budget")
             resident+=plan.residentBytes+12
             models.append(.init(asset:asset,candidate:candidate,manifest:manifest,fit:rootFit,plan:plan))
@@ -174,6 +204,9 @@ enum V15ParkingMetalRenderer {
     struct Loaded {
         let asset:V15ParkingAssetEnvelope.Asset
         let renderer:V14VehicleCandidateRenderer
+        var sourceIdentity:V15FixedVehicleSourceIdentity?{
+            V15ParkingMetalPack.sourceIdentity(asset:asset,residentBytes:renderer.residentBytes)
+        }
     }
     /// The caller provides current shared-GPU headroom, not a new budget.
     /// Hold the staging reservation until the caller transfers ownership of

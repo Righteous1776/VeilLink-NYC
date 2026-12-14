@@ -118,6 +118,23 @@ struct V15FixedVehicleBinding:Equatable{
     }
 }
 
+/// Exact original model identity, carried through the game-controller
+/// session instead of substituting a lower-quality mesh on acquisition.
+/// The asset loader supplies pinned and independently verified values.
+struct V15FixedVehicleSourceIdentity:Equatable{
+    let family:V15ParkingFamily
+    let packSHA256:String
+    let sourceSHA256:String
+    let indexSHA256:String
+    let geometrySHA256:String
+    let triangles:Int
+    let residentBytes:Int
+    var valid:Bool{
+        [packSHA256,sourceSHA256,indexSHA256,geometrySHA256].allSatisfy(V15ParkingCatalog.validDigest) &&
+        (1...1_000_000).contains(triangles) && (1...33_554_444).contains(residentBytes)
+    }
+}
+
 /// Scene-owner evidence is separate from a catalog or a render model.
 /// This receipt is never synthesized from a wheel selection or model import.
 struct V15FixedVehicleSceneEvidence:Equatable{
@@ -129,6 +146,7 @@ struct V15FixedVehicleSceneEvidence:Equatable{
     let frame:UInt64
     let controllerRevision:String
     let sceneReady,controllerReady,entryClear,exitContractReady:Bool
+    var source:V15FixedVehicleSourceIdentity?=nil
 
     var valid:Bool{
         world.valid && V15ParkingCatalog.validID(parcel) &&
@@ -136,6 +154,7 @@ struct V15FixedVehicleSceneEvidence:Equatable{
         generation>0 && frame>0 &&
         V15ParkingCatalog.validDigest(controllerRevision) &&
         sceneReady && controllerReady && entryClear && exitContractReady &&
+        (source.map{$0.valid && $0.family==family} ?? true) &&
         V15FixedVehicleBinding.resolve(family) != nil
     }
     func matches(_ row:V15ParkingDisplay,current:V15ParkingMobilityBridge.World,
@@ -288,6 +307,7 @@ struct V15FixedVehicleDriveSession{
     let slot:V15ParkingSlot
     let binding:V15FixedVehicleBinding
     let controllerRevision:String
+    let source:V15FixedVehicleSourceIdentity?
     private(set) var motion:V15AerospaceMotion
     private(set) var lastFrame:UInt64
     private(set) var paused=true
@@ -305,6 +325,7 @@ struct V15FixedVehicleDriveSession{
         slot=prepared.slot.slot
         binding=prepared.binding
         controllerRevision=prepared.evidence.controllerRevision
+        source=prepared.evidence.source
         lastFrame=prepared.entry.frame
         motion=V15AerospaceMotion(ride:binding.controller)
     }
@@ -359,10 +380,12 @@ struct V15FixedVehicleLiveEvidence:Equatable{
     let frame:UInt64
     let controllerRevision:String
     let sceneReady:Bool
+    var source:V15FixedVehicleSourceIdentity?=nil
 
     func matches(_ drive:V15FixedVehicleDriveSession,scope:UInt64,frame:UInt64)->Bool{
         owner.valid && owner==drive.owner && self.scope==scope && scope>0 &&
         self.frame==frame && frame>0 && controllerRevision==drive.controllerRevision &&
+        source==drive.source && (source.map{$0.valid && $0.family==drive.slot.family} ?? true) &&
         sceneReady
     }
 }
