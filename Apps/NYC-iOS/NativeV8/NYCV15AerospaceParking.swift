@@ -159,6 +159,7 @@ struct V15ParkingRegistry {
         var availability:V15ParkingAvailability = .parked
         var generation:UInt64=1
         var rendered:V15ParkingRendered?
+        var presentationFloor:UInt64=0
     }
     private let catalog:V15ParkingCatalog
     private var world:V15ParkingWorldEvidence?
@@ -219,7 +220,7 @@ struct V15ParkingRegistry {
               sample.frame>0,sample.originalModel else{throw V15ParkingFault.staleObservation}
         guard var state=states[sample.slotID] else{throw V15ParkingFault.unknownSlot}
         guard case .parked=state.availability,state.generation==sample.generation,
-              sample.frame>(state.rendered?.frame ?? 0) else{throw V15ParkingFault.staleObservation}
+              sample.frame>state.presentationFloor,sample.frame>(state.rendered?.frame ?? 0) else{throw V15ParkingFault.staleObservation}
         state.rendered=sample
         states[sample.slotID]=state
     }
@@ -228,12 +229,16 @@ struct V15ParkingRegistry {
     /// contextual interactions. This does not change ownership or refresh.
     mutating func retainPresentation(visible:Set<String>,throughFrame:UInt64) {
         for id in states.keys.sorted() {
-            guard var state=states[id],let sample=state.rendered else{continue}
-            if !visible.contains(id) || sample.frame>throughFrame ||
-                throughFrame-sample.frame>120 {
+            guard var state=states[id] else{continue}
+            if !visible.contains(id) {
+                state.presentationFloor=max(state.presentationFloor,throughFrame)
                 state.rendered=nil
-                states[id]=state
+            }else if let sample=state.rendered,
+                     sample.frame>throughFrame || throughFrame-sample.frame>120 {
+                state.presentationFloor=max(state.presentationFloor,throughFrame)
+                state.rendered=nil
             }
+            states[id]=state
         }
     }
 
