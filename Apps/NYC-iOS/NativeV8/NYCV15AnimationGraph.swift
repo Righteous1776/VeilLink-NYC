@@ -205,6 +205,7 @@ struct V15AnimationEventGate{
     private var seen=Set<V15AnimationEvent>()
     private var serial:UInt64=0
     private var cycle:UInt64=0
+    private var clip:String?
     mutating func open(_ next:UInt64)->Bool{
         guard next>scope else{return false}
         scope=next
@@ -212,22 +213,25 @@ struct V15AnimationEventGate{
         serial=0
         cycle=0
         seen=[]
+        clip=nil
         return true
     }
     mutating func accept(_ events:[V15AnimationEvent],scope expected:UInt64,frame next:UInt64,eligible:Bool)->[V15AnimationEvent]{
         guard expected==scope,scope>0,next>frame,events.count<=96 else{return []}
         frame=next
-        guard eligible else{return []}
         var output=[V15AnimationEvent]()
         for event in events{
             guard event.serial>0,V15AnimationSpec.token(event.clip),V15AnimationSpec.token(event.marker),
                   event.serial>serial || (event.serial==serial && event.cycle>=cycle)
             else{continue}
             if event.serial != serial || event.cycle != cycle{
-                serial=event.serial;cycle=event.cycle;seen=[]
+                if event.serial==serial,clip != event.clip{continue}
+                serial=event.serial;cycle=event.cycle;clip=event.clip;seen=[]
             }
-            guard seen.count<16,seen.insert(event).inserted else{continue}
-            output.append(event)
+            guard clip==event.clip,seen.count<16,seen.insert(event).inserted else{continue}
+            // Consume blocked events too: reissuing one in a later qualified
+            // frame must not replay an interaction from a hidden scene.
+            if eligible{output.append(event)}
         }
         return output
     }
