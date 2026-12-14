@@ -1,0 +1,73 @@
+name: V15 expanded street overlay reuse audit (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_expanded_overlay_reuse.py'
+      - 'Tools/WorldCompiler/test_v15_expanded_overlay_reuse.py'
+      - '.github/workflows/v15-expanded-overlay-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/WorldCompiler/test_v15_expanded_overlay_reuse.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-runtime-reader-candidate
+          run-id: 49195818587
+          github-token: ${{ github.token }}
+          path: Build/ExpandedOverlayInputs/Expanded
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-facade-ownership
+          run-id: 49207333830
+          github-token: ${{ github.token }}
+          path: Build/ExpandedOverlayInputs/Ownership
+      - name: Retrieve pinned frozen manifests and source receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, pathlib, shutil, subprocess, zipfile
+          root=pathlib.Path("Build/ExpandedOverlayInputs")
+          shutil.copyfile(root/"Expanded/world-handoff.json",root/"world-handoff.json")
+          shutil.copyfile(root/"Ownership/ownership.json",root/"expanded-ownership.json")
+          archives=[
+              (16417170825,"51c2c70fb53f1d2be8e22ab2fc97963a1c4d261327cd15303b644a3858c4ec71",
+               {"ownership.json":"frozen-ownership.json"}),
+              (16417388430,"53cee083d61ef569e52c3c74eedc9b0a779422c5cdce6a3ae30482308346d0fe",
+               {x:x for x in ("alignment.json","furniture-edits.json","tree-edits.json","paint-admission.json")}),
+              (16613458411,"7faea77c6b8d60ff27c3f28090fc49fae41d49a928596d75498032448acffea1",{"street-mesh.json":"street-mesh.json"}),
+              (16613549091,"319c3f8644178bd98e0e62ed540c0380588c491c4be851a4fa6917d274c752f1",{"trees.json":"trees.json"}),
+              (16619655511,"da0541c9f393152b69cd2850e81d6f09e4832b8fc954240285fab633e32a3f85",{"lamps.json":"lamps.json"}),
+          ]
+          for ident,digest,files in archives:
+              path=root/f"{ident}.zip"
+              with path.open("wb") as f:
+                  subprocess.run(["gh","api",f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{ident}/zip"],stdout=f,check=True)
+              with path.open("rb") as f:
+                  if hashlib.file_digest(f,"sha256").hexdigest()!=digest:
+                      raise ValueError(f"archive digest {ident}")
+              with zipfile.ZipFile(path) as z:
+                  for source,target in files.items():
+                      entries=[i for i in z.infolist() if i.filename==source]
+                      if len(entries)!=1 or not 0<entries[0].file_size<=8*1024*1024:
+                          raise ValueError(source)
+                      with z.open(entries[0]) as a,(root/target).open("xb") as b:
+                          shutil.copyfileobj(a,b)
+              path.unlink()
+          PY
+      - run: python3 Tools/WorldCompiler/audit_v15_expanded_overlay_reuse.py Build/ExpandedOverlayInputs Build/ExpandedOverlayEvidence/audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-overlay-reuse-audit
+          path: Build/ExpandedOverlayEvidence/
+          if-no-files-found: error
+          retention-days: 14
