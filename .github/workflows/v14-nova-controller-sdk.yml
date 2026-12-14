@@ -11,6 +11,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
       - 'Tools/CI/verify-v15-road-bundle.py'
+      - 'Tools/CI/verify-v15-parking-bundle.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift'
       - 'Tests/Native/CheckpointV3Harness/**'
@@ -69,6 +70,16 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           merge-multiple: true
           path: Build/NativeWorld/V15AerospaceExhibits
+      - name: Stage verified original parking Metal candidate
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16711543698
+          run-id: 49200458421
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld/V15ParkingMetal
+      - name: Verify staged parking Metal inventory
+        run: python3 Tools/CI/verify-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
       - name: Reuse qualified V15 road runtime artifact when retained
         id: road-runtime
         continue-on-error: true
@@ -95,6 +106,8 @@ jobs:
         run: |
           python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospacePreview
           python3 Tools/CI/verify-v15-aerospace-preview.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15AerospaceExhibits exhibits
+      - name: Verify actual simulator app parking resource membership
+        run: python3 Tools/CI/verify-v15-parking-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15ParkingMetal
       - name: Verify actual simulator app resource membership
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
