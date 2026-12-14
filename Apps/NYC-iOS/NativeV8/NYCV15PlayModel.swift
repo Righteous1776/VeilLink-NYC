@@ -8,6 +8,8 @@ final class V15PlayModel: ObservableObject {
     @Published private(set) var recoveryProposal:V15PlayRecoveryProposal?
     private var recoveryContext:(V15PlayCatalog,V15PlayStore)?
     private var runtime: V15PlayRuntime?
+    private var feedbackGate=V15PlayFeedbackGate()
+    @Published private(set) var feedback:V15PlayFeedback?
     private var attempted = false
     var catalog: V15PlayCatalog? {
         runtime?.catalog
@@ -59,6 +61,9 @@ final class V15PlayModel: ObservableObject {
         do {
             if let event = try runtime.observe(sample, paused: paused, blocked: blocked) {
                 publish(event, runtime: runtime)
+                let now=ProcessInfo.processInfo.systemUptime
+                let value=V15PlayFeedback(event:event,epoch:sample.epoch,frame:sample.frame,revision:runtime.profile.revision,observedAt:now)
+                if feedbackGate.offer(value,scope:sample.epoch,now:now){feedback=feedbackGate.current}
                 return event
             }
         } catch {
@@ -80,6 +85,10 @@ final class V15PlayModel: ObservableObject {
     }
 
     private func publish(_ event: V15PlayEvent, runtime: V15PlayRuntime) {
+        switch event{
+        case .tourStarted,.replayStarted,.tourCancelled,.tourSuspended,.tourResumed:clearFeedback()
+        default:break
+        }
         snapshot = runtime.snapshot
         notice = event
         error = nil
@@ -117,6 +126,10 @@ final class V15PlayModel: ObservableObject {
         catch{self.error=(error as? V15PlayError) ?? .protectedSave}
     }
     func clearNotice() { notice = nil }
+    func clearFeedback(){feedbackGate.clear();feedback=nil}
+    func visibleFeedback(now:Double,scope:UInt64,eligible:Bool)->V15PlayFeedback?{
+        feedbackGate.visible(now:now,scope:scope,eligible:eligible)
+    }
 }
 
 enum V15PlayCopy {
