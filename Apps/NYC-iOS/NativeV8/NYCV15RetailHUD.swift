@@ -74,6 +74,7 @@ struct V15RetailPackageIcon:View{
     }
 }
 struct V15RetailQuantityControl:View{
+    let productID:String
     let quantity:Int
     let canAdd:Bool
     let canRemove:Bool
@@ -88,6 +89,7 @@ struct V15RetailQuantityControl:View{
             }
             .disabled(!canRemove)
             .accessibilityLabel(chinese ? "减少数量":"Remove one")
+            .accessibilityIdentifier("nyc.v15.retail.remove."+productID)
             Text("\(quantity)").font(.subheadline.monospacedDigit())
                 .frame(minWidth:18)
             Button(action:add){
@@ -96,6 +98,7 @@ struct V15RetailQuantityControl:View{
             }
             .disabled(!canAdd)
             .accessibilityLabel(chinese ? "增加数量":"Add one")
+            .accessibilityIdentifier("nyc.v15.retail.add."+productID)
         }
         .buttonStyle(.plain)
         .foregroundColor(.mint)
