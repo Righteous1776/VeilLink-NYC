@@ -79,9 +79,32 @@ final class V15WalkerFamily{
     static let budget=24*1024*1024
     let variants:[Int:V15WalkerAsset]
     let bytes:Int
+    let rigAvailability:V15AnimationAvailability?
     init(device:MTLDevice,root:URL)throws{
         let manifest=try JSONDecoder().decode(V15WalkerCatalogue.self,from:V15WalkerAsset.read(root.appendingPathComponent("WALKER.json"),cap:256*1024))
         guard manifest.valid else{throw V8PackError.invalid("walker catalogue")}
+        let rigURL=root.appendingPathComponent("RIG.json")
+        if FileManager.default.fileExists(atPath:rigURL.path){
+            let rig=try JSONDecoder().decode(V15RigManifest.self,
+                from:V15WalkerAsset.read(rigURL,cap:2*1024*1024))
+            let compatible=try V15WalkerRigCompatibility(catalogue:manifest,manifest:rig).validate()
+            // Keep the original GPU palettes in use. The local pose sidecar
+            // is validated at import, never decoded on the draw path.
+            for row in rig.records{
+                let data=try V15WalkerAsset.read(root.appendingPathComponent(row.localSamples.path),
+                    cap:V15WalkerAsset.maximumPayload)
+                guard data.count==row.localSamples.bytes,
+                      SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==row.localSamples.sha256
+                else{throw V8PackError.invalid("walker local rig digest")}
+            }
+            rigAvailability=compatible
+            print("V15_WALKER_RIG_COMPATIBILITY",compatible.bound.map{$0.role.rawValue},
+                "missing",compatible.missing.map{$0.rawValue})
+        }else{
+            // Previously qualified legacy pack remains usable, without
+            // claiming new cross-rig or authored-clip support.
+            rigAvailability=nil
+        }
         let gpu=root.appendingPathComponent("GPU")
         let textures=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:V15WalkerAsset.read(gpu.appendingPathComponent("GPU_TEXTURE_MANIFEST.json"),cap:2*1024*1024))
         try V14GPUTexture.validate(textures)
