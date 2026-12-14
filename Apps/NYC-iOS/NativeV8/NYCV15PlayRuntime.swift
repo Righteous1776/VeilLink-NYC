@@ -3,6 +3,8 @@ import Foundation
 enum V15PlayEvent: Equatable {
     case tourStarted
     case tourCancelled
+    case tourSuspended
+    case tourResumed
     case stopReached(Int)
     case tourCompleted(Int)
     case retailPurchased(Int)
@@ -39,6 +41,8 @@ struct V15PlaySnapshot: Equatable {
         return progress.next
     }
 
+    var isSuspended:Bool { profile.isTourSuspended }
+    var mapStops:[V15PlayStop] { isSuspended ? []:stops }
     var nextLandmark: V15PlayLandmark? {
         guard let tour, let index = activeIndex else { return nil }
         return tour.landmarks[index]
@@ -79,6 +83,7 @@ final class V15PlayRuntime {
     private func commit(_ proposed: V15PlayProfile) throws {
         var next = proposed
         next.activeDefinition=next.activity.active.flatMap{catalog.activities[$0.id]}
+        if next.activity.active==nil{next.tourSuspended=nil}
         next.catalogSignature=catalog.signature
         guard next != profile else { return }
         guard profile.revision < 1_000_000_000 else { throw V15PlayError.revisionLimit }
@@ -109,18 +114,29 @@ final class V15PlayRuntime {
         return .tourCancelled
     }
 
+    func setTourSuspended(_ suspended:Bool)throws->V15PlayEvent{
+        guard profile.activity.active != nil,profile.isTourSuspended != suspended else{throw V15PlayError.unavailable}
+        var next=profile
+        next.tourSuspended=suspended ? true:nil
+        try commit(next)
+        return suspended ? .tourSuspended:.tourResumed
+    }
+
     // Qualified GPU receipts originate in NYCV8PreviewModel.publishInterior.
     // Input alone cannot create a visit. Do not consume a city receipt while
     // paused, in another domain, in a vehicle or outside the bounded site.
     func observe(_ sample: V13VisitSample,
                  paused: Bool, blocked: Bool) throws -> V15PlayEvent? {
-        guard !paused, !blocked, sample.epoch > closedEpoch,
+        guard sample.epoch > closedEpoch,
               sample.epoch > 0, sample.frame > 0 else { return nil }
         guard sample.epoch > lastEpoch ||
                 (sample.epoch == lastEpoch && sample.frame > lastFrame) else { return nil }
         lastEpoch = sample.epoch
         lastFrame = sample.frame
-        guard sample.ground, sample.mode == "walk", abs(sample.speed) <= 1,
+        // Consume high-water marks even while blocked or suspended so a
+        // replay of those frames cannot progress a newly resumed route.
+        guard !paused,!blocked,!profile.isTourSuspended,
+              sample.ground, sample.mode == "walk", abs(sample.speed) <= 1,
               let target = snapshot.nextLandmark,
               hypot(sample.x - target.x, sample.z - target.z) <= 35 else { return nil }
         var engine = try V15ActivityEngine(catalog: catalog.activities, state: profile.activity)
