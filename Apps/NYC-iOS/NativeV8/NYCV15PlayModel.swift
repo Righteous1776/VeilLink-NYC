@@ -5,6 +5,8 @@ final class V15PlayModel: ObservableObject {
     @Published private(set) var snapshot: V15PlaySnapshot?
     @Published private(set) var notice: V15PlayEvent?
     @Published private(set) var error: V15PlayError?
+    @Published private(set) var recoveryProposal:V15PlayRecoveryProposal?
+    private var recoveryContext:(V15PlayCatalog,V15PlayStore)?
     private var runtime: V15PlayRuntime?
     private var attempted = false
     var catalog: V15PlayCatalog? {
@@ -22,11 +24,33 @@ final class V15PlayModel: ObservableObject {
             }
             let url = root.appendingPathComponent("NYC-Player", isDirectory: true)
                 .appendingPathComponent("CityPlay-v1.json")
-            runtime = try V15PlayRuntime(catalog: catalog, store: .init(url: url))
+            let store=V15PlayStore(url:url)
+            do {runtime=try V15PlayRuntime(catalog:catalog,store:store)}
+            catch V15PlayError.incompatibleActivity {
+                recoveryProposal=try store.prepareRecovery(catalog:catalog)
+                recoveryContext=(catalog,store)
+                throw V15PlayError.incompatibleActivity
+            }
             snapshot = runtime?.snapshot
             error = nil
         } catch {
             self.error = (error as? V15PlayError) ?? .protectedSave
+        }
+    }
+
+    func confirmRecovery(){
+        guard runtime==nil,let proposal=recoveryProposal,let (catalog,store)=recoveryContext else{return}
+        do{
+            _=try store.recover(proposal,catalog:catalog)
+            let restored=try V15PlayRuntime(catalog:catalog,store:store)
+            runtime=restored
+            recoveryProposal=nil
+            recoveryContext=nil
+            publish(.tourCancelled,runtime:restored)
+        }catch{
+            self.error=(error as? V15PlayError) ?? .protectedSave
+            // Never silently replace the proposal if the file changed.
+            recoveryProposal=nil;recoveryContext=nil
         }
     }
 
