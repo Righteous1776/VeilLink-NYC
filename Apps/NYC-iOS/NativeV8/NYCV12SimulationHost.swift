@@ -149,7 +149,7 @@ final class V12SimulationHost {
               access.tick==frame.tick,access.world==owner.world,
               access.valid,physicsError==nil else{
             owner.suspend();parkingOwner=owner
-            parkingCompletions.discardThrough(frame:frame.tick);return
+            parkingCompletions.discardThrough(scope:epoch,frame:frame.tick);return
         }
         let completed=parkingCompletions.take(scope:epoch)?.completedFrame(current:access.world,
             visibleSlots:access.confirmedVisible,currentDisplay:owner.registry.display)
@@ -165,7 +165,7 @@ final class V12SimulationHost {
             parkingOwner=owner
         }catch{
             owner.suspend();parkingOwner=owner
-            parkingCompletions.discardThrough(frame:frame.tick)
+            parkingCompletions.discardThrough(scope:epoch,frame:frame.tick)
             model.journal.record("v15Parking","owner rejected scene context: "+String(describing:error))
         }
     }
