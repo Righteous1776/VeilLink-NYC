@@ -1436,6 +1436,17 @@ private struct NYCV8SessionScreen: View {
                         }}}
                 }
                 Spacer(minLength:0)
+                if cityPlay.feedback != nil && !paused && !photoMode && !environmentOpen && !rideWheel.open && !model.retiring {
+                    TimelineView(.animation(minimumInterval:1.0/30.0,paused:false)){_ in
+                        let now=ProcessInfo.processInfo.systemUptime
+                        if let feedback=cityPlay.visibleFeedback(now:now,scope:model.journal.scope(),eligible:true){
+                            V15PlayFeedbackHUD(feedback:feedback,now:now,chinese:language == .simplifiedChinese)
+                        }
+                    }.task(id:cityPlay.feedback?.revision){
+                        try? await Task.sleep(nanoseconds:3_000_000_000)
+                        if !Task.isCancelled{cityPlay.clearFeedback()}
+                    }
+                }
                 if model.parkingHUDObservation != nil && walking && !paused && !photoMode &&
                     !environmentOpen && !rideWheel.open && model.pavilionMapState==nil &&
                     !model.passengerView.aboard && model.requestedMode==nil {
@@ -1541,6 +1552,10 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:map.ready){ready in if ready && V12RuntimeComposition.candidateEnabled{cityPlay.configure(landmarks:map.landmarks)}}
         .onReceive(model.controllerPoll){_ in pollGameController()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
+        .onChange(of:paused){value in if value{cityPlay.clearFeedback()}}
+        .onChange(of:photoMode){value in if value{cityPlay.clearFeedback()}}
+        .onChange(of:environmentOpen){value in if value{cityPlay.clearFeedback()}}
+        .onChange(of:rideWheel.open){value in if value{cityPlay.clearFeedback()}}
         .onChange(of:model.qualifiedVisit){sample in
             if !paused,let sample{
                 let pair=model.qualifiedRideEvidence
