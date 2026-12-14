@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - name: Create fixture-only native resource directory before XcodeGen
+        run: mkdir -p Build/NativeWorld
       - run: xcodegen generate --spec project.yml
       - name: Real activity panel lifecycle (isolated synthetic arrival fixtures)
         run: |
