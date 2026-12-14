@@ -8,6 +8,9 @@ struct V15PlayProfile: Codable, Equatable {
     // Exact ordered points and reward of the active route. Optional for
     // legacy profiles; never infer equivalence after a catalog change.
     var activeDefinition:V15ActivityDefinition?=nil
+    // Optional for old saves; absence is an active, unsuspended route.
+    var tourSuspended:Bool?=nil
+    var isTourSuspended:Bool{tourSuspended==true}
     var lifetimeEarned = 0
     var lifetimeSpent = 0
     var visits = 0
@@ -31,7 +34,8 @@ struct V15PlayProfile: Codable, Equatable {
         (0...1_000_000).contains(lifetimeSpent) &&
         lifetimeSpent <= lifetimeEarned &&
         lifetimeEarned - lifetimeSpent == activity.credits &&
-        (0...10000).contains(visits) && retailValid && lodgingClaimsValid && activeDefinitionValid
+        (0...10000).contains(visits) && retailValid && lodgingClaimsValid && activeDefinitionValid &&
+        (!isTourSuspended || activity.active != nil)
     }
 
     private var activeDefinitionValid:Bool{
@@ -76,7 +80,7 @@ struct V15PlayProfile: Codable, Equatable {
                 guard catalogSignature==catalog.signature else{throw V15PlayError.incompatibleActivity}
             }
             next.activeDefinition=definition
-        }else{next.activeDefinition=nil}
+        }else{next.activeDefinition=nil;next.tourSuspended=nil}
         next.catalogSignature=catalog.signature
         guard next.compatible(with:catalog) else{throw V15PlayError.incompatibleActivity}
         return next
@@ -144,6 +148,7 @@ final class V15PlayStore {
         var next=original
         next.activity.active=nil
         next.activeDefinition=nil
+        next.tourSuspended=nil
         next.catalogSignature=catalog.signature
         next.revision+=1
         guard next.compatible(with:catalog) else{throw V15PlayError.invalidProfile}
