@@ -108,7 +108,7 @@ int main(){
     assert(nyc_world_restore_observer(gt.get(),16,16));
     assert(nyc_world_drive_family(gt.get())==NYC_FLEET_SEDAN);
     // A nearby entry probe must not teleport or change the active family.
-    for(const uint32_t family:{uint32_t(NYC_FLEET_GT),uint32_t(NYC_FLEET_FORMULA)}){
+    for(uint32_t family=NYC_FLEET_GT;family<=NYC_FLEET_PICKUP;++family){
         auto car=fixture();
         auto pos=nyc_world_stats(car.get());
         assert(nyc_world_enter_drive_family(car.get(),family,pos.x+2,pos.z,.4,0)==NYC_DRIVE_CLEAR);
@@ -134,10 +134,10 @@ int main(){
         assert(nyc_world_enter_drive_family(car.get(),family,stopped.x,stopped.z,.4,1)==NYC_DRIVE_CLEAR);
         assert(nyc_world_drive_family(car.get())==family);
     }
-    std::cout<<"V15_FLEET_PLAYER_ENTRY PASS two source-qualified families; probe, transfer, exit, occupancy and re-entry\n";
+    std::cout<<"V15_FLEET_PLAYER_ENTRY PASS five nondefault native profiles; probe, transfer, exit, occupancy and re-entry\n";
     // Same-build save/restore for each qualified authored family. The
     // destination is a fresh world with its observer already restored.
-    for(uint32_t family=NYC_FLEET_GT;family<=NYC_FLEET_FORMULA;++family){
+    for(uint32_t family=NYC_FLEET_GT;family<=NYC_FLEET_PICKUP;++family){
         auto origin=fixture(),target=fixture();
         assert(nyc_world_select_drive_family(origin.get(),family,1)==NYC_DRIVE_CLEAR);
         step(origin.get(),90,0,.6);
@@ -172,7 +172,7 @@ int main(){
         step(target.get(),1,0,0);
         assert(nyc_world_drive_family(target.get())==family);
     }
-    std::cout<<"V15 ROAD FAMILY CHECKPOINT PASS four native families, atomic probe/reject/commit\n";
+    std::cout<<"V15 ROAD FAMILY CHECKPOINT PASS five nondefault native profiles, atomic probe/reject/commit\n";
     // Shared oriented footprint: six family profiles, exact side/nose
     // clearance, rotation, non-mutating placement, forward/reverse contacts.
     for(uint32_t family=0;family<6;++family){

@@ -71,3 +71,121 @@ enum V15RoadResidency {
                      minimumLogicalAllowance:Swift.max(load,frame))
     }
 }
+
+
+/// Bounded read-only bundle index shared by the production Metal loader
+/// and the portable real-asset regression. No permission to admit pickup.
+enum V15RoadPackInventory {
+    enum Fault:Error{case invalid(String)}
+    struct File:Decodable {
+        let path,sha256:String
+        let bytes:Int
+    }
+    struct Row:Decodable {
+        let family:UInt32
+        let asset:String
+        let lod:Int
+        let sourceSHA256:String
+        let index,geometry,textureManifest:File
+    }
+    struct Receipt:Decodable {
+        let schema,conversionRun,bindingRun:Int
+        let sourceCommit:String
+        let rows:[Row]
+    }
+    static let sourcePins:[UInt32:(String,String)]=[
+        1:("electric-gt","0a6ae1eb931161d7310bfaebaa1bab22948d28a3cdcdbb162e9917946440b837"),
+        2:("muscle-car","b6be8eecc7b9ca2984af4d3393955e74fc2a9ed98f9ac6201a57eab9f2d9da39"),
+        3:("supercar","9278523285d0eca3f14025ed2ca4108474803313ff90dfbf7ce63a3c2c8cf5e1"),
+        4:("formula-car","a5afc0c2888a2a1f9f6b9324448362896157172e1c6f2b9fb3c57e00425818ed")
+    ]
+
+    static var qualifiedMask:UInt32{sourcePins.keys.reduce(0){$0 | (1<<$1)}}
+    static func require(_ value:Bool,_ label:String)throws{
+        if !value{throw Fault.invalid(label)}
+    }
+    static func directory(_ url:URL)throws{
+        let info=try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        try require(info.isDirectory==true && info.isSymbolicLink != true,"road directory identity")
+    }
+    static func regular(_ url:URL,cap:Int,expected:Int?=nil)throws->Int{
+        let meta=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard meta.isRegularFile==true,meta.isSymbolicLink != true,
+              let bytes=meta.fileSize,bytes>0,bytes<=cap else{
+            throw Fault.invalid("road file extent")
+        }
+        try require(expected.map{$0==bytes} ?? true,"road receipt extent")
+        return bytes
+    }
+    static func hex(_ hash:String)->Bool{
+        hash.utf8.count==64 && hash.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
+    static func read(_ root:URL,_ file:File,expected:String,cap:Int,digest:(Data)->String)throws->Data{
+        try require(file.path==expected && hex(file.sha256),"road file identity")
+        let url=root.appendingPathComponent(expected)
+        _ = try regular(url,cap:cap,expected:file.bytes)
+        let data=try Data(contentsOf:url,options:.mappedIfSafe)
+        try require(data.count==file.bytes && digest(data)==file.sha256,"road file digest")
+        return data
+    }
+    /// Check the complete inventory, including nonselected families, before
+    /// any Metal resources are created. Payload verification remains per
+    /// selected model when it is actually read; texture hashes are checked
+    /// by the existing GPU upload reader.
+    static func inspect(root:URL,digest:(Data)->String)throws->Receipt{
+        try directory(root)
+        let receiptURL=root.appendingPathComponent("ROAD_RUNTIME.json")
+        let receiptBytes=try regular(receiptURL,cap:32*1024)
+        let raw=try Data(contentsOf:receiptURL)
+        try require(raw.count==receiptBytes,"road receipt read extent")
+        let receipt=try JSONDecoder().decode(Receipt.self,from:raw)
+        try require(receipt.schema==1 && receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec" &&
+                    receipt.conversionRun==48207647807,"road receipt provenance")
+        let expected:Set<UInt32>
+        switch receipt.bindingRun{
+        case 48309739251:expected=[1,4]
+        case 48962103468:expected=Set(sourcePins.keys)
+        default:throw Fault.invalid("road binding run")
+        }
+        try require(receipt.rows.count==expected.count && Set(receipt.rows.map(\.family))==expected,"road family census")
+        let gpu=root.appendingPathComponent("GPU",isDirectory:true)
+        try directory(gpu)
+        var rootNames=Set(["ROAD_RUNTIME.json","GPU"])
+        var textures=[String:(Int,String)]()
+        var bytes=receiptBytes
+        for row in receipt.rows{
+            guard let (asset,pin)=sourcePins[row.family] else{throw Fault.invalid("road family")}
+            try require(row.asset==asset && row.lod==2 && row.sourceSHA256==pin,"road source identity")
+            rootNames.insert(asset)
+            let family=root.appendingPathComponent(asset,isDirectory:true)
+            try directory(family)
+            try require(Set(try FileManager.default.contentsOfDirectory(atPath:family.path)) ==
+                        Set(["lod2.json","lod2.meshbin","GPU_TEXTURE_MANIFEST.json"]),"road family inventory")
+            for (file,name,cap) in [(row.index,"lod2.json",512*1024),
+                                   (row.geometry,"lod2.meshbin",V15RoadResidency.variantLimit),
+                                   (row.textureManifest,"GPU_TEXTURE_MANIFEST.json",128*1024)]{
+                try require(file.path==asset+"/"+name && hex(file.sha256),"road member receipt")
+                bytes+=try regular(family.appendingPathComponent(name),cap:cap,expected:file.bytes)
+            }
+            let data=try read(root,row.textureManifest,expected:asset+"/GPU_TEXTURE_MANIFEST.json",cap:128*1024,digest:digest)
+            let manifest=try JSONDecoder().decode(V14GPUTexture.Manifest.self,from:data)
+            try V14GPUTexture.validate(manifest)
+            for entry in manifest.textures{
+                try require(hex(entry.sourceSHA256) && hex(entry.sha256) &&
+                            entry.path==entry.sourceSHA256+".gpu","road texture identity")
+                if let prior=textures[entry.path]{
+                    try require(prior.0==entry.bytes && prior.1==entry.sha256,"road shared texture conflict")
+                }else{
+                    bytes+=try regular(gpu.appendingPathComponent(entry.path),cap:V15RoadResidency.fleetLimit,expected:entry.bytes)
+                    textures[entry.path]=(entry.bytes,entry.sha256)
+                }
+                try require(bytes<=V15RoadResidency.fleetLimit,"road bundle extent")
+            }
+        }
+        let actualRoot=Set(try FileManager.default.contentsOfDirectory(atPath:root.path))
+        let actualGPU=Set(try FileManager.default.contentsOfDirectory(atPath:gpu.path))
+        try require(actualRoot==rootNames && actualGPU==Set(textures.keys) &&
+                    bytes<=V15RoadResidency.fleetLimit,"exact road bundle inventory")
+        return receipt
+    }
+}

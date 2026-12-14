@@ -143,8 +143,27 @@ struct CoResidentRoadReceipt:Decodable{
     let rows:[Row]
 }
 let roadRoot=URL(fileURLWithPath:CommandLine.arguments[3])
+let inventory=try V15RoadPackInventory.inspect(root:roadRoot,digest:sha)
 let roadReceipt=try JSONDecoder().decode(CoResidentRoadReceipt.self,
     from:Data(contentsOf:roadRoot.appendingPathComponent("ROAD_RUNTIME.json")))
+try require(inventory.rows.count==roadReceipt.rows.count,"shared runtime inventory parity")
+let roadScratch=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+defer{try? FileManager.default.removeItem(at:roadScratch)}
+try FileManager.default.copyItem(at:roadRoot,to:roadScratch)
+let extraRoad=roadScratch.appendingPathComponent("unexpected")
+try Data([0]).write(to:extraRoad)
+try reject{_ = try V15RoadPackInventory.inspect(root:roadScratch,digest:sha)}
+try FileManager.default.removeItem(at:extraRoad)
+let gpu=roadScratch.appendingPathComponent("GPU",isDirectory:true)
+let gpuFile=try FileManager.default.contentsOfDirectory(at:gpu,includingPropertiesForKeys:nil).first!
+let backup=gpu.appendingPathComponent("backup")
+try FileManager.default.moveItem(at:gpuFile,to:backup)
+try FileManager.default.createSymbolicLink(at:gpuFile,withDestinationURL:backup)
+try reject{_ = try V15RoadPackInventory.inspect(root:roadScratch,digest:sha)}
+try FileManager.default.removeItem(at:gpuFile)
+try FileManager.default.moveItem(at:backup,to:gpuFile)
+_ = try V15RoadPackInventory.inspect(root:roadScratch,digest:sha)
+print("V15_ROAD_INVENTORY PASS pinned bundle, extra member and symlink rejection")
 try require(roadReceipt.rows.count==4 && Set(roadReceipt.rows.map(\.family))==Set([UInt32(1),2,3,4]),"road coexistence census")
 var fleet=V15RoadResidency.Fleet()
 for row in roadReceipt.rows.sorted(by:{$0.family<$1.family}){
