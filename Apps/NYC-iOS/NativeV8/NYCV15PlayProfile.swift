@@ -178,16 +178,21 @@ final class V15PlayStore {
     static let maximumBytes = 96 * 1024
     private let url: URL
     private(set) var isProtected = false
+    private(set) var recoveryStage="idle"
 
     init(url: URL) {
         self.url = url
     }
     private func readExisting()throws->Data{
-        let metadata=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        // Do not reuse URL resource-value caches across atomic replacement.
+        // Darwin may retain the pre-replacement inode's metadata on a URL.
+        var fresh=URL(fileURLWithPath:url.path)
+        fresh.removeAllCachedResourceValues()
+        let metadata=try fresh.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
         guard metadata.isRegularFile==true,metadata.isSymbolicLink != true,
               let size=metadata.fileSize,(1...Self.maximumBytes).contains(size)
         else{throw V15PlayError.oversizedSave}
-        let data=try Data(contentsOf:url)
+        let data=try Data(contentsOf:fresh)
         guard data.count==size,(1...Self.maximumBytes).contains(data.count) else{throw V15PlayError.oversizedSave}
         return data
     }
@@ -222,6 +227,7 @@ final class V15PlayStore {
     /// A stale proposal cannot overwrite a newer file. An independently
     /// readable byte-for-byte backup must exist before replacing the save.
     func recover(_ proposal:V15PlayRecoveryProposal,catalog:V15PlayCatalog)throws->V15PlayRecoveryResult{
+        recoveryStage="validate"
         guard isProtected else{throw V15PlayError.unavailable}
         let current=try prepareRecovery(catalog:catalog)
         guard current==proposal else{throw V15PlayError.incompatibleActivity}
@@ -229,13 +235,19 @@ final class V15PlayStore {
         encoder.outputFormatting=[.sortedKeys]
         let replacement=try encoder.encode(proposal.replacement)
         guard (1...Self.maximumBytes).contains(replacement.count) else{throw V15PlayError.oversizedSave}
+        recoveryStage="backup"
         let backup=url.deletingLastPathComponent().appendingPathComponent(
             url.lastPathComponent+".recovery-"+UUID().uuidString.lowercased()+".backup")
         try proposal.original.write(to:backup,options:.withoutOverwriting)
+        recoveryStage="verify-backup"
         guard try Data(contentsOf:backup)==proposal.original,
               try readExisting()==proposal.original else{throw V15PlayError.incompatibleActivity}
+        recoveryStage="replace"
         try replacement.write(to:url,options:.atomic)
+        recoveryStage="reopen"
+        guard try readExisting()==replacement else{throw V15PlayError.invalidProfile}
         isProtected=false
+        recoveryStage="committed"
         return .init(profile:proposal.replacement,backup:backup)
     }
 
