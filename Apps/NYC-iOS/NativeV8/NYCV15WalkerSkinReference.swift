@@ -165,6 +165,13 @@ struct V15WalkerSkinBank{
         guard out.finite else{throw V15WalkerSkinFault.vertex}
         return out
     }
+    func supportHeight(vertex:Int,frame:Int)throws->Float{
+        guard vertices.indices.contains(vertex),(0..<record.frames).contains(frame) else{throw V15WalkerSkinFault.sample}
+        let v=vertices[vertex]
+        let y=skin(v,frame:frame,point:SIMD4(v.position.x,v.position.y,v.position.z,1)).y
+        guard y.isFinite else{throw V15WalkerSkinFault.vertex}
+        return y
+    }
     func bounds(sample:V15WalkerSkinSample)throws->V15WalkerBounds{
         guard sample.valid(frames:record.frames) else{throw V15WalkerSkinFault.sample}
         var result=V15WalkerBounds()
