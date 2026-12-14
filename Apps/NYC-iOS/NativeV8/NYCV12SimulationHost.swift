@@ -80,7 +80,7 @@ final class V12SimulationHost {
     // Keep the exact boxes aligned with the leading circle entries.
     // Traffic actors remain first, then parked cars, then pedestrians
     // and other parked rides. No second entity owner or new spawn policy.
-    private func dynamicFootprints(excludingRoad:UInt32?=nil)->(circles:[NYCDynamicCircle],boxes:[NYCObstacle])?{
+    private func dynamicFootprints(excludingRoad:UInt32?=nil,excludingRide:String?=nil)->(circles:[NYCDynamicCircle],boxes:[NYCObstacle])?{
         let actorCircles=actorSimulation?.dynamicCircles ?? []
         var boxes=actorSimulation?.dynamicVehicles ?? []
         guard boxes.count<=actorCircles.count else{return nil}
@@ -89,13 +89,15 @@ final class V12SimulationHost {
         for parked in roadFleet.others(excluding:excludingRoad){
             var profile=NYCRoadDriveProfile()
             guard parked.valid,nyc_road_drive_profile(parked.roadFamily,&profile) != 0 else{return nil}
+            let shape=parked.footprint
+            guard abs(shape.halfX-profile.halfX)<1e-8,abs(shape.halfZ-profile.halfZ)<1e-8 else{return nil}
             let x=Float(parked.x),z=Float(parked.z)
             circles.append(.init(x:x,z:z,radius:Float(parked.radius)))
             boxes.append(.init(x:x,z:z,halfX:Float(profile.halfX),halfZ:Float(profile.halfZ),
                                yaw:Float.pi-Float(parked.heading)))
         }
         circles.append(contentsOf:actorCircles.dropFirst(trafficCount))
-        circles.append(contentsOf:parkedVehicles.map{.init(x:Float($0.x),z:Float($0.z),radius:Float($0.radius))})
+        circles.append(contentsOf:parkedVehicles.filter{$0.mode != excludingRide}.map{.init(x:Float($0.x),z:Float($0.z),radius:Float($0.radius))})
         guard circles.count<=Int(NYC_DYNAMIC_CAPACITY),boxes.count<=Int(NYC_DYNAMIC_VEHICLE_CAPACITY) else{return nil}
         return (circles,boxes)
     }
@@ -585,15 +587,23 @@ final class V12SimulationHost {
                 return !circles.contains{hypot(x-Double($0.x),z-Double($0.z))<radius+Double($0.radius)}
             }
             func pathVacant(_ x:Double,_ z:Double,_ radius:Double,excluding:String?=nil)->Bool{
-                guard vacant(x,z,radius,excluding:excluding) else{return false}
+                guard let snapshot=dynamicFootprints(excludingRoad:excluding=="sedan" ? storedRoad?.roadFamily:nil,
+                                                      excludingRide:excluding) else{return false}
+                for box in snapshot.boxes{
+                    let shape=V15RoadFootprint(x:Double(box.x),z:Double(box.z),yaw:Double(box.yaw),
+                                               halfX:Double(box.halfX),halfZ:Double(box.halfZ))
+                    if !shape.clearTransfer(ax:pos.x,az:pos.z,bx:x,bz:z,radius:0.3,endRadius:radius){return false}
+                }
                 let dx=x-pos.x,dz=z-pos.z,len=dx*dx+dz*dz
-                let circles=(actorSimulation?.dynamicCircles ?? [])+parkedCircles(excluding:excluding,roadFamily:excluding=="sedan" && storedRoad != nil ? chosenFamily:nil)
-                return !circles.contains{circle in
+                for circle in snapshot.circles.dropFirst(snapshot.boxes.count){
                     let cx=Double(circle.x)-pos.x,cz=Double(circle.z)-pos.z
                     let t=len>0 ? max(0,min(1,(cx*dx+cz*dz)/len)):0
-                    let dist=hypot(cx-dx*t,cz-dz*t)
-                    return dist<Double(circle.radius)+0.3 && hypot(cx,cz)>dist+0.000001
+                    let minimum=hypot(cx-dx*t,cz-dz*t)-Double(circle.radius)
+                    let start=hypot(cx,cz)-Double(circle.radius)
+                    let end=hypot(cx-dx,cz-dz)-Double(circle.radius)
+                    if end<radius || minimum<min(0.3,start)-1e-8{return false}
                 }
+                return true
             }
             if decision == .accept && active.powered {
                 let ready=active == .sedan ? d.ready:active == .helicopter ? f.ready:r.ready
@@ -601,10 +611,16 @@ final class V12SimulationHost {
                 else{
                     let family=nyc_world_drive_family(world)
                     let parkedRadius:Double=active == .sedan ? V12ParkedSedan(x:pos.x,z:pos.z,y:d.groundY,heading:priorHeading,family:family==0 ? nil:family).radius:active == .helicopter ? 6.5:active == .motorcycle ? 1.2:0.8
-                    let offset=parkedRadius+0.5
+                    let shape=V12ParkedSedan(x:pos.x,z:pos.z,y:d.groundY,heading:priorHeading,family:family==0 ? nil:family).footprint
+                    let offset=active == .sedan ? shape.halfX+0.5:parkedRadius+0.5
                     let aircraft:UInt32=active == .helicopter ? 2:0
                     var waiting=false
-                    if !vacant(pos.x,pos.z,parkedRadius){decision = .reject("Parking area occupied")}
+                    // Use the same complete road body and contact footprint
+                    // as entry, instead of rejecting empty circle corners.
+                    let parkingClearance=active == .sedan ?
+                        nyc_world_enter_drive_family(world,family,pos.x,pos.z,priorHeading,0):
+                        (vacant(pos.x,pos.z,parkedRadius) ? UInt32(NYC_DRIVE_CLEAR):UInt32(NYC_DRIVE_COLLISION))
+                    if parkingClearance != UInt32(NYC_DRIVE_CLEAR){decision=result(parkingClearance)}
                     else{
                         for side in [1.0,-1.0]{
                             let x=pos.x+cos(priorHeading)*side*offset,z=pos.z+sin(priorHeading)*side*offset
@@ -637,23 +653,26 @@ final class V12SimulationHost {
                     // the old location. Commit removal only after fresh
                     // local spawn and dynamic clearance checks succeed.
                     decision=result(nyc_world_probe_spawn(world,aircraft,spawnRadius))
-                    if decision == .accept && !vacant(pos.x,pos.z,spawnRadius,excluding:target.rawValue){
+                    if decision == .accept && !roadEntry && !vacant(pos.x,pos.z,spawnRadius,excluding:target.rawValue){
                         decision = .reject("Vehicle recall area occupied")
                     }
                     if decision == .accept {
                         if target == .sedan{nextRoadFleet.take(chosenFamily)}else{nextVehicles.removeAll{$0.mode==target.rawValue}}
                     }
                 }else{
-                    decision=result(nyc_world_park_transfer(world,x,z,spawnRadius,aircraft,0))
-                    if decision == .accept && !pathVacant(x,z,spawnRadius,excluding:target.rawValue){decision = .reject("Vehicle entry obstructed")}
+                    // Walk to the selected road-car center; its body is
+                    // separately admitted by the native family preflight.
+                    let transferRadius=roadEntry ? 0.35:spawnRadius
+                    decision=result(nyc_world_park_transfer(world,x,z,transferRadius,aircraft,0))
+                    if decision == .accept && !pathVacant(x,z,transferRadius,excluding:target.rawValue){decision = .reject("Vehicle entry obstructed")}
                     if decision == .accept{
-                        transfer=(x,z,spawnRadius,aircraft)
+                        transfer=(x,z,transferRadius,aircraft)
                         enteringOriginalParkedVehicle=true
                         transitionHeading=stored?.heading ?? storedRoad?.heading ?? priorHeading
                         if target == .sedan{nextRoadFleet.take(chosenFamily)}else{nextVehicles.removeAll{$0.mode==target.rawValue}}
                     }
                 }
-            }else if decision == .accept && target.powered && !vacant(pos.x,pos.z,spawnRadius){
+            }else if decision == .accept && target.powered && !roadEntry && !vacant(pos.x,pos.z,spawnRadius){
                 decision = .reject("Vehicle spawn occupied")
             }
             if decision == .accept && roadEntry{

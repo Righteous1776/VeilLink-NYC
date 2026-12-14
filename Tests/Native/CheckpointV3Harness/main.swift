@@ -213,3 +213,58 @@ do{
     precondition(roadStore.load()?.state==multi)
     print("V15 parked road fleet five slots, schema 1/2, ownership and disk roundtrip PASS")
 }
+
+
+// Dense parked road pairs, rotated bodies, exact segment clearance and
+// unchanged schema roundtrip. No native or renderer state is required.
+do{
+    let a=V12ParkedSedan(x:0,z:60,y:2,heading:0)
+    let b=V12ParkedSedan(x:2.4,z:60,y:2,heading:0,family:1)
+    let overlap=V12ParkedSedan(x:1.9,z:60,y:2,heading:0,family:1)
+    precondition(hypot(a.x-b.x,a.z-b.z)<a.radius+b.radius)
+    precondition(a.footprint.gap(b.footprint)>0)
+    precondition(a.footprint.gap(overlap.footprint)<0)
+    var fleet=V15ParkedRoadFleet()
+    precondition(fleet.park(a))
+    precondition(!fleet.park(overlap))
+    precondition(fleet.park(b))
+    let observer=V8ObserverCheckpoint(x:10,z:60,yaw:0,roadFleet:fleet)
+    precondition(observer.valid && observer.schema==2)
+    let bytes=try JSONEncoder().encode(observer)
+    precondition(V8ObserverCheckpoint.decode(bytes)==observer)
+    for angle in [0.0,Double.pi/6,Double.pi/3,Double.pi/2,Double.pi]{
+        let shape=V15RoadFootprint(x:10,z:20,yaw:angle,halfX:1,halfZ:2)
+        func world(_ x:Double,_ z:Double)->SIMD2<Double>{
+            .init(10+x*cos(angle)+z*sin(angle),20-x*sin(angle)+z*cos(angle))
+        }
+        func point(_ x:Double,_ z:Double)->Double{
+            let p=world(x,z);return shape.pointGap(x:p.x,z:p.y)
+        }
+        func segment(_ ax:Double,_ az:Double,_ bx:Double,_ bz:Double)->Double{
+            let a=world(ax,az),b=world(bx,bz)
+            return shape.segmentGap(ax:a.x,az:a.y,bx:b.x,bz:b.y)
+        }
+        func transfer(_ ax:Double,_ az:Double,_ bx:Double,_ bz:Double)->Bool{
+            let a=world(ax,az),b=world(bx,bz)
+            return shape.clearTransfer(ax:a.x,az:a.y,bx:b.x,bz:b.y,radius:0.3,endRadius:0.35)
+        }
+        precondition(abs(point(0,0)+1)<1e-8)
+        precondition(abs(point(1.5,0)-0.5)<1e-8)
+        precondition(abs(point(2,3)-sqrt(2))<1e-8)
+        precondition(abs(segment(1.5,-4,1.5,4)-0.5)<1e-8)
+        precondition(segment(-3,0,3,0)<1e-8)
+        precondition(transfer(1.5,-4,1.5,4))
+        precondition(!transfer(1.2,-4,1.2,4))
+        precondition(!transfer(-3,0,3,0))
+        precondition(transfer(1.1,0,2,0))
+        precondition(!transfer(1.1,0,1.2,0))
+        precondition(!transfer(0,0,2,0))
+        let next=world(2.1,0)
+        let other=V15RoadFootprint(x:next.x,z:next.y,yaw:angle,halfX:1,halfZ:2)
+        precondition(abs(shape.gap(other)-0.1)<1e-8)
+        precondition(abs(shape.gap(other)-other.gap(shape))<1e-8)
+    }
+    let bad=V15RoadFootprint(x:.nan,z:0,yaw:0,halfX:1,halfZ:2)
+    precondition(!bad.valid && !bad.clearTransfer(ax:0,az:0,bx:2,bz:0,radius:0.3,endRadius:0.35))
+    print("V15 dense parked fleet and continuous OBB transfer PASS")
+}

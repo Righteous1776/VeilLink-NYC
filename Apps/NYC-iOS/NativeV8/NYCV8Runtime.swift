@@ -3,6 +3,77 @@ import Foundation
 import CoreGraphics
 #endif
 
+// Geometry-only, independent of Metal and native handles. The authored
+// model +Z heading convention is identical to NYCWorld::bodyGap.
+struct V15RoadFootprint:Equatable{
+    let x,z,yaw,halfX,halfZ:Double
+    var valid:Bool{
+        [x,z,yaw,halfX,halfZ].allSatisfy{$0.isFinite} &&
+        halfX>0 && halfZ>0
+    }
+    private var axisX:SIMD2<Double>{.init(cos(yaw),-sin(yaw))}
+    private var axisZ:SIMD2<Double>{.init(sin(yaw),cos(yaw))}
+    private func dot(_ a:SIMD2<Double>,_ b:SIMD2<Double>)->Double{a.x*b.x+a.y*b.y}
+    private func local(_ px:Double,_ pz:Double)->SIMD2<Double>{
+        let d=SIMD2(px-x,pz-z)
+        return .init(dot(d,axisX),dot(d,axisZ))
+    }
+    func gap(_ other:Self)->Double{
+        guard valid,other.valid else{return -.infinity}
+        let d=SIMD2(other.x-x,other.z-z)
+        let axes=[axisX,axisZ,other.axisX,other.axisZ]
+        return axes.map{axis in
+            let a=halfX*abs(dot(axisX,axis))+halfZ*abs(dot(axisZ,axis))
+            let b=other.halfX*abs(dot(other.axisX,axis))+other.halfZ*abs(dot(other.axisZ,axis))
+            return abs(dot(d,axis))-a-b
+        }.max() ?? -.infinity
+    }
+    private func localGap(_ p:SIMD2<Double>)->Double{
+        let qx=abs(p.x)-halfX,qz=abs(p.y)-halfZ
+        return hypot(max(0,qx),max(0,qz))+min(0,max(qx,qz))
+    }
+    func pointGap(x:Double,z:Double)->Double{
+        guard valid,x.isFinite,z.isFinite else{return -.infinity}
+        return localGap(local(x,z))
+    }
+    // Minimum unsigned segment-to-rectangle distance. First use a slab
+    // intersection test; for a disjoint segment, its closest pair is an
+    // endpoint/edge or a rectangle corner/segment pair. No point sampling.
+    func segmentGap(ax:Double,az:Double,bx:Double,bz:Double)->Double{
+        guard valid,[ax,az,bx,bz].allSatisfy({$0.isFinite}) else{return -.infinity}
+        let a=local(ax,az),b=local(bx,bz),d=b-a
+        var lo=0.0,hi=1.0
+        var intersects=true
+        for i in 0..<2{
+            let extent=i==0 ? halfX:halfZ
+            if abs(d[i])<1e-12{
+                if abs(a[i])>extent{intersects=false;break}
+            }else{
+                let t0=(-extent-a[i])/d[i],t1=(extent-a[i])/d[i]
+                lo=max(lo,min(t0,t1));hi=min(hi,max(t0,t1))
+                if lo>hi{intersects=false;break}
+            }
+        }
+        if intersects{return 0}
+        var distance=min(max(0,localGap(a)),max(0,localGap(b)))
+        let length2=dot(d,d)
+        for cx in [-halfX,halfX]{for cz in [-halfZ,halfZ]{
+            let corner=SIMD2(cx,cz)
+            let t=length2>0 ? max(0,min(1,dot(corner-a,d)/length2)):0
+            let delta=corner-(a+d*t)
+            distance=min(distance,hypot(delta.x,delta.y))
+        }}
+        return distance
+    }
+    func clearTransfer(ax:Double,az:Double,bx:Double,bz:Double,radius:Double,endRadius:Double)->Bool{
+        guard radius.isFinite,endRadius.isFinite,radius>0,endRadius>0 else{return false}
+        let start=pointGap(x:ax,z:az),end=pointGap(x:bx,z:bz)
+        let minimum=segmentGap(ax:ax,az:az,bx:bx,bz:bz)
+        guard start>=0,end>=endRadius else{return false}
+        // Existing shallow footprint overlap may separate, not worsen.
+        return minimum>=min(radius,start)-1e-8
+    }
+}
 struct V12ParkedSedan: Codable, Equatable {
     let x,z,y,heading:Double
     // Older observer records decode as the ordinary sedan. Nondefault
@@ -17,6 +88,19 @@ struct V12ParkedSedan: Codable, Equatable {
         case 4:return hypot(1.08,2.72)+0.03
         default:return 2.35
         }
+    }
+    // Save validator cannot depend on native handles. These five admitted
+    // dimensions are pinned to native NYCV15RoadFleet profile revision 1.
+    var footprint:V15RoadFootprint{
+        let size:(Double,Double)
+        switch roadFamily{
+        case 1:size=(1.06,2.42)
+        case 2:size=(1.05,2.52)
+        case 3:size=(1.05,2.32)
+        case 4:size=(1.08,2.72)
+        default:size=(1.04,2.25)
+        }
+        return .init(x:x,z:z,yaw:Double.pi-heading,halfX:size.0,halfZ:size.1)
     }
     var valid:Bool {
         x.isFinite && z.isFinite && y.isFinite && heading.isFinite &&
@@ -55,7 +139,7 @@ struct V15ParkedRoadFleet:Equatable {
         Set(cars.map(\.roadFamily)).count==cars.count &&
         cars.indices.allSatisfy{i in
             cars.indices.allSatisfy{j in
-                j<=i || hypot(cars[i].x-cars[j].x,cars[i].z-cars[j].z)>=cars[i].radius+cars[j].radius
+                j<=i || cars[i].footprint.gap(cars[j].footprint)>=0
             }
         }
     }
@@ -103,10 +187,13 @@ struct V8ObserverCheckpoint: Codable, Equatable {
               V15ParkedRoadFleet(roads).valid,
               roads.map(\.roadFamily)==roads.map(\.roadFamily).sorted(),
               slots.count<=3,Set(slots.map{$0.mode}).count==slots.count,slots.allSatisfy({$0.valid}) else{return false}
-        var circles=slots.map{($0.x,$0.z,$0.radius)}
-        circles.append(contentsOf:roads.map{($0.x,$0.z,$0.radius)})
-        for i in circles.indices {for j in circles.indices where j>i {
-            if hypot(circles[i].0-circles[j].0,circles[i].1-circles[j].1)<circles[i].2+circles[j].2{return false}
+        // Road-road pairs have already been checked by the oriented fleet.
+        // Other parked rides retain the existing conservative radius policy.
+        for i in slots.indices{for j in slots.indices where j>i{
+            if hypot(slots[i].x-slots[j].x,slots[i].z-slots[j].z)<slots[i].radius+slots[j].radius{return false}
+        }}
+        for road in roads{for ride in slots{
+            if road.footprint.pointGap(x:ride.x,z:ride.z)<ride.radius{return false}
         }}
         return true
     }
