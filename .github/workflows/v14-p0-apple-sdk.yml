@@ -80,6 +80,7 @@ jobs:
           python3 Tools/CI/analyze-v15-civic.py Build/NativeWorld/V15CivicProps
           node Tools/CI/convert-v15-walker.mjs Build/V15SceneIntake/RiggedSource Build/NativeWorld/V15Walker
           node Tools/CI/transcode-v15-transport.mjs Build/NativeWorld/V15Walker
+          python3 Tools/CI/verify-v15-walker-pack.py Build/NativeWorld/V15Walker --lock Tools/CI/v15-scenes-lock.json --receipt Build/V15WalkerEvidence/receipt.json
       - name: Latest runtime resource lifecycle regression
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV15CivicCourt.swift Apps/NYC-iOS/NativeV8/NYCV15Hospital.swift Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Tests/Native/RuntimeHarness/main.swift -o /tmp/v14-runtime
