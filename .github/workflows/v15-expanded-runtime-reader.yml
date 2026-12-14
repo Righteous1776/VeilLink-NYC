@@ -1,0 +1,37 @@
+name: V15 expanded runtime reader resources (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/package_v15_expanded_runtime_reader.py'
+      - '.github/workflows/v15-expanded-runtime-reader.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-second-world-candidate
+          run-id: 49193798749
+          github-token: ${{ github.token }}
+          path: Build/World
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-second-compact-visual
+          run-id: 49194264528
+          github-token: ${{ github.token }}
+          path: Build/Compact
+      - run: python3 Tools/WorldCompiler/package_v15_expanded_runtime_reader.py Build/World Build/Compact Build/Reader
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-runtime-reader-candidate
+          path: Build/Reader/
+          if-no-files-found: error
+          retention-days: 14
