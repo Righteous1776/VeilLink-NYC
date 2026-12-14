@@ -1,0 +1,18 @@
+# V15 Batch 01 progress accounting — 2026-12-14
+
+This is a newly introduced, equal-weight implementation checklist derived from V15_BATCH_PLAN.md revision 03 and the existing closeout ledger. It is not an official estimate of remaining engineering time, a release percentage, or a change in Owner scope. Each row is worth ten implementation points. Mark an implementation point only when the actual canonical source exists and its scoped checks have passed (or the real asset producer has passed); separately track real resource and integrated runtime evidence. All incomplete rows remain release-blocking where applicable. Batch 05 still owns sustained device acceptance. No IPA.
+
+| ID | Stable implementation milestone | Before this increment | After this increment | Evidence / remaining |
+|---|---|---|---|---|
+| 01 | Dated survey atlas, datum, verified offline source and boundaries | Implemented | Implemented | Retained regional atlas 47984218732 |
+| 02 | Indexed regional terrain geometry, exact inherited cell bytes, independent source/seam checks | Implemented | Implemented | 49301281225: 2259 geometry cells, 19664746 triangles |
+| 03 | Regional original road/sidewalk/curb projection and independent source attribute parity | Open | Implemented and producer verified | 49306024521: four sectors, 2063 new cells, 78101170 faces; not installed contact |
+| 04 | Regional grouped building/foundation compiler with original component transforms, solid membership and targeted regression | Open | Implemented, targeted fixture checks passed | a92e1026; 49306816803 real asset compilation still pending at ledger snapshot |
+| 05 | Original street overlay source assets re-aligned and compiled over the expanded primary district | Implemented | Implemented | 49279301545; runtime combined overlay integration remains open |
+| 06 | Four offline terrain map modes, source elevation readout and map core checks | Implemented | Implemented | 2672faa, 7a68779; Native checks 49284149411; full Apple and contact agreement separate |
+| 07 | Continuous regional city render/physical contact and classified surface-layer composition, terrain/map parity and traversal | Open | Open | Primary candidate evidence exists; regional composed road, foundation, obstacle, renderer and full seam/grade admission not complete |
+| 08 | Expanded authored enterable civilian locations, functional interaction, persistent exploration and tested entry/exit | Open | Open | Existing market entrance and discovery work is partial, 48f814c; more connected spaces and full persistence needed |
+| 09 | Authored transport facilities and explicit additional scene interfaces with source-backed access and bounded scene boundaries | Open | Open | Shared handoff and registry only do not complete this |
+| 10 | Full-world compatibility, offline integration, source completeness and coherent candidate activation contract | Open | Open | Legacy save migration, remaining unclassified layers/held terrain, cross-batch authority and default activation not qualified |
+
+Implementation milestone coverage reconstructed under this fixed checklist: 4/10 before (40%), 6/10 after (60%), +20 percentage points. Independently verified milestone coverage (source/geometry/asset or scoped core, not end-to-end release): 4/10 before (40%), 5/10 after (50%), +10 points while the real foundation producer/verification remains pending. Reconcile later results against these same rows; never count a submitted or queued task as verified. Row 04 is implementation credit only, not real asset or runtime credit. Keep the complete Owner scope and do not substitute this checklist for device or release evidence.
