@@ -166,3 +166,41 @@ for (i,id) in contract.components.keys.sorted().enumerated(){
     precondition(draws[i*3].y==c.translatedY && draws[i*3+2].x == -2048-c.offsetY)
 }
 print("EXPANDED FACADE JOIN PASS cells=\(surfaces.count) uniqueBuildings=\(draws.count/3) road=\(roadFaces) contact=\(contactFaces) defaultActivation=false")
+
+let surfaceByID=Dictionary(uniqueKeysWithValues:surfaces.map{($0.id,$0)})
+var presentations=[V8CellID:V15PrimaryOwnership.ExpandedPresentation]()
+var rejected=0,maxInstances=0,maxSteady=0
+for center in reader.ids{
+    let halo=V15ExpandedRuntimeSource.halo(center)
+    guard halo.count==9 else{continue}
+    let members=halo.map{surfaceByID[$0]!}
+    if !halo.isSubset(of:reader.qualified){
+        do{_=try contract.expandedPresentation(center:center,surfaces:members);fatalError("held facade halo accepted")}
+        catch V15PrimaryOwnership.Invalid.unresolved{rejected+=1}
+        continue
+    }
+    let p=try contract.expandedPresentation(center:center,surfaces:members)
+    precondition(p.cells==halo && p.instances.count==p.buildingIDs.count*3)
+    precondition(p.buildingIDs==Array(Set(members.flatMap(\.buildingIDs))).sorted())
+    precondition(p.padRuns.count==9 && p.rawBytes==p.instances.count*16)
+    precondition(p.modeledGPUBytes+p.modeledStagingBytes<=V15PrimaryOwnership.expandedPresentationLimit)
+    maxInstances=max(maxInstances,p.buildingIDs.count)
+    maxSteady=max(maxSteady,p.modeledGPUBytes+p.modeledStagingBytes)
+    presentations[center]=p
+}
+precondition(presentations.count==64 && rejected==8)
+var pairs=0,maxOverlap=0
+for (center,old) in presentations{
+    for d in [SIMD2<Int32>(1,0),.init(-1,0),.init(0,1),.init(0,-1)]{
+        let next=V8CellID(x:center.x+d.x,z:center.z+d.y)
+        guard let new=presentations[next] else{continue}
+        maxOverlap=max(maxOverlap,try contract.expandedPresentationOverlap(from:old,to:new))
+        pairs+=1
+    }
+}
+precondition(pairs>=224 && maxOverlap<=V15PrimaryOwnership.expandedPresentationLimit)
+let spawn=V8CellID(x:0,z:0),p=presentations[spawn]!
+rejects{_=try contract.expandedPresentation(center:spawn,surfaces:[surfaceByID[spawn]!])}
+rejects{_=try contract.expandedPresentation(center:spawn,surfaces:Array(repeating:surfaceByID[spawn]!,count:9))}
+rejects{_=try contract.expandedPresentationOverlap(from:p,to:p)}
+print("EXPANDED FACADE PRESENTATION PASS halos=\(presentations.count) held=\(rejected) cardinalPairs=\(pairs) maxInstances=\(maxInstances) maxSteady=\(maxSteady) maxOverlap=\(maxOverlap)")

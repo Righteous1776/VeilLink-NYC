@@ -371,6 +371,74 @@ extension V15PrimaryOwnership {
             buildingIDs:row.airIDs,blockers:row.blockers,owner:ObjectIdentifier(self))
     }
 
+
+    /// Immutable, diagnostic facade presentation for one complete expanded
+    /// halo. Only previously authenticated Surface values may be consumed.
+    /// This does not authorize publication or validate driver allocations.
+    struct ExpandedPresentation{
+        let center:V8CellID
+        let cells:Set<V8CellID>
+        let instances:[SIMD4<Float>]
+        let buildingIDs:[Int]
+        let padRuns:[V8CellID:[Span]]
+        let rawBytes,modeledGPUBytes,modeledStagingBytes:Int
+        fileprivate let owner:ObjectIdentifier
+    }
+
+    static let expandedPresentationLimit=256*1024
+
+    private static func facadeHalo(_ center:V8CellID)throws->Set<V8CellID>{
+        guard (-4...4).contains(center.x),(-4...3).contains(center.z) else{throw Invalid.extent}
+        var ids=Set<V8CellID>()
+        for x in -1...1{for z in -1...1{
+            ids.insert(.init(x:center.x+Int32(x),z:center.z+Int32(z)))
+        }}
+        return ids
+    }
+
+    /// GPU estimates use the same conservative 64 KiB alignment as the
+    /// expanded residency report. CPU staging is charged independently.
+    func expandedPresentation(center:V8CellID,surfaces:[Surface])throws->ExpandedPresentation{
+        guard worldRevision==Self.expandedWorld,surfaces.count==9 else{throw Invalid.identity}
+        let expected=try Self.facadeHalo(center)
+        var ids=Set<Int>(),ranges=[V8CellID:[Span]]()
+        for surface in surfaces{
+            guard surface.owner==ObjectIdentifier(self),expected.contains(surface.id),
+                  let row=cells[surface.id],
+                  ranges.updateValue(surface.padRuns,forKey:surface.id)==nil,
+                  surface.padRuns==row.padRuns,surface.buildingIDs==row.airIDs,
+                  surface.road.sourceRoadRevision==row.sourceRoadSHA256,
+                  surface.road.sourceContactRevision==row.sourceContactSHA256
+            else{throw Invalid.identity}
+            guard row.unresolvedMassingIDs.isEmpty else{throw Invalid.unresolved}
+            ids.formUnion(surface.buildingIDs)
+        }
+        guard Set(ranges.keys)==expected else{throw Invalid.identity}
+        let records=try facadeInstances(surfaces)
+        let ordered=ids.sorted()
+        guard records.count==ordered.count*3,records.count<=433*3 else{throw Invalid.identity}
+        let raw=records.count*MemoryLayout<SIMD4<Float>>.stride
+        let gpu=raw==0 ? 0:((raw+65535)/65536)*65536
+        // Charge the original instance vector and upload copy separately;
+        // metadata remains covered by the existing shared allowance.
+        let staging=raw*2
+        guard gpu+staging<=Self.expandedPresentationLimit else{throw Invalid.extent}
+        return .init(center:center,cells:expected,instances:records,buildingIDs:ordered,padRuns:ranges,
+            rawBytes:raw,modeledGPUBytes:gpu,modeledStagingBytes:staging,owner:ObjectIdentifier(self))
+    }
+
+    /// Old GPU buffers must remain alive until the final frame fence.
+    /// Two complete presentations and the proposed upload scratch are
+    /// charged before admitting a candidate transition.
+    func expandedPresentationOverlap(from old:ExpandedPresentation,to new:ExpandedPresentation)throws->Int{
+        guard old.owner==ObjectIdentifier(self),new.owner==ObjectIdentifier(self),
+              abs(Int(old.center.x)-Int(new.center.x))+abs(Int(old.center.z)-Int(new.center.z))==1,
+              old.cells.intersection(new.cells).count==6 else{throw Invalid.identity}
+        let total=old.modeledGPUBytes+new.modeledGPUBytes+new.modeledStagingBytes+old.rawBytes
+        guard total<=Self.expandedPresentationLimit else{throw Invalid.extent}
+        return total
+    }
+
     /// A building can span several cells. Keep stable IDs on the CPU and
     /// emit one original 48-byte instance for the entire visible set.
     func facadeInstances(_ surfaces: [Surface]) throws -> [SIMD4<Float>] {
