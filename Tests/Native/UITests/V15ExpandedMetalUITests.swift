@@ -38,4 +38,38 @@ final class V15ExpandedMetalUITests:XCTestCase{
         let shot=XCTAttachment(screenshot:app.screenshot())
         shot.name="ExpandedMetalRoundtrip";shot.lifetime = .keepAlways;add(shot)
     }
+    func testExpandedMetalContinuousWalk()throws{
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--nyc-v15-expanded-metal-lab","--nyc-v15-expanded-metal-walk"]
+        app.launch()
+        let status=app.staticTexts["v15-expanded-status"]
+        XCTAssertTrue(status.waitForExistence(timeout:30))
+        let done=NSPredicate{_,_ in
+            status.label=="Expanded Metal continuous walk PASS" || status.label.hasPrefix("Expanded Metal held:")
+        }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:done,object:nil)],timeout:600),.completed)
+        XCTAssertEqual(status.label,"Expanded Metal continuous walk PASS")
+        func numbers(_ id:String)throws->[Int]{
+            let element=app.staticTexts[id]
+            let raw=try XCTUnwrap(element.value as? String,element.debugDescription)
+            let values=try raw.split(separator:",",omittingEmptySubsequences:false).map{try XCTUnwrap(Int($0),raw)}
+            XCTAssertEqual(values.count,3,raw)
+            return values
+        }
+        let center=app.staticTexts["v15-expanded-center"].label
+        XCTAssertTrue(center.contains("Center 0,0 · Cells 9 · Frames 13"),center)
+        let transfer=try numbers("v15-expanded-transfer")
+        XCTAssertEqual(transfer,[27,18,0])
+        let walk=try numbers("v15-expanded-walk")
+        XCTAssertGreaterThanOrEqual(walk[0],431900)
+        XCTAssertGreaterThan(walk[1],6000)
+        XCTAssertLessThanOrEqual(walk[2],350001)
+        let memory=try numbers("v15-expanded-memory")
+        XCTAssertGreaterThan(memory[0],0);XCTAssertGreaterThan(memory[1],0)
+        XCTAssertLessThanOrEqual(memory[2],128*1024*1024)
+        print("EXPANDED METAL CONTINUOUS WALK "+center+" walk="+walk.map(String.init).joined(separator:",")+" transfer="+transfer.map(String.init).joined(separator:",")+" bytes="+memory.map(String.init).joined(separator:","))
+        let shot=XCTAttachment(screenshot:app.screenshot())
+        shot.name="ExpandedMetalContinuousWalk";shot.lifetime = .keepAlways;add(shot)
+    }
 }

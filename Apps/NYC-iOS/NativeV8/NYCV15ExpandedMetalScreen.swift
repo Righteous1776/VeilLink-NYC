@@ -12,6 +12,7 @@ private final class V15ExpandedMetalLab{
         let center:V8CellID
         let cells,triangles,contacts,gpuBytes,nativeBytes,peak,frames,installed,retired:Int
         let outerVisited:Bool
+        let walkingTicks,walkedMillimeters,maxStepMicrometers:Int
         let image:UIImage
     }
     private struct Page{
@@ -40,13 +41,17 @@ private final class V15ExpandedMetalLab{
     private var center=V8CellID(x:0,z:0)
     private var peak=0,frames=0,installed=0,retired=0
     private var outerVisited=false
+    private var walkingTicks=0,walked=0.0,maxStep=0.0
+    private var lastHeight:Double?
+    private let continuousWalk:Bool
     private static let width=640,height=360
     private var width:Int{Self.width}
     private var height:Int{Self.height}
     private var fixed:Int{V15ExpandedRuntimeSource.shared+V15ExpandedRuntimeSource.staging+V15ExpandedRuntimeSource.presentation}
     private var bytes:Int{fixed+resident.values.reduce(0){$0+$1.bytes}}
 
-    init(root:URL)throws{
+    init(root:URL,continuousWalk:Bool=false)throws{
+        self.continuousWalk=continuousWalk
         guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue(),
               let library=device.makeDefaultLibrary() else{throw Fault.device}
         self.device=device;self.queue=queue
@@ -207,7 +212,8 @@ private final class V15ExpandedMetalLab{
         Snapshot(center:center,cells:resident.count,triangles:resident.values.reduce(0){$0+$1.triangles},
             contacts:resident.values.reduce(0){$0+$1.contactCount},gpuBytes:resident.values.reduce(0){$0+$1.gpuBytes},
             nativeBytes:resident.values.reduce(0){$0+$1.nativeBytes},peak:peak,frames:frames,installed:installed,
-            retired:retired,outerVisited:outerVisited,image:image)
+            retired:retired,outerVisited:outerVisited,walkingTicks:walkingTicks,
+            walkedMillimeters:Int((walked*1000).rounded()),maxStepMicrometers:Int((maxStep*1000000).rounded()),image:image)
     }
 
     func start()throws->Snapshot{
@@ -220,16 +226,77 @@ private final class V15ExpandedMetalLab{
             let cell=try autoreleasepool{try stage(id,into:w,charged:charged)}
             staged[id]=cell;charged+=cell.bytes
         }
-        let pos=try probe(center,in:w)
+        let pos:SIMD3<Double>
+        if continuousWalk{
+            // Restore before moving staged physics into the live observer.
+            guard nyc_world_restore_observer(world,5,50) != 0 else{throw Fault.native}
+            var y=0.0
+            guard nyc_world_actor_ground(w,5,50,&y)==2,y.isFinite,
+                  nyc_world_probe_walk(w,5,50).ready != 0 else{throw Fault.native}
+            pos = .init(5,y,50);lastHeight=y
+        }else{pos=try probe(center,in:w)}
         let image=try render(staged,position:pos)
         let keys=p.load.flatMap{[$0.x,$0.z]}
         guard keys.withUnsafeBufferPointer({nyc_world_transfer_surveyed_cells(world,w,$0.baseAddress,UInt32(p.load.count))}) != 0
         else{throw Fault.native}
         resident=staged;installed=9;frames=1;peak=max(peak,p.peak)
+        if continuousWalk{nyc_world_reset_walk(world,0)}
         return snapshot(image)
     }
 
-    func advance(to next:V8CellID)throws->Snapshot{
+    private func livePosition()throws->SIMD3<Double>{
+        let p=nyc_world_stats(world)
+        var y=0.0
+        guard nyc_world_actor_ground(world,p.x,p.z,&y)==2,y.isFinite else{throw Fault.native}
+        return .init(p.x,y,p.z)
+    }
+    private func observerCell(_ p:SIMD3<Double>)->V8CellID{
+        .init(x:Int32(floor(p.x/64)),z:Int32(floor(p.z/64)))
+    }
+    private func stepWalk(_ dz:Double)throws->SIMD3<Double>{
+        let old=try livePosition()
+        nyc_world_walk_step(world,0,dz,1.0/60)
+        let p=try livePosition(),receipt=nyc_world_walk_stats(world)
+        let delta=abs(p.y-(lastHeight ?? old.y))
+        guard receipt.ready != 0,abs(receipt.groundY-p.y)<0.001,abs(p.x-5)<0.01,
+              delta<=0.350001 else{throw Fault.native}
+        walkingTicks+=1;walked+=hypot(p.x-old.x,p.z-old.z)
+        maxStep=max(maxStep,delta);lastHeight=p.y
+        return p
+    }
+    /// Continuous observer traversal over the measured original block.
+    /// All steps are real native fixed ticks; the lab is not a FPS test.
+    /// The old halo supports the observer until the target publication.
+    func walkLeg(to next:V8CellID)throws->Snapshot{
+        guard continuousWalk,next.x==0,center.x==0,
+              (center.z==0 && next.z == -1)||(center.z == -1 && next.z==0) else{throw Fault.route}
+        let dz:Double=next.z == -1 ? -1:1
+        let targetZ:Double=next.z == -1 ? -22:50
+        var crossed=false
+        for _ in 0..<1800{
+            let p=try stepWalk(dz)
+            if observerCell(p)==next{
+                _=try advance(to:next,observer:p)
+                crossed=true;break
+            }
+            guard observerCell(p)==center else{throw Fault.route}
+        }
+        guard crossed else{throw Fault.route}
+        for _ in 0..<1800{
+            let p=try stepWalk(dz)
+            guard observerCell(p)==next else{throw Fault.route}
+            if (dz<0 && p.z<=targetZ)||(dz>0 && p.z>=targetZ){
+                let image=try render(resident,position:p);frames+=1
+                return snapshot(image)
+            }
+        }
+        throw Fault.route
+    }
+
+    func advance(to next:V8CellID,observer:SIMD3<Double>?=nil)throws->Snapshot{
+        if continuousWalk{
+            guard let observer,observerCell(observer)==next,observerCell(try livePosition())==next else{throw Fault.route}
+        }else if observer != nil{throw Fault.route}
         let plan=try source.transition(from:center,to:next,active:Set(resident.keys),observedBytes:bytes)
         guard let stageWorld=nyc_world_create() else{throw Fault.native}
         defer{nyc_world_destroy(stageWorld)}
@@ -251,7 +318,12 @@ private final class V15ExpandedMetalLab{
         }
         // The old cells remain installed and retained until a successful
         // draw of the entire proposed halo. Failure removes only arrivals.
-        let pos=try probe(next,in:world)
+        let pos:SIMD3<Double>
+        if let observer{
+            pos=try livePosition()
+            guard abs(pos.y-observer.y)<0.000001,abs(pos.x-observer.x)<0.000001,
+                  abs(pos.z-observer.z)<0.000001 else{throw Fault.native}
+        }else{pos=try probe(next,in:world)}
         let image=try render(proposed,position:pos)
         for id in plan.retire{nyc_world_remove_physics_cell(world,id.x,id.z)}
         resident=proposed;center=next;installed+=plan.load.count;retired+=plan.retire.count;frames+=1
@@ -296,9 +368,19 @@ private final class V15ExpandedLabModel:ObservableObject{
             guard let self else{return}
             do{
                 let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15ExpandedReader")
-                let lab=try V15ExpandedMetalLab(root:root)
+                let walking=ProcessInfo.processInfo.arguments.contains("--nyc-v15-expanded-metal-walk")
+                let lab=try V15ExpandedMetalLab(root:root,continuousWalk:walking)
                 let initial=try lab.start()
                 DispatchQueue.main.async{self.snapshot=initial;self.status="Initial halo rendered"}
+                if walking{
+                    for leg in 0..<6{
+                        let target=V8CellID(x:0,z:leg%2==0 ? -1:0)
+                        let s=try lab.walkLeg(to:target)
+                        DispatchQueue.main.async{self.snapshot=s;self.status="Continuous leg \(leg+1) rendered"}
+                    }
+                    DispatchQueue.main.async{self.status="Expanded Metal continuous walk PASS"}
+                    return
+                }
                 let path=try lab.outerRoute()
                 for target in path.dropFirst(){
                     let s=try lab.advance(to:target)
@@ -336,6 +418,11 @@ struct V15ExpandedMetalScreen:View{
                     Text(verbatim:"Installed \(s.installed) · Retired \(s.retired) · Outer \(s.outerVisited ? 1:0)")
                         .accessibilityValue(Text(verbatim:"\(s.installed),\(s.retired),\(s.outerVisited ? 1:0)"))
                         .accessibilityIdentifier("v15-expanded-transfer")
+                }
+                if let s=model.snapshot,s.walkingTicks>0{
+                    Text(verbatim:"Walk \(s.walkedMillimeters) mm · Ticks \(s.walkingTicks) · Step \(s.maxStepMicrometers) µm")
+                        .accessibilityValue(Text(verbatim:"\(s.walkedMillimeters),\(s.walkingTicks),\(s.maxStepMicrometers)"))
+                        .accessibilityIdentifier("v15-expanded-walk")
                 }
                 Text("Diagnostic only · no gameplay authority").font(.caption2)
             }.font(.caption).padding(12).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12)).padding()
