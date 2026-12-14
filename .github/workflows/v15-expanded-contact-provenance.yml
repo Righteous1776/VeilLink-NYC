@@ -1,0 +1,75 @@
+name: V15 expanded contact source provenance (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/audit_v15_expanded_contact_provenance.py'
+      - 'Tools/WorldCompiler/test_v15_expanded_contact_provenance.py'
+      - '.github/workflows/v15-expanded-contact-provenance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - run: python3 Tools/WorldCompiler/test_v15_expanded_contact_provenance.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-second-world-candidate
+          run-id: 49193798749
+          github-token: ${{ github.token }}
+          path: Build/World
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-complete-recovered-urban
+          run-id: 48197022016
+          github-token: ${{ github.token }}
+          path: Build/Complete
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-source-bounded-classified-roads
+          run-id: 48195302997
+          github-token: ${{ github.token }}
+          path: Build/Roads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-outer-roads
+          run-id: 49116235945
+          github-token: ${{ github.token }}
+          path: Build/Outer
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-authority-foundation-candidate
+          run-id: 48196063229
+          github-token: ${{ github.token }}
+          path: Build/Foundation
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-primary-expanded-foundation-delta
+          run-id: 49115778058
+          github-token: ${{ github.token }}
+          path: Build/First
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-second-foundation-delta
+          run-id: 49118941705
+          github-token: ${{ github.token }}
+          path: Build/Second
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-expanded-seam-evidence
+          run-id: 49200012610
+          github-token: ${{ github.token }}
+          path: Build/Seams
+      - run: python3 Tools/WorldCompiler/audit_v15_expanded_contact_provenance.py Build/World Build/Complete Build/Roads Build/Outer Build/Foundation Build/First Build/Second Build/Seams/expanded-seams.txt Build/Provenance/receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-expanded-contact-provenance
+          path: Build/Provenance/
+          if-no-files-found: error
+          retention-days: 14
