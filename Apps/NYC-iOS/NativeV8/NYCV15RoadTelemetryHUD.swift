@@ -69,12 +69,12 @@ struct V15RoadTelemetryHUD:View{
             }
             if !compact{
                 HStack(spacing:8){
-                    wheel(0,label:"FL")
-                    wheel(1,label:"FR")
+                    wheel(1,label:"FL")
+                    wheel(0,label:"FR")
                 }
                 HStack(spacing:8){
-                    wheel(2,label:"RL")
-                    wheel(3,label:"RR")
+                    wheel(3,label:"RL")
+                    wheel(2,label:"RR")
                 }
                 HStack(spacing:8){
                     metric(t("PITCH","俯仰"),String(format:"%+.1f°",sample.pitchDegrees))

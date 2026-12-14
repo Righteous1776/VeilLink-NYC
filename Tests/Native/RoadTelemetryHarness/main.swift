@@ -15,10 +15,10 @@ let profiles:[V15RoadTelemetryProfile]=[
     .init(family:5,mass:2950,wheelRadius:0.42,forwardLimit:43,reverseLimit:6,steeringLimit:0.48)
 ]
 let tires:[V15RoadWheelTelemetry]=[
-    .init(load:0.28,longitudinal:0.8,lateral:0.1,utilization:0.7),
-    .init(load:0.25,longitudinal:0.6,lateral:0.2,utilization:0.5),
-    .init(load:0.24,longitudinal:0.3,lateral:0.3,utilization:0.9),
-    .init(load:0.23,longitudinal:0.2,lateral:0.4,utilization:0.2)
+    .init(load:2.8,longitudinal:0.8,lateral:0.1,utilization:0.7),
+    .init(load:2.5,longitudinal:0.6,lateral:0.2,utilization:0.5),
+    .init(load:2.4,longitudinal:0.3,lateral:0.3,utilization:0.9),
+    .init(load:2.3,longitudinal:0.2,lateral:0.4,utilization:0.2)
 ]
 func sample(_ family:Int=0,tick:UInt64=1,time:Double=0,x:Double=0,y:Double=0,z:Double=0,
             speed:Double=0,steering:Double=0,phase:Double=0,pitch:Double=0,
@@ -40,7 +40,8 @@ for family in profiles.indices{
     close(atLimit.speedKPH,p.forwardLimit*3.6,"speed kph")
     close(atLimit.speedMPH,p.forwardLimit*2.2369362920544,"speed mph")
     close(atLimit.steeringDegrees,p.steeringLimit*180/Double.pi,"steering degrees")
-    close(atLimit.totalLoad,1,"normal load")
+    close(atLimit.totalLoad,10,"normal load in m/s²")
+    close(atLimit.normalForce,p.mass*10,"normal force in newtons")
     close(atLimit.longitudinalAcceleration,1.9,"longitudinal acceleration")
     close(atLimit.lateralAcceleration,1,"lateral acceleration")
     close(atLimit.longitudinalForce,1.9*p.mass,"longitudinal force")

@@ -34,10 +34,12 @@ struct V15RoadTelemetryProfile:Equatable {
 }
 
 struct V15RoadWheelTelemetry:Equatable{
+    // Native load, longitudinal and lateral force divided by vehicle mass.
+    // Load is in m/s², not a normalized 0...1 axle fraction.
     let load,longitudinal,lateral,utilization:Double
     var valid:Bool{
         [load,longitudinal,lateral,utilization].allSatisfy(\.isFinite)
-        && (0...2).contains(load) && abs(longitudinal)<=100 && abs(lateral)<=100
+        && (0...20).contains(load) && abs(longitudinal)<=100 && abs(lateral)<=100
         && utilization>=0 && utilization<=1.00001
     }
     var forceUse:Double{min(1,max(0,utilization))}
@@ -93,6 +95,7 @@ struct V15RoadTelemetrySample:Equatable{
         guard wheels.indices.contains(index),totalLoad>0.00001 else{return nil}
         return wheels[index].load/totalLoad
     }
+    var normalForce:Double{totalLoad*profile.mass}
     var longitudinalForce:Double{longitudinalAcceleration*profile.mass}
     var lateralForce:Double{lateralAcceleration*profile.mass}
 }

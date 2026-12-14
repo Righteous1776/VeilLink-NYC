@@ -1,0 +1,4 @@
+module NYCRoadCore {
+    header "../../../Engine/Native/Interop/NYCNativeCore.h"
+    export *
+}
