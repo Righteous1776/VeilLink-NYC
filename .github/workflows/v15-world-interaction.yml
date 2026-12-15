@@ -1,0 +1,112 @@
+name: V15 native world interaction and camera continuity (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RetailEntrance.swift'
+      - 'Tests/Native/UITests/NYCV10UITests.swift'
+      - '.github/workflows/v15-world-interaction.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  world-interaction:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify previously accepted resource artifact provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p Build/WorldInteractionEvidence
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/16067270694 > Build/WorldInteractionEvidence/source-artifact.json
+          python3 -c 'import json; a=json.load(open("Build/WorldInteractionEvidence/source-artifact.json")); assert a["id"]==16067270694 and a["name"]=="NYC-V14-Simulator-App" and not a["expired"] and a["workflow_run"]["id"]==47828924921 and a["workflow_run"]["head_sha"]=="f7fb5984248eb0ace1e04d99e412520984a21861" and a["digest"]=="sha256:9f0ccc20d8220c84478f30ed71fb04fb4e5ddae66d6420d3f42be650055727c9"'
+          gh api repos/"$GITHUB_REPOSITORY"/actions/runs/47828924921 --jq .conclusion | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16067270694
+          run-id: 47828924921
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/RetainedWorldResources
+      - name: Stage only the original offline city resources, never prior executable
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          root=pathlib.Path("Build/RetainedWorldResources")
+          paths=[p for p in root.rglob("NativeWorld") if p.is_dir() and p.parent.name.endswith(".app")]
+          assert len(paths)==1, paths
+          source=paths[0]
+          assert (source/"V14Environment/CATALOG.json").is_file()
+          assert not any(p.is_symlink() for p in source.rglob("*"))
+          target=pathlib.Path("Build/NativeWorld")
+          assert not target.exists()
+          shutil.copytree(source,target)
+          shutil.rmtree(root)
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16241322543
+          run-id: 48213389101
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/V15SceneConverted
+      - name: Stage pinned original V15 venue assets
+        run: |
+          set -euo pipefail
+          for folder in V15RetailProps V15AidProps V15CareProps V15CivicProps; do
+            rm -rf "Build/NativeWorld/$folder"
+          done
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15RetailProps
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15AidProps aid
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CareProps care
+          python3 Tools/CI/analyze-v15-care-navigation.py Build/NativeWorld/V15CareProps
+          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CivicProps civic
+          python3 Tools/CI/analyze-v15-civic.py Build/NativeWorld/V15CivicProps
+          rm -rf Build/V15SceneConverted
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
+      - run: xcodegen generate --spec project.yml
+      - name: Actual world entry, readback, owner restore, camera and exit
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn test
+      - name: Verify current compiled app resource equality
+        run: |
+          python3 - <<'PY'
+          import hashlib,pathlib
+          a=pathlib.Path("Build/NativeWorld")
+          b=pathlib.Path("Build/WorldInteractionDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld")
+          assert b.is_dir()
+          files=[p for p in a.rglob("*") if p.is_file()]
+          assert len(files)>10
+          for p in files:
+              q=b/p.relative_to(a)
+              assert q.is_file() and p.stat().st_size==q.stat().st_size, p
+              with p.open("rb") as left,q.open("rb") as right:
+                  assert hashlib.file_digest(left,"sha256").digest()==hashlib.file_digest(right,"sha256").digest(), p
+          print("V15_WORLD_INTERACTION_EMBEDDED_RESOURCES PASS",len(files))
+          PY
+      - name: Preserve actual world interaction evidence
+        if: always()
+        run: |
+          mkdir -p Build/WorldInteractionEvidence
+          if [ -d Build/WorldInteraction.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path Build/WorldInteraction.xcresult > Build/WorldInteractionEvidence/tests.json || true
+            xcrun xcresulttool export attachments --path Build/WorldInteraction.xcresult --output-path Build/WorldInteractionEvidence/attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-world-interaction-evidence
+          path: Build/WorldInteractionEvidence/
+          if-no-files-found: warn
+          retention-days: 14
