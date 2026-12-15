@@ -7,6 +7,8 @@ on:
       - 'Tools/CI/test-v15-release-provenance.py'
       - 'Tools/CI/v15-release-settings.py'
       - 'Tools/CI/test-v15-release-settings.py'
+      - 'Tools/CI/v15-release-inventory-join.py'
+      - 'Tools/CI/test-v15-release-inventory-join.py'
       - 'project.yml'
       - 'Config/NativeRC-Info.plist'
       - '.github/workflows/v15-release-provenance.yml'
@@ -25,6 +27,8 @@ jobs:
         run: python3 Tools/CI/test-v15-release-settings.py
       - name: Existing staged release-input census regression
         run: python3 Tools/CI/audit-v15-release-inputs.py --self-test
+      - name: Cross-check actual staged inventory receipt tools
+        run: python3 Tools/CI/test-v15-release-inventory-join.py
   settings:
     needs: fixtures
     runs-on: macos-26
