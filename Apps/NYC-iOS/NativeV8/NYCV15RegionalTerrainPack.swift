@@ -446,3 +446,206 @@ final class V15RegionalPageStorage {
         return try Self.decode(mode:row.mode,stored:data,expected:span.bytes)
     }
 }
+
+/// Edge topology, not merely shared vertex samples. The result distinguishes
+/// an exactly connected full cell boundary, actual missing source coverage,
+/// and contradictory overlapping geometry. No result authorizes contact
+/// installation: native physics and render ownership must still agree.
+enum V15TerrainBoundaryTopology {
+    typealias Key=V15RegionalTerrainPack.Key
+    enum Invalid:Error,Equatable{case identity,extent,nonManifold,overlap,endpoint}
+    enum Side:Int,CaseIterable,Hashable{
+        case west,east,north,south
+        var xAxis:Bool{self == .west || self == .east}
+        var coordinate:Float{self == .west || self == .north ? 0:64}
+        var opposite:Side{
+            switch self{
+            case .west:return .east
+            case .east:return .west
+            case .north:return .south
+            case .south:return .north
+            }
+        }
+        func neighbor(of key:Key)->Key{
+            switch self{
+            case .west:return .init(x:key.x-1,z:key.z)
+            case .east:return .init(x:key.x+1,z:key.z)
+            case .north:return .init(x:key.x,z:key.z-1)
+            case .south:return .init(x:key.x,z:key.z+1)
+            }
+        }
+    }
+    struct Segment:Equatable{
+        let lo,hi,yLo,yHi:Float
+        var valid:Bool{
+            [lo,hi,yLo,yHi].allSatisfy(\.isFinite) && lo>=0 && hi<=64 &&
+                lo<hi && abs(yLo)<=10000 && abs(yHi)<=10000
+        }
+        var meters:Double{Double(hi)-Double(lo)}
+        func height(_ at:Float)->Double{
+            Double(yLo)+(Double(yHi)-Double(yLo))*
+                ((Double(at)-Double(lo))/(Double(hi)-Double(lo)))
+        }
+    }
+    struct Perimeter {
+        let key:Key
+        fileprivate let sides:[Side:[Segment]]
+        func segments(_ side:Side)->[Segment]{sides[side] ?? []}
+        var segmentCount:Int{sides.values.reduce(0){$0+$1.count}}
+    }
+    enum Status:String{case exactFull,partial,bothEmpty,conflict}
+    struct Comparison:Equatable{
+        let status:Status
+        let sharedMeters,unmatchedMeters:Double
+        let overlappingPairs,conflictingPairs:Int
+        let maximumHeightDelta:Double
+        var fullyConnected:Bool{status == .exactFull}
+    }
+    private struct Edge:Hashable{
+        let a,b:UInt32
+        init(_ x:UInt32,_ y:UInt32){a=min(x,y);b=max(x,y)}
+    }
+    // The topology worker holds only a count for each actual boundary edge,
+    // not a dictionary for every interior triangle of every streamed cell.
+    static let maximumBoundarySegments=131072
+    static func perimeter(_ cell:V15RegionalTerrainPack.Cell)throws->Perimeter{
+        let vertices=cell.vertices,indices=cell.indices
+        guard cell.key.valid,(1...393216).contains(vertices.count),
+              (3...393216).contains(indices.count),indices.count%3==0 else{throw Invalid.extent}
+        var sideVertices=[UInt8](repeating:0,count:vertices.count)
+        for (i,p) in vertices.enumerated(){
+            guard [p.x,p.y,p.z].allSatisfy(\.isFinite),abs(p.y)<=10000,
+                  (0...64).contains(p.x),(0...64).contains(p.z) else{throw Invalid.identity}
+            var mask:UInt8=0
+            if p.x==0{mask|=1}
+            if p.x==64{mask|=2}
+            if p.z==0{mask|=4}
+            if p.z==64{mask|=8}
+            sideVertices[i]=mask
+        }
+        var edges=[Side:[Edge:UInt8]]()
+        var edgeCount=0
+        for i in stride(from:0,to:indices.count,by:3){
+            let a=indices[i],b=indices[i+1],c=indices[i+2]
+            guard a<vertices.count,b<vertices.count,c<vertices.count,
+                  a != b,b != c,c != a else{throw Invalid.identity}
+            let p=vertices[Int(a)],q=vertices[Int(b)],r=vertices[Int(c)]
+            let u=q-p,v=r-p
+            let area=Double(u.z)*Double(v.x)-Double(u.x)*Double(v.z)
+            guard area.isFinite,area>0 else{throw Invalid.identity}
+            for (x,y) in [(a,b),(b,c),(c,a)]{
+                let common=sideVertices[Int(x)] & sideVertices[Int(y)]
+                if common==0{continue}
+                // Noncollapsed horizontal edge cannot occupy two sides.
+                guard common.nonzeroBitCount==1,
+                      let side=Side(rawValue:common.trailingZeroBitCount) else{throw Invalid.identity}
+                let edge=Edge(x,y)
+                let count=edges[side]?[edge] ?? 0
+                // Both triangles of an internal edge must lie on opposite
+                // sides. On a cell perimeter this would imply overlap or
+                // geometry outside the cell, neither of which is accepted.
+                guard count==0 else{throw Invalid.nonManifold}
+                edgeCount+=1
+                guard edgeCount<=maximumBoundarySegments else{throw Invalid.extent}
+                edges[side,default:[:]][edge]=1
+            }
+        }
+        var out=[Side:[Segment]]()
+        for side in Side.allCases{
+            var segments=[Segment]()
+            for edge in (edges[side] ?? [:]).keys{
+                let p=vertices[Int(edge.a)],q=vertices[Int(edge.b)]
+                let a=side.xAxis ? p.z:p.x
+                let b=side.xAxis ? q.z:q.x
+                let segment=a<b ? Segment(lo:a,hi:b,yLo:p.y,yHi:q.y):
+                    Segment(lo:b,hi:a,yLo:q.y,yHi:p.y)
+                guard segment.valid else{throw Invalid.identity}
+                segments.append(segment)
+            }
+            segments.sort{$0.lo==$1.lo ? $0.hi<$1.hi:$0.lo<$1.lo}
+            try validate(segments)
+            out[side]=segments
+        }
+        return .init(key:cell.key,sides:out)
+    }
+    private static func validate(_ segments:[Segment])throws{
+        guard segments.count<=maximumBoundarySegments,
+              segments.allSatisfy(\.valid) else{throw Invalid.extent}
+        for (p,q) in zip(segments,segments.dropFirst()){
+            guard p.hi<=q.lo else{throw Invalid.overlap}
+            if p.hi==q.lo && p.yHi != q.yLo{throw Invalid.endpoint}
+        }
+    }
+    /// Match actual boundary edge subdivisions and exact Float32 endpoint
+    /// heights. A T junction is explicitly a conflict even if interpolated
+    /// heights happen to agree. One-sided valid coverage is never filled.
+    static func compare(_ left:Perimeter,side:Side,right:Perimeter)throws->Comparison{
+        guard left.key.valid,right.key.valid,side.neighbor(of:left.key)==right.key else{throw Invalid.identity}
+        return try compare(left.segments(side),right.segments(side.opposite))
+    }
+    static func compare(_ a:[Segment],_ b:[Segment])throws->Comparison{
+        try validate(a);try validate(b)
+        var i=0,j=0,pairs=0,conflicts=0
+        var shared=0.0,delta=0.0
+        while i<a.count && j<b.count{
+            let p=a[i],q=b[j]
+            let lo=max(p.lo,q.lo),hi=min(p.hi,q.hi)
+            if lo<hi{
+                shared+=Double(hi)-Double(lo)
+                pairs+=1
+                if p != q{conflicts+=1}
+                delta=max(delta,abs(p.height(lo)-q.height(lo)),abs(p.height(hi)-q.height(hi)))
+            }
+            if p.hi<=q.hi{i+=1}
+            if q.hi<=p.hi{j+=1}
+        }
+        let total=a.reduce(0.0){$0+$1.meters}+b.reduce(0.0){$0+$1.meters}
+        let unmatched=max(0,total-2*shared)
+        let status:Status
+        if conflicts>0{status = .conflict}
+        else if total==0{status = .bothEmpty}
+        else if shared==64 && unmatched==0{status = .exactFull}
+        else{status = .partial}
+        return .init(status:status,sharedMeters:shared,unmatchedMeters:unmatched,
+                     overlappingPairs:pairs,conflictingPairs:conflicts,maximumHeightDelta:delta)
+    }
+
+    /// Worker-local audit across the actual retained terrain reader. Each
+    /// cell's perimeter is collected once and compared as neighbors arrive.
+    /// This is a bounded diagnostic ledger, not a live render/contact cache.
+    struct Census {
+        private(set) var cells=0,full=0,partial=0,empty=0,conflict=0,pairs=0
+        private(set) var sharedMeters=0.0,unmatchedMeters=0.0,maximumHeightDelta=0.0
+        private(set) var retainedSegments=0
+        private var perimeters=[Key:Perimeter]()
+        static let maximumRetainedSegments=2_000_000
+        mutating func accept(_ value:Perimeter)throws{
+            guard value.key.valid,perimeters[value.key]==nil,cells<2304,
+                  value.segmentCount<=Self.maximumRetainedSegments-retainedSegments
+            else{throw Invalid.extent}
+            // Prepare all pair comparisons before modifying the census.
+            var comparisons=[Comparison]()
+            for side in Side.allCases{
+                if let neighbor=perimeters[side.neighbor(of:value.key)]{
+                    comparisons.append(try V15TerrainBoundaryTopology.compare(value,side:side,right:neighbor))
+                }
+            }
+            for result in comparisons{
+                pairs+=1
+                sharedMeters+=result.sharedMeters
+                unmatchedMeters+=result.unmatchedMeters
+                maximumHeightDelta=max(maximumHeightDelta,result.maximumHeightDelta)
+                switch result.status{
+                case .exactFull:full+=1
+                case .partial:partial+=1
+                case .bothEmpty:empty+=1
+                case .conflict:conflict+=1
+                }
+            }
+            perimeters[value.key]=value
+            retainedSegments+=value.segmentCount
+            cells+=1
+        }
+        var consistent:Bool{pairs==full+partial+empty+conflict && conflict==0}
+    }
+}
