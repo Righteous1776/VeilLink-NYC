@@ -623,3 +623,92 @@ do {
     }
     print("V15_RAIL_CABIN_WALK PASS sweptProbes=\(probes) cameraFrames=60 syntheticOnly=true")
 }
+
+
+// Offscreen scheduling is the same fictional game service, never a
+// duplicate spawned on approach. Only independently admitted, explicitly
+// offscreen track membership may advance without the local visual receipt.
+do {
+    let revision=String(repeating:"e",count:64)
+    let reg=V15RailWorldRegistration(worldRevision:revision,routeID:district.route.id,
+        routeRevision:district.route.revision,origin:.init(x:64,y:7,z:-128),yaw:0.25)
+    let inventory=try V15RailWorldInventory(district:district,registration:reg)
+    let all=inventory.memberships
+    let identity="fictional-offscreen-service"
+    var service=try V15RailWorldService(identity:identity,district:district,inventory:inventory)
+    var reference=try V15RailWorldService(identity:identity,district:district,inventory:inventory)
+    func local(_ frame:UInt64,keys:Set<V15RailWorldMembership>)->V15RailWorldCoverage {
+        .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
+              epoch:9,frame:frame,visual:keys,contact:keys)
+    }
+    func remote(_ frame:UInt64,keys:Set<V15RailWorldMembership>,
+                admitted:Set<V15RailWorldMembership>?=nil,
+                interest:Set<V15RailWorldMembership>=[],
+                serviceID:String=identity)->V15RailRemoteCoverage {
+        .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
+              service:serviceID,epoch:9,frame:frame,admitted:admitted ?? all,
+              offscreen:keys,localInterest:interest)
+    }
+    let start=service.runtime.checkpoint
+    check(service.advance(epoch:9,frame:1,seconds:0.1,coverage:nil,paused:false,
+          remote:remote(1,keys:all),playerAttached:true),"attached frame accepted")
+    check(service.runtime.offset==start.offset && service.residency == .held &&
+          service.presentation()==nil,"attached passenger cannot use abstract service")
+    // Start a fresh pair with identical initial state to compare trajectories.
+    service=try V15RailWorldService(identity:identity,district:district,inventory:inventory)
+    var observedMoving=false
+    for i in 1...180 {
+        let frame=UInt64(i)
+        check(service.advance(epoch:9,frame:frame,seconds:0.1,coverage:nil,paused:false,
+              remote:remote(frame,keys:all),playerAttached:false),"offscreen simulation advances")
+        check(reference.advance(epoch:9,frame:frame,seconds:0.1,coverage:local(frame,keys:all),
+              paused:false),"local reference advances")
+        check(service.runtime.checkpoint==reference.runtime.checkpoint,"exact same service trajectory")
+        check(service.residency == .remote && service.presentation()==nil,"no false local visibility")
+        if service.runtime.speed>0 { observedMoving=true }
+    }
+    check(observedMoving && service.runtime.offset>start.offset,"autonomous distant movement")
+    let prior=service.runtime.checkpoint
+    check(service.advance(epoch:9,frame:181,seconds:0,coverage:local(181,keys:all),
+          paused:false,playerAttached:false),"stream in current service")
+    check(service.runtime.checkpoint==prior && service.residency == .local,"no teleport or restart")
+    check(service.presentation()!.identity==identity,"same instance exposed")
+    check(service.presentation()!.tick==prior.tick && service.presentation()!.speed==prior.speed,
+          "same simulation state published")
+    let occupied=inventory.required(from:service.runtime.offset-service.runtime.profile.span,
+                                    to:service.runtime.offset)!
+    let first=occupied.first!
+    let denied=remote(182,keys:all,interest:[first])
+    check(!denied.valid(for:inventory,identity:identity,epoch:9,frame:182),"overlapping local interest")
+    check(!remote(182,keys:all,admitted:[]).valid(for:inventory,identity:identity,epoch:9,frame:182),
+          "candidate keys not admission")
+    check(!remote(182,keys:all,serviceID:"other").valid(for:inventory,identity:identity,epoch:9,frame:182),
+          "wrong train")
+    check(!remote(181,keys:all).valid(for:inventory,identity:identity,epoch:9,frame:182),"stale remote proof")
+    let unrelated=V15RailWorldMembership(cell:.init(x:900,z:900),segment:"unknown",layer:.surface)
+    check(!remote(182,keys:all.union([unrelated]),admitted:all.union([unrelated])).valid(
+          for:inventory,identity:identity,epoch:9,frame:182),"unregistered track")
+    let localKeys:Set<V15RailWorldMembership>=[first]
+    let remoteKeys=all.subtracting(localKeys)
+    let mixed=V15RailServiceCoverage(inventory:inventory,identity:identity,epoch:9,frame:182,
+        local:local(182,keys:localKeys),remote:remote(182,keys:remoteKeys,interest:localKeys),
+        playerAttached:false)
+    check(mixed.covers(occupied),"exact mixed handoff")
+    check(mixed.classify(from:prior.offset-district.source.vehicle.span,to:prior.offset) ==
+          (occupied.count>1 ? .transition:.local),"mixed coverage classification")
+    let missingLocal=V15RailServiceCoverage(inventory:inventory,identity:identity,epoch:9,frame:182,
+        local:nil,remote:remote(182,keys:remoteKeys,interest:localKeys),playerAttached:false)
+    check(!missingLocal.covers(occupied),"abstract membership cannot fill local gap")
+    check(service.advance(epoch:9,frame:182,seconds:0.1,coverage:nil,paused:false,
+          remote:remote(182,keys:remoteKeys,interest:localKeys),playerAttached:false),"gap frame consumed")
+    check(service.runtime.offset==prior.offset && service.runtime.phase == .held &&
+          service.presentation()==nil,"hold when approaching unqualified local interest")
+    let held=service.runtime.checkpoint
+    check(service.advance(epoch:9,frame:183,seconds:0.1,coverage:nil,paused:true,
+          remote:remote(183,keys:all),playerAttached:false),"pause remote service")
+    check(service.runtime.checkpoint==held,"paused remote clock freezes")
+    check(service.advance(epoch:9,frame:184,seconds:0.1,coverage:local(184,keys:all),
+          paused:false,playerAttached:false),"qualified local resume")
+    check(service.presentation() != nil && service.runtime.offset>=held.offset,"resume same held instance")
+    print("V15_RAIL_REMOTE_CONTINUITY PASS equivalentFrames=180 noRemotePresentation=true syntheticOnly=true")
+}
