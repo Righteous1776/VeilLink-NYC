@@ -6,6 +6,7 @@ on:
       - 'Engine/Native/**'
       - 'Packages/VeilLinkCoreAdapter/**'
       - 'Tests/Native/**'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ActorLoadAdmission.swift'
       - 'Tools/WorldCompiler/**'
       - 'Tools/CI/**'
       - 'Tools/Release/**'
@@ -40,6 +41,8 @@ jobs:
           swiftc --version
           swiftc Apps/NYC-iOS/NativeV8/NYCV10PerformanceGovernor.swift Tests/Native/A15GovernorHarness/main.swift -o /tmp/perf10-governor
           /tmp/perf10-governor
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15ActorLoadAdmission.swift Tests/Native/ActorLoadAdmissionHarness/main.swift -o /tmp/v15-actor-load
+          /tmp/v15-actor-load
           # Actor/crossing regression uses Foundation only; no macOS runner needed.
           swiftc Apps/NYC-iOS/NativeV8/NYCV12WorldAuthority.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift Tests/Native/PedestrianHarness/main.swift -o /tmp/v15-pedestrian-test
           /tmp/v15-pedestrian-test
