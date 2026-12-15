@@ -163,6 +163,16 @@ struct V15TransitLiveState{
         history.invalidate()
     }
 
+    /// Expiry actively retires the published observation and its history,
+    /// without lowering the epoch/frame high-water marks. A clock error
+    /// cannot extend the life of an already published observation.
+    @discardableResult
+    mutating func expire(at time:TimeInterval,timeout:TimeInterval=2)->Bool{
+        guard observation != nil,current(at:time,timeout:timeout)==nil else{return false}
+        invalidate()
+        return true
+    }
+
     func current(at time:TimeInterval,timeout:TimeInterval=2)->V15TransitObservation?{
         guard let receivedAt,time.isFinite,timeout.isFinite,timeout>0,
               time>=receivedAt,time-receivedAt<=timeout else{return nil}
