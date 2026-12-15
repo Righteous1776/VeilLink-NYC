@@ -99,9 +99,13 @@ def copy_file(source, dest, expected_size=None, expected_sha=None):
     return size
 
 
-def compact_replay(source, directory):
+def compact_replay(source, directory, *, allow_predictive=False):
     """Authenticate every logical page through the original manifest pin."""
-    reader = codec.Reader(directory/source.payload_name, source)
+    if allow_predictive:
+        from v15_predictive_page_storage import Reader
+        reader = Reader(directory/source.payload_name, source)
+    else:
+        reader = codec.Reader(directory/source.payload_name, source)
     result = hashlib.sha256()
     count = 0
     with reader.path.open("rb") as stream:
@@ -111,15 +115,15 @@ def compact_replay(source, directory):
             count += 1
     require(count == len(source.pages), "all pages replayed")
     return dict(logicalBytes=source.size, storedBytes=reader.size, pages=count,
-                logicalSHA256=result.hexdigest(), packed=reader.packed)
+                logicalSHA256=result.hexdigest(), packed=bool(reader.rows))
 
 
-def copy_transport(source, directory, target):
+def copy_transport(source, directory, target, *, allow_predictive=False):
     # Verify from the final staged bytes, not from a producer receipt.
     for name, data in source.metadata:
         copy_file(directory/name, target/name, len(data), codec.sha(data))
     copy_file(directory/source.payload_name, target/source.payload_name)
-    return compact_replay(source, target)
+    return compact_replay(source, target, allow_predictive=allow_predictive)
 
 
 def verify_road_ancestry(raw, sector, terrain, faces, original):
@@ -250,7 +254,7 @@ def inventory(root):
     return sorted(members,key=lambda x:x["path"])
 
 
-def stage(inputs,destination):
+def stage(inputs,destination,*,allow_predictive=False):
     """Required input subdirectories: Terrain, RoadAncestry/{sector},
     RoadVisual/{sector}, Foundations and world-static.index.json.
     Producer source directories may contain original pages; do not copy them.
@@ -265,7 +269,7 @@ def stage(inputs,destination):
         out.mkdir()
         terrain_source=open_terrain(root_dir(inputs/"Terrain"),raw_payload=False)
         terrain={page.key:page.digest for page in terrain_source.pages}
-        reports={"terrain":copy_transport(terrain_source,inputs/"Terrain",out/"Terrain")}
+        reports={"terrain":copy_transport(terrain_source,inputs/"Terrain",out/"Terrain",allow_predictive=allow_predictive)}
         original,_=json_file(inputs/"world-static.index.json")
         copy_file(inputs/"world-static.index.json",out/"world-static.index.json",
                   len(original),codec.sha(original))
@@ -282,7 +286,7 @@ def stage(inputs,destination):
             source_payload+=codec.parse_json(faces.manifest)["totals"]["sourceBytes"]
             copy_file(ancestry/"regional-roads.json",
                       out/"RoadAncestry"/sector/"regional-roads.json",len(raw),ROAD_PINS[sector])
-            reports[sector]=copy_transport(faces,face_dir,out/"RoadVisual"/sector)
+            reports[sector]=copy_transport(faces,face_dir,out/"RoadVisual"/sector,allow_predictive=allow_predictive)
         foundations=foundation_inventory(root_dir(inputs/"Foundations"),out/"Foundations",terrain)
         require(len(road_cells)==2063,"road domain")
         # The exact overlap is observable, but NOT a proof of contact,
@@ -318,10 +322,11 @@ def main():
     p.add_argument("inputs",type=Path)
     p.add_argument("destination",type=Path)
     p.add_argument("--receipt",required=True,type=Path)
+    p.add_argument("--allow-predictive",action="store_true",help="explicit candidate-only V2 transport admission")
     a=p.parse_args()
     require(not a.receipt.resolve().is_relative_to(a.destination.resolve()),"external receipt")
     require(not a.receipt.exists(),"receipt already exists")
-    result=stage(a.inputs,a.destination)
+    result=stage(a.inputs,a.destination,allow_predictive=a.allow_predictive)
     verify_inventory(a.destination,result)
     with a.receipt.open("x",encoding="utf-8") as stream:
         json.dump(result,stream,sort_keys=True,indent=2)
