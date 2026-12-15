@@ -327,6 +327,81 @@ enum V15RailPlayerBridge {
         return owner
     }
 
+    /// Rotate the replay floor of a legally detached binding at the
+    /// main-world owner barrier. Do not reset the binding: doing so
+    /// would allow a delayed old-epoch boarding callback to reclaim it.
+    /// The caller supplies the already committed world epoch and frame.
+    @discardableResult
+    static func rebindDetachedEpoch(binding:inout V15RailPlayerBinding,
+                                     mobility:V10MobilityState,
+                                     revision:String,previousEpoch:UInt64,
+                                     nextEpoch:UInt64,frame:UInt64,
+                                     expectedMobilityGeneration:UInt64)->Bool{
+        guard binding.checkpointAllowed,mobility.checkpointAllowed,
+              mobility.externalOwner==nil,mobility.pending==nil,
+              mobility.generation==expectedMobilityGeneration,
+              binding.revision==revision,
+              V15RailWorldRegistration.digest(revision),
+              previousEpoch>0,binding.epoch==previousEpoch,
+              nextEpoch>previousEpoch,frame>0 else{return false}
+        let scope=V15RailPlayerScope(revision:revision,epoch:nextEpoch,
+            frame:frame,serviceGeneration:1)
+        binding.commit(nil,scope:scope)
+        return true
+    }
+
+    /// Stage the existing service and passenger as one owner transaction.
+    /// Never publish a train frame that the attached player cannot consume.
+    /// The main-world owner must still close its input gate on rejection
+    /// and provide fresh visual/contact evidence before retrying.
+    static func advanceAttached(service:inout V15RailWorldService,
+                                binding:inout V15RailPlayerBinding,
+                                mobility:inout V10MobilityState,
+                                pose:inout V15RailPlayerPose,
+                                epoch:UInt64,frame:UInt64,seconds:Double,
+                                coverage:V15RailWorldCoverage,
+                                destination:V15RailPoint,
+                                localView:V15RailCabinView?,
+                                envelope:V15RailCabinWalkEnvelope,
+                                receipt:V15RailCabinWalkReceipt,
+                                now:Double,contact:(V15RailPoint)->Bool)throws{
+        guard !binding.recoveryRequired,!mobility.externalRecoveryRequired else{
+            throw V15RailPlayerFault.recovery
+        }
+        guard let attachment=binding.attachment,
+              mobility.externalOwner==attachment.owner else{
+            throw V15RailPlayerFault.wrongOwner
+        }
+        guard let previous=service.presentation(),
+              previous.identity==attachment.service,
+              previous.worldRevision==attachment.owner.revision,
+              previous.epoch==epoch,attachment.owner.epoch==epoch,
+              previous.frame>=attachment.lastFrame,frame>previous.frame else{
+            throw V15RailPlayerFault.staleScope
+        }
+        guard pose.valid,pose==attachment.committedPose else{
+            throw V15RailPlayerFault.invalidPose
+        }
+        var nextService=service
+        guard nextService.advance(epoch:epoch,frame:frame,seconds:seconds,
+                                  coverage:coverage,paused:false,playerAttached:true),
+              let current=nextService.presentation() else{
+            throw V15RailPlayerFault.unqualified
+        }
+        let scope=V15RailPlayerScope(revision:current.worldRevision,epoch:current.epoch,
+            frame:current.frame,serviceGeneration:attachment.owner.instanceGeneration)
+        var nextBinding=binding
+        var nextMobility=mobility
+        var nextPose=pose
+        try walk(binding:&nextBinding,mobility:&nextMobility,pose:&nextPose,
+            destination:destination,localView:localView,scope:scope,service:current,
+            envelope:envelope,receipt:receipt,now:now,contact:contact)
+        service=nextService
+        binding=nextBinding
+        mobility=nextMobility
+        pose=nextPose
+    }
+
     /// Missing cabin or world evidence never converts the player into a
     /// ground walker. This closes only the matching owner's input gate.
     static func suspend(binding:V15RailPlayerBinding,mobility:inout V10MobilityState,now:Double)->Bool {

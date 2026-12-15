@@ -188,6 +188,65 @@ fails(.replay) {
         destination:arrival.car(0)!.world(cabinEnd)!,scope:scope(arrival),service:arrival,
         portal:portal,evidence:access(arrival),expectedMobilityGeneration:mobility.generation,ownerAvailable:true)
 }
+// A detached epoch barrier must retain the replay floor without
+// changing the existing ground owner or checkpoint fence.
+do{
+    var detached=binding
+    let old=detached
+    let groundGeneration=mobility.generation
+    let groundFence=mobility.checkpointFence
+    for candidate in [(UInt64(4),UInt64(6),UInt64(1),groundGeneration),
+                      (5,5,1,groundGeneration),(5,6,0,groundGeneration),
+                      (5,6,1,groundGeneration+1)]{
+        check(!V15RailPlayerBridge.rebindDetachedEpoch(binding:&detached,
+            mobility:mobility,revision:revision,previousEpoch:candidate.0,
+            nextEpoch:candidate.1,frame:candidate.2,
+            expectedMobilityGeneration:candidate.3),"reject invalid detached barrier")
+        check(detached==old,"invalid detached barrier atomic")
+    }
+    check(!V15RailPlayerBridge.rebindDetachedEpoch(binding:&detached,
+        mobility:mobility,revision:String(repeating:"a",count:64),
+        previousEpoch:5,nextEpoch:6,frame:1,
+        expectedMobilityGeneration:groundGeneration),"reject unrelated world revision")
+    check(V15RailPlayerBridge.rebindDetachedEpoch(binding:&detached,
+        mobility:mobility,revision:revision,previousEpoch:5,nextEpoch:6,frame:1,
+        expectedMobilityGeneration:groundGeneration),"rotate detached replay floor")
+    check(detached.epoch==6 && detached.lastFrame==1 && detached.attachment==nil &&
+          detached.checkpointAllowed && mobility.checkpointFence==groundFence &&
+          mobility.generation==groundGeneration,"ground owner and fence unchanged")
+    var delayedPose=pose
+    var delayedMobility=mobility
+    fails(.replay){
+        _=try V15RailPlayerBridge.board(binding:&detached,mobility:&delayedMobility,
+            pose:&delayedPose,destination:arrival.car(0)!.world(cabinEnd)!,
+            scope:scope(arrival),service:arrival,portal:portal,evidence:access(arrival),
+            expectedMobilityGeneration:groundGeneration,ownerAvailable:true)
+    }
+    check(delayedPose==pose && detached.attachment==nil &&
+          delayedMobility.externalOwner==nil,"old callback cannot reclaim ground owner")
+    var nextTrain=service
+    let freshCoverage=V15RailWorldCoverage(worldRevision:revision,
+        routeID:district.route.id,routeRevision:district.route.revision,
+        epoch:6,frame:1,visual:all,contact:all)
+    check(nextTrain.rebindEpoch(from:5,to:6,frame:1,coverage:freshCoverage,
+        remote:nil,playerAttached:false),"unattached service epoch")
+    let laterCoverage=V15RailWorldCoverage(worldRevision:revision,
+        routeID:district.route.id,routeRevision:district.route.revision,
+        epoch:6,frame:2,visual:all,contact:all)
+    check(nextTrain.advance(epoch:6,frame:2,seconds:0,coverage:laterCoverage,
+        paused:false,playerAttached:false),"fresh ordinary frame")
+    let current=nextTrain.presentation()!
+    let newOwner=try V15RailPlayerBridge.board(binding:&detached,mobility:&delayedMobility,
+        pose:&delayedPose,destination:current.car(0)!.world(cabinEnd)!,
+        scope:scope(current),service:current,portal:portal,evidence:access(current),
+        expectedMobilityGeneration:groundGeneration,ownerAvailable:true)
+    check(newOwner.epoch==6 && detached.attachment?.owner==newOwner &&
+          !delayedMobility.checkpointAllowed,"new epoch can board legally")
+    check(!V15RailPlayerBridge.rebindDetachedEpoch(binding:&detached,
+        mobility:delayedMobility,revision:revision,previousEpoch:6,nextEpoch:7,frame:1,
+        expectedMobilityGeneration:delayedMobility.generation),"attached owner requires joint barrier")
+}
+print("V15_RAIL_DETACHED_EPOCH PASS syntheticOnly=true")
 let reboard=advance()!
 let reboardGeneration=mobility.generation
 let second=try V15RailPlayerBridge.board(binding:&binding,mobility:&mobility,pose:&pose,
@@ -273,6 +332,46 @@ do{
         now:1.2,contact:{_ in true})
     check(b.attachment?.owner==freshOwner && m.externalOwner==freshOwner && !m.checkpointAllowed,"same passenger resumes")
     check(m.submitLocalExternalInput(owner:freshOwner,source:.touch,axes:.init(),now:1.3),"fresh cabin receipt permits neutral input")
+    // Staged service movement and player contact are an all-or-nothing
+    // value transaction. A failed frame can be retried without time debt.
+    let savedService=train.presentation()!,savedRuntime=train.runtime.checkpoint
+    let savedBinding=b,savedPose=rider,savedFence=m.checkpointFence
+    let candidateFrame:UInt64=3
+    let candidateReceipt=migrationReceipt(8,candidateFrame)
+    for coverage in [proof(8,candidateFrame,complete:false),proof(8,candidateFrame)]{
+        fails(.unqualified){
+            try V15RailPlayerBridge.advanceAttached(service:&train,binding:&b,
+                mobility:&m,pose:&rider,epoch:8,frame:candidateFrame,seconds:0.1,
+                coverage:coverage,destination:inside,localView:nil,envelope:envelope,
+                receipt:candidateReceipt,now:1.4,contact:{_ in false})
+        }
+        check(train.presentation()==savedService && train.runtime.checkpoint==savedRuntime &&
+              b==savedBinding && rider==savedPose && m.checkpointFence==savedFence &&
+              m.externalOwner==freshOwner,"failed joint frame leaves all values unchanged")
+    }
+    fails(.unqualified){
+        try V15RailPlayerBridge.advanceAttached(service:&train,binding:&b,
+            mobility:&m,pose:&rider,epoch:8,frame:candidateFrame,seconds:0.1,
+            coverage:proof(8,candidateFrame),destination:inside,localView:nil,
+            envelope:envelope,receipt:migrationReceipt(8,2),now:1.4,contact:{_ in true})
+    }
+    check(train.presentation()==savedService && b==savedBinding && rider==savedPose,
+          "stale receipt cannot publish staged service")
+    try V15RailPlayerBridge.advanceAttached(service:&train,binding:&b,
+        mobility:&m,pose:&rider,epoch:8,frame:candidateFrame,seconds:0.1,
+        coverage:proof(8,candidateFrame),destination:inside,localView:nil,
+        envelope:envelope,receipt:candidateReceipt,now:1.4,contact:{_ in true})
+    check(train.lastFrame==candidateFrame && b.lastFrame==candidateFrame &&
+          train.runtime.tick==savedRuntime.tick+6 && m.externalOwner==freshOwner &&
+          !m.checkpointAllowed,"joint frame commits once and retains owner")
+    fails(.staleScope){
+        try V15RailPlayerBridge.advanceAttached(service:&train,binding:&b,
+            mobility:&m,pose:&rider,epoch:8,frame:candidateFrame,seconds:0.1,
+            coverage:proof(8,candidateFrame),destination:inside,localView:nil,
+            envelope:envelope,receipt:candidateReceipt,now:1.5,contact:{_ in true})
+    }
+    check(train.runtime.tick==savedRuntime.tick+6,"duplicate frame cannot advance time")
+    print("V15_RAIL_JOINT_FRAME PASS syntheticOnly=true")
     check(V15RailPlayerBridge.retire(binding:&b,mobility:&m) && b.recoveryRequired &&
           !m.checkpointAllowed,"retirement still not a legal exit")
 }
