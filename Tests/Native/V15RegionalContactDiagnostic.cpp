@@ -201,7 +201,7 @@ void invalidReplacement(NYCWorld* w,const Cell& c){
     require(!install(w,bad),"outside replacement accepted");
     require(same(before,receipt(w,c.key)),"outside failure changed capacity");
 }
-void run(const std::vector<Cell>& cells){
+bool run(const std::vector<Cell>& cells){
     auto staging=world(),target=world();
     uint64_t bytes=0;
     size_t triangles=0,accepted=0;
@@ -212,7 +212,7 @@ void run(const std::vector<Cell>& cells){
         if(!install(staging.get(),c)){
             require(!receipt(staging.get(),c.key).present,"partial rejected native cell");
             std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC HOLD reason=native_geometry_or_bin_bounds roadOnly=true\n";
-            return;
+            return false;
         }
         const auto r=receipt(staging.get(),c.key);
         require(r.present&&r.groundCount==c.triangles.size(),"native capacity receipt");
@@ -247,13 +247,13 @@ void run(const std::vector<Cell>& cells){
     std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC PASS cells=2 triangles="<<triangles
              <<" nativeBytes="<<bytes<<" knownProbes="<<total.known<<" missingProbes="<<total.missing
              <<" maxHeightDelta="<<total.delta<<" roadOnly=true defaultActivation=false\n";
+    return true;
 }
 }
 int main(int argc,char** argv){
     try{
         require(argc==2,"diagnostic input path");
-        run(load(argv[1]));
-        return 0;
+        return run(load(argv[1])) ? 0 : 2;
     }catch(const std::exception& e){
         std::cerr<<"V15_REGIONAL_NATIVE_DIAGNOSTIC FAIL "<<e.what()<<'\n';
         return 1;
