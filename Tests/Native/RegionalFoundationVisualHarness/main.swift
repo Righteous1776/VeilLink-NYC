@@ -232,3 +232,117 @@ if CommandLine.arguments.count==3{
     check(held==2304-readCells,"complete regional visual partition")
     print("REGIONAL_REAL_FOUNDATION PASS cells=\(readCells) faces=\(faces) building=\(building) pads=\(pads) visualBytes=\(bytes) maxRequest=\(largest) noVisualCells=\(held)")
 }
+
+
+// Source-emission semantics uses independently pinned manifests. These
+// abstract fixtures use a byte-exact injected verifier (also on Linux).
+func semanticFixtures()throws{
+    let k=Key(x:11,z:10)
+    let localFolder=folder.appendingPathComponent("Semantic")
+    try FileManager.default.createDirectory(at:localFolder.appendingPathComponent("Cells"),withIntermediateDirectories:true)
+    let pad=geo([.init(1,10,1),.init(1,10,2),.init(2,10,1)])
+    let skirt=geo([.init(1,9,1),.init(1,10,1),.init(1,10,2)])
+    let building=geo([.init(2,10,2),.init(2,11,3),.init(3,11,3)])
+    var original=Data("NYCFND01".utf8)
+    original.append(wordData([11,10,3,0,0,1,2]))
+    original.append(pad);original.append(skirt);original.append(building)
+    let manifestPin=String(repeating:"b",count:64)
+    let cellPin=String(repeating:"c",count:64)
+    let semanticPin=String(repeating:"d",count:64)
+    let proofPin=String(repeating:"e",count:64)
+    let padPin=String(repeating:"1",count:64)
+    let skirtPin=String(repeating:"2",count:64)
+    let buildingPin=String(repeating:"3",count:64)
+    let semanticTotals=["pad":1,"skirt":1,"building":1]
+    var newTotals=totals;newTotals["triangles"]=3
+    var cellRow=row
+    cellRow["x"]=11;cellRow["file"]="11_10.fnd";cellRow["sha256"]=cellPin
+    cellRow["triangles"]=3;cellRow["buildingTriangles"]=1;cellRow["padTriangles"]=2
+    cellRow["bytes"]=original.count
+    var source=manifest
+    source["summary"]=newTotals;source["cells"]=[cellRow]
+    var sourceProof=proof
+    sourceProof["sourceFoundationSHA256"]=manifestPin;sourceProof["totals"]=newTotals
+    let sourceBytes=try JSONSerialization.data(withJSONObject:source)
+    let sourceProofBytes=try JSONSerialization.data(withJSONObject:sourceProof)
+    try sourceBytes.write(to:localFolder.appendingPathComponent("regional-foundations.json"))
+    try sourceProofBytes.write(to:localFolder.appendingPathComponent("verification.json"))
+    try original.write(to:localFolder.appendingPathComponent("Cells/11_10.fnd"))
+    let tags:[String:Any]=["x":11,"z":10,"sourceCellSHA256":cellPin,"sourceTerrainSHA256":digest,
+        "triangles":3,"runs":[[1,"pad",0,1],[1,"skirt",1,1],[1,"building",2,1]],
+        "counts":semanticTotals,"classSHA256":["pad":padPin,"skirt":skirtPin,"building":buildingPin]]
+    let sidecar:[String:Any]=["schema":Pack.semanticSchema,"sourceFoundationSHA256":manifestPin,
+        "sourceTerrainSHA256":Pack.terrainPin,"sourceDomainsSHA256":digest,"cells":[tags],"totals":semanticTotals,
+        "sourceEmissionCaptured":true,"retainedReplayVerified":false,"padPrecedenceQualified":false,
+        "runtimeQualifiedCells":[],"defaultActivation":false,"actualIPA":false,"releaseAccepted":false]
+    let sideProof:[String:Any]=["schema":Pack.semanticSchema,"sourceFoundationSHA256":manifestPin,
+        "sidecarSHA256":semanticPin,"cells":1,"totals":semanticTotals,"originalPayloadsIdentical":true,
+        "sourceEmissionCaptured":true,"retainedReplayVerified":true,"padPrecedenceQualified":false,
+        "runtimeQualifiedCells":[],"defaultActivation":false,"actualIPA":false,"releaseAccepted":false]
+    let semanticURL=localFolder.appendingPathComponent("emission.json")
+    let proofURL=localFolder.appendingPathComponent("semantic-proof.json")
+    var authenticated=[manifestPin:sourceBytes,cellPin:original,padPin:pad,skirtPin:skirt,buildingPin:building]
+    let reader=try Pack(root:localFolder,expectedRevision:manifestPin,expectedTotals:newTotals,
+        terrainDigest:{$0==k ? digest:nil},verify:{authenticated[$1]==$0})
+    func write(_ a:[String:Any],_ b:[String:Any])throws{
+        let s=try JSONSerialization.data(withJSONObject:a)
+        let p=try JSONSerialization.data(withJSONObject:b)
+        authenticated[semanticPin]=s;authenticated[proofPin]=p
+        try s.write(to:semanticURL);try p.write(to:proofURL)
+    }
+    func load()throws->Pack.SemanticCatalog{
+        try reader.loadSemanticCatalog(sidecar:semanticURL,proof:proofURL,
+            expectedSidecar:semanticPin,expectedProof:proofPin)
+    }
+    try write(sidecar,sideProof)
+    let catalog=try load()
+    check(catalog.keys==[k] && catalog.totals==semanticTotals && !catalog.canActivateDefaultWorld,"semantic inventory")
+    guard let budget=try reader.platformReservation(k,catalog:catalog),
+          let platform=try reader.platformCandidate(k,catalog:catalog,budget:budget)
+    else{fatalError("missing platform")}
+    let positions=[SIMD3<Float>(705,10,641),.init(705,10,642),.init(706,10,641)]
+    let expected=wordData(positions.flatMap{[$0.x.bitPattern,$0.y.bitPattern,$0.z.bitPattern]})
+    check(platform.positions==expected && platform.padGroups==[1] && platform.padTriangles==1 &&
+          platform.skirtTriangles==1 && platform.buildingTriangles==1 &&
+          platform.retainedBytes<=budget && !platform.canInstallNativeContact &&
+          !platform.padPrecedenceQualified,"exact source pad projection")
+    reject("platform budget"){_=try reader.platformCandidate(k,catalog:catalog,budget:budget-1)}
+    reject("cross reader catalog"){_=try pack.platformReservation(k,catalog:catalog)}
+    reject("wrong sidecar pin"){
+        _=try reader.loadSemanticCatalog(sidecar:semanticURL,proof:proofURL,
+            expectedSidecar:cellPin,expectedProof:proofPin)
+    }
+    for field in ["defaultActivation","actualIPA","releaseAccepted","padPrecedenceQualified","retainedReplayVerified"]{
+        var bad=sidecar;bad[field]=true
+        try write(bad,sideProof)
+        reject("invalid semantic scope "+field){_=try load()}
+    }
+    var unverified=sideProof;unverified["originalPayloadsIdentical"]=false
+    try write(sidecar,unverified)
+    reject("missing reproduction proof"){_=try load()}
+    for runs in [[[1,"pad",0,1],[1,"skirt",2,1],[1,"building",2,1]],
+                 [[2,"pad",0,1],[2,"skirt",1,1],[2,"building",2,1]],
+                 [[1,"pad",0,1],[1,"pad",1,1],[1,"building",2,1]]] as [[[Any]]]{
+        var changed=tags;changed["runs"]=runs
+        var bad=sidecar;bad["cells"]=[changed]
+        try write(bad,sideProof)
+        reject("invalid semantic ordinals or groups"){_=try load()}
+    }
+    var wrongHash=tags
+    wrongHash["classSHA256"]=["pad":skirtPin,"skirt":padPin,"building":buildingPin]
+    var wrong=sidecar;wrong["cells"]=[wrongHash]
+    try write(wrong,sideProof)
+    let wrongCatalog=try load()
+    reject("class hash mismatch"){_=try reader.platformCandidate(k,catalog:wrongCatalog,budget:budget)}
+    // Relabel a sloping/vertical skirt as a pad even with matching class
+    // hashes. Geometry validation remains independent of provenance.
+    var wrongPlane=tags
+    wrongPlane["runs"]=[[1,"skirt",0,1],[1,"pad",1,1],[1,"building",2,1]]
+    wrongPlane["classSHA256"]=["pad":skirtPin,"skirt":padPin,"building":buildingPin]
+    wrong["cells"]=[wrongPlane]
+    try write(wrong,sideProof)
+    let badPlane=try load()
+    reject("vertical platform"){_=try reader.platformCandidate(k,catalog:badPlane,budget:budget)}
+    print("V15_FOUNDATION_SEMANTIC_FIXTURES PASS sourceOrder=true originalClassHashes=true nativeActivation=false")
+}
+try semanticFixtures()
