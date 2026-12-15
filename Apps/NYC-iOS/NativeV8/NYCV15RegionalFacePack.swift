@@ -313,10 +313,13 @@ final class V15RegionalPageStorage {
     static func workspace(_ bytes:Int)->Int{3*bytes+65536}
 
     private static func extent(_ url:URL)throws->Int{
-        let values=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-        guard values.isRegularFile==true,values.isSymbolicLink != true,
-              let bytes=values.fileSize,(1...maximumLogicalBytes).contains(bytes) else{throw Invalid.extent}
-        return bytes
+        // URL resourceValues may cache fileSize on Apple platforms across
+        // rewrites of a URL value. Use fresh filesystem metadata instead.
+        let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let number=attrs[.size] as? NSNumber,
+              (1...UInt64(maximumLogicalBytes)).contains(number.uint64Value) else{throw Invalid.extent}
+        return Int(number.uint64Value)
     }
     private static func digestBytes(_ value:String)throws->Data{
         guard value.utf8.count==64 else{throw Invalid.identity}
@@ -367,6 +370,7 @@ final class V15RegionalPageStorage {
         guard actual>Self.headerBytes else{throw Invalid.extent}
         let file=try FileHandle(forReadingFrom:url)
         defer{try? file.close()}
+        guard try file.seekToEnd()==UInt64(actual) else{throw Invalid.extent}
         let header=try Self.exactRead(file,offset:0,length:Self.headerBytes)
         guard header.prefix(8)==Self.magic,Self.word(header,8,8)==UInt64(logicalBytes),
               Self.word(header,16,4)==UInt64(spans.count),Self.word(header,20,4)==UInt64(Self.entryBytes),
@@ -388,7 +392,8 @@ final class V15RegionalPageStorage {
             entries[offset] = .init(physical:physical,stored:stored,mode:mode,span:span)
             physical+=UInt64(stored)
         }
-        guard physical==UInt64(actual),entries.count==spans.count else{throw Invalid.table}
+        guard physical==UInt64(actual),entries.count==spans.count,
+              try file.seekToEnd()==physical else{throw Invalid.table}
         rows=entries
     }
     /// Inverse transpose of the independent vertex, index, face and material
