@@ -562,6 +562,91 @@ struct V15RailWorldResidency {
 }
 
 
+// MARK: - Bounded offscreen service continuity
+
+/// Independently admitted track authority and current visibility exclusion.
+/// This receipt is not render/contact evidence for a local player. The
+/// world owner must derive it from qualified authored game track and the
+/// current main-world observer/streaming scope. A candidate inventory
+/// alone cannot produce it. No real transport data is involved.
+struct V15RailRemoteCoverage:Equatable {
+    let worldRevision,routeID,routeRevision,service:String
+    let epoch,frame:UInt64
+    let admitted:Set<V15RailWorldMembership>
+    let offscreen:Set<V15RailWorldMembership>
+    let localInterest:Set<V15RailWorldMembership>
+
+    func valid(for inventory:V15RailWorldInventory,identity:String,
+               epoch current:UInt64,frame currentFrame:UInt64)->Bool {
+        let registration=inventory.registration
+        return current>0 && currentFrame>0 && epoch==current && frame==currentFrame &&
+            worldRevision==registration.worldRevision &&
+            routeID==registration.routeID && routeRevision==registration.routeRevision &&
+            service==identity && !offscreen.isEmpty &&
+            admitted.isSubset(of:inventory.memberships) &&
+            offscreen.isSubset(of:admitted) &&
+            localInterest.isSubset(of:inventory.memberships) &&
+            offscreen.isDisjoint(with:localInterest)
+    }
+}
+
+enum V15RailServiceResidency:String,Equatable {
+    case local
+    case remote
+    case transition
+    case held
+}
+
+/// Use the same route/runtime for both resident and offscreen service.
+/// Remote motion is available only for explicitly excluded, independently
+/// admitted memberships and never when a player is attached. Visual
+/// publication and door access require actual local receipts regardless.
+struct V15RailServiceCoverage {
+    let inventory:V15RailWorldInventory
+    let local:V15RailWorldResidency?
+    let remote:Set<V15RailWorldMembership>
+
+    init(inventory:V15RailWorldInventory,identity:String,epoch:UInt64,frame:UInt64,
+         local:V15RailWorldCoverage?,remote:V15RailRemoteCoverage?,playerAttached:Bool) {
+        self.inventory=inventory
+        self.local=local.map {
+            .init(inventory:inventory,coverage:$0,epoch:epoch,frame:frame)
+        }
+        if !playerAttached,let remote,
+           remote.valid(for:inventory,identity:identity,epoch:epoch,frame:frame) {
+            self.remote=remote.offscreen
+        } else {
+            self.remote=[]
+        }
+    }
+
+    private func localCovers(_ keys:Set<V15RailWorldMembership>)->Bool {
+        guard let local,local.valid else { return false }
+        return local.coverage.covers(keys)
+    }
+
+    func covers(_ keys:Set<V15RailWorldMembership>)->Bool {
+        guard !keys.isEmpty else { return false }
+        if localCovers(keys) { return true }
+        // Never use abstract membership to repair a missing local
+        // receipt. Only explicit offscreen keys are eligible.
+        let requiredLocal=keys.subtracting(remote)
+        return requiredLocal.isEmpty || localCovers(requiredLocal)
+    }
+
+    func resident(_ sample:V15RailRoute.Sample)->Bool {
+        guard let keys=inventory.required(sample:sample) else { return false }
+        return covers(keys)
+    }
+
+    func classify(from a:Double,to b:Double)->V15RailServiceResidency {
+        guard let keys=inventory.required(from:a,to:b),covers(keys) else { return .held }
+        if localCovers(keys) { return .local }
+        if keys.isSubset(of:remote) { return .remote }
+        return .transition
+    }
+}
+
 // MARK: - Main-world service and continuous fictional passenger coordinates
 
 /// A scheduled service is a value on the existing simulation lane, not a
@@ -576,6 +661,7 @@ struct V15RailWorldService {
     private(set) var suspended=false
     private(set) var qualified=false
     private(set) var platformQualified=false
+    private(set) var residency:V15RailServiceResidency = .held
 
     init(identity:String,district:V15RailDistrict,inventory:V15RailWorldInventory)throws {
         guard V15RailRoute.identity(identity),
@@ -592,22 +678,23 @@ struct V15RailWorldService {
     /// of a train's position or a new player-triggered instance.
     @discardableResult
     mutating func advance(epoch:UInt64,frame:UInt64,seconds:Double,
-                          coverage:V15RailWorldCoverage?,paused:Bool)->Bool {
+                          coverage:V15RailWorldCoverage?,paused:Bool,
+                          remote:V15RailRemoteCoverage?=nil,
+                          playerAttached:Bool=true)->Bool {
         guard epoch>0,frame>0,seconds.isFinite,seconds>=0,
               lastEpoch==0 || lastEpoch==epoch,frame>lastFrame else { return false }
         lastEpoch=epoch
         lastFrame=frame
         suspended=paused
-        let ready=coverage.map {
-            V15RailWorldResidency(inventory:inventory,coverage:$0,epoch:epoch,frame:frame)
-        }
-        // Missing evidence holds physical motion. Do not fabricate
-        // contact from the candidate catalog or jump to catch up.
-        runtime.advance(seconds:seconds,input:.init(paused:paused)) { sample in
-            ready?.resident(sample)==true
-        }
-        qualified=ready?.covers(from:runtime.offset-runtime.profile.span,to:runtime.offset)==true
-        platformQualified=qualified && ready?.stationReady(runtime.nextStop)==true
+        let ready=V15RailServiceCoverage(inventory:inventory,identity:identity,
+            epoch:epoch,frame:frame,local:coverage,remote:remote,playerAttached:playerAttached)
+        // Remote and local motion share one fixed-step runtime. There
+        // is no restart or teleport when streaming changes. Missing
+        // authority holds motion instead of simulating a catch-up jump.
+        runtime.advance(seconds:seconds,input:.init(paused:paused),resident:ready.resident)
+        residency=ready.classify(from:runtime.offset-runtime.profile.span,to:runtime.offset)
+        qualified=ready.local?.covers(from:runtime.offset-runtime.profile.span,to:runtime.offset)==true
+        platformQualified=qualified && ready.local?.stationReady(runtime.nextStop)==true
         return true
     }
 
