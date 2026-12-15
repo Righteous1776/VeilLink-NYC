@@ -1,0 +1,142 @@
+name: V15 predictive page storage qualification (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_predictive_page_storage.py'
+      - 'Tools/WorldCompiler/test_v15_predictive_page_storage.py'
+      - 'Tools/WorldCompiler/summarize_v15_predictive_page_storage.py'
+      - 'Tests/Native/PredictivePageStorageHarness/main.swift'
+      - '.github/workflows/v15-predictive-page-storage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 Tools/WorldCompiler/test_v15_geometry_codec_lab.py
+          python3 Tools/WorldCompiler/test_v15_predictive_page_storage.py
+          python3 Tools/WorldCompiler/test_v15_predictive_page_storage.py --swift-fixture Build/PredictiveFixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-fixtures
+          path: Build/PredictiveFixtures
+          if-no-files-found: error
+          retention-days: 14
+  apple-fixtures:
+    needs: fixtures
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-predictive-fixtures
+          path: Build/PredictiveFixtures
+      - name: Old-format compatibility and both predictive modes
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Tests/Native/PredictivePageStorageHarness/main.swift -o /tmp/nyc-predictive
+          /tmp/nyc-predictive Build/PredictiveFixtures/road/previous Build/PredictiveFixtures/road/candidate se Build/PredictiveFixtures/road/pins.json
+          /tmp/nyc-predictive Build/PredictiveFixtures/terrain/previous Build/PredictiveFixtures/terrain/candidate terrain Build/PredictiveFixtures/terrain/pins.json
+  measure:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se, terrain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: matrix.sector != 'terrain'
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - uses: actions/download-artifact@v4
+        if: matrix.sector == 'terrain'
+        with:
+          name: v15-terrain-page-storage-candidate
+          run-id: 49443236626
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - name: Full retained page reconstruction and actual outer ZIP member measurement
+        env:
+          SECTOR: ${{ matrix.sector }}
+        run: |
+          python3 Tools/WorldCompiler/v15_predictive_page_storage.py Build/Previous Build/Predictive "$SECTOR"
+          python3 Tools/WorldCompiler/v15_predictive_page_storage.py Build/Previous Build/Predictive "$SECTOR" --verify-only
+          mkdir -p Build/Receipts
+          cp Build/Predictive/predictive-receipt.json "Build/Receipts/$SECTOR.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-candidate-${{ matrix.sector }}
+          path: Build/Predictive
+          compression-level: 6
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-receipt-${{ matrix.sector }}
+          path: Build/Receipts
+          retention-days: 30
+          if-no-files-found: error
+  apple-real:
+    needs: [measure, apple-fixtures]
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se, terrain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: matrix.sector != 'terrain'
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - uses: actions/download-artifact@v4
+        if: matrix.sector == 'terrain'
+        with:
+          name: v15-terrain-page-storage-candidate
+          run-id: 49443236626
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-predictive-candidate-${{ matrix.sector }}
+          path: Build/Predictive
+      - name: Actual Apple shared reader forward and reverse exact replay
+        env:
+          SECTOR: ${{ matrix.sector }}
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Tests/Native/PredictivePageStorageHarness/main.swift -o /tmp/nyc-predictive
+          /tmp/nyc-predictive Build/Previous Build/Predictive "$SECTOR"
+  summary:
+    needs: [measure, apple-real]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v15-predictive-receipt-*
+          merge-multiple: true
+          path: Build/Receipts
+      - run: python3 Tools/WorldCompiler/summarize_v15_predictive_page_storage.py Build/Receipts --output Build/summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-storage-summary
+          path: Build/summary.json
+          retention-days: 30
+          if-no-files-found: error
