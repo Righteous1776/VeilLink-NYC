@@ -228,6 +228,12 @@ int nyc_traffic_set_obstacles(NYCTraffic *traffic,const NYCDynamicCircle *circle
 // A lease cannot be acquired while a car or an existing connector occupies it.
 void nyc_traffic_clear_crossings(NYCTraffic *traffic);
 int nyc_traffic_try_crossing(NYCTraffic *traffic,double ax,double az,double bx,double bz);
+// Replace the complete active corridor set, or retain the previous set
+// unchanged on malformed, over-capacity or occupied input. Single owner only.
+enum { NYC_TRAFFIC_CROSSING_CAPACITY=96 };
+typedef struct { double ax,az,bx,bz; } NYCTrafficCrossingSegment;
+int nyc_traffic_replace_crossings(NYCTraffic *traffic,const NYCTrafficCrossingSegment *segments,uint32_t count);
+uint32_t nyc_traffic_crossing_count(const NYCTraffic *traffic);
 // New entrants additionally require conflicting inferred signals to be red.
 // Existing active leases must use try_crossing to finish during phase changes.
 int nyc_traffic_try_crossing_entry(NYCTraffic *traffic,double ax,double az,double bx,double bz);

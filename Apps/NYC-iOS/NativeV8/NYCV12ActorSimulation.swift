@@ -575,7 +575,9 @@ final class V12ActorSimulation {
         observer = .init(stats.x,stats.z)
         let quantum=V15ActorQuantumClock.quantum
         let shouldStep=actorClock.offer(dt)
-        nyc_traffic_set_target(assets.traffic,target)
+        // A requested population target is not committed until an actor
+        // quantum is admitted; a restore-only or rejected pulse must not
+        // overwrite the native target held by the last committed checkpoint.
         guard shouldStep || restored else{skippedFrames &+= 1;return observations}
         let start=ProcessInfo.processInfo.systemUptime
         var stepped=false
@@ -591,15 +593,23 @@ final class V12ActorSimulation {
             if accepted != 0 && (assets.pedestrians?.crossingCount ?? 0)>0 {
                 preLeaseRetirements &+= UInt64(assets.pedestrians?.retireOutsideObserver(x:stats.x,z:stats.z) ?? 0)
             }
-            nyc_traffic_clear_crossings(assets.traffic)
-            let reserve:(V12PedestrianRoute)->Bool = {r in
-                nyc_traffic_try_crossing(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
-            }
             let entry:(V12PedestrianRoute)->Bool = {r in
                 nyc_traffic_try_crossing_entry(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
             }
-            let crossingsAccepted=accepted != 0 && (assets.pedestrians?.reserveActiveCrossings(reserve) ?? true)
+            // Renew every active route as one transaction. A late conflict
+            // must not erase the previous lease set or leave a partial prefix.
+            // Invalid obstacles never enter the lease transaction.
+            let crossingsAccepted:Bool
+            if accepted != 0{
+                let corridors=(assets.pedestrians?.activeCrossingRoutes ?? []).map{
+                    NYCTrafficCrossingSegment(ax:$0.ax,az:$0.az,bx:$0.bx,bz:$0.bz)
+                }
+                crossingsAccepted=corridors.withUnsafeBufferPointer{
+                    nyc_traffic_replace_crossings(assets.traffic,$0.baseAddress,UInt32($0.count)) != 0
+                }
+            }else{crossingsAccepted=false}
             if crossingsAccepted {
+                nyc_traffic_set_target(assets.traffic,target)
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
                 let parkedObstacles=obstacles.dropFirst(playerRadius>0 ? 1:0).map{V13PedestrianObstacle(x:Double($0.x),z:Double($0.z),radius:Double($0.radius))}
                 assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,rain:populationRain,parkedObstacles:parkedObstacles,reserveCrossing:entry)

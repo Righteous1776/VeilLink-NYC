@@ -59,6 +59,9 @@ print("V12 pedestrian checkpoint round trip and continuation PASS")
  let onRoad=crossing.capture()
  let resumed=try V12PedestrianSimulation(rows:crossingRoutes)
  check(resumed.restore(onRoad),"restore crossing actor")
+ check(resumed.activeCrossingRoutes.count==1,"one active corridor")
+ let corridor=resumed.activeCrossingRoutes[0]
+ check(corridor.crossing && corridor.ax==0 && corridor.bx==10,"original source corridor endpoints")
  var leases=0
  check(resumed.reserveActiveCrossings{_ in leases+=1;return true} && leases==1,"rebuild crossing lease")
  check(!resumed.reserveActiveCrossings{_ in false},"conflicting restore fails closed")
@@ -68,6 +71,7 @@ print("V12 pedestrian checkpoint round trip and continuation PASS")
  check(resumed.retireOutsideObserver(x:0,z:0)==0 && resumed.crossingCount==1,"near crossing retained")
  check(resumed.retireOutsideObserver(x:1000,z:1000)==1,"stale crossing retired before lease")
  check(resumed.poses.isEmpty && resumed.crossingCount==0 && resumed.retired==1,"retirement updates visible state")
+ check(resumed.activeCrossingRoutes.isEmpty,"retired route excluded from native transaction")
  var staleRequests=0
  check(resumed.reserveActiveCrossings{_ in staleRequests+=1;return false} && staleRequests==0,"retired crossing cannot block renewal")
  check(resumed.retireOutsideObserver(x:1000,z:1000)==0,"retirement idempotent")

@@ -184,7 +184,7 @@ struct NYCTraffic {
         return std::clamp(nyc15fleet::get(f).acceleration*.025,.14,.24);
     }
     struct Crossing {double minX,maxX,minZ,maxZ;};
-    std::array<Crossing,96> crossings{};
+    std::array<Crossing,NYC_TRAFFIC_CROSSING_CAPACITY> crossings{};
     size_t crossingCount=0;
     // The same conservative hull rule governs both crossing lease renewal
     // and connector admission. Otherwise a new connector can invalidate a
@@ -817,6 +817,27 @@ extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double 
         }
     }
     t->crossings[t->crossingCount++]=r;return 1;
+}
+extern "C" int nyc_traffic_replace_crossings(NYCTraffic*t,const NYCTrafficCrossingSegment*segments,uint32_t count){
+    if(!t||(!segments&&count)||count>NYC_TRAFFIC_CROSSING_CAPACITY)return 0;
+    // Bounded stack copy; no allocation, no intermediate publication or
+    // traffic step. Duplicate/reversed corridors retain the existing
+    // geometric deduplication and each new corridor uses the same validator.
+    const auto previous=t->crossings;
+    const auto previousCount=t->crossingCount;
+    t->crossingCount=0;
+    for(uint32_t i=0;i<count;++i){
+        const auto& s=segments[i];
+        if(!nyc_traffic_try_crossing(t,s.ax,s.az,s.bx,s.bz)){
+            t->crossings=previous;
+            t->crossingCount=previousCount;
+            return 0;
+        }
+    }
+    return 1;
+}
+extern "C" uint32_t nyc_traffic_crossing_count(const NYCTraffic*t){
+    return t?uint32_t(t->crossingCount):0;
 }
 extern "C" int nyc_traffic_try_crossing_entry(NYCTraffic*t,double ax,double az,double bx,double bz){
     if(!t)return 0;

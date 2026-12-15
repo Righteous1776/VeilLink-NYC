@@ -172,12 +172,29 @@ int main(){
     assert(nyc_traffic_try_crossing(crossingLease,0,15,0,5)); // same corridor
     assert(!nyc_traffic_try_crossing(crossingLease,-50,5,-50,15)); // occupied by car
     assert(!nyc_traffic_try_crossing(crossingLease,0,0,0,100));
+    assert(nyc_traffic_crossing_count(crossingLease)==1);
+    // Failed renewal after a valid prefix must leave the *old* corridor
+    // blocking the approaching vehicle, not the proposed distant corridor.
+    const NYCTrafficCrossingSegment mixed[]={{250,5,250,15},{-50,5,-50,15}};
+    const NYCTrafficCrossingSegment malformed[]={{250,5,250,15},{0,0,0,100}};
+    assert(!nyc_traffic_replace_crossings(crossingLease,mixed,2));
+    assert(!nyc_traffic_replace_crossings(crossingLease,malformed,2));
+    assert(!nyc_traffic_replace_crossings(crossingLease,nullptr,1));
+    assert(!nyc_traffic_replace_crossings(crossingLease,mixed,NYC_TRAFFIC_CROSSING_CAPACITY+1));
+    assert(nyc_traffic_crossing_count(crossingLease)==1);
     for(int i=0;i<300;++i)nyc_traffic_step(crossingLease,0,0,.1);
     assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1);
     assert(poses[0].x<-2.79f&&poses[0].x>-3.5f);
-    nyc_traffic_clear_crossings(crossingLease);
+    // Valid replacement discards the old corridor, deduplicates reverse
+    // traversal and preserves a second distinct corridor.
+    const NYCTrafficCrossingSegment replacement[]={{250,5,250,15},{250,15,250,5},{300,5,300,15}};
+    assert(nyc_traffic_replace_crossings(crossingLease,replacement,3));
+    assert(nyc_traffic_crossing_count(crossingLease)==2);
     for(int i=0;i<100;++i)nyc_traffic_step(crossingLease,0,0,.1);
     assert(nyc_traffic_copy(crossingLease,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
+    assert(nyc_traffic_replace_crossings(crossingLease,nullptr,0));
+    assert(nyc_traffic_crossing_count(crossingLease)==0);
+    assert(!nyc_traffic_replace_crossings(nullptr,nullptr,0));
     nyc_traffic_destroy(crossingLease);
     // Regression: the corner of a conservative connector hull can overlap
     // an active crossing even when every sampled centerline segment misses it.

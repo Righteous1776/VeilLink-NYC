@@ -345,10 +345,15 @@ final class V12PedestrianSimulation {
         if count>0{retired+=count;poseCache=people.map{pose($0)}}
         return count
     }
-    // Rebuild ephemeral crossing leases from checkpointed active route IDs.
+    // Stable unique route order for one atomic renewal in the native owner.
+    // Multiple people on the same route share one geometric reservation.
+    var activeCrossingRoutes:[V12PedestrianRoute] {
+        Set(people.map(\.route)).sorted().compactMap{routes[$0].crossing ? routes[$0]:nil}
+    }
+    // Keep the per-route interface for independent fixture validation.
     func reserveActiveCrossings(_ reserve:(V12PedestrianRoute)->Bool)->Bool {
-        for id in Set(people.map(\.route)).sorted() where routes[id].crossing {
-            if !reserve(routes[id]) {return false}
+        for route in activeCrossingRoutes {
+            if !reserve(route) {return false}
         }
         return true
     }
