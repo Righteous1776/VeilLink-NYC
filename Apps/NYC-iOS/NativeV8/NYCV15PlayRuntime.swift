@@ -75,6 +75,7 @@ final class V15PlayRuntime {
     private var lastFrame: UInt64 = 0
     private var closedEpoch: UInt64 = 0
     private var careAdmission=V15CareAdmission()
+    private var lodgingAdmission=V15LodgingRestAdmission()
 
     init(catalog: V15PlayCatalog, store: V15PlayStore) throws {
         self.catalog = catalog
@@ -275,20 +276,63 @@ final class V15PlayRuntime {
         careAdmission=admission
         return .careRecovered(next.activity.wellbeing.hp-old)
     }
-    func claimLodgingRest(_ id:String)throws->V15PlayEvent?{
-        guard UUID(uuidString:id)?.uuidString.lowercased()==id else{throw V15PlayError.invalidProfile}
+    func claimLodgingRest(_ receipt:V15LodgingRestReceipt,now:Double,
+                          currentEpoch:UInt64)throws->V15PlayEvent?{
+        guard currentEpoch>closedEpoch else{return nil}
+        var admission=lodgingAdmission
+        guard admission.accept(receipt,now:now,currentEpoch:currentEpoch) else{return nil}
         var next=profile
         var claims=next.lodgingRestClaims ?? []
-        guard !claims.contains(id),claims.count<256 else{return nil}
-        claims.append(id);next.lodgingRestClaims=claims
+        guard !claims.contains(receipt.stayID),claims.count<256 else{
+            lodgingAdmission=admission
+            return nil
+        }
+        claims.append(receipt.stayID)
+        next.lodgingRestClaims=claims
         _=next.activity.wellbeing.recover(25)
         try commit(next)
+        lodgingAdmission=admission
         return .lodgingRested
     }
     func invalidateScene(epoch: UInt64) {
         closedEpoch = max(closedEpoch, epoch)
     }
 
+}
+
+/// Receipt from the original completed-GPU lodging observation.
+struct V15LodgingRestReceipt:Equatable {
+    let stayID:String
+    let epoch,frame:UInt64
+    let observedAt:Double
+    static let maximumAge=1.25
+
+    var valid:Bool{
+        epoch>0 && frame>0 &&
+        UUID(uuidString:stayID)?.uuidString.lowercased()==stayID &&
+        observedAt.isFinite && observedAt>=0
+    }
+    func fresh(now:Double,currentEpoch:UInt64)->Bool{
+        valid && epoch==currentEpoch && now.isFinite &&
+        now>=observedAt && now-observedAt<=Self.maximumAge
+    }
+}
+
+/// The original atomic store remains the sole durable authority.
+struct V15LodgingRestAdmission {
+    private var epoch:UInt64=0
+    private var frame:UInt64=0
+
+    mutating func accept(_ receipt:V15LodgingRestReceipt,
+                         now:Double,currentEpoch:UInt64)->Bool{
+        guard receipt.fresh(now:now,currentEpoch:currentEpoch),
+              receipt.epoch>epoch ||
+                (receipt.epoch==epoch && receipt.frame>frame)
+        else{return false}
+        epoch=receipt.epoch
+        frame=receipt.frame
+        return true
+    }
 }
 
 /// Read-only confirmation summary tied to one exact committed revision.

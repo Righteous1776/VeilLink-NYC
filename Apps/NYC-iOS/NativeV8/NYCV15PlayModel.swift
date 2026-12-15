@@ -197,10 +197,16 @@ final class V15PlayModel: ObservableObject {
         do{if let event=try runtime.recoverCare(sample,now:ProcessInfo.processInfo.systemUptime,epoch:epoch){publish(event,runtime:runtime)}}
         catch{self.error=(error as? V15PlayError) ?? .protectedSave}
     }
-    func claimLodgingRest(_ id:String){
-        guard let runtime else{return}
-        do{if let event=try runtime.claimLodgingRest(id){publish(event,runtime:runtime)}}
-        catch{self.error=(error as? V15PlayError) ?? .protectedSave}
+    func claimLodgingRest(_ sample:V15LodgingObservation,epoch:UInt64){
+        guard let runtime, sample.valid, let id=sample.restID else{return}
+        let receipt=V15LodgingRestReceipt(stayID:id,epoch:sample.epoch,
+            frame:sample.frame,observedAt:sample.observedAt)
+        do{
+            if let event=try runtime.claimLodgingRest(receipt,
+                now:ProcessInfo.processInfo.systemUptime,currentEpoch:epoch){
+                publish(event,runtime:runtime)
+            }
+        }catch{self.error=(error as? V15PlayError) ?? .protectedSave}
     }
     func clearNotice() { notice = nil }
     func clearFeedback(){feedbackGate.clear();feedback=nil}

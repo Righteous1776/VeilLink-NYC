@@ -638,7 +638,8 @@ do{
     check(repeatProposal.isReplay,"replay identity")
     let stale=repeatProposal
     let claim=UUID().uuidString.lowercased()
-    _=try repeatPlayer.claimLodgingRest(claim)
+    _=try repeatPlayer.claimLodgingRest(.init(stayID:claim,epoch:1,frame:1,
+        observedAt:1),now:1,currentEpoch:1)
     check(repeatPlayer.profile.revision==stale.revision+1,"new revision before confirmation")
     expect(.unavailable){_=try repeatPlayer.restartActivity(stale)}
     check(repeatPlayer.profile.isReplay,"stale approval cannot clear route")
@@ -717,3 +718,86 @@ do {
           reopened.profile.tourHistory==initial.tourHistory,"recovery preserves unrelated state")
 }
 print("V15_CITY_PLAY_CARE_ATOMIC_RECEIPT PASS")
+
+do {
+    let directory=FileManager.default.temporaryDirectory
+        .appendingPathComponent("v15-lodging-receipt-"+UUID().uuidString,isDirectory:true)
+    let url=directory.appendingPathComponent("CityPlay.json")
+    defer{try? FileManager.default.removeItem(at:directory)}
+    let store=V15PlayStore(url:url)
+    var initial=V15PlayProfile(catalog:catalog)
+    check(initial.activity.wellbeing.applyStatus(60),"lodging fixture")
+    try store.save(initial,catalog:catalog)
+    let player=try V15PlayRuntime(catalog:catalog,store:store)
+    let first=UUID().uuidString.lowercased()
+    let second=UUID().uuidString.lowercased()
+    let third=UUID().uuidString.lowercased()
+    func receipt(_ id:String,_ epoch:UInt64,_ frame:UInt64,_ time:Double=10)->V15LodgingRestReceipt{
+        .init(stayID:id,epoch:epoch,frame:frame,observedAt:time)
+    }
+    let originalBytes=try Data(contentsOf:url)
+    let rejected:[(V15LodgingRestReceipt,Double,UInt64)]=[
+        (receipt(first,0,1),10,0),
+        (receipt(first,1,0),10,1),
+        (receipt(first,1,1),10,2),
+        (receipt(first,2,1),10,1),
+        (receipt(first,1,1),9.99,1),
+        (receipt(first,1,1),11.251,1),
+        (receipt(first,1,1),Double.nan,1),
+        (receipt(first,1,1),Double.infinity,1),
+        (receipt(first,1,1,Double.nan),10,1),
+        (receipt(first,1,1,-1),10,1),
+        (receipt("invalid",1,1),10,1),
+        (receipt("12345678-AAAA-BBBB-CCCC-123456789ABC",1,1),10,1)
+    ]
+    for (sample,now,scope) in rejected{
+        let event=try player.claimLodgingRest(sample,now:now,currentEpoch:scope)
+        check(event==nil,"reject malformed or expired lodging receipt")
+        check(player.profile==initial,"rejected receipt leaves profile unchanged")
+        let bytes=try Data(contentsOf:url)
+        check(bytes==originalBytes,"rejected receipt never writes")
+    }
+    let valid=receipt(first,1,3)
+    let firstEvent=try player.claimLodgingRest(valid,now:11.25,currentEpoch:1)
+    check(firstEvent == .lodgingRested,"inclusive freshness boundary")
+    check(player.profile.activity.wellbeing.hp==65,"rest recovery amount")
+    check(player.profile.revision==initial.revision+1,"one durable commit")
+    check(player.profile.lodgingRestClaims==[first],"durable identity")
+    let committed=player.profile
+    let committedBytes=try Data(contentsOf:url)
+    for replay in [valid,receipt(second,1,2),receipt(second,1,3),receipt(first,1,4)]{
+        let event=try player.claimLodgingRest(replay,now:10,currentEpoch:1)
+        check(event==nil && player.profile==committed,"replayed frame or stay is rejected")
+    }
+    let afterReplay=try Data(contentsOf:url)
+    check(afterReplay==committedBytes,"replay writes nothing")
+    player.invalidateScene(epoch:1)
+    let retired=try player.claimLodgingRest(receipt(second,1,10),now:10,currentEpoch:1)
+    check(retired==nil && player.profile==committed,"retired scope rejected")
+    let next=try player.claimLodgingRest(receipt(second,2,1),now:10,currentEpoch:2)
+    check(next == .lodgingRested,"new scope can restart presentation frame")
+    check(player.profile.activity.wellbeing.hp==90,"second distinct stay")
+    let reopen=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    check(reopen.profile==player.profile,"rest survives reopening")
+    let duplicate=try reopen.claimLodgingRest(receipt(second,3,1),now:10,currentEpoch:3)
+    check(duplicate==nil && reopen.profile==player.profile,"durable replay rejection after reopen")
+    let beforeFailure=reopen.profile
+    let saved=try Data(contentsOf:url)
+    try FileManager.default.removeItem(at:directory)
+    try Data([1]).write(to:directory)
+    do{
+        _=try reopen.claimLodgingRest(receipt(third,3,2),now:10,currentEpoch:3)
+        fatalError("failed rest write published")
+    }catch{}
+    check(reopen.profile==beforeFailure,"failed atomic write preserves published profile")
+    try FileManager.default.removeItem(at:directory)
+    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    try saved.write(to:url)
+    let retry=try reopen.claimLodgingRest(receipt(third,3,2),now:10.5,currentEpoch:3)
+    check(retry == .lodgingRested,"failed atomic write does not consume receipt")
+    check(reopen.profile.activity.wellbeing.hp==100,"HP remains bounded")
+    check(reopen.profile.lodgingRestClaims==[first,second,third],"exact committed stay IDs")
+    check(reopen.profile.balance==initial.balance && reopen.profile.visits==initial.visits &&
+          reopen.profile.tourHistory==initial.tourHistory,"rest cannot mutate exploration or economy")
+}
+print("V15_CITY_PLAY_LODGING_RECEIPT_FENCE PASS")

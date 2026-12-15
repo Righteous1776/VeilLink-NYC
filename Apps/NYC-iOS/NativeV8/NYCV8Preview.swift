@@ -1842,7 +1842,8 @@ private struct NYCV8SessionScreen: View {
             else{retail.invalidate(dropCart:true)}
         }
         .onChange(of:model.qualifiedLodging){sample in
-            if let sample,sample.valid,let id=sample.restID{cityPlay.claimLodgingRest(id)}
+            guard let sample,model.journal.accepts(sample.epoch),!model.retiring else{return}
+            cityPlay.claimLodgingRest(sample,epoch:model.journal.scope())
         }
         .onChange(of:cityPlay.snapshot){snapshot in
             retail.sync()
