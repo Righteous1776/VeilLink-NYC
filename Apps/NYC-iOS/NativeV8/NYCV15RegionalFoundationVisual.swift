@@ -292,7 +292,7 @@ extension V15RegionalFoundationVisual{
         guard let row=rows[key],let expected=receipts[key] else{return nil}
         let required=try Self.obstacleReservation(expected,ground:row.groundIDs.count,
             air:row.airIDs.count,groups:row.groupIDs.count)
-        guard budget>=required,budget<=maximumObstacleReservation else{throw ObstacleError.budget}
+        guard budget>=required,budget<=Self.maximumObstacleReservation else{throw ObstacleError.budget}
         let url=root.appendingPathComponent("Cells",isDirectory:true).appendingPathComponent(row.file)
         let raw=try Self.read(url,limit:Self.maximumPayload,exact:row.bytes)
         guard verify(raw,row.sha256) else{throw Invalid.digest}
