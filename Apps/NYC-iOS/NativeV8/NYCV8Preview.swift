@@ -3132,6 +3132,18 @@ private struct NYCV8MetalView: UIViewRepresentable {
     let model: NYCV8PreviewModel
     let paused: Bool
     func makeCoordinator() -> NYCV8Renderer { NYCV8Renderer(model: model) }
+    // Read UIKit display state only on the representable's main owner.
+    // The governor shares a value snapshot with the render/GPU threads.
+    private func sampleCapabilities(_ view:MTKView){
+        guard let device=view.device else{return}
+        let capabilities=V15DeviceCapabilities(
+            displayMaximumFPS:(view.window?.screen ?? UIScreen.main).maximumFramesPerSecond,
+            physicalMemory:ProcessInfo.processInfo.physicalMemory,
+            maximumBufferBytes:UInt64(device.maxBufferLength),
+            apple6OrLater:device.supportsFamily(.apple6),
+            apple7OrLater:device.supportsFamily(.apple7))
+        model.frameGovernor.setDeviceCapabilities(capabilities)
+    }
     func makeUIView(context: Context) -> MTKView {
         let view = NYCV8LandscapeView(frame:.zero, device:MTLCreateSystemDefaultDevice())
         view.runtimeSession=model.journal.session
@@ -3140,6 +3152,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
         view.clearColor = MTLClearColor(red:0.045,green:0.06,blue:0.08,alpha:1)
         view.clearDepth = 1
         view.preferredFramesPerSecond = 30
+        sampleCapabilities(view)
         view.setPerformanceScale(model.frameGovernor.settings().renderScale)
         context.coordinator.setSimulationPaused(paused)
         view.isPaused = paused
@@ -3147,6 +3160,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: MTKView, context: Context) {
+        sampleCapabilities(view)
         if paused { view.isPaused = true }
         (view as? NYCV8LandscapeView)?.setPerformanceScale(model.frameGovernor.settings().renderScale)
         context.coordinator.setSimulationPaused(paused)
@@ -3786,6 +3800,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async{ [weak self,weak view] in
                 guard let self,let view,self.pipelineTicket === ticket else{return}
                 self.pipelineTicket=nil
+                guard !self.model.retiring else{return}
                 switch result{
                 case .failure(let error):self.fatal("core pipeline "+error.localizedDescription)
                 case .success(let core):
@@ -4016,7 +4031,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
         let preferences=model.frameGovernor.settings()
         let decision=loadPolicy.decide(now:now,thermal:thermal,pressure:pressureLevel,headroom:memoryHeadroom,lowPower:lowPower,settings:preferences)
-        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:decision.expansion && cacheProfile != .standard && !facadeComparison)
+        let candidate=memoryPolicy.update(now:now,headroom:memoryHeadroom,physical:ProcessInfo.processInfo.physicalMemory,pressure:pressureLevel,allowExpansion:decision.expansion && (model.frameGovernor.capabilities()?.permitsExpandedCache ?? false) && cacheProfile != .standard && !facadeComparison)
         let slots=min(candidate ? 6:4,decision.admissions)
         if candidate != expandedCache || slots != lastAdmissions {
             expandedCache=candidate;lastAdmissions=slots
