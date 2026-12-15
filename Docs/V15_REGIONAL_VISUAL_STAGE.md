@@ -7,3 +7,7 @@ The macOS offscreen diagnostic selects a resource-complete sample by bounded cos
 ## Independent foundation sizing
 
 The retained-asset foundation index harness replays all 1771 original visual cells, confirms 1889963 unchanged triangles and compares exact raw/compact bytes under both full modeled workspace and an 8 MiB worker allowance (raw fallback remains mandatory). It records original/compact totals and index width counts without publishing a new world pack or asserting any IPA saving. Source reads use real SHA-256.
+
+## Multi-cell candidate transaction
+
+A regional worker may now preflight and prepare up to 32 cells, across the four sector readers, in one all-or-nothing CPU visual candidate. Each cell must have matching terrain, road and foundation identities. The requested keys must be unique and must not overlap the caller's primary-owned keys. The planner reserves the previous candidate's retained visual bytes and every new cell's raw-fallback minimum before distributing excess indexing workspace. Any missing source, budget failure or receipt mismatch rejects the whole candidate; callers retain the old result. The modeled transaction does not include independent reader-cache or GPU residency budgets, and does not transfer primary/legacy render ownership, install collision, or activate any default world. The portable harness exercises the budget planner; actual multi-cell replay and Metal publication remain outstanding. No new progress point until scoped evidence is qualified. No IPA.

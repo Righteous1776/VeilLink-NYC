@@ -88,4 +88,141 @@ enum V15RegionalVisualStage {
         }
         throw Invalid.missing
     }
+
+    /// A worker-local candidate batch, not a live scene or authority lease.
+    /// A primary cell is never admitted through the regional path. Preserve
+    /// the old visible batch until a complete replacement is prepared.
+    struct BatchInput {
+        let key:Key
+        let terrainRequest:Int
+        let road:V15RegionalFacePack.Receipt
+        let foundation:V15RegionalFoundationVisual.Receipt
+
+        func minimumPlan()throws->Plan {
+            guard road.key==key,foundation.key==key,
+                  road.terrainSHA256==foundation.terrainSHA256 else{throw Invalid.identity}
+            // Validate request and census bounds before deriving a minimum.
+            let checked=try Plan(terrainRequest:terrainRequest,road:road,
+                                 foundation:foundation,budget:maximumBudget)
+            let minimum=checked.terrainRequest+checked.roadRequest+
+                checked.roadBytes+checked.foundationRequest+checked.foundationBytes
+            return try Plan(terrainRequest:terrainRequest,road:road,
+                            foundation:foundation,budget:minimum)
+        }
+    }
+    struct BatchPlan {
+        static let maximumCells=32
+        struct Entry {
+            let input:BatchInput
+            let plan:Plan
+        }
+        let entries:[Entry]
+        let existingRetainedBytes:Int
+        let totalReservation:Int
+        let budget:Int
+
+        init(inputs:[BatchInput],primaryKeys:Set<Key>,
+             existingRetainedBytes:Int,budget:Int)throws {
+            guard (1...maximumBudget).contains(budget),
+                  (0...budget).contains(existingRetainedBytes),
+                  (1...Self.maximumCells).contains(inputs.count),
+                  primaryKeys.count<=2304,
+                  primaryKeys.allSatisfy({$0.valid}) else{throw Invalid.budget}
+            var seen=Set<Key>()
+            var minimums=[Plan]()
+            var reserved=existingRetainedBytes
+            for input in inputs {
+                guard input.key.valid,!primaryKeys.contains(input.key),
+                      seen.insert(input.key).inserted else{throw Invalid.identity}
+                let minimum=try input.minimumPlan()
+                guard minimum.totalReservation<=budget-reserved else{throw Invalid.budget}
+                reserved+=minimum.totalReservation
+                minimums.append(minimum)
+            }
+            // Protect every cell's minimum raw fallback before distributing
+            // any surplus to lossless indexing. Do not starve later cells.
+            var entries=[Entry]()
+            var surplus=budget-reserved
+            for (input,minimum) in zip(inputs,minimums) {
+                let allowed=minimum.totalReservation+surplus
+                let p=try Plan(terrainRequest:input.terrainRequest,road:input.road,
+                               foundation:input.foundation,budget:allowed)
+                let extra=p.totalReservation-minimum.totalReservation
+                guard extra>=0,extra<=surplus else{throw Invalid.budget}
+                surplus-=extra
+                reserved+=extra
+                entries.append(.init(input:input,plan:p))
+            }
+            self.entries=entries
+            self.existingRetainedBytes=existingRetainedBytes
+            self.totalReservation=reserved
+            self.budget=budget
+        }
+    }
+    struct BatchResult {
+        let cells:[Result]
+        let plan:BatchPlan
+        let retainedBytes:Int
+        var keys:[Key]{cells.map{$0.key}}
+        var triangleCount:Int{cells.reduce(0){$0+$1.triangleCount}}
+    }
+
+    /// Resolve each key to exactly one sector reader; duplicate reader
+    /// identities are rejected by the dictionary initializer at the caller.
+    /// Missing or primary-owned cells fail rather than silently disappearing.
+    static func preflight(key:Key,terrain:V15RegionalTerrainPack,
+                          road:V15RegionalFacePack,
+                          foundation:V15RegionalFoundationVisual)throws->BatchInput {
+        guard key.valid,road.sector.contains(key),
+              let groundHash=terrain.meshDigest(key),
+              let tr=terrain.requestCharge(key),
+              let rr=road.receipt(key),let fr=foundation.receipt(key)
+        else{throw Invalid.missing}
+        guard rr.key==key,fr.key==key,
+              rr.terrainSHA256==groundHash,fr.terrainSHA256==groundHash
+        else{throw Invalid.identity}
+        return .init(key:key,terrainRequest:tr,road:rr,foundation:fr)
+    }
+
+    /// All-or-nothing CPU candidate preparation. The budget covers old
+    /// retained visual bytes plus the sum of modeled request reservations;
+    /// it is not a process RSS or GPU budget. Reader caches are separately
+    /// bounded by their own existing contracts. No partial result escapes.
+    /// Caller retains its previous candidate on any thrown error.
+    static func prepareBatch(keys:[Key],primaryKeys:Set<Key>,
+                             terrain:V15RegionalTerrainPack,
+                             roads:[V15RegionalFacePack.Sector:V15RegionalFacePack],
+                             foundation:V15RegionalFoundationVisual,
+                             previous:BatchResult?,budget:Int)throws->BatchResult {
+        guard (1...BatchPlan.maximumCells).contains(keys.count),
+              roads.count<=4,roads.allSatisfy({$0.key==$0.value.sector})
+        else{throw Invalid.identity}
+        var inputs=[BatchInput]()
+        for key in keys {
+            guard key.valid,!primaryKeys.contains(key),
+                  let sector=V15RegionalFacePack.Sector.allCases.first(where:{$0.contains(key)}),
+                  let road=roads[sector] else{throw Invalid.missing}
+            inputs.append(try preflight(key:key,terrain:terrain,road:road,foundation:foundation))
+        }
+        let plan=try BatchPlan(inputs:inputs,primaryKeys:primaryKeys,
+                               existingRetainedBytes:previous?.retainedBytes ?? 0,budget:budget)
+        var cells=[Result]()
+        var retained=0
+        for entry in plan.entries {
+            let key=entry.input.key
+            guard let sector=V15RegionalFacePack.Sector.allCases.first(where:{$0.contains(key)}),
+                  let road=roads[sector] else{throw Invalid.missing}
+            let cell=try prepare(key:key,terrain:terrain,road:road,foundation:foundation,
+                                 budget:entry.plan.totalReservation)
+            guard cell.key==key,cell.plan==entry.plan,
+                  cell.roadReceipt==entry.input.road,
+                  cell.foundationReceipt==entry.input.foundation,
+                  cell.retainedBytes<=plan.totalReservation-plan.existingRetainedBytes-retained
+            else{throw Invalid.census}
+            retained+=cell.retainedBytes
+            cells.append(cell)
+        }
+        guard cells.map({$0.key})==keys else{throw Invalid.census}
+        return .init(cells:cells,plan:plan,retainedBytes:retained)
+    }
 }
