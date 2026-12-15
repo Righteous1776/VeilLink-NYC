@@ -483,8 +483,8 @@ enum V15TerrainBoundaryTopology {
         }
         var meters:Double{Double(hi)-Double(lo)}
         func height(_ at:Float)->Double{
-            Double(yLo)+(Double(yHi)-Double(yLo))*
-                ((Double(at)-Double(lo))/(Double(hi)-Double(lo)))
+            let fraction=(Double(at)-Double(lo))/(Double(hi)-Double(lo))
+            return Double(yLo)+(Double(yHi)-Double(yLo))*fraction
         }
     }
     struct Perimeter {
