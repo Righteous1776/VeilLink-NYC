@@ -302,6 +302,64 @@ enum V15RegionalContactGeometry{
         var contactTriangles:Int{roadTriangles+sidewalkTriangles}
         var canInstallNativeContact:Bool{false}
     }
+    struct TerrainCandidate{
+        let key:Key
+        let sourceTileSHA256:String
+        let triangles:Int
+        let contact:Data
+        let reservedBytes:Int
+    }
+    /// Base surveyed terrain is a separate support layer from road and
+    /// sidewalk. Preserve every original triangle; no simplification,
+    /// quantization, winding repair or inferred coverage is permitted.
+    static func terrainReservation(_ cell:V15RegionalTerrainPack.Cell)throws->Int{
+        let triangles=cell.triangleCount
+        guard cell.key.valid,!cell.inherited,
+              V15RegionalRoadPack.digestOK(cell.sourceTileSHA256),
+              (1...131072).contains(triangles),
+              cell.indices.count==triangles*3,
+              (3...393216).contains(cell.vertices.count),
+              cell.vertices.count<=triangles*3 else{throw Invalid.extent}
+        return triangles*36+65536
+    }
+    static func projectTerrain(_ cell:V15RegionalTerrainPack.Cell)throws->TerrainCandidate{
+        let charge=try terrainReservation(cell),triangles=cell.triangleCount
+        let originX=Float(cell.key.x)*64,originZ=Float(cell.key.z)*64
+        var output=Data(count:triangles*36)
+        try cell.vertices.withUnsafeBufferPointer{vertices in
+            try cell.indices.withUnsafeBufferPointer{indices in
+                try output.withUnsafeMutableBytes{raw in
+                    guard let base=raw.baseAddress else{throw Invalid.extent}
+                    for i in 0..<triangles{
+                        let ia=indices[i*3],ib=indices[i*3+1],ic=indices[i*3+2]
+                        guard ia<vertices.count,ib<vertices.count,ic<vertices.count,
+                              ia != ib,ib != ic,ic != ia else{throw Invalid.geometry}
+                        let a=vertices[Int(ia)],b=vertices[Int(ib)],c=vertices[Int(ic)]
+                        let u=b-a,v=c-a
+                        // Match the C++ surveyed-ground determinant exactly:
+                        // float edge differences, double products, upward
+                        // winding means a negative XZ determinant.
+                        let det=Double(u.x)*Double(v.z)-Double(u.z)*Double(v.x)
+                        guard det < -1e-9 else{throw Invalid.geometry}
+                        for j in 0..<3{
+                            let p=j==0 ? a:(j==1 ? b:c)
+                            guard [p.x,p.y,p.z].allSatisfy(\.isFinite),
+                                  (0...64).contains(p.x),(0...64).contains(p.z),
+                                  abs(p.y)<=10000 else{throw Invalid.geometry}
+                            let words=[(p.x+originX).bitPattern,p.y.bitPattern,(p.z+originZ).bitPattern]
+                            for axis in 0..<3{
+                                let le=words[axis].littleEndian
+                                base.advanced(by:i*36+j*12+axis*4)
+                                    .storeBytes(of:le,as:UInt32.self)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return .init(key:cell.key,sourceTileSHA256:cell.sourceTileSHA256,
+                     triangles:triangles,contact:output,reservedBytes:charge)
+    }
     static func reservation(_ receipt:V15RegionalFacePack.Receipt)throws->Int{
         guard receipt.key.valid,
               (1...V15RegionalRoadPack.triangleLimit).contains(receipt.triangles),
