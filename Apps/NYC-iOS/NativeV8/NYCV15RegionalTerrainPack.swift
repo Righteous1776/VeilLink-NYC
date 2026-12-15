@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Compression)
+import Compression
+#endif
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -69,6 +72,9 @@ final class V15RegionalTerrainPack {
     let geometryCount,inheritedCount,heldCount,absentCount:Int
     private let rows:[Key:Row]
     private let file:FileHandle
+    private let storage:V15RegionalPageStorage
+    var storedPayloadBytes:Int{storage.storedBytes}
+    var logicalPayloadBytes:Int{storage.logicalBytes}
     private let verify:(Data,String)->Bool
     private let budget:Int
     private let lock=NSLock()
@@ -120,6 +126,7 @@ final class V15RegionalTerrainPack {
               receipt.maximumSourceDisplacement.isFinite,(0...0.120001).contains(receipt.maximumSourceDisplacement)
         else{throw Invalid.identity}
         var rows=[Key:Row](),seen=Set<Key>(),offset:UInt64=0,old=0
+        var spans=[V15RegionalPageStorage.Span]()
         var triangles=0,vertices=0
         for r in m.rows{
             let k=r.key
@@ -135,6 +142,7 @@ final class V15RegionalTerrainPack {
             guard (inside && r.status=="inherited" && r.sourceQuads==4096) ||
                   (!inside && r.status=="survey-plane") else{throw Invalid.identity}
             if inside{old+=1}
+            spans.append(.init(offset:r.offset,bytes:r.bytes))
             offset+=UInt64(r.bytes);triangles+=r.triangles;vertices+=r.vertices
             rows[k]=r
         }
@@ -154,9 +162,13 @@ final class V15RegionalTerrainPack {
               m.summary["inherited"]==110,
               (m.summary["generated"] ?? 0)==m.geometryCells-110 else{throw Invalid.identity}
         let payload=root.appendingPathComponent("mesh.bin")
-        let v=try payload.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-        guard v.isRegularFile==true,v.isSymbolicLink != true,let n=v.fileSize,n>0,UInt64(n)==offset
-        else{throw Invalid.extent}
+        guard offset<=UInt64(V15RegionalPageStorage.maximumLogicalBytes) else{throw Invalid.extent}
+        let transport=try V15RegionalPageStorage(url:payload,logicalBytes:Int(offset),
+            manifestSHA256:expectedRevision,spans:spans,spanLimit:V15RegionalPageStorage.maximumTerrainBytes)
+        guard !transport.isPacked || rows.values.allSatisfy({
+            $0.requestBytes+V15RegionalPageStorage.workspace($0.bytes)<=Self.maximumRequest
+        }) else{throw Invalid.budget}
+        storage=transport
         self.rows=rows;file=try FileHandle(forReadingFrom:payload)
         self.verify=check;self.budget=budget;revision=expectedRevision
         sourceRevision=m.sourceIndexSHA256;geometryCount=m.geometryCells;inheritedCount=old
@@ -166,7 +178,10 @@ final class V15RegionalTerrainPack {
     /// Geometry ancestry only; never an authorization to install collision.
     func meshDigest(_ key:Key)->String?{rows[key]?.sha256}
     func contains(_ key:Key)->Bool{rows[key] != nil}
-    func requestCharge(_ key:Key)->Int?{rows[key]?.requestBytes}
+    private func request(_ row:Row)->Int{
+        row.requestBytes+(storage.isPacked ? V15RegionalPageStorage.workspace(row.bytes):0)
+    }
+    func requestCharge(_ key:Key)->Int?{rows[key].map(request)}
     var residentBytes:Int{lock.lock();defer{lock.unlock()};return charged}
     var residentCells:Int{lock.lock();defer{lock.unlock()};return cache.count}
     private func evict(keeping maximum:Int){
@@ -188,11 +203,11 @@ final class V15RegionalTerrainPack {
             return cell
         }
         guard let r=rows[key] else{return nil}
-        guard r.requestBytes<=budget else{throw Invalid.budget}
-        evict(keeping:budget-r.requestBytes)
-        try file.seek(toOffset:r.offset)
-        guard let d=try file.read(upToCount:r.bytes),d.count==r.bytes,verify(d,r.sha256)
-        else{throw Invalid.digest}
+        let charge=request(r)
+        guard charge<=budget else{throw Invalid.budget}
+        evict(keeping:budget-charge)
+        let d=try storage.read(file,span:.init(offset:r.offset,bytes:r.bytes))
+        guard d.count==r.bytes,verify(d,r.sha256) else{throw Invalid.digest}
         let cell=try Self.decode(d,key:key,vertices:r.vertices,triangles:r.triangles,
                                  inherited:r.status=="inherited",sourceTileSHA256:r.sourceTileSHA256)
         guard cell.residentBytes==r.residentBytes,cell.residentBytes<=budget-charged else{throw Invalid.budget}
@@ -235,5 +250,199 @@ final class V15RegionalTerrainPack {
             guard used.allSatisfy({$0}) else{throw Invalid.topology}
             return .init(key:key,inherited:inherited,sourceTileSHA256:sourceTileSHA256,vertices:v,indices:ids)
         }
+    }
+}
+
+ /// Disk transport only. The already pinned NYCFC001 page SHA256 remains
+ /// the authority after reconstruction. The table cannot confer contact,
+ /// ownership or world activation. Keep independent per-visit file handles.
+final class V15RegionalPageStorage {
+    enum Invalid:Error,Equatable {
+        case extent,identity,table,codec,unavailable,decode
+    }
+    struct Span:Equatable {
+        let offset:UInt64
+        let bytes:Int
+    }
+    private struct Entry {
+        let physical:UInt64
+        let stored,mode:Int
+        let span:Span
+    }
+    static let maximumLogicalBytes=640*1024*1024
+    static let maximumPages=576*17
+    static let maximumPageBytes=32+16000*76
+    static let maximumTerrainBytes=8*1024*1024
+    static let headerBytes=64
+    static let entryBytes=32
+    private static let magic=Data("NYCRPG01".utf8)
+    private let rows:[UInt64:Entry]
+    private let spanLimit:Int
+    let storedBytes:Int
+    let logicalBytes:Int
+    var isPacked:Bool{!rows.isEmpty}
+
+    // Additional disk transport buffers: stored + inflated + reconstructed.
+    // Original page decoding and validation retain their separate charge.
+    static func workspace(_ bytes:Int)->Int{3*bytes+65536}
+
+    private static func extent(_ url:URL)throws->Int{
+        // URL resourceValues may cache fileSize on Apple platforms across
+        // rewrites of a URL value. Use fresh filesystem metadata instead.
+        let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let number=attrs[.size] as? NSNumber,
+              (1...UInt64(maximumLogicalBytes)).contains(number.uint64Value) else{throw Invalid.extent}
+        return Int(number.uint64Value)
+    }
+    private static func digestBytes(_ value:String)throws->Data{
+        guard value.utf8.count==64 else{throw Invalid.identity}
+        let ascii=Array(value.utf8)
+        func digit(_ v:UInt8)throws->UInt8{
+            if (48...57).contains(v){return v-48}
+            if (97...102).contains(v){return v-87}
+            throw Invalid.identity
+        }
+        var data=Data(capacity:32)
+        for i in stride(from:0,to:64,by:2){
+            let hi=try digit(ascii[i]),lo=try digit(ascii[i+1])
+            data.append((hi<<4)|lo)
+        }
+        return data
+    }
+    private static func word(_ data:Data,_ offset:Int,_ width:Int)->UInt64{
+        var value:UInt64=0
+        for i in 0..<width{value |= UInt64(data[offset+i]) << (8*i)}
+        return value
+    }
+    private static func exactRead(_ f:FileHandle,offset:UInt64,length:Int)throws->Data{
+        guard length>0,length<=max(maximumTerrainBytes,maximumPages*entryBytes) else{throw Invalid.extent}
+        try f.seek(toOffset:offset)
+        var data=Data(capacity:length)
+        while data.count<length{
+            guard let part=try f.read(upToCount:length-data.count),!part.isEmpty else{throw Invalid.extent}
+            data.append(part)
+        }
+        return data
+    }
+    init(url:URL,logicalBytes:Int,manifestSHA256:String,spans:[Span],
+         spanLimit:Int=V15RegionalPageStorage.maximumPageBytes)throws{
+        let hash=try Self.digestBytes(manifestSHA256)
+        guard spanLimit==Self.maximumPageBytes || spanLimit==Self.maximumTerrainBytes else{throw Invalid.extent}
+        self.spanLimit=spanLimit
+        guard (1...Self.maximumLogicalBytes).contains(logicalBytes),
+              (1...Self.maximumPages).contains(spans.count) else{throw Invalid.extent}
+        var logical:UInt64=0
+        for span in spans{
+            guard span.offset==logical,(25...spanLimit).contains(span.bytes),
+                  logical<=UInt64(logicalBytes),UInt64(span.bytes)<=UInt64(logicalBytes)-logical
+            else{throw Invalid.table}
+            logical+=UInt64(span.bytes)
+        }
+        guard logical==UInt64(logicalBytes) else{throw Invalid.table}
+        let actual=try Self.extent(url)
+        guard actual<=logicalBytes else{throw Invalid.extent}
+        self.logicalBytes=logicalBytes;storedBytes=actual
+        if actual==logicalBytes{rows=[:];return}
+        guard actual>Self.headerBytes else{throw Invalid.extent}
+        let file=try FileHandle(forReadingFrom:url)
+        defer{try? file.close()}
+        guard try file.seekToEnd()==UInt64(actual) else{throw Invalid.extent}
+        let header=try Self.exactRead(file,offset:0,length:Self.headerBytes)
+        guard header.prefix(8)==Self.magic,Self.word(header,8,8)==UInt64(logicalBytes),
+              Self.word(header,16,4)==UInt64(spans.count),Self.word(header,20,4)==UInt64(Self.entryBytes),
+              header.subdata(in:24..<56)==hash,Self.word(header,56,8)==0 else{throw Invalid.identity}
+        let tableBytes=spans.count*Self.entryBytes
+        guard tableBytes<=actual-Self.headerBytes else{throw Invalid.extent}
+        let table=try Self.exactRead(file,offset:UInt64(Self.headerBytes),length:tableBytes)
+        var physical=UInt64(Self.headerBytes+tableBytes)
+        var entries=[UInt64:Entry]();entries.reserveCapacity(spans.count)
+        for (i,span) in spans.enumerated(){
+            let base=i*Self.entryBytes
+            let offset=Self.word(table,base,8),start=Self.word(table,base+8,8)
+            let raw=Int(Self.word(table,base+16,4)),stored=Int(Self.word(table,base+20,4))
+            let mode=Int(Self.word(table,base+24,4)),reserved=Self.word(table,base+28,4)
+            guard offset==span.offset,start==physical,raw==span.bytes,
+                  (0...2).contains(mode),reserved==0,stored>0,stored<=raw,
+                  (mode==0)==(stored==raw),physical<=UInt64(actual),
+                  UInt64(stored)<=UInt64(actual)-physical else{throw Invalid.table}
+            entries[offset] = .init(physical:physical,stored:stored,mode:mode,span:span)
+            physical+=UInt64(stored)
+        }
+        guard physical==UInt64(actual),entries.count==spans.count,
+              try file.seekToEnd()==physical else{throw Invalid.table}
+        rows=entries
+    }
+    /// Inverse transpose of the independent vertex, index, face and material
+    /// record arrays. No float conversion: signed zero and all bits survive.
+    static func untranspose(_ data:Data)throws->Data{
+        guard data.count>=24,data.count<=maximumTerrainBytes else{throw Invalid.decode}
+        let header:Int
+        let arrays:[(Int,Int)]
+        if data.prefix(8)==Data("NYCFC001".utf8){
+            guard data.count>=32,data.count<=maximumPageBytes,word(data,28,4)==0 else{throw Invalid.decode}
+            let n=Int(word(data,20,4)),k=Int(word(data,24,4))
+            guard (1...16000).contains(n),(1...min(48000,3*n)).contains(k),
+                  data.count==32+20*k+16*n else{throw Invalid.decode}
+            header=32;arrays=[(k,20),(n,6),(n,8),(n,2)]
+        }else if data.prefix(8)==Data("NYCADP01".utf8){
+            let n=Int(word(data,16,4)),m=Int(word(data,20,4))
+            guard (1...393216).contains(n),(1...131072).contains(m),
+                  data.count==24+12*(n+m) else{throw Invalid.decode}
+            header=24;arrays=[(n,12),(m,12)]
+        }else{throw Invalid.decode}
+        var result=Data(count:data.count)
+        result.withUnsafeMutableBytes{(dst:UnsafeMutableRawBufferPointer) in
+            data.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                guard let out=dst.bindMemory(to:UInt8.self).baseAddress,
+                      let input=src.bindMemory(to:UInt8.self).baseAddress else{return}
+                for i in 0..<header{out[i]=input[i]}
+                var start=header
+                for (count,stride) in arrays{
+                    for field in 0..<stride{
+                        let plane=start+field*count
+                        for row in 0..<count{out[start+row*stride+field]=input[plane+row]}
+                    }
+                    start+=count*stride
+                }
+            }
+        }
+        return result
+    }
+    static func decode(mode:Int,stored:Data,expected:Int)throws->Data{
+        guard (25...maximumTerrainBytes).contains(expected),stored.count>0,
+              stored.count<=expected else{throw Invalid.extent}
+        if mode==0{
+            guard stored.count==expected else{throw Invalid.codec}
+            return stored
+        }
+        guard (1...2).contains(mode),stored.count<expected else{throw Invalid.codec}
+        #if canImport(Compression)
+        // Match the existing V14 raw DEFLATE decoder. Extra output byte
+        // detects oversize streams. Caller still validates exact page SHA.
+        var decoded=Data(count:expected+1)
+        let written=decoded.withUnsafeMutableBytes{(dst:UnsafeMutableRawBufferPointer) in
+            stored.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                compression_decode_buffer(dst.bindMemory(to:UInt8.self).baseAddress!,expected+1,
+                    src.bindMemory(to:UInt8.self).baseAddress!,stored.count,nil,COMPRESSION_ZLIB)
+            }
+        }
+        guard written==expected else{throw Invalid.decode}
+        decoded.removeLast()
+        return mode==2 ? try untranspose(decoded):decoded
+        #else
+        // Linux native raw fixtures are supported. The Apple compressed
+        // ABI must be verified on Apple SDK, never simulated as passing.
+        throw Invalid.unavailable
+        #endif
+    }
+    func read(_ file:FileHandle,span:Span)throws->Data{
+        guard (25...spanLimit).contains(span.bytes),
+              span.offset<=UInt64(logicalBytes),
+              UInt64(span.bytes)<=UInt64(logicalBytes)-span.offset else{throw Invalid.extent}
+        if !isPacked{return try Self.exactRead(file,offset:span.offset,length:span.bytes)}
+        guard let row=rows[span.offset],row.span==span else{throw Invalid.table}
+        let data=try Self.exactRead(file,offset:row.physical,length:row.stored)
+        return try Self.decode(mode:row.mode,stored:data,expected:span.bytes)
     }
 }
