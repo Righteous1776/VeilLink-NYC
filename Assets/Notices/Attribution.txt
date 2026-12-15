@@ -1,0 +1,6 @@
+VeilLink NYC — attribution and review status
+
+The offline legacy scene includes Mr.doob's Slop New York (MIT). The original license is retained byte-for-byte in Slop-New-York-LICENSE.txt.
+The legacy bundle identifies Three.js version 0.187.0 (MIT); verify retention of its exact upstream license before public distribution.
+Geographic attribution: NYC Open Data and OpenStreetMap contributors. OpenStreetMap data is available under the Open Database License (ODbL); see https://www.openstreetmap.org/copyright.
+This notice is not a complete third-party license or redistribution review. Generated native world, datasets, models, animations, sounds, music and other resources retain their respective rights and require source-specific review. No new license is granted for third-party material.

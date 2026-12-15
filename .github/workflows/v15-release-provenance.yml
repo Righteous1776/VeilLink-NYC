@@ -11,6 +11,9 @@ on:
       - 'Tools/CI/test-v15-release-inventory-join.py'
       - 'Tools/CI/v15-audit-app-evidence.py'
       - 'Tools/CI/test-v15-audit-app-evidence.py'
+      - 'Tools/CI/v15-static-resource-membership.py'
+      - 'Tools/CI/test-v15-static-resource-membership.py'
+      - 'Assets/Notices/**'
       - 'project.yml'
       - 'Config/NativeRC-Info.plist'
       - '.github/workflows/v15-release-provenance.yml'
@@ -33,6 +36,10 @@ jobs:
         run: python3 Tools/CI/test-v15-release-inventory-join.py
       - name: Actual app and additive candidate model regression
         run: python3 Tools/CI/test-v15-audit-app-evidence.py
+      - name: Static resource membership fixtures and actual repository inputs
+        run: |
+          python3 Tools/CI/test-v15-static-resource-membership.py
+          python3 Tools/CI/v15-static-resource-membership.py . --source-commit "$GITHUB_SHA" --output /tmp/v15-static-resources.json
   settings:
     needs: fixtures
     runs-on: macos-26

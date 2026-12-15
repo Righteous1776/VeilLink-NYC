@@ -34,6 +34,10 @@ targets:
       - path: Assets/NYC/Boroughs
         type: folder
         buildPhase: resources
+      # Preserve original license and scoped geographic attribution offline.
+      - path: Assets/Notices
+        type: folder
+        buildPhase: resources
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Engine/Native/Interop/NYCNativeCore.h
