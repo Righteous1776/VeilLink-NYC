@@ -280,6 +280,13 @@ extension V15RegionalFoundationVisual{
             return .init(receipt:receipt,ground:ground,air:air,groups:groups)
         }
     }
+    /// Return the exact bounded workspace reservation from authenticated
+    /// manifest counts without opening or decoding the cell payload.
+    func obstacleRequestReservation(for key:Key)throws->Int?{
+        guard let row=rows[key],let expected=receipts[key] else{return nil}
+        return try Self.obstacleReservation(expected,ground:row.groundIDs.count,
+            air:row.airIDs.count,groups:row.groupIDs.count)
+    }
     func obstacleCandidate(_ key:Key,budget:Int)throws->ObstacleCandidate?{
         guard let row=rows[key],let expected=receipts[key] else{return nil}
         let required=try Self.obstacleReservation(expected,ground:row.groundIDs.count,
