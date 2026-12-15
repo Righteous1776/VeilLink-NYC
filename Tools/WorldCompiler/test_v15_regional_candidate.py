@@ -54,10 +54,22 @@ class CandidateTests(unittest.TestCase):
                              {"regional-face-pages.json","verification.json","materials.json","pages.bin"})
             self.assertFalse((target/"storage-receipt.json").exists())
             path=target/"pages.bin"
-            data=bytearray(path.read_bytes())
-            data[-1]^=0x20
+            # DEFLATE padding can change without changing decoded bytes.
+            # Corrupt the authenticated page table instead, then independently
+            # corrupt a known raw-mode payload where every bit is meaningful.
+            good=path.read_bytes()
+            data=bytearray(good)
+            data[24]^=1
             path.write_bytes(data)
-            with self.assertRaises(Exception):
+            with self.assertRaises(ValueError):
+                stage.compact_replay(compact,target)
+            path.write_bytes(good)
+            reader=codec.Reader(path,compact)
+            raw_row=next(row for row in reader.rows.values() if row.mode==codec.RAW)
+            data=bytearray(good)
+            data[raw_row.stored_offset]^=1
+            path.write_bytes(data)
+            with self.assertRaises(ValueError):
                 stage.compact_replay(compact,target)
 
     def test_compact_only_terrain_source(self):
