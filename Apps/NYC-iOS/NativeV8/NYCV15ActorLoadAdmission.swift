@@ -133,12 +133,13 @@ struct V15ActorLoadAdmission {
 final class V15ActorLoadMailbox<Value> {
     private let lock=NSLock()
     private var expected:UInt64?
+    private var lastArmed:UInt64=0
     private var response:(UInt64,Value)?
     private var retired=false
     func arm(_ token:UInt64)->Bool{
         lock.lock();defer{lock.unlock()}
-        guard !retired,token>0,expected==nil,response==nil else{return false}
-        expected=token;return true
+        guard !retired,token>lastArmed,expected==nil,response==nil else{return false}
+        lastArmed=token;expected=token;return true
     }
     @discardableResult
     func publish(_ value:Value,token:UInt64)->Bool{

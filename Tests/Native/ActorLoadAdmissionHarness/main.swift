@@ -134,6 +134,7 @@ do{
     check(value?.0==1 && (0..<128).contains(value!.1),"exactly one winning response")
     check(m.take()==nil && !m.busy,"drained")
     check(!m.publish(0,token:1),"late duplicate")
+    check(!m.arm(1),"consumed generation cannot be armed again")
     check(m.arm(2),"next token")
     check(!m.publish(0,token:1) && m.publish(7,token:2),"new generation")
     check(m.take()?.1==7,"new response")
