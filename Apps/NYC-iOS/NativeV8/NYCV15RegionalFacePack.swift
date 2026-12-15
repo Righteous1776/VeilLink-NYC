@@ -277,3 +277,138 @@ final class V15RegionalFacePack {
         }
     }
 }
+
+
+/// Exact road contact *candidate* from the same compact face bytes used
+/// for rendering. Original material classes select candidate triangles.
+/// This does not establish overlap precedence against terrain/pads, a
+/// surveyed physics lease, native installation or continuous traversal.
+enum V15RegionalContactGeometry{
+    typealias Key=V15RegionalTerrainPack.Key
+    enum Invalid:Error,Equatable{case extent,identity,material,geometry,budget,digest}
+    static let maximumReservation=48*1024*1024
+    struct Page{
+        let world:Data
+        let contact:Data
+        let roadTriangles,sidewalkTriangles,curbTriangles:Int
+        var contactTriangles:Int{roadTriangles+sidewalkTriangles}
+        var triangles:Int{contactTriangles+curbTriangles}
+    }
+    struct Candidate{
+        let receipt:V15RegionalFacePack.Receipt
+        let contact:Data
+        let roadTriangles,sidewalkTriangles,curbTriangles:Int
+        let reservedBytes:Int
+        var contactTriangles:Int{roadTriangles+sidewalkTriangles}
+        var canInstallNativeContact:Bool{false}
+    }
+    static func reservation(_ receipt:V15RegionalFacePack.Receipt)throws->Int{
+        guard receipt.key.valid,
+              (1...V15RegionalRoadPack.triangleLimit).contains(receipt.triangles),
+              (1...receipt.triangles).contains(receipt.contactCandidates),
+              (1...V15RegionalFacePack.maximumPageRequest).contains(receipt.requestBytes)
+        else{throw Invalid.extent}
+        // Full ordered world digest stream, filtered contact output, one
+        // decoded page and two bounded temporary projection streams.
+        let result=receipt.requestBytes+36*(receipt.triangles+receipt.contactCandidates)
+            +72*V15RegionalRoadPack.pageLimit+65536
+        guard result<=maximumReservation else{throw Invalid.budget}
+        return result
+    }
+    static func project(_ page:V15FaceRoadPage,key:Key,families:[String])throws->Page{
+        guard key.valid,(1...V15RegionalRoadPack.pageLimit).contains(page.triangles),
+              (1...min(48000,page.triangles*3)).contains(page.vertexCount),
+              page.vertices.count==page.vertexCount*20,
+              page.indices.count==page.triangles*6,
+              page.materials.count==page.triangles*2,
+              page.faces.count==page.triangles*8,
+              !families.isEmpty,families.count<=65536 else{throw Invalid.extent}
+        var road=0,walk=0,curb=0
+        var classes=[UInt8]();classes.reserveCapacity(page.triangles)
+        try page.materials.withUnsafeBytes{m in
+            for i in 0..<page.triangles{
+                let id=Int(UInt16(littleEndian:m.loadUnaligned(fromByteOffset:i*2,as:UInt16.self)))
+                guard families.indices.contains(id) else{throw Invalid.material}
+                switch families[id]{
+                case "road-surface":road+=1;classes.append(1)
+                case "sidewalk":walk+=1;classes.append(2)
+                case "curb":curb+=1;classes.append(0)
+                default:throw Invalid.material
+                }
+            }
+        }
+        let originX=Float(key.x)*64,originZ=Float(key.z)*64
+        var world=Data(count:page.triangles*36)
+        var contact=Data(count:(road+walk)*36)
+        var contactOffset=0
+        try page.vertices.withUnsafeBytes{v in
+            try page.indices.withUnsafeBytes{idx in
+                try world.withUnsafeMutableBytes{w in
+                    try contact.withUnsafeMutableBytes{c in
+                        func word(_ offset:Int)->UInt32{
+                            UInt32(littleEndian:v.loadUnaligned(fromByteOffset:offset,as:UInt32.self))
+                        }
+                        for i in 0..<page.triangles{
+                            var points=[SIMD3<Double>]()
+                            points.reserveCapacity(3)
+                            let solid=classes[i] != 0
+                            for j in 0..<3{
+                                let k=Int(UInt16(littleEndian:idx.loadUnaligned(fromByteOffset:(i*3+j)*2,as:UInt16.self)))
+                                guard k<page.vertexCount else{throw Invalid.geometry}
+                                let x=Float(bitPattern:word(k*20))
+                                let y=Float(bitPattern:word(k*20+4))
+                                let z=Float(bitPattern:word(k*20+8))
+                                guard [x,y,z].allSatisfy(\.isFinite),
+                                      (0...64).contains(x),(0...64).contains(z),abs(y)<=10000
+                                else{throw Invalid.geometry}
+                                points.append(.init(Double(x),Double(y),Double(z)))
+                                // Match producer float32 translation and
+                                // preserve height bits exactly. Never lift
+                                // or quantize a triangle to make a seam pass.
+                                let words=[(x+originX).bitPattern,y.bitPattern,(z+originZ).bitPattern]
+                                for a in 0..<3{
+                                    let n=words[a].littleEndian
+                                    w.storeBytes(of:n,toByteOffset:i*36+j*12+a*4,as:UInt32.self)
+                                    if solid{c.storeBytes(of:n,toByteOffset:contactOffset+j*12+a*4,as:UInt32.self)}
+                                }
+                            }
+                            let a=points[1]-points[0],b=points[2]-points[0]
+                            guard a.z*b.x-a.x*b.z>1e-9 else{throw Invalid.geometry}
+                            if solid{contactOffset+=36}
+                        }
+                    }
+                }
+            }
+        }
+        guard contactOffset==contact.count,road+walk+curb==page.triangles else{throw Invalid.identity}
+        return .init(world:world,contact:contact,roadTriangles:road,sidewalkTriangles:walk,curbTriangles:curb)
+    }
+}
+extension V15RegionalFacePack{
+    /// Source world-coordinate digest is authenticated by the retained
+    /// original manifest, not calculated from a self-declared receipt.
+    /// No contact result escapes until all pages and the final digest pass.
+    func deriveContactCandidate(_ key:Key,budget:Int)throws->V15RegionalContactGeometry.Candidate?{
+        typealias C=V15RegionalContactGeometry
+        guard let expected=receipt(key) else{return nil}
+        let charge=try C.reservation(expected)
+        guard budget>=charge,budget<=C.maximumReservation else{throw C.Invalid.budget}
+        let families=materialTable.map(\.family)
+        var world=Data();world.reserveCapacity(expected.triangles*36)
+        var contact=Data();contact.reserveCapacity(expected.contactCandidates*36)
+        var road=0,walk=0,curb=0
+        let result=try stream(key,budget:expected.requestBytes){page in
+            let p=try C.project(page,key:key,families:families)
+            guard p.world.count<=expected.triangles*36-world.count,
+                  p.contact.count<=expected.contactCandidates*36-contact.count else{throw C.Invalid.extent}
+            world.append(p.world);contact.append(p.contact)
+            road+=p.roadTriangles;walk+=p.sidewalkTriangles;curb+=p.curbTriangles
+        }
+        guard result==expected,world.count==expected.triangles*36,
+              contact.count==expected.contactCandidates*36,road+walk==expected.contactCandidates,
+              road+walk+curb==expected.triangles else{throw C.Invalid.identity}
+        guard check(world,expected.worldGeometrySHA256) else{throw C.Invalid.digest}
+        return .init(receipt:expected,contact:contact,roadTriangles:road,sidewalkTriangles:walk,
+                     curbTriangles:curb,reservedBytes:charge)
+    }
+}
