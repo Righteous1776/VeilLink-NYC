@@ -99,7 +99,8 @@ open(drinks)
 try session.add("water",catalog:products,account:runtime.retailAccount(catalog:products),eligible:true)
 open(V15RetailLayout.checkout)
 let pending=try review(.checkout,id:4)
-_=try runtime.claimLodgingRest(UUID().uuidString.lowercased())
+_=try runtime.claimLodgingRest(.init(stayID:UUID().uuidString.lowercased(),
+    epoch:1,frame:1,observedAt:1),now:1,currentEpoch:1)
 let changed=runtime.profile
 let changedBytes=try Data(contentsOf:url)
 reject(.stale){_=try runtime.commitRetailReview(pending,catalog:products)}
