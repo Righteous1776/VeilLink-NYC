@@ -278,6 +278,7 @@ final class V15RegionalPageStorage {
     static let headerBytes=64
     static let entryBytes=32
     private static let magic=Data("NYCRPG01".utf8)
+    private static let predictiveMagic=Data("NYCRPG02".utf8)
     private let rows:[UInt64:Entry]
     private let spanLimit:Int
     let storedBytes:Int
@@ -351,7 +352,8 @@ final class V15RegionalPageStorage {
         defer{try? file.close()}
         guard try file.seekToEnd()==UInt64(actual) else{throw Invalid.extent}
         let header=try Self.exactRead(file,offset:0,length:Self.headerBytes)
-        guard header.prefix(8)==Self.magic,Self.word(header,8,8)==UInt64(logicalBytes),
+        let predictive=header.prefix(8)==Self.predictiveMagic
+        guard (predictive || header.prefix(8)==Self.magic),Self.word(header,8,8)==UInt64(logicalBytes),
               Self.word(header,16,4)==UInt64(spans.count),Self.word(header,20,4)==UInt64(Self.entryBytes),
               header.subdata(in:24..<56)==hash,Self.word(header,56,8)==0 else{throw Invalid.identity}
         let tableBytes=spans.count*Self.entryBytes
@@ -365,7 +367,7 @@ final class V15RegionalPageStorage {
             let raw=Int(Self.word(table,base+16,4)),stored=Int(Self.word(table,base+20,4))
             let mode=Int(Self.word(table,base+24,4)),reserved=Self.word(table,base+28,4)
             guard offset==span.offset,start==physical,raw==span.bytes,
-                  (0...2).contains(mode),reserved==0,stored>0,stored<=raw,
+                  (0...(predictive ? 4:2)).contains(mode),reserved==0,stored>0,stored<=raw,
                   (mode==0)==(stored==raw),physical<=UInt64(actual),
                   UInt64(stored)<=UInt64(actual)-physical else{throw Invalid.table}
             entries[offset] = .init(physical:physical,stored:stored,mode:mode,span:span)
@@ -411,14 +413,67 @@ final class V15RegionalPageStorage {
         }
         return result
     }
-    static func decode(mode:Int,stored:Data,expected:Int)throws->Data{
+    /// Restore unsigned word deltas without a Float conversion, using
+    /// exactly two page buffers. No prefix across pages or dynamic table.
+    /// The original header fixes the field layout and all memory extents.
+    static func unPredict(_ data:Data,indexOnly:Bool)throws->Data{
+        guard data.count>=24,data.count<=maximumTerrainBytes else{throw Invalid.decode}
+        let header:Int
+        let arrays:[(count:Int,stride:Int,width:Int)]
+        if data.prefix(8)==Data("NYCFC001".utf8){
+            guard data.count>=32,data.count<=maximumPageBytes,
+                  word(data,28,4)==0 else{throw Invalid.decode}
+            let n=Int(word(data,20,4)),k=Int(word(data,24,4))
+            guard (1...16000).contains(n),(1...min(48000,3*n)).contains(k),
+                  data.count==32+20*k+16*n else{throw Invalid.decode}
+            header=32;arrays=[(k,20,4),(n,6,2),(n,8,4),(n,2,2)]
+        }else if data.prefix(8)==Data("NYCADP01".utf8){
+            let n=Int(word(data,16,4)),m=Int(word(data,20,4))
+            guard (1...393216).contains(n),(1...131072).contains(m),
+                  data.count==24+12*(n+m) else{throw Invalid.decode}
+            header=24;arrays=[(n,12,4),(m,12,4)]
+        }else{throw Invalid.decode}
+        var result=Data(count:data.count)
+        result.withUnsafeMutableBytes{(dst:UnsafeMutableRawBufferPointer) in
+            data.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
+                let out=dst.bindMemory(to:UInt8.self).baseAddress!
+                let input=src.bindMemory(to:UInt8.self).baseAddress!
+                for i in 0..<header{out[i]=input[i]}
+                var start=header
+                for (section,a) in arrays.enumerated(){
+                    let active = !indexOnly || section==1
+                    let mask:UInt32=a.width==2 ? 0xffff:UInt32.max
+                    for field in stride(from:0,to:a.stride,by:a.width){
+                        let plane=start+field*a.count
+                        var previous:UInt32=0
+                        for row in 0..<a.count{
+                            var value:UInt32=0
+                            for byte in 0..<a.width{
+                                value |= UInt32(input[plane+byte*a.count+row]) << (8*byte)
+                            }
+                            if active{
+                                previous=(previous &+ value) & mask
+                                value=previous
+                            }
+                            for byte in 0..<a.width{
+                                out[start+row*a.stride+field+byte]=UInt8(truncatingIfNeeded:value >> (8*byte))
+                            }
+                        }
+                    }
+                    start+=a.count*a.stride
+                }
+            }
+        }
+        return result
+    }
+    static func decode(mode:Int,stored:Data,expected:Int,allowPredictive:Bool=false)throws->Data{
         guard (25...maximumTerrainBytes).contains(expected),stored.count>0,
               stored.count<=expected else{throw Invalid.extent}
         if mode==0{
             guard stored.count==expected else{throw Invalid.codec}
             return stored
         }
-        guard (1...2).contains(mode),stored.count<expected else{throw Invalid.codec}
+        guard (1...(allowPredictive ? 4:2)).contains(mode),stored.count<expected else{throw Invalid.codec}
         #if canImport(Compression)
         // Match the existing V14 raw DEFLATE decoder. Extra output byte
         // detects oversize streams. Caller still validates exact page SHA.
@@ -431,7 +486,12 @@ final class V15RegionalPageStorage {
         }
         guard written==expected else{throw Invalid.decode}
         decoded.removeLast()
-        return mode==2 ? try untranspose(decoded):decoded
+        switch mode{
+        case 2:return try untranspose(decoded)
+        case 3:return try unPredict(decoded,indexOnly:false)
+        case 4:return try unPredict(decoded,indexOnly:true)
+        default:return decoded
+        }
         #else
         // Linux native raw fixtures are supported. The Apple compressed
         // ABI must be verified on Apple SDK, never simulated as passing.
@@ -445,7 +505,7 @@ final class V15RegionalPageStorage {
         if !isPacked{return try Self.exactRead(file,offset:span.offset,length:span.bytes)}
         guard let row=rows[span.offset],row.span==span else{throw Invalid.table}
         let data=try Self.exactRead(file,offset:row.physical,length:row.stored)
-        return try Self.decode(mode:row.mode,stored:data,expected:span.bytes)
+        return try Self.decode(mode:row.mode,stored:data,expected:span.bytes,allowPredictive:row.mode>2)
     }
 }
 
