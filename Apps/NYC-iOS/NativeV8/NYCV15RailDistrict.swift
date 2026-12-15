@@ -437,14 +437,26 @@ struct V15RailWorldInventory {
         memberships=all
     }
 
+    private func firstSpan(endingAtOrAfter offset:Double)->Int {
+        var low=0,high=spans.count
+        while low<high {
+            let mid=(low+high)/2
+            if spans[mid].end.offset<offset { low=mid+1 }
+            else { high=mid }
+        }
+        return low
+    }
+
     /// Exact interval membership includes both sides of a source seam.
     /// This is a candidate dependency list, never a claim of residency.
     func required(from a:Double,to b:Double)->Set<V15RailWorldMembership>? {
         guard a.isFinite,b.isFinite,a>=0,b>=0,
-              let last=spans.last,a<=last.end.offset,b<=last.end.offset else { return nil }
-        let lower=min(a,b),upper=max(a,b)
+              let last=spans.last,a<=last.end.offset+1e-8,b<=last.end.offset+1e-8 else { return nil }
+        let lower=min(a,b)-1e-8,upper=max(a,b)+1e-8
         var result=Set<V15RailWorldMembership>()
-        for span in spans where span.start.offset<=upper && span.end.offset>=lower {
+        for i in firstSpan(endingAtOrAfter:lower)..<spans.count {
+            let span=spans[i]
+            if span.start.offset>upper { break }
             result.formUnion(span.memberships)
         }
         return result.isEmpty ? nil:result
@@ -455,9 +467,10 @@ struct V15RailWorldInventory {
     func required(sample:V15RailRoute.Sample)->Set<V15RailWorldMembership>? {
         guard let mapped=registration.world(sample) else { return nil }
         var result=Set<V15RailWorldMembership>()
-        for span in spans where span.start.segment==sample.segment &&
-            span.start.layer==sample.layer &&
-            span.start.offset-1e-8<=sample.offset && span.end.offset+1e-8>=sample.offset {
+        for i in firstSpan(endingAtOrAfter:sample.offset-1e-8)..<spans.count {
+            let span=spans[i]
+            if span.start.offset>sample.offset+1e-8 { break }
+            guard span.start.segment==sample.segment,span.start.layer==sample.layer else { continue }
             let delta=span.end.offset-span.start.offset
             guard delta>0 else { continue }
             let t=max(0,min(1,(sample.offset-span.start.offset)/delta))
@@ -511,9 +524,17 @@ struct V15RailWorldResidency {
     let coverage: V15RailWorldCoverage
     let epoch: UInt64
     let frame: UInt64
+    let valid: Bool
 
-    var valid:Bool {
-        coverage.valid(for:inventory,epoch:epoch,frame:frame)
+    init(inventory:V15RailWorldInventory,coverage:V15RailWorldCoverage,
+         epoch:UInt64,frame:UInt64) {
+        self.inventory=inventory
+        self.coverage=coverage
+        self.epoch=epoch
+        self.frame=frame
+        // Value-owned immutable receipt: validate once, not inside the
+        // fixed-step controller's repeated half-metre contact probes.
+        valid=coverage.valid(for:inventory,epoch:epoch,frame:frame)
     }
 
     func resident(_ sample:V15RailRoute.Sample)->Bool {
