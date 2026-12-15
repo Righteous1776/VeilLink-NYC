@@ -29,15 +29,15 @@ ROLES = ("idle", "walk", "run", "turn", "sit", "reach", "door", "shop",
 ALIASES = {
     "idle": {"idle", "idle stand", "standing idle"},
     "walk": {"walk", "walking", "walk forward"},
-    "run": {"run", "running", "run forward"},
+    "run": {"run", "running", "run forward", "sprint"},
     "turn": {"turn", "turn left", "turn right", "turn in place"},
     "sit": {"sit", "sitting", "sit down"},
-    "reach": {"reach", "reaching", "reach forward"},
+    "reach": {"reach", "reaching", "reach forward", "interact left", "interact right", "pick up"},
     "door": {"open door", "close door", "door open", "door close"},
     "shop": {"shop", "shopping", "checkout"},
     "entry": {"vehicle enter", "enter vehicle", "car enter"},
     "exit": {"vehicle exit", "exit vehicle", "car exit"},
-    "steer": {"steer", "steering", "drive"},
+    "steer": {"steer", "steering"},
     "seat": {"vehicle seated", "passenger seated", "car seated"},
     "ride": {"ride", "riding", "bicycle ride"},
     "trainDoor": {"train door open", "train door close"},
@@ -45,6 +45,30 @@ ALIASES = {
     "domainTransition": {"domain transition"},
     "look": {"look around", "look"},
     "wave": {"wave", "waving"},
+}
+# These exact source labels describe a held posture, not a complete
+# transition or a steering animation. Do not promote them to motion roles.
+POSE_ALIASES = {"sit": ("sit",), "drive": ("seat", "steer")}
+SOURCE_JOINTS = {
+    "root": "hips",
+    "torso": "spine",
+    "head": "head",
+    "arm-left": "upperarm_L",
+    "arm-right": "upperarm_R",
+    "leg-left": "thigh_L",
+    "leg-right": "thigh_R",
+}
+ROLE_REQUIRED = {
+    "run": ("hips", "spine", "thigh_L", "thigh_R", "calf_L", "calf_R",
+            "foot_L", "foot_R", "upperarm_L", "upperarm_R", "forearm_L", "forearm_R"),
+    "turn": ("hips", "spine", "thigh_L", "thigh_R", "calf_L", "calf_R",
+             "foot_L", "foot_R"),
+    "sit": ("hips", "spine", "thigh_L", "thigh_R", "calf_L", "calf_R", "foot_L", "foot_R"),
+    "reach": ("spine", "upperarm_L", "upperarm_R", "forearm_L", "forearm_R",
+              "hand_L", "hand_R"),
+    "seat": ("hips", "spine", "thigh_L", "thigh_R", "calf_L", "calf_R"),
+    "steer": ("spine", "upperarm_L", "upperarm_R", "forearm_L", "forearm_R",
+              "hand_L", "hand_R"),
 }
 WALKER_ROLES = {"idle": "idle", "walk": "walk",
                 "look": "look_around", "wave": "wave"}
@@ -216,9 +240,18 @@ def inspect_model(data, row, dependencies):
             factor = 3 if interpolation == "CUBICSPLINE" else 1
             require(len(values) == len(times) * factor, "key/value count mismatch")
             keys = values[1::3] if factor == 3 else values
+            nonrest_rotation = False
             if path == "rotation":
                 for value in keys:
                     quaternion(list(value))
+                node_rest = rest_transform(nodes[node])
+                if "rotation" in node_rest:
+                    rest = node_rest["rotation"]
+                    # q and -q denote the same orientation. A two-key
+                    # held posture can differ from the authored bind pose.
+                    nonrest_rotation = any(
+                        1 - abs(sum(x * y for x, y in zip(rest, value))) > 1e-5
+                        for value in keys)
             if path == "scale":
                 require(all(all(x > 0 for x in value) for value in keys),
                         "nonpositive scale")
@@ -227,13 +260,20 @@ def inspect_model(data, row, dependencies):
             summary.append({"node": node, "nodeName": nodes[node].get("name", ""),
                             "path": path, "interpolation": interpolation,
                             "keyCount": len(times), "start": times[0], "end": times[-1],
-                            "changes": moving, "skinJoint": node in joint_set})
+                            "changes": moving, "skinJoint": node in joint_set,
+                            "nonRestRotation": nonrest_rotation})
         rotating = sorted({x["node"] for x in summary
                            if x["path"] == "rotation" and x["skinJoint"] and x["changes"]})
         root_channels = [x["node"] for x in summary
                          if x["path"] == "translation" and x["changes"]]
+        held_joints = sorted({x["node"] for x in summary
+                              if x["path"] == "rotation" and x["skinJoint"] and
+                              x["nonRestRotation"]})
+        poses = list(POSE_ALIASES.get(label(name), ())) if not rotating and held_joints else []
         clips.append({"index": clip_index, "name": name, "roleCandidates": candidates,
+                      "poseCandidates": poses,
                       "channels": summary, "changingJointRotations": rotating,
+                      "nonRestJointRotations": held_joints,
                       "translationChannels": root_channels,
                       "unsupportedChannels": sorted(set(unsupported)),
                       "runtimeAdmitted": False})
@@ -281,6 +321,37 @@ def name_review(source, target):
             for j in source["rig"]]
 
 
+def articulation_review(source, target):
+    # This packet is deliberately restricted to the exact seven-joint
+    # source family. The table is an anatomical review proposal, never a
+    # calibrated rotation-basis mapping or a production binding.
+    target_by_name = {joint["name"]: joint for joint in target["joints"]}
+    source_by_name = {joint["name"]: joint for joint in source["rig"]}
+    if set(source_by_name) != set(SOURCE_JOINTS):
+        return {"family": "unrecognized", "proposedPairs": [],
+                "roles": [], "runtimeAdmitted": False}
+    pairs = []
+    for source_name, target_name in SOURCE_JOINTS.items():
+        require(target_name in target_by_name, "review target joint missing")
+        left, right = source_by_name[source_name], target_by_name[target_name]
+        pairs.append({"sourceIndex": left["index"], "sourceName": source_name,
+                      "targetIndex": right["index"], "targetName": target_name,
+                      "sourceRest": left["rest"], "targetRest": right["rest"],
+                      "sourcePath": left["path"], "targetPath": right["path"],
+                      "basisReviewed": False})
+    covered = {row["targetName"] for row in pairs}
+    roles = []
+    for role, required in ROLE_REQUIRED.items():
+        missing = [name for name in required if name not in covered]
+        roles.append({"role": role, "requiredTargetJoints": list(required),
+                      "coveredTargetJoints": [name for name in required if name in covered],
+                      "missingTargetJoints": missing,
+                      "completeArticulation": not missing,
+                      "runtimeAdmitted": False})
+    return {"family": "seven-joint-stylized", "proposedPairs": pairs,
+            "roles": roles, "runtimeAdmitted": False}
+
+
 def inspect_motion(data, row):
     source = AUDIT.bvh(data, row)
     role = MOTION_ROLES[Path(row["path"]).name]
@@ -310,26 +381,44 @@ def main():
         if row["kind"] == "model":
             model = inspect_model(raw, row, dependencies)
             model["nameReview"] = name_review(model, target)
+            model["articulationReview"] = articulation_review(model, target)
             models.append(model)
         else:
             motions.append(inspect_motion(raw, row))
     require(len(models) == 13 and len(motions) == 7 and
             sum(len(m["clips"]) for m in models) == 416, "locked source count")
     candidates = {role: [] for role in ROLES}
+    pose_sources = {role: [] for role in ROLES}
     for model in models:
+        reviews = {row["role"]: row for row in model["articulationReview"]["roles"]}
         for clip in model["clips"]:
+            if clip["unsupportedChannels"]:
+                continue
             for role in clip["roleCandidates"]:
-                if clip["changingJointRotations"] and not clip["unsupportedChannels"]:
+                if clip["changingJointRotations"]:
+                    review = reviews.get(role)
                     candidates[role].append({"path": model["path"],
                                              "sha256": model["sha256"],
-                                             "clipIndex": clip["index"], "name": clip["name"]})
+                                             "clipIndex": clip["index"], "name": clip["name"],
+                                             "missingTargetJoints": review["missingTargetJoints"] if review else [],
+                                             "requiresBasisReview": True})
+            for role in clip["poseCandidates"]:
+                review = reviews.get(role)
+                pose_sources[role].append({"path": model["path"],
+                                           "sha256": model["sha256"],
+                                           "clipIndex": clip["index"], "name": clip["name"],
+                                           "missingTargetJoints": review["missingTargetJoints"] if review else [],
+                                           "motionProvided": False,
+                                           "requiresBasisReview": True})
     for motion in motions:
         for role in motion["roleCandidates"]:
             candidates[role].append({"path": motion["path"], "sha256": motion["sha256"]})
     roles = [{"role": role, "walkerClip": WALKER_ROLES.get(role),
               "candidateSources": candidates[role],
+              "poseSources": pose_sources[role],
               "review": "original-bound" if role in WALKER_ROLES else
-                        "mapping-review-required" if candidates[role] else "source-missing"}
+                        "mapping-review-required" if candidates[role] else
+                        "pose-only-review-required" if pose_sources[role] else "source-missing"}
              for role in ROLES]
     result = {"schema": 1, "sourceCommit": lock["sourceCommit"],
               "target": target, "models": models, "motions": motions,
@@ -341,6 +430,8 @@ def main():
           json.dumps({"models": len(models), "motions": len(motions),
                       "clips": sum(len(m["clips"]) for m in models),
                       "roles": {r["role"]: r["review"] for r in roles},
+                      "motionCandidates": {r["role"]: len(r["candidateSources"]) for r in roles},
+                      "poseCandidates": {r["role"]: len(r["poseSources"]) for r in roles},
                       "newRuntimeBindings": 0, "sha256": digest(encoded)}, sort_keys=True))
 
 
