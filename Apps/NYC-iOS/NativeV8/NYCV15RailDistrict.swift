@@ -804,3 +804,108 @@ enum V15RailWalkThrough {
                      worldBefore:old,worldAfter:next,threshold:threshold)
     }
 }
+
+
+/// Candidate walkable cabin envelope supplied by the authored model's
+/// collision producer, not inferred from a render bounding box. The
+/// callback tests actual qualified cabin floor/obstacle geometry.
+struct V15RailCabinWalkEnvelope:Equatable {
+    let car:Int
+    let minimum,maximum:V15RailPoint
+    let floorTolerance:Double
+
+    var valid:Bool {
+        (0..<12).contains(car) && minimum.valid && maximum.valid &&
+        minimum.x<maximum.x && minimum.y<=maximum.y && minimum.z<maximum.z &&
+        maximum.x-minimum.x<=8 && maximum.y-minimum.y<=4 &&
+        maximum.z-minimum.z<=32 && floorTolerance.isFinite &&
+        (0...0.2).contains(floorTolerance)
+    }
+
+    func contains(_ point:V15RailPoint)->Bool {
+        valid && point.valid &&
+        point.x>=minimum.x && point.x<=maximum.x &&
+        point.y>=minimum.y-floorTolerance && point.y<=maximum.y+floorTolerance &&
+        point.z>=minimum.z && point.z<=maximum.z
+    }
+
+    /// Deterministic bounded swept probes avoid accepting an endpoint on
+    /// the far side of an obstacle. The caller owns the actual capsule
+    /// collision policy and floor evidence. Failure changes no state.
+    func sweep(from a:V15RailPoint,to b:V15RailPoint,
+               contact:(V15RailPoint)->Bool)->Bool {
+        guard contains(a),contains(b) else { return false }
+        let distance=a.distance(b)
+        guard distance<=0.75 else { return false }
+        let count=max(1,Int(ceil(distance/0.05)))
+        guard count<=16 else { return false }
+        for i in 0...count {
+            let point=a.mix(b,Double(i)/Double(count))
+            guard contains(point),contact(point) else { return false }
+        }
+        return true
+    }
+}
+
+struct V15RailCabinWalkReceipt:Equatable {
+    let worldRevision,service:String
+    let epoch,frame:UInt64
+    let car:Int
+    let visualReady,contactReady:Bool
+
+    func matches(_ current:V15RailWorldServiceFrame,car index:Int)->Bool {
+        worldRevision==current.worldRevision && service==current.identity &&
+        epoch==current.epoch && frame==current.frame && epoch>0 && frame>0 &&
+        car==index && visualReady && contactReady
+    }
+}
+
+struct V15RailCabinWalkProposal:Equatable {
+    let before,after:V15RailPassengerCoordinate
+    let previousWorld,nextWorld:V15RailPoint
+    let epoch,frame:UInt64
+}
+
+/// Within-car motion does not need an open door or a stopped train.
+/// World displacement from the train itself is separate from the
+/// player's bounded local step. Commit only on the existing owner lane.
+enum V15RailCabinWalking {
+    static func step(from before:V15RailPassengerCoordinate,to local:V15RailPoint,
+                     in service:V15RailWorldServiceFrame,
+                     envelope:V15RailCabinWalkEnvelope,
+                     receipt:V15RailCabinWalkReceipt,
+                     contact:(V15RailPoint)->Bool)->V15RailCabinWalkProposal? {
+        guard case .cabin(let id,let index,let old)=before,
+              id==service.identity,index==envelope.car,
+              receipt.matches(service,car:index),
+              let frame=service.car(index),
+              envelope.sweep(from:old,to:local,contact:contact),
+              let previous=frame.world(old),let next=frame.world(local)
+        else { return nil }
+        return .init(before:before,after:.cabin(service:id,car:index,local:local),
+                     previousWorld:previous,nextWorld:next,
+                     epoch:service.epoch,frame:service.frame)
+    }
+}
+
+/// Main-world camera position can be transported with its existing
+/// player in a cabin frame without switching to a separate rail camera.
+/// Convert the view direction by transforming two points; preserve the
+/// local camera offset and orientation across car motion.
+struct V15RailCabinView:Equatable {
+    let eye,target:V15RailPoint
+
+    func mapped(by frame:V15RailWorldCarFrame)->Self? {
+        guard eye.valid,target.valid,eye.distance(target)>0.001,
+              let a=frame.world(eye),let b=frame.world(target)
+        else { return nil }
+        return .init(eye:a,target:b)
+    }
+
+    func unmapped(by frame:V15RailWorldCarFrame)->Self? {
+        guard eye.valid,target.valid,eye.distance(target)>0.001,
+              let a=frame.local(eye),let b=frame.local(target)
+        else { return nil }
+        return .init(eye:a,target:b)
+    }
+}
