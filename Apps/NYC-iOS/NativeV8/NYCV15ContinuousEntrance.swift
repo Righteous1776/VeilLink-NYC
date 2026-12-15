@@ -220,7 +220,7 @@ struct V15EntranceTransferGate{
         guard let transfer=V15EntranceCrossing.prepare(door:door,step:step,
             readiness:readiness,now:now,clear:clear),
               transfer.epoch>retired,transfer.epoch>=epoch,
-              transfer.epoch>epoch || (transfer.tick>tick && transfer.renderFrame>=frame),
+              (transfer.epoch>epoch || (transfer.tick>tick && transfer.renderFrame>=frame)),
               transfer.from==currentDomain,
               currentWorldPose.agrees(transfer.worldPose) else{return false}
         if transfer.epoch==epoch{
@@ -239,6 +239,7 @@ struct V15ContinuousEntranceRegistry{
     let world,revision:String
     private let byID:[String:V15ContinuousEntrance]
     private let byDomain:[String:[String]]
+    private let domainFrames:[String:V15EntranceFrame]
     static let maximum=512
     init(world:String,revision:String,doors:[V15ContinuousEntrance])throws{
         guard V15ContinuousEntrance.token(world),V15ContinuousEntrance.token(revision)
@@ -246,17 +247,26 @@ struct V15ContinuousEntranceRegistry{
         guard doors.count<=Self.maximum else{throw V15ContinuousEntranceFault.budget}
         var ids=[String:V15ContinuousEntrance]()
         var domains=[String:[String]]()
+        var frames=[String:V15EntranceFrame]()
         for door in doors{
             guard door.valid,door.world==world,door.revision==revision
             else{throw V15ContinuousEntranceFault.geometry}
             guard ids[door.id]==nil else{throw V15ContinuousEntranceFault.duplicate}
+            // A stationary domain must have one exact transform, even
+            // when its entrances are distant from each other.
+            for (domain,frame) in [(door.exterior,door.exteriorFrame),
+                                   (door.interior,door.interiorFrame)]{
+                if let prior=frames[domain],prior != frame{
+                    throw V15ContinuousEntranceFault.geometry
+                }
+                frames[domain]=frame
+                domains[domain,default:[]].append(door.id)
+            }
             ids[door.id]=door
-            domains[door.exterior,default:[]].append(door.id)
-            domains[door.interior,default:[]].append(door.id)
         }
         for key in Array(domains.keys){domains[key]?.sort()}
         self.world=world;self.revision=revision
-        byID=ids;byDomain=domains
+        byID=ids;byDomain=domains;domainFrames=frames
     }
     var count:Int{byID.count}
     func door(_ id:String)->V15ContinuousEntrance?{byID[id]}
@@ -302,9 +312,7 @@ extension V15ContinuousEntranceRegistry{
         else{return hold(.invalidStep)}
         // A domain may have many doorways; all of them must share the
         // same frame. A registration conflict cannot be resolved by order.
-        guard let firstID=byDomain[step.domain]?.first,
-              let first=byID[firstID],let frame=first.frame(domain:step.domain)
-        else{return hold(.unregisteredDomain)}
+        guard let frame=domainFrames[step.domain] else{return hold(.unregisteredDomain)}
         let before=step.previous.world(in:frame)
         let after=step.current.world(in:frame)
         guard before.valid,after.valid,
@@ -350,20 +358,29 @@ extension V15ContinuousEntranceRegistry{
 /// commits the same world pose in the new local frame exactly once.
 struct V15EntranceMovementAdmission{
     private var gate=V15EntranceTransferGate()
-    mutating func retire(through scope:UInt64){gate.retire(through:scope)}
+    private var retired:UInt64=0
+    mutating func retire(through scope:UInt64){
+        retired=max(retired,scope)
+        gate.retire(through:scope)
+    }
     mutating func advance(registry:V15ContinuousEntranceRegistry,
                           step:V15EntranceWalkStep,receipts:[V15EntranceReadiness],
                           currentDomain:String,currentWorldPose:V15EntrancePose,now:Double,
                           clear:(V15EntrancePoint,Int,Double,Double)->Bool,
                           commit:(V15EntranceTransfer)->Bool)->V15EntranceDecision{
         guard currentDomain==step.domain else{return .hold(.invalidStep)}
+        guard step.epoch>retired else{return .hold(.ownerRejected)}
         let review=registry.review(step:step,receipts:receipts,now:now,clear:clear)
         guard case .transfer(let proposed)=review.decision,
               let door=review.door,let receipt=review.readiness
         else{return review.decision}
         guard gate.admit(door:door,step:step,readiness:receipt,
                          currentDomain:currentDomain,currentWorldPose:currentWorldPose,
-                         now:now,clear:clear,commit:commit)
+                         now:now,clear:clear,commit:{ actual in
+                             // The contact query may invalidate the earlier
+                             // review; commit only the identical transfer.
+                             actual==proposed && commit(actual)
+                         })
         else{return .hold(.ownerRejected)}
         return .transfer(proposed)
     }
