@@ -201,6 +201,34 @@ func independentContact(_ cell:Stage.Result,table:[V11MaterialDescriptor])throws
     }
     return result
 }
+func independentTerrain(_ cell:Stage.Result)throws->Data{
+    let source=cell.terrain
+    var output=Data()
+    output.reserveCapacity(source.triangleCount*36)
+    func append(_ value:Float){
+        var word=value.bitPattern.littleEndian
+        withUnsafeBytes(of:&word){output.append(contentsOf:$0)}
+    }
+    let ox=Float(source.key.x)*64,oz=Float(source.key.z)*64
+    for i in stride(from:0,to:source.indices.count,by:3){
+        let ia=source.indices[i],ib=source.indices[i+1],ic=source.indices[i+2]
+        guard ia<source.vertices.count,ib<source.vertices.count,ic<source.vertices.count else{
+            throw Failure.inventory
+        }
+        let a=source.vertices[Int(ia)],b=source.vertices[Int(ib)],c=source.vertices[Int(ic)]
+        let u=b-a,v=c-a
+        let det=Double(u.x)*Double(v.z)-Double(u.z)*Double(v.x)
+        guard det < -1e-9 else{throw Failure.inventory}
+        for j in 0..<3{
+            let p=j==0 ? a:(j==1 ? b:c)
+            guard [p.x,p.y,p.z].allSatisfy(\.isFinite),
+                  (0...64).contains(p.x),(0...64).contains(p.z),abs(p.y)<=10000
+            else{throw Failure.inventory}
+            append(p.x+ox);append(p.y);append(p.z+oz)
+        }
+    }
+    return output
+}
 var contactCount=0,roadCount=0,walkCount=0,curbCount=0,maxReservation=0
 for cell in merged.visual.cells{
     guard let s=sector(cell.key),let reader=catalog.roads[s] else{throw Failure.missing}
@@ -229,11 +257,26 @@ let contactBatch=try catalog.prepareContactCandidates(merged,budget:cap)
 check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.keys.count &&
       !contactBatch.canActivateDefaultWorld,"joint visual/contact candidate identity")
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
-      contactBatch.cells.allSatisfy({$0.stagingReservation==$0.roadReservation+$0.obstacleReservation &&
+      contactBatch.cells.allSatisfy({$0.stagingReservation==$0.terrainReservation+$0.roadReservation+$0.obstacleReservation &&
+          $0.terrain.contact.count==$0.terrain.triangles*36 &&
+          $0.terrain.sourceTileSHA256==$0.road.receipt.terrainSHA256 &&
           $0.retainedBytes<=$0.stagingReservation}) &&
       contactBatch.reservedBytes >= (merged.totalVisualStagingBytes +
           contactBatch.retainedBytes + contactBatch.censusWorkspaceBytes) &&
       contactBatch.reservedBytes<=cap,"joint exact bounded contact staging")
+var independentTerrainCount=0
+for candidate in contactBatch.cells{
+    guard let source=merged.visual.cells.first(where:{$0.key==candidate.key}) else{throw Failure.missing}
+    let expected=try independentTerrain(source)
+    check(candidate.terrain.contact==expected &&
+          candidate.terrain.triangles==source.terrain.triangleCount &&
+          candidate.terrain.sourceTileSHA256==source.terrain.sourceTileSHA256,
+          "exact indexed base terrain world-coordinate parity")
+    independentTerrainCount+=candidate.terrain.triangles
+}
+check(independentTerrainCount==contactBatch.terrainTriangles &&
+      contactBatch.totalGroundTriangles==contactBatch.terrainTriangles+contactCount,
+      "complete base terrain and road support census")
 check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,
       "same original road candidate census")
 reject("contact reservation cannot consume existing visible bytes"){
@@ -243,20 +286,22 @@ reject("joint peak one byte below admission"){
     _=try catalog.prepareContactCandidates(merged,budget:contactBatch.reservedBytes-1)
 }
 let retryAfterRejected=try catalog.prepareContactCandidates(merged,budget:cap)
-check(retryAfterRejected.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
+check(retryAfterRejected.cells.map{$0.terrain.contact}==contactBatch.cells.map{$0.terrain.contact} &&
+      retryAfterRejected.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
       retryAfterRejected.cells.map{$0.obstacles.air}==contactBatch.cells.map{$0.obstacles.air},
       "failed joint preparation leaves retry unchanged")
 let repeatedContact=try catalog.prepareContactCandidates(merged,existingContactBytes:contactBatch.retainedBytes,budget:cap)
-check(repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
+check(repeatedContact.cells.map{$0.terrain.contact}==contactBatch.cells.map{$0.terrain.contact} &&
+      repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
       repeatedContact.cells.map{$0.obstacleReservation}==contactBatch.cells.map{$0.obstacleReservation} &&
       repeatedContact.reservedBytes>=contactBatch.reservedBytes+contactBatch.retainedBytes,
       "preserve old contact reservation and exact replay")
-print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
+print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) terrainTriangles=\(contactBatch.terrainTriangles) roadTriangles=\(contactBatch.roadContactTriangles) totalGround=\(contactBatch.totalGroundTriangles) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
 
 
 // Optional evidence export for the isolated C++ native ABI diagnostic.
 // No application bundle, default world state or save state is changed.
-// Export road-only contact; terrain/pad precedence remains unqualified.
+// Export base-terrain plus road contact. Pad/raised-context precedence remains unqualified.
 if args.count==4{
     let out=URL(fileURLWithPath:args[3],isDirectory:true)
     guard !FileManager.default.fileExists(atPath:out.path) else{throw Failure.inventory}
@@ -268,14 +313,17 @@ if args.count==4{
     var output=Data("NYCRCD01".utf8)
     append(UInt32(contactBatch.cells.count),to:&output)
     for cell in contactBatch.cells{
-        let key=cell.key,road=cell.road,obstacles=cell.obstacles
-        check(road.receipt.key==key && obstacles.receipt.key==key,"export source identity")
-        check(road.contact.count==road.contactTriangles*36,"contact span")
+        let key=cell.key,terrain=cell.terrain,road=cell.road,obstacles=cell.obstacles
+        check(terrain.key==key && road.receipt.key==key && obstacles.receipt.key==key,"export source identity")
+        check(terrain.contact.count==terrain.triangles*36 && road.contact.count==road.contactTriangles*36,
+              "terrain and road contact spans")
         append(UInt32(bitPattern:Int32(key.x)),to:&output)
         append(UInt32(bitPattern:Int32(key.z)),to:&output)
+        append(UInt32(terrain.triangles),to:&output)
         append(UInt32(road.contactTriangles),to:&output)
         append(UInt32(obstacles.ground.count),to:&output)
         append(UInt32(obstacles.air.count),to:&output)
+        output.append(terrain.contact)
         output.append(road.contact)
         for box in obstacles.ground{
             for word in [box.id,box.x.bitPattern,box.z.bitPattern,box.halfX.bitPattern,
@@ -293,8 +341,8 @@ if args.count==4{
         }
     }
     guard output.count<=32*1024*1024 else{throw Failure.budget}
-    let file=out.appendingPathComponent("road-contact-diagnostic.bin")
+    let file=out.appendingPathComponent("ground-contact-diagnostic.bin")
     try output.write(to:file,options:.withoutOverwriting)
     let sha=try hash(file)
-    print("V15_REGIONAL_NATIVE_DIAGNOSTIC_EXPORT bytes=\(output.count) sha256=\(sha) roadOnly=true defaultActivation=false")
+    print("V15_REGIONAL_NATIVE_DIAGNOSTIC_EXPORT bytes=\(output.count) sha256=\(sha) terrainAndRoad=true padPrecedence=false defaultActivation=false")
 }
