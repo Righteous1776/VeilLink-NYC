@@ -20,8 +20,9 @@ enum V15WalkerGPURegression{
         let pixels:V15WalkerPixelEvidence
         let gpuMilliseconds:Double
         let preview:Data
+        let hdr:Data
     }
-    struct Probe{
+    struct Probe:Codable{
         let lod:Int
         let samples:Int
         let vertices:Int
@@ -212,7 +213,78 @@ enum V15WalkerGPURegression{
         let evidence=try V15WalkerPixelEvidence.decode(data:data,width:side,height:side,rowBytes:rowBytes)
         let preview=try V15WalkerPixelEvidence.preview(data:data,width:side,height:side,rowBytes:rowBytes)
         return .init(lod:asset.record.lod,clip:name,lighting:lighting,triangles:drawn.1,pixels:evidence,
-            gpuMilliseconds:elapsed(command),preview:preview)
+            gpuMilliseconds:elapsed(command),preview:preview,hdr:data)
+    }
+}
+/// An independently inspectable, simulator-only export. The UUID is
+/// supplied by the test runner and is never used as a production save path.
+/// Actual raw Metal readback is retained, not synthesized from UI images.
+private enum V15WalkerDirectEvidence {
+    struct PixelRow:Codable {
+        let lod:Int
+        let clip,lighting:String
+        let triangles:Int
+        let pixels:V15WalkerPixelEvidence
+        let gpuMilliseconds:Double
+        let rawFile:String
+    }
+    struct Report:Codable {
+        let schema:Int
+        let token:String
+        let totalBytes:Int
+        let probes:[V15WalkerGPURegression.Probe]
+        let rows:[PixelRow]
+    }
+    enum Fault:Error {case identity,extent,duplicate}
+    static var token:String?{
+        let args=ProcessInfo.processInfo.arguments
+        guard let i=args.firstIndex(of:"--nyc-v15-walker-gpu-evidence"),
+              args.indices.contains(i+1),
+              let id=UUID(uuidString:args[i+1]) else{return nil}
+        return id.uuidString.lowercased()
+    }
+    private static func directory(_ token:String)throws->URL{
+        guard UUID(uuidString:token)?.uuidString.lowercased()==token,
+              let root=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first
+        else{throw Fault.identity}
+        return root.appendingPathComponent("NYC-Walker-GPU-Evidence",isDirectory:true)
+            .appendingPathComponent(token,isDirectory:true)
+    }
+    static func write(_ value:V15WalkerGPURegression.Result,token:String)throws{
+        let root=try directory(token)
+        guard value.rows.count==30,value.probes.count==3,
+              !FileManager.default.fileExists(atPath:root.path)
+        else{throw Fault.duplicate}
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        var files=Set<String>()
+        var rows=[PixelRow]()
+        for row in value.rows{
+            guard (0...2).contains(row.lod),
+                  ["idle","walk","look","wave","blend"].contains(row.clip),
+                  ["day","night"].contains(row.lighting),
+                  row.pixels.width==256,row.pixels.height==256,
+                  row.hdr.count==256*256*8,
+                  row.gpuMilliseconds.isFinite,row.gpuMilliseconds>=0
+            else{throw Fault.extent}
+            let name="lod\(row.lod)-\(row.clip)-\(row.lighting).rgba16f"
+            guard files.insert(name).inserted else{throw Fault.duplicate}
+            try row.hdr.write(to:root.appendingPathComponent(name),options:.atomic)
+            rows.append(.init(lod:row.lod,clip:row.clip,lighting:row.lighting,
+                triangles:row.triangles,pixels:row.pixels,
+                gpuMilliseconds:row.gpuMilliseconds,rawFile:name))
+        }
+        let report=Report(schema:1,token:token,totalBytes:value.totalBytes,
+            probes:value.probes,rows:rows)
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys,.prettyPrinted]
+        // Commit report last. A runner must not accept an incomplete directory.
+        try encoder.encode(report).write(to:root.appendingPathComponent("report.json"),options:.atomic)
+    }
+    static func fail(_ error:Error,token:String){
+        guard let root=try? directory(token) else{return}
+        try? FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        try? Data(String(describing:error).utf8).write(
+            to:root.appendingPathComponent("failure.txt"),options:.atomic)
     }
 }
 struct V15WalkerGPUTestScreen:View{
@@ -254,7 +326,16 @@ struct V15WalkerGPUTestScreen:View{
             started=true
             let root=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V15Walker",isDirectory:true)
             DispatchQueue.global(qos:.userInitiated).async{
-                let outcome=Swift.Result{try V15WalkerGPURegression.run(root:root)}
+                let outcome=Swift.Result{
+                    let value=try V15WalkerGPURegression.run(root:root)
+                    if let token=V15WalkerDirectEvidence.token{
+                        try V15WalkerDirectEvidence.write(value,token:token)
+                    }
+                    return value
+                }
+                if case .failure(let error)=outcome,let token=V15WalkerDirectEvidence.token{
+                    V15WalkerDirectEvidence.fail(error,token:token)
+                }
                 DispatchQueue.main.async{
                     switch outcome{
                     case .success(let value):
