@@ -702,3 +702,36 @@ do{
     print("V15_FIXED_ATLAS_CLOCKS PASS scope, world identity, time, generation and delayed callbacks")
     print("V15_FIXED_ATLAS PASS exact admitted points, family/parcel filtering, occupied/refresh states and advisory-only navigation")
 }
+
+
+// A parking-only teardown must never retire an unrelated main-world
+// passenger owner. Conversely, the exact occupied parking lease still
+// requires recovery if its world retires without a legal walking exit.
+do {
+    var parking=try V15ParkingRegistry(catalog:catalog)
+    try parking.qualify(.init(revision:revision,epoch:1,expandedCells:[cell],admittedSlots:[slot.id]))
+    var state=V10MobilityState()
+    state.request(.walk)
+    check(state.resolve(.walk,generation:state.generation,decision:.accept,heading:0),"shared walk ready")
+    let rail=V15ExternalMobilityOwner(slotID:"rail-fixture",revision:revision,epoch:1,
+                                       serial:2,instanceGeneration:1)
+    check(state.claimExternal(rail,expectedGeneration:state.generation),"independent external owner")
+    let generation=state.generation
+    V15ParkingMobilityBridge.invalidate(registry:&parking,mobility:&state)
+    check(state.externalOwner==rail && state.generation==generation &&
+          !state.externalRecoveryRequired && parking.display.isEmpty,"parking teardown preserves rail")
+    check(state.releaseExternal(rail),"return unrelated owner")
+    try parking.qualify(.init(revision:revision,epoch:2,expandedCells:[cell],admittedSlots:[slot.id]))
+    try parking.acceptRendered(.init(slotID:slot.id,epoch:2,frame:1,worldRevision:revision,
+                                     originalModel:true,generation:1))
+    let current=V15ParkingMobilityBridge.World(revision:revision,epoch:2)
+    let visitor=V15ParkingVisitor(epoch:2,frame:1,position:slot.access,onFoot:true,outdoors:true,gameSeconds:0)
+    let entry=V15ParkingMobilityBridge.Entry(world:current,slotID:slot.id,instanceGeneration:1,
+        mobilityGeneration:state.generation,frame:1,modelReady:true,clearanceReady:true,outdoor:true,passengerFree:true)
+    let parked=try V15ParkingMobilityBridge.claim(registry:&parking,mobility:&state,entry:entry,visitor:visitor,current:current)
+    check(state.externalOwner==parked,"exact parking lease")
+    V15ParkingMobilityBridge.invalidate(registry:&parking,mobility:&state)
+    check(state.externalOwner==nil && state.externalRecoveryRequired && !state.checkpointAllowed,
+          "matching parking teardown requires recovery")
+    print("V15_SHARED_OWNER_RETIREMENT PASS scopedParking=true")
+}
