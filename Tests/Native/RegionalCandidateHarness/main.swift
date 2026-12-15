@@ -223,8 +223,10 @@ let contactBatch=try catalog.prepareContactCandidates(merged,budget:cap)
 check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.keys.count &&
       !contactBatch.canActivateDefaultWorld,"joint visual/contact candidate identity")
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
+      contactBatch.cells.allSatisfy({$0.stagingReservation==$0.roadReservation+$0.obstacleReservation &&
+          $0.retainedBytes<=$0.stagingReservation}) &&
       contactBatch.reservedBytes>=merged.visual.retainedBytes+contactBatch.retainedBytes &&
-      contactBatch.reservedBytes<=cap,"joint bounded contact staging")
+      contactBatch.reservedBytes<=cap,"joint exact bounded contact staging")
 check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,
       "same original road candidate census")
 reject("contact reservation cannot consume existing visible bytes"){
@@ -232,6 +234,7 @@ reject("contact reservation cannot consume existing visible bytes"){
 }
 let repeatedContact=try catalog.prepareContactCandidates(merged,existingContactBytes:contactBatch.retainedBytes,budget:cap)
 check(repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
+      repeatedContact.cells.map{$0.obstacleReservation}==contactBatch.cells.map{$0.obstacleReservation} &&
       repeatedContact.reservedBytes>=contactBatch.reservedBytes+contactBatch.retainedBytes,
       "preserve old contact reservation and exact replay")
 print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
