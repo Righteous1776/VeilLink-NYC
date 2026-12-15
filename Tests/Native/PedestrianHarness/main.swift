@@ -531,3 +531,95 @@ let beforeTick=keyed.civilianSnapshotKey
 keyed.advance(x:0,z:0,dt:0.1,target:0)
 check(keyed.civilianSnapshotKey.tick>beforeTick.tick,"committed tick invalidates")
 print("V15 civilian snapshot key follows committed simulation ticks and out-of-step transfers PASS")
+
+
+// Two otherwise individually clear moves can conflict when committed
+// during the same simulation tick. Preserve one reservation atomically.
+do {
+    typealias Reservations=V15PedestrianTickReservations
+    typealias Movement=Reservations.Movement
+    let a=Movement(actor:1,start:SIMD2(-0.54,0),end:SIMD2(-0.43,0))
+    let b=Movement(actor:2,start:SIMD2(0,-0.54),end:SIMD2(0,-0.43))
+    check(a.valid && b.valid,"bounded fixture")
+    check(hypot(a.end.x-b.start.x,a.end.y-b.start.y)>0.65,"old snapshot alone clears A")
+    check(hypot(b.end.x-a.start.x,b.end.y-a.start.y)>0.65,"old snapshot alone clears B")
+    check(Reservations.minimumSeparation(a,b)!<0.65,"simultaneous endpoints conflict")
+    var reservations=Reservations()
+    check(reservations.reserve(a),"first movement reserved")
+    check(!reservations.reserve(b),"second movement rejected")
+    check(reservations.count==1 && reservations.accepted(1)==a,"accepted move unchanged")
+    check(reservations.checks>0 && reservations.rejected==1,"diagnostic counters")
+    let adjusted=Movement(actor:1,start:a.start,end:SIMD2(-0.40,0))
+    check(reservations.reserve(adjusted),"replace same actor at same start")
+    check(reservations.count==1 && reservations.accepted(1)==adjusted,"one reservation per actor")
+    check(!reservations.reserve(.init(actor:1,start:SIMD2(-0.55,0),end:SIMD2(-0.40,0))),"cannot change original start")
+    check(reservations.accepted(1)==adjusted,"failed replacement is atomic")
+    check(!reservations.reserve(.init(actor:3,start:.zero,end:SIMD2(100,0))),"reject unbounded movement")
+    check(!reservations.reserve(.init(actor:3,start:SIMD2(.nan,0),end:.zero)),"reject nonfinite movement")
+    check(!reservations.reserve(.init(actor:0,start:.zero,end:.zero)),"reject invalid identity")
+
+    let closeA=Movement(actor:3,start:SIMD2(-0.1,0),end:SIMD2(-0.3,0))
+    let closeB=Movement(actor:4,start:SIMD2(0.1,0),end:SIMD2(0.3,0))
+    var legacy=Reservations()
+    check(legacy.reserve(closeA) && legacy.reserve(closeB),"existing overlap may separate")
+    let converge=Movement(actor:4,start:closeB.start,end:SIMD2(-0.25,0))
+    check(!legacy.reserve(converge),"existing overlap cannot worsen")
+    check(legacy.accepted(4)==closeB,"legacy reservation preserved")
+
+    // Closest distance can occur strictly between the two endpoints.
+    let crossingA=Movement(actor:5,start:SIMD2(-0.3,-0.35),end:SIMD2(0.3,-0.35))
+    let crossingB=Movement(actor:6,start:SIMD2(0.3,0.35),end:SIMD2(-0.3,0.35))
+    check(abs(Reservations.minimumSeparation(crossingA,crossingB)!-0.7)<1e-9,"continuous minimum")
+    let acrossCellA=Movement(actor:7,start:SIMD2(-0.38,0),end:SIMD2(-0.2,0))
+    let acrossCellB=Movement(actor:8,start:SIMD2(0.38,0),end:SIMD2(0.2,0))
+    var edge=Reservations()
+    check(edge.reserve(acrossCellA),"signed cell first")
+    check(!edge.reserve(acrossCellB),"neighbor cell conflict")
+
+    var full=Reservations()
+    for i in 1...96{
+        let point=SIMD2(Double(i)*3,0)
+        check(full.reserve(.init(actor:UInt32(i),start:point,end:point)),"bounded capacity")
+    }
+    check(full.count==96)
+    check(!full.reserve(.init(actor:97,start:SIMD2(1000,0),end:SIMD2(1000,0))),"capacity cannot grow")
+    check(full.reserve(.init(actor:1,start:SIMD2(3,0),end:SIMD2(3.1,0))),"existing owner can replace at capacity")
+    print("V15_PEDESTRIAN_RESERVATION_VALUE PASS atomic movement, signed cells, overlap, continuous separation and capacity")
+}
+
+do {
+    // Two perpendicular pedestrian-only tracks; no crossing lease
+    // is introduced or bypassed by the local space reservation.
+    let junction:[[Double]]=[
+        [-10,0,10,0,1,1],[10,0,-10,0,1,0],
+        [0,-10,0,10,1,3],[0,10,0,-10,1,2]
+    ]
+    let initial=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:9.46,speed:0,distance:0,visits:0,deferred:0),
+        .init(id:2,route:2,s:9.46,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:3,tick:0)
+    let first=try V12PedestrianSimulation(rows:junction)
+    let replay=try V12PedestrianSimulation(rows:junction)
+    check(first.restore(initial) && replay.restore(initial),"same tick initial state")
+    first.advance(x:0,z:0,dt:0.1,target:0)
+    replay.advance(x:0,z:0,dt:0.1,target:0)
+    check(first.capture()==replay.capture(),"deterministic competing claims")
+    check(first.poses.count==2 && first.reservationConflicts>0,"conflict observed")
+    let result=first.poses
+    check(hypot(result[0].x-result[1].x,result[0].z-result[1].z)>=0.65-1e-8,"no new overlap")
+    check(result.filter{$0.distance>0}.count==1,"one candidate moves")
+    check(first.crossingEntries==0,"does not invent crossing authority")
+
+    let checkpoint=first.capture()
+    let recovered=try V12PedestrianSimulation(rows:junction)
+    check(recovered.restore(checkpoint),"resume from committed tick")
+    for _ in 0..<50 {
+        first.advance(x:0,z:0,dt:0.1,target:0)
+        recovered.advance(x:0,z:0,dt:0.1,target:0)
+        check(first.capture()==recovered.capture(),"same rotating order after restore")
+        let poses=first.poses
+        check(poses.count==2,"preserve both actor IDs")
+        check(hypot(poses[0].x-poses[1].x,poses[0].z-poses[1].z)>=0.65-1e-8,"preserve minimum spacing")
+    }
+    print("V15_PEDESTRIAN_RESERVATION_RUNTIME PASS simultaneous convergence, deterministic priority and checkpoint replay")
+}
