@@ -325,3 +325,121 @@ check(finalResume.frame!.trip.routeProgress==1,"service ends at last station")
 check(finalResume.frame!.trip.sections.allSatisfy{(0...1).contains($0.progress)},"section progress domain")
 check(finalResume.frame!.trip.stations.last?.stage == .current,"terminal remains current until departure completes")
 print("V15 rail malformed ledger matrix, exact service endpoints and two-stop district migration PASS")
+
+
+// Synthetic game-local registration only. These coordinates do not name
+// an actual production placement or prove the expanded world is installed.
+do {
+    let revision=String(repeating:"a",count:64)
+    let registration=V15RailWorldRegistration(worldRevision:revision,
+        routeID:district.route.id,routeRevision:district.route.revision,
+        origin:.init(x:-64,y:25,z:64),yaw:Double.pi/2)
+    check(registration.valid && registration.matches(district.route),"exact registration identity")
+    let local=V15RailPoint(x:10,y:-8,z:-20)
+    let world=registration.world(local)!
+    check(abs(world.x - (-44))<1e-8 && abs(world.z-74)<1e-8 && world.y==17,"rigid 3D registration")
+    check(registration.local(world)!.distance(local)<1e-8,"inverse registration")
+    let originalSample=district.route.sample(30)!
+    let mapped=registration.world(originalSample)!
+    check(abs(mapped.heading-Double.pi/2)<1e-8 && mapped.pitch==originalSample.pitch,"heading convention")
+    check(mapped.layer==originalSample.layer && mapped.offset==originalSample.offset,"retain source chainage")
+    let bad=V15RailWorldRegistration(worldRevision:"candidate",routeID:district.route.id,
+        routeRevision:district.route.revision,origin:.init(x:0,y:0,z:0),yaw:0)
+    check(!bad.valid && bad.world(local)==nil,"invalid digest never maps")
+    let wrongRoute=V15RailWorldRegistration(worldRevision:revision,routeID:"other-route",
+        routeRevision:district.route.revision,origin:.init(x:0,y:0,z:0),yaw:0)
+    do {
+        _ = try V15RailWorldInventory(district:district,registration:wrongRoute)
+        fatalError("wrong route registered")
+    } catch V15RailDistrictFault.incompatible {}
+
+    let inventory=try V15RailWorldInventory(district:district,registration:registration)
+    check(inventory.spans.count==district.spans.count && inventory.stations.count==3,"preserve exact inventory")
+    check(!inventory.memberships.isEmpty && inventory.memberships.count<=2048,"bounded membership")
+    check(Set(inventory.memberships.map(\.layer))==Set([.surface,.elevated,.tunnel]),"separate track layers")
+    check(inventory.required(from:0,to:district.route.length)==inventory.memberships,"entire source coverage")
+    check(inventory.required(from:district.route.length,to:0)==inventory.memberships,"reversed range")
+    check(inventory.required(from:-1,to:2)==nil && inventory.required(from:.nan,to:2)==nil,"invalid interval")
+    check(inventory.station(-1)==nil && inventory.station(3)==nil,"unknown platform")
+    for station in inventory.stations {
+        check(station.id==district.platforms[station.index].info.id,"stable station identity")
+        check(station.memberships.allSatisfy{$0.layer==station.layer},"independent layer")
+        check(station.platformCenter==registration.world(district.platforms[station.index].center.position),"exact center")
+        check(station.memberships.isSubset(of:inventory.memberships),"station dependency subset")
+    }
+    let a=V15RailPoint(x:-0.1,y:0,z:-64.1)
+    check(V15RailWorldCell(a)==V15RailWorldCell(x:-1,z:-2),"negative signed grid")
+    let edge=V15RailWorldCell.enclosing(.init(x:63,y:0,z:63),.init(x:65,y:0,z:65),margin:3)!
+    check(edge.count==4 && edge.contains(.init(x:0,z:0)) && edge.contains(.init(x:1,z:1)),"boundary dependencies")
+    check(V15RailWorldCell.enclosing(.init(x:0,y:0,z:0),.init(x:100,y:0,z:0),margin:3)==nil,"bounded source span")
+
+    var samples=0
+    for span in district.spans {
+        for i in 0...8 {
+            let t=Double(i)/8
+            let source=V15RailRoute.Sample(position:span.start.position.mix(span.end.position,t),
+                heading:span.start.heading,pitch:span.start.pitch,layer:span.start.layer,
+                segment:span.start.segment,offset:span.start.offset+(span.end.offset-span.start.offset)*t)
+            let exact=inventory.required(sample:source)!
+            check(!exact.isEmpty && exact.isSubset(of:inventory.memberships),"exact source sample covered")
+            let mapped=registration.world(source)!
+            check(exact.contains(.init(cell:V15RailWorldCell(mapped.position)!,segment:source.segment,layer:source.layer)),"sample cell included")
+            let altered=V15RailRoute.Sample(position:.init(x:source.position.x+1,y:source.position.y,z:source.position.z),
+                heading:source.heading,pitch:source.pitch,layer:source.layer,segment:source.segment,offset:source.offset)
+            check(inventory.required(sample:altered)==nil,"wrong geometry rejected")
+            samples+=1
+        }
+    }
+    let seam=inventory.required(from:120,to:120)!
+    check(Set(seam.map(\.segment))==Set(["garden","rise"]),"both sides of exact layer seam")
+
+    func receipt(visual:Set<V15RailWorldMembership>,contact:Set<V15RailWorldMembership>,
+                 epoch:UInt64=3,frame:UInt64=9,world:String=revision)->V15RailWorldCoverage {
+        .init(worldRevision:world,routeID:district.route.id,routeRevision:district.route.revision,
+            epoch:epoch,frame:frame,visual:visual,contact:contact)
+    }
+    func residency(_ coverage:V15RailWorldCoverage,epoch:UInt64=3,frame:UInt64=9)->V15RailWorldResidency {
+        .init(inventory:inventory,coverage:coverage,epoch:epoch,frame:frame)
+    }
+    let all=inventory.memberships
+    let complete=residency(receipt(visual:all,contact:all))
+    check(complete.valid && complete.covers(from:0,to:district.route.length),"full synthetic evidence")
+    check(complete.stationReady(0) && complete.stationReady(1) && complete.stationReady(2),"station track dependencies")
+    check(!complete.stationReady(99),"unknown station denied")
+    check(!residency(receipt(visual:all,contact:all),epoch:4).valid,"stale world epoch")
+    check(!residency(receipt(visual:all,contact:all),frame:10).valid,"stale frame")
+    check(!residency(receipt(visual:all,contact:all,world:String(repeating:"b",count:64))).valid,"wrong world revision")
+    let unknown=V15RailWorldMembership(cell:.init(x:999,z:999),segment:"other",layer:.surface)
+    check(!residency(receipt(visual:all.union([unknown]),contact:all)).valid,"unregistered membership")
+    let surface=Set(all.filter{$0.layer == .surface})
+    let partial=residency(receipt(visual:all,contact:surface))
+    check(partial.valid && partial.stationReady(0),"available surface subset")
+    check(!partial.stationReady(1) && !partial.stationReady(2),"no fake elevated/tunnel contacts")
+    check(!partial.covers(from:120,to:120),"seam needs both layers")
+    let noContact=residency(receipt(visual:all,contact:[]))
+    check(noContact.valid && !noContact.stationReady(0),"visual alone cannot admit track")
+    let noVisual=residency(receipt(visual:[],contact:all))
+    check(noVisual.valid && !noVisual.stationReady(0),"contact alone cannot admit track")
+
+    var train=try V15RailRuntime(route:district.route,profile:district.source.vehicle)
+    let initialOffset=train.offset
+    noContact.advance(&train,seconds:0.1,input:.init())
+    check(train.phase == .held && train.offset==initialOffset,"missing world contact holds existing train")
+    complete.advance(&train,seconds:0.1,input:.init())
+    check(train.phase == .dwelling && train.offset==initialOffset,"exact current receipt resumes")
+    for _ in 0..<20000 {
+        partial.advance(&train,seconds:0.1,input:.init())
+        if train.phase == .held { break }
+    }
+    check(train.phase == .held && train.offset<=120,"does not move into unqualified layer")
+    let held=train.offset
+    let stale=residency(receipt(visual:all,contact:all),frame:10)
+    stale.advance(&train,seconds:0.1,input:.init())
+    check(train.offset==held && train.phase == .held,"stale receipt cannot resume")
+    for _ in 0..<20000 {
+        complete.advance(&train,seconds:0.1,input:.init())
+        if train.phase == .dwelling && train.nextStop==1 { break }
+    }
+    check(train.phase == .dwelling && train.nextStop==1,"qualified layer resumes to next fictional station")
+    print("V15_RAIL_WORLD_REGISTRATION PASS spans=\(inventory.spans.count) memberships=\(inventory.memberships.count) samples=\(samples) syntheticOnly=true")
+}
