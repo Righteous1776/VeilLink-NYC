@@ -344,14 +344,18 @@ final class V12SimulationHost {
         }
     }
     func start(){
-        guard candidate,timer==nil else{return}
-        let t=DispatchSource.makeTimerSource(queue:executor)
-        t.schedule(deadline:.now(),repeating:.nanoseconds(16_666_667),leeway:.milliseconds(1))
-        t.setEventHandler{[weak self] in self?.pulse()}
-        timer=t
-        model.journal.record("simulationOwner","candidate exclusive native owner; independent executor and scoped snapshots")
-        model.journal.expectSimulation()
-        t.resume()
+        guard candidate else{return}
+        // Timer creation and destruction use the same owner lane. A start
+        // queued after retirement cannot resurrect a destroyed native world.
+        executor.async{[self] in
+            guard timer==nil,world != nil,model.journal.expectSimulation() else{return}
+            let t=DispatchSource.makeTimerSource(queue:executor)
+            t.schedule(deadline:.now(),repeating:.nanoseconds(16_666_667),leeway:.milliseconds(1))
+            t.setEventHandler{[weak self] in self?.pulse()}
+            timer=t
+            model.journal.record("simulationOwner","candidate exclusive native owner; independent executor and scoped snapshots")
+            t.resume()
+        }
     }
     private func resetFraction(){
         cadence.reset();worldAuthority.resetFraction();actorSimulation?.resetFraction()

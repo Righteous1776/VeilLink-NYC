@@ -387,10 +387,21 @@ final class V8RuntimeJournal {
         phase = .failed;append("phase","failed monitored streaming IO no completion within 45 active seconds")
         return true
     }
-    func expectSimulation(now:Double=ProcessInfo.processInfo.systemUptime){
+    /// Start admission is atomic with retirement and terminal failure.
+    /// A suspended owner may install its timer solely to service freeze
+    /// acknowledgements; it cannot advance simulation until resumed.
+    @discardableResult func expectSimulation(now:Double=ProcessInfo.processInfo.systemUptime)->Bool{
         lock.lock();defer{lock.unlock()}
+        guard retirementEpoch==nil,phase != .failed,!simulationExpected,now.isFinite else{return false}
         simulationExpected=true;simulationEpoch=epoch;simulationHeartbeat=now
         if surfacePaused || phase == .suspended {pendingFreezeEpoch=epoch}
+        return true
+    }
+    func startupPublicationState()->V15StartupPublicationState{
+        lock.lock();defer{lock.unlock()}
+        if retirementEpoch != nil || phase == .failed{return .discard}
+        if surfacePaused || phase == .suspended || pendingFreezeEpoch != nil{return .deferUntilActive}
+        return phase == .boot || phase == .metal ? .publish:.discard
     }
     func pulseSimulation(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
         lock.lock();defer{lock.unlock()}
@@ -558,6 +569,28 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         return Snapshot(schema:1,session:session,phase:phase,firstFrameMS:firstFrameMS,frames:frames,dropped:dropped,events:events)
     }
+}
+
+/// Main-owner handoff for immutable compiler results. The renderer's
+/// ticket still fences worker generations. Paused surfaces retain one
+/// result; terminal owners discard it and never publish a new delegate.
+enum V15StartupPublicationState{case publish,deferUntilActive,discard}
+struct V15StartupPublication<Value>{
+    private var pending:Value?
+    var hasPending:Bool{pending != nil}
+    @discardableResult mutating func offer(_ value:Value)->Bool{
+        guard pending==nil else{return false}
+        pending=value;return true
+    }
+    mutating func take(_ state:V15StartupPublicationState)->Value?{
+        switch state{
+        case .deferUntilActive:return nil
+        case .discard:pending=nil;return nil
+        case .publish:
+            let value=pending;pending=nil;return value
+        }
+    }
+    mutating func cancel(){pending=nil}
 }
 
 // Time spent in background or large timer gaps cannot consume the deadline.

@@ -16,6 +16,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var phaseLabel = "boot"
     @Published private(set) var retiring=false
     fileprivate var retireSession:((@escaping(Bool)->Void)->Void)?
+    fileprivate var resumeStartup:(()->Void)?
     func requestRestart(resume:Bool,automatic:Bool=false,perform:@escaping(Bool)->Void){
         guard !retiring else{return}
         guard Self.candidateEnabled else{perform(resume);return}
@@ -181,7 +182,7 @@ final class NYCV8PreviewModel: ObservableObject {
         journal.deviceTrace.presentationLifecycle(active:active)
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
-        if active {journal.resume()}else{journal.transition(.suspended)}
+        if active {journal.resume();resumeStartup?()}else{journal.transition(.suspended)}
         persist()
     }
     func checkStartup(active:Bool) {
@@ -3436,7 +3437,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var lastTime: CFTimeInterval?
     private var simulationPaused=false
     func setSimulationPaused(_ paused:Bool) {
-        drawLock.lock();defer{drawLock.unlock()}
+        drawLock.lock()
+        defer{
+            drawLock.unlock()
+            if !paused{publishPendingConfiguration()}
+        }
         // Reconcile the journal even if UIKit's local flag did not change:
         // a rapid modal open/close may have coalesced representable updates.
         model.journal.setSurfacePaused(paused)
@@ -3472,6 +3477,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard let self else{completion(false);return}
             self.retireForRestart(completion:completion)
         }
+        model.resumeStartup={[weak self] in self?.publishPendingConfiguration()}
         runtime.startHealth{[weak self] message in
             guard let self else{return}
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
@@ -3484,6 +3490,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     /// for actual callbacks. No semaphore fabrication or cross-session reuse.
     private func retireForRestart(completion:@escaping(Bool)->Void){
         let epoch=model.journal.beginRetirement()
+        cancelConfiguration()
         simulation.retire(epoch:epoch)
         audio.retire(epoch:epoch)
         let deadline=ProcessInfo.processInfo.systemUptime+30
@@ -3692,9 +3699,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     // Main-thread confined. The ticket identity fences late completion after
     // dismantle/reconfigure; no obsolete result can attach to a newer view.
     private var pipelineTicket:PipelineTicket?
+    private var startupPublication=V15StartupPublication<()->Void>()
     func cancelConfiguration(){
         pipelineTicket?.cancel()
         pipelineTicket=nil
+        startupPublication.cancel()
+    }
+    private func publishPendingConfiguration(){
+        // UIKit updates and scene-lifecycle notifications both run on the
+        // main owner. Their relative order must not affect startup.
+        let state=model.journal.startupPublicationState()
+        if model.retiring{
+            cancelConfiguration();return
+        }
+        guard let publish=startupPublication.take(state) else{return}
+        publish()
     }
     private static func compileCore(device:MTLDevice,library:MTLLibrary,
         depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:PipelineTicket)throws->CorePipelines{
@@ -3801,12 +3820,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 guard let self,let view,self.pipelineTicket === ticket else{return}
                 self.pipelineTicket=nil
                 guard !self.model.retiring else{return}
-                switch result{
-                case .failure(let error):self.fatal("core pipeline "+error.localizedDescription)
-                case .success(let core):
-                    self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
-                    self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:core)
+                let accepted=self.startupPublication.offer{[weak self,weak view] in
+                    guard let self,let view,!self.model.retiring else{return}
+                    switch result{
+                    case .failure(let error):self.fatal("core pipeline "+error.localizedDescription)
+                    case .success(let core):
+                        self.model.journal.transition(.metal)
+                        self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
+                        self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:core)
+                    }
                 }
+                if accepted{self.publishPendingConfiguration()}
             }
         }
     }
