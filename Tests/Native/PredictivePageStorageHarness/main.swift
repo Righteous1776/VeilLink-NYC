@@ -146,6 +146,7 @@ if fixture{
     reject("truncated candidate"){_=try open(Data(original.dropLast()))}
     var extended=original;extended.append(0)
     reject("trailing candidate bytes"){_=try open(extended)}
-    check(try open(original).storedBytes==new.storedBytes,"reopen valid candidate")
+    let reopened=try open(original)
+    check(reopened.storedBytes==new.storedBytes,"reopen valid candidate")
 }
 print("V15_PREDICTIVE_NATIVE PASS sector=\(sector) fixture=\(fixture) pages=\(pageCount) logical=\(logicalBytes) previous=\(old.storedBytes) candidate=\(new.storedBytes) reverse=\(pageCount) maxWorkspace=\(maximum) oldReadSeconds=\(oldSeconds) newReadSeconds=\(newSeconds) v2=\(v2) sha256=\(digest) defaultActivation=false")
