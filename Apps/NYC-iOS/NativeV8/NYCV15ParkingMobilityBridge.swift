@@ -669,16 +669,29 @@ struct V15FixedVehiclePresentationMailbox{
     private(set) var receipt:V15FixedVehiclePresentationReceipt?
     private var scope:UInt64=0
     private var frame:UInt64=0
+    // GPU submission IDs and simulation ticks are independent clocks.
+    private var simulationFloor:UInt64=0
+    private var observationFloor:Double = -1
 
     @discardableResult
     mutating func accept(_ next:V15FixedVehiclePresentationReceipt,
                          currentScope:UInt64,owner:V15ExternalMobilityOwner?)->Bool{
         guard next.valid,next.scope==currentScope,
               next.scope>scope || (next.scope==scope && next.frame>frame) else{return false}
+        if next.scope>scope{
+            simulationFloor=0
+            observationFloor = -1
+        }
         scope=next.scope
         frame=next.frame
+        // Consume newer render IDs but revoke UI on regressed observations.
+        guard next.observedAt>=observationFloor else{receipt=nil;return true}
+        observationFloor=next.observedAt
         if let status=next.status{
-            guard status.owner==owner else{receipt=nil;return true}
+            guard status.owner==owner,status.frame>=simulationFloor else{
+                receipt=nil;return true
+            }
+            simulationFloor=status.frame
         }else if owner != nil{
             receipt=nil
             return true
@@ -844,11 +857,37 @@ struct V15FixedVehicleMapMailbox{
     private(set) var receipt:V15FixedVehicleMapReceipt?
     private var scope:UInt64=0
     private var frame:UInt64=0
+    private var tickFloor:UInt64=0
+    private var gameTimeFloor:Double = -1
+    private var observationFloor:Double = -1
+    private var revision:String?
+    private var worldEpoch:UInt64?
     @discardableResult
     mutating func accept(_ sample:V15FixedVehicleMapReceipt,currentScope:UInt64)->Bool{
         guard sample.valid,sample.scope==currentScope,
               sample.scope>scope || (sample.scope==scope && sample.frame>frame) else{return false}
+        if sample.scope>scope{
+            tickFloor=0
+            gameTimeFloor = -1
+            observationFloor = -1
+            revision=nil
+            worldEpoch=nil
+        }
         scope=sample.scope;frame=sample.frame
+        guard sample.observedAt>=observationFloor else{receipt=nil;return true}
+        observationFloor=sample.observedAt
+        if let index=sample.index{
+            // Revocation must not reset the same world's snapshot floor.
+            guard index.tick>=tickFloor,index.gameSeconds>=gameTimeFloor,
+                  revision==nil || revision==index.revision,
+                  worldEpoch==nil || worldEpoch==index.worldEpoch else{
+                receipt=nil;return true
+            }
+            tickFloor=index.tick
+            gameTimeFloor=index.gameSeconds
+            revision=index.revision
+            worldEpoch=index.worldEpoch
+        }
         receipt=sample
         return true
     }
