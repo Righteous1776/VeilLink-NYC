@@ -225,9 +225,8 @@ check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.k
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
       contactBatch.cells.allSatisfy({$0.stagingReservation==$0.roadReservation+$0.obstacleReservation &&
           $0.retainedBytes<=$0.stagingReservation}) &&
-      contactBatch.reservedBytes>=merged.visual.retainedBytes+contactBatch.retainedBytes &&
-      contactBatch.reservedBytes>=merged.visual.retainedBytes+contactBatch.retainedBytes+
-          contactBatch.censusWorkspaceBytes &&
+      contactBatch.reservedBytes >= (merged.visual.retainedBytes +
+          contactBatch.retainedBytes + contactBatch.censusWorkspaceBytes) &&
       contactBatch.reservedBytes<=cap,"joint exact bounded contact staging")
 check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,
       "same original road candidate census")
