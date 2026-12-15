@@ -55,6 +55,28 @@ precondition(state.accept(.init(epoch:2,frame:1,vehicles:[]),at:103))
 state.invalidate()
 precondition(state.current(at:103)==nil)
 precondition(!state.accept(.init(epoch:1,frame:999,vehicles:[]),at:104))
+// Expiry is a publication transition, not only a getter filter.
+do {
+    var live=V15TransitLiveState()
+    precondition(live.accept(sample,at:200))
+    precondition(!live.expire(at:202))
+    precondition(live.current(at:202)==sample)
+    precondition(live.expire(at:202.001))
+    precondition(live.observation==nil && live.receivedAt==nil && live.history.samples.isEmpty)
+    precondition(!live.expire(at:203))
+    precondition(!live.accept(sample,at:203),"expired receipt must not resurrect")
+    precondition(!live.accept(.init(epoch:1,frame:9,vehicles:[]),at:203))
+    precondition(live.accept(closed,at:203))
+    precondition(live.expire(at:.nan),"invalid clock retires publication")
+    precondition(!live.accept(closed,at:204))
+    precondition(live.accept(.init(epoch:2,frame:1,vehicles:[]),at:204))
+    precondition(live.expire(at:203),"regressed clock cannot extend TTL")
+    precondition(live.accept(.init(epoch:2,frame:2,vehicles:[]),at:205))
+    live.invalidate()
+    precondition(!live.accept(.init(epoch:2,frame:2,vehicles:[]),at:206))
+    precondition(live.accept(.init(epoch:2,frame:3,vehicles:[]),at:206))
+}
+print("V15_TRANSIT_EXPIRY PASS publication retirement, exact TTL boundary, history and high-water marks")
 print("V15 live transit: exact service direction, door admission, invalid data, stale epoch rejection PASS")
 
 
