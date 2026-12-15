@@ -1,0 +1,84 @@
+name: V15 geometry prediction research (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_geometry_codec_lab.py'
+      - 'Tools/WorldCompiler/test_v15_geometry_codec_lab.py'
+      - 'Tools/WorldCompiler/summarize_v15_geometry_codec_lab.py'
+      - '.github/workflows/v15-geometry-codec-lab.yml'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Measure all retained pages instead of a bounded sample (longer)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/WorldCompiler/test_v15_geometry_codec_lab.py
+  measure:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se, terrain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: matrix.sector != 'terrain'
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Compact
+      - uses: actions/download-artifact@v4
+        if: matrix.sector == 'terrain'
+        with:
+          name: v15-terrain-page-storage-candidate
+          run-id: 49443236626
+          github-token: ${{ github.token }}
+          path: Build/Compact
+      - name: Compare reversible transforms against actual authenticated retained pages
+        env:
+          SECTOR: ${{ matrix.sector }}
+          FULL: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+          mkdir -p Build/Research
+          args=(--samples 64)
+          if [ "$FULL" = true ]; then args+=(--all); fi
+          python3 Tools/WorldCompiler/v15_geometry_codec_lab.py Build/Compact "$SECTOR" "${args[@]}" --output "Build/Research/$SECTOR.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-geometry-codec-research-${{ matrix.sector }}
+          path: Build/Research
+          if-no-files-found: error
+          retention-days: 30
+  summary:
+    needs: measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v15-geometry-codec-research-*
+          merge-multiple: true
+          path: Build/Research
+      - name: Aggregate exact observations, keep sampled bytes distinct from complete archive
+        run: python3 Tools/WorldCompiler/summarize_v15_geometry_codec_lab.py Build/Research --output Build/summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-geometry-codec-research-summary
+          path: Build/summary.json
+          if-no-files-found: error
+          retention-days: 30
