@@ -312,3 +312,52 @@ do {
     precondition(live.history.samples.count==1)
 }
 print("V15_TRANSIT_HISTORY PASS bounded observation history, exact actor/route continuity, gaps, scope, stale receipts and local movement report")
+
+
+// Spatial index must preserve the exact exhaustive projection result,
+// including ambiguity, signed cell edges, off-route and global fallback.
+do {
+    var comparisons=0
+    let lines=[
+        geometry,bent,loop,opposing,polyGeometry,
+        makeGeometry([SIMD2(-400,-100),SIMD2(-64,-64),SIMD2(-12,0),
+                      SIMD2(64,64),SIMD2(200,0)])!,
+        makeGeometry([SIMD2(-4000,-4000),SIMD2(2500,2500),
+                      SIMD2(3000,2500)])!
+    ]
+    for line in lines {
+        for i in 0...80 {
+            let point=line.point(at:line.total*Double(i)/80)!
+            for offset in [-13.0,-12,-0.01,0,0.01,12,13] {
+                for heading in [0.0,Double.pi/2,Double.pi,-Double.pi/2] {
+                    let vehicle=directedBus(position:point+SIMD2(offset,offset*0.25),
+                                            heading:heading,speed:5)
+                    precondition(line.locate(vehicle)==line.locate(vehicle,indexed:false),
+                                 "indexed/exhaustive exact equivalence")
+                    comparisons+=1
+                }
+            }
+        }
+    }
+    for i in -8...8 {
+        let edge=Double(i)*64
+        for delta in [-1e-6,0,1e-6] {
+            let vehicle=directedBus(position:SIMD2(edge+delta,12),heading:Double.pi/2)
+            precondition(geometry.locate(vehicle)==geometry.locate(vehicle,indexed:false))
+            comparisons+=1
+        }
+    }
+    // Repeated source geometry can exhaust the reference budget. The
+    // global fallback must still preserve ambiguity, not silently omit.
+    let zigzag=(0...500).map { i in
+        SIMD2(i%2==0 ? -1000.0:1000.0,Double(i)*2)
+    }
+    let dense=makeGeometry(zigzag)!
+    for i in 0...50 {
+        let point=dense.point(at:dense.total*Double(i)/50)!
+        let vehicle=directedBus(position:point,heading:0,speed:0)
+        precondition(dense.locate(vehicle)==dense.locate(vehicle,indexed:false))
+        comparisons+=1
+    }
+    print("V15_TRANSIT_PROJECTION_INDEX PASS comparisons=\(comparisons)")
+}
