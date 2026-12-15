@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -19,3 +20,29 @@ jobs:
       - run: |
           swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift Apps/NYC-iOS/NativeV8/NYCV15FlatLayerPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift Tests/Native/RegionalFoundationIndexHarness/main.swift -o /tmp/foundation-index
           /tmp/foundation-index
+
+  retained:
+    needs: native
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-foundations-candidate
+          run-id: 49306816803
+          github-token: ${{ github.token }}
+          path: Build/RegionalFoundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - name: Exact real foundation index replay under two budgets
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift Apps/NYC-iOS/NativeV8/NYCV15FlatLayerPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift Tests/Native/RegionalFoundationIndexHarness/main.swift -o /tmp/foundation-index
+          /tmp/foundation-index Build/RegionalFoundations Build/RegionalMesh

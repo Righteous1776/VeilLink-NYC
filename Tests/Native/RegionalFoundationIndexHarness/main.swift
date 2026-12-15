@@ -58,3 +58,67 @@ for count in [65535,65536,65537,70000]{
     check(repeatConversion.layer.vertices==q.layer.vertices && repeatConversion.layer.indices==q.layer.indices,"deterministic order")
 }
 print("REGIONAL_FOUNDATION_INDEX PASS: exact bytes, signed zero, color, 16/32-bit boundary, deterministic raw fallback")
+
+
+// Retained real asset validation runs independently from the synthetic
+// width and signed-zero tests. Every input cell is authenticated and
+// every compact output expands to its original exact byte stream.
+if CommandLine.arguments.count==3{
+    let foundation=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let terrain=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+    func digest(_ data:Data,_ expected:String)->Bool{
+        let process=Process(),input=Pipe(),output=Pipe()
+        process.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+        process.standardInput=input;process.standardOutput=output
+        do{
+            try process.run()
+            try input.fileHandleForWriting.write(contentsOf:data)
+            try input.fileHandleForWriting.close()
+            let bytes=output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus==0,let line=String(data:bytes,encoding:.utf8) else{return false}
+            return line.split(separator:" ").first.map(String.init)==expected
+        }catch{
+            try? input.fileHandleForWriting.close()
+            if process.isRunning{process.terminate();process.waitUntilExit()}
+            return false
+        }
+    }
+    let parent=try V15RegionalTerrainPack(root:terrain,expectedRevision:FoundationPack.terrainPin,
+        expectedVerification:V15RegionalRoadPack.terrainVerification,budget:24*1024*1024,verify:digest)
+    let pack=try FoundationPack(root:foundation,expectedRevision:FoundationPack.revision,
+        expectedTotals:FoundationPack.retainedTotals,terrainDigest:parent.meshDigest,verify:digest)
+    var cells=0,faces=0,original=0,packed=0,rawCells=0,index16=0,index32=0,maximumWorkspace=0
+    var constrainedBytes=0,constrainedIndexed=0,constrainedMax=0
+    let limit=8*1024*1024
+    for key in pack.keys{
+        guard let r=pack.receipt(key),let visual=try pack.load(key,budget:r.requestBytes) else{
+            fatalError("missing real foundation")
+        }
+        let plan=try Index.Plan(triangles:r.triangles)
+        check(plan.rawBytes==r.visualBytes,"real foundation raw bytes")
+        let out=try Index.convert(visual,budget:plan.maximumWorkspace)
+        check(out.layer.expand()==visual.bytes && out.layer.triangles==r.triangles,"exact real asset")
+        check(out.originalBytes==r.visualBytes && out.savedBytes>=0,"no data expansion")
+        cells+=1;faces+=r.triangles;original+=r.visualBytes;packed+=out.layer.renderBytes
+        maximumWorkspace=max(maximumWorkspace,plan.maximumWorkspace)
+        switch out.layer.mode{
+        case .raw:rawCells+=1
+        case .index16:index16+=1
+        case .index32:index32+=1
+        }
+        // Compare a conservative device-worker budget. Keep raw bytes
+        // rather than omit geometry when the scratch allowance is smaller.
+        let allowance=max(plan.rawBytes,min(limit,plan.maximumWorkspace))
+        let bounded=try Index.convert(visual,budget:allowance)
+        check(bounded.layer.expand()==visual.bytes,"bounded original asset")
+        check(bounded.layer.renderBytes<=r.visualBytes,"bounded size")
+        if bounded.usedIndex{constrainedIndexed+=1}
+        constrainedBytes+=bounded.layer.renderBytes
+        constrainedMax=max(constrainedMax,allowance)
+    }
+    check(cells==1771 && faces==1889963 && original==90718224,"retained exact census")
+    check(rawCells+index16+index32==cells && packed<=constrainedBytes && constrainedBytes<=original,
+          "complete mode and byte census")
+    print("REGIONAL_REAL_FOUNDATION_INDEX PASS cells=\(cells) faces=\(faces) originalBytes=\(original) compactBytes=\(packed) raw=\(rawCells) index16=\(index16) index32=\(index32) maxWorkspace=\(maximumWorkspace) constrainedBytes=\(constrainedBytes) constrainedIndexed=\(constrainedIndexed) constrainedMax=\(constrainedMax)")
+}
