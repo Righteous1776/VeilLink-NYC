@@ -145,8 +145,8 @@ class TerrainTests(unittest.TestCase):
                 lambda m:m.update(inheritedCells=109),
                 lambda m:m["rows"][0].update(offset=1),
                 lambda m:m["rows"][0].update(vertices=393217),
-                lambda m:m["rows"][0].update(sourceQuads=1),
-                lambda m:m["rows"][0].update(status="survey-plane"),
+                lambda m:next(row for row in m["rows"] if row["status"]=="inherited").update(sourceQuads=1),
+                lambda m:next(row for row in m["rows"] if row["status"]=="inherited").update(status="survey-plane"),
                 lambda m:m["rows"][0].update(maximumInheritedDisplacement=.2),
                 lambda m:m["rows"][0].update(sha256="z"*64),
                 lambda m:m["absent"].append([0,0]),
@@ -155,14 +155,15 @@ class TerrainTests(unittest.TestCase):
                 lambda m:m["summary"].update(triangles=1),
                 lambda m:m.update(byteCount=source.size+1),
             ]
-            for mutate in mutations:
+            for index,mutate in enumerate(mutations):
                 m=codec.parse_json(source.manifest)
                 v=codec.parse_json(source.verification)
                 mutate(m)
                 v["summary"]=m["summary"]
                 pins=repin(root,m,v)
-                with self.assertRaises(ValueError):
-                    open_terrain(root,pins)
+                with self.subTest(mutation=index):
+                    with self.assertRaises(ValueError):
+                        open_terrain(root,pins)
             repin(root,manifest,proof)
             self.assertEqual(open_terrain(root,(source.digest,codec.sha(source.verification))).size,
                              source.size)
