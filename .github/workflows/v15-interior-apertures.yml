@@ -1,0 +1,50 @@
+name: V15 original interior aperture geometry (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/audit-v15-interior-apertures.py'
+      - 'Tools/CI/test-v15-interior-apertures.py'
+      - 'Tools/CI/v14-environment-lock.json'
+      - '.github/workflows/v15-interior-apertures.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-aperture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Analytic geometry regression
+        run: python3 Tools/CI/test-v15-interior-apertures.py
+      - name: Verify exact retained original source provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p Build/InteriorApertureEvidence
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/16067270694 > Build/InteriorApertureEvidence/artifact.json
+          python3 -c 'import json; a=json.load(open("Build/InteriorApertureEvidence/artifact.json")); assert a["id"]==16067270694 and a["name"]=="NYC-V14-Simulator-App" and not a["expired"] and a["workflow_run"]["id"]==47828924921 and a["workflow_run"]["head_sha"]=="f7fb5984248eb0ace1e04d99e412520984a21861" and a["digest"]=="sha256:9f0ccc20d8220c84478f30ed71fb04fb4e5ddae66d6420d3f42be650055727c9"'
+          gh api repos/"$GITHUB_REPOSITORY"/actions/runs/47828924921 --jq .conclusion | grep -x success
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16067270694
+          run-id: 47828924921
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/InteriorApertureInput
+      - name: Exact original triangles and deterministic local passage evidence
+        run: |
+          set -euo pipefail
+          python3 Tools/CI/audit-v15-interior-apertures.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorApertureEvidence/report.json
+          python3 Tools/CI/audit-v15-interior-apertures.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorApertureReplay.json
+          cmp Build/InteriorApertureEvidence/report.json Build/InteriorApertureReplay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-interior-source-apertures
+          path: Build/InteriorApertureEvidence/
+          if-no-files-found: warn
+          retention-days: 14
