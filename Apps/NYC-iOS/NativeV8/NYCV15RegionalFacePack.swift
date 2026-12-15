@@ -335,10 +335,12 @@ enum V15RegionalContactGeometry{
                         guard ia<vertices.count,ib<vertices.count,ic<vertices.count,
                               ia != ib,ib != ic,ic != ia else{throw Invalid.geometry}
                         let a=vertices[Int(ia)],b=vertices[Int(ib)],c=vertices[Int(ic)]
-                        let u=b-a,v=c-a
-                        // Match the C++ surveyed-ground determinant exactly:
-                        // float edge differences, double products, upward
-                        // winding means a negative XZ determinant.
+                        let wa=SIMD3(a.x+originX,a.y,a.z+originZ)
+                        let wb=SIMD3(b.x+originX,b.y,b.z+originZ)
+                        let wc=SIMD3(c.x+originX,c.y,c.z+originZ)
+                        let u=wb-wa,v=wc-wa
+                        // Match the C++ surveyed-ground determinant after
+                        // Float32 world translation, not merely in local space.
                         let det=Double(u.x)*Double(v.z)-Double(u.z)*Double(v.x)
                         guard det < -1e-9 else{throw Invalid.geometry}
                         for j in 0..<3{
