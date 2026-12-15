@@ -1013,3 +1013,57 @@ do{
     precondition(abs(clock.committed-223.456)<1e-7 && clock.fraction==0)
 }
 print("V15_ACTOR_COMMITTED_CLOCK PASS partial_pause=true rejected_quantum=true legacy_restore=true 60hz_replay=true")
+
+
+// Known actor faults cannot falsify visual receipts, and visual receipts
+// alone cannot authorize gameplay evidence. Unknown faults stay blocking.
+do{
+    let crossing="Traffic snapshot rejected: active crossing conflict tick=7 active=2"
+    let obstacle="Traffic snapshot rejected: obstacles count=11"
+    let unknown="Actor asset admission exhausted"
+    let good=V15FrameFaultDomains(visual:[nil,nil],actor:nil)
+    precondition(good.visualIssue==nil && good.allowsSimulationDependentEvidence)
+    for (message,kind) in [(crossing,V15ActorRejectionKind.crossing),(obstacle,.obstacles)]{
+        let fault=V15FrameFaultDomains(visual:[nil,nil],actor:message)
+        precondition(fault.visualIssue==nil && fault.fullIssue==message)
+        precondition(fault.recoverableActor==kind && !fault.allowsSimulationDependentEvidence)
+        let owner=V8RuntimeJournal()
+        owner.transition(.streaming)
+        let epoch=owner.scope()
+        let evidence=scene(epoch,mass:200,ground:200,session:owner.session)
+        let receipt=owner.beginGPUFrame(epoch:epoch)!
+        let result=owner.completeScene(receipt,evidence:evidence,issue:fault.visualIssue)
+        precondition(result.qualified && result.first && owner.hasCurrentRenderProof())
+        precondition(!fault.allowsSimulationDependentEvidence)
+        let stale=owner.beginGPUFrame(epoch:epoch)!
+        owner.setSurfacePaused(true)
+        precondition(!owner.completeScene(stale,evidence:evidence,issue:fault.visualIssue).accepted)
+    }
+    let combined=V15FrameFaultDomains(visual:[nil,"Metal buffer allocation failed"],actor:crossing)
+    precondition(combined.visualIssue=="Metal buffer allocation failed" && !combined.allowsSimulationDependentEvidence)
+    for message in [unknown,"Traffic snapshot rejected: unknown","", "Actor mesh invalid"]{
+        let blocked=V15FrameFaultDomains(visual:[nil],actor:message)
+        precondition(blocked.visualIssue==message && !blocked.allowsSimulationDependentEvidence)
+    }
+    let owner=V8RuntimeJournal()
+    let epoch=owner.scope()
+    let receipt=owner.beginGPUFrame(epoch:epoch)!
+    precondition(!owner.completeScene(receipt,evidence:scene(epoch,mass:200,ground:200,session:owner.session),issue:combined.visualIssue).qualified)
+}
+do{
+    var ledger=V15ActorRejectionLedger()
+    precondition(!ledger.accept())
+    ledger.reject(.obstacles,trafficTick:41)
+    ledger.reject(.crossing,trafficTick:41)
+    for _ in 0..<98{ledger.reject(.crossing,trafficTick:41)}
+    precondition(ledger.obstacleTicks==1 && ledger.crossingTicks==99)
+    precondition(ledger.firstKind == .obstacles && ledger.firstTrafficTick==41)
+    precondition(ledger.currentKind == .crossing && ledger.longest==100)
+    precondition(ledger.consecutiveAttemptSeconds==10)
+    precondition(ledger.accept() && ledger.lastRecoveredLength==100 && ledger.recoveries==1)
+    precondition(ledger.currentKind==nil && ledger.consecutive==0 && !ledger.accept())
+    ledger.reject(.crossing,trafficTick:42)
+    precondition(ledger.longest==100 && ledger.firstTrafficTick==41 && ledger.crossingTicks==100)
+    precondition(ledger.accept() && ledger.recoveries==2 && ledger.lastRecoveredLength==1)
+}
+print("V15_ACTOR_VISUAL_FAULT_ISOLATION PASS known_rejects=true unknown_fail_closed=true stale_receipt=true checkpoint_gate=true rejection_ledger=true")

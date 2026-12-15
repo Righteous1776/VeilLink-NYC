@@ -455,6 +455,7 @@ final class V12ActorSimulation {
     private(set) var rejectedActorTicks:UInt64=0
     private(set) var consecutiveActorRejects:UInt64=0
     private(set) var recoveredActorStalls:UInt64=0
+    private(set) var rejectionLedger=V15ActorRejectionLedger()
     private(set) var preLeaseRetirements:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
     func resetFraction(){actorClock.resetFraction();previousPedestrians.removeAll(keepingCapacity:true)}
@@ -616,10 +617,12 @@ final class V12ActorSimulation {
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 _=actorClock.resolve(accepted:true)
                 stepped=true
-                if consecutiveActorRejects>0{recoveredActorStalls &+= 1;consecutiveActorRejects=0}
+                if rejectionLedger.accept(){recoveredActorStalls &+= 1;consecutiveActorRejects=0}
                 if error?.hasPrefix("Traffic snapshot rejected:")==true {error=nil}
             }else{
                 rejectedActorTicks &+= 1;consecutiveActorRejects &+= 1
+                rejectionLedger.reject(accepted==0 ? .obstacles:.crossing,
+                    trafficTick:nyc_traffic_stats(assets.traffic).tick)
                 // Do not accumulate presentation time for rejected simulation
                 // quanta; do not replay stale backlog after a recovery.
                 _=actorClock.resolve(accepted:false)

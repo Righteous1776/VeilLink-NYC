@@ -4771,12 +4771,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         let errors:[String?]=[snapshot.error,staticSnapshot.error,scenery.error,skyline.error,street.error,
-            boroughRenderer?.error,terrainRenderer?.error,physicsError,frame.actorError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
+            boroughRenderer?.error,terrainRenderer?.error,physicsError,actorRenderer?.error,personRenderer?.error,treeRenderer?.error,streetLights?.error,furnitureRenderer?.error,
             allocationError ? "Metal buffer allocation failed" : nil]
-        let issue=errors.compactMap{$0}.first
+        let faults=V15FrameFaultDomains(visual:errors,actor:frame.actorError)
+        let issue=faults.fullIssue
         // Independent renderer allocation failures must not publish a
         // partial candidate scene. Other data faults remain diagnostic.
-        if simulation.candidate,errors.compactMap({$0}).contains(where:{
+        if simulation.candidate,(errors+[frame.actorError]).compactMap({$0}).contains(where:{
             $0.contains("GPU allocation failed") || $0=="Tree instance allocation" || $0=="Borough compute scratch allocation failed"
         }){deferResourceFrame(now:now,urgent:true);return}
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
@@ -4872,13 +4873,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     flying:flying,resourcesReady:resourcesReady,terrainReady:terrainReady,
                     expectedMassing:expectedMassing,encodedMassing:count3D,expectedStatic:expectedStatic,encodedStatic:completedStatic,
                     expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0)
-                candidateResult=journal.completeScene(receipt,evidence:evidence,issue:issue)
+                candidateResult=journal.completeScene(receipt,evidence:evidence,issue:faults.visualIssue)
             }else{candidateResult=nil}
             let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt)
             guard let self else{return}
             if let photo{self.completePhoto(photo,qualified:accepted && cb.status == .completed && candidateResult?.qualified==true,epoch:frameEpoch)}
             guard accepted else{return}
-            if candidateResult?.qualified==true,journal.accepts(frameEpoch),let completion=parkingSeal?(cb){
+            if candidateResult?.qualified==true,faults.allowsSimulationDependentEvidence,journal.accepts(frameEpoch),let completion=parkingSeal?(cb){
                 _ = parkingInbox.offer(scope:frameEpoch,frame:completion.frame,value:completion)
             }
             if cb.status != .completed {
@@ -4910,7 +4911,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let pacing=self.model.frameGovernor.snapshot()
                     self.logger.notice("V10_A15_RUNTIME session=\(journal.session,privacy:.public) target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")
                     journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated) headroom=\(headroom) nearMiB=\(cacheLimit)")
-                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) "+passEvidence)
+                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) actorRejected=\(faults.recoverableActor?.rawValue ?? "none") visualFault=\(faults.visualIssue != nil) "+passEvidence)
                 }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")
@@ -4932,7 +4933,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 }
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if first || logMetrics || candidateResult?.newEpoch==true {
-                    if let issue {journal.record("resource",issue)}
+                    if let visual=faults.visualIssue {journal.record("resource",visual)}
+                    if let actor=faults.actorIssue {journal.record("v15ActorFrame",actor)}
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")

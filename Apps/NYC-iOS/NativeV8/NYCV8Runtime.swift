@@ -593,6 +593,61 @@ struct V15StartupPublication<Value>{
     mutating func cancel(){pending=nil}
 }
 
+/// Only the two explicitly recognized simulation rejection categories
+/// may be separated from visual proof. Asset load errors, unknown actor
+/// errors, collision failures and Metal failures remain fail-closed.
+enum V15ActorRejectionKind:String,Equatable{
+    case obstacles,crossing
+    init?(issue:String){
+        if issue.hasPrefix("Traffic snapshot rejected: obstacles count="){self = .obstacles}
+        else if issue.hasPrefix("Traffic snapshot rejected: active crossing conflict tick="){self = .crossing}
+        else{return nil}
+    }
+}
+struct V15FrameFaultDomains{
+    let visualIssue:String?
+    let actorIssue:String?
+    let recoverableActor:V15ActorRejectionKind?
+    init(visual:[String?],actor:String?){
+        actorIssue=actor
+        recoverableActor=actor.flatMap{V15ActorRejectionKind(issue:$0)}
+        visualIssue=visual.compactMap{$0}.first ?? (recoverableActor==nil ? actor:nil)
+    }
+    var fullIssue:String?{visualIssue ?? actorIssue}
+    // Render receipts certify geometry only. This must never be used as
+    // an interaction, save, traffic progression or benchmark promotion gate.
+    var allowsSimulationDependentEvidence:Bool{fullIssue==nil}
+}
+/// Bounded session-lifetime counters independent of the rolling journal.
+struct V15ActorRejectionLedger{
+    private(set) var obstacleTicks:UInt64=0
+    private(set) var crossingTicks:UInt64=0
+    private(set) var consecutive:UInt64=0
+    private(set) var longest:UInt64=0
+    private(set) var recoveries:UInt64=0
+    private(set) var firstKind:V15ActorRejectionKind?
+    private(set) var firstTrafficTick:UInt64?
+    private(set) var currentKind:V15ActorRejectionKind?
+    private(set) var lastRecoveredLength:UInt64=0
+    mutating func reject(_ kind:V15ActorRejectionKind,trafficTick:UInt64){
+        if firstKind==nil{firstKind=kind;firstTrafficTick=trafficTick}
+        switch kind{
+        case .obstacles:obstacleTicks &+= 1
+        case .crossing:crossingTicks &+= 1
+        }
+        consecutive &+= 1
+        longest=max(longest,consecutive)
+        currentKind=kind
+    }
+    @discardableResult mutating func accept()->Bool{
+        guard consecutive>0 else{return false}
+        lastRecoveredLength=consecutive
+        recoveries &+= 1;consecutive=0;currentKind=nil
+        return true
+    }
+    // Attempted fixed quanta, not wall-clock stall time; excludes pauses.
+    var consecutiveAttemptSeconds:Double{Double(consecutive)*V15ActorQuantumClock.quantum}
+}
 /// Actor time is committed only when the pedestrian/traffic owner accepts
 /// a complete 100 ms quantum. A save never includes an unexecuted fraction.
 struct V15ActorQuantumClock{
