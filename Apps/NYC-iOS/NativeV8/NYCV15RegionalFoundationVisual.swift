@@ -1,0 +1,187 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+/// Read-only visual resource for original authored building/foundation
+/// candidates. Obstacle bytes are never exposed or installed. The live
+/// world and original rendering path are unchanged.
+final class V15RegionalFoundationVisual {
+    typealias Key=V15RegionalTerrainPack.Key
+    enum Invalid:Error,Equatable{case identity,extent,digest,geometry,budget}
+    struct Receipt:Equatable{
+        let key:Key
+        let terrainSHA256:String
+        let triangles,buildingTriangles,padTriangles,payloadBytes:Int
+        var visualBytes:Int{triangles*48}
+        var requestBytes:Int{payloadBytes*2+visualBytes+65536}
+    }
+    struct Visual {
+        let receipt:Receipt
+        let bytes:Data
+    }
+    private struct Row:Decodable{
+        let x,z:Int
+        let file,sha256,sourceTerrainSHA256:String
+        let triangles,buildingTriangles,padTriangles,bytes:Int
+        let groupIDs,groundIDs,airIDs:[Int]
+        var key:Key{.init(x:x,z:z)}
+    }
+    private struct Manifest:Decodable{
+        let schema,status,sourceTerrainSHA256,sourceTerrainVerificationSHA256:String
+        let sourceStaticSHA256,sourceMassingSHA256:String
+        let coordinateStep:Int
+        let gameCutFillLimitMeters:Double
+        let sourceBounds,inheritedBounds:[Int]
+        let summary:[String:Int]
+        let cells:[Row]
+        let runtimeQualifiedCells:[Key]
+    }
+    private struct Verification:Decodable{
+        let schema,status,sourceFoundationSHA256,sourceTerrainSHA256:String
+        let totals:[String:Int]
+        let runtimeQualifiedCells:[Key]
+    }
+    static let revision="17d5e962d215919034c504683c9f6eca072f78d2c40721459255bc28f80297fd"
+    static let terrainPin=V15RegionalRoadPack.terrainPin
+    static let maximumPayload=8*1024*1024
+    static let maximumTriangles=131072
+    static let maximumRequest=24*1024*1024
+    static let originalMassing="bc8ebcdac956814e853dc72677480abd8b871bc71510843c5ca23dab0dc9da65"
+    static let retainedTotals=["triangles":1889963,"groundMemberships":17173,"airMemberships":19918,
+        "groups":5385,"components":13133,"cells":1771,"sourceComponents":21448,
+        "sourceGroups":7511,"heldGroups":2126]
+    let manifestRevision:String
+    let cellCount,triangleCount:Int
+    private let rows:[Key:Row]
+    private let receipts:[Key:Receipt]
+    private let root:URL
+    private let verify:(Data,String)->Bool
+    private static func hash(_ d:Data,_ s:String)->Bool{
+        #if canImport(CryptoKit)
+        return SHA256.hash(data:d).map{String(format:"%02x",$0)}.joined()==s
+        #else
+        return false
+        #endif
+    }
+    private static func read(_ url:URL,limit:Int,exact:Int?=nil)throws->Data{
+        let info=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,let n=info.fileSize,
+              (1...limit).contains(n),exact.map({$0==n}) != false else{throw Invalid.extent}
+        let d=try Data(contentsOf:url)
+        guard d.count==n else{throw Invalid.extent}
+        return d
+    }
+    private static func sortedUnique(_ ids:[Int],limit:Int)->Bool{
+        guard ids.count<=limit,ids.allSatisfy({(0..<1000000).contains($0)}) else{return false}
+        return zip(ids,ids.dropFirst()).allSatisfy{$0.0<$0.1}
+    }
+    convenience init(root:URL,terrain:V15RegionalTerrainPack)throws{
+        guard terrain.revision==Self.terrainPin else{throw Invalid.identity}
+        try self.init(root:root,expectedRevision:Self.revision,expectedTotals:Self.retainedTotals,
+                      terrainDigest:terrain.meshDigest)
+    }
+    /// The fixed, externally known manifest digest authenticates every
+    /// visual span. Verification JSON must agree exactly with that pinned
+    /// manifest; it grants no additional runtime authority.
+    init(root:URL,expectedRevision:String,expectedTotals:[String:Int],
+         terrainDigest:(Key)->String?,verify:((Data,String)->Bool)?=nil)throws{
+        let check=verify ?? Self.hash
+        guard V15RegionalRoadPack.digestOK(expectedRevision) else{throw Invalid.identity}
+        let raw=try Self.read(root.appendingPathComponent("regional-foundations.json"),limit:64*1024*1024)
+        guard check(raw,expectedRevision) else{throw Invalid.digest}
+        let m=try JSONDecoder().decode(Manifest.self,from:raw)
+        let proof=try Self.read(root.appendingPathComponent("verification.json"),limit:65536)
+        let v=try JSONDecoder().decode(Verification.self,from:proof)
+        guard m.schema=="nyc-v15-regional-foundation-candidate.v1",m.status=="candidate-not-active",
+              m.sourceTerrainSHA256==Self.terrainPin,
+              m.sourceTerrainVerificationSHA256==V15RegionalRoadPack.terrainVerification,
+              m.sourceStaticSHA256==V15RegionalRoadPack.originalStatic,m.sourceMassingSHA256==Self.originalMassing,
+              m.coordinateStep==8192,m.gameCutFillLimitMeters==1.5,
+              m.sourceBounds==[-1536,-1536,1536,1536],m.inheritedBounds==[-320,-320,384,320],
+              m.runtimeQualifiedCells.isEmpty,m.summary==expectedTotals,
+              v.schema=="nyc-v15-regional-foundation-verification.v1",v.status=="foundation-candidate-verified",
+              v.sourceFoundationSHA256==expectedRevision,v.sourceTerrainSHA256==Self.terrainPin,
+              v.totals==expectedTotals,v.runtimeQualifiedCells.isEmpty,
+              (1...2304).contains(m.cells.count),m.cells.count==m.summary["cells"] else{throw Invalid.identity}
+        var rows=[Key:Row](),receipts=[Key:Receipt]()
+        var faces=0,ground=0,air=0,components=Set<Int>(),groups=Set<Int>()
+        for r in m.cells{
+            let k=r.key
+            guard k.valid,!((-5...5).contains(k.x)&&(-5...4).contains(k.z)),
+                  rows.updateValue(r,forKey:k)==nil,r.file=="\(k.x)_\(k.z).fnd",
+                  terrainDigest(k)==r.sourceTerrainSHA256,
+                  V15RegionalRoadPack.digestOK(r.sourceTerrainSHA256),
+                  V15RegionalRoadPack.digestOK(r.sha256),
+                  (0...Self.maximumTriangles).contains(r.triangles),
+                  (0...r.triangles).contains(r.buildingTriangles),
+                  r.padTriangles==r.triangles-r.buildingTriangles,
+                  Self.sortedUnique(r.groupIDs,limit:8000),!r.groupIDs.isEmpty,
+                  Self.sortedUnique(r.groundIDs,limit:8000),Self.sortedUnique(r.airIDs,limit:8000),
+                  Set(r.groundIDs).isSubset(of:Set(r.airIDs)),
+                  r.bytes==36+r.triangles*48+r.groundIDs.count*24+r.airIDs.count*32,
+                  r.bytes<=Self.maximumPayload else{throw Invalid.identity}
+            let receipt=Receipt(key:k,terrainSHA256:r.sourceTerrainSHA256,triangles:r.triangles,
+                buildingTriangles:r.buildingTriangles,padTriangles:r.padTriangles,payloadBytes:r.bytes)
+            guard receipt.requestBytes<=Self.maximumRequest else{throw Invalid.budget}
+            receipts[k]=receipt
+            faces+=r.triangles;ground+=r.groundIDs.count;air+=r.airIDs.count
+            components.formUnion(r.airIDs);groups.formUnion(r.groupIDs)
+        }
+        guard faces==expectedTotals["triangles"],ground==expectedTotals["groundMemberships"],
+              air==expectedTotals["airMemberships"],components.count==expectedTotals["components"],
+              groups.count==expectedTotals["groups"] else{throw Invalid.identity}
+        self.rows=rows;self.receipts=receipts;self.root=root;self.verify=check
+        manifestRevision=expectedRevision;cellCount=rows.count;triangleCount=faces
+    }
+    var keys:[Key]{receipts.keys.sorted{a,b in a.x==b.x ? a.z<b.z:a.x<b.x}}
+    func receipt(_ key:Key)->Receipt?{receipts[key]}
+    /// Worker-side access only. Read one candidate at a time and return
+    /// the original visual bytes, without the nonvisual suffix.
+    func load(_ key:Key,budget:Int)throws->Visual?{
+        guard let r=rows[key],let expected=receipts[key] else{return nil}
+        guard budget>=expected.requestBytes else{throw Invalid.budget}
+        let file=root.appendingPathComponent("Cells",isDirectory:true).appendingPathComponent(r.file)
+        let raw=try Self.read(file,limit:Self.maximumPayload,exact:r.bytes)
+        guard verify(raw,r.sha256) else{throw Invalid.digest}
+        let bytes=try Self.visual(raw,receipt:expected,groundCount:r.groundIDs.count,airCount:r.airIDs.count)
+        return .init(receipt:expected,bytes:bytes)
+    }
+    static func visual(_ data:Data,receipt:Receipt,groundCount:Int,airCount:Int)throws->Data{
+        guard receipt.key.valid,(0...maximumTriangles).contains(receipt.triangles),
+              (0...receipt.triangles).contains(receipt.buildingTriangles),
+              receipt.padTriangles==receipt.triangles-receipt.buildingTriangles,
+              (0...8000).contains(airCount),(0...airCount).contains(groundCount),
+              data.count==receipt.payloadBytes,data.count<=maximumPayload,
+              data.count==36+receipt.visualBytes+groundCount*24+airCount*32,
+              data.prefix(8)==Data("NYCFND01".utf8) else{throw Invalid.extent}
+        try data.withUnsafeBytes{raw in
+            func word(_ at:Int)->UInt32{
+                UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:at,as:UInt32.self))
+            }
+            guard Int32(bitPattern:word(8))==receipt.key.x,Int32(bitPattern:word(12))==receipt.key.z,
+                  word(16)==receipt.triangles,word(20)==groundCount,word(24)==airCount,
+                  word(28)==receipt.buildingTriangles,word(32)==receipt.padTriangles else{throw Invalid.identity}
+            for i in 0..<receipt.triangles{
+                var points=[SIMD3<Double>]();points.reserveCapacity(3)
+                var color:Float?
+                for j in 0..<3{
+                    let p=36+i*48+j*16
+                    let x=Float(bitPattern:word(p)),y=Float(bitPattern:word(p+4))
+                    let z=Float(bitPattern:word(p+8)),rgb=Float(bitPattern:word(p+12))
+                    guard [x,y,z,rgb].allSatisfy(\.isFinite),
+                          (0...64).contains(x),(0...64).contains(z),abs(y)<=10000,
+                          (0...16777215).contains(rgb),rgb.rounded()==rgb,
+                          color==nil || rgb==color,
+                          Double(x)*8192==(Double(x)*8192).rounded(),
+                          Double(z)*8192==(Double(z)*8192).rounded() else{throw Invalid.geometry}
+                    color=rgb;points.append(.init(Double(x),Double(y),Double(z)))
+                }
+                let a=points[1]-points[0],b=points[2]-points[0]
+                let u=a.y*b.z-a.z*b.y,v=a.z*b.x-a.x*b.z,w=a.x*b.y-a.y*b.x
+                guard u*u+v*v+w*w>4e-20 else{throw Invalid.geometry}
+            }
+        }
+        return data.subdata(in:36..<(36+receipt.visualBytes))
+    }
+}

@@ -1,0 +1,3 @@
+# Regional foundation visual resource
+
+The immutable regional foundation producer (49306816803, artifact 16764366757) is read using the original binary visual ABI. The native reader pins the producer manifest, checks the verified terrain identity and exact source census, and returns only the original visual byte range. It checks finite vertices, color parity, regional lattice, nondegenerate faces and bounded requests. Nonvisual suffixes are not exposed. The synthetic harness covers valid bytes, malformed geometry, missing resources, corruption, parent identity and budget preflight. No actual regional geometry is admitted into the live world; original massing presentation, layer ownership and integrated rendering remain to be verified. No IPA.
