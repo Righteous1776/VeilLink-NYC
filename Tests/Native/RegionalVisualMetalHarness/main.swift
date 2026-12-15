@@ -20,6 +20,54 @@ let original=try V15RegionalRoadPack(root:folder(2),sector:sector,originalIndex:
 let roads=try V15RegionalFacePack(retained:folder(3),source:original)
 let foundation=try V15RegionalFoundationVisual(root:folder(4),terrain:terrain)
 let staged=try S.sample(terrain:terrain,road:roads,foundation:foundation,budget:96*1024*1024)
+
+ // Exercise a real two-cell boundary candidate before the original GPU test.
+ // Select only from verified sector receipts, never invent missing cells.
+ let batchBudget=96*1024*1024
+ let available=Set(roads.keys)
+ let sectorReaders=[sector:roads]
+ var pair:[S.Key]?
+ for key in roads.keys {
+     guard let first=try? S.preflight(key:key,terrain:terrain,road:roads,foundation:foundation) else{continue}
+     for neighbor in [S.Key(x:key.x+1,z:key.z),S.Key(x:key.x,z:key.z+1)] {
+         guard available.contains(neighbor),
+               let second=try? S.preflight(key:neighbor,terrain:terrain,road:roads,foundation:foundation),
+               let firstMinimum=try? first.minimumPlan(),
+               (try? S.BatchPlan(inputs:[first,second],primaryKeys:[],
+                                 existingRetainedBytes:firstMinimum.totalReservation,budget:batchBudget)) != nil
+         else{continue}
+         pair=[key,neighbor]
+         break
+     }
+     if pair != nil{break}
+ }
+ guard let pair else{throw LabError.coverage}
+ let previous=try S.prepareBatch(keys:[pair[0]],primaryKeys:[],terrain:terrain,
+     roads:sectorReaders,foundation:foundation,previous:nil,budget:batchBudget)
+ let next=try S.prepareBatch(keys:pair,primaryKeys:[],terrain:terrain,
+     roads:sectorReaders,foundation:foundation,previous:previous,budget:batchBudget)
+ require(next.keys==pair && previous.keys==[pair[0]],"previous candidate preserved")
+ require(next.plan.existingRetainedBytes==previous.retainedBytes,"previous retained charged")
+ require(next.retainedBytes==next.cells.reduce(0){$0+$1.retainedBytes},"retained census")
+ require(next.plan.totalReservation<=batchBudget,"batch budget")
+ require(next.cells[0].terrain.vertices==previous.cells[0].terrain.vertices &&
+         next.cells[0].terrain.indices==previous.cells[0].terrain.indices,"repeated terrain unchanged")
+ require(next.cells[0].foundation.expand()==previous.cells[0].foundation.expand(),"repeated foundation unchanged")
+ func rejectBatch(_ label:String,_ keys:[S.Key],_ primary:Set<S.Key>,_ budget:Int)throws{
+     do{
+         _=try S.prepareBatch(keys:keys,primaryKeys:primary,terrain:terrain,
+             roads:sectorReaders,foundation:foundation,previous:previous,budget:budget)
+     }catch{
+         require(previous.keys==[pair[0]],"rejected candidate preserved previous")
+         return
+     }
+     fatalError("accepted invalid batch: \(label)")
+ }
+ try rejectBatch("duplicate",[pair[0],pair[0]],[],batchBudget)
+ try rejectBatch("primary overlap",pair,[pair[1]],batchBudget)
+ try rejectBatch("no remaining budget",pair,[],max(1,previous.retainedBytes))
+ print("REGIONAL_VISUAL_REAL_BATCH PASS keys=\(next.keys) triangles=\(next.triangleCount) retainedBytes=\(next.retainedBytes) priorBytes=\(previous.retainedBytes) reservedBytes=\(next.plan.totalReservation)")
+
 guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue() else{throw LabError.device}
 let shader="""
 #include <metal_stdlib>
