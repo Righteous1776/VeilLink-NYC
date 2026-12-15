@@ -574,6 +574,8 @@ struct V15RailWorldService {
     private(set) var lastEpoch:UInt64=0
     private(set) var lastFrame:UInt64=0
     private(set) var suspended=false
+    private(set) var qualified=false
+    private(set) var platformQualified=false
 
     init(identity:String,district:V15RailDistrict,inventory:V15RailWorldInventory)throws {
         guard V15RailRoute.identity(identity),
@@ -604,13 +606,15 @@ struct V15RailWorldService {
         runtime.advance(seconds:seconds,input:.init(paused:paused)) { sample in
             ready?.resident(sample)==true
         }
+        qualified=ready?.covers(from:runtime.offset-runtime.profile.span,to:runtime.offset)==true
+        platformQualified=qualified && ready?.stationReady(runtime.nextStop)==true
         return true
     }
 
     var snapshot:V15RailSnapshot? { runtime.snapshot() }
 
     func presentation()->V15RailWorldServiceFrame? {
-        guard lastEpoch>0,lastFrame>0,let rail=snapshot else { return nil }
+        guard lastEpoch>0,lastFrame>0,qualified,let rail=snapshot else { return nil }
         var cars=[V15RailWorldCarFrame]()
         for car in rail.cars {
             guard let frame=V15RailWorldCarFrame(car:car,registration:inventory.registration)
@@ -619,7 +623,7 @@ struct V15RailWorldService {
         }
         return .init(identity:identity,worldRevision:inventory.registration.worldRevision,
                      epoch:lastEpoch,frame:lastFrame,tick:rail.tick,station:rail.nextStop,
-                     speed:rail.speed,doorsOpen:rail.doorsOpen && !suspended,
+                     speed:rail.speed,doorsOpen:rail.doorsOpen && !suspended && platformQualified,
                      cars:cars,phase:rail.phase)
     }
 }
