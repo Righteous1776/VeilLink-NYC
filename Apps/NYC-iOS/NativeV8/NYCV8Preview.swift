@@ -4711,7 +4711,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                 model.publishFixedVehicleMap(!facadeComparison && !self.libertyCapture ? frame.fixedVehicleMap:nil,
                                     scope:frameEpoch,frame:receipt.id,now:now)
                             }
-                            let visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
+                            var visit=V13VisitSample(epoch:frameEpoch,frame:receipt.id,x:stats.x,z:stats.z,speed:speed,mode:frame.passenger.aboard ? "busPassenger":active.rawValue,indoors:false)
+                            // Source is the completed, qualified native world
+                            // frame, never the controller or displayed speed.
+                            if separateSimulation,!self.libertyCapture,!facadeComparison,
+                               active == .sedan,!frame.passenger.aboard,
+                               frame.mobilityFence.allowed,frame.continuation != nil,
+                               drive.ready != 0,frame.seconds.isFinite,frame.seconds>=0{
+                                if drive.blocked==UInt32(NYC_DRIVE_CLEAR){
+                                    visit.gameStatus = .init(contact:.clear,gameSeconds:frame.seconds)
+                                }else if drive.blocked==UInt32(NYC_DRIVE_COLLISION){
+                                    visit.gameStatus = .init(contact:.blocked,gameSeconds:frame.seconds)
+                                }
+                            }
                             let entrance:V15RetailPortal? = {
                                 guard !self.libertyCapture,!facadeComparison,walking,!frame.passenger.aboard,
                                       let portal=frame.retailEntrance,let approach=portal.approachCell,

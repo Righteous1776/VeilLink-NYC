@@ -14,6 +14,7 @@ enum V15PlayEvent: Equatable {
     case retailRefunded(Int)
     case lodgingRested
     case careRecovered(Int)
+    case gameStatusChanged(Int)
     case activityRestarted
 }
 
@@ -76,6 +77,7 @@ final class V15PlayRuntime {
     private var closedEpoch: UInt64 = 0
     private var careAdmission=V15CareAdmission()
     private var lodgingAdmission=V15LodgingRestAdmission()
+    private var statusGate=V15GameStatusGate()
 
     init(catalog: V15PlayCatalog, store: V15PlayStore) throws {
         self.catalog = catalog
@@ -160,6 +162,7 @@ final class V15PlayRuntime {
         next.activeDefinition=nil
         next.tourSuspended=nil
         try commit(next)
+        statusGate.disarm()
         return .activityRestarted
     }
 
@@ -174,6 +177,21 @@ final class V15PlayRuntime {
                 (sample.epoch == lastEpoch && sample.frame > lastFrame) else { return nil }
         lastEpoch = sample.epoch
         lastFrame = sample.frame
+        // The completed world receipt, rather than the input or speed,
+        // can produce one abstract game status event per distinct episode.
+        var nextGate=statusGate
+        let event=nextGate.observe(sample,eligible:!paused && !blocked &&
+            !profile.activity.wellbeing.requiresRestart)
+        if event{
+            var next=profile
+            let previous=next.activity.wellbeing.hp
+            if next.activity.wellbeing.applyStatus(V15GameStatusGate.gameCost){
+                try commit(next)
+                statusGate=nextGate
+                return .gameStatusChanged(previous-next.activity.wellbeing.hp)
+            }
+        }
+        statusGate=nextGate
         // Consume high-water marks even while blocked or suspended so a
         // replay of those frames cannot progress a newly resumed route.
         guard !paused,!blocked,!profile.isTourSuspended,!profile.activity.wellbeing.requiresRestart,
@@ -296,8 +314,82 @@ final class V15PlayRuntime {
     }
     func invalidateScene(epoch: UInt64) {
         closedEpoch = max(closedEpoch, epoch)
+        statusGate.disarm()
     }
 
+}
+
+/// A bounded presentation-driven state machine for an abstract game status
+/// event. No damage model, physics mutations, velocity rules, or new save.
+/// It needs consecutive qualified clear observations before each episode.
+/// Unknown/paused/changed domain never arms or triggers an event.
+struct V15GameStatusGate {
+    static let gameCost=5
+    static let minimumClearSeconds=0.5
+    static let minimumEventSpacing=2.0
+    static let maximumSampleGap=1.5
+    private var epoch:UInt64=0
+    private var frame:UInt64=0
+    private var lastTime:Double?
+    private var clearSince:Double?
+    private var lastEvent:Double?
+    private var armed=false
+
+    mutating func disarm(){
+        clearSince=nil
+        armed=false
+        lastTime=nil
+    }
+
+    mutating func observe(_ sample:V13VisitSample,eligible:Bool)->Bool{
+        guard sample.epoch>0,sample.frame>0,
+              sample.epoch>epoch ||
+              (sample.epoch==epoch && sample.frame>frame)
+        else{return false}
+        if sample.epoch != epoch{
+            epoch=sample.epoch
+            frame=0
+            disarm()
+            lastEvent=nil
+        }
+        frame=sample.frame
+        guard eligible,sample.ground,sample.mode=="sedan",
+              let observation=sample.gameStatus,observation.valid else{
+            disarm()
+            return false
+        }
+        let time=observation.gameSeconds
+        if let previous=lastTime,
+           time<previous || time-previous>Self.maximumSampleGap{
+            disarm()
+            if time<previous{
+                // A reset clock within a scope is not a new episode.
+                return false
+            }
+        }
+        lastTime=time
+        switch observation.contact{
+        case .clear:
+            if clearSince==nil{
+                clearSince=time
+            }
+            if let start=clearSince,time-start>=Self.minimumClearSeconds{
+                armed=true
+            }
+            return false
+        case .blocked:
+            let wasArmed=armed
+            armed=false
+            clearSince=nil
+            guard wasArmed else{return false}
+            if let previous=lastEvent,
+               time<previous || time-previous<Self.minimumEventSpacing{
+                return false
+            }
+            lastEvent=time
+            return true
+        }
+    }
 }
 
 /// Receipt from the original completed-GPU lodging observation.
@@ -366,7 +458,7 @@ struct V15PlayFeedback:Equatable {
     let observedAt:Double
     var duration:Double{
         switch event{
-        case .stopReached:return 1.8
+        case .stopReached,.gameStatusChanged:return 1.8
         case .tourCompleted,.replayCompleted:return 2.8
         default:return 0
         }
@@ -376,6 +468,7 @@ struct V15PlayFeedback:Equatable {
               observedAt.isFinite,observedAt>=0,duration>0 else{return false}
         switch event{
         case .stopReached(let index):return (1...16).contains(index)
+        case .gameStatusChanged(let amount):return (1...V15GameStatusGate.gameCost).contains(amount)
         case .tourCompleted(let amount):return (0...500).contains(amount)
         case .replayCompleted:return true
         default:return false

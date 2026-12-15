@@ -221,6 +221,7 @@ enum V15PlayCopy {
         case .retailPurchased(let cost):return chinese ? "购买完成 · -\(cost) 积分":"Purchase completed · -\(cost) credits"
         case .retailRefunded(let amount):return chinese ? "已退货 · +\(amount) 积分":"Returned · +\(amount) credits"
         case .careRecovered(let amount):return chinese ? "游戏 HP +"+String(amount):"Game HP +"+String(amount)
+        case .gameStatusChanged(let amount):return chinese ? "游戏状态变化 · HP −"+String(amount):"Game status change · HP −"+String(amount)
         case .lodgingRested:return chinese ? "客房休息完成":"Guest room rest complete"
         case .activityRestarted:return chinese ? "活动已重启 · HP 已恢复":"Activity restarted · HP restored"
         case .retailUsed:return chinese ? "游戏状态已恢复":"Game status recovered"

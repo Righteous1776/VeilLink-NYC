@@ -13,7 +13,21 @@ struct V13VisitSample:Equatable {
     let mode:String
     let indoors:Bool
     var pavilionUsed:UInt32=0
+    var gameStatus:V15GameStatusObservation?=nil
     var ground:Bool{!indoors && ["walk","sedan","bicycle","motorcycle"].contains(mode) && x.isFinite && z.isFinite && speed.isFinite && abs(x)<=1e6 && abs(z)<=1e6}
+}
+/// Discrete fictional game status evidence. The simulation already owns
+/// physical contact; this does not infer impact force or real-world injury.
+struct V15GameStatusObservation:Equatable {
+    enum Contact:Equatable {
+        case clear
+        case blocked
+    }
+    let contact:Contact
+    let gameSeconds:Double
+    var valid:Bool{
+        gameSeconds.isFinite && gameSeconds>=0
+    }
 }
 struct V13Destination:Codable,Equatable {
     let x,z:Double

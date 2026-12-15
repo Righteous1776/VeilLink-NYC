@@ -801,3 +801,129 @@ do {
           reopen.profile.tourHistory==initial.tourHistory,"rest cannot mutate exploration or economy")
 }
 print("V15_CITY_PLAY_LODGING_RECEIPT_FENCE PASS")
+
+do {
+    // Exercise the actual runtime/profile commit, not a duplicate HP store.
+    let directory=FileManager.default.temporaryDirectory
+        .appendingPathComponent("v15-game-status-"+UUID().uuidString,isDirectory:true)
+    let url=directory.appendingPathComponent("CityPlay.json")
+    defer{try? FileManager.default.removeItem(at:directory)}
+    let store=V15PlayStore(url:url)
+    var initial=V15PlayProfile(catalog:catalog)
+    check(initial.activity.wellbeing.applyStatus(88),"status fixture")
+    try store.save(initial,catalog:catalog)
+    let player=try V15PlayRuntime(catalog:catalog,store:store)
+    var frame:UInt64=0
+    func sample(_ contact:V15GameStatusObservation.Contact?,_ time:Double,
+                epoch:UInt64=1,mode:String="sedan",indoors:Bool=false)->V13VisitSample{
+        frame+=1
+        return .init(epoch:epoch,frame:frame,x:10,z:10,speed:0,
+            mode:mode,indoors:indoors,gameStatus:contact.map{
+                .init(contact:$0,gameSeconds:time)
+            })
+    }
+    func deliver(_ contact:V15GameStatusObservation.Contact?,_ time:Double,
+                 epoch:UInt64=1,mode:String="sedan",
+                 indoors:Bool=false,paused:Bool=false,blocked:Bool=false)throws->V15PlayEvent?{
+        try player.observe(sample(contact,time,epoch:epoch,mode:mode,indoors:indoors),
+            paused:paused,blocked:blocked)
+    }
+    let initialBytes=try Data(contentsOf:url)
+    let missing=try deliver(.blocked,0)
+    check(missing==nil,"initial blocked sample is not an episode")
+    _=try deliver(.clear,0.1)
+    let short=try deliver(.blocked,0.4)
+    check(short==nil,"clear interval must qualify")
+    _=try deliver(.clear,0.5)
+    _=try deliver(.clear,1.0)
+    let hidden=try deliver(.blocked,1.1,paused:true)
+    check(hidden==nil,"paused receipt cannot trigger")
+    let resumed=try deliver(.blocked,1.2)
+    check(resumed==nil,"resume does not replay blocked event")
+    _=try deliver(.clear,1.3)
+    _=try deliver(.clear,1.8)
+    let unknown=try deliver(nil,1.9)
+    check(unknown==nil,"missing world contact disarms")
+    let stale=try deliver(.blocked,2.0)
+    check(stale==nil,"missing evidence cannot be bridged")
+    let before=try Data(contentsOf:url)
+    check(before==initialBytes && player.profile==initial,"ineligible receipts write nothing")
+    _=try deliver(.clear,2.1)
+    _=try deliver(.clear,2.7)
+    let firstSample=sample(.blocked,2.8)
+    let first=try player.observe(firstSample,paused:false,blocked:false)
+    check(first == .gameStatusChanged(5),"one game-only status event")
+    check(player.profile.activity.wellbeing.hp==7,"one durable deduction")
+    check(player.profile.revision==initial.revision+1,"one profile revision")
+    let once=player.profile
+    let repeatReceipt=try player.observe(firstSample,paused:false,blocked:false)
+    let repeatContact=try deliver(.blocked,2.9)
+    check(repeatReceipt==nil && repeatContact==nil && player.profile==once,"no repeated event")
+    _=try deliver(.clear,3.0)
+    _=try deliver(.clear,3.6)
+    let cooldown=try deliver(.blocked,3.7)
+    check(cooldown==nil && player.profile==once,"episode spacing")
+    _=try deliver(.clear,4.0)
+    _=try deliver(.clear,4.6)
+    let indoor=try deliver(.blocked,4.9,indoors:true)
+    check(indoor==nil && player.profile==once,"no indoor contact event")
+    _=try deliver(.clear,5.0)
+    _=try deliver(.clear,5.6)
+    let passenger=try deliver(.blocked,5.7,mode:"busPassenger")
+    check(passenger==nil && player.profile==once,"no passenger event")
+    _=try deliver(.clear,6.0)
+    _=try deliver(.clear,6.6)
+    let gap=try deliver(.blocked,9.0)
+    check(gap==nil && player.profile==once,"discontinuous world time")
+    _=try deliver(.clear,9.1)
+    _=try deliver(.clear,9.7)
+    let retired=try deliver(.blocked,9.8,epoch:2)
+    check(retired==nil && player.profile==once,"new scene starts disarmed")
+    _=try deliver(.clear,10,epoch:2)
+    _=try deliver(.clear,10.6,epoch:2)
+    let second=try deliver(.blocked,10.7,epoch:2)
+    check(second == .gameStatusChanged(5),"new qualified scene")
+    check(player.profile.activity.wellbeing.hp==2,"second durable deduction")
+    let preFailure=player.profile
+    let preFailureBytes=try Data(contentsOf:url)
+    _=try deliver(.clear,11.2,epoch:2)
+    _=try deliver(.clear,11.8,epoch:2)
+    _=try deliver(.clear,12.4,epoch:2)
+    try FileManager.default.removeItem(at:directory)
+    try Data([1]).write(to:directory)
+    do{
+        _=try deliver(.blocked,12.8,epoch:2)
+        fatalError("failed status write published")
+    }catch{}
+    check(player.profile==preFailure,"failed write preserves HP and revision")
+    try FileManager.default.removeItem(at:directory)
+    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    try preFailureBytes.write(to:url)
+    let retry=try deliver(.blocked,12.9,epoch:2)
+    check(retry == .gameStatusChanged(2),"later fresh evidence retries failed transaction")
+    check(player.profile.activity.wellbeing.hp==0,"normalized HP reaches zero")
+    check(player.snapshot.requiresRestart,"normal activity restart becomes available")
+    let exhausted=player.profile
+    let more=try deliver(.blocked,13,epoch:2)
+    check(more==nil && player.profile==exhausted,"zero HP is stable")
+    let reopen=try V15PlayRuntime(catalog:catalog,store:.init(url:url))
+    check(reopen.profile==exhausted && reopen.snapshot.requiresRestart,"status survives reopen")
+    let proposal=reopen.snapshot.restartProposal!
+    let restarted=try reopen.restartActivity(proposal)
+    check(restarted == .activityRestarted,"existing explicit restart")
+    check(reopen.profile.activity.wellbeing.hp==100,"existing bounded recovery")
+    check(reopen.profile.balance==initial.balance &&
+        reopen.profile.visits==initial.visits &&
+        reopen.profile.lifetimeSpent==initial.lifetimeSpent &&
+        reopen.profile.tourHistory==initial.tourHistory,"status preserves unrelated profile")
+    let reset=try reopen.observe(sample(.blocked,13.1,epoch:2),paused:false,blocked:false)
+    check(reset==nil,"restart cannot replay existing contact")
+    let feedback=V15PlayFeedback(event:.gameStatusChanged(5),epoch:2,frame:1,
+        revision:1,observedAt:1)
+    check(feedback.valid,"committed game status has transient feedback")
+    check(feedback.opacity(now:1.25)>0,"status notice displays")
+    check(feedback.opacity(now:3)==0,"status notice expires")
+    check(!V15PlayFeedback(event:.gameStatusChanged(0),epoch:2,frame:1,
+        revision:1,observedAt:1).valid,"invalid status amount excluded")
+}
+print("V15_CITY_PLAY_QUALIFIED_GAME_STATUS PASS")
