@@ -166,3 +166,52 @@ check((try? V15ContinuousEntranceRegistry(world:"nyc",revision:"r15",doors:[door
 let empty=try V15ContinuousEntranceRegistry(world:"nyc",revision:"r15",doors:[])
 check(empty.nearby(domain:"street",worldPosition:d.threshold.origin,radius:3).isEmpty,"no source means no entrance")
 print("V15_CONTINUOUS_ENTRANCE_CONTRACT PASS rotations=\(count) commits=\(commits)")
+
+
+// The movement owner must distinguish an ordinary step from a crossing
+// that lacks qualified render/contact resources.
+let single=try V15ContinuousEntranceRegistry(world:"nyc",revision:"r15",doors:[d])
+func review(_ s:V15EntranceWalkStep,_ receipts:[V15EntranceReadiness],
+            in registry:V15ContinuousEntranceRegistry=single,
+            contact:(V15EntrancePoint,Int,Double,Double)->Bool=clear)->V15EntranceDecision{
+    registry.review(step:s,receipts:receipts,now:10.1,clear:contact).decision
+}
+check(review(s,[r]) == .transfer(transfer),"one exact aperture")
+check(review(s,[]) == .hold(.missingReadiness),"unloaded doorway stops movement")
+check(review(s,[r,r]) == .hold(.missingReadiness),"duplicate receipts fail closed")
+check(review(s,[ready(d,missing:3)]) == .hold(.missingReadiness),"missing world rendering")
+check(review(s,[ready(d,missing:6)]) == .hold(.missingReadiness),"shared budget pending")
+check(review(s,[r],contact:{_,_,_,_ in false}) == .hold(.contactOrGeometry),"current collision failed")
+check(review(step(d,from:point(0.6,0,-0.08),to:point(0.6,0,0.08)),[r]) == .hold(.contactOrGeometry),"cannot clip jamb")
+check(review(step(d,from:point(0,0,-0.2),to:point(0,0,-0.08)),[]) == .stay,"ordinary nearby movement")
+check(review(step(d,from:point(2,0,-0.08),to:point(2,0,0.08)),[]) == .stay,"outside registered opening uses native contact")
+check(review(step(d,eligible:false),[r]) == .hold(.invalidStep),"paused owner")
+check(review(step(d,domain:"absent"),[r]) == .hold(.unregisteredDomain),"unknown frame")
+check(review(s,[r],in:registry) == .hold(.ambiguousThreshold),"overlapping entrance identities")
+var owner=V15EntranceMovementAdmission()
+var applied=0
+func ownerAdvance(_ step:V15EntranceWalkStep,_ receipts:[V15EntranceReadiness],
+                  current:String,accept:Bool=true)->V15EntranceDecision{
+    let pose=step.current.world(in:d.frame(domain:step.domain)!)
+    return owner.advance(registry:single,step:step,receipts:receipts,
+        currentDomain:current,currentWorldPose:pose,now:10.1,clear:clear){ t in
+        applied+=1
+        check(t.worldPose.agrees(pose),"owner only transforms representation")
+        return accept
+    }
+}
+check(ownerAdvance(s,[],current:"street") == .hold(.missingReadiness),"missing resources retain previous committed pose")
+check(applied==0,"no commit on hold")
+check(ownerAdvance(s,[r],current:"shop-a") == .hold(.invalidStep),"wrong active domain")
+check(ownerAdvance(s,[r],current:"street",accept:false) == .hold(.ownerRejected),"atomic rejection")
+check(applied==1,"one failed owner commit")
+check(ownerAdvance(s,[r],current:"street") == .transfer(transfer),"retry same exact proposal")
+check(applied==2,"one successful retry")
+check(ownerAdvance(s,[r],current:"street") == .hold(.ownerRejected),"replay held")
+check(applied==2,"replay never invokes callback")
+check(ownerAdvance(reverse,[reverseReady],current:"shop-a") == .transfer(prepare(d,reverse,reverseReady)!),"real reverse motion")
+check(applied==3,"one return commit")
+owner.retire(through:2)
+check(ownerAdvance(next,[ready(d,tick:13,frame:22)],current:"street") == .hold(.ownerRejected),"old lifecycle remains closed")
+check(applied==3,"retirement does not mutate world")
+print("V15_CONTINUOUS_ENTRANCE_MOVEMENT_ADMISSION PASS")
