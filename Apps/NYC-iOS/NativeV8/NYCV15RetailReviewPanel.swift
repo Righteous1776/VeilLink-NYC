@@ -116,6 +116,7 @@ struct V15RetailReviewPanel:View{
         .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Color.mint.opacity(0.4)))
         .padding(8).foregroundColor(.white)
         .environment(\.colorScheme,.dark)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyc.v15.retail.review")
     }
 }
