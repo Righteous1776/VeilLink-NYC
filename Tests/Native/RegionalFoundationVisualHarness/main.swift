@@ -5,6 +5,9 @@ func check(_ value:@autoclosure ()->Bool,_ label:String){precondition(value(),la
 func reject(_ label:String,_ body:()throws->Void){
     do{try body();fatalError("accepted "+label)}catch{}
 }
+func trace(_ label:String){
+    FileHandle.standardError.write(Data(("TRACE "+label+"\\n").utf8))
+}
 func wordData(_ words:[UInt32])->Data{
     var d=Data()
     for w in words{
@@ -50,9 +53,11 @@ func obstacles(_ k:Key=key,groundWords:[UInt32]=ground,
     d.append(wordData(airWords ?? (firstAir+secondAir)))
     return (d,.init(key:k,terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:d.count))
 }
+trace("obstacle fixture decode begin")
 let (obstacleBytes,obstacleReceipt)=obstacles()
 let obstacle=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,
                                       groundIDs:[11],airIDs:[11,13],groups:[1])
+trace("obstacle fixture decode passed")
 check(obstacle.ground.count==1 && obstacle.air.count==2 &&
       obstacle.ground[0]==obstacle.air[0].box && obstacle.air[1].maxY==45 &&
       !obstacle.canInstallNativeObstacles,"original obstacle candidate")
@@ -67,6 +72,7 @@ for words in [boxWords(11,7000,650),boxWords(11,704,704,-1,4),boxWords(11,704,70
 let inverted=ground+[Float(33).bitPattern,Float(19).bitPattern]+second+[Float(25).bitPattern,Float(45).bitPattern]
 let (invalidAir,invalidReceipt)=obstacles(airWords:inverted)
 reject("inverted air height"){_=try Pack.decodeObstacles(invalidAir,receipt:invalidReceipt,groundIDs:[11],airIDs:[11,13],groups:[1])}
+trace("census tests begin")
 var census=Pack.ObstacleCensus()
 let emptyCensusWorkspace=census.workspaceReservation
 try census.accept(obstacle)
@@ -91,6 +97,7 @@ check(census.cellCount==2 && census.groundMemberships==2 && census.airMembership
       census.workspaceReservation==sharedCensusWorkspace,"atomic conflict rejection and workspace rollback")
 print("REGIONAL_FOUNDATION_OBSTACLES PASS exact suffix, membership, geometry and shared IDs")
 
+trace("census tests passed")
 let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at:folder.appendingPathComponent("Cells"),withIntermediateDirectories:true)
 defer{try? FileManager.default.removeItem(at:folder)}
@@ -114,21 +121,29 @@ let file=folder.appendingPathComponent("Cells/10_10.fnd")
 try raw.write(to:file)
 let verify:(Data,String)->Bool={($0==m || $0==raw) && $1==digest}
 let lookup:(Key)->String?={$0==key ? digest:nil}
+trace("reader init begin")
 let pack=try Pack(root:folder,expectedRevision:digest,expectedTotals:totals,terrainDigest:lookup,verify:verify)
+trace("reader init passed")
 check(pack.keys==[key] && pack.triangleCount==1,"inventory")
+trace("obstacle reservation begin")
 guard let obstacleRequest=try pack.obstacleRequestReservation(for:key) else{fatalError("missing obstacle reservation")}
+trace("obstacle reservation passed")
 check(obstacleRequest==r.requestBytes+65536+MemoryLayout<Int>.stride,
       "exact manifest-derived obstacle reservation")
+trace("obstacle candidate decode begin")
 guard let emptyObstacle=try pack.obstacleCandidate(key,budget:obstacleRequest) else{
     fatalError("missing empty obstacle candidate")
 }
+trace("obstacle candidate decode passed")
 check(emptyObstacle.ground.isEmpty && emptyObstacle.air.isEmpty &&
       emptyObstacle.groups==[1] && emptyObstacle.retainedBytes==MemoryLayout<Int>.stride,
       "zero-obstacle exact source group")
 reject("obstacle reservation one byte short"){
     _=try pack.obstacleCandidate(key,budget:obstacleRequest-1)
 }
+trace("visual load begin")
 let loaded=try pack.load(key,budget:r.requestBytes)
+trace("visual load passed")
 check(loaded?.bytes==decoded && loaded?.receipt==r,"visual load")
 let missing=try pack.load(.init(x:11,z:10),budget:r.requestBytes)
 check(missing==nil,"missing row")
