@@ -21,3 +21,8 @@ Implementation milestone coverage reconstructed under this fixed checklist: 4/10
 ## Regional rendering increment — 2026-12-14
 
 The fixed implementation checklist is unchanged at 6/10 (60%); no new whole milestone is claimed. Row 04's real producer and independent verifier now passed, run 49306816803, yielding 5385 groups, 13133 original components, 1771 cells, 1889963 candidate foundation triangles, 17173 ground and 19918 air membership records. Independently verified milestone coverage therefore advances from 50% to 60%. Row 07 is still open: the regional road codec, reader and Metal staging are useful intermediate work, not an installed composed city or continuous traversal. Original implementation percentage is not a release percentage. No IPA.
+
+
+## 2026-12-15 resource reader continuation
+
+Implementation remains 6/10 (60%) and independently verified milestones 6/10 (60%). Regional lossless face packs and portable reader already passed. Real-face workflow 49313508359 failed before execution because the container default sh does not support pipefail; explicit Bash correction 570929ea is merged. The primary surface simulator 49313508333 failed during archive inventory before Xcode or Metal execution. Current retained metadata lists the original world but does not list original street audio artifact 16065880122 in run 47828924921. Exact archive identity remains mandatory; diagnostic preflight records missing/expired/mismatched receipts rather than substituting unverified resources. New visual-only regional foundation reader b8c6d73 and all-real-cell reader regression do not constitute world composition, indoor expansion, collision installation or a new milestone. No IPA.

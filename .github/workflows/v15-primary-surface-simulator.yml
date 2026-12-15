@@ -41,16 +41,56 @@ jobs:
           stage=importlib.util.module_from_spec(spec)
           spec.loader.exec_module(stage)
           repo=os.environ["GITHUB_REPOSITORY"]
+          import hashlib
           receipts=[]
+          evidence=pathlib.Path("Build/PrimaryEvidence/producers.json")
+          def save():
+              evidence.write_text(json.dumps(receipts,indent=2))
+          missing=[]
+          # Inventory all exact producer IDs before downloading any ZIP.
+          # Never replace a vanished artifact with a similarly named one.
           for run,key,digest,target,prefix in stage.SOURCES + stage.STREET_SOURCES:
-              data=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/actions/runs/{run}/artifacts","--paginate","--jq",f".artifacts[] | select(.id == {key})"]))
-              if data["expired"] or data["digest"] != "sha256:"+digest:
-                  raise RuntimeError(f"Invalid retained producer {run}/{key}")
+              receipt=dict(run=run,artifact=key,sha256=digest,target=target,prefix=prefix,status="checking")
+              receipts.append(receipt)
+              save()
+              try:
+                  result=subprocess.check_output(["gh","api",f"repos/{repo}/actions/runs/{run}/artifacts","--paginate","--jq",f".artifacts[] | select(.id == {key})"])
+                  if not result.strip():
+                      receipt["status"]="missing"
+                  else:
+                      data=json.loads(result)
+                      if data["expired"]:
+                          receipt["status"]="expired"
+                      elif data["digest"] != "sha256:"+digest:
+                          receipt["status"]="digest-mismatch"
+                      else:
+                          receipt["status"]="available"
+              except (subprocess.CalledProcessError,ValueError,KeyError) as exc:
+                  receipt["status"]="metadata-error"
+                  receipt["error"]=str(exc)[:256]
+              if receipt["status"]!="available":
+                  missing.append(f"{run}/{key}: {receipt['status']}")
+              save()
+          if missing:
+              raise RuntimeError("Retained producer preflight failed: "+ "; ".join(missing))
+          for receipt in receipts:
+              key=receipt["artifact"]
               destination=pathlib.Path(f"Build/PrimaryArchives/{key}.zip")
-              with destination.open("wb") as f:
-                  subprocess.run(["gh","api",f"repos/{repo}/actions/artifacts/{key}/zip"],stdout=f,check=True)
-              receipts.append(dict(run=run,artifact=key,sha256=digest,target=target,prefix=prefix))
-          pathlib.Path("Build/PrimaryEvidence/producers.json").write_text(json.dumps(receipts,indent=2))
+              try:
+                  with destination.open("wb") as f:
+                      subprocess.run(["gh","api",f"repos/{repo}/actions/artifacts/{key}/zip"],stdout=f,check=True)
+                  with destination.open("rb") as f:
+                      checksum=hashlib.file_digest(f,"sha256").hexdigest()
+                  if checksum!=receipt["sha256"]:
+                      raise ValueError("archive digest mismatch")
+                  receipt["status"]="downloaded-and-verified"
+              except Exception as exc:
+                  receipt["status"]="download-failed"
+                  receipt["error"]=str(exc)[:256]
+                  destination.unlink(missing_ok=True)
+                  save()
+                  raise
+              save()
           PY
       - run: python3 Tools/CI/stage-v15-primary-surface.py Build/PrimaryArchives Build/NativeWorld --street
       - uses: actions/download-artifact@v4

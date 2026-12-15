@@ -70,3 +70,67 @@ var bad=raw;bad[bad.count-1]^=1
 try bad.write(to:file)
 reject("corruption"){_=try pack.load(key,budget:r.requestBytes)}
 print("REGIONAL_FOUNDATION_VISUAL PASS: exact bytes, ancestry, held rows, malformed geometry and budget")
+
+
+// In the retained-resource job, run the app's actual reader against the
+// complete immutable producer, with real SHA-256 rather than fixture pins.
+if CommandLine.arguments.count==3{
+    let foundation=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let terrain=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+    func sha(_ data:Data,_ expected:String)->Bool{
+        let process=Process(),input=Pipe(),output=Pipe()
+        process.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+        process.standardInput=input;process.standardOutput=output
+        do{
+            try process.run()
+            try input.fileHandleForWriting.write(contentsOf:data)
+            try input.fileHandleForWriting.close()
+            let result=output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus==0,let text=String(data:result,encoding:.utf8) else{return false}
+            return text.split(separator:" ").first.map(String.init)==expected
+        }catch{
+            try? input.fileHandleForWriting.close()
+            if process.isRunning{process.terminate();process.waitUntilExit()}
+            return false
+        }
+    }
+    let parent=try V15RegionalTerrainPack(root:terrain,expectedRevision:Pack.terrainPin,
+        expectedVerification:V15RegionalRoadPack.terrainVerification,budget:24*1024*1024,verify:sha)
+    let retained=try Pack(root:foundation,expectedRevision:Pack.revision,
+        expectedTotals:Pack.retainedTotals,terrainDigest:parent.meshDigest,verify:sha)
+    check(retained.cellCount==1771 && retained.triangleCount==1889963,"verified retained census")
+    var readCells=0,faces=0,building=0,pads=0,bytes=0,largest=0
+    var maxReceipt:Pack.Receipt?
+    for key in retained.keys{
+        guard let expected=retained.receipt(key) else{fatalError("missing receipt")}
+        check(expected.terrainSHA256==parent.meshDigest(key),"terrain lineage")
+        guard let v=try retained.load(key,budget:expected.requestBytes) else{fatalError("missing retained visual")}
+        check(v.receipt==expected && v.bytes.count==expected.visualBytes,"whole visual span")
+        readCells+=1
+        faces+=expected.triangles
+        building+=expected.buildingTriangles
+        pads+=expected.padTriangles
+        bytes+=v.bytes.count
+        largest=max(largest,expected.requestBytes)
+        if maxReceipt==nil || expected.requestBytes>maxReceipt!.requestBytes{maxReceipt=expected}
+    }
+    check(readCells==1771 && faces==1889963 && building+pads==faces && bytes==faces*48,"actual visual census")
+    check(largest<=Pack.maximumRequest,"actual request bound")
+    if let maxReceipt{
+        reject("real budget"){_=try retained.load(maxReceipt.key,budget:maxReceipt.requestBytes-1)}
+        let retry=try retained.load(maxReceipt.key,budget:maxReceipt.requestBytes)
+        check(retry?.receipt==maxReceipt,"real retry")
+    }
+    var held=0
+    for x in -24..<24{for z in -24..<24{
+        let k=Key(x:x,z:z)
+        if retained.receipt(k)==nil{
+            let result=try retained.load(k,budget:Pack.maximumRequest)
+            check(result==nil,"absent visual")
+            held+=1
+        }
+    }}
+    check(held==2304-readCells,"complete regional visual partition")
+    print("REGIONAL_REAL_FOUNDATION PASS cells=\(readCells) faces=\(faces) building=\(building) pads=\(pads) visualBytes=\(bytes) maxRequest=\(largest) noVisualCells=\(held)")
+}
