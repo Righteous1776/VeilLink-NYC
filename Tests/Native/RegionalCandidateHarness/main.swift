@@ -45,7 +45,7 @@ func hash(_ url:URL)throws->String{
     return sha.finalize().map{String(format:"%02x",$0)}.joined()
 }
 let args=CommandLine.arguments
-guard args.count==3 || args.count==4 else{throw Failure.args}
+guard [3,4,7].contains(args.count) else{throw Failure.args}
 let root=URL(fileURLWithPath:args[1],isDirectory:true)
 let receiptURL=URL(fileURLWithPath:args[2])
 let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
@@ -351,6 +351,48 @@ check(repeatedContact.cells.map{$0.terrain.contact}==contactBatch.cells.map{$0.t
       "preserve old contact reservation and exact replay")
 print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) terrainTriangles=\(contactBatch.terrainTriangles) roadTriangles=\(contactBatch.roadContactTriangles) totalGround=\(contactBatch.totalGroundTriangles) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
 
+
+// Optional original source semantic proof: the combined candidate must
+// preserve all prior contact layers and charge the platform data separately.
+if args.count==7{
+    let semantics=try catalog.foundations.loadSemanticCatalog(
+        sidecar:URL(fileURLWithPath:args[3]),proof:URL(fileURLWithPath:args[4]),
+        expectedSidecar:args[5],expectedProof:args[6])
+    let joint=try catalog.prepareContactCandidates(merged,semantics:semantics,budget:cap)
+    check(joint.semanticRevision==semantics.revision &&
+          joint.semanticResidentBytes==semantics.residentReservation &&
+          joint.visualKeys==contactBatch.visualKeys &&
+          joint.cells.count==contactBatch.cells.count &&
+          joint.totalGroundTriangles==contactBatch.totalGroundTriangles &&
+          joint.totalCandidateTriangles==joint.totalGroundTriangles+joint.platformTriangles &&
+          joint.retainedBytes==joint.cells.reduce(0){$0+$1.retainedBytes} &&
+          joint.reservedBytes>=merged.totalVisualStagingBytes+joint.semanticResidentBytes+
+              joint.retainedBytes+joint.censusWorkspaceBytes &&
+          joint.reservedBytes<=cap &&
+          !joint.padPrecedenceQualified && !joint.canActivateDefaultWorld,"joint platform identity/budget")
+    for (prior,next) in zip(contactBatch.cells,joint.cells){
+        guard let platform=next.platform,
+              let separate=try catalog.foundations.platformCandidate(next.key,catalog:semantics,budget:next.platformReservation)
+        else{throw Failure.missing}
+        check(prior.key==next.key && prior.terrain.contact==next.terrain.contact &&
+              prior.road.contact==next.road.contact &&
+              prior.obstacles.ground==next.obstacles.ground && prior.obstacles.air==next.obstacles.air &&
+              platform.positions==separate.positions && platform.padGroups==separate.padGroups &&
+              platform.receipt==next.obstacles.receipt &&
+              next.retainedBytes<=next.stagingReservation &&
+              next.stagingReservation==prior.stagingReservation+next.platformReservation,
+              "joint preserves terrain road obstacle and exact platform bytes")
+    }
+    reject("semantic residency budget"){_=try catalog.prepareContactCandidates(merged,
+        existingContactBytes:cap,semantics:semantics,budget:cap)}
+    reject("semantic joint peak one byte short"){_=try catalog.prepareContactCandidates(merged,
+        semantics:semantics,budget:joint.reservedBytes-1)}
+    let repeated=try catalog.prepareContactCandidates(merged,existingContactBytes:joint.retainedBytes,
+        semantics:semantics,budget:cap)
+    check(repeated.cells.map{$0.platform?.positions}==joint.cells.map{$0.platform?.positions} &&
+          repeated.reservedBytes>=joint.reservedBytes+joint.retainedBytes,"semantic joint retry and prior residency")
+    print("V15_REGIONAL_PLATFORM_BATCH PASS cells=\(joint.cells.count) terrain=\(joint.terrainTriangles) road=\(joint.roadContactTriangles) pad=\(joint.platformTriangles) candidate=\(joint.totalCandidateTriangles) semanticBytes=\(joint.semanticResidentBytes) retained=\(joint.retainedBytes) peak=\(joint.reservedBytes) padPrecedence=false defaultActivation=false")
+}
 
 // Optional evidence export for the isolated C++ native ABI diagnostic.
 // No application bundle, default world state or save state is changed.
