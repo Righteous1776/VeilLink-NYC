@@ -35,6 +35,54 @@ reject("zero face"){_=try Pack.visual(payload(vertices:geo([a,b,a])),receipt:r,g
 reject("nonfinite"){_=try Pack.visual(payload(vertices:geo([a,b,.init(1,.nan,1)])),receipt:r,groundCount:0,airCount:0)}
 reject("outside"){_=try Pack.visual(payload(vertices:geo([a,b,.init(65,21,1)])),receipt:r,groundCount:0,airCount:0)}
 reject("off lattice"){_=try Pack.visual(payload(vertices:geo([a,b,.init(1.00001,21,1)])),receipt:r,groundCount:0,airCount:0)}
+// The suffix preserves exact source component IDs and box words.
+func boxWords(_ id:UInt32,_ x:Float,_ z:Float,_ halfX:Float=3,_ halfZ:Float=4,_ yaw:Float=0)->[UInt32]{
+    [id,x.bitPattern,z.bitPattern,halfX.bitPattern,halfZ.bitPattern,yaw.bitPattern]
+}
+let ground=boxWords(11,704,650),second=boxWords(13,650,650,2,2)
+func obstacles(_ k:Key=key,groundWords:[UInt32]=ground,
+               airWords:[UInt32]?=nil)->(Data,Pack.Receipt){
+    var d=Data("NYCFND01".utf8)
+    d.append(wordData([UInt32(bitPattern:Int32(k.x)),UInt32(bitPattern:Int32(k.z)),1,1,2,1,0]))
+    d.append(geo([a,b,c]));d.append(wordData(groundWords))
+    d.append(wordData(airWords ?? (ground+[Float(19).bitPattern,Float(33).bitPattern]+
+                                 second+[Float(25).bitPattern,Float(45).bitPattern])))
+    return (d,.init(key:k,terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:d.count))
+}
+let (obstacleBytes,obstacleReceipt)=obstacles()
+let obstacle=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,
+                                      groundIDs:[11],airIDs:[11,13],groups:[1])
+check(obstacle.ground.count==1 && obstacle.air.count==2 &&
+      obstacle.ground[0]==obstacle.air[0].box && obstacle.air[1].maxY==45 &&
+      !obstacle.canInstallNativeObstacles,"original obstacle candidate")
+reject("wrong membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[12],airIDs:[12,13],groups:[1])}
+reject("unsorted membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[13,11],groups:[1])}
+reject("duplicate membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[11,11],groups:[1])}
+reject("group identity"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[11,13],groups:[])}
+for words in [boxWords(11,7000,650),boxWords(11,704,650,-1,4),boxWords(11,704,650,3,4,.nan),boxWords(11,703,650)]{
+    let (d,rec)=obstacles(groundWords:words)
+    reject("invalid or disagreeing ground box"){_=try Pack.decodeObstacles(d,receipt:rec,groundIDs:[11],airIDs:[11,13],groups:[1])}
+}
+let inverted=ground+[Float(33).bitPattern,Float(19).bitPattern]+second+[Float(25).bitPattern,Float(45).bitPattern]
+let (invalidAir,invalidReceipt)=obstacles(airWords:inverted)
+reject("inverted air height"){_=try Pack.decodeObstacles(invalidAir,receipt:invalidReceipt,groundIDs:[11],airIDs:[11,13],groups:[1])}
+var census=Pack.ObstacleCensus()
+try census.accept(obstacle)
+check(census.cellCount==1 && census.componentCount==2 && census.groupCount==1,"first census")
+reject("duplicate cell"){try census.accept(obstacle)}
+let otherReceipt=Pack.Receipt(key:.init(x:11,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:obstacleReceipt.payloadBytes)
+// Only the component crossing the real shared boundary is carried here.
+let shared=Pack.ObstacleCandidate(receipt:otherReceipt,ground:[obstacle.ground[0]],air:[obstacle.air[0]],groups:[1])
+try census.accept(shared)
+check(census.cellCount==2 && census.componentCount==2 && census.groundMemberships==2 && census.airMemberships==3,"shared component identity")
+let wrongBox=Pack.ObstacleBox(id:11,x:705,z:650,halfX:3,halfZ:4,yaw:0)
+let wrongAir=Pack.AirObstacle(box:wrongBox,minY:19,maxY:33)
+let third=Pack.Receipt(key:.init(x:12,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:obstacleReceipt.payloadBytes)
+let conflict=Pack.ObstacleCandidate(receipt:third,ground:[wrongBox],air:[wrongAir],groups:[1])
+reject("cross-cell component conflict"){try census.accept(conflict)}
+check(census.cellCount==2 && census.groundMemberships==2 && census.airMemberships==3,"atomic conflict rejection")
+print("REGIONAL_FOUNDATION_OBSTACLES PASS exact suffix, membership, geometry and shared IDs")
+
 let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at:folder.appendingPathComponent("Cells"),withIntermediateDirectories:true)
 defer{try? FileManager.default.removeItem(at:folder)}
@@ -100,6 +148,7 @@ if CommandLine.arguments.count==3{
     let retained=try Pack(root:foundation,expectedRevision:Pack.revision,
         expectedTotals:Pack.retainedTotals,terrainDigest:parent.meshDigest,verify:sha)
     check(retained.cellCount==1771 && retained.triangleCount==1889963,"verified retained census")
+    var obstacles=Pack.ObstacleCensus()
     var readCells=0,faces=0,building=0,pads=0,bytes=0,largest=0
     var maxReceipt:Pack.Receipt?
     for key in retained.keys{
@@ -107,6 +156,8 @@ if CommandLine.arguments.count==3{
         check(expected.terrainSHA256==parent.meshDigest(key),"terrain lineage")
         guard let v=try retained.load(key,budget:expected.requestBytes) else{fatalError("missing retained visual")}
         check(v.receipt==expected && v.bytes.count==expected.visualBytes,"whole visual span")
+        guard let obstacle=try retained.obstacleCandidate(key,budget:32*1024*1024) else{fatalError("missing original obstacle candidate")}
+        try obstacles.accept(obstacle)
         readCells+=1
         faces+=expected.triangles
         building+=expected.buildingTriangles
@@ -117,6 +168,9 @@ if CommandLine.arguments.count==3{
     }
     check(readCells==1771 && faces==1889963 && building+pads==faces && bytes==faces*48,"actual visual census")
     check(largest<=Pack.maximumRequest,"actual request bound")
+    check(obstacles.cellCount==1771 && obstacles.componentCount==13133 && obstacles.groupCount==5385 &&
+          obstacles.groundMemberships==17173 && obstacles.airMemberships==19918,"retained exact obstacle census")
+    print("REGIONAL_REAL_OBSTACLES PASS cells=\(obstacles.cellCount) components=\(obstacles.componentCount) ground=\(obstacles.groundMemberships) air=\(obstacles.airMemberships) groups=\(obstacles.groupCount) nativeInstallation=false")
     if let maxReceipt{
         reject("real budget"){_=try retained.load(maxReceipt.key,budget:maxReceipt.requestBytes-1)}
         let retry=try retained.load(maxReceipt.key,budget:maxReceipt.requestBytes)
