@@ -47,6 +47,78 @@ let pins=[
     "se":("d2f3b27a1972f85f948ec8eb03568a3601883da2e08813cd05d742ca5156b526",1390,474814612),
     "terrain":("b57adcaf4f0280e29428e6ae911870b04a5cfd17df6d23ef6fe4439265cfb93d",2259,357568872)
 ]
+// Independent scalar oracle for the optimized inverse. Deliberately
+// avoid using the production pointer writes or UInt16/32 reconstruction.
+func scalarInverse(_ encoded:Data,indexOnly:Bool)throws->Data{
+    let header:Int
+    let layout:[(Int,Int,Int)]
+    func count(_ offset:Int)->Int{
+        (0..<4).reduce(0){$0 | (Int(encoded[offset+$1]) << (8*$1))}
+    }
+    if encoded.prefix(8)==Data("NYCFC001".utf8){
+        let n=count(20),k=count(24)
+        header=32;layout=[(k,20,4),(n,6,2),(n,8,4),(n,2,2)]
+    }else if encoded.prefix(8)==Data("NYCADP01".utf8){
+        header=24;layout=[(count(16),12,4),(count(20),12,4)]
+    }else{throw Failure.decode}
+    var result=Data(count:encoded.count)
+    result.replaceSubrange(0..<header,with:encoded.prefix(header))
+    var start=header
+    for (section,entry) in layout.enumerated(){
+        let (n,stride,width)=entry
+        for field in Swift.stride(from:0,to:stride,by:width){
+            var previous:UInt64=0
+            let mask=(UInt64(1) << (width*8))-1
+            for row in 0..<n{
+                var value:UInt64=0
+                for byte in 0..<width{
+                    value |= UInt64(encoded[start+(field+byte)*n+row]) << (byte*8)
+                }
+                if !indexOnly || section==1{
+                    previous=(previous+value)&mask;value=previous
+                }
+                for byte in 0..<width{
+                    result[start+row*stride+field+byte]=UInt8(truncatingIfNeeded:value >> (byte*8))
+                }
+            }
+        }
+        start+=n*stride
+    }
+    check(start==encoded.count,"oracle extent")
+    return result
+}
+func inverseFixtures()throws{
+    // Arbitrary bit patterns, including overflow and unaligned record starts.
+    // These test the inverse transform, not semantic mesh validity.
+    var state:UInt64=0x123456789abcdef
+    func randomByte()->UInt8{
+        state=state &* 6364136223846793005 &+ 1
+        return UInt8(truncatingIfNeeded:state >> 32)
+    }
+    func put(_ value:UInt32,_ at:Int,_ data:inout Data){
+        for i in 0..<4{data[at+i]=UInt8(truncatingIfNeeded:value >> (8*i))}
+    }
+    var cases=0
+    for n in [1,2,3,7,16,31,32,63,64,127,256,1024,16000]{
+        for terrain in [false,true]{
+            let k=terrain ? n+1 : min(n*3,n+1)
+            let header=terrain ? 24:32
+            let length=terrain ? header+12*(n+k):header+20*k+16*n
+            var page=Data((0..<length).map{_ in randomByte()})
+            page.replaceSubrange(0..<8,with:Data((terrain ? "NYCADP01":"NYCFC001").utf8))
+            if terrain{put(UInt32(n),16,&page);put(UInt32(k),20,&page)}
+            else{put(UInt32(n),20,&page);put(UInt32(k),24,&page);put(0,28,&page)}
+            for indexOnly in [false,true]{
+                let expected=try scalarInverse(page,indexOnly:indexOnly)
+                let actual=try Storage.unPredict(page,indexOnly:indexOnly)
+                check(actual==expected,"specialized inverse exact bytes")
+                cases+=1
+            }
+        }
+    }
+    print("V15_PREDICTIVE_INVERSE PASS cases=\(cases)")
+}
+
 let args=CommandLine.arguments
 guard args.count==4 || args.count==5 else{throw Failure.arguments}
 let previous=URL(fileURLWithPath:args[1],isDirectory:true)
@@ -126,6 +198,7 @@ for p in pages.reversed(){
     check(a==b && hash(b)==p.sha256,"exact reverse random access")
 }
 if fixture{
+    try inverseFixtures()
     let original=try file(newURL)
     let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:true)

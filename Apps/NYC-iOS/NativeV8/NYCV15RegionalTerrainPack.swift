@@ -433,30 +433,53 @@ final class V15RegionalPageStorage {
                   data.count==24+12*(n+m) else{throw Invalid.decode}
             header=24;arrays=[(n,12,4),(m,12,4)]
         }else{throw Invalid.decode}
+        // Width-specialized reconstruction. Resolve predictor mode outside
+        // the record loop, read the byte planes directly and emit each
+        // little-endian word in a single unaligned-safe store.
         var result=Data(count:data.count)
         result.withUnsafeMutableBytes{(dst:UnsafeMutableRawBufferPointer) in
             data.withUnsafeBytes{(src:UnsafeRawBufferPointer) in
-                let out=dst.bindMemory(to:UInt8.self).baseAddress!
+                let out=dst.baseAddress!
                 let input=src.bindMemory(to:UInt8.self).baseAddress!
-                for i in 0..<header{out[i]=input[i]}
+                out.copyMemory(from:input,byteCount:header)
                 var start=header
                 for (section,a) in arrays.enumerated(){
                     let active = !indexOnly || section==1
-                    let mask:UInt32=a.width==2 ? 0xffff:UInt32.max
                     for field in stride(from:0,to:a.stride,by:a.width){
-                        let plane=start+field*a.count
-                        var previous:UInt32=0
-                        for row in 0..<a.count{
-                            var value:UInt32=0
-                            for byte in 0..<a.width{
-                                value |= UInt32(input[plane+byte*a.count+row]) << (8*byte)
-                            }
+                        let p0=input.advanced(by:start+field*a.count)
+                        let p1=p0.advanced(by:a.count)
+                        let target=out.advanced(by:start+field)
+                        if a.width==2{
                             if active{
-                                previous=(previous &+ value) & mask
-                                value=previous
+                                var previous:UInt16=0
+                                for row in 0..<a.count{
+                                    let word=UInt16(p0[row]) | (UInt16(p1[row]) << 8)
+                                    previous=previous &+ word
+                                    target.advanced(by:row*a.stride).storeBytes(of:previous.littleEndian,as:UInt16.self)
+                                }
+                            }else{
+                                for row in 0..<a.count{
+                                    let word=UInt16(p0[row]) | (UInt16(p1[row]) << 8)
+                                    target.advanced(by:row*a.stride).storeBytes(of:word.littleEndian,as:UInt16.self)
+                                }
                             }
-                            for byte in 0..<a.width{
-                                out[start+row*a.stride+field+byte]=UInt8(truncatingIfNeeded:value >> (8*byte))
+                        }else{
+                            let p2=p1.advanced(by:a.count)
+                            let p3=p2.advanced(by:a.count)
+                            if active{
+                                var previous:UInt32=0
+                                for row in 0..<a.count{
+                                    let word=UInt32(p0[row]) | (UInt32(p1[row]) << 8) |
+                                        (UInt32(p2[row]) << 16) | (UInt32(p3[row]) << 24)
+                                    previous=previous &+ word
+                                    target.advanced(by:row*a.stride).storeBytes(of:previous.littleEndian,as:UInt32.self)
+                                }
+                            }else{
+                                for row in 0..<a.count{
+                                    let word=UInt32(p0[row]) | (UInt32(p1[row]) << 8) |
+                                        (UInt32(p2[row]) << 16) | (UInt32(p3[row]) << 24)
+                                    target.advanced(by:row*a.stride).storeBytes(of:word.littleEndian,as:UInt32.self)
+                                }
                             }
                         }
                     }

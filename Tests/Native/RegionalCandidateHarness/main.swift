@@ -82,8 +82,18 @@ for case let url as URL in enumerator{
 }
 check(actual==memberNames,"no missing or extra staged bytes")
 let catalog=try Catalog(root:root)
-check(catalog.compactBytes==415983149 && catalog.logicalBytes==2394668816,
-      "measured shared transport payload")
+// Two independently measured complete transports. Do not accept a
+// mixture of arbitrary stored sizes just because its logical size matches.
+let transportSizes=receipt.members.filter{
+    $0.path=="Terrain/mesh.bin" ||
+    ($0.path.hasPrefix("RoadVisual/") && $0.path.hasSuffix("/pages.bin"))
+}.map{$0.bytes}.sorted()
+let oldSizes=[29056393,93248087,94789095,96606300,102283274]
+let predictiveSizes=[19384320,72453193,73656378,73880459,77867229]
+check((transportSizes==oldSizes || transportSizes==predictiveSizes) &&
+      catalog.compactBytes==transportSizes.reduce(0,+) &&
+      catalog.logicalBytes==2394668816,"measured complete shared transport payload")
+print("V15_REGIONAL_TRANSPORT_VERSION PASS predictive=\(transportSizes==predictiveSizes) stored=\(catalog.compactBytes)")
 check(catalog.primaryKeys.count==110,"protected inherited primary ownership")
 let coverage=catalog.coverage()
 check(coverage.statuses.count==2304 && coverage.primary==110,"complete regional review")
