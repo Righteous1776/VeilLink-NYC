@@ -271,7 +271,7 @@ class StorageTests(unittest.TestCase):
 
 def swift_fixture(root):
     root = Path(root)
-    root.mkdir()
+    root.mkdir(parents=True)
     source = fake_source(root/"raw", fixture_pages())
     result = codec.build(source, root/"candidate")
     if not result["packed"]:
