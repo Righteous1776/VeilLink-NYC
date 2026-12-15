@@ -278,6 +278,38 @@ def measurement(wall, floor, half_width, mode, profile):
             "productionAdmitted": False}
 
 
+def blocker_breakdown(wall, parts, floor, half_width):
+    """Counterfactual primitive diagnosis only. A material primitive is not
+    a verified movable door object. Never use this to disable collision.
+    """
+    radius, height, depth = 0.30, 1.80, 0.40
+    profile = (radius, height, depth)
+    whole = measurement(wall, floor, half_width, "all-source-triangles", profile)
+    rows = []
+    for index, part in enumerate(parts):
+        first = part["firstTriangle"]
+        end = first + part["triangles"]
+        single = wall[first:end]
+        blocks, count = blocked_intervals(single, radius, height, -depth, depth)
+        remaining = measurement(wall[:first] + wall[end:], floor, half_width,
+                                "counterfactual-only", profile)
+        rows.append({
+            "primitive": index,
+            "name": part["name"],
+            "material": part["material"],
+            "triangles": part["triangles"],
+            "clippedTriangles": count,
+            "blockedCenterIntervals": blocks,
+            "candidateCountWithoutPrimitive": len(remaining["candidates"]),
+            "supportedCountWithoutPrimitive": remaining["locallySupportedCandidates"],
+            "movableDoorVerified": False,
+        })
+    return {"allSourceFreeCenters": len(whole["candidates"]),
+            "allSourceSupportedCenters": whole["locallySupportedCandidates"],
+            "primitiveDiagnostics": rows,
+            "productionAdmitted": False}
+
+
 def run(archive, output):
     lock = {row["id"]: row for row in json.loads(
         (HERE / "v14-environment-lock.json").read_text())["entries"] if row["lod"] == 0}
@@ -292,7 +324,10 @@ def run(archive, output):
                     rows.append(measurement(models[wall][0], models[floor][0],
                                             half_width, mode, (radius, height, depth)))
         analyses.append({"wall": wall, "floor": floor, "profiles": rows,
-                         "locallySupportedProfiles": sum(r["locallySupportedCandidates"] > 0 for r in rows)})
+                         "geometricallyOpenProfiles": sum(bool(r["candidates"]) for r in rows),
+                         "locallySupportedProfiles": sum(r["locallySupportedCandidates"] > 0 for r in rows),
+                         "blockerBreakdown": blocker_breakdown(models[wall][0], models[wall][1]["parts"],
+                                                               models[floor][0], half_width)})
     result = {"schema": 1, "scope": "source-local aperture and floor-tile review",
               "models": [models[k][1] for k in sorted(models)],
               "analyses": analyses, "productionAdmitted": 0,
@@ -309,6 +344,8 @@ def run(archive, output):
         "models": len(models), "triangles": sum(len(v[0]) for v in models.values()),
         "profiles": sum(len(a["profiles"]) for a in analyses),
         "locallySupportedProfiles": {a["wall"]: a["locallySupportedProfiles"] for a in analyses},
+        "geometricallyOpenProfiles": {a["wall"]: a["geometricallyOpenProfiles"] for a in analyses},
+        "primitiveBreakdown": {a["wall"]: a["blockerBreakdown"] for a in analyses},
         "productionAdmitted": 0, "sha256": sha(encoded)}, sort_keys=True))
 
 
