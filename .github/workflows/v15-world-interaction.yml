@@ -36,16 +36,41 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, pathlib, shutil
+          import hashlib, json, pathlib, shutil, tarfile
           root=pathlib.Path("Build/RetainedWorldResources")
-          paths=[p for p in root.rglob("NativeWorld") if p.is_dir() and p.parent.name.endswith(".app")]
-          assert len(paths)==1, paths
-          source=paths[0]
-          assert (source/"V14Environment/CATALOG.json").is_file()
-          assert not any(p.is_symlink() for p in source.rglob("*"))
+          archive=root/"V8SimulatorApp.tar.gz"
+          assert archive.is_file() and not archive.is_symlink()
           target=pathlib.Path("Build/NativeWorld")
           assert not target.exists()
-          shutil.copytree(source,target)
+          prefix=("VeilLinkNYC.app","NativeWorld")
+          inventory={}
+          total=0
+          with tarfile.open(archive,"r:gz") as tar:
+              for member in tar:
+                  path=pathlib.PurePosixPath(member.name)
+                  parts=path.parts
+                  assert not path.is_absolute() and ".." not in parts
+                  if parts[:2]!=prefix or len(parts)<3:
+                      continue
+                  assert member.isdir() or member.isfile(), member.name
+                  relative=pathlib.Path(*parts[2:])
+                  dest=target/relative
+                  if member.isdir():
+                      dest.mkdir(parents=True,exist_ok=True)
+                      continue
+                  assert relative.as_posix() not in inventory, member.name
+                  assert 0<=member.size<=512*1024*1024, member.name
+                  total+=member.size
+                  assert total<=2*1024*1024*1024
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  with tar.extractfile(member) as source,dest.open("xb") as sink:
+                      shutil.copyfileobj(source,sink,length=1024*1024)
+                  assert dest.stat().st_size==member.size
+                  with dest.open("rb") as stream:
+                      inventory[relative.as_posix()]={"bytes":member.size,"sha256":hashlib.file_digest(stream,"sha256").hexdigest()}
+          assert len(inventory)>10 and "V14Environment/CATALOG.json" in inventory
+          pathlib.Path("Build/WorldInteractionEvidence/resource-inventory.json").write_text(
+              json.dumps({"files":inventory,"bytes":total},sort_keys=True,indent=2)+"\n")
           shutil.rmtree(root)
           PY
       - uses: actions/download-artifact@v4
