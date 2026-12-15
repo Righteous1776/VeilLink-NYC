@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Verify actual tool composition on small non-executable app fixtures."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+def load(name):
+    spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+".py"))
+    mod=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+a=load("v15-audit-app-evidence")
+f=load("test-v15-release-provenance")
+SHA=f.COMMIT
+
+def region_receipt(root):
+    census=a.c.census(root)
+    rows=[dict(path=r["path"],bytes=r["logicalBytes"],sha256=r["sha256"]) for r in census["files"]]
+    return dict(schema="nyc-v15-regional-compact-candidate.v1",
+                status="visual-candidate-not-active",runtimeQualifiedCells=[],
+                actualIPA=False,releaseAccepted=False,memberCount=len(rows),
+                members=rows,candidateBytes=sum(r["bytes"] for r in rows),
+                inventorySHA256=a.pin(rows))
+
+class AppEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.root=Path(self.tmp.name)
+        self.app=f.fixture(self.root/"Fixture.app",platform="iPhoneSimulator")
+        self.region=self.root/"region"
+        self.region.mkdir()
+        (self.region/"mesh.bin").write_bytes(b"terrain"*300)
+        (self.region/"manifest.json").write_text("{}")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_actual_app_and_additive_model(self):
+        receipt=region_receipt(self.region)
+        report,records=a.inspect(self.app,SHA,region=self.region,region_receipt=receipt)
+        self.assertEqual(report["bundlePlatform"],"iPhoneSimulator")
+        self.assertEqual(report["sourceBinding"],"embedded-match")
+        self.assertFalse(report["baseIsCompleteRelease"])
+        self.assertEqual(report["base"]["memberCount"],5)
+        o=report["overlay"]
+        self.assertEqual(o["addedMembers"],2)
+        self.assertEqual(o["memberCount"],7)
+        self.assertEqual(o["baseMembersRemoved"],0)
+        self.assertFalse(o["candidateInstalled"])
+        self.assertFalse(o["releaseAccepted"])
+        # Compare model against an independently copied fixture directory.
+        import shutil
+        copy=self.root/"copy.app"
+        shutil.copytree(self.app,copy)
+        shutil.copytree(self.region,copy/a.REGIONAL)
+        actual=a.c.census(copy,prefix=a.PREFIX)
+        self.assertEqual(actual["modeledZIP"],o["modeledZIP"])
+        self.assertEqual(actual["logicalBytes"],o["logicalBytes"])
+        self.assertFalse((self.app/a.REGIONAL).exists())
+        self.assertEqual(set(records),{"base-size","base-provenance","base-joined","regional-size"})
+
+    def test_exact_existing_path_and_conflicting_payload(self):
+        target=self.app/a.REGIONAL
+        target.mkdir(parents=True)
+        (target/"mesh.bin").write_bytes((self.region/"mesh.bin").read_bytes())
+        report,_=a.inspect(self.app,SHA,region=self.region,region_receipt=region_receipt(self.region))
+        self.assertEqual(report["overlay"]["exactPathMatches"],1)
+        self.assertEqual(report["overlay"]["addedMembers"],1)
+        (target/"mesh.bin").write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError,"replace existing"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=region_receipt(self.region))
+
+    def test_path_collisions(self):
+        base=a.c.census(self.app)
+        region=a.c.census(self.region)
+        source=dict(base)
+        row=dict(base["files"][0])
+        for path in (a.REGIONAL, a.REGIONAL+"/mesh.bin/child", a.REGIONAL+"/MESH.BIN"):
+            source["files"]=base["files"]+[dict(row,path=path)]
+            with self.assertRaises(ValueError):
+                a.overlay_model(source,region)
+        source["files"]=base["files"]+[base["files"][0]]
+        with self.assertRaises(ValueError):
+            a.overlay_model(source,region)
+
+    def test_region_receipt_and_source_binding(self):
+        receipt=region_receipt(self.region)
+        (self.region/"mesh.bin").write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError,"inventory mismatch"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=receipt)
+        with self.assertRaisesRegex(ValueError,"embedded build commit"):
+            a.inspect(self.app,"b"*40)
+        unbound=f.fixture(self.root/"Unbound.app",embedded=None)
+        with self.assertRaisesRegex(ValueError,"actual source binding"):
+            a.inspect(unbound,SHA)
+        with self.assertRaisesRegex(ValueError,"receipt required"):
+            a.inspect(self.app,SHA,region=self.region)
+
+    def test_method_mismatch(self):
+        base=a.c.census(self.app,level=6)
+        other=a.c.census(self.region,level=9)
+        with self.assertRaisesRegex(ValueError,"same ZIP"):
+            a.overlay_model(base,other)
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)
