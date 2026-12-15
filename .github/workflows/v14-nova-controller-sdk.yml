@@ -35,6 +35,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15TrafficSurface.*'
       - 'Apps/NYC-iOS/NativeV8/NYCV8Actors.*'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorSimulation.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15ActorLoadAdmission.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift'
       - 'Engine/Native/World/NYCNativeCore.cpp'
       - 'Engine/Native/Interop/NYCNativeCore.h'
