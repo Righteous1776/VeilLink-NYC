@@ -1,0 +1,21 @@
+name: V15 regional foundation lossless visual indexing (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift'
+      - 'Tests/Native/RegionalFoundationIndexHarness/main.swift'
+      - '.github/workflows/v15-regional-foundation-index.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift Apps/NYC-iOS/NativeV8/NYCV15FlatLayerPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift Tests/Native/RegionalFoundationIndexHarness/main.swift -o /tmp/foundation-index
+          /tmp/foundation-index
