@@ -90,15 +90,17 @@ for n in 1...4{
     precondition(discoveries.observeInterior(inside))
 }
 precondition(discoveries.achievements.contains("Neighborhood explorer"))
-var wrong=inside;wrong.indoors=false
-wrong.indoorDiscovery=V15IndoorDiscovery.market("market-44-0")
-precondition(!discoveries.observeInterior(wrong))
-wrong=inside;wrong.x = .nan
-precondition(!discoveries.observeInterior(wrong))
-wrong=inside;wrong.mode="sedan"
-precondition(!discoveries.observeInterior(wrong))
-wrong=inside;wrong.frame=0
-precondition(!discoveries.observeInterior(wrong))
+// Keep V13VisitSample immutable: these are separate malformed observations,
+// not mutations of a previously qualified frame.
+func invalidInterior(frame:UInt64=1,x:Double=0,mode:String="walk",indoors:Bool=true)->V13VisitSample{
+    .init(epoch:inside.epoch,frame:frame,x:x,z:inside.z,speed:inside.speed,
+          mode:mode,indoors:indoors,pavilionUsed:inside.pavilionUsed,
+          indoorDiscovery:V15IndoorDiscovery.market("market-44-0"))
+}
+for wrong in [invalidInterior(indoors:false),invalidInterior(x:.nan),
+              invalidInterior(mode:"sedan"),invalidInterior(frame:0)]{
+    precondition(!discoveries.observeInterior(wrong))
+}
 let indoorURL=root.appendingPathComponent("indoor.json")
 let indoorStore=V13ProfileStore(url:indoorURL)
 try indoorStore.save(discoveries)
