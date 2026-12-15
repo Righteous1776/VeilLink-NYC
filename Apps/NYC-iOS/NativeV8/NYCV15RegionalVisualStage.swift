@@ -589,6 +589,7 @@ extension V15RegionalCandidateCatalog{
         let reservedBytes:Int
         let retainedBytes:Int
         let componentCount:Int
+        let censusWorkspaceBytes:Int
         var canActivateDefaultWorld:Bool{false}
     }
     /// Use the same serialized worker lane as prepareConnected. Existing
@@ -655,7 +656,8 @@ extension V15RegionalCandidateCatalog{
             // not measured process RSS. A later caller needs separate
             // physics and GPU retirement accounting before publication.
             return .init(cells:cells,visualKeys:batch.keys,reservedBytes:peak,
-                         retainedBytes:reserved-existing,componentCount:census.componentCount)
+                         retainedBytes:reserved-existing,componentCount:census.componentCount,
+                         censusWorkspaceBytes:census.workspaceReservation)
         }
     }
 }
