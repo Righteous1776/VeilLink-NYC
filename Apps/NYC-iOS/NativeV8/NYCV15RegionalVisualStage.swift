@@ -567,3 +567,82 @@ final class V15RegionalCandidateCatalog {
         try queue.sync{try prepare(keys:keys,previous:previous,budget:budget)}
     }
 }
+
+
+/// Bind verified contact candidates to the exact prepared visual batch.
+/// The existing simulation owner still owns terrain precedence, native
+/// installation, revisioned leases, map publication and actor admission.
+/// A failure here returns no partially prepared contact set.
+extension V15RegionalCandidateCatalog{
+    struct ContactCell{
+        let key:Key
+        let road:V15RegionalContactGeometry.Candidate
+        let obstacles:V15RegionalFoundationVisual.ObstacleCandidate
+        var retainedBytes:Int{road.contact.count+obstacles.retainedBytes}
+    }
+    struct ContactBatch{
+        let cells:[ContactCell]
+        let visualKeys:[Key]
+        let reservedBytes:Int
+        let retainedBytes:Int
+        let componentCount:Int
+        var canActivateDefaultWorld:Bool{false}
+    }
+    /// Use the same serialized worker lane as prepareConnected. Existing
+    /// visuals and previously returned candidates must remain charged.
+    func prepareContactCandidates(_ batch:ConnectedBatch,
+                                  existingContactBytes:Int=0,
+                                  budget:Int=S.maximumBudget)throws->ContactBatch{
+        try queue.sync{
+            guard batch.catalog==ObjectIdentifier(self),
+                  batch.completeTerrainEdges,
+                  !batch.keys.isEmpty,
+                  batch.keys.count<=S.BatchPlan.maximumCells,
+                  (1...S.maximumBudget).contains(budget),
+                  (0...budget).contains(existingContactBytes)
+            else{throw Invalid.identity}
+            let base=batch.visual.retainedBytes
+            guard base<=budget-existingContactBytes else{throw Invalid.budget}
+            let existing=base+existingContactBytes
+            var reserved=existing
+            var cells=[ContactCell]()
+            var census=V15RegionalFoundationVisual.ObstacleCensus()
+            for visual in batch.visual.cells{
+                let key=visual.key
+                guard !primaryKeys.contains(key),
+                      let sector=sector(key),let reader=roads[sector],
+                      reader.receipt(key)==visual.roadReceipt,
+                      foundations.receipt(key)==visual.foundationReceipt,
+                      visual.roadReceipt.terrainSHA256==terrain.meshDigest(key),
+                      visual.foundationReceipt.terrainSHA256==terrain.meshDigest(key)
+                else{throw Invalid.identity}
+                let roadCharge=try V15RegionalContactGeometry.reservation(visual.roadReceipt)
+                // Reserve the complete worst-case obstacle workspace before
+                // reading any sidecar. Existing output cannot be evicted
+                // behind its caller's back to make admission succeed.
+                let obstacleCharge=32*1024*1024
+                guard roadCharge<=budget-reserved,
+                      obstacleCharge<=budget-reserved-roadCharge else{throw Invalid.budget}
+                guard let road=try reader.deriveContactCandidate(key,budget:roadCharge),
+                      let obstacles=try foundations.obstacleCandidate(key,budget:obstacleCharge),
+                      road.receipt==visual.roadReceipt,
+                      obstacles.receipt==visual.foundationReceipt,
+                      !road.canInstallNativeContact,!obstacles.canInstallNativeObstacles
+                else{throw Invalid.identity}
+                try census.accept(obstacles)
+                let cell=ContactCell(key:key,road:road,obstacles:obstacles)
+                guard cell.retainedBytes<=roadCharge+obstacleCharge,
+                      cell.retainedBytes<=budget-reserved else{throw Invalid.budget}
+                reserved+=cell.retainedBytes
+                cells.append(cell)
+            }
+            guard cells.map(\.key)==batch.keys,census.cellCount==cells.count
+            else{throw Invalid.identity}
+            // The reservation shown is a conservative admission envelope,
+            // not measured process RSS. A later caller needs separate
+            // physics and GPU retirement accounting before publication.
+            return .init(cells:cells,visualKeys:batch.keys,reservedBytes:reserved,
+                         retainedBytes:reserved-existing,componentCount:census.componentCount)
+        }
+    }
+}
