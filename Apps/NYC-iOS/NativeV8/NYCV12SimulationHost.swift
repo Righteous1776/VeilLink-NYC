@@ -174,7 +174,7 @@ final class V12SimulationHost {
               access.valid,physicsError==nil else{
             owner.suspend();parkingOwner=owner
             fixedVehicleDriver.suspend()
-            model.suspendFixedSceneInput()
+            model.suspendFixedSceneInput(owner:fixedVehicleDriver.drive?.owner)
             model.clearFixedVehicleRequests(scope:epoch)
             parkingCompletions.discardThrough(scope:epoch,frame:frame.tick);return
         }
@@ -198,7 +198,7 @@ final class V12SimulationHost {
         }catch{
             owner.suspend();parkingOwner=owner
             fixedVehicleDriver.suspend()
-            model.suspendFixedSceneInput()
+            model.suspendFixedSceneInput(owner:fixedVehicleDriver.drive?.owner)
             model.clearFixedVehicleRequests(scope:epoch)
             parkingCompletions.discardThrough(scope:epoch,frame:frame.tick)
             model.journal.record("v15Parking","owner rejected scene context: "+String(describing:error))
@@ -378,7 +378,7 @@ final class V12SimulationHost {
         if let freeze=model.journal.freezeRequest(){
             parkingOwner?.suspend()
             fixedVehicleDriver.suspend()
-            model.suspendFixedSceneInput()
+            model.suspendAllExternalSceneInput()
             model.clearFixedVehicleRequests(scope:freeze)
             resetFraction();audioMixer.reset();audioElapsed=0
             audio.setActive(false,epoch:model.journal.scope())
@@ -389,7 +389,7 @@ final class V12SimulationHost {
         let enabled=model.journal.accepts(epoch)
         if ownerEpoch != epoch {
             fixedVehicleDriver.suspend()
-            model.suspendFixedSceneInput()
+            model.suspendAllExternalSceneInput()
             model.clearFixedVehicleRequests(scope:epoch)
             ownerEpoch=epoch;resetFraction();audioMixer.reset();audioElapsed=0
             audio.setActive(false,epoch:epoch)
