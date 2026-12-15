@@ -439,6 +439,31 @@ final class V8StreamPermit {
     func finish(){finished()}
     deinit{released()}
 }
+/// Bounded retry policy: a transient reservation refusal must not cost
+/// six 60 Hz frames for an active cell. Repeated refusal backs off;
+/// optional traffic retains its existing 100 ms interval.
+struct V15StreamRetryPolicy {
+    private(set) var deadline:Double=0
+    private(set) var urgentFailures=0
+    private(set) var urgent=false
+
+    func allows(now:Double,critical:Bool)->Bool{
+        now>=deadline || (critical && !urgent)
+    }
+    mutating func denied(now:Double,critical:Bool){
+        if critical{
+            urgentFailures=min(4,urgentFailures+1)
+            let delay=min(0.1,Double(1 << (urgentFailures-1))/60)
+            deadline=now+delay
+        }else{
+            urgentFailures=0
+            deadline=now+0.1
+        }
+        urgent=critical
+    }
+    mutating func reset(){self=Self()}
+}
+
 final class V8LineStore {
     struct Demand:Equatable {
         let id: V8CellID
@@ -461,10 +486,14 @@ final class V8LineStore {
     private enum Reply {
         case opened(Result<V8LinePack,Error>,V8StreamPermit?)
         case chunk(V8CellID,Result<V8LineChunk,Error>,V8StreamPermit?)
+        case discarded(V8CellID,V8StreamPermit?)
     }
     private let worker = DispatchQueue(label:"nyc.v8.line-io",qos:.userInitiated)
     private let lock = NSLock()
     private var replies = [Reply]()
+    // Same lock as the worker mailbox. A queued read whose demand has
+    // disappeared can release its ticket without touching the pack.
+    private var wantedForIO=Set<V8CellID>()
     private var pack: V8LinePack?
     private var fatal: String?
     private var cache = [V8CellID:V8LineChunk]()
@@ -478,7 +507,7 @@ final class V8LineStore {
     // Warm data is never a render/physics demand and never displaces one.
     private var warmUntil=[V8CellID:Double]()
     private var warmHits:UInt64=0,evictions:UInt64=0,admissionDeferrals:UInt64=0
-    private var retryAt:Double=0
+    private var retry=V15StreamRetryPolicy()
     private let directory:URL
     private let kind:V8PackKind
     private var opening=false
@@ -525,6 +554,13 @@ final class V8LineStore {
     private func enqueue(_ reply: Reply) {
         lock.lock(); replies.append(reply); lock.unlock()
     }
+    private func publishIOInterest(_ ids:Set<V8CellID>){
+        lock.lock();wantedForIO=ids;lock.unlock()
+    }
+    private func stillWanted(_ id:V8CellID)->Bool{
+        lock.lock();defer{lock.unlock()}
+        return wantedForIO.contains(id)
+    }
     private func drain() -> [Reply] {
         lock.lock(); defer { lock.unlock() }
         let result = replies; replies.removeAll(keepingCapacity:true); return result
@@ -535,7 +571,7 @@ final class V8LineStore {
         let warmExpired=warmUntil.values.contains{$0<=now}
         if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,trim==lastTrim,!warmExpired,
            (pack != nil || fatal != nil || opening || now<openRetryAt),
-           (retryAt==0 || now<retryAt) {return previous}
+           (retry.deadline==0 || now<retry.deadline) {return previous}
         lastDemands=demands;lastTrim=trim;lastSnapshot=nil
         let ordered = demands.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
@@ -568,6 +604,7 @@ final class V8LineStore {
                 } else if demand.priority == 1 { pressure = true }
             }
         }
+        publishIOInterest(wanted)
         let renderIDs = Set(sorted.filter{$0.priority <= 2 && wanted.contains($0.id)}.map(\.id))
         // Candidate only: retain recently displaced nonempty chunks for
         // up to two seconds, using no more than 1/8 budget (max 4 MiB/32 cells)
@@ -608,6 +645,7 @@ final class V8LineStore {
         evictions &+= UInt64(priorCount-cache.count)
         failed = failed.filter{wanted.contains($0.key)}
         for reply in incoming {
+            if case .discarded(let id,_) = reply {pending.remove(id);continue}
             if case .chunk(let id,let result,_) = reply {
                 pending.remove(id)
                 guard wanted.contains(id) else { continue }
@@ -627,14 +665,33 @@ final class V8LineStore {
                 // Absence is authenticated by the opened immutable index. Do
                 // not spend an I/O slot opening a file for an empty cell.
                 if !pack.contains(id) {cache[id]=V8LineChunk(id:id,vertices:[]);continue}
-                if pending.count >= maxPending {continue}
-                if now<retryAt{admissionDeferred=true;continue}
+                let critical=demand.priority==1
+                // Leave one queue slot for a new active cell instead of
+                // filling every slot with background visual/predictive reads.
+                let limit=critical ? maxPending:max(1,maxPending-1)
+                if pending.count >= limit {continue}
+                if !retry.allows(now:now,critical:critical){
+                    admissionDeferred=true
+                    if critical{break}
+                    continue
+                }
                 let permit=reserve?(pack.readReservationBytes(id))
                 if reserve != nil && permit==nil {
-                    admissionDeferrals &+= 1;retryAt=now+0.1;admissionDeferred=true;continue
+                    admissionDeferrals &+= 1;retry.denied(now:now,critical:critical)
+                    admissionDeferred=true
+                    // A failed active request must not be overtaken by
+                    // optional allocations in the same reconcile.
+                    if critical{break}
+                    continue
                 }
+                retry.reset()
                 pending.insert(id)
                 worker.async { [weak self,pack,permit] in
+                    guard self?.stillWanted(id)==true else{
+                        permit?.finish()
+                        self?.enqueue(.discarded(id,permit))
+                        return
+                    }
                     let result = Result { try pack.read(id) }
                     permit?.finish()
                     self?.enqueue(.chunk(id,result,permit))
@@ -648,8 +705,8 @@ final class V8LineStore {
             error:fatal ?? (pressure ? "Active world data exceeds preview budget" : nil) ?? failed.values.sorted().first,
             opened:pack != nil,activeReady:activeReady,openFailure:fatal,warmBytes:warmBytes,
             warmHits:warmHits,evictions:evictions,admissionDeferrals:admissionDeferrals)
-        if !admissionDeferred{retryAt=0}
-        // Denied admission invalidates at retryAt even for unchanged demands.
+        if !admissionDeferred{retry.reset()}
+        // Denied admission invalidates at its deadline even for unchanged demands.
         // Pending completion still forces reconcile through incoming replies.
         lastSnapshot=result
         return result
@@ -693,6 +750,49 @@ extension V9VisualCoverage {
         for dx in -r...r {for dz in -r...r {
             result.append(.init(id:V8CellID(x:cx+Int32(dx),z:cz+Int32(dz)),priority:2,rank:dx*dx+dz*dz))
         }}
+        return result
+    }
+}
+
+
+/// Render-owner memoization. The original coverage function depends only
+/// on the exact native demand list, cell coordinates, radius and pressure.
+/// Do not quantize actual geometry, physics, or player/camera coordinates.
+/// One entry per layer bounds memory and preserves original ordering.
+struct V15VisualCoverageCache {
+    enum Layer:Hashable{case mass,ground,street,skyline}
+    private struct Key:Equatable{
+        let near:[V8LineStore.Demand]
+        let x,z:Int32
+        let radius:Int
+        let pressure:UInt32
+    }
+    private struct Entry{
+        let key:Key
+        let demands:[V8LineStore.Demand]
+    }
+    private var entries=[Layer:Entry]()
+    private(set) var hits:UInt64=0
+    private(set) var rebuilds:UInt64=0
+
+    mutating func demands(layer:Layer,near:[V8LineStore.Demand],
+                          x:Double,z:Double,radius:Int,pressure:UInt32)->[V8LineStore.Demand]{
+        let skyline=layer == .skyline
+        guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{
+            entries.removeValue(forKey:layer)
+            return skyline ? V9VisualCoverage.skyline(x:x,z:z,pressure:pressure):near
+        }
+        let width=skyline ? 256.0:64.0
+        let key=Key(near:skyline ? []:near,x:Int32(floor(x/width)),
+                    z:Int32(floor(z/width)),radius:skyline ? 0:radius,pressure:pressure)
+        if let entry=entries[layer],entry.key==key{
+            hits &+= 1
+            return entry.demands
+        }
+        let result=skyline ? V9VisualCoverage.skyline(x:x,z:z,pressure:pressure):
+            V9VisualCoverage.demands(near:near,x:x,z:z,radius:radius,pressure:pressure)
+        entries[layer]=Entry(key:key,demands:result)
+        rebuilds &+= 1
         return result
     }
 }

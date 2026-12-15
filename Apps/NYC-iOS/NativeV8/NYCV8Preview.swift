@@ -3327,6 +3327,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var memoryPolicy=V10MemoryPolicy()
     private var loadPolicy=V13LoadPolicy()
     private var lastAdmissions=4
+    private var visualCoverage=V15VisualCoverageCache()
     private var retryRenderAt:Double=0
     private var lastStartupBlockLog:Double = -100
     // Rate-limited, session-scoped diagnostics before a command exists.
@@ -4112,14 +4113,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let demands = frame.tiles.map {
             V8LineStore.Demand(id:V8CellID(x:$0.x,z:$0.z),priority:$0.state)
         }
-        let massDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 12:10):(expandedCache ? 10:9),pressure:pressureLevel)
-        let groundDemands=V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 10:8):(expandedCache ? 9:7),pressure:pressureLevel)
+        let massDemands=visualCoverage.demands(layer:.mass,near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 12:10):(expandedCache ? 10:9),pressure:pressureLevel)
+        let groundDemands=visualCoverage.demands(layer:.ground,near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 10:8):(expandedCache ? 9:7),pressure:pressureLevel)
         let snapshot = lineStore.reconcile(massDemands,trim:trimmed)
         let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed)
         let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
-        let skyline=skylineStore.reconcile(V9VisualCoverage.skyline(x:stats.x,z:stats.z,pressure:pressureLevel),trim:trimmed)
+        let skyline=skylineStore.reconcile(visualCoverage.demands(layer:.skyline,near:[],x:stats.x,z:stats.z,radius:0,pressure:pressureLevel),trim:trimmed)
         let skylineVisible=Set(skyline.chunks.map(\.id))
-        let street=streetStore.reconcile(V9VisualCoverage.demands(near:demands,x:stats.x,z:stats.z,radius:expandedCache ? 6:4,pressure:pressureLevel),trim:trimmed)
+        let street=streetStore.reconcile(visualCoverage.demands(layer:.street,near:demands,x:stats.x,z:stats.z,radius:expandedCache ? 6:4,pressure:pressureLevel),trim:trimmed)
         let streetIDs=Set(street.chunks.map(\.id))
         streetBuffers=streetBuffers.filter{streetIDs.contains($0.key)}
         let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))

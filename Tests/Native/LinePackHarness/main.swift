@@ -95,15 +95,18 @@ let retryStore=V8LineStore(directory:root,reserve:{bytes in
     if bytes>0{reads+=1;if reads==1{return nil}}
     return V8StreamPermit(finished:{},released:{})
 })
-var retry=retryStore.reconcile([demand],trim:false)
+var retryNow=ProcessInfo.processInfo.systemUptime
+var retry=retryStore.reconcile([demand],trim:false,now:retryNow)
 for _ in 0..<200 where retry.admissionDeferrals==0{
-    Thread.sleep(forTimeInterval:0.001);retry=retryStore.reconcile([demand],trim:false)
+    Thread.sleep(forTimeInterval:0.001);retryNow=ProcessInfo.processInfo.systemUptime
+    retry=retryStore.reconcile([demand],trim:false,now:retryNow)
 }
 precondition(retry.admissionDeferrals==1 && reads==1 && !retry.activeReady)
-let retryNow=ProcessInfo.processInfo.systemUptime
 for _ in 0..<20{_=retryStore.reconcile([demand],trim:false,now:retryNow)}
 precondition(reads==1)
-retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.2)
+retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.010)
+precondition(reads==1)
+retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.017)
 precondition(reads==2)
 for _ in 0..<200 where !retry.activeReady{
     Thread.sleep(forTimeInterval:0.01);retry=retryStore.reconcile([demand],trim:false,now:retryNow+0.2)
@@ -125,3 +128,58 @@ let directExpired=warmStore.reconcile([demand],trim:false,now:directNow+2.1)
 precondition(!directExpired.activeReady && directExpired.pending==1 && directExpired.warmBytes==0)
 precondition(directExpired.warmHits==directWarm.warmHits && directExpired.evictions>=directWarm.evictions+1)
 print("V13 PERF10 direct reactivation after warm TTL: no expired reuse PASS")
+
+
+// Deterministic policy: active requests bypass an optional cooldown,
+// but repeated active denial is rate limited and capped at 100 ms.
+do{
+    var policy=V15StreamRetryPolicy()
+    policy.denied(now:10,critical:false)
+    precondition(!policy.allows(now:10.01,critical:false))
+    precondition(policy.allows(now:10.01,critical:true))
+    var now=10.01
+    for interval in [1.0/60,2.0/60,4.0/60,0.1,0.1]{
+        policy.denied(now:now,critical:true)
+        precondition(abs(policy.deadline-now-interval)<1e-10)
+        precondition(!policy.allows(now:now+interval/2,critical:true))
+        precondition(!policy.allows(now:now+interval/2,critical:false))
+        now=policy.deadline
+        precondition(policy.allows(now:now,critical:true))
+    }
+    policy.reset()
+    precondition(policy.deadline==0 && policy.urgentFailures==0)
+}
+
+// Compare exact ordered results (not sets) at cell and pressure boundaries,
+// varying input order and priority. Four memo entries are independent.
+do{
+    var cache=V15VisualCoverageCache()
+    let near=[V8LineStore.Demand(id:.init(x:-1,z:0),priority:1),
+              .init(id:.init(x:0,z:0),priority:3,rank:7)]
+    let layers:[V15VisualCoverageCache.Layer]=[.mass,.ground,.street,.skyline]
+    for layer in layers{
+        let expected=layer == .skyline ? V9VisualCoverage.skyline(x:-1,z:1,pressure:0):
+            V9VisualCoverage.demands(near:near,x:-1,z:1,radius:9,pressure:0)
+        precondition(cache.demands(layer:layer,near:near,x:-1,z:1,radius:9,pressure:0)==expected)
+        for _ in 0..<120{
+            precondition(cache.demands(layer:layer,near:near,x:-2,z:2,radius:9,pressure:0)==expected)
+        }
+    }
+    precondition(cache.hits==480 && cache.rebuilds==4)
+    for pressure in [UInt32(0),1,2,3]{
+        for radius in [4,6,9,12]{
+            for x in [-256.01,-256,-64.01,-64,-0.01,0,63.99,64,255.99,256]{
+                for layer in layers{
+                    let input=pressure==1 ? Array(near.reversed()):near
+                    let actual=cache.demands(layer:layer,near:input,x:x,z:-x,radius:radius,pressure:pressure)
+                    let expected=layer == .skyline ? V9VisualCoverage.skyline(x:x,z:-x,pressure:pressure):
+                        V9VisualCoverage.demands(near:input,x:x,z:-x,radius:radius,pressure:pressure)
+                    precondition(actual==expected)
+                }
+            }
+        }
+    }
+    precondition(cache.demands(layer:.mass,near:near,x:.nan,z:0,radius:9,pressure:0)==near)
+    precondition(cache.demands(layer:.skyline,near:near,x:.infinity,z:0,radius:0,pressure:0).isEmpty)
+}
+print("V15 STREAM fast retry and exact visual coverage memoization PASS")
