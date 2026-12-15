@@ -36,6 +36,8 @@ ENTRY = struct.Struct("<QQIIII")
 PAGE = struct.Struct("<8siiIIII")
 RAW, DEFLATE, TRANSPOSE = range(3)
 MAX_PAGE = 32 + 16000 * 76
+MAX_TERRAIN_PAGE = 8 * 1024 * 1024
+TERRAIN_HEADER = struct.Struct("<8siiII")
 MAX_PAGES = 576 * 17
 MAX_LOGICAL = 640 * 1024 * 1024
 MAX_MANIFEST = 16 * 1024 * 1024
@@ -108,7 +110,7 @@ def integer(value, low, high, label):
 
 
 def read_exact(stream, count):
-    need(0 < count <= max(MAX_PAGE, MAX_PAGES * ENTRY.size, HEADER.size),
+    need(0 < count <= max(MAX_TERRAIN_PAGE, MAX_PAGES * ENTRY.size, HEADER.size),
          "bounded read")
     data = stream.read(count)
     need(len(data) == count, "truncated read")
@@ -121,7 +123,7 @@ def deflate(data):
 
 
 def inflate(data, expected):
-    need(0 < len(data) < expected <= MAX_PAGE, "compressed extent")
+    need(0 < len(data) < expected <= MAX_TERRAIN_PAGE, "compressed extent")
     decoder = zlib.decompressobj(-15)
     output = decoder.decompress(data, expected + 1)
     need(len(output) == expected and decoder.eof and
@@ -162,6 +164,20 @@ class Source:
     @property
     def digest(self):
         return sha(self.manifest)
+
+    @property
+    def payload_name(self):
+        return "pages.bin"
+
+    @property
+    def metadata(self):
+        return (("regional-face-pages.json", self.manifest),
+                ("verification.json", self.verification),
+                ("materials.json", self.materials))
+
+    @property
+    def checksum_name(self):
+        return "regional-face-pages.sha256"
 
 
 def open_source(root, sector, pin=None):
@@ -245,13 +261,31 @@ def regions(n, k):
         start = end
 
 
+def layout(data):
+    """Return the exact unchanged header and record arrays for either ABI."""
+    need(len(data) >= TERRAIN_HEADER.size, "page header")
+    if data[:8] == b"NYCFC001":
+        need(len(data) >= PAGE.size, "road header")
+        _, _, _, _, n, k, reserved = PAGE.unpack_from(data)
+        need(reserved == 0 and 1 <= n <= 16000 and
+             1 <= k <= min(48000, 3*n) and len(data) == 32+20*k+16*n,
+             "road transpose extent")
+        return PAGE.size, list(regions(n, k))
+    if data[:8] == b"NYCADP01":
+        _, _, _, vertices, triangles = TERRAIN_HEADER.unpack_from(data)
+        need(1 <= vertices <= 393216 and 1 <= triangles <= 131072 and
+             len(data) == 24+12*(vertices+triangles) <= MAX_TERRAIN_PAGE,
+             "terrain transpose extent")
+        split = 24 + 12*vertices
+        return 24, [(24, split, vertices, 12),
+                    (split, len(data), triangles, 12)]
+    raise ValueError("unknown page ABI")
+
+
 def transpose(data):
-    magic, _, _, _, n, k, reserved = PAGE.unpack_from(data)
-    need(magic == b"NYCFC001" and reserved == 0 and 1 <= n <= 16000 and
-         1 <= k <= min(48000, 3 * n) and len(data) == 32 + 20*k + 16*n,
-         "transpose page extent")
-    result = bytearray(data[:PAGE.size])
-    for start, end, count, stride in regions(n, k):
+    header, arrays = layout(data)
+    result = bytearray(data[:header])
+    for start, end, count, stride in arrays:
         section = data[start:end]
         for field in range(stride):
             plane = section[field::stride]
@@ -262,14 +296,10 @@ def transpose(data):
 
 def untranspose(data):
     # Independent inverse: place one plane into its exact original stride.
-    need(len(data) >= PAGE.size, "inverse header")
-    magic, _, _, _, n, k, reserved = PAGE.unpack_from(data)
-    need(magic == b"NYCFC001" and reserved == 0 and 1 <= n <= 16000 and
-         1 <= k <= min(48000, 3*n) and len(data) == 32+20*k+16*n,
-         "inverse extent")
+    header, arrays = layout(data)
     result = bytearray(len(data))
-    result[:PAGE.size] = data[:PAGE.size]
-    for start, end, count, stride in regions(n, k):
+    result[:header] = data[:header]
+    for start, end, count, stride in arrays:
         for field in range(stride):
             first = start + field * count
             result[start+field:end:stride] = data[first:first+count]
@@ -362,15 +392,13 @@ def zip_payload(path):
 
 def verify(source, candidate):
     candidate = Path(candidate)
-    for name, expected in (("regional-face-pages.json", source.manifest),
-                           ("verification.json", source.verification),
-                           ("materials.json", source.materials)):
+    for name, expected in source.metadata:
         need(bounded(candidate / name, len(expected)) == expected,
              "candidate changed pinned metadata: " + name)
-    reader = Reader(candidate / "pages.bin", source)
+    reader = Reader(candidate / source.payload_name, source)
     original_hash, replay_hash = hashlib.sha256(), hashlib.sha256()
     modes = Counter()
-    with (source.root / "pages.bin").open("rb") as original, \
+    with (source.root / source.payload_name).open("rb") as original, \
             reader.path.open("rb") as encoded:
         for p in source.pages:
             raw = read_exact(original, p.size)
@@ -399,15 +427,13 @@ def build(source, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         stage = Path(tmp) / "candidate"
         stage.mkdir()
-        for name, data in (("regional-face-pages.json", source.manifest),
-                           ("verification.json", source.verification),
-                           ("materials.json", source.materials)):
+        for name, data in source.metadata:
             (stage / name).write_bytes(data)
-        (stage / "regional-face-pages.sha256").write_text(source.digest + "\n")
-        encoded = stage / "pages.bin"
+        (stage / source.checksum_name).write_text(source.digest + "\n")
+        encoded = stage / source.payload_name
         table = []
         cursor = HEADER.size + len(source.pages)*ENTRY.size
-        with (source.root / "pages.bin").open("rb") as original, encoded.open("wb") as out:
+        with (source.root / source.payload_name).open("rb") as original, encoded.open("wb") as out:
             out.write(HEADER.pack(MAGIC, source.size, len(source.pages), ENTRY.size,
                                   bytes.fromhex(source.digest), 0))
             out.write(bytes(len(source.pages)*ENTRY.size))
@@ -425,9 +451,9 @@ def build(source, destination):
             for row in table:
                 out.write(row.encode())
         if cursor >= source.size:
-            shutil.copyfile(source.root / "pages.bin", encoded)
+            shutil.copyfile(source.root / source.payload_name, encoded)
         receipt = verify(source, stage)
-        old_zip = zip_payload(source.root / "pages.bin")
+        old_zip = zip_payload(source.root / source.payload_name)
         new_zip = zip_payload(encoded)
         # Both measurements matter: an inner codec can shrink disk size
         # while making the outer distribution archive larger.
@@ -451,10 +477,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("sector", choices=sorted(PINS))
+    parser.add_argument("sector", choices=sorted(PINS) + ["terrain"])
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    source = open_source(args.source, args.sector)
+    if args.sector == "terrain":
+        from v15_regional_terrain_storage import open_terrain
+        source = open_terrain(args.source)
+    else:
+        source = open_source(args.source, args.sector)
     report = verify(source, args.destination) if args.verify_only else build(
         source, args.destination)
     print(json.dumps(report, sort_keys=True), flush=True)
