@@ -128,7 +128,8 @@ check(pack.keys==[key] && pack.triangleCount==1,"inventory")
 trace("obstacle reservation begin")
 guard let obstacleRequest=try pack.obstacleRequestReservation(for:key) else{fatalError("missing obstacle reservation")}
 trace("obstacle reservation passed")
-check(obstacleRequest==r.requestBytes+65536+16,
+check(obstacleRequest==r.requestBytes+65536+16 &&
+      obstacleRequest<=Pack.maximumObstacleReservation,
       "exact manifest-derived obstacle reservation")
 trace("obstacle candidate decode begin")
 let obstacleResult:Pack.ObstacleCandidate?

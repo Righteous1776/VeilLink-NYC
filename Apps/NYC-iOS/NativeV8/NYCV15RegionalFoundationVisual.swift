@@ -228,6 +228,7 @@ extension V15RegionalFoundationVisual{
         }
         var canInstallNativeObstacles:Bool{false}
     }
+    static let maximumObstacleReservation=32*1024*1024
     enum ObstacleError:Error,Equatable{case identity,extent,geometry,budget,conflict}
     static func obstacleReservation(_ receipt:Receipt,ground:Int,air:Int,groups:Int)throws->Int{
         guard (0...8000).contains(ground),(ground...8000).contains(air),
@@ -291,7 +292,7 @@ extension V15RegionalFoundationVisual{
         guard let row=rows[key],let expected=receipts[key] else{return nil}
         let required=try Self.obstacleReservation(expected,ground:row.groundIDs.count,
             air:row.airIDs.count,groups:row.groupIDs.count)
-        guard budget>=required,budget<=32*1024*1024 else{throw ObstacleError.budget}
+        guard budget>=required,budget<=maximumObstacleReservation else{throw ObstacleError.budget}
         let url=root.appendingPathComponent("Cells",isDirectory:true).appendingPathComponent(row.file)
         let raw=try Self.read(url,limit:Self.maximumPayload,exact:row.bytes)
         guard verify(raw,row.sha256) else{throw Invalid.digest}

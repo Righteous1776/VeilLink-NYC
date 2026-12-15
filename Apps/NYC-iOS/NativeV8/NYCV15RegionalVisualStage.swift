@@ -624,6 +624,8 @@ extension V15RegionalCandidateCatalog{
                 guard let obstacleCharge=try foundations.obstacleRequestReservation(for:key) else{
                     throw Invalid.identity
                 }
+                guard obstacleCharge<=V15RegionalFoundationVisual.maximumObstacleReservation
+                else{throw Invalid.budget}
                 // Both reservations come from authenticated page and sidecar
                 // counts. No blanket 32 MB guess and no uncharged decode.
 
