@@ -270,3 +270,101 @@ struct V15ContinuousEntranceRegistry{
         }
     }
 }
+
+
+/// Read-only movement admission for the existing simulation step. A closed
+/// or unready doorway is not equivalent to there being no doorway.
+enum V15EntranceDecision:Equatable{
+    enum Hold:Equatable{
+        case invalidStep,unregisteredDomain,ambiguousThreshold
+        case missingReadiness,contactOrGeometry,ownerRejected
+    }
+    case stay
+    case hold(Hold)
+    case transfer(V15EntranceTransfer)
+}
+struct V15EntranceMovementReview{
+    let decision:V15EntranceDecision
+    let door:V15ContinuousEntrance?
+    let readiness:V15EntranceReadiness?
+}
+extension V15ContinuousEntranceRegistry{
+    /// Detect a doorway in the swept corridor, independently of its
+    /// readiness. Never select a farther loaded doorway when the closer
+    /// crossing is blocked. The registry is not a wall-collision substitute.
+    func review(step:V15EntranceWalkStep,receipts:[V15EntranceReadiness],now:Double,
+                clear:(V15EntrancePoint,Int,Double,Double)->Bool)->V15EntranceMovementReview{
+        func hold(_ reason:V15EntranceDecision.Hold)->V15EntranceMovementReview{
+            .init(decision:.hold(reason),door:nil,readiness:nil)
+        }
+        guard step.valid,step.world==world,step.revision==revision,
+              now.isFinite,now>=0,receipts.count<=Self.maximum
+        else{return hold(.invalidStep)}
+        // A domain may have many doorways; all of them must share the
+        // same frame. A registration conflict cannot be resolved by order.
+        guard let firstID=byDomain[step.domain]?.first,
+              let first=byID[firstID],let frame=first.frame(domain:step.domain)
+        else{return hold(.unregisteredDomain)}
+        let before=step.previous.world(in:frame)
+        let after=step.current.world(in:frame)
+        guard before.valid,after.valid,
+              before.position.distance(after.position)<=step.seconds*10+0.02
+        else{return hold(.invalidStep)}
+        let candidates=nearby(domain:step.domain,worldPosition:before.position,radius:16)
+        var crossing=[V15ContinuousEntrance]()
+        for door in candidates{
+            guard door.frame(domain:step.domain)==frame else{return hold(.invalidStep)}
+            let a=door.side(before.position),b=door.side(after.position)
+            let entering=step.domain==door.exterior
+            guard entering ? (a<=0 && b>0):(a>=0 && b<0),
+                  abs(b-a)>0.000001 else{continue}
+            let t = -a/(b-a)
+            let hit=door.threshold.local(before.position.interpolate(after.position,t))
+            // Include a footprint that overlaps the opening, even when
+            // it cannot actually fit. Do not treat the frame as passable.
+            if abs(hit.x)<=door.width/2+step.radius,
+               hit.y>=(-step.bodyHeight),hit.y<=door.height{
+                crossing.append(door)
+            }
+        }
+        guard !crossing.isEmpty else{
+            return .init(decision:.stay,door:nil,readiness:nil)
+        }
+        guard crossing.count==1,let door=crossing.first else{
+            return hold(.ambiguousThreshold)
+        }
+        let evidence=receipts.filter{$0.entrance==door.id}
+        guard evidence.count==1,let receipt=evidence.first,
+              receipt.matches(door,epoch:step.epoch,tick:step.tick,now:now)
+        else{return .init(decision:.hold(.missingReadiness),door:door,readiness:nil)}
+        guard let transfer=V15EntranceCrossing.prepare(door:door,step:step,
+            readiness:receipt,now:now,clear:clear)
+        else{return .init(decision:.hold(.contactOrGeometry),door:door,readiness:receipt)}
+        return .init(decision:.transfer(transfer),door:door,readiness:receipt)
+    }
+}
+/// Single simulation-owned entrance coordinator. The input step is a
+/// proposal from native walking, not an already committed teleport.
+/// On hold, retain the previous committed pose; on stay, continue the
+/// ordinary native movement pipeline. On transfer, the existing owner
+/// commits the same world pose in the new local frame exactly once.
+struct V15EntranceMovementAdmission{
+    private var gate=V15EntranceTransferGate()
+    mutating func retire(through scope:UInt64){gate.retire(through:scope)}
+    mutating func advance(registry:V15ContinuousEntranceRegistry,
+                          step:V15EntranceWalkStep,receipts:[V15EntranceReadiness],
+                          currentDomain:String,currentWorldPose:V15EntrancePose,now:Double,
+                          clear:(V15EntrancePoint,Int,Double,Double)->Bool,
+                          commit:(V15EntranceTransfer)->Bool)->V15EntranceDecision{
+        guard currentDomain==step.domain else{return .hold(.invalidStep)}
+        let review=registry.review(step:step,receipts:receipts,now:now,clear:clear)
+        guard case .transfer(let proposed)=review.decision,
+              let door=review.door,let receipt=review.readiness
+        else{return review.decision}
+        guard gate.admit(door:door,step:step,readiness:receipt,
+                         currentDomain:currentDomain,currentWorldPose:currentWorldPose,
+                         now:now,clear:clear,commit:commit)
+        else{return .hold(.ownerRejected)}
+        return .transfer(proposed)
+    }
+}
