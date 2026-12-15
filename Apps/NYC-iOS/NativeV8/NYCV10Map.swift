@@ -87,6 +87,10 @@ final class V10OfflineMap:ObservableObject {
         liveTransit.current(at:ProcessInfo.processInfo.systemUptime)
     }
 
+    func currentTransitHistory(matching sample:V15TransitObservation?)->[V15TransitHistory.Sample]{
+        liveTransit.history.current(at:ProcessInfo.processInfo.systemUptime,matching:sample)
+    }
+
     func startJourney(_ plan:V15JourneyPlan){
         guard journeyProgress==nil,plan.valid,let transitGuide else{return}
         let proposed=V15JourneyProgress(plan:plan)
@@ -910,9 +914,11 @@ struct V10FullMap:View{
                     }
                 }.padding(8).background(.black.opacity(0.8)).buttonStyle(V10HUDButtonStyle()).padding()
                 if let target=journeyDestination,let guide=map.transitGuide,controllerMissionIndex==nil{
+                    let transit=map.currentTransit()
                     V15JourneyPanel(guide:guide,pose:pose,destination:target,language:language,
                         street:{map.street(.init(x:$0.x,z:$0.y))},
-                        observation:map.currentTransit(),progress:map.journeyProgress,error:map.journeyError,
+                        observation:transit,transitHistory:map.currentTransitHistory(matching:transit),
+                        progress:map.journeyProgress,error:map.journeyError,
                         start:{map.startJourney($0)},confirm:{map.confirmJourney()},cancel:{map.cancelJourney()},
                         preview:{plan in
                             journeyPreview=plan
