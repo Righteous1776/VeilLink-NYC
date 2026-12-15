@@ -2,11 +2,12 @@ import XCTest
 
 final class V15CityActivityUITests:XCTestCase{
     override func setUpWithError()throws{continueAfterFailure=false}
-    private func launch(_ id:String,reduced:Bool=false,exhausted:Bool=false)->XCUIApplication{
+    private func launch(_ id:String,reduced:Bool=false,exhausted:Bool=false,statusFixture:Bool=false)->XCUIApplication{
         let app=XCUIApplication()
         app.launchArguments=["--nyc-v15-activity-ui-test",id]
         if reduced{app.launchArguments.append("--nyc-v15-activity-ui-reduced")}
         if exhausted{app.launchArguments.append("--nyc-v15-activity-ui-exhausted")}
+        if statusFixture{app.launchArguments.append("--nyc-v15-activity-ui-status")}
         app.launch()
         XCTAssertTrue(app.staticTexts["nyc.fixture.state"].waitForExistence(timeout:20))
         return app
@@ -144,6 +145,56 @@ final class V15CityActivityUITests:XCTestCase{
         evidence.name="HP restored while city progress and wallet retained"
         evidence.lifetime = .keepAlways
         add(evidence)
+    }
+
+    func testQualifiedStatusNoticePauseAndDurableProfile(){
+        let id=UUID().uuidString
+        var app=launch(id,statusFixture:true)
+        let unchanged="route=idle paused=false credits=0 visits=0 records=0 completed=0"
+        state(app,unchanged)
+        hp(app,100)
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,100)
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.pause")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,100)
+        tap(app,"nyc.fixture.status.pause")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,100)
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.unknown")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,100)
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,95)
+        state(app,unchanged)
+        let notice=app.descendants(matching:.any)["nyc.v15.play.feedback"]
+        XCTAssertTrue(notice.waitForExistence(timeout:10))
+        let report=XCTAttachment(screenshot:app.screenshot())
+        report.name="Game-only status update on actual CityPlay HUD"
+        report.lifetime = .keepAlways
+        add(report)
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,95)
+        tap(app,"nyc.fixture.status.epoch")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,95)
+        app.terminate()
+        app=launch(id,statusFixture:true)
+        hp(app,95)
+        state(app,unchanged)
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,95)
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.clear")
+        tap(app,"nyc.fixture.status.blocked")
+        hp(app,90)
+        state(app,unchanged)
     }
 
 }

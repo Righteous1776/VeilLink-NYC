@@ -695,9 +695,14 @@ struct V15PlayFeedbackHUD:View{
     let feedback:V15PlayFeedback
     let now:Double
     let chinese:Bool
+    private var isStatusChange:Bool{
+        if case .gameStatusChanged=feedback.event{return true}
+        return false
+    }
     var body:some View{
         HStack(spacing:7){
-            Image(systemName:"checkmark.circle.fill").foregroundColor(.mint)
+            Image(systemName:isStatusChange ? "exclamationmark.circle.fill":"checkmark.circle.fill")
+                .foregroundColor(isStatusChange ? .yellow:.mint)
             Text(V15PlayCopy.event(feedback.event,chinese:chinese))
                 .font(.caption2.bold()).lineLimit(2)
         }
