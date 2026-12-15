@@ -422,8 +422,12 @@ extension V15RegionalFoundationVisual{
         fileprivate let rows:[Key:SemanticRow]
         let revision:String
         let totals:[String:Int]
+        /// Conservative retained metadata charge, not allocator RSS. JSON
+        /// decoding itself is outside the regional transaction.
+        let residentReservation:Int
         fileprivate init(owner:ObjectIdentifier,rows:[Key:SemanticRow],revision:String,totals:[String:Int]){
             self.owner=owner;self.rows=rows;self.revision=revision;self.totals=totals
+            residentReservation=65536+rows.count*2048+rows.values.reduce(0){$0+$1.runs.count*96}
         }
         var keys:[Key]{rows.keys.sorted{($0.x,$0.z)<($1.x,$1.z)}}
         var canActivateDefaultWorld:Bool{false}
@@ -501,6 +505,10 @@ extension V15RegionalFoundationVisual{
     }
     /// Account for original visual read/decode, bounded class buffers,
     /// projected coordinates and group identifiers. No measured RSS claim.
+    func semanticResidentReservation(_ catalog:SemanticCatalog)throws->Int{
+        guard catalog.owner==ObjectIdentifier(self) else{throw Invalid.identity}
+        return catalog.residentReservation
+    }
     func platformReservation(_ key:Key,catalog:SemanticCatalog)throws->Int?{
         guard catalog.owner==ObjectIdentifier(self) else{throw Invalid.identity}
         guard let row=catalog.rows[key],let receipt=receipts[key] else{return nil}

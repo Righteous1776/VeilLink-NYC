@@ -586,8 +586,10 @@ extension V15RegionalCandidateCatalog{
         let terrainReservation:Int
         let roadReservation:Int
         let obstacleReservation:Int
-        var retainedBytes:Int{terrain.contact.count+road.contact.count+obstacles.retainedBytes}
-        var stagingReservation:Int{terrainReservation+roadReservation+obstacleReservation}
+        let platform:V15RegionalFoundationVisual.PlatformCandidate?
+        let platformReservation:Int
+        var retainedBytes:Int{terrain.contact.count+road.contact.count+obstacles.retainedBytes+(platform?.retainedBytes ?? 0)}
+        var stagingReservation:Int{terrainReservation+roadReservation+obstacleReservation+platformReservation}
     }
     struct ContactBatch{
         let cells:[ContactCell]
@@ -596,6 +598,11 @@ extension V15RegionalCandidateCatalog{
         let retainedBytes:Int
         let componentCount:Int
         let censusWorkspaceBytes:Int
+        let semanticResidentBytes:Int
+        let semanticRevision:String?
+        var platformTriangles:Int{cells.reduce(0){$0+($1.platform?.padTriangles ?? 0)}}
+        var totalCandidateTriangles:Int{totalGroundTriangles+platformTriangles}
+        var padPrecedenceQualified:Bool{false}
         var terrainTriangles:Int{cells.reduce(0){$0+$1.terrain.triangles}}
         var roadContactTriangles:Int{cells.reduce(0){$0+$1.road.contactTriangles}}
         var totalGroundTriangles:Int{terrainTriangles+roadContactTriangles}
@@ -605,6 +612,7 @@ extension V15RegionalCandidateCatalog{
     /// visuals and previously returned candidates must remain charged.
     func prepareContactCandidates(_ batch:ConnectedBatch,
                                   existingContactBytes:Int=0,
+                                  semantics:V15RegionalFoundationVisual.SemanticCatalog?=nil,
                                   budget:Int=S.maximumBudget)throws->ContactBatch{
         try queue.sync{
             guard batch.catalog==ObjectIdentifier(self),
@@ -620,7 +628,9 @@ extension V15RegionalCandidateCatalog{
             else{throw Invalid.budget}
             let base=currentVisual+priorVisual
             guard base<=budget-existingContactBytes else{throw Invalid.budget}
-            let existing=base+existingContactBytes
+            let semanticCharge=try semantics.map{try foundations.semanticResidentReservation($0)} ?? 0
+            guard semanticCharge<=budget-base-existingContactBytes else{throw Invalid.budget}
+            let existing=base+existingContactBytes+semanticCharge
             var reserved=existing,peak=existing
             var cells=[ContactCell]()
             var census=V15RegionalFoundationVisual.ObstacleCensus()
@@ -647,13 +657,20 @@ extension V15RegionalCandidateCatalog{
                 // Both reservations come from authenticated page and sidecar
                 // counts. No blanket 32 MB guess and no uncharged decode.
 
+                let platformCharge:Int
+                if let semantics{
+                    guard let needed=try foundations.platformReservation(key,catalog:semantics)
+                    else{throw Invalid.identity}
+                    platformCharge=needed
+                }else{platformCharge=0}
                 let censusCharge=census.workspaceReservation
                 guard terrainCharge<=budget-reserved,
                       roadCharge<=budget-reserved-terrainCharge,
                       obstacleCharge<=budget-reserved-terrainCharge-roadCharge,
-                      censusCharge<=budget-reserved-terrainCharge-roadCharge-obstacleCharge
+                      platformCharge<=budget-reserved-terrainCharge-roadCharge-obstacleCharge,
+                      censusCharge<=budget-reserved-terrainCharge-roadCharge-obstacleCharge-platformCharge
                 else{throw Invalid.budget}
-                peak=max(peak,reserved+censusCharge+terrainCharge+roadCharge+obstacleCharge)
+                peak=max(peak,reserved+censusCharge+terrainCharge+roadCharge+obstacleCharge+platformCharge)
                 let terrain=try V15RegionalContactGeometry.projectTerrain(visual.terrain)
                 guard terrain.key==key,terrain.sourceTileSHA256==visual.terrain.sourceTileSHA256,
                       terrain.triangles+visual.roadReceipt.contactCandidates<=131072 else{
@@ -665,10 +682,21 @@ extension V15RegionalCandidateCatalog{
                       obstacles.receipt==visual.foundationReceipt,
                       !road.canInstallNativeContact,!obstacles.canInstallNativeObstacles
                 else{throw Invalid.identity}
+                let platform:V15RegionalFoundationVisual.PlatformCandidate?
+                if let semantics{
+                    guard let value=try foundations.platformCandidate(key,catalog:semantics,budget:platformCharge),
+                          value.receipt==visual.foundationReceipt,
+                          value.sourceSemanticSHA256==semantics.revision,
+                          value.positions.count==value.padTriangles*36,
+                          value.padTriangles<=131072-terrain.triangles-road.contactTriangles,
+                          !value.canInstallNativeContact,!value.padPrecedenceQualified
+                    else{throw Invalid.identity}
+                    platform=value
+                }else{platform=nil}
                 try census.accept(obstacles)
                 let cell=ContactCell(key:key,terrain:terrain,road:road,obstacles:obstacles,
                     terrainReservation:terrainCharge,roadReservation:roadCharge,
-                    obstacleReservation:obstacleCharge)
+                    obstacleReservation:obstacleCharge,platform:platform,platformReservation:platformCharge)
                 guard cell.retainedBytes<=cell.stagingReservation,
                       cell.retainedBytes<=budget-reserved else{throw Invalid.budget}
                 reserved+=cell.retainedBytes
@@ -684,7 +712,8 @@ extension V15RegionalCandidateCatalog{
             // physics and GPU retirement accounting before publication.
             return .init(cells:cells,visualKeys:batch.keys,reservedBytes:peak,
                          retainedBytes:reserved-existing,componentCount:census.componentCount,
-                         censusWorkspaceBytes:census.workspaceReservation)
+                         censusWorkspaceBytes:census.workspaceReservation,
+                         semanticResidentBytes:semanticCharge,semanticRevision:semantics?.revision)
         }
     }
 }

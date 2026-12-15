@@ -302,7 +302,11 @@ print("V15_REGIONAL_CONTACT_CANDIDATE PASS cells=\(merged.keys.count) contact=\(
 
 let contactBatch=try catalog.prepareContactCandidates(merged,budget:cap)
 check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.keys.count &&
-      !contactBatch.canActivateDefaultWorld,"joint visual/contact candidate identity")
+      contactBatch.semanticRevision==nil && contactBatch.semanticResidentBytes==0 &&
+      contactBatch.platformTriangles==0 && contactBatch.totalCandidateTriangles==contactBatch.totalGroundTriangles &&
+      contactBatch.cells.allSatisfy({$0.platform==nil && $0.platformReservation==0}) &&
+      !contactBatch.padPrecedenceQualified && !contactBatch.canActivateDefaultWorld,
+      "joint visual/contact candidate identity and legacy scope")
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
       contactBatch.cells.allSatisfy({$0.stagingReservation==$0.terrainReservation+$0.roadReservation+$0.obstacleReservation &&
           $0.terrain.contact.count==$0.terrain.triangles*36 &&
