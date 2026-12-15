@@ -702,19 +702,19 @@ struct V15RailWorldService {
     /// epoch rotation. This is not a new route, train or saved player.
     /// The main-world owner must provide fresh coverage at the same
     /// revision and explicitly attest that this service generation is
-    /// the one already owned by that lane. Attached riders require
-    /// local coverage; remote authority never moves their pose.
+    /// the one already owned by that lane. An attached rider's mobility
+    /// lease is epoch-bound, so this standalone operation is forbidden
+    /// until a joint player/service migration exists.
     @discardableResult
     mutating func rebindEpoch(from previous:UInt64,to next:UInt64,frame:UInt64,
                              coverage:V15RailWorldCoverage?,
                              remote:V15RailRemoteCoverage?,
                              playerAttached:Bool)->Bool {
-        guard previous>0,previous==lastEpoch,next>previous,frame>0 else { return false }
+        guard previous>0,previous==lastEpoch,next>previous,frame>0,!playerAttached else { return false }
         let ready=V15RailServiceCoverage(inventory:inventory,identity:identity,
             epoch:next,frame:frame,local:coverage,remote:remote,playerAttached:playerAttached)
         let classification=ready.classify(from:runtime.offset-runtime.profile.span,to:runtime.offset)
-        guard classification != .held,
-              !playerAttached || classification == .local else { return false }
+        guard classification != .held else { return false }
         // Deliberately preserve runtime including its fractional fixed
         // step remainder. No simulated seconds elapse on an epoch change.
         lastEpoch=next
