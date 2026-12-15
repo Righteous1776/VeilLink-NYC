@@ -320,7 +320,7 @@ final class V12ActorSimulation {
     }
     var presentation:V12ActorPresentation {
         // One actor tick of presentation latency, no extrapolation into traffic.
-        let a=max(0,min(1,actorAccumulator/0.1))
+        let a=actorClock.presentationFraction
         let smooth=pedestrianPoses.map{p -> V12PedestrianPose in
             guard let old=previousPedestrians[p.id],hypot(p.x-old.x,p.z-old.z)<=0.35 else{return p}
             let delta=atan2(sin(p.heading-old.heading),cos(p.heading-old.heading))
@@ -338,7 +338,7 @@ final class V12ActorSimulation {
                 visible.append(pose);used.insert(r.id)
             }
         }
-        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:elapsed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:localCivilianSnapshot())
+        return .init(traffic:poses,pedestrians:visible,signals:signalPoses,busDoors:busDoors,busIndicators:busIndicators,elapsed:actorClock.committed,fleetEnabled:fleetEnabled,roadFamilies:roadFamilies,simulatedStops:simulatedStops,transitVehicles:transitVehicles,civilian:localCivilianSnapshot())
     }
     private var cachedCivilianSnapshot:V15CivilianLocalSnapshot?
     private var civilianLastKey:V12PedestrianSimulation.CivilianSnapshotKey?
@@ -444,10 +444,9 @@ final class V12ActorSimulation {
         assets?.pedestrians?.passengerCurbCandidates(doorX:pose.doorX,doorZ:pose.doorZ) ?? []
     }
     private var signalBuffer=[NYCTrafficSignalPose](repeating:NYCTrafficSignalPose(),count:Int(NYC_TRAFFIC_SIGNAL_CAPACITY))
-    private var elapsed:Double=0
+    private var actorClock=V15ActorQuantumClock()
     private var poses:[NYCTrafficPose]=[]
     private var copyBuffer=[NYCTrafficPose](repeating:NYCTrafficPose(),count:Int(NYC_TRAFFIC_CAPACITY))
-    private var actorAccumulator=0.0
     private var observations:[V12EntityObservation]=[]
     private(set) var revision:UInt64=0
     private(set) var simulationMS:Double=0
@@ -458,7 +457,7 @@ final class V12ActorSimulation {
     private(set) var recoveredActorStalls:UInt64=0
     private(set) var preLeaseRetirements:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
-    func resetFraction(){actorAccumulator=0;previousPedestrians.removeAll(keepingCapacity:true)}
+    func resetFraction(){actorClock.resetFraction();previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
     private(set) var dynamicVehicles:[NYCObstacle]=[]
     private var roadFamilies:[UInt32:UInt32]=[:]
@@ -512,7 +511,7 @@ final class V12ActorSimulation {
         let tripCount=words.withUnsafeMutableBufferPointer{Int(nyc_traffic_capture_trips(core.traffic,$0.baseAddress,UInt32($0.count)))}
         guard tripCount>=3 else{return nil}
         traffic.tripWords=Array(words.prefix(tripCount))
-        let value=V12ActorCheckpoint(traffic:traffic,pedestrians:core.pedestrians?.capture(),elapsed:elapsed)
+        let value=V12ActorCheckpoint(traffic:traffic,pedestrians:core.pedestrians?.capture(),elapsed:actorClock.committed)
         return value.valid ? value:nil
     }
     private func restore(_ saved:V12ActorCheckpoint,core:V12ActorCore)->Bool{
@@ -539,8 +538,7 @@ final class V12ActorSimulation {
             }
         }
         if let p=saved.pedestrians { _ = core.pedestrians?.restore(p) }
-        elapsed=saved.elapsed;actorAccumulator=0
-        return true
+        return actorClock.restore(saved.elapsed)
     }
     func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,populationRain:Double=0,parkedRoads:[V12ParkedSedan]=[],parkedVehicles:[V13ParkedVehicle]=[]) -> [V12EntityObservation] {
         requestAssets(now:ProcessInfo.processInfo.systemUptime)
@@ -575,16 +573,13 @@ final class V12ActorSimulation {
         }
         guard let assets else { return [] }
         observer = .init(stats.x,stats.z)
-        let quantum=0.1
-        let admitted=dt.isFinite ? max(0,min(dt,quantum)):0
-        elapsed+=admitted;actorAccumulator+=admitted
+        let quantum=V15ActorQuantumClock.quantum
+        let shouldStep=actorClock.offer(dt)
         nyc_traffic_set_target(assets.traffic,target)
-        let shouldStep=actorAccumulator>=quantum-1e-10
         guard shouldStep || restored else{skippedFrames &+= 1;return observations}
         let start=ProcessInfo.processInfo.systemUptime
         var stepped=false
         if shouldStep {
-            actorAccumulator=max(0,actorAccumulator-quantum)
             var obstacles=[NYCDynamicCircle]()
             if playerRadius>0 {obstacles.append(.init(x:Float(stats.x),z:Float(stats.z),radius:Float(playerRadius)))}
             for parked in parkedRoads where parked.valid{obstacles.append(.init(x:Float(parked.x),z:Float(parked.z),radius:Float(parked.radius)))}
@@ -609,6 +604,7 @@ final class V12ActorSimulation {
                 let parkedObstacles=obstacles.dropFirst(playerRadius>0 ? 1:0).map{V13PedestrianObstacle(x:Double($0.x),z:Double($0.z),radius:Double($0.radius))}
                 assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,rain:populationRain,parkedObstacles:parkedObstacles,reserveCrossing:entry)
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
+                _=actorClock.resolve(accepted:true)
                 stepped=true
                 if consecutiveActorRejects>0{recoveredActorStalls &+= 1;consecutiveActorRejects=0}
                 if error?.hasPrefix("Traffic snapshot rejected:")==true {error=nil}
@@ -616,7 +612,8 @@ final class V12ActorSimulation {
                 rejectedActorTicks &+= 1;consecutiveActorRejects &+= 1
                 // Do not accumulate presentation time for rejected simulation
                 // quanta; do not replay stale backlog after a recovery.
-                elapsed=max(0,elapsed-quantum)
+                _=actorClock.resolve(accepted:false)
+                previousPedestrians.removeAll(keepingCapacity:true)
                 // Distinguish input validation from lease conflicts; do not
                 // silently discard active crossings or advance either population.
                 error=accepted == 0 ? "Traffic snapshot rejected: obstacles count=\(obstacles.count)" :

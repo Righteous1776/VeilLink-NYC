@@ -977,3 +977,39 @@ do{
     precondition(!owner.expectSimulation(now:1))
 }
 print("V15_STARTUP_PUBLICATION PASS paused_completion=true both_resume_orders=true terminal_discard=true retirement_timer_admission=true")
+
+
+// Commit time is independent of presentation remainder, pause and rejected
+// leases. Repeated partial updates must never invent checkpoint progress.
+do{
+    var clock=V15ActorQuantumClock()
+    precondition(!clock.offer(.nan) && !clock.offer(-1))
+    precondition(!clock.offer(0.06))
+    precondition(clock.committed==0 && clock.fraction==0.06)
+    clock.resetFraction()
+    precondition(clock.committed==0 && clock.fraction==0 && clock.presentationFraction==1)
+    precondition(clock.offer(0.1))
+    precondition(!clock.offer(0.1) && clock.awaitingResult)
+    precondition(clock.resolve(accepted:true) && clock.committed==0.1)
+    precondition(!clock.resolve(accepted:true))
+    precondition(!clock.offer(0.05))
+    precondition(clock.committed==0.1 && abs(clock.presentationFraction-0.5)<1e-10)
+    precondition(clock.offer(0.1))
+    precondition(clock.resolve(accepted:false) && clock.committed==0.1)
+    precondition(clock.fraction==0 && clock.presentationFraction==1)
+    for _ in 0..<100{
+        precondition(clock.offer(0.1))
+        precondition(clock.resolve(accepted:false))
+    }
+    precondition(clock.committed==0.1)
+    precondition(clock.restore(123.456))
+    precondition(!clock.restore(.infinity) && clock.committed==123.456)
+    for _ in 0..<6000{
+        if clock.offer(1.0/60){precondition(clock.resolve(accepted:true))}
+    }
+    precondition(abs(clock.committed-223.456)<1e-7 && clock.fraction<1e-7)
+    precondition(!clock.offer(0.02))
+    clock.resetFraction()
+    precondition(abs(clock.committed-223.456)<1e-7 && clock.fraction==0)
+}
+print("V15_ACTOR_COMMITTED_CLOCK PASS partial_pause=true rejected_quantum=true legacy_restore=true 60hz_replay=true")

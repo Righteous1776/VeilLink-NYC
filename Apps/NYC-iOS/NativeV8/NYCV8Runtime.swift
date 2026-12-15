@@ -593,6 +593,41 @@ struct V15StartupPublication<Value>{
     mutating func cancel(){pending=nil}
 }
 
+/// Actor time is committed only when the pedestrian/traffic owner accepts
+/// a complete 100 ms quantum. A save never includes an unexecuted fraction.
+struct V15ActorQuantumClock{
+    static let quantum=0.1
+    private(set) var committed=0.0
+    private(set) var fraction=0.0
+    private(set) var awaitingResult=false
+    private var held=true
+    var presentationFraction:Double{held ? 1:max(0,min(1,fraction/Self.quantum))}
+    mutating func offer(_ dt:Double)->Bool{
+        guard !awaitingResult,dt.isFinite,dt>0 else{return false}
+        fraction+=min(dt,Self.quantum)
+        guard fraction>=Self.quantum-1e-10 else{return false}
+        fraction=max(0,fraction-Self.quantum)
+        awaitingResult=true
+        return true
+    }
+    @discardableResult mutating func resolve(accepted:Bool)->Bool{
+        guard awaitingResult else{return false}
+        awaitingResult=false
+        if accepted{committed+=Self.quantum;held=false}
+        else{fraction=0;held=true}
+        return true
+    }
+    mutating func resetFraction(){
+        fraction=0;awaitingResult=false;held=true
+    }
+    @discardableResult mutating func restore(_ elapsed:Double)->Bool{
+        guard elapsed.isFinite,(0...31_622_400).contains(elapsed) else{return false}
+        // Preserve valid legacy checkpoint elapsed exactly; do not rewrite
+        // historical saves or derive time from an unrelated traffic counter.
+        committed=elapsed;resetFraction();return true
+    }
+}
+
 // Time spent in background or large timer gaps cannot consume the deadline.
 // The timeout is a recoverable diagnostic gate, not evidence of rendering.
 struct V8StartupWatchdog {
