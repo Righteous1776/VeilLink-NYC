@@ -21,9 +21,9 @@ struct V15PedestrianTickReservations {
         let actor:UInt32
         let start,end:SIMD2<Double>
         var valid:Bool{
-            actor>0 && [start.x,start.y,end.x,end.y].allSatisfy{
+            actor>0 && [start.x,start.y,end.x,end.y].allSatisfy({
                 $0.isFinite && abs($0)<=1_000_000
-            } && hypot(end.x-start.x,end.y-start.y)<=V15PedestrianTickReservations.maximumMove
+            }) && hypot(end.x-start.x,end.y-start.y)<=V15PedestrianTickReservations.maximumMove
         }
     }
 
@@ -79,7 +79,7 @@ struct V15PedestrianTickReservations {
         let center=Cell(candidate.start)
         for x in (center.x-1)...(center.x+1){
             for z in (center.z-1)...(center.z+1){
-                for actor in cells[Cell(x:x,z:z)] ?? [] where actor != candidate.actor{
+                for actor in (cells[Cell(x:x,z:z)] ?? []).sorted() where actor != candidate.actor{
                     guard let existing=moves[actor] else{continue}
                     checks &+= 1
                     if conflicting(candidate,existing){
