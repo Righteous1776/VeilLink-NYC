@@ -26,3 +26,23 @@ The fixed implementation checklist is unchanged at 6/10 (60%); no new whole mile
 ## 2026-12-15 resource reader continuation
 
 Implementation remains 6/10 (60%) and independently verified milestones 6/10 (60%). Regional lossless face packs and portable reader already passed. Real-face workflow 49313508359 failed before execution because the container default sh does not support pipefail; explicit Bash correction 570929ea is merged. The primary surface simulator 49313508333 failed during archive inventory before Xcode or Metal execution. Current retained metadata lists the original world but does not list original street audio artifact 16065880122 in run 47828924921. Exact archive identity remains mandatory; diagnostic preflight records missing/expired/mismatched receipts rather than substituting unverified resources. New visual-only regional foundation reader b8c6d73 and all-real-cell reader regression do not constitute world composition, indoor expansion, collision installation or a new milestone. No IPA.
+
+
+## 2026-12-15 — finer progress resolution (not a changed release gate)
+
+Owner requested measurable increments inside the remaining large milestones. The six completed ten-point rows and four incomplete rows retain their original weights. For engineering accounting only, split row 07's ten points into ten one-point deliverables; credit each on successful scoped evidence, not merely a commit. This is an explicit refinement of the equal-weight scheme, not a claim of elapsed or remaining time.
+
+| 07 subtask | Evidence at start of this turn | Evidence now |
+|---|---|---|
+| Terrain native read | PASS portable reader 49301658701 | PASS |
+| Road native page read | PASS 49309947705 | PASS |
+| Road lossless pack and independent byte replay | PASS 49311826960 | PASS |
+| Foundation native visual read | PASS 49426647812 | PASS |
+| Actual foundation full-cell native readback | Pending | PASS 49426894186 |
+| Foundation native lossless visual indexing | Open | PASS 49427443219 |
+| Actual regional Metal frame with terrain, road and building inputs | Open | Open |
+| Regional render-layer ownership/composition | Open | Open |
+| Unified physical contact and source/map parity | Open | Open |
+| Continuous installed regional traversal and return | Open | Open |
+
+Refined verified implementation coverage at turn start: 64/100; current: 66/100. The original whole-milestone completion remains 6/10 (60%). New real foundation evidence: 1771 cells, 1889963 faces (205052 building, 1684911 pad), 90718224 visual bytes, largest single request 603976 bytes. This validates the visual source reader, not active world admission. Native Development Checks 49426894201 succeeded. Indexing keeps exact original corner bytes, chooses 16- or 32-bit index width by unique vertex count, and falls back to raw bytes under budget or when no reduction is possible. No IPA.
