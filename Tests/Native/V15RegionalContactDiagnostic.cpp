@@ -15,9 +15,9 @@
 #include <utility>
 #include <vector>
 
-// Isolated road-only native ABI diagnostic. The current engine selects
-// highest surveyed support; a full terrain/pad precedence contract is
-// explicitly outside this test. No live-world transfer or user save.
+// Isolated base-terrain plus road native ABI diagnostic. The engine
+// selects the highest surveyed support across these two original layers.
+// Pad/raised-context precedence remains outside this test. No live world.
 namespace {
 using World=std::unique_ptr<NYCWorld,decltype(&nyc_world_destroy)>;
 using Key=std::pair<int32_t,int32_t>;
@@ -34,7 +34,7 @@ struct Reader{
         bytes.resize(size_t(length));
         f.seekg(0);
         require(bool(f.read(reinterpret_cast<char*>(bytes.data()),length)),"read input");
-        const std::array<uint8_t,8> magic={'N','Y','C','R','C','D','0','1'};
+        const std::array<uint8_t,8> magic={'N','Y','C','R','C','D','0','2'};
         require(std::equal(magic.begin(),magic.end(),bytes.begin()),"input ABI");
         offset=8;
     }
@@ -55,6 +55,7 @@ struct GroundBox{uint32_t id;NYCObstacle value;};
 struct AirBox{uint32_t id;NYCAirObstacle value;};
 struct Cell{
     Key key;
+    uint32_t terrainTriangles=0,roadTriangles=0;
     std::vector<NYCGroundTriangle> triangles;
     std::vector<GroundBox> boxes;
     std::vector<AirBox> air;
@@ -84,10 +85,14 @@ std::vector<Cell> load(const std::filesystem::path& path){
         c.key={std::bit_cast<int32_t>(r.word()),std::bit_cast<int32_t>(r.word())};
         require(c.key.first>=-24&&c.key.first<24&&c.key.second>=-24&&c.key.second<24&&
                 keys.insert(c.key).second,"cell identity");
-        const auto n=r.word(),g=r.word(),a=r.word();
-        require(n>0&&n<=131072&&g<=a&&a<=8000,"native cell bounds");
-        c.triangles.reserve(n);
-        for(uint32_t j=0;j<n;++j){
+        c.terrainTriangles=r.word();
+        c.roadTriangles=r.word();
+        const auto g=r.word(),a=r.word();
+        const uint64_t n=uint64_t(c.terrainTriangles)+c.roadTriangles;
+        require(c.terrainTriangles>0&&c.roadTriangles>0&&n<=131072&&g<=a&&a<=8000,
+                "native terrain/road cell bounds");
+        c.triangles.reserve(size_t(n));
+        for(uint64_t j=0;j<n;++j){
             NYCGroundTriangle t{r.number(),r.number(),r.number(),r.number(),r.number(),
                 r.number(),r.number(),r.number(),r.number()};
             require(contains(c,t.ax,t.az)&&contains(c,t.bx,t.bz)&&contains(c,t.cx,t.cz),"original coordinate bounds");
@@ -204,20 +209,21 @@ void invalidReplacement(NYCWorld* w,const Cell& c){
 bool run(const std::vector<Cell>& cells){
     auto staging=world(),target=world();
     uint64_t bytes=0;
-    size_t triangles=0,accepted=0;
+    size_t triangles=0,terrainTriangles=0,roadTriangles=0,accepted=0;
     for(const auto& c:cells){
         // Some producer triangles may lose upward winding after the
         // original Float32 world translation. Record rejection; never
         // repair coordinates or silently drop original triangles.
         if(!install(staging.get(),c)){
             require(!receipt(staging.get(),c.key).present,"partial rejected native cell");
-            std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC HOLD reason=native_geometry_or_bin_bounds roadOnly=true\n";
+            std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC HOLD reason=native_geometry_or_bin_bounds terrainAndRoad=true\n";
             return false;
         }
         const auto r=receipt(staging.get(),c.key);
         require(r.present&&r.groundCount==c.triangles.size(),"native capacity receipt");
         require(!receipt(target.get(),c.key).present,"staging mutated target");
-        bytes+=capacity(r);triangles+=c.triangles.size();++accepted;
+        bytes+=capacity(r);triangles+=c.triangles.size();
+        terrainTriangles+=c.terrainTriangles;roadTriangles+=c.roadTriangles;++accepted;
         invalidReplacement(staging.get(),c);
     }
     require(accepted==2&&bytes<=64u*1024u*1024u,"native diagnostic capacity");
@@ -244,9 +250,10 @@ bool run(const std::vector<Cell>& cells){
         nyc_world_remove_physics_cell(target.get(),c.key.first,c.key.second);
         require(!receipt(target.get(),c.key).present,"retired native cell");
     }
-    std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC PASS cells=2 triangles="<<triangles
+    std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC PASS cells=2 terrainTriangles="<<terrainTriangles
+             <<" roadTriangles="<<roadTriangles<<" totalGroundTriangles="<<triangles
              <<" nativeBytes="<<bytes<<" knownProbes="<<total.known<<" missingProbes="<<total.missing
-             <<" maxHeightDelta="<<total.delta<<" roadOnly=true defaultActivation=false\n";
+             <<" maxHeightDelta="<<total.delta<<" terrainAndRoad=true padPrecedence=false defaultActivation=false\n";
     return true;
 }
 }
