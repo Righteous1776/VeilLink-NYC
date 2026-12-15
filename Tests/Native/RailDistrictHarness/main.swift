@@ -443,3 +443,115 @@ do {
     check(train.phase == .dwelling && train.nextStop==1,"qualified layer resumes to next fictional station")
     print("V15_RAIL_WORLD_REGISTRATION PASS spans=\(inventory.spans.count) memberships=\(inventory.memberships.count) samples=\(samples) syntheticOnly=true")
 }
+
+
+// Independent service clock and continuous pose transfer. Synthetic
+// geometry and receipts; no claim of a live main-world station.
+do {
+    let revision=String(repeating:"c",count:64)
+    let reg=V15RailWorldRegistration(worldRevision:revision,routeID:district.route.id,
+        routeRevision:district.route.revision,origin:.init(x:128,y:8,z:-64),yaw:0.71)
+    let inventory=try V15RailWorldInventory(district:district,registration:reg)
+    let all=inventory.memberships
+    var service=try V15RailWorldService(identity:"fictional-service-01",district:district,inventory:inventory)
+    func proof(_ frame:UInt64,visual:Set<V15RailWorldMembership>?=nil,
+               contact:Set<V15RailWorldMembership>?=nil,epoch:UInt64=7)->V15RailWorldCoverage {
+        .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
+              epoch:epoch,frame:frame,visual:visual ?? all,contact:contact ?? all)
+    }
+    check(service.presentation()==nil,"unstarted service has no qualified presentation")
+    check(service.advance(epoch:7,frame:1,seconds:0.1,coverage:proof(1),paused:false),"owner service frame")
+    let initial=service.presentation()!
+    check(initial.identity=="fictional-service-01" && initial.doorsOpen && initial.tick==6,"independent service frame")
+    check(!service.advance(epoch:7,frame:1,seconds:0.1,coverage:proof(1),paused:false),"duplicate frame rejected")
+    check(service.presentation()==initial,"duplicate has no side effect")
+    check(!service.advance(epoch:8,frame:2,seconds:0.1,coverage:proof(2,epoch:8),paused:false),"world epoch mismatch")
+    check(service.presentation()==initial,"epoch mismatch atomic")
+    let car=initial.car(0)!
+    let portal=V15RailCabinPortal(id:"original-door-0",car:0,side:1,plane:1.2,
+                                  longitudinal:0,halfWidth:0.5,floor:0.7,headroom:2)
+    check(portal.valid,"authored fictional aperture")
+    func access(_ frame:V15RailWorldServiceFrame,visual:Bool=true,platform:Bool=true,
+                cabin:Bool=true,door:Bool=true,clear:Bool=true,serial:UInt64?=nil,
+                id:String="fictional-service-01")->V15RailCabinAccessEvidence {
+        .init(worldRevision:revision,service:id,portal:portal.id,epoch:frame.epoch,
+              frame:serial ?? frame.frame,station:frame.station,car:0,visualReady:visual,
+              platformContact:platform,cabinContact:cabin,doorOpen:door,passageClear:clear)
+    }
+    let outside=V15RailPoint(x:1.5,y:0.7,z:0)
+    let inside=V15RailPoint(x:0.95,y:0.7,z:0.1)
+    let before=car.world(outside)!,after=car.world(inside)!
+    check(car.local(before)!.distance(outside)<1e-8,"world cabin inverse")
+    let evidence=access(initial)
+    let boarding=V15RailWalkThrough.board(from:before,to:after,service:initial,portal:portal,evidence:evidence)!
+    check(boarding.before == .world(before) && boarding.worldAfter==after,"ordinary movement endpoint preserved")
+    check(boarding.after.world(in:initial)!.distance(after)<1e-8,"no seat snap")
+    check(abs(car.local(boarding.threshold)!.x-portal.plane)<1e-8,"exact doorway crossing")
+    check(boarding.worldBefore.distance(boarding.worldAfter)<0.75,"bounded movement")
+    for invalid in [access(initial,visual:false),access(initial,platform:false),
+                    access(initial,cabin:false),access(initial,door:false),
+                    access(initial,clear:false),access(initial,serial:2),
+                    access(initial,id:"another-service")] {
+        check(V15RailWalkThrough.board(from:before,to:after,service:initial,portal:portal,evidence:invalid)==nil,
+              "reject missing or mismatched evidence")
+    }
+    let wallOutside=car.world(.init(x:1.5,y:0.7,z:2))!
+    let wallInside=car.world(.init(x:0.95,y:0.7,z:2))!
+    check(V15RailWalkThrough.board(from:wallOutside,to:wallInside,service:initial,portal:portal,evidence:evidence)==nil,
+          "wall is not doorway")
+    check(V15RailWalkThrough.board(from:after,to:before,service:initial,portal:portal,evidence:evidence)==nil,
+          "wrong movement direction")
+    check(V15RailWalkThrough.board(from:before,to:before,service:initial,portal:portal,evidence:evidence)==nil,
+          "standing nearby never boards")
+    let distant=car.world(.init(x:3,y:0.7,z:0))!
+    check(V15RailWalkThrough.board(from:distant,to:after,service:initial,portal:portal,evidence:evidence)==nil,
+          "no teleport displacement")
+    let highOutside=car.world(.init(x:1.5,y:2,z:0))!
+    let highInside=car.world(.init(x:0.95,y:2,z:0))!
+    check(V15RailWalkThrough.board(from:highOutside,to:highInside,service:initial,portal:portal,evidence:evidence)==nil,
+          "no wrong floor")
+    check(service.advance(epoch:7,frame:2,seconds:0,coverage:nil,paused:false),"missing frame consumed")
+    check(service.presentation()==nil,"no stale presentation on missing coverage")
+    check(service.advance(epoch:7,frame:3,seconds:0.1,coverage:proof(3),paused:true),"paused frame")
+    check(service.presentation()!.tick==initial.tick && !service.presentation()!.doorsOpen,"pause closes access without movement")
+    var frame:UInt64=4
+    var observedMovement=false
+    var observedElevated=false
+    var comparisons=0
+    while frame<20000 {
+        check(service.advance(epoch:7,frame:frame,seconds:0.1,coverage:proof(frame),paused:false),"independent simulation")
+        let current=service.presentation()!
+        check(current.identity==initial.identity && current.epoch==initial.epoch,"stable service identity")
+        let pose=boarding.after.world(in:current)!
+        let currentCar=current.car(0)!
+        check(currentCar.local(pose)!.distance(inside)<1e-8,"local passenger coordinate retained")
+        if current.speed>0 {
+            observedMovement=true
+            check(!current.doorsOpen,"moving service cannot authorize doorway")
+            check(V15RailWalkThrough.exit(from:boarding.after,to:outside,service:current,
+                 portal:portal,evidence:access(current))==nil,"no exit during travel")
+        }
+        if abs(currentCar.pitch)>0.01 { observedElevated=true }
+        for point in [inside,outside,V15RailPoint(x:-0.25,y:1.25,z:-4)] {
+            check(currentCar.local(currentCar.world(point)!)!.distance(point)<1e-8,"pitch and yaw inverse")
+            comparisons+=1
+        }
+        if current.station==1 && current.doorsOpen { break }
+        frame+=1
+    }
+    check(observedMovement && observedElevated,"train moves without passenger control and changes elevation")
+    let arrival=service.presentation()!
+    check(arrival.station==1 && arrival.doorsOpen,"independent service arrives")
+    check(boarding.after.world(in:arrival)!.distance(after)>100,"same passenger travels with train")
+    let exit=V15RailWalkThrough.exit(from:boarding.after,to:outside,service:arrival,
+                                   portal:portal,evidence:access(arrival))!
+    check(exit.before==boarding.after && exit.worldAfter==arrival.car(0)!.world(outside)!,
+          "continuous exit onto current platform")
+    check(exit.after == .world(exit.worldAfter) && exit.worldBefore.distance(exit.worldAfter)<0.75,
+          "no remote exit spawn")
+    check(V15RailWalkThrough.exit(from:.cabin(service:"other",car:0,local:inside),to:outside,
+          service:arrival,portal:portal,evidence:access(arrival))==nil,"wrong passenger owner")
+    check(V15RailWalkThrough.exit(from:boarding.after,to:outside,service:arrival,
+          portal:portal,evidence:evidence)==nil,"old boarding evidence cannot authorize exit")
+    print("V15_RAIL_WORLD_PASSENGER PASS poseComparisons=\(comparisons) independentService=true syntheticOnly=true")
+}
