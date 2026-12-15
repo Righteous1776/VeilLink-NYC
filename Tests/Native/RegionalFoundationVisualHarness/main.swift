@@ -131,7 +131,15 @@ trace("obstacle reservation passed")
 check(obstacleRequest==r.requestBytes+65536+MemoryLayout<Int>.stride,
       "exact manifest-derived obstacle reservation")
 trace("obstacle candidate decode begin")
-guard let emptyObstacle=try pack.obstacleCandidate(key,budget:obstacleRequest) else{
+let obstacleResult:Pack.ObstacleCandidate?
+do{
+    obstacleResult=try pack.obstacleCandidate(key,budget:obstacleRequest)
+}catch{
+    trace("obstacle candidate threw: \\(error)")
+    throw error
+}
+guard let emptyObstacle=obstacleResult else{
+    trace("obstacle candidate returned nil")
     fatalError("missing empty obstacle candidate")
 }
 trace("obstacle candidate decode passed")
