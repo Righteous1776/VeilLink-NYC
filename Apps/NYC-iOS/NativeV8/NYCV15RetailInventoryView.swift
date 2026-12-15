@@ -55,6 +55,7 @@ struct V15RetailInventoryView:View{
                 V15RetailHistoryView(receipts:account.receipts,catalog:catalog,chinese:chinese)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyc.v15.retail.inventory")
     }
 }
