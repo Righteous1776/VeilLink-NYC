@@ -1,0 +1,103 @@
+name: V15 lossless regional page storage (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_regional_page_storage.py'
+      - 'Tools/WorldCompiler/test_v15_regional_page_storage.py'
+      - 'Tests/Native/RegionalPageStorageHarness/main.swift'
+      - '.github/workflows/v15-regional-page-storage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python independent storage regression
+        run: python3 Tools/WorldCompiler/test_v15_regional_page_storage.py
+      - name: Generate cross-language fixtures
+        run: python3 Tools/WorldCompiler/test_v15_regional_page_storage.py --swift-fixture Build/PageFixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-page-transport-fixture
+          path: Build/PageFixture
+          if-no-files-found: error
+          retention-days: 14
+  native:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-page-transport-fixture
+          path: Build/PageFixture
+      - name: Native reader table, raw and transpose validation
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Tests/Native/RegionalPageStorageHarness/main.swift -o /tmp/nyc-page-storage
+          /tmp/nyc-page-storage Build/PageFixture
+  apple:
+    needs: fixtures
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-page-transport-fixture
+          path: Build/PageFixture
+      - name: Apple Compression exact cross-language transport
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Tests/Native/RegionalPageStorageHarness/main.swift -o /tmp/nyc-page-storage
+          /tmp/nyc-page-storage Build/PageFixture
+  measured:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-face-${{ matrix.sector }}
+          run-id: 49311826960
+          github-token: ${{ github.token }}
+          path: Build/RegionalFace
+      - name: Measure retained sector, replay every page and compare outer ZIP
+        run: |
+          python3 Tools/WorldCompiler/v15_regional_page_storage.py Build/RegionalFace Build/RegionalPageCandidate ${{ matrix.sector }}
+          python3 Tools/WorldCompiler/v15_regional_page_storage.py Build/RegionalFace Build/RegionalPageCandidate ${{ matrix.sector }} --verify-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-page-storage-evidence-${{ matrix.sector }}
+          path: Build/RegionalPageCandidate/storage-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Select only actual outer-archive improvements for retention
+        id: selection
+        run: |
+          python3 - <<'PY'
+          import json,os
+          with open("Build/RegionalPageCandidate/storage-receipt.json") as stream:
+              report=json.load(stream)
+          improved=report["archiveImproved"] and report["packed"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as output:
+              output.write("improved="+str(improved).lower()+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: steps.selection.outputs.improved == 'true'
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          path: Build/RegionalPageCandidate
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
