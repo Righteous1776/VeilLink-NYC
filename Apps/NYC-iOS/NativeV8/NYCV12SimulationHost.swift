@@ -633,7 +633,11 @@ final class V12SimulationHost {
             var anchor=NYCPlayerMotion(mode:2,heading:-Double(yaw),speed:0,altitude:0,verticalSpeed:0,
                 walkDistance:walk.distance,lean:0,wheel:0,crank:0,pitch:0,roll:0,rotor:0)
             func clearAnchor()->Bool{walk.ready != 0 && nyc_world_restore_motion(world,&anchor,0)==NYC_DRIVE_CLEAR}
-            if var space=interior{
+            if !interiorAction.matches(room:interior?.room.rawValue,
+                contextPortalID:interior?.retailPortalID,
+                prompt:interior?.prompt ?? (interiorAction.portalID != nil ? "Enter city market":"Enter city pavilion")){
+                interiorNotice="Interaction changed · approach and retry"
+            }else if var space=interior{
                 let token:String? = {
                     switch space.interaction{case .lodging(let action):return action.token;case .hospital(let action):return action.token;case .court(let action):return action.token;default:return nil}
                 }()
@@ -646,13 +650,13 @@ final class V12SimulationHost {
                 let action=space.interact()
                 if action == .exit{
                     if clearAnchor(){
-                        if model.commitInteriorAction(generation:intent.generation,occupied:false){
+                        if model.commitInteriorAction(generation:intent.generation,occupied:false,request:interiorAction){
                             guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior return commit mismatch");return nil}
                             interior=nil;interiorNotice=nil;changedInterior=true
                             model.journal.record("interior","returned to verified exterior anchor")
                         }
                     }else{interiorNotice="Return area occupied · retry";model.journal.record("interior","return anchor obstructed; retained indoor state")}
-                }else if action != .none && model.commitInteriorAction(generation:intent.generation,occupied:true){
+                }else if action != .none && model.commitInteriorAction(generation:intent.generation,occupied:true,request:interiorAction){
                     interior=space;changedInterior=true
                     if case .lodging(let service)=action{interiorNotice=service.title(chinese:false)}
                     else if case .hospital(let service)=action{interiorNotice=service.title}
@@ -665,14 +669,14 @@ final class V12SimulationHost {
                 if let portal=qualifiedMarket(world:world,requested:portalID),clearAnchor(){
                     let entry=V14InteriorNavigation.mall.entry
                     let market=V13InteriorState(room:.cafe,x:entry.x,z:entry.y,visited:4,sourceLayout:15,retailPortalID:portal.id)
-                    if market.valid,model.commitInteriorAction(generation:intent.generation,occupied:true){
+                    if market.valid,model.commitInteriorAction(generation:intent.generation,occupied:true,request:interiorAction){
                         guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Market entry commit mismatch");return nil}
                         interior=market;interiorNotice="City market entered";changedInterior=true
                         model.journal.record("interior","game-assigned market portal entered with verified outdoor return anchor")
                     }
                 }else{interiorNotice="Market entrance unavailable · approach the frontage"}
             }else if clearAnchor(){
-                if model.commitInteriorAction(generation:intent.generation,occupied:true){
+                if model.commitInteriorAction(generation:intent.generation,occupied:true,request:interiorAction){
                     guard nyc_world_restore_motion(world,&anchor,1)==NYC_DRIVE_CLEAR else{failure?("Interior entry commit mismatch");return nil}
                     let source=Bundle.main.bundleURL.appendingPathComponent("NativeWorld/V14Environment/CATALOG.json")
                     if FileManager.default.fileExists(atPath:source.path){

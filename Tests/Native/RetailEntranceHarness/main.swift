@@ -139,3 +139,58 @@ for yaw in stride(from:0.0,to:360.0,by:5.0){
 }
 check(accessCases==1152,"full angle coverage")
 print("V15 frontage access PASS: 1152 rotated approaches, source overlap, no-data, datum, collision and step rejection")
+
+do{
+    let exterior=V15InteriorActionStamp(epoch:9,frame:12,observedAt:10,room:nil,
+        contextPortalID:nil,outdoorPortalID:portal.id,prompt:"Enter city market")
+    check(exterior.valid,"qualified exterior interaction stamp")
+    let request=V15InteriorActionIntent(generation:7,stamp:exterior,requestedAt:10.2,
+        scope:9,portalID:portal.id,lodgingToken:nil)!
+    check(request.fresh(now:10.8,scope:9,generation:7,occupied:false),"fresh queued action")
+    check(!request.fresh(now:11,scope:9,generation:7,occupied:false),"expired queue")
+    check(!request.fresh(now:10.1,scope:9,generation:7,occupied:false),"clock regression")
+    check(!request.fresh(now:10.5,scope:10,generation:7,occupied:false),"epoch changes")
+    check(!request.fresh(now:10.5,scope:9,generation:8,occupied:false),"mobility changes")
+    check(!request.fresh(now:10.5,scope:9,generation:7,occupied:true),"domain changes")
+    check(!request.fresh(now:.nan,scope:9,generation:7,occupied:false),"invalid current clock")
+    check(request.matches(room:nil,contextPortalID:nil,prompt:"Enter city market"),"displayed exterior action")
+    check(!request.matches(room:nil,contextPortalID:nil,prompt:"Enter city pavilion"),"no silent pavilion fallback")
+    check(V15InteriorActionIntent(generation:7,stamp:exterior,requestedAt:10.2,
+        scope:9,portalID:nil,lodgingToken:nil)==nil,"market action cannot fall back")
+    check(V15InteriorActionIntent(generation:7,stamp:exterior,requestedAt:10.2,
+        scope:9,portalID:"market-50-0",lodgingToken:nil)==nil,"different market rejected")
+    check(V15InteriorActionIntent(generation:7,stamp:exterior,requestedAt:10.2,
+        scope:9,portalID:portal.id,lodgingToken:"rest")==nil,"ambiguous action rejected")
+    let inside=V15InteriorActionStamp(epoch:9,frame:13,observedAt:20,room:2,
+        contextPortalID:portal.id,outdoorPortalID:nil,prompt:"Exit market")
+    let leave=V15InteriorActionIntent(generation:7,stamp:inside,requestedAt:20.5,
+        scope:9,portalID:nil,lodgingToken:nil)!
+    check(leave.fresh(now:21.25,scope:9,generation:7,occupied:true),"inclusive receipt and queue boundary")
+    check(!leave.fresh(now:21.25001,scope:9,generation:7,occupied:true),"expired original render proof")
+    check(leave.matches(room:2,contextPortalID:portal.id,prompt:"Exit market"),"exact room context")
+    check(!leave.matches(room:2,contextPortalID:"market-50-0",prompt:"Exit market"),"different venue")
+    check(!leave.matches(room:3,contextPortalID:portal.id,prompt:"Exit market"),"different room")
+    check(!leave.matches(room:2,contextPortalID:portal.id,prompt:"Return to lobby"),"different interaction")
+    let lobby=V15InteriorActionStamp(epoch:9,frame:14,observedAt:22,room:0,
+        contextPortalID:nil,outdoorPortalID:nil,prompt:"Guest services")
+    check(V15InteriorActionIntent(generation:7,stamp:lobby,requestedAt:22,
+        scope:9,portalID:nil,lodgingToken:"rest") != nil,"scoped guest interaction")
+    check(V15InteriorActionIntent(generation:7,stamp:lobby,requestedAt:22,
+        scope:9,portalID:nil,lodgingToken:"bad token")==nil,"malformed action identity")
+    let badStamps=[
+        V15InteriorActionStamp(epoch:0,frame:1,observedAt:1,room:nil,contextPortalID:nil,outdoorPortalID:nil,prompt:"Pavilion"),
+        .init(epoch:1,frame:0,observedAt:1,room:nil,contextPortalID:nil,outdoorPortalID:nil,prompt:"Pavilion"),
+        .init(epoch:1,frame:1,observedAt:.nan,room:nil,contextPortalID:nil,outdoorPortalID:nil,prompt:"Pavilion"),
+        .init(epoch:1,frame:1,observedAt:-1,room:nil,contextPortalID:nil,outdoorPortalID:nil,prompt:"Pavilion"),
+        .init(epoch:1,frame:1,observedAt:1,room:5,contextPortalID:nil,outdoorPortalID:nil,prompt:"Invalid"),
+        .init(epoch:1,frame:1,observedAt:1,room:2,contextPortalID:nil,outdoorPortalID:portal.id,prompt:"Ambiguous"),
+        .init(epoch:1,frame:1,observedAt:1,room:nil,contextPortalID:portal.id,outdoorPortalID:nil,prompt:"Ambiguous"),
+        .init(epoch:1,frame:1,observedAt:1,room:nil,contextPortalID:nil,outdoorPortalID:nil,prompt:"")
+    ]
+    for stamp in badStamps{
+        check(!stamp.valid,"invalid domain stamp")
+        check(V15InteriorActionIntent(generation:7,stamp:stamp,requestedAt:1,
+            scope:1,portalID:nil,lodgingToken:nil)==nil,"invalid stamp never queues")
+    }
+}
+print("V15_INTERIOR_ACTION_SCOPE_FENCE PASS")

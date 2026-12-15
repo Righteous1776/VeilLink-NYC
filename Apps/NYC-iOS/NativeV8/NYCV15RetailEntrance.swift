@@ -225,10 +225,66 @@ struct V15RetailEntranceEvidence:Equatable{
         valid && self.epoch==epoch && now.isFinite && now>=observedAt && now-observedAt<=1.25
     }
 }
+/// Exact displayed interaction context. A generic pavilion button must
+/// not become a market, door, or service interaction after its frame retires.
+struct V15InteriorActionStamp:Equatable{
+    let epoch,frame:UInt64
+    let observedAt:Double
+    let room:Int?
+    let contextPortalID:String?
+    let outdoorPortalID:String?
+    let prompt:String
+
+    static let maximumAge=1.25
+    var indoor:Bool{room != nil}
+    var valid:Bool{
+        guard epoch>0,frame>0,observedAt.isFinite,observedAt>=0,
+              !prompt.isEmpty,prompt.utf8.count<=256 else{return false}
+        if let room{
+            guard (0...4).contains(room),outdoorPortalID==nil else{return false}
+        }else if contextPortalID != nil{return false}
+        return [contextPortalID,outdoorPortalID].compactMap{$0}.allSatisfy(V15RetailID.valid)
+    }
+    func fresh(now:Double,scope:UInt64)->Bool{
+        valid && epoch==scope && now.isFinite && now>=observedAt &&
+        now-observedAt<=Self.maximumAge
+    }
+    func matches(room:Int?,contextPortalID:String?,prompt:String)->Bool{
+        valid && self.room==room && self.contextPortalID==contextPortalID &&
+        self.prompt==prompt
+    }
+}
 struct V15InteriorActionIntent:Equatable{
     let generation:UInt64
+    let stamp:V15InteriorActionStamp
+    let requestedAt:Double
     let portalID:String?
-    var lodgingToken:String?=nil
+    let lodgingToken:String?
+    static let maximumQueueAge=0.75
+    init?(generation:UInt64,stamp:V15InteriorActionStamp,
+          requestedAt:Double,scope:UInt64,portalID:String?,lodgingToken:String?){
+        guard stamp.fresh(now:requestedAt,scope:scope),
+              portalID==stamp.outdoorPortalID,
+              !(portalID != nil && lodgingToken != nil),
+              lodgingToken==nil || stamp.indoor else{return nil}
+        if let lodgingToken{
+            guard V15RetailID.valid(lodgingToken) else{return nil}
+        }
+        self.generation=generation
+        self.stamp=stamp
+        self.requestedAt=requestedAt
+        self.portalID=portalID
+        self.lodgingToken=lodgingToken
+    }
+    func fresh(now:Double,scope:UInt64,generation:UInt64,occupied:Bool)->Bool{
+        self.generation==generation && stamp.indoor==occupied &&
+        stamp.fresh(now:now,scope:scope) &&
+        requestedAt.isFinite && now>=requestedAt &&
+        now-requestedAt<=Self.maximumQueueAge
+    }
+    func matches(room:Int?,contextPortalID:String?,prompt:String)->Bool{
+        stamp.matches(room:room,contextPortalID:contextPortalID,prompt:prompt)
+    }
 }
 
 struct V15RetailDiscoveryEvidence:Equatable{

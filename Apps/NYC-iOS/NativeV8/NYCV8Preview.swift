@@ -466,20 +466,49 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var indoorVisited=0
     @Published private(set) var indoorUsed=0
     @Published private(set) var indoorNotice:String?
+    // Written and read on the existing main/UI publication lane only.
+    private var interiorActionStamp:V15InteriorActionStamp?
     func requestInteriorAction(portalID:String?=nil,lodgingToken:String?=nil){
+        let scope=journal.scope()
+        let now=ProcessInfo.processInfo.systemUptime
+        guard journal.accepts(scope),!retiring,let stamp=interiorActionStamp else{return}
         lock.lock();defer{lock.unlock()}
-        guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction else{return}
-        passengerRequest=nil;interiorRequest=V15InteriorActionIntent(generation:mobility.generation,portalID:portalID,lodgingToken:lodgingToken);mobility.release()
+        guard mobility.legacyControlsAllowed,mobility.active == .walk,mobility.pending==nil,
+              !passengerOccupied,!passengerTransaction,interiorRequest==nil,
+              stamp.indoor==interiorOccupied,
+              let request=V15InteriorActionIntent(generation:mobility.generation,stamp:stamp,
+                requestedAt:now,scope:scope,portalID:portalID,lodgingToken:lodgingToken)
+        else{return}
+        passengerRequest=nil
+        interiorRequest=request
+        mobility.release()
     }
     func takeInteriorAction(generation:UInt64)->V15InteriorActionIntent?{
+        let scope=journal.scope()
+        let current=journal.accepts(scope)
+        let now=ProcessInfo.processInfo.systemUptime
         lock.lock();defer{lock.unlock()}
         guard let request=interiorRequest else{return nil}
         interiorRequest=nil
-        return mobility.legacyControlsAllowed && request.generation==generation && mobility.generation==generation && mobility.active == .walk && mobility.pending==nil ? request:nil
+        guard current,mobility.legacyControlsAllowed,mobility.generation==generation,
+              mobility.active == .walk,mobility.pending==nil,!passengerOccupied,
+              !passengerTransaction,
+              request.fresh(now:now,scope:scope,generation:generation,occupied:interiorOccupied)
+        else{return nil}
+        return request
     }
-    func commitInteriorAction(generation:UInt64,occupied:Bool)->Bool{
+    func commitInteriorAction(generation:UInt64,occupied:Bool,request:V15InteriorActionIntent?=nil)->Bool{
+        let scope=journal.scope()
+        let current=journal.accepts(scope)
+        let now=ProcessInfo.processInfo.systemUptime
         lock.lock();defer{lock.unlock()}
-        guard mobility.legacyControlsAllowed,mobility.generation==generation,mobility.active == .walk,mobility.pending==nil else{return false}
+        guard current,mobility.legacyControlsAllowed,mobility.generation==generation,
+              mobility.active == .walk,mobility.pending==nil,!passengerOccupied,!passengerTransaction
+        else{return false}
+        if let request{
+            guard request.fresh(now:now,scope:scope,generation:generation,occupied:interiorOccupied)
+            else{return false}
+        }
         interiorOccupied=occupied;interiorRequest=nil;mobility.release();return true
     }
     private var domainReceipts=V13DomainReceiptGate()
@@ -599,6 +628,12 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedCourt:V15CourtEvidence?
     @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false,civilian:V15CivilianAreaObservation?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
+        let stamp=V15InteriorActionStamp(epoch:receipt.epoch,frame:receipt.id,
+            observedAt:ProcessInfo.processInfo.systemUptime,room:state?.room.rawValue,
+            contextPortalID:state?.retailPortalID,
+            outdoorPortalID:state==nil && Self.candidateEnabled ? retailEntrance?.id:nil,
+            prompt:state?.prompt ?? (retailEntrance != nil && Self.candidateEnabled ? "Enter city market":"Enter city pavilion"))
+        interiorActionStamp=stamp.valid ? stamp:nil
         if let civilian,state==nil,civilian.epoch==receipt.epoch,civilian.frame==receipt.id,
            civilianMailbox.accept(civilian){
             // Keep the last receipt authoritative but avoid a 60 Hz SwiftUI
@@ -2874,6 +2909,10 @@ private struct NYCV8SessionScreen: View {
     }
     private func updateIndoorGuide(){indoorGuide.update(state:model.pavilionMapState,completed:map.profile.pavilionActivities,basket:retail.basketUnits)}
     private func requestContextualInterior(){
+        guard !paused,!photoMode,!environmentOpen,!rideWheel.open,walking,
+              !model.retiring,model.requestedMode==nil,
+              !model.passengerView.aboard,model.inputSnapshot().legacyControlsAllowed
+        else{return}
         resetInput()
         if let sample=model.qualifiedCare{
             guard !paused,!photoMode,!environmentOpen,walking,model.requestedMode==nil,
