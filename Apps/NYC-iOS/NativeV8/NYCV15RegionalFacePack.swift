@@ -240,6 +240,50 @@ final class V15RegionalFacePack {
         return receipt
     }
 
+    /// A connected visual batch already contains its original packed
+    /// page slices. Reconstruct the canonical page header and authenticate
+    /// the full retained bytes against the same immutable source row.
+    /// This avoids a second storage read/inflate; validation and the
+    /// conservative original reservation remain unchanged.
+    @discardableResult
+    func replayRetained(_ key:Key,pages retained:[V15FaceRoadPage],budget:Int,
+                        consume:(V15FaceRoadPage)throws->Void)throws->Receipt?{
+        guard let row=rows[key],let pages=row.pages,let receipt=receipts[key] else{return nil}
+        guard budget>=receipt.requestBytes else{throw Invalid.budget}
+        guard retained.count==pages.count else{throw Invalid.identity}
+        var n=0,k=0,b=0,c=0
+        for (p,input) in zip(pages,retained){
+            guard input.triangles==p.triangles,input.vertexCount==p.vertices,
+                  input.vertices.count==p.vertices*20,input.indices.count==p.triangles*6,
+                  input.faces.count==p.triangles*8,input.materials.count==p.triangles*2,
+                  input.bytes+32==p.bytes else{throw Invalid.extent}
+            var raw=Data(capacity:p.bytes)
+            raw.append(contentsOf:"NYCFC001".utf8)
+            for word in [UInt32(bitPattern:Int32(key.x)),UInt32(bitPattern:Int32(key.z)),
+                         UInt32(p.page),UInt32(p.triangles),UInt32(p.vertices),UInt32(0)]{
+                var little=word.littleEndian
+                withUnsafeBytes(of:&little){raw.append(contentsOf:$0)}
+            }
+            raw.append(input.vertices);raw.append(input.indices)
+            raw.append(input.faces);raw.append(input.materials)
+            guard raw.count==p.bytes,check(raw,p.sha256) else{throw Invalid.digest}
+            // The canonical decoder retains its vertex/index safety checks,
+            // including for the deliberately injected fixture verifier.
+            let page=try Self.decode(raw,key:key,index:p.page,triangles:p.triangles,vertices:p.vertices)
+            let expanded=page.expand()
+            guard check(expanded.positions,p.sourceGeometrySHA256),
+                  check(expanded.attributes,p.sourceAttributeSHA256),
+                  check(page.materials,p.sourceMaterialSHA256) else{throw Invalid.digest}
+            c+=try V15RegionalRoadPack.validate(geometry:expanded.positions,materials:page.materials,
+                attributes:expanded.attributes,triangles:page.triangles,table:materialTable)
+            n+=page.triangles;k+=page.vertexCount;b+=page.bytes
+            try consume(page)
+        }
+        guard n==receipt.triangles,k==receipt.vertices,b==receipt.renderBytes,c==receipt.contactCandidates
+        else{throw Invalid.identity}
+        return receipt
+    }
+
     private struct VertexWords:Hashable{
         let x,y,z,u,v:UInt32
     }
@@ -448,7 +492,8 @@ extension V15RegionalFacePack{
     /// Source world-coordinate digest is authenticated by the retained
     /// original manifest, not calculated from a self-declared receipt.
     /// No contact result escapes until all pages and the final digest pass.
-    func deriveContactCandidate(_ key:Key,budget:Int)throws->V15RegionalContactGeometry.Candidate?{
+    func deriveContactCandidate(_ key:Key,budget:Int,
+                                retainedPages:[V15FaceRoadPage]?=nil)throws->V15RegionalContactGeometry.Candidate?{
         typealias C=V15RegionalContactGeometry
         guard let expected=receipt(key) else{return nil}
         let charge=try C.reservation(expected)
@@ -457,12 +502,18 @@ extension V15RegionalFacePack{
         var world=Data();world.reserveCapacity(expected.triangles*36)
         var contact=Data();contact.reserveCapacity(expected.contactCandidates*36)
         var road=0,walk=0,curb=0
-        let result=try stream(key,budget:expected.requestBytes){page in
+        func projectPage(_ page:V15FaceRoadPage)throws{
             let p=try C.project(page,key:key,families:families)
             guard p.world.count<=expected.triangles*36-world.count,
                   p.contact.count<=expected.contactCandidates*36-contact.count else{throw C.Invalid.extent}
             world.append(p.world);contact.append(p.contact)
             road+=p.roadTriangles;walk+=p.sidewalkTriangles;curb+=p.curbTriangles
+        }
+        let result:Receipt?
+        if let retainedPages{
+            result=try replayRetained(key,pages:retainedPages,budget:expected.requestBytes,consume:projectPage)
+        }else{
+            result=try stream(key,budget:expected.requestBytes,consume:projectPage)
         }
         guard result==expected,world.count==expected.triangles*36,
               contact.count==expected.contactCandidates*36,road+walk==expected.contactCandidates,

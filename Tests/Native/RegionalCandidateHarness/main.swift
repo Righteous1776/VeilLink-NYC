@@ -259,6 +259,33 @@ for cell in merged.visual.cells{
     guard let derived=try reader.deriveContactCandidate(cell.key,budget:required)
     else{throw Failure.missing}
     let independent=try independentContact(cell,table:reader.materialTable)
+    guard let retained=try reader.deriveContactCandidate(cell.key,budget:required,retainedPages:cell.road)
+    else{throw Failure.missing}
+    check(retained.receipt==derived.receipt && retained.contact==derived.contact &&
+          retained.roadTriangles==derived.roadTriangles && retained.sidewalkTriangles==derived.sidewalkTriangles &&
+          retained.curbTriangles==derived.curbTriangles && retained.reservedBytes==derived.reservedBytes,
+          "authenticated retained render page contact equals independent storage replay")
+    reject("missing retained page"){
+        _=try reader.deriveContactCandidate(cell.key,budget:required,retainedPages:Array(cell.road.dropLast()))
+    }
+    reject("retained page budget"){
+        _=try reader.deriveContactCandidate(cell.key,budget:required-1,retainedPages:cell.road)
+    }
+    if cell.road.count>1{
+        reject("reordered retained pages"){
+            _=try reader.deriveContactCandidate(cell.key,budget:required,retainedPages:Array(cell.road.reversed()))
+        }
+    }
+    // Changing a single UV/position bit cannot silently pass via a
+    // matching contact-only digest. All original packed data is pinned.
+    var altered=cell.road
+    let first=altered[0]
+    var changed=first.vertices;changed[0]^=1
+    altered[0] = .init(vertices:changed,indices:first.indices,faces:first.faces,
+                       materials:first.materials,vertexCount:first.vertexCount,triangles:first.triangles)
+    reject("retained page bit mutation"){
+        _=try reader.deriveContactCandidate(cell.key,budget:required,retainedPages:altered)
+    }
     check(derived.receipt==cell.roadReceipt && derived.contact==independent,
           "exact render-contact candidate parity")
     check(derived.contactTriangles==cell.roadReceipt.contactCandidates &&
@@ -271,7 +298,7 @@ for cell in merged.visual.cells{
     curbCount+=derived.curbTriangles;maxReservation=max(maxReservation,required)
 }
 check(contactCount>0 && contactCount==roadCount+walkCount,"real road contact census")
-print("V15_REGIONAL_CONTACT_CANDIDATE PASS cells=\(merged.keys.count) contact=\(contactCount) road=\(roadCount) sidewalk=\(walkCount) curb=\(curbCount) maxReservation=\(maxReservation) originalWorldDigest=true nativeInstallation=false")
+print("V15_REGIONAL_CONTACT_CANDIDATE PASS cells=\(merged.keys.count) contact=\(contactCount) road=\(roadCount) sidewalk=\(walkCount) curb=\(curbCount) maxReservation=\(maxReservation) originalWorldDigest=true retainedPageReplay=true nativeInstallation=false")
 
 let contactBatch=try catalog.prepareContactCandidates(merged,budget:cap)
 check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.keys.count &&

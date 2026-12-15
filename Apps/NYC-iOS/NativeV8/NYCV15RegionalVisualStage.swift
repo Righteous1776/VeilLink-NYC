@@ -659,7 +659,7 @@ extension V15RegionalCandidateCatalog{
                       terrain.triangles+visual.roadReceipt.contactCandidates<=131072 else{
                     throw Invalid.identity
                 }
-                guard let road=try reader.deriveContactCandidate(key,budget:roadCharge),
+                guard let road=try reader.deriveContactCandidate(key,budget:roadCharge,retainedPages:visual.road),
                       let obstacles=try foundations.obstacleCandidate(key,budget:obstacleCharge),
                       road.receipt==visual.roadReceipt,
                       obstacles.receipt==visual.foundationReceipt,
