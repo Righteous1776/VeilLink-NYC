@@ -218,3 +218,20 @@ for cell in merged.visual.cells{
 }
 check(contactCount>0 && contactCount==roadCount+walkCount,"real road contact census")
 print("V15_REGIONAL_CONTACT_CANDIDATE PASS cells=\(merged.keys.count) contact=\(contactCount) road=\(roadCount) sidewalk=\(walkCount) curb=\(curbCount) maxReservation=\(maxReservation) originalWorldDigest=true nativeInstallation=false")
+
+let contactBatch=try catalog.prepareContactCandidates(merged,budget:cap)
+check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.keys.count &&
+      !contactBatch.canActivateDefaultWorld,"joint visual/contact candidate identity")
+check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
+      contactBatch.reservedBytes>=merged.visual.retainedBytes+contactBatch.retainedBytes &&
+      contactBatch.reservedBytes<=cap,"joint bounded contact staging")
+check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,
+      "same original road candidate census")
+reject("contact reservation cannot consume existing visible bytes"){
+    _=try catalog.prepareContactCandidates(merged,existingContactBytes:cap,budget:cap)
+}
+let repeatedContact=try catalog.prepareContactCandidates(merged,existingContactBytes:contactBatch.retainedBytes,budget:cap)
+check(repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
+      repeatedContact.reservedBytes>=contactBatch.reservedBytes+contactBatch.retainedBytes,
+      "preserve old contact reservation and exact replay")
+print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")

@@ -604,7 +604,7 @@ extension V15RegionalCandidateCatalog{
             let base=batch.visual.retainedBytes
             guard base<=budget-existingContactBytes else{throw Invalid.budget}
             let existing=base+existingContactBytes
-            var reserved=existing
+            var reserved=existing,peak=existing
             var cells=[ContactCell]()
             var census=V15RegionalFoundationVisual.ObstacleCensus()
             for visual in batch.visual.cells{
@@ -623,6 +623,7 @@ extension V15RegionalCandidateCatalog{
                 let obstacleCharge=32*1024*1024
                 guard roadCharge<=budget-reserved,
                       obstacleCharge<=budget-reserved-roadCharge else{throw Invalid.budget}
+                peak=max(peak,reserved+roadCharge+obstacleCharge)
                 guard let road=try reader.deriveContactCandidate(key,budget:roadCharge),
                       let obstacles=try foundations.obstacleCandidate(key,budget:obstacleCharge),
                       road.receipt==visual.roadReceipt,
@@ -641,7 +642,7 @@ extension V15RegionalCandidateCatalog{
             // The reservation shown is a conservative admission envelope,
             // not measured process RSS. A later caller needs separate
             // physics and GPU retirement accounting before publication.
-            return .init(cells:cells,visualKeys:batch.keys,reservedBytes:reserved,
+            return .init(cells:cells,visualKeys:batch.keys,reservedBytes:peak,
                          retainedBytes:reserved-existing,componentCount:census.componentCount)
         }
     }
