@@ -441,6 +441,46 @@ final class V15RegionalCandidateCatalog {
             (-24..<24).map{z in status(.init(x:x,z:z),budget:budget)}
         })
     }
+    /// Pure preflight for a candidate residency change. Do not perform IO
+    /// for a disconnected request. Preserve the old frame if new geometry
+    /// cannot establish exact terrain continuity.
+    struct TransitionLayout {
+        typealias Edge=S.FrameLayout.Edge
+        let shared:Set<Key>
+        let departing:Set<Key>
+        let arriving:Set<Key>
+        let bridgeEdges:[Edge]
+
+        init(old:[Key],next:[Key],primary:Set<Key>)throws{
+            guard !old.isEmpty,!next.isEmpty,
+                  old.count<=S.BatchPlan.maximumCells,next.count<=S.BatchPlan.maximumCells,
+                  Set(old).count==old.count,Set(next).count==next.count,
+                  old.allSatisfy({$0.valid}),next.allSatisfy({$0.valid}),
+                  Set(old).isDisjoint(with:primary),Set(next).isDisjoint(with:primary)
+            else{throw Invalid.identity}
+            _=try S.FrameLayout(keys:old,primaryKeys:primary)
+            _=try S.FrameLayout(keys:next,primaryKeys:primary)
+            let a=Set(old),b=Set(next)
+            shared=a.intersection(b);departing=a.subtracting(b);arriving=b.subtracting(a)
+            var edges=[Edge]()
+            if shared.isEmpty{
+                for key in old.sorted(by:{($0.x,$0.z)<($1.x,$1.z)}){
+                    for side in V15TerrainBoundaryTopology.Side.allCases{
+                        let n=side.neighbor(of:key)
+                        guard b.contains(n) else{continue}
+                        let ascending=side == .east || side == .south
+                        edges.append(.init(lower:ascending ? key:n,upper:ascending ? n:key,
+                                           axis:side.xAxis ? .x:.z))
+                    }
+                }
+                guard !edges.isEmpty else{throw Invalid.disconnected}
+            }
+            bridgeEdges=edges
+        }
+        /// The shared set has stable identities; bridge edges are uniquely
+        /// oriented in world coordinates and do not duplicate triangles.
+        var requiresBridge:Bool{shared.isEmpty}
+    }
     struct Seam:Equatable{
         let edge:S.FrameLayout.Edge
         let comparison:V15TerrainBoundaryTopology.Comparison
@@ -482,6 +522,7 @@ final class V15RegionalCandidateCatalog {
         guard (1...S.maximumBudget).contains(budget) else{throw Invalid.budget}
         guard previous.map({$0.catalog==ObjectIdentifier(self)}) ?? true else{throw Invalid.identity}
         let layout=try S.FrameLayout(keys:keys,primaryKeys:primaryKeys)
+        let transitionPlan=try previous.map{try TransitionLayout(old:$0.keys,next:keys,primary:primaryKeys)}
         guard keys.allSatisfy({status($0,budget:budget).availability == .ready})
         else{throw Invalid.coverage}
         let staged=try S.prepareBatch(keys:keys,primaryKeys:primaryKeys,terrain:terrain,
@@ -489,32 +530,31 @@ final class V15RegionalCandidateCatalog {
         let cells=Dictionary(uniqueKeysWithValues:staged.cells.map{($0.key,$0.terrain)})
         let seams=try Self.checkedSeams(layout:layout,cells:cells)
         var transition=[Seam]()
-        if let previous{
+        if let previous,let transitionPlan{
             let old=Dictionary(uniqueKeysWithValues:previous.visual.cells.map{($0.key,$0.terrain)})
-            let shared=Set(old.keys).intersection(cells.keys)
-            for key in shared{
+            for key in transitionPlan.shared{
                 guard let a=old[key],let b=cells[key],
                       a.vertices==b.vertices,a.indices==b.indices,
                       a.sourceTileSHA256==b.sourceTileSHA256 else{throw Invalid.identity}
             }
-            // If no shared resident cell, there must be an actual exact
-            // adjacent edge. No arbitrary jumps across missing terrain.
-            if shared.isEmpty{
-                for key in old.keys.sorted(by:{($0.x,$0.z)<($1.x,$1.z)}){
-                    for side in V15TerrainBoundaryTopology.Side.allCases{
-                        let n=side.neighbor(of:key)
-                        guard let a=old[key],let b=cells[n] else{continue}
-                        let first=try V15TerrainBoundaryTopology.perimeter(a)
-                        let second=try V15TerrainBoundaryTopology.perimeter(b)
-                        let proof=try V15TerrainBoundaryTopology.compare(first,side:side,right:second)
-                        guard proof.fullyConnected else{throw Invalid.seam}
-                        let ascending=side == .east || side == .south
-                        let edge=S.FrameLayout.Edge(lower:ascending ? key:n,
-                            upper:ascending ? n:key,axis:side.xAxis ? .x:.z)
-                        transition.append(.init(edge:edge,comparison:proof))
-                    }
+            if transitionPlan.requiresBridge{
+                // Resolve only the preflight's true old/new edge set.
+                // Cache each perimeter once for this transaction.
+                var perimeters=[Key:V15TerrainBoundaryTopology.Perimeter]()
+                func perimeter(_ key:Key)throws->V15TerrainBoundaryTopology.Perimeter{
+                    if let p=perimeters[key]{return p}
+                    guard let value=old[key] ?? cells[key] else{throw Invalid.coverage}
+                    let result=try V15TerrainBoundaryTopology.perimeter(value)
+                    perimeters[key]=result
+                    return result
                 }
-                guard !transition.isEmpty else{throw Invalid.disconnected}
+                for edge in transitionPlan.bridgeEdges{
+                    let first=try perimeter(edge.lower),second=try perimeter(edge.upper)
+                    let side:V15TerrainBoundaryTopology.Side=edge.axis == .x ? .east:.south
+                    let proof=try V15TerrainBoundaryTopology.compare(first,side:side,right:second)
+                    guard proof.fullyConnected else{throw Invalid.seam}
+                    transition.append(.init(edge:edge,comparison:proof))
+                }
             }
         }
         return .init(visual:staged,layout:layout,seams:seams,transitionSeams:transition,
