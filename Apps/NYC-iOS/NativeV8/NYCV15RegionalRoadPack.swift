@@ -88,6 +88,8 @@ final class V15RegionalRoadPack {
         let reviewReasons:[String:Int]
     }
     private let root:URL
+    /// Ancestry-only readers authenticate manifests but cannot read raw pages.
+    let ancestryOnly:Bool
     private let rows:[Key:Row]
     private let receipts:[Key:CellReceipt]
     private let verify:(Data,String)->Bool
@@ -117,16 +119,16 @@ final class V15RegionalRoadPack {
     private static func inherited(_ k:Key)->Bool{
         (-5...5).contains(k.x)&&(-5...4).contains(k.z)
     }
-    convenience init(root:URL,sector:Sector,originalIndex:URL,terrain:V15RegionalTerrainPack)throws{
+    convenience init(root:URL,sector:Sector,originalIndex:URL,terrain:V15RegionalTerrainPack,ancestryOnly:Bool=false)throws{
         guard terrain.revision==Self.terrainPin else{throw Invalid.identity}
         try self.init(root:root,sector:sector,expectedRevision:sector.pin,originalIndex:originalIndex,
-                      terrainRevision:terrain.revision,meshDigest:terrain.meshDigest)
+                      terrainRevision:terrain.revision,meshDigest:terrain.meshDigest,ancestryOnly:ancestryOnly)
     }
     /// An injected digest checker is for portable regression fixtures.
     /// Production uses the fixed sector pin and the authenticated terrain.
     init(root:URL,sector:Sector,expectedRevision:String,originalIndex:URL,
          terrainRevision:String,meshDigest:(Key)->String?,
-         verify:((Data,String)->Bool)?=nil)throws{
+         verify:((Data,String)->Bool)?=nil,ancestryOnly:Bool=false)throws{
         let check=verify ?? Self.sha
         guard Self.digestOK(expectedRevision),terrainRevision==Self.terrainPin else{throw Invalid.identity}
         let data=try Self.read(root.appendingPathComponent("regional-roads.json"),limit:16*1024*1024)
@@ -196,7 +198,7 @@ final class V15RegionalRoadPack {
         guard rows.count==576,receipts.count==m.admittedCells,review==m.reviewCells,
               total==m.triangles,sources==m.selectedSourceFragments,reasons==m.reviewReasons
         else{throw Invalid.identity}
-        self.root=root;self.sector=sector;revision=expectedRevision;self.rows=rows
+        self.root=root;self.ancestryOnly=ancestryOnly;self.sector=sector;revision=expectedRevision;self.rows=rows
         self.receipts=receipts;self.verify=check;materialTable=material
         cellCount=receipts.count;triangleCount=total
     }
@@ -219,6 +221,7 @@ final class V15RegionalRoadPack {
     /// cell if any later page or final census fails.
     @discardableResult
     func stream(_ key:Key,requestBudget:Int,consume:(Page)throws->Void)throws->CellReceipt?{
+        guard !ancestryOnly else{throw Invalid.identity}
         guard let row=rows[key],let pages=row.pages,let receipt=receipts[key] else{return nil}
         guard requestBudget>0,requestBudget>=receipt.largestPageRequest else{throw Invalid.budget}
         var count=0,contact=0

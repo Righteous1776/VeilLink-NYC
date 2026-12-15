@@ -66,7 +66,8 @@ def select(payload):
     targets=[item for item in payload if isinstance(item,dict) and item.get("target")==TARGET]
     require(len(targets)==1,"exactly one game target required")
     settings=targets[0].get("buildSettings")
-    require(isinstance(settings,dict) and CORE.issubset(settings),"required settings missing")
+    require(isinstance(settings,dict),"invalid game build settings")
+    require(CORE.issubset(settings),"required settings missing: "+", ".join(sorted(CORE-set(settings))))
     result={}
     for key in sorted(ALLOWED):
         if key not in settings:
