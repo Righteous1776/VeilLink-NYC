@@ -312,7 +312,7 @@ if args.count==4{
         var word=value.littleEndian
         withUnsafeBytes(of:&word){data.append(contentsOf:$0)}
     }
-    var output=Data("NYCRCD01".utf8)
+    var output=Data("NYCRCD02".utf8)
     append(UInt32(contactBatch.cells.count),to:&output)
     for cell in contactBatch.cells{
         let key=cell.key,terrain=cell.terrain,road=cell.road,obstacles=cell.obstacles
