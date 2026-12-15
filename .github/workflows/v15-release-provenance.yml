@@ -1,0 +1,67 @@
+name: V15 release configuration and provenance (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/v15-release-provenance.py'
+      - 'Tools/CI/test-v15-release-provenance.py'
+      - 'Tools/CI/v15-release-settings.py'
+      - 'Tools/CI/test-v15-release-settings.py'
+      - 'project.yml'
+      - 'Config/NativeRC-Info.plist'
+      - '.github/workflows/v15-release-provenance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only app provenance and structural fixtures
+        run: python3 Tools/CI/test-v15-release-provenance.py
+      - name: Effective configuration regression fixtures
+        run: python3 Tools/CI/test-v15-release-settings.py
+      - name: Existing staged release-input census regression
+        run: python3 Tools/CI/audit-v15-release-inputs.py --self-test
+  settings:
+    needs: fixtures
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Release, NativeRC]
+        sdk: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate existing Xcode project (no build)
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Audit resolved settings without build or sign
+        shell: bash
+        env:
+          CONFIG: ${{ matrix.configuration }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          set -euo pipefail
+          mkdir -p Build/ReleaseEvidence
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC \
+            -configuration "$CONFIG" -sdk "$SDK" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            NYC_BUILD_COMMIT="$GITHUB_SHA" \
+            -showBuildSettings -json > "$scratch/settings.json"
+          python3 Tools/CI/v15-release-settings.py "$scratch/settings.json" \
+            --source-commit "$GITHUB_SHA" --configuration "$CONFIG" --platform "$SDK" \
+            --output Build/ReleaseEvidence/settings.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-settings-${{ matrix.configuration }}-${{ matrix.sdk }}
+          path: Build/ReleaseEvidence/settings.json
+          if-no-files-found: warn
+          retention-days: 30
