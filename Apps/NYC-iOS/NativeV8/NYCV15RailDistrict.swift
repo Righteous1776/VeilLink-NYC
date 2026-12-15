@@ -560,3 +560,243 @@ struct V15RailWorldResidency {
         runtime.advance(seconds:seconds,input:input,resident:resident)
     }
 }
+
+
+// MARK: - Main-world service and continuous fictional passenger coordinates
+
+/// A scheduled service is a value on the existing simulation lane, not a
+/// game scene. It has no player/UI trigger and never restarts at a remote
+/// platform. A terminal needs a separately authored continuation.
+struct V15RailWorldService {
+    let identity:String
+    let inventory:V15RailWorldInventory
+    private(set) var runtime:V15RailRuntime
+    private(set) var lastEpoch:UInt64=0
+    private(set) var lastFrame:UInt64=0
+    private(set) var suspended=false
+
+    init(identity:String,district:V15RailDistrict,inventory:V15RailWorldInventory)throws {
+        guard V15RailRoute.identity(identity),
+              inventory.registration.matches(district.route) else {
+            throw V15RailDistrictFault.incompatible
+        }
+        self.identity=identity
+        self.inventory=inventory
+        runtime=try .init(route:district.route,profile:district.source.vehicle)
+    }
+
+    /// Every authoritative frame is consumed at most once. A changed
+    /// world epoch requires an explicit owner-level rebuild, not a reset
+    /// of a train's position or a new player-triggered instance.
+    @discardableResult
+    mutating func advance(epoch:UInt64,frame:UInt64,seconds:Double,
+                          coverage:V15RailWorldCoverage?,paused:Bool)->Bool {
+        guard epoch>0,frame>0,seconds.isFinite,seconds>=0,
+              lastEpoch==0 || lastEpoch==epoch,frame>lastFrame else { return false }
+        lastEpoch=epoch
+        lastFrame=frame
+        suspended=paused
+        let ready=coverage.map {
+            V15RailWorldResidency(inventory:inventory,coverage:$0,epoch:epoch,frame:frame)
+        }
+        // Missing evidence holds physical motion. Do not fabricate
+        // contact from the candidate catalog or jump to catch up.
+        runtime.advance(seconds:seconds,input:.init(paused:paused)) { sample in
+            ready?.resident(sample)==true
+        }
+        return true
+    }
+
+    var snapshot:V15RailSnapshot? { runtime.snapshot() }
+
+    func presentation()->V15RailWorldServiceFrame? {
+        guard lastEpoch>0,lastFrame>0,let rail=snapshot else { return nil }
+        var cars=[V15RailWorldCarFrame]()
+        for car in rail.cars {
+            guard let frame=V15RailWorldCarFrame(car:car,registration:inventory.registration)
+            else { return nil }
+            cars.append(frame)
+        }
+        return .init(identity:identity,worldRevision:inventory.registration.worldRevision,
+                     epoch:lastEpoch,frame:lastFrame,tick:rail.tick,station:rail.nextStop,
+                     speed:rail.speed,doorsOpen:rail.doorsOpen && !suspended,
+                     cars:cars,phase:rail.phase)
+    }
+}
+
+/// The existing game car heading is atan2(dx,-dz); forward in the cabin
+/// is local -Z. Pitch is preserved, so a cabin coordinate does not drift
+/// onto the ground when the game train changes elevation.
+struct V15RailWorldCarFrame:Equatable {
+    let index:Int
+    let origin:V15RailPoint
+    let heading,pitch:Double
+
+    init?(car:V15RailCarPose,registration:V15RailWorldRegistration) {
+        guard let center=registration.world(car.center.position),
+              car.heading.isFinite,car.pitch.isFinite,
+              abs(car.pitch)<=Double.pi/2,car.index>=0 else { return nil }
+        index=car.index
+        origin=center
+        let h=car.heading+registration.yaw
+        heading=atan2(sin(h),cos(h))
+        pitch=car.pitch
+    }
+
+    func world(_ local:V15RailPoint)->V15RailPoint? {
+        guard local.valid else { return nil }
+        let cp=cos(pitch),sp=sin(pitch),ch=cos(heading),sh=sin(heading)
+        let y=local.y*cp-local.z*sp
+        let z=local.y*sp+local.z*cp
+        let result=V15RailPoint(x:origin.x+local.x*ch-z*sh,
+                                y:origin.y+y,z:origin.z+local.x*sh+z*ch)
+        return result.valid ? result:nil
+    }
+
+    func local(_ world:V15RailPoint)->V15RailPoint? {
+        guard world.valid else { return nil }
+        let cp=cos(pitch),sp=sin(pitch),ch=cos(heading),sh=sin(heading)
+        let x=world.x-origin.x,y=world.y-origin.y,z=world.z-origin.z
+        let horizontal=x*ch+z*sh
+        let longitudinal = -x*sh+z*ch
+        let result=V15RailPoint(x:horizontal,y:y*cp+longitudinal*sp,
+                                z:-y*sp+longitudinal*cp)
+        return result.valid ? result:nil
+    }
+}
+
+struct V15RailWorldServiceFrame:Equatable {
+    let identity,worldRevision:String
+    let epoch,frame,tick:UInt64
+    let station:Int
+    let speed:Double
+    let doorsOpen:Bool
+    let cars:[V15RailWorldCarFrame]
+    let phase:V15RailPhase
+
+    func car(_ index:Int)->V15RailWorldCarFrame? {
+        guard cars.indices.contains(index),cars[index].index==index else { return nil }
+        return cars[index]
+    }
+}
+
+/// An authored fictional game doorway is a bounded local portal, not a
+/// seat target or a second scene. The geometry is a candidate until the
+/// current scene owner supplies exact visual and contact evidence.
+struct V15RailCabinPortal:Equatable {
+    let id:String
+    let car:Int
+    let side:Int
+    let plane:Double
+    let longitudinal:Double
+    let halfWidth:Double
+    let floor:Double
+    let headroom:Double
+
+    var valid:Bool {
+        V15RailRoute.identity(id) && (0..<12).contains(car) &&
+        (side == -1 || side == 1) &&
+        [plane,longitudinal,halfWidth,floor,headroom].allSatisfy(\.isFinite) &&
+        (0.2...4).contains(plane) && abs(longitudinal)<=16 &&
+        (0.2...2).contains(halfWidth) && abs(floor)<=3 &&
+        (1...4).contains(headroom)
+    }
+
+    private func signed(_ p:V15RailPoint)->Double { Double(side)*p.x-plane }
+
+    enum Direction:Equatable { case intoCabin,outOfCabin }
+
+    /// The exact movement segment must cross the aperture in the
+    /// requested direction. No distance-to-door button or snap.
+    func crossing(from a:V15RailPoint,to b:V15RailPoint,
+                  direction:Direction)->V15RailPoint? {
+        guard valid,a.valid,b.valid,a.distance(b)<=0.75 else { return nil }
+        let x=signed(a),y=signed(b)
+        switch direction {
+        case .intoCabin:guard x>0,y<=0 else { return nil }
+        case .outOfCabin:guard x<=0,y>0 else { return nil }
+        }
+        let t=x/(x-y)
+        guard t.isFinite,(0...1).contains(t) else { return nil }
+        let hit=a.mix(b,t)
+        guard abs(hit.z-longitudinal)<=halfWidth,
+              hit.y>=floor-0.05,hit.y<=floor+0.12 else { return nil }
+        return hit
+    }
+}
+
+/// All evidence refers to the exact service frame and authored portal.
+/// Scene producer must derive these from actual world/cabin collision,
+/// door animation, and completed visual work; test values are synthetic.
+struct V15RailCabinAccessEvidence:Equatable {
+    let worldRevision,service,portal:String
+    let epoch,frame:UInt64
+    let station,car:Int
+    let visualReady,platformContact,cabinContact,doorOpen,passageClear:Bool
+
+    func matches(_ serviceFrame:V15RailWorldServiceFrame,
+                 portal candidate:V15RailCabinPortal)->Bool {
+        candidate.valid && worldRevision==serviceFrame.worldRevision &&
+        service==serviceFrame.identity && portal==candidate.id &&
+        epoch==serviceFrame.epoch && frame==serviceFrame.frame &&
+        epoch>0 && frame>0 && station==serviceFrame.station &&
+        car==candidate.car && serviceFrame.speed==0 && serviceFrame.doorsOpen &&
+        visualReady && platformContact && cabinContact && doorOpen && passageClear
+    }
+}
+
+/// Pose proposals only: the main-world simulation owner must atomically
+/// commit a proposal with its existing player and mobility lease. This
+/// code neither claims that lease nor moves a second player.
+enum V15RailPassengerCoordinate:Equatable {
+    case world(V15RailPoint)
+    case cabin(service:String,car:Int,local:V15RailPoint)
+
+    func world(in frame:V15RailWorldServiceFrame)->V15RailPoint? {
+        switch self {
+        case .world(let point):return point.valid ? point:nil
+        case .cabin(let service,let car,let local):
+            guard service==frame.identity else { return nil }
+            return frame.car(car)?.world(local)
+        }
+    }
+}
+
+struct V15RailPassengerTransfer:Equatable {
+    let epoch,frame:UInt64
+    let service,portal:String
+    let before,after:V15RailPassengerCoordinate
+    let worldBefore,worldAfter,threshold:V15RailPoint
+}
+
+enum V15RailWalkThrough {
+    static func board(from before:V15RailPoint,to after:V15RailPoint,
+                      service:V15RailWorldServiceFrame,portal:V15RailCabinPortal,
+                      evidence:V15RailCabinAccessEvidence)->V15RailPassengerTransfer? {
+        guard evidence.matches(service,portal:portal),
+              let car=service.car(portal.car),
+              let a=car.local(before),let b=car.local(after),
+              let hit=portal.crossing(from:a,to:b,direction:.intoCabin),
+              let threshold=car.world(hit),let roundtrip=car.world(b),
+              roundtrip.distance(after)<0.001 else { return nil }
+        return .init(epoch:service.epoch,frame:service.frame,service:service.identity,
+                     portal:portal.id,before:.world(before),
+                     after:.cabin(service:service.identity,car:portal.car,local:b),
+                     worldBefore:before,worldAfter:after,threshold:threshold)
+    }
+
+    static func exit(from before:V15RailPassengerCoordinate,to after:V15RailPoint,
+                     service:V15RailWorldServiceFrame,portal:V15RailCabinPortal,
+                     evidence:V15RailCabinAccessEvidence)->V15RailPassengerTransfer? {
+        guard evidence.matches(service,portal:portal),
+              case .cabin(let identity,let index,let a)=before,
+              identity==service.identity,index==portal.car,
+              let car=service.car(index),
+              let hit=portal.crossing(from:a,to:after,direction:.outOfCabin),
+              let old=car.world(a),let next=car.world(after),let threshold=car.world(hit)
+        else { return nil }
+        return .init(epoch:service.epoch,frame:service.frame,service:identity,
+                     portal:portal.id,before:before,after:.world(next),
+                     worldBefore:old,worldAfter:next,threshold:threshold)
+    }
+}
