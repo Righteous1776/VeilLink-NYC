@@ -36,6 +36,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV8Actors.*'
       - 'Apps/NYC-iOS/NativeV8/NYCV12ActorSimulation.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15ActorLoadAdmission.swift'
+      - 'Tools/CI/v15-audit-app-evidence.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV12Pedestrians.swift'
       - 'Engine/Native/World/NYCNativeCore.cpp'
       - 'Engine/Native/Interop/NYCNativeCore.h'
@@ -136,3 +137,31 @@ jobs:
       - name: Verify actual simulator app resource membership
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
+
+      - name: Reuse verified regional candidate for additive size evidence only
+        uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-compact-candidate
+          run-id: 49444789737
+          github-token: ${{ github.token }}
+          path: Build/RegionalEvidenceOnly
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-compact-candidate-evidence
+          run-id: 49444789737
+          github-token: ${{ github.token }}
+          path: Build/RegionalEvidenceReceipt
+      - name: Read-only actual simulator app and additive regional size audit
+        run: |
+          set -euo pipefail
+          APP=Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app
+          DSYM="$APP.dSYM"
+          args=()
+          if [ -d "$DSYM" ]; then args+=(--dsym "$DSYM"); fi
+          python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" "${args[@]}" --region Build/RegionalEvidenceOnly --region-receipt Build/RegionalEvidenceReceipt/receipt.json --output-dir Build/ActualAppEvidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-actual-simulator-app-evidence
+          path: Build/ActualAppEvidence
+          if-no-files-found: error
+          retention-days: 30
