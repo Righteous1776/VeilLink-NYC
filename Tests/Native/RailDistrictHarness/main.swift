@@ -643,7 +643,7 @@ do {
     }
     func remote(_ frame:UInt64,keys:Set<V15RailWorldMembership>,
                 admitted:Set<V15RailWorldMembership>?=nil,
-                interest:Set<V15RailWorldMembership>=[],
+                interest:Set<V15RailWorldMembership> = [],
                 serviceID:String=identity)->V15RailRemoteCoverage {
         .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
               service:serviceID,epoch:9,frame:frame,admitted:admitted ?? all,
@@ -721,6 +721,10 @@ do {
           "failed epoch rotation unchanged")
     check(!service.rebindEpoch(from:9,to:10,frame:1,coverage:local(1,keys:all),remote:nil,playerAttached:false),
           "stale local epoch denied")
+    check(!service.rebindEpoch(from:9,to:10,frame:1,coverage:fresh,remote:nil,playerAttached:true),
+          "attached lease requires joint epoch transaction")
+    check(service.presentation()==oldFrame && service.runtime.checkpoint==retained,
+          "rejected attached rebind retains state")
     check(service.rebindEpoch(from:9,to:10,frame:1,coverage:fresh,remote:nil,playerAttached:false),
           "fresh owner epoch retained")
     let rebound=service.presentation()!
