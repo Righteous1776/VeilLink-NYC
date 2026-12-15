@@ -1,0 +1,147 @@
+name: V15 compact regional candidate integration (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/stage_v15_regional_candidate.py'
+      - 'Tools/WorldCompiler/test_v15_regional_candidate.py'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift'
+      - 'Tests/Native/RegionalCandidateHarness/main.swift'
+      - '.github/workflows/v15-regional-compact-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage tool regression
+        run: python3 Tools/WorldCompiler/test_v15_regional_candidate.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-terrain-page-storage-candidate
+          run-id: 49443236626
+          github-token: ${{ github.token }}
+          path: Build/Inputs/Terrain
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-foundations-candidate
+          run-id: 49306816803
+          github-token: ${{ github.token }}
+          path: Build/Inputs/Foundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - run: cp Build/Original/world-static.index.json Build/Inputs/world-static.index.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-page-candidate-nw
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Inputs/RoadVisual/nw
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-nw
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/OriginalRoads/nw
+      - name: Retain only nw source-road ancestry in candidate inputs
+        run: |
+          mkdir -p Build/Inputs/RoadAncestry/nw
+          cp Build/OriginalRoads/nw/regional-roads.json Build/Inputs/RoadAncestry/nw/regional-roads.json
+          rm -rf Build/OriginalRoads/nw
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-page-candidate-ne
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Inputs/RoadVisual/ne
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-ne
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/OriginalRoads/ne
+      - name: Retain only ne source-road ancestry in candidate inputs
+        run: |
+          mkdir -p Build/Inputs/RoadAncestry/ne
+          cp Build/OriginalRoads/ne/regional-roads.json Build/Inputs/RoadAncestry/ne/regional-roads.json
+          rm -rf Build/OriginalRoads/ne
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-page-candidate-sw
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Inputs/RoadVisual/sw
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-sw
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/OriginalRoads/sw
+      - name: Retain only sw source-road ancestry in candidate inputs
+        run: |
+          mkdir -p Build/Inputs/RoadAncestry/sw
+          cp Build/OriginalRoads/sw/regional-roads.json Build/Inputs/RoadAncestry/sw/regional-roads.json
+          rm -rf Build/OriginalRoads/sw
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-page-candidate-se
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Inputs/RoadVisual/se
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-se
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/OriginalRoads/se
+      - name: Retain only se source-road ancestry in candidate inputs
+        run: |
+          mkdir -p Build/Inputs/RoadAncestry/se
+          cp Build/OriginalRoads/se/regional-roads.json Build/Inputs/RoadAncestry/se/regional-roads.json
+          rm -rf Build/OriginalRoads/se
+      - name: Assemble and authenticate exact compact candidate (no app build)
+        run: |
+          mkdir -p Build/CandidateEvidence
+          python3 Tools/WorldCompiler/stage_v15_regional_candidate.py Build/Inputs Build/V15RegionalCandidate --receipt Build/CandidateEvidence/receipt.json
+          python3 Tools/CI/audit-v15-release-inputs.py Build/V15RegionalCandidate --prefix Payload/VeilLinkNYC.app/NativeWorld/V15RegionalCandidate/ --output Build/CandidateEvidence/size.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-compact-candidate
+          path: Build/V15RegionalCandidate
+          retention-days: 14
+          compression-level: 6
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-regional-compact-candidate-evidence
+          path: Build/CandidateEvidence
+          retention-days: 30
+          if-no-files-found: error
+  native-apple:
+    needs: stage
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-compact-candidate
+          path: Build/V15RegionalCandidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-compact-candidate-evidence
+          path: Build/CandidateEvidence
+      - name: Real native catalog, exact seams and candidate transitions
+        run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" Tests/Native/RegionalCandidateHarness/main.swift -o /tmp/nyc-regional-candidate
+          /tmp/nyc-regional-candidate Build/V15RegionalCandidate Build/CandidateEvidence/receipt.json
