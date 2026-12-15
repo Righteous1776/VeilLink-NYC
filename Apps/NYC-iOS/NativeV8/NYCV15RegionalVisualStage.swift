@@ -104,8 +104,8 @@ enum V15RegionalVisualStage {
             // Validate request and census bounds before deriving a minimum.
             let checked=try Plan(terrainRequest:terrainRequest,road:road,
                                  foundation:foundation,budget:maximumBudget)
-            let minimum=checked.terrainRequest+checked.roadRequest+
-                checked.roadBytes+checked.foundationRequest+checked.foundationBytes
+            let minimum=checked.terrainRequest + checked.roadRequest +
+                checked.roadBytes + checked.foundationRequest + checked.foundationBytes
             return try Plan(terrainRequest:terrainRequest,road:road,
                             foundation:foundation,budget:minimum)
         }
