@@ -189,3 +189,126 @@ for i in 1..<poly.count-1{
     precondition(V15TransitGuide.distance(roundTrip,poly[i])<1e-6)
 }
 print("V15 transit directed projection, ambiguous route rejection, exact terminal, bounded local report and observation identity PASS")
+
+
+// Bounded real-observation history: never infer an ETA or connect samples
+// across absence, route changes, time gaps or world retirement.
+func transitSample(_ frame: UInt64, _ rows: [V15TransitVehicle], epoch: UInt64=20) -> V15TransitObservation {
+    .init(epoch:epoch,frame:frame,vehicles:rows)
+}
+func movingAt(_ x: Double, id: UInt32=12) -> V15TransitVehicle {
+    directedBus(id:id,position:SIMD2(x,0))
+}
+func appendTransit(_ history: inout V15TransitHistory, _ frame: UInt64,
+                   _ time: Double, _ rows: [V15TransitVehicle], epoch: UInt64=20) {
+    precondition(history.accept(transitSample(frame,rows,epoch:epoch),at:time))
+}
+func movement(_ history: V15TransitHistory, at now: Double,
+              player: SIMD2<Double> = .zero, limit: Int=8) -> V15TransitMovementReport? {
+    let last=history.samples.last?.observation
+    return V15TransitMovementReport.make(leg:leg,observation:last,
+        history:history.current(at:now,matching:last),player:player,limit:limit)
+}
+
+do {
+    var history=V15TransitHistory()
+    appendTransit(&history,1,100,[movingAt(100)])
+    precondition(movement(history,at:100)==nil)
+    appendTransit(&history,2,101,[movingAt(110)])
+    appendTransit(&history,3,102,[movingAt(125)])
+    let result=movement(history,at:102.5)!
+    let row=result.row(for:12)!
+    precondition(result.epoch==20 && result.frame==3)
+    precondition(row.valid && row.sampleCount==3 && row.firstFrame==1 && row.lastFrame==3)
+    precondition(row.windowSeconds==2 && row.advanceMeters==25 && row.trend == .advancing)
+    precondition(history.current(at:99,matching:history.samples.last?.observation).isEmpty)
+    precondition(history.current(at:105,matching:history.samples.last?.observation).isEmpty)
+    precondition(history.current(at:102,matching:history.samples.first?.observation).isEmpty)
+    precondition(movement(history,at:102,player:SIMD2(.nan,0))==nil)
+    precondition(movement(history,at:102,limit:9)==nil)
+    precondition(!history.accept(transitSample(3,[movingAt(125)]),at:103))
+    precondition(!history.accept(transitSample(4,[movingAt(125)]),at:101))
+    precondition(!history.accept(transitSample(4,[movingAt(125)],epoch:19),at:103))
+    appendTransit(&history,4,103,[])
+    precondition(movement(history,at:103)?.rows.isEmpty==true)
+    appendTransit(&history,5,104,[movingAt(130)])
+    precondition(movement(history,at:104)?.rows.isEmpty==true)
+    appendTransit(&history,6,105,[movingAt(135)])
+    precondition(movement(history,at:105)?.row(for:12)?.sampleCount==2)
+    appendTransit(&history,7,108,[movingAt(140)])
+    precondition(history.samples.count==1 && movement(history,at:108)==nil)
+    appendTransit(&history,8,109,[movingAt(140)])
+    precondition(movement(history,at:109)?.row(for:12)?.trend == .littleChange)
+    history.invalidate()
+    precondition(history.samples.isEmpty)
+    precondition(!history.accept(transitSample(8,[movingAt(140)]),at:110))
+    precondition(!history.accept(transitSample(9,[movingAt(140)]),at:108))
+    appendTransit(&history,1,110,[movingAt(20)],epoch:21)
+    precondition(history.samples.count==1)
+    appendTransit(&history,2,111,[movingAt(22)],epoch:21)
+    precondition(movement(history,at:111)?.row(for:12)?.advanceMeters==2)
+}
+
+do {
+    var history=V15TransitHistory()
+    appendTransit(&history,1,10,[movingAt(100)])
+    appendTransit(&history,2,11,[movingAt(900)])
+    precondition(movement(history,at:11)?.rows.isEmpty==true,"large discontinuity")
+    appendTransit(&history,3,12,[movingAt(899)])
+    let small=movement(history,at:12)?.row(for:12)
+    precondition(small?.sampleCount==2 && small?.advanceMeters==0 && small?.trend == .littleChange)
+    appendTransit(&history,4,13,[movingAt(880)])
+    precondition(movement(history,at:13)?.rows.isEmpty==true,"reverse projection")
+    let otherDirection=directedBus(position:SIMD2(870,0),heading:-Double.pi/2,
+        lane:2,origin:2,destination:1)
+    appendTransit(&history,5,14,[otherDirection])
+    appendTransit(&history,6,15,[movingAt(875)])
+    precondition(movement(history,at:15)?.rows.isEmpty==true,"different trip")
+    appendTransit(&history,7,16,[directedBus(position:SIMD2(880,50))])
+    appendTransit(&history,8,17,[movingAt(880)])
+    precondition(movement(history,at:17)?.rows.isEmpty==true,"unlocated sample")
+    appendTransit(&history,9,18,[movingAt(885)])
+    precondition(movement(history,at:18)?.row(for:12)?.advanceMeters==5)
+    appendTransit(&history,10,18,[movingAt(886)])
+    precondition(history.samples.count==1,"coincident reception resets chain")
+    appendTransit(&history,11,19,[movingAt(895)])
+    precondition(movement(history,at:19)?.row(for:12)?.advanceMeters==9)
+}
+
+do {
+    var history=V15TransitHistory()
+    for i in 1...40 {
+        appendTransit(&history,UInt64(i),Double(i)*0.25,[movingAt(Double(i))])
+    }
+    precondition(history.samples.count==12)
+    let row=movement(history,at:10)?.row(for:12)
+    precondition(row?.sampleCount==12 && row?.firstFrame==29 && row?.lastFrame==40)
+    precondition(row?.advanceMeters==11)
+    let candidates=(1...48).map { movingAt(Double($0),id:UInt32($0)) }
+    var crowded=V15TransitHistory()
+    appendTransit(&crowded,1,100,candidates)
+    appendTransit(&crowded,2,101,Array(candidates.reversed()))
+    precondition(movement(crowded,at:101,limit:3)?.rows.map(\.id)==[1,2,3])
+    precondition(movement(crowded,at:101,limit:8)?.rows.count==8)
+    let samples=crowded.samples
+    let latest=samples.last!.observation
+    precondition(V15TransitMovementReport.make(leg:leg,observation:latest,
+        history:Array(samples.reversed()),player:.zero)==nil)
+    precondition(V15TransitMovementReport.make(leg:leg,observation:latest,
+        history:[samples[0],samples[0],samples[1]],player:.zero)==nil)
+}
+
+do {
+    var live=V15TransitLiveState()
+    precondition(!transitSample(1,[],epoch:0).valid)
+    precondition(live.accept(transitSample(1,[movingAt(1)]),at:200))
+    precondition(live.accept(transitSample(2,[movingAt(2)]),at:201))
+    precondition(live.history.samples.count==2)
+    live.invalidate()
+    precondition(live.history.samples.isEmpty && live.current(at:201)==nil)
+    precondition(!live.accept(transitSample(3,[movingAt(3)]),at:199))
+    precondition(!live.accept(transitSample(2,[movingAt(2)]),at:202))
+    precondition(live.accept(transitSample(3,[movingAt(3)]),at:202))
+    precondition(live.history.samples.count==1)
+}
+print("V15_TRANSIT_HISTORY PASS bounded observation history, exact actor/route continuity, gaps, scope, stale receipts and local movement report")
