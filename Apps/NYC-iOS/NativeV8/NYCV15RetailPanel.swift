@@ -72,6 +72,7 @@ struct V15RetailPanel:View{
                 .environment(\.colorScheme,.dark)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyc.v15.retail.panel")
     }
     private func header(_ station:V15RetailStation)->some View{
@@ -129,6 +130,7 @@ struct V15RetailShelfPanel:View{
                 .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
                     controller && model.focusedRowID==product.id ? Color.mint:Color.clear))
                 .id(product.id)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("nyc.v15.retail.product."+product.id)
             }
         }
