@@ -332,3 +332,198 @@ enum V15RegionalVisualStage {
                      unequalHeights:unequal,maximumHeightDelta:maxDelta)
     }
 }
+
+
+/// The compact candidate bundle contains the authenticated source manifests
+/// but not the redundant original multi-gigabyte road visual pages.
+/// Its layout is shared with the offline staging tool. This is intentionally
+/// a preparation entry point, not a second live world or physics owner.
+final class V15RegionalCandidateCatalog {
+    typealias S=V15RegionalVisualStage
+    typealias Key=S.Key
+    typealias Sector=V15RegionalRoadPack.Sector
+    enum Invalid:Error,Equatable{case layout,identity,coverage,budget,disconnected,seam}
+    static let folder="V15RegionalCandidate"
+    static let inheritedKeys:Set<Key>=Set((-5...5).flatMap{x in
+        (-5...4).map{z in Key(x:x,z:z)}
+    })
+    let terrain:V15RegionalTerrainPack
+    let roads:[Sector:V15RegionalFacePack]
+    let foundations:V15RegionalFoundationVisual
+    let primaryKeys:Set<Key>
+    let compactBytes:Int
+    let logicalBytes:Int
+    private let queue=DispatchQueue(label:"nyc.v15.regional.candidate.catalog",qos:.userInitiated)
+
+    static func directory(_ parent:URL,_ name:String)throws->URL{
+        let url=parent.appendingPathComponent(name,isDirectory:true)
+        let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+        guard attrs[.type] as? FileAttributeType == .typeDirectory else{throw Invalid.layout}
+        return url
+    }
+    static func file(_ parent:URL,_ name:String)throws->URL{
+        let url=parent.appendingPathComponent(name)
+        let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular else{throw Invalid.layout}
+        return url
+    }
+    /// Caller cannot remove any of the protected inherited primary cells.
+    /// Additional actual primary ownership can only narrow candidate use.
+    init(root:URL,additionalPrimary:Set<Key>=[])throws{
+        guard additionalPrimary.count<=2304,
+              additionalPrimary.allSatisfy({$0.valid}) else{throw Invalid.identity}
+        let attr=try FileManager.default.attributesOfItem(atPath:root.path)
+        guard attr[.type] as? FileAttributeType == .typeDirectory else{throw Invalid.layout}
+        let terrainRoot=try Self.directory(root,"Terrain")
+        let terrain=try V15RegionalTerrainPack(root:terrainRoot,
+            expectedRevision:V15RegionalRoadPack.terrainPin,
+            expectedVerification:V15RegionalRoadPack.terrainVerification)
+        let roadRoot=try Self.directory(root,"RoadAncestry")
+        let faceRoot=try Self.directory(root,"RoadVisual")
+        let index=try Self.file(root,"world-static.index.json")
+        var faces=[Sector:V15RegionalFacePack]()
+        var stored=terrain.storedPayloadBytes,logical=terrain.logicalPayloadBytes
+        for sector in Sector.allCases{
+            let ancestry=try Self.directory(roadRoot,sector.rawValue)
+            let names=try FileManager.default.contentsOfDirectory(atPath:ancestry.path)
+            guard Set(names)==Set(["regional-roads.json"]) else{throw Invalid.layout}
+            let source=try V15RegionalRoadPack(root:ancestry,sector:sector,
+                originalIndex:index,terrain:terrain,ancestryOnly:true)
+            let compact=try Self.directory(faceRoot,sector.rawValue)
+            let pack=try V15RegionalFacePack(retained:compact,source:source)
+            guard pack.storedPayloadBytes<=pack.totalPayloadBytes else{throw Invalid.identity}
+            stored+=pack.storedPayloadBytes;logical+=pack.totalPayloadBytes
+            faces[sector]=pack
+        }
+        let foundations=try V15RegionalFoundationVisual(root:Self.directory(root,"Foundations"),terrain:terrain)
+        guard terrain.geometryCount==2259,terrain.inheritedCount==110,
+              terrain.heldCount==1,terrain.absentCount==44,
+              faces.count==4,faces.values.reduce(0,{$0+$1.cellCount})==2063,
+              faces.values.reduce(0,{$0+$1.triangleCount})==78101170,
+              foundations.cellCount==1771 else{throw Invalid.identity}
+        self.terrain=terrain;roads=faces;self.foundations=foundations
+        primaryKeys=Self.inheritedKeys.union(additionalPrimary)
+        compactBytes=stored;logicalBytes=logical
+    }
+    enum Availability:Equatable{
+        case outside,primary,noTerrain,noRoad,noFoundation,budget,ready
+    }
+    struct CellStatus:Equatable{
+        let key:Key
+        let availability:Availability
+        let minimumBytes:Int?
+    }
+    private func sector(_ key:Key)->Sector?{
+        Sector.allCases.first{$0.contains(key)}
+    }
+    func status(_ key:Key,budget:Int=S.maximumBudget)->CellStatus{
+        func result(_ a:Availability,_ n:Int?=nil)->CellStatus{
+            .init(key:key,availability:a,minimumBytes:n)
+        }
+        guard key.valid else{return result(.outside)}
+        guard !primaryKeys.contains(key) else{return result(.primary)}
+        guard terrain.contains(key) else{return result(.noTerrain)}
+        guard let sector=sector(key),let road=roads[sector],road.receipt(key) != nil
+        else{return result(.noRoad)}
+        guard foundations.receipt(key) != nil else{return result(.noFoundation)}
+        guard let input=try? S.preflight(key:key,terrain:terrain,road:road,foundation:foundations),
+              let plan=try? input.minimumPlan() else{return result(.budget)}
+        return result(plan.totalReservation<=budget ? .ready:.budget,plan.totalReservation)
+    }
+    struct Coverage {
+        let statuses:[CellStatus]
+        var ready:Int{statuses.filter{$0.availability == .ready}.count}
+        var primary:Int{statuses.filter{$0.availability == .primary}.count}
+        var unavailable:Int{statuses.count-ready-primary}
+    }
+    func coverage(budget:Int=S.maximumBudget)->Coverage{
+        .init(statuses:(-24..<24).flatMap{x in
+            (-24..<24).map{z in status(.init(x:x,z:z),budget:budget)}
+        })
+    }
+    struct Seam:Equatable{
+        let edge:S.FrameLayout.Edge
+        let comparison:V15TerrainBoundaryTopology.Comparison
+    }
+    struct ConnectedBatch {
+        let visual:S.BatchResult
+        let layout:S.FrameLayout
+        let seams:[Seam]
+        let transitionSeams:[Seam]
+        fileprivate let catalog:ObjectIdentifier
+        var keys:[Key]{visual.keys}
+        var completeTerrainEdges:Bool{
+            seams.allSatisfy{$0.comparison.fullyConnected} &&
+                transitionSeams.allSatisfy{$0.comparison.fullyConnected}
+        }
+        // Neither an exact terrain seam nor a complete visual frame is a
+        // native contact lease, map admission or live-world activation.
+        var canActivateDefaultWorld:Bool{false}
+    }
+    static func checkedSeams(layout:S.FrameLayout,
+        cells:[Key:V15RegionalTerrainPack.Cell])throws->[Seam]{
+        guard Set(layout.placements.map{$0.key})==Set(cells.keys),
+              cells.allSatisfy({$0.key==$0.value.key}) else{throw Invalid.identity}
+        var perimeters=[Key:V15TerrainBoundaryTopology.Perimeter]()
+        for (k,c) in cells{perimeters[k]=try V15TerrainBoundaryTopology.perimeter(c)}
+        return try layout.edges.map{edge in
+            guard let a=perimeters[edge.lower],let b=perimeters[edge.upper]
+            else{throw Invalid.coverage}
+            let side:V15TerrainBoundaryTopology.Side=edge.axis == .x ? .east:.south
+            let proof=try V15TerrainBoundaryTopology.compare(a,side:side,right:b)
+            guard proof.fullyConnected else{throw Invalid.seam}
+            return .init(edge:edge,comparison:proof)
+        }
+    }
+    /// Reserve previous retained bytes before staging, then require every
+    /// actual cardinal edge to be exact. Any failure leaves old result intact.
+    /// The returned candidate remains immutable and worker-local.
+    private func prepare(keys:[Key],previous:ConnectedBatch?,budget:Int)throws->ConnectedBatch{
+        guard (1...S.maximumBudget).contains(budget) else{throw Invalid.budget}
+        guard previous.map({$0.catalog==ObjectIdentifier(self)}) ?? true else{throw Invalid.identity}
+        let layout=try S.FrameLayout(keys:keys,primaryKeys:primaryKeys)
+        guard keys.allSatisfy({status($0,budget:budget).availability == .ready})
+        else{throw Invalid.coverage}
+        let staged=try S.prepareBatch(keys:keys,primaryKeys:primaryKeys,terrain:terrain,
+            roads:roads,foundation:foundations,previous:previous?.visual,budget:budget)
+        let cells=Dictionary(uniqueKeysWithValues:staged.cells.map{($0.key,$0.terrain)})
+        let seams=try Self.checkedSeams(layout:layout,cells:cells)
+        var transition=[Seam]()
+        if let previous{
+            let old=Dictionary(uniqueKeysWithValues:previous.visual.cells.map{($0.key,$0.terrain)})
+            let shared=Set(old.keys).intersection(cells.keys)
+            for key in shared{
+                guard let a=old[key],let b=cells[key],
+                      a.vertices==b.vertices,a.indices==b.indices,
+                      a.sourceTileSHA256==b.sourceTileSHA256 else{throw Invalid.identity}
+            }
+            // If no shared resident cell, there must be an actual exact
+            // adjacent edge. No arbitrary jumps across missing terrain.
+            if shared.isEmpty{
+                for key in old.keys.sorted(by:{($0.x,$0.z)<($1.x,$1.z)}){
+                    for side in V15TerrainBoundaryTopology.Side.allCases{
+                        let n=side.neighbor(of:key)
+                        guard let a=old[key],let b=cells[n] else{continue}
+                        let first=try V15TerrainBoundaryTopology.perimeter(a)
+                        let second=try V15TerrainBoundaryTopology.perimeter(b)
+                        let proof=try V15TerrainBoundaryTopology.compare(first,side:side,right:second)
+                        guard proof.fullyConnected else{throw Invalid.seam}
+                        let ascending=side == .east || side == .south
+                        let edge=S.FrameLayout.Edge(lower:ascending ? key:n,
+                            upper:ascending ? n:key,axis:side.xAxis ? .x:.z)
+                        transition.append(.init(edge:edge,comparison:proof))
+                    }
+                }
+                guard !transition.isEmpty else{throw Invalid.disconnected}
+            }
+        }
+        return .init(visual:staged,layout:layout,seams:seams,transitionSeams:transition,
+                     catalog:ObjectIdentifier(self))
+    }
+    /// Serialized candidate preparation keeps independently bounded readers
+    /// from admitting simultaneous duplicate work. Use on worker, not UIKit.
+    func prepareConnected(keys:[Key],previous:ConnectedBatch?=nil,
+                          budget:Int=S.maximumBudget)throws->ConnectedBatch{
+        try queue.sync{try prepare(keys:keys,previous:previous,budget:budget)}
+    }
+}
