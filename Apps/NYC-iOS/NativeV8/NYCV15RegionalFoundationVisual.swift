@@ -311,6 +311,11 @@ extension V15RegionalFoundationVisual{
         var cellCount:Int{cells.count}
         var componentCount:Int{air.count}
         var groupCount:Int{groups.count}
+        /// Conservative temporary census charge, including hash-table slack.
+        /// This is an admission estimate, not measured allocator RSS.
+        var workspaceReservation:Int{
+            65536+cells.count*64+ground.count*128+air.count*160+groups.count*64
+        }
         private static func validCandidate(_ v:ObstacleCandidate)->Bool{
             let groundIDs=v.ground.map{Int($0.id)},airIDs=v.air.map{Int($0.box.id)}
             guard V15RegionalFoundationVisual.sortedUnique(groundIDs,limit:8000),

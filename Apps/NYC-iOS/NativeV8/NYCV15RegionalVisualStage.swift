@@ -626,9 +626,12 @@ extension V15RegionalCandidateCatalog{
                 // Both reservations come from authenticated page and sidecar
                 // counts. No blanket 32 MB guess and no uncharged decode.
 
+                let censusCharge=census.workspaceReservation
                 guard roadCharge<=budget-reserved,
-                      obstacleCharge<=budget-reserved-roadCharge else{throw Invalid.budget}
-                peak=max(peak,reserved+roadCharge+obstacleCharge)
+                      obstacleCharge<=budget-reserved-roadCharge,
+                      censusCharge<=budget-reserved-roadCharge-obstacleCharge
+                else{throw Invalid.budget}
+                peak=max(peak,reserved+censusCharge+roadCharge+obstacleCharge)
                 guard let road=try reader.deriveContactCandidate(key,budget:roadCharge),
                       let obstacles=try foundations.obstacleCandidate(key,budget:obstacleCharge),
                       road.receipt==visual.roadReceipt,
@@ -642,6 +645,9 @@ extension V15RegionalCandidateCatalog{
                       cell.retainedBytes<=budget-reserved else{throw Invalid.budget}
                 reserved+=cell.retainedBytes
                 cells.append(cell)
+                let censusAfter=census.workspaceReservation
+                guard censusAfter<=budget-reserved else{throw Invalid.budget}
+                peak=max(peak,reserved+censusAfter)
             }
             guard cells.map(\.key)==batch.keys,census.cellCount==cells.count
             else{throw Invalid.identity}
