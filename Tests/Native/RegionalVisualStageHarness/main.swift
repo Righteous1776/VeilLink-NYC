@@ -94,3 +94,62 @@ for count in [1,2,4,8,16,32] {
     }
 }
 print("REGIONAL_VISUAL_BATCH_PLAN PASS cases=\(batchCases) identity, primary exclusion, old-retained and all-cell reservation")
+
+typealias Layout=S.FrameLayout
+let layout=try Layout(keys:Array(quadrantKeys.reversed()),primaryKeys:[])
+check(layout.placements.count==4 && layout.edges.count==4,"square cardinal edges")
+check(layout.widthMeters==128 && layout.depthMeters==128,"world extent")
+check(layout.minimumX == -1 && layout.minimumZ == -1,"signed anchor")
+reject{_=try Layout(keys:[quadrantKeys[0],quadrantKeys[3]],primaryKeys:[])}
+reject{_=try Layout(keys:[quadrantKeys[0],quadrantKeys[0]],primaryKeys:[])}
+reject{_=try Layout(keys:quadrantKeys,primaryKeys:[quadrantKeys[2]])}
+reject{_=try Layout(keys:[.init(x:24,z:0)],primaryKeys:[])}
+reject{_=try Layout(keys:[],primaryKeys:[])}
+var layouts=0
+for x in -24..<24 {
+    for z in -24..<24 {
+        let a=S.Key(x:x,z:z)
+        for b in [S.Key(x:x+1,z:z),S.Key(x:x,z:z+1)] where b.valid {
+            let l=try Layout(keys:[b,a],primaryKeys:[])
+            check(l.edges.count==1 && l.edges[0].lower==a && l.edges[0].upper==b,"unique oriented edge")
+            let e=l.edges[0]
+            let acrossX=e.axis == .x
+            let localA=SIMD3<Float>(acrossX ? 64:23,12,acrossX ? 23:64)
+            let localB=SIMD3<Float>(acrossX ? 0:23,12,acrossX ? 23:0)
+            let wa=try l.worldPoint(key:a,local:localA)
+            let wb=try l.worldPoint(key:b,local:localB)
+            check(wa==wb,"signed world seam position")
+            check(l.placement(a)?.offsetX==0 && l.placement(a)?.offsetZ==0,"lower origin")
+            check(l.placement(b)?.offsetX==(acrossX ? 64:0),"x offset")
+            check(l.placement(b)?.offsetZ==(acrossX ? 0:64),"z offset")
+            layouts+=1
+        }
+    }
+}
+func terrainCell(_ key:S.Key,_ p:[SIMD3<Float>])->V15RegionalTerrainPack.Cell{
+    .init(key:key,inherited:false,sourceTileSHA256:digest,vertices:p,indices:[])
+}
+for edge in layout.edges{
+    let x=edge.axis == .x
+    func points(_ boundary:Float,_ heights:[Float])->[SIMD3<Float>]{
+        heights.enumerated().map{i,h in
+            .init(x ? boundary:Float(i),h,x ? Float(i):boundary)
+        }
+    }
+    let a=terrainCell(edge.lower,points(64,[1,2,3]))
+    let b=terrainCell(edge.upper,points(0,[1,2,3]))
+    let full=try S.compareSeam(edge,lower:a,upper:b)
+    check(full.samplesAgree && full.matchedSamples==3 && full.maximumHeightDelta==0,"exact seam")
+    let uneven=terrainCell(edge.upper,points(0,[1,2.125,3]))
+    let mismatch=try S.compareSeam(edge,lower:a,upper:uneven)
+    check(!mismatch.samplesAgree && mismatch.unequalHeights==1 && mismatch.maximumHeightDelta==0.125,"unequal seam")
+    let shorter=terrainCell(edge.upper,points(0,[1,2]))
+    let gap=try S.compareSeam(edge,lower:a,upper:shorter)
+    check(!gap.samplesAgree && gap.unmatchedSamples==1,"sample gap retained")
+    let bad=terrainCell(edge.upper,points(0,[1,.nan,3]))
+    reject{_=try S.compareSeam(edge,lower:a,upper:bad)}
+    reject{_=try S.compareSeam(edge,lower:b,upper:a)}
+    let conflict=terrainCell(edge.lower,points(64,[1,2,3])+points(64,[9]))
+    reject{_=try S.compareSeam(edge,lower:conflict,upper:b)}
+}
+print("REGIONAL_FRAME_LAYOUT PASS cardinalPairs=\(layouts)")

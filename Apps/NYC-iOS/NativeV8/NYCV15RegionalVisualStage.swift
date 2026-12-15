@@ -225,4 +225,110 @@ enum V15RegionalVisualStage {
         guard cells.map({$0.key})==keys else{throw Invalid.census}
         return .init(cells:cells,plan:plan,retainedBytes:retained)
     }
+
+    /// Candidate-only shared frame; no permission to install physics.
+    struct FrameLayout {
+        struct Placement:Equatable {
+            let key:Key
+            let offsetX,offsetZ:Int
+        }
+        struct Edge:Equatable {
+            enum Axis:Equatable {case x,z}
+            let lower,upper:Key
+            let axis:Axis
+        }
+        let placements:[Placement]
+        let edges:[Edge]
+        let minimumX,minimumZ,widthMeters,depthMeters:Int
+        init(keys:[Key],primaryKeys:Set<Key>)throws {
+            guard (1...BatchPlan.maximumCells).contains(keys.count),
+                  keys.allSatisfy({$0.valid}),primaryKeys.count<=2304,
+                  primaryKeys.allSatisfy({$0.valid}),
+                  Set(keys).count==keys.count,
+                  Set(keys).isDisjoint(with:primaryKeys)
+            else{throw Invalid.identity}
+            let minX=keys.map{$0.x}.min()!,minZ=keys.map{$0.z}.min()!
+            let maxX=keys.map{$0.x}.max()!,maxZ=keys.map{$0.z}.max()!
+            let set=Set(keys)
+            var reached:Set<Key>=[keys[0]]
+            var pending=[keys[0]]
+            var cursor=0
+            while cursor<pending.count {
+                let k=pending[cursor]
+                cursor+=1
+                for n in [Key(x:k.x-1,z:k.z),Key(x:k.x+1,z:k.z),
+                          Key(x:k.x,z:k.z-1),Key(x:k.x,z:k.z+1)] {
+                    if set.contains(n),reached.insert(n).inserted{pending.append(n)}
+                }
+            }
+            guard reached==set else{throw Invalid.missing}
+            var links=[Edge]()
+            let sorted=keys.sorted{a,b in a.x==b.x ? a.z<b.z:a.x<b.x}
+            for k in sorted {
+                let east=Key(x:k.x+1,z:k.z),south=Key(x:k.x,z:k.z+1)
+                if set.contains(east){links.append(.init(lower:k,upper:east,axis:.x))}
+                if set.contains(south){links.append(.init(lower:k,upper:south,axis:.z))}
+            }
+            placements=sorted.map{.init(key:$0,offsetX:($0.x-minX)*64,offsetZ:($0.z-minZ)*64)}
+            edges=links
+            minimumX=minX;minimumZ=minZ
+            widthMeters=(maxX-minX+1)*64;depthMeters=(maxZ-minZ+1)*64
+        }
+        func placement(_ key:Key)->Placement?{placements.first{$0.key==key}}
+        func worldPoint(key:Key,local:SIMD3<Float>)throws->SIMD3<Double>{
+            guard placement(key) != nil,local.x.isFinite,local.y.isFinite,local.z.isFinite,
+                  (0...64).contains(local.x),(0...64).contains(local.z)
+            else{throw Invalid.identity}
+            return .init(Double(key.x*64)+Double(local.x),Double(local.y),
+                         Double(key.z*64)+Double(local.z))
+        }
+    }
+    /// Matching vertices alone do not establish collision continuity.
+    struct SeamReport:Equatable {
+        let lowerSamples,upperSamples,matchedSamples,unmatchedSamples:Int
+        let unequalHeights:Int
+        let maximumHeightDelta:Double
+        var samplesAgree:Bool{
+            matchedSamples>=2 && unmatchedSamples==0 && unequalHeights==0
+        }
+    }
+    static func compareSeam(_ edge:FrameLayout.Edge,
+                            lower:V15RegionalTerrainPack.Cell,
+                            upper:V15RegionalTerrainPack.Cell)throws->SeamReport{
+        guard lower.key==edge.lower,upper.key==edge.upper,
+              lower.key.valid,upper.key.valid else{throw Invalid.identity}
+        switch edge.axis{
+        case .x:
+            guard upper.key.x==lower.key.x+1,upper.key.z==lower.key.z else{throw Invalid.identity}
+        case .z:
+            guard upper.key.z==lower.key.z+1,upper.key.x==lower.key.x else{throw Invalid.identity}
+        }
+        func samples(_ cell:V15RegionalTerrainPack.Cell,_ boundary:Float)throws->[Float:Float]{
+            guard (1...393216).contains(cell.vertices.count) else{throw Invalid.census}
+            var out=[Float:Float]()
+            for p in cell.vertices{
+                guard p.x.isFinite,p.y.isFinite,p.z.isFinite,
+                      (0...64).contains(p.x),(0...64).contains(p.z),abs(p.y)<=10000
+                else{throw Invalid.identity}
+                let normal=edge.axis == .x ? p.x:p.z
+                let along=edge.axis == .x ? p.z:p.x
+                guard normal==boundary else{continue}
+                if let old=out[along],old != p.y{throw Invalid.identity}
+                out[along]=p.y
+            }
+            return out
+        }
+        let a=try samples(lower,64),b=try samples(upper,0)
+        let common=Set(a.keys).intersection(b.keys)
+        var unequal=0
+        var maxDelta=0.0
+        for k in common{
+            let delta=abs(Double(a[k]!)-Double(b[k]!))
+            if delta != 0{unequal+=1}
+            maxDelta=max(maxDelta,delta)
+        }
+        return .init(lowerSamples:a.count,upperSamples:b.count,
+                     matchedSamples:common.count,unmatchedSamples:a.count+b.count-2*common.count,
+                     unequalHeights:unequal,maximumHeightDelta:maxDelta)
+    }
 }
