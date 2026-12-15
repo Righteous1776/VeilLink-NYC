@@ -215,3 +215,28 @@ owner.retire(through:2)
 check(ownerAdvance(next,[ready(d,tick:13,frame:22)],current:"street") == .hold(.ownerRejected),"old lifecycle remains closed")
 check(applied==3,"retirement does not mutate world")
 print("V15_CONTINUOUS_ENTRANCE_MOVEMENT_ADMISSION PASS")
+
+
+// Even a remote second doorway must use the same stationary world frame.
+// Otherwise a nearest-door lookup could choose a different representation.
+let conflicting=V15ContinuousEntrance(id:"remote-door",world:d.world,revision:d.revision,
+    exterior:d.exterior,interior:"remote-room",
+    exteriorFrame:.init(origin:point(200,0,0),yaw:0),
+    interiorFrame:d.interiorFrame,threshold:.init(origin:point(200,2,-6),yaw:0),
+    width:1.6,height:2.5,exteriorLayer:0,interiorLayer:1,sourceDigest:digest)
+check(conflicting.valid,"individually valid but incompatible transform")
+check((try? V15ContinuousEntranceRegistry(world:"nyc",revision:"r15",
+    doors:[d,conflicting]))==nil,"reject remote frame conflict at registration")
+let identical=V15ContinuousEntrance(id:"remote-door",world:d.world,revision:d.revision,
+    exterior:d.exterior,interior:"remote-room",exteriorFrame:d.exteriorFrame,
+    interiorFrame:d.interiorFrame,threshold:conflicting.threshold,width:1.6,
+    height:2.5,exteriorLayer:0,interiorLayer:1,sourceDigest:digest)
+let remoteRegistry=try V15ContinuousEntranceRegistry(world:"nyc",revision:"r15",doors:[identical,d])
+check(review(s,[r],in:remoteRegistry) == .transfer(transfer),"remote compatible frame does not disturb local doorway")
+let ordinary=step(d,from:point(0,0,-0.2),to:point(0,0,-0.08))
+check(ownerAdvance(ordinary,[],current:"street") == .hold(.ownerRejected),
+    "retired epoch cannot authorize ordinary movement")
+let currentOrdinary=step(d,epoch:3,tick:3,from:point(0,0,-0.2),to:point(0,0,-0.08))
+check(ownerAdvance(currentOrdinary,[],current:"street") == .stay,"current ordinary proposal stays native")
+check(applied==3,"ordinary steps are not entrance commits")
+print("V15_CONTINUOUS_ENTRANCE_DOMAIN_FRAME_FENCE PASS")
