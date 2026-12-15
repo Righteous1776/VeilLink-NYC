@@ -357,3 +357,213 @@ extension V15RegionalFoundationVisual{
         }
     }
 }
+
+
+/// Explicitly pinned source-emission classification. This is a candidate
+/// projection, not an installation API or a rule for overlapping surfaces.
+/// A manifest supplied by a caller is never trusted merely because its own
+/// verification file agrees with it.
+extension V15RegionalFoundationVisual{
+    enum SurfaceKind:String,Decodable,CaseIterable{case pad,skirt,building}
+    struct SemanticRun:Decodable{
+        let group:Int
+        let kind:SurfaceKind
+        let first,count:Int
+        init(group:Int,kind:SurfaceKind,first:Int,count:Int){
+            self.group=group;self.kind=kind;self.first=first;self.count=count
+        }
+        init(from decoder:Decoder)throws{
+            var c=try decoder.unkeyedContainer()
+            group=try c.decode(Int.self)
+            kind=try c.decode(SurfaceKind.self)
+            first=try c.decode(Int.self);count=try c.decode(Int.self)
+            guard c.isAtEnd else{throw Invalid.extent}
+        }
+    }
+    struct SemanticRow:Decodable{
+        let x,z:Int
+        let sourceCellSHA256,sourceTerrainSHA256:String
+        let triangles:Int
+        let runs:[SemanticRun]
+        let counts:[String:Int]
+        let classSHA256:[String:String]
+        var key:Key{.init(x:x,z:z)}
+    }
+    private struct SemanticManifest:Decodable{
+        let schema,sourceFoundationSHA256,sourceTerrainSHA256,sourceDomainsSHA256:String
+        let cells:[SemanticRow]
+        let totals:[String:Int]
+        let sourceEmissionCaptured,retainedReplayVerified,padPrecedenceQualified:Bool
+        let runtimeQualifiedCells:[Key]
+        let defaultActivation,actualIPA,releaseAccepted:Bool
+    }
+    private struct SemanticProof:Decodable{
+        let schema,sourceFoundationSHA256,sidecarSHA256:String
+        let cells:Int
+        let totals:[String:Int]
+        let originalPayloadsIdentical,sourceEmissionCaptured,retainedReplayVerified,padPrecedenceQualified:Bool
+        let runtimeQualifiedCells:[Key]
+        let defaultActivation,actualIPA,releaseAccepted:Bool
+    }
+    struct PlatformCandidate{
+        let receipt:Receipt
+        /// Original world-space xyz Float32 words. Preserve emitted winding.
+        let positions:Data
+        let padTriangles,skirtTriangles,buildingTriangles:Int
+        let padGroups:[Int]
+        let sourceSemanticSHA256:String
+        let reservation:Int
+        var retainedBytes:Int{positions.count+padGroups.count*MemoryLayout<Int>.stride}
+        var canInstallNativeContact:Bool{false}
+        var padPrecedenceQualified:Bool{false}
+    }
+    final class SemanticCatalog{
+        fileprivate let owner:ObjectIdentifier
+        fileprivate let rows:[Key:SemanticRow]
+        let revision:String
+        let totals:[String:Int]
+        fileprivate init(owner:ObjectIdentifier,rows:[Key:SemanticRow],revision:String,totals:[String:Int]){
+            self.owner=owner;self.rows=rows;self.revision=revision;self.totals=totals
+        }
+        var keys:[Key]{rows.keys.sorted{($0.x,$0.z)<($1.x,$1.z)}}
+        var canActivateDefaultWorld:Bool{false}
+    }
+    static let semanticSchema="nyc-v15-foundation-emission-semantics.v1"
+    static let maximumSemanticBytes=64*1024*1024
+    static let maximumPlatformReservation=32*1024*1024
+    private static func semanticCounts(_ counts:[String:Int],total:Int)->Bool{
+        Set(counts.keys)==Set(SurfaceKind.allCases.map(\.rawValue)) &&
+        counts.values.allSatisfy{(0...total).contains($0)} &&
+        counts.values.reduce(0,+)==total
+    }
+    private static func validateSemanticRow(_ value:SemanticRow,receipt:Receipt,groups:[Int],
+                                            cellDigest:String)throws{
+        let n=receipt.triangles
+        guard value.key==receipt.key,value.sourceCellSHA256==cellDigest,
+              value.sourceTerrainSHA256==receipt.terrainSHA256,value.triangles==n,
+              semanticCounts(value.counts,total:n),
+              value.counts["building"]==receipt.buildingTriangles,
+              value.counts["pad",default:0]+value.counts["skirt",default:0]==receipt.padTriangles,
+              Set(value.classSHA256.keys)==Set(SurfaceKind.allCases.map(\.rawValue)),
+              value.classSHA256.values.allSatisfy(V15RegionalRoadPack.digestOK),
+              value.runs.count<=n else{throw Invalid.identity}
+        let allowed=Set(groups)
+        var cursor=0,lastGroup = -1,lastKind:SurfaceKind?
+        var counts=["pad":0,"skirt":0,"building":0]
+        for run in value.runs{
+            guard allowed.contains(run.group),run.group>=lastGroup,
+                  run.first==cursor,run.count>0,run.count<=n-cursor,
+                  run.group != lastGroup || run.kind != lastKind else{throw Invalid.identity}
+            counts[run.kind.rawValue,default:0]+=run.count
+            cursor+=run.count;lastGroup=run.group;lastKind=run.kind
+        }
+        guard cursor==n,counts==value.counts else{throw Invalid.identity}
+    }
+    /// Both digests must be supplied independently by the trusted caller.
+    /// Until actual source regeneration is qualified there is no default
+    /// production pin and no automatic discovery from untrusted files.
+    func loadSemanticCatalog(sidecar:URL,proof:URL,
+                             expectedSidecar:String,expectedProof:String)throws->SemanticCatalog{
+        guard V15RegionalRoadPack.digestOK(expectedSidecar),
+              V15RegionalRoadPack.digestOK(expectedProof) else{throw Invalid.identity}
+        let raw=try Self.read(sidecar,limit:Self.maximumSemanticBytes)
+        let evidence=try Self.read(proof,limit:65536)
+        guard verify(raw,expectedSidecar),verify(evidence,expectedProof) else{throw Invalid.digest}
+        let m=try JSONDecoder().decode(SemanticManifest.self,from:raw)
+        let p=try JSONDecoder().decode(SemanticProof.self,from:evidence)
+        guard m.schema==Self.semanticSchema,p.schema==m.schema,
+              m.sourceFoundationSHA256==manifestRevision,p.sourceFoundationSHA256==manifestRevision,
+              m.sourceTerrainSHA256==Self.terrainPin,
+              V15RegionalRoadPack.digestOK(m.sourceDomainsSHA256),
+              p.sidecarSHA256==expectedSidecar,
+              m.sourceEmissionCaptured,p.sourceEmissionCaptured,p.originalPayloadsIdentical,
+              !m.retainedReplayVerified,p.retainedReplayVerified,
+              !m.padPrecedenceQualified,!p.padPrecedenceQualified,
+              m.runtimeQualifiedCells.isEmpty,p.runtimeQualifiedCells.isEmpty,
+              !m.defaultActivation,!p.defaultActivation,!m.actualIPA,!p.actualIPA,
+              !m.releaseAccepted,!p.releaseAccepted,
+              m.cells.count==cellCount,p.cells==cellCount,
+              Self.semanticCounts(m.totals,total:triangleCount),m.totals==p.totals
+        else{throw Invalid.identity}
+        var result=[Key:SemanticRow]()
+        var counts=["pad":0,"skirt":0,"building":0]
+        for value in m.cells{
+            guard let row=rows[value.key],let rec=receipts[value.key],result[value.key]==nil
+            else{throw Invalid.identity}
+            try Self.validateSemanticRow(value,receipt:rec,groups:row.groupIDs,cellDigest:row.sha256)
+            for kind in SurfaceKind.allCases{
+                counts[kind.rawValue,default:0]+=value.counts[kind.rawValue,default:0]
+            }
+            result[value.key]=value
+        }
+        guard result.count==cellCount,counts==m.totals else{throw Invalid.identity}
+        return .init(owner:ObjectIdentifier(self),rows:result,revision:expectedSidecar,totals:counts)
+    }
+    /// Account for original visual read/decode, bounded class buffers,
+    /// projected coordinates and group identifiers. No measured RSS claim.
+    func platformReservation(_ key:Key,catalog:SemanticCatalog)throws->Int?{
+        guard catalog.owner==ObjectIdentifier(self) else{throw Invalid.identity}
+        guard let row=catalog.rows[key],let receipt=receipts[key] else{return nil}
+        let pad=row.counts["pad",default:0]
+        let needed=receipt.requestBytes+receipt.visualBytes+pad*36+row.runs.count*32+65536
+        guard needed<=Self.maximumPlatformReservation else{throw Invalid.budget}
+        return needed
+    }
+    func platformCandidate(_ key:Key,catalog:SemanticCatalog,budget:Int)throws->PlatformCandidate?{
+        guard catalog.owner==ObjectIdentifier(self) else{throw Invalid.identity}
+        guard let entry=catalog.rows[key],let rec=receipts[key],let row=rows[key],
+              let required=try platformReservation(key,catalog:catalog) else{return nil}
+        guard budget>=required,budget<=Self.maximumPlatformReservation else{throw Invalid.budget}
+        guard let original=try load(key,budget:rec.requestBytes) else{throw Invalid.identity}
+        // Validate original class payloads in their exact source order.
+        var byKind=[SurfaceKind:Data]()
+        for kind in SurfaceKind.allCases{
+            byKind[kind]=Data(capacity:entry.counts[kind.rawValue,default:0]*48)
+        }
+        var projected=Data(capacity:entry.counts["pad",default:0]*36)
+        var padGroups=Set<Int>()
+        try original.bytes.withUnsafeBytes{raw in
+            func word(_ at:Int)->UInt32{
+                UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:at,as:UInt32.self))
+            }
+            for run in entry.runs{
+                let lo=run.first*48,hi=(run.first+run.count)*48
+                byKind[run.kind,default:Data()].append(original.bytes[lo..<hi])
+                guard run.kind == .pad else{continue}
+                padGroups.insert(run.group)
+                for i in run.first..<(run.first+run.count){
+                    var local=[SIMD3<Float>]();local.reserveCapacity(3)
+                    for j in 0..<3{
+                        let at=i*48+j*16
+                        local.append(.init(Float(bitPattern:word(at)),Float(bitPattern:word(at+4)),
+                                           Float(bitPattern:word(at+8))))
+                    }
+                    let a=local[0],b=local[1],c=local[2]
+                    let area=(Double(b.x)-Double(a.x))*(Double(c.z)-Double(a.z)) -
+                             (Double(b.z)-Double(a.z))*(Double(c.x)-Double(a.x))
+                    guard a.y==b.y,b.y==c.y,abs(area)>1e-9 else{throw Invalid.geometry}
+                    for p in local{
+                        let x=p.x+Float(key.x)*64,z=p.z+Float(key.z)*64
+                        guard x-Float(key.x)*64==p.x,z-Float(key.z)*64==p.z else{throw Invalid.geometry}
+                        for value in [x,p.y,z]{
+                            var le=value.bitPattern.littleEndian
+                            withUnsafeBytes(of:&le){projected.append(contentsOf:$0)}
+                        }
+                    }
+                }
+            }
+        }
+        for kind in SurfaceKind.allCases{
+            guard let data=byKind[kind],let digest=entry.classSHA256[kind.rawValue],
+                  data.count==entry.counts[kind.rawValue,default:0]*48,
+                  verify(data,digest) else{throw Invalid.digest}
+        }
+        let pad=entry.counts["pad",default:0]
+        guard projected.count==pad*36,padGroups.isSubset(of:Set(row.groupIDs)) else{throw Invalid.identity}
+        let candidate=PlatformCandidate(receipt:rec,positions:projected,padTriangles:pad,
+            skirtTriangles:entry.counts["skirt",default:0],buildingTriangles:entry.counts["building",default:0],
+            padGroups:padGroups.sorted(),sourceSemanticSHA256:catalog.revision,reservation:required)
+        guard candidate.retainedBytes<=required else{throw Invalid.budget}
+        return candidate
+    }
+}
