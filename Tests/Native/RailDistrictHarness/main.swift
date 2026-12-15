@@ -555,3 +555,71 @@ do {
           portal:portal,evidence:evidence)==nil,"old boarding evidence cannot authorize exit")
     print("V15_RAIL_WORLD_PASSENGER PASS poseComparisons=\(comparisons) independentService=true syntheticOnly=true")
 }
+
+
+// Independent in-car movement and camera continuity under the same
+// service identity, including stale receipt and swept contact failures.
+do {
+    let revision=String(repeating:"d",count:64)
+    let reg=V15RailWorldRegistration(worldRevision:revision,routeID:district.route.id,
+        routeRevision:district.route.revision,origin:.init(x:-40,y:8,z:32),yaw:-0.4)
+    let inventory=try V15RailWorldInventory(district:district,registration:reg)
+    var service=try V15RailWorldService(identity:"fictional-walk-service",district:district,inventory:inventory)
+    let all=inventory.memberships
+    func proof(_ frame:UInt64)->V15RailWorldCoverage {
+        .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
+              epoch:4,frame:frame,visual:all,contact:all)
+    }
+    for frame in 1...120 {
+        check(service.advance(epoch:4,frame:UInt64(frame),seconds:0.1,
+                              coverage:proof(UInt64(frame)),paused:false),"service advances without passenger")
+    }
+    let current=service.presentation()!
+    check(current.speed>0 && !current.doorsOpen,"in-car movement during travel")
+    let start=V15RailPoint(x:0,y:0.7,z:0)
+    let end=V15RailPoint(x:0,y:0.7,z:0.5)
+    let passenger=V15RailPassengerCoordinate.cabin(service:current.identity,car:0,local:start)
+    let bounds=V15RailCabinWalkEnvelope(car:0,minimum:.init(x:-1,y:0.7,z:-5),
+        maximum:.init(x:1,y:0.7,z:5),floorTolerance:0.04)
+    check(bounds.valid && bounds.contains(start) && bounds.contains(end),"authored cabin envelope")
+    let receipt=V15RailCabinWalkReceipt(worldRevision:revision,service:current.identity,
+        epoch:current.epoch,frame:current.frame,car:0,visualReady:true,contactReady:true)
+    var probes=0
+    let proposal=V15RailCabinWalking.step(from:passenger,to:end,in:current,envelope:bounds,receipt:receipt) { _ in
+        probes+=1
+        return true
+    }!
+    check(probes==11,"all bounded segment witnesses")
+    check(proposal.before==passenger && proposal.after.world(in:current)!.distance(proposal.nextWorld)<1e-8,
+          "ordinary cabin step remains local")
+    check(abs(proposal.previousWorld.distance(proposal.nextWorld)-0.5)<1e-8,"exact world displacement")
+    check(V15RailCabinWalking.step(from:passenger,to:end,in:current,envelope:bounds,receipt:receipt) {
+        abs($0.z-0.25)>0.025
+    }==nil,"intermediate obstruction rejects endpoint")
+    check(V15RailCabinWalking.step(from:passenger,to:.init(x:0,y:0.7,z:2),
+          in:current,envelope:bounds,receipt:receipt){_ in true}==nil,"no local teleport")
+    check(V15RailCabinWalking.step(from:passenger,to:.init(x:0,y:1,z:0),
+          in:current,envelope:bounds,receipt:receipt){_ in true}==nil,"floor envelope")
+    let stale=V15RailCabinWalkReceipt(worldRevision:revision,service:current.identity,
+        epoch:current.epoch,frame:current.frame-1,car:0,visualReady:true,contactReady:true)
+    check(V15RailCabinWalking.step(from:passenger,to:end,in:current,envelope:bounds,receipt:stale){_ in true}==nil,
+          "stale cabin receipt denied")
+    let noContact=V15RailCabinWalkReceipt(worldRevision:revision,service:current.identity,
+        epoch:current.epoch,frame:current.frame,car:0,visualReady:true,contactReady:false)
+    check(V15RailCabinWalking.step(from:passenger,to:end,in:current,envelope:bounds,receipt:noContact){_ in true}==nil,
+          "no inferred cabin contact")
+    let view=V15RailCabinView(eye:.init(x:0,y:2,z:0.5),target:.init(x:0,y:2,z:-2))
+    let mapped=view.mapped(by:current.car(0)!)!
+    let roundTrip=mapped.unmapped(by:current.car(0)!)!
+    check(roundTrip.eye.distance(view.eye)<1e-8 && roundTrip.target.distance(view.target)<1e-8,"view inverse")
+    for frame in 121...180 {
+        check(service.advance(epoch:4,frame:UInt64(frame),seconds:0.1,
+                              coverage:proof(UInt64(frame)),paused:false),"continued main service")
+        let next=service.presentation()!
+        let camera=view.mapped(by:next.car(0)!)!
+        let position=proposal.after.world(in:next)!
+        check(abs(camera.eye.distance(position)-1.3)<1e-8,"same player camera relative offset")
+        check(abs(camera.eye.distance(camera.target)-2.5)<1e-8,"view direction length invariant")
+    }
+    print("V15_RAIL_CABIN_WALK PASS sweptProbes=\(probes) cameraFrames=60 syntheticOnly=true")
+}
