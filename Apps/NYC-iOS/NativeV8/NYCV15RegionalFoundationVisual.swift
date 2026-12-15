@@ -222,9 +222,9 @@ extension V15RegionalFoundationVisual{
         let air:[AirObstacle]
         let groups:[Int]
         var retainedBytes:Int{
-            ground.count*MemoryLayout<ObstacleBox>.stride+
-                air.count*MemoryLayout<AirObstacle>.stride+
-                groups.count*MemoryLayout<Int>.stride
+            let groundBytes=ground.count*MemoryLayout<ObstacleBox>.stride
+            let airBytes=air.count*MemoryLayout<AirObstacle>.stride
+            return groundBytes+airBytes+groups.count*MemoryLayout<Int>.stride
         }
         var canInstallNativeObstacles:Bool{false}
     }
