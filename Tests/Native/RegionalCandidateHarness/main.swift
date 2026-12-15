@@ -125,6 +125,8 @@ let merged=try catalog.prepareConnected(keys:[a,b],previous:first,budget:cap)
 check(merged.keys==[a,b] && merged.seams.count==1 &&
       merged.completeTerrainEdges && !merged.canActivateDefaultWorld,"exact cross-sector candidate seam")
 check(merged.visual.plan.existingRetainedBytes==first.visual.retainedBytes &&
+      merged.transitionPriorRetainedBytes==first.visual.retainedBytes &&
+      merged.totalVisualStagingBytes==merged.visual.retainedBytes+first.visual.retainedBytes &&
       merged.visual.plan.totalReservation<=cap,"old/new combined charge")
 let returned=try catalog.prepareConnected(keys:[b],previous:first,budget:cap)
 check(returned.keys==[b] && returned.transitionSeams.count==1 &&
@@ -225,7 +227,7 @@ check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.k
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
       contactBatch.cells.allSatisfy({$0.stagingReservation==$0.roadReservation+$0.obstacleReservation &&
           $0.retainedBytes<=$0.stagingReservation}) &&
-      contactBatch.reservedBytes >= (merged.visual.retainedBytes +
+      contactBatch.reservedBytes >= (merged.totalVisualStagingBytes +
           contactBatch.retainedBytes + contactBatch.censusWorkspaceBytes) &&
       contactBatch.reservedBytes<=cap,"joint exact bounded contact staging")
 check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,

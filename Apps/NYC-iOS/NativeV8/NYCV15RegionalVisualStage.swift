@@ -491,7 +491,10 @@ final class V15RegionalCandidateCatalog {
         let seams:[Seam]
         let transitionSeams:[Seam]
         fileprivate let catalog:ObjectIdentifier
+        /// Prior visual payload remains resident until the transition commits.
+        let transitionPriorRetainedBytes:Int
         var keys:[Key]{visual.keys}
+        var totalVisualStagingBytes:Int{visual.retainedBytes+transitionPriorRetainedBytes}
         var completeTerrainEdges:Bool{
             seams.allSatisfy{$0.comparison.fullyConnected} &&
                 transitionSeams.allSatisfy{$0.comparison.fullyConnected}
@@ -558,7 +561,8 @@ final class V15RegionalCandidateCatalog {
             }
         }
         return .init(visual:staged,layout:layout,seams:seams,transitionSeams:transition,
-                     catalog:ObjectIdentifier(self))
+                     catalog:ObjectIdentifier(self),
+                     transitionPriorRetainedBytes:previous?.visual.retainedBytes ?? 0)
     }
     /// Serialized candidate preparation keeps independently bounded readers
     /// from admitting simultaneous duplicate work. Use on worker, not UIKit.
@@ -605,7 +609,11 @@ extension V15RegionalCandidateCatalog{
                   (1...S.maximumBudget).contains(budget),
                   (0...budget).contains(existingContactBytes)
             else{throw Invalid.identity}
-            let base=batch.visual.retainedBytes
+            let currentVisual=batch.visual.retainedBytes
+            let priorVisual=batch.transitionPriorRetainedBytes
+            guard priorVisual>=0,currentVisual>=0,priorVisual<=budget-currentVisual
+            else{throw Invalid.budget}
+            let base=currentVisual+priorVisual
             guard base<=budget-existingContactBytes else{throw Invalid.budget}
             let existing=base+existingContactBytes
             var reserved=existing,peak=existing
