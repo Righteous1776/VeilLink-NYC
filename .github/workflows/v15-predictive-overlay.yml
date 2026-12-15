@@ -5,6 +5,8 @@ on:
     paths:
       - 'Tools/WorldCompiler/stage_v15_predictive_overlay.py'
       - 'Tools/WorldCompiler/test_v15_predictive_overlay.py'
+      - 'Tools/CI/v15-predictive-overlay-evidence.py'
+      - 'Tools/CI/test-v15-predictive-overlay-evidence.py'
       - '.github/workflows/v15-predictive-overlay.yml'
   workflow_dispatch:
 permissions:
@@ -101,3 +103,37 @@ jobs:
           /tmp/nyc-regional-candidate Build/V15RegionalCandidate Build/Evidence/receipt.json Build/NativeContactDiagnostic
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15RegionalContactDiagnostic.cpp -o /tmp/v15-native-contact
           /tmp/v15-native-contact Build/NativeContactDiagnostic/ground-contact-diagnostic.bin
+
+  historical-overlay:
+    needs: stage
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/CI/test-v15-predictive-overlay-evidence.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-actual-simulator-app-evidence
+          run-id: 49453619387
+          github-token: ${{ github.token }}
+          path: Build/Historical
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-predictive-candidate
+          path: Build/V15RegionalCandidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-predictive-evidence
+          path: Build/Evidence
+      - name: Recompute same-method historical app overlay, not a new application
+        run: |
+          set -euo pipefail
+          HISTORICAL="$(find Build/Historical -type f -name base-size.json)"
+          test -f "$HISTORICAL"
+          python3 Tools/CI/v15-predictive-overlay-evidence.py "$(dirname "$HISTORICAL")" Build/V15RegionalCandidate Build/Evidence/receipt.json --output Build/predictive-overlay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-historical-app-overlay
+          path: Build/predictive-overlay.json
+          if-no-files-found: error
+          retention-days: 30
