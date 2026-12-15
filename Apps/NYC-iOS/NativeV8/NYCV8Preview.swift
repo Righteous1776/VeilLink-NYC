@@ -769,10 +769,10 @@ final class NYCV8PreviewModel: ObservableObject {
             if let visit{
                 qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
                 qualifiedVisit=visit
-                if !visit.indoors{
+                if !visit.indoors,state==nil{
                     let observation=V15TransitObservation(epoch:visit.epoch,frame:visit.frame,vehicles:transit)
-                    if observation.valid{qualifiedTransit=observation}
-                }
+                    qualifiedTransit=observation.valid ? observation:nil
+                }else if qualifiedTransit != nil{qualifiedTransit=nil}
             }
         }
         return true
@@ -1929,7 +1929,13 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:fixedControlsEligible){eligible in if !eligible{releaseFixedTouch()}}
         .onChange(of:fixedOwner){_ in releaseFixedTouch()}
         .onChange(of:model.mapPose){pose in map.update(pose)}
-        .onChange(of:paused){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
+        .onChange(of:paused){value in
+            if value{
+                cityPlay.clearFeedback();model.discardActivityCue()
+                if !mapOpen || phase != .active || settingsOpen || cityPlayOpen ||
+                    retailOpen || exporting || exportingPhoto{map.invalidateTransit()}
+            }
+        }
         .onChange(of:photoMode){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
         .onChange(of:environmentOpen){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
         .onChange(of:rideWheel.open){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
@@ -1980,7 +1986,15 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onChange(of:model.qualifiedTransit){sample in
-            if !paused,let sample{map.acceptTransit(sample)}
+            if !paused,model.indoorRoom==nil,!model.retiring,
+               let sample,model.journal.accepts(sample.epoch){
+                map.acceptTransit(sample)
+            }else if sample==nil || model.indoorRoom != nil || model.retiring{
+                map.invalidateTransit()
+            }
+        }
+        .onChange(of:model.indoorRoom){room in
+            if room != nil{map.invalidateTransit()}
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
@@ -1990,6 +2004,13 @@ private struct NYCV8SessionScreen: View {
         .onReceive(model.healthPoll){_ in
             model.sampleHUDFPS(active:!paused && !model.retiring)
             model.expireCivilian()
+            // Full-map presentation pauses the world; the last qualified
+            // observation may be inspected only until its original TTL.
+            // Other suspended domains invalidate immediately.
+            if phase != .active || model.indoorRoom != nil || model.retiring ||
+                settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto{
+                map.invalidateTransit()
+            }else{map.expireTransit()}
             if retailOpen{retail.setModalEligible(retailModalEligible,epoch:model.journal.scope())}
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
@@ -2008,7 +2029,7 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
+        .onDisappear{map.invalidateTransit();retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
