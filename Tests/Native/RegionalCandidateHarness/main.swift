@@ -366,8 +366,8 @@ if args.count==7{
           joint.totalGroundTriangles==contactBatch.totalGroundTriangles &&
           joint.totalCandidateTriangles==joint.totalGroundTriangles+joint.platformTriangles &&
           joint.retainedBytes==joint.cells.reduce(0){$0+$1.retainedBytes} &&
-          joint.reservedBytes>=merged.totalVisualStagingBytes+joint.semanticResidentBytes+
-              joint.retainedBytes+joint.censusWorkspaceBytes &&
+          joint.reservedBytes >= (merged.totalVisualStagingBytes + joint.semanticResidentBytes +
+              joint.retainedBytes + joint.censusWorkspaceBytes) &&
           joint.reservedBytes<=cap &&
           !joint.padPrecedenceQualified && !joint.canActivateDefaultWorld,"joint platform identity/budget")
     for (prior,next) in zip(contactBatch.cells,joint.cells){
