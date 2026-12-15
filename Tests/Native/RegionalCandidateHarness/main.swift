@@ -11,7 +11,11 @@ typealias Stage=V15RegionalVisualStage
 typealias Batch=Catalog.ConnectedBatch
 typealias Side=V15TerrainBoundaryTopology.Side
 enum Failure:Error{case args,inventory,missing,budget,coverage}
-func check(_ value:@autoclosure ()->Bool,_ label:String){precondition(value(),label)}
+func check(_ value:@autoclosure ()->Bool,_ label:String){
+    let accepted=value()
+    if !accepted{FileHandle.standardError.write(Data(("REGIONAL_ASSERTION_FAIL "+label+"\n").utf8))}
+    precondition(accepted,label)
+}
 func reject(_ label:String,_ body:()throws->Void){
     do{try body();fatalError("accepted "+label)}catch{}
 }
@@ -84,16 +88,19 @@ check(actual==memberNames,"no missing or extra staged bytes")
 let catalog=try Catalog(root:root)
 // Two independently measured complete transports. Do not accept a
 // mixture of arbitrary stored sizes just because its logical size matches.
-let transportSizes=receipt.members.filter{
-    $0.path=="Terrain/mesh.bin" ||
-    ($0.path.hasPrefix("RoadVisual/") && $0.path.hasSuffix("/pages.bin"))
-}.map{$0.bytes}.sorted()
-let oldSizes=[29056393,93248087,94789095,96606300,102283274]
-let predictiveSizes=[19384320,72453193,73656378,73880459,77867229]
-check((transportSizes==oldSizes || transportSizes==predictiveSizes) &&
-      catalog.compactBytes==transportSizes.reduce(0,+) &&
+let expectedOld=["Terrain/mesh.bin":29056393,"RoadVisual/ne/pages.bin":93248087,
+    "RoadVisual/nw/pages.bin":96606300,"RoadVisual/se/pages.bin":94789095,
+    "RoadVisual/sw/pages.bin":102283274]
+let expectedPredictive=["Terrain/mesh.bin":19384320,"RoadVisual/ne/pages.bin":72453193,
+    "RoadVisual/nw/pages.bin":73656378,"RoadVisual/se/pages.bin":73880459,
+    "RoadVisual/sw/pages.bin":77867229]
+let transportSizes=Dictionary(uniqueKeysWithValues:receipt.members.filter{
+    expectedOld[$0.path] != nil
+}.map{($0.path,$0.bytes)})
+check((transportSizes==expectedOld || transportSizes==expectedPredictive) &&
+      catalog.compactBytes==transportSizes.values.reduce(0,+) &&
       catalog.logicalBytes==2394668816,"measured complete shared transport payload")
-print("V15_REGIONAL_TRANSPORT_VERSION PASS predictive=\(transportSizes==predictiveSizes) stored=\(catalog.compactBytes)")
+print("V15_REGIONAL_TRANSPORT_VERSION PASS predictive=\(transportSizes==expectedPredictive) stored=\(catalog.compactBytes)")
 check(catalog.primaryKeys.count==110,"protected inherited primary ownership")
 let coverage=catalog.coverage()
 check(coverage.statuses.count==2304 && coverage.primary==110,"complete regional review")
