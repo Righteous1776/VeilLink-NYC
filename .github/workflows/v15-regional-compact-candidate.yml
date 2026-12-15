@@ -11,6 +11,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift'
       - 'Tests/Native/V15RegionalContactDiagnostic.cpp'
+      - 'Tests/Native/test_v15_regional_contact_diagnostic.py'
       - 'Engine/Native/World/NYCNativeCore.cpp'
       - 'Engine/Native/Interop/NYCNativeCore.h'
       - 'Tests/Native/RegionalCandidateHarness/main.swift'
@@ -20,6 +21,15 @@ permissions:
   contents: read
   actions: read
 jobs:
+  native-contact-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native ABI abstract fixture regression
+        run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15RegionalContactDiagnostic.cpp -o /tmp/v15-native-contact
+          python3 Tests/Native/test_v15_regional_contact_diagnostic.py /tmp/v15-native-contact
   stage:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -133,7 +143,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
   native-apple:
-    needs: stage
+    needs: [stage, native-contact-fixtures]
     runs-on: macos-26
     timeout-minutes: 20
     steps:
