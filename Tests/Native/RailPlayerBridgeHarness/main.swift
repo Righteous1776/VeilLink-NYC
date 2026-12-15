@@ -140,6 +140,18 @@ check(V15RailPlayerBridge.suspend(binding:binding,mobility:&mobility,now:0.23),
 check(mobility.externalAxes(owner:owner,now:0.24).neutral,"suspended input neutral")
 check(!mobility.checkpointAllowed && !binding.checkpointAllowed,"suspend retains checkpoint fence")
 
+let frozen=advance(paused:true)!
+check(frozen.paused && !frozen.doorsOpen,"shared pause frame")
+let frozenPose=pose
+let frozenBinding=binding
+fails(.unqualified) {
+    try V15RailPlayerBridge.walk(binding:&binding,mobility:&mobility,pose:&pose,destination:cabinEnd,
+        localView:nil,scope:scope(frozen),service:frozen,envelope:envelope,receipt:receipt(frozen),
+        now:0.3,contact:{_ in true})
+}
+check(pose==frozenPose && binding==frozenBinding && mobility.externalOwner==owner,
+      "paused scene cannot move or release player")
+
 var movingFrames=0
 var previous=pose
 var arrived:V15RailWorldServiceFrame?
@@ -177,9 +189,10 @@ fails(.replay) {
         portal:portal,evidence:access(arrival),expectedMobilityGeneration:mobility.generation,ownerAvailable:true)
 }
 let reboard=advance()!
+let reboardGeneration=mobility.generation
 let second=try V15RailPlayerBridge.board(binding:&binding,mobility:&mobility,pose:&pose,
     destination:reboard.car(0)!.world(cabinEnd)!,scope:scope(reboard),service:reboard,
-    portal:portal,evidence:access(reboard),expectedMobilityGeneration:mobility.generation,ownerAvailable:true)
+    portal:portal,evidence:access(reboard),expectedMobilityGeneration:reboardGeneration,ownerAvailable:true)
 check(second != owner && second.slotID==owner.slotID,"same train new monotonic lease")
 check(!mobility.releaseExternal(owner),"stale lease cannot release new passenger")
 check(V15RailPlayerBridge.retire(binding:&binding,mobility:&mobility),"world retirement")
