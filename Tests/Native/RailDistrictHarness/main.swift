@@ -710,5 +710,33 @@ do {
     check(service.advance(epoch:9,frame:184,seconds:0.1,coverage:local(184,keys:all),
           paused:false,playerAttached:false),"qualified local resume")
     check(service.presentation() != nil && service.runtime.offset>=held.offset,"resume same held instance")
+    let retained=service.runtime.checkpoint
+    let oldFrame=service.presentation()!
+    let nextEpoch:UInt64=10
+    let fresh=V15RailWorldCoverage(worldRevision:revision,routeID:district.route.id,
+        routeRevision:district.route.revision,epoch:nextEpoch,frame:1,visual:all,contact:all)
+    check(!service.rebindEpoch(from:9,to:10,frame:1,coverage:nil,remote:nil,playerAttached:false),
+          "epoch rotation cannot invent authority")
+    check(service.presentation()==oldFrame && service.runtime.checkpoint==retained,
+          "failed epoch rotation unchanged")
+    check(!service.rebindEpoch(from:9,to:10,frame:1,coverage:local(1,keys:all),remote:nil,playerAttached:false),
+          "stale local epoch denied")
+    check(service.rebindEpoch(from:9,to:10,frame:1,coverage:fresh,remote:nil,playerAttached:false),
+          "fresh owner epoch retained")
+    let rebound=service.presentation()!
+    check(rebound.identity==oldFrame.identity && rebound.cars==oldFrame.cars &&
+          rebound.epoch==10 && rebound.paused && !rebound.doorsOpen,
+          "same car poses with closed lifecycle barrier")
+    check(service.runtime.checkpoint==retained,"no epoch reset or catch-up")
+    check(!service.advance(epoch:9,frame:185,seconds:0.1,coverage:local(185,keys:all),
+          paused:false),"retired epoch cannot resume")
+    check(!service.rebindEpoch(from:9,to:11,frame:1,coverage:fresh,remote:nil,playerAttached:false),
+          "stale rebind rejected")
+    let current=V15RailWorldCoverage(worldRevision:revision,routeID:district.route.id,
+        routeRevision:district.route.revision,epoch:10,frame:2,visual:all,contact:all)
+    check(service.advance(epoch:10,frame:2,seconds:0.1,coverage:current,paused:false),
+          "normal current frame resumes")
+    check(service.presentation()!.identity==identity && service.runtime.tick>retained.tick,
+          "same instance progresses after epoch rotation")
     print("V15_RAIL_REMOTE_CONTINUITY PASS equivalentFrames=180 noRemotePresentation=true syntheticOnly=true")
 }
