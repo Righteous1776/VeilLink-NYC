@@ -39,14 +39,15 @@ reject("off lattice"){_=try Pack.visual(payload(vertices:geo([a,b,.init(1.00001,
 func boxWords(_ id:UInt32,_ x:Float,_ z:Float,_ halfX:Float=3,_ halfZ:Float=4,_ yaw:Float=0)->[UInt32]{
     [id,x.bitPattern,z.bitPattern,halfX.bitPattern,halfZ.bitPattern,yaw.bitPattern]
 }
-let ground=boxWords(11,704,650),second=boxWords(13,650,650,2,2)
+let ground=boxWords(11,704,704),second=boxWords(13,650,650,2,2)
 func obstacles(_ k:Key=key,groundWords:[UInt32]=ground,
                airWords:[UInt32]?=nil)->(Data,Pack.Receipt){
     var d=Data("NYCFND01".utf8)
     d.append(wordData([UInt32(bitPattern:Int32(k.x)),UInt32(bitPattern:Int32(k.z)),1,1,2,1,0]))
     d.append(geo([a,b,c]));d.append(wordData(groundWords))
-    d.append(wordData(airWords ?? (ground+[Float(19).bitPattern,Float(33).bitPattern]+
-                                 second+[Float(25).bitPattern,Float(45).bitPattern])))
+    let firstAir=ground+[Float(19).bitPattern,Float(33).bitPattern]
+    let secondAir=second+[Float(25).bitPattern,Float(45).bitPattern]
+    d.append(wordData(airWords ?? (firstAir+secondAir)))
     return (d,.init(key:k,terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:d.count))
 }
 let (obstacleBytes,obstacleReceipt)=obstacles()
@@ -59,7 +60,7 @@ reject("wrong membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obst
 reject("unsorted membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[13,11],groups:[1])}
 reject("duplicate membership"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[11,11],groups:[1])}
 reject("group identity"){_=try Pack.decodeObstacles(obstacleBytes,receipt:obstacleReceipt,groundIDs:[11],airIDs:[11,13],groups:[])}
-for words in [boxWords(11,7000,650),boxWords(11,704,650,-1,4),boxWords(11,704,650,3,4,.nan),boxWords(11,703,650)]{
+for words in [boxWords(11,7000,650),boxWords(11,704,704,-1,4),boxWords(11,704,704,3,4,.nan),boxWords(11,703,704)]{
     let (d,rec)=obstacles(groundWords:words)
     reject("invalid or disagreeing ground box"){_=try Pack.decodeObstacles(d,receipt:rec,groundIDs:[11],airIDs:[11,13],groups:[1])}
 }
@@ -70,14 +71,14 @@ var census=Pack.ObstacleCensus()
 try census.accept(obstacle)
 check(census.cellCount==1 && census.componentCount==2 && census.groupCount==1,"first census")
 reject("duplicate cell"){try census.accept(obstacle)}
-let otherReceipt=Pack.Receipt(key:.init(x:11,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:obstacleReceipt.payloadBytes)
+let otherReceipt=Pack.Receipt(key:.init(x:11,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:36+48+24+32)
 // Only the component crossing the real shared boundary is carried here.
 let shared=Pack.ObstacleCandidate(receipt:otherReceipt,ground:[obstacle.ground[0]],air:[obstacle.air[0]],groups:[1])
 try census.accept(shared)
 check(census.cellCount==2 && census.componentCount==2 && census.groundMemberships==2 && census.airMemberships==3,"shared component identity")
-let wrongBox=Pack.ObstacleBox(id:11,x:705,z:650,halfX:3,halfZ:4,yaw:0)
+let wrongBox=Pack.ObstacleBox(id:11,x:705,z:704,halfX:3,halfZ:4,yaw:0)
 let wrongAir=Pack.AirObstacle(box:wrongBox,minY:19,maxY:33)
-let third=Pack.Receipt(key:.init(x:12,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:obstacleReceipt.payloadBytes)
+let third=Pack.Receipt(key:.init(x:10,z:11),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:36+48+24+32)
 let conflict=Pack.ObstacleCandidate(receipt:third,ground:[wrongBox],air:[wrongAir],groups:[1])
 reject("cross-cell component conflict"){try census.accept(conflict)}
 check(census.cellCount==2 && census.groundMemberships==2 && census.airMemberships==3,"atomic conflict rejection")
