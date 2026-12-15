@@ -68,20 +68,27 @@ let inverted=ground+[Float(33).bitPattern,Float(19).bitPattern]+second+[Float(25
 let (invalidAir,invalidReceipt)=obstacles(airWords:inverted)
 reject("inverted air height"){_=try Pack.decodeObstacles(invalidAir,receipt:invalidReceipt,groundIDs:[11],airIDs:[11,13],groups:[1])}
 var census=Pack.ObstacleCensus()
+let emptyCensusWorkspace=census.workspaceReservation
 try census.accept(obstacle)
-check(census.cellCount==1 && census.componentCount==2 && census.groupCount==1,"first census")
+let firstCensusWorkspace=census.workspaceReservation
+check(census.cellCount==1 && census.componentCount==2 && census.groupCount==1 &&
+      firstCensusWorkspace>emptyCensusWorkspace,"first census and workspace charge")
 reject("duplicate cell"){try census.accept(obstacle)}
 let otherReceipt=Pack.Receipt(key:.init(x:11,z:10),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:36+48+24+32)
 // Only the component crossing the real shared boundary is carried here.
 let shared=Pack.ObstacleCandidate(receipt:otherReceipt,ground:[obstacle.ground[0]],air:[obstacle.air[0]],groups:[1])
 try census.accept(shared)
-check(census.cellCount==2 && census.componentCount==2 && census.groundMemberships==2 && census.airMemberships==3,"shared component identity")
+let sharedCensusWorkspace=census.workspaceReservation
+check(census.cellCount==2 && census.componentCount==2 && census.groundMemberships==2 &&
+      census.airMemberships==3 && sharedCensusWorkspace>firstCensusWorkspace,
+      "shared component identity and cumulative workspace")
 let wrongBox=Pack.ObstacleBox(id:11,x:705,z:704,halfX:3,halfZ:4,yaw:0)
 let wrongAir=Pack.AirObstacle(box:wrongBox,minY:19,maxY:33)
 let third=Pack.Receipt(key:.init(x:10,z:11),terrainSHA256:digest,triangles:1,buildingTriangles:1,padTriangles:0,payloadBytes:36+48+24+32)
 let conflict=Pack.ObstacleCandidate(receipt:third,ground:[wrongBox],air:[wrongAir],groups:[1])
 reject("cross-cell component conflict"){try census.accept(conflict)}
-check(census.cellCount==2 && census.groundMemberships==2 && census.airMemberships==3,"atomic conflict rejection")
+check(census.cellCount==2 && census.groundMemberships==2 && census.airMemberships==3 &&
+      census.workspaceReservation==sharedCensusWorkspace,"atomic conflict rejection and workspace rollback")
 print("REGIONAL_FOUNDATION_OBSTACLES PASS exact suffix, membership, geometry and shared IDs")
 
 let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
