@@ -580,12 +580,14 @@ final class V15RegionalCandidateCatalog {
 extension V15RegionalCandidateCatalog{
     struct ContactCell{
         let key:Key
+        let terrain:V15RegionalContactGeometry.TerrainCandidate
         let road:V15RegionalContactGeometry.Candidate
         let obstacles:V15RegionalFoundationVisual.ObstacleCandidate
+        let terrainReservation:Int
         let roadReservation:Int
         let obstacleReservation:Int
-        var retainedBytes:Int{road.contact.count+obstacles.retainedBytes}
-        var stagingReservation:Int{roadReservation+obstacleReservation}
+        var retainedBytes:Int{terrain.contact.count+road.contact.count+obstacles.retainedBytes}
+        var stagingReservation:Int{terrainReservation+roadReservation+obstacleReservation}
     }
     struct ContactBatch{
         let cells:[ContactCell]
@@ -594,6 +596,9 @@ extension V15RegionalCandidateCatalog{
         let retainedBytes:Int
         let componentCount:Int
         let censusWorkspaceBytes:Int
+        var terrainTriangles:Int{cells.reduce(0){$0+$1.terrain.triangles}}
+        var roadContactTriangles:Int{cells.reduce(0){$0+$1.road.contactTriangles}}
+        var totalGroundTriangles:Int{terrainTriangles+roadContactTriangles}
         var canActivateDefaultWorld:Bool{false}
     }
     /// Use the same serialized worker lane as prepareConnected. Existing
@@ -628,7 +633,12 @@ extension V15RegionalCandidateCatalog{
                       visual.roadReceipt.terrainSHA256==terrain.meshDigest(key),
                       visual.foundationReceipt.terrainSHA256==terrain.meshDigest(key)
                 else{throw Invalid.identity}
+                let terrainCharge=try V15RegionalContactGeometry.terrainReservation(visual.terrain)
                 let roadCharge=try V15RegionalContactGeometry.reservation(visual.roadReceipt)
+                guard visual.terrain.sourceTileSHA256==visual.roadReceipt.terrainSHA256,
+                      visual.terrain.sourceTileSHA256==visual.foundationReceipt.terrainSHA256,
+                      visual.terrain.triangleCount+visual.roadReceipt.contactCandidates<=131072
+                else{throw Invalid.identity}
                 guard let obstacleCharge=try foundations.obstacleRequestReservation(for:key) else{
                     throw Invalid.identity
                 }
@@ -638,11 +648,17 @@ extension V15RegionalCandidateCatalog{
                 // counts. No blanket 32 MB guess and no uncharged decode.
 
                 let censusCharge=census.workspaceReservation
-                guard roadCharge<=budget-reserved,
-                      obstacleCharge<=budget-reserved-roadCharge,
-                      censusCharge<=budget-reserved-roadCharge-obstacleCharge
+                guard terrainCharge<=budget-reserved,
+                      roadCharge<=budget-reserved-terrainCharge,
+                      obstacleCharge<=budget-reserved-terrainCharge-roadCharge,
+                      censusCharge<=budget-reserved-terrainCharge-roadCharge-obstacleCharge
                 else{throw Invalid.budget}
-                peak=max(peak,reserved+censusCharge+roadCharge+obstacleCharge)
+                peak=max(peak,reserved+censusCharge+terrainCharge+roadCharge+obstacleCharge)
+                let terrain=try V15RegionalContactGeometry.projectTerrain(visual.terrain)
+                guard terrain.key==key,terrain.sourceTileSHA256==visual.roadReceipt.terrainSHA256,
+                      terrain.triangles+visual.roadReceipt.contactCandidates<=131072 else{
+                    throw Invalid.identity
+                }
                 guard let road=try reader.deriveContactCandidate(key,budget:roadCharge),
                       let obstacles=try foundations.obstacleCandidate(key,budget:obstacleCharge),
                       road.receipt==visual.roadReceipt,
@@ -650,8 +666,9 @@ extension V15RegionalCandidateCatalog{
                       !road.canInstallNativeContact,!obstacles.canInstallNativeObstacles
                 else{throw Invalid.identity}
                 try census.accept(obstacles)
-                let cell=ContactCell(key:key,road:road,obstacles:obstacles,
-                    roadReservation:roadCharge,obstacleReservation:obstacleCharge)
+                let cell=ContactCell(key:key,terrain:terrain,road:road,obstacles:obstacles,
+                    terrainReservation:terrainCharge,roadReservation:roadCharge,
+                    obstacleReservation:obstacleCharge)
                 guard cell.retainedBytes<=cell.stagingReservation,
                       cell.retainedBytes<=budget-reserved else{throw Invalid.budget}
                 reserved+=cell.retainedBytes
