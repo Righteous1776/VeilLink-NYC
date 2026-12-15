@@ -73,10 +73,10 @@ let shader="""
 #include <metal_stdlib>
 using namespace metal;
 struct Out { float4 position [[position]]; };
-struct U { float low; float high; };
+struct U { float low; float high; float offsetX; float offsetZ; float width; float depth; };
 inline Out project(float3 p,constant U& u){
     Out o;
-    o.position=float4(p.x/32.0-1.0,1.0-p.z/32.0,
+    o.position=float4(2.0*(p.x+u.offsetX)/u.width-1.0,1.0-2.0*(p.z+u.offsetZ)/u.depth,
         clamp((u.high-p.y)/(u.high-u.low),0.0,1.0),1.0);
     return o;
 }
@@ -121,34 +121,52 @@ func upload(_ data:Data)throws->MTLBuffer{
     guard charged<=96*1024*1024 else{throw LabError.budget}
     return buffer
 }
-let tv=try staged.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
-let ti=try staged.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
 struct RoadPage{let vertex,index:MTLBuffer;let count:Int}
-let pages=try staged.road.map{p in
-    try RoadPage(vertex:upload(p.vertices),index:upload(p.indices),count:p.triangles*3)
+struct GPUCell {
+    let source:S.Result
+    let terrainVertex,terrainIndex:MTLBuffer
+    let roads:[RoadPage]
+    let foundationVertex:MTLBuffer
+    let foundationIndex:MTLBuffer?
+    init(_ source:S.Result)throws{
+        self.source=source
+        terrainVertex=try source.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+        terrainIndex=try source.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+        roads=try source.road.map{p in
+            try RoadPage(vertex:upload(p.vertices),index:upload(p.indices),count:p.triangles*3)
+        }
+        foundationVertex=try upload(source.foundation.vertices)
+        foundationIndex=source.foundation.indices.isEmpty ? nil:try upload(source.foundation.indices)
+    }
+    var expected:[Int]{[source.terrain.triangleCount,source.roadReceipt.triangles,source.foundation.triangles]}
 }
-let flat=staged.foundation
-let fv=try upload(flat.vertices)
-let fi=flat.indices.isEmpty ? nil:try upload(flat.indices)
-var low=Float.infinity,high = -Float.infinity
-func take(_ y:Float){low=min(low,y);high=max(high,y)}
-for v in staged.terrain.vertices{take(v.y)}
-func heights(_ data:Data,stride:Int){
-    data.withUnsafeBytes{p in
-        for i in Swift.stride(from:4,to:data.count,by:stride){
-            take(Float(bitPattern:UInt32(littleEndian:p.loadUnaligned(fromByteOffset:i,as:UInt32.self))))
+func heights(_ cells:[GPUCell])throws->SIMD2<Float>{
+    var low=Float.infinity,high = -Float.infinity
+    func take(_ y:Float){low=min(low,y);high=max(high,y)}
+    func read(_ data:Data,stride:Int){
+        data.withUnsafeBytes{p in
+            for i in Swift.stride(from:4,to:data.count,by:stride){
+                take(Float(bitPattern:UInt32(littleEndian:p.loadUnaligned(fromByteOffset:i,as:UInt32.self))))
+            }
         }
     }
+    for cell in cells{
+        for v in cell.source.terrain.vertices{take(v.y)}
+        for p in cell.source.road{read(p.vertices,stride:20)}
+        read(cell.source.foundation.vertices,stride:16)
+    }
+    guard low.isFinite,high.isFinite,high>=low else{throw LabError.coverage}
+    return .init(low-1,high+1)
 }
-for p in staged.road{heights(p.vertices,stride:20)}
-heights(flat.vertices,stride:16)
-guard low.isFinite,high.isFinite,high>=low else{throw LabError.coverage}
-var uniform=SIMD2<Float>(low-1,high+1)
 struct Frame{
     let rgb:[Int]
     let submitted:[Int]
+    let perCell:[S.Key:Int]
 }
-func render(_ layers:Set<Int>)throws->Frame{
+func render(_ layers:Set<Int>,cells:[GPUCell],layout:S.FrameLayout)throws->Frame{
+    guard Set(cells.map{$0.source.key})==Set(layout.placements.map{$0.key}),
+          cells.count==layout.placements.count else{throw LabError.coverage}
+    let range=try heights(cells)
     guard let command=queue.makeCommandBuffer() else{throw LabError.frame}
     let pass=MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture=color
@@ -164,26 +182,35 @@ func render(_ layers:Set<Int>)throws->Frame{
     var submitted=[0,0,0]
     for layer in layers.sorted(){
         e.setRenderPipelineState(pipelines[layer])
-        e.setVertexBytes(&uniform,length:8,index:1)
-        switch layer{
-        case 0:
-            e.setVertexBuffer(tv,offset:0,index:0)
-            e.drawIndexedPrimitives(type:.triangle,indexCount:staged.terrain.indices.count,indexType:.uint32,indexBuffer:ti,indexBufferOffset:0)
-            submitted[0]=staged.terrain.triangleCount
-        case 1:
-            for p in pages{
-                e.setVertexBuffer(p.vertex,offset:0,index:0)
-                e.drawIndexedPrimitives(type:.triangle,indexCount:p.count,indexType:.uint16,indexBuffer:p.index,indexBufferOffset:0)
-                submitted[1]+=p.count/3
+        for cell in cells{
+            guard let p=layout.placement(cell.source.key) else{throw LabError.coverage}
+            let uniform:[Float]=[range.x,range.y,Float(p.offsetX),Float(p.offsetZ),
+                                 Float(layout.widthMeters),Float(layout.depthMeters)]
+            uniform.withUnsafeBufferPointer{u in
+                e.setVertexBytes(u.baseAddress!,length:u.count*MemoryLayout<Float>.stride,index:1)
             }
-        case 2:
-            e.setVertexBuffer(fv,offset:0,index:0)
-            if let fi{
-                e.drawIndexedPrimitives(type:.triangle,indexCount:flat.triangles*3,
-                    indexType:flat.mode == .index16 ? .uint16:.uint32,indexBuffer:fi,indexBufferOffset:0)
-            }else{e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:flat.triangles*3)}
-            submitted[2]=flat.triangles
-        default:break
+            switch layer{
+            case 0:
+                e.setVertexBuffer(cell.terrainVertex,offset:0,index:0)
+                e.drawIndexedPrimitives(type:.triangle,indexCount:cell.source.terrain.indices.count,
+                    indexType:.uint32,indexBuffer:cell.terrainIndex,indexBufferOffset:0)
+                submitted[0]+=cell.source.terrain.triangleCount
+            case 1:
+                for p in cell.roads{
+                    e.setVertexBuffer(p.vertex,offset:0,index:0)
+                    e.drawIndexedPrimitives(type:.triangle,indexCount:p.count,indexType:.uint16,indexBuffer:p.index,indexBufferOffset:0)
+                    submitted[1]+=p.count/3
+                }
+            case 2:
+                let flat=cell.source.foundation
+                e.setVertexBuffer(cell.foundationVertex,offset:0,index:0)
+                if let fi=cell.foundationIndex{
+                    e.drawIndexedPrimitives(type:.triangle,indexCount:flat.triangles*3,
+                        indexType:flat.mode == .index16 ? .uint16:.uint32,indexBuffer:fi,indexBufferOffset:0)
+                }else{e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:flat.triangles*3)}
+                submitted[2]+=flat.triangles
+            default:break
+            }
         }
     }
     e.endEncoding();command.commit();command.waitUntilCompleted()
@@ -196,14 +223,51 @@ func render(_ layers:Set<Int>)throws->Frame{
     for i in stride(from:0,to:bytes.count,by:4){
         for channel in 0..<3 where bytes[i+channel]>200{pixels[channel]+=1}
     }
-    return .init(rgb:pixels,submitted:submitted)
+    var perCell=[S.Key:Int]()
+    for p in layout.placements{
+        // Use half-open raster partitions and a pixel-center test; the
+        // edge pixels belong to exactly one viewport partition.
+        let x0=Double(p.offsetX)*Double(size)/Double(layout.widthMeters)
+        let x1=Double(p.offsetX+64)*Double(size)/Double(layout.widthMeters)
+        let z0=Double(p.offsetZ)*Double(size)/Double(layout.depthMeters)
+        let z1=Double(p.offsetZ+64)*Double(size)/Double(layout.depthMeters)
+        var count=0
+        for z in 0..<size where Double(z)+0.5>=z0 && Double(z)+0.5<z1{
+            for x in 0..<size where Double(x)+0.5>=x0 && Double(x)+0.5<x1{
+                let i=(z*size+x)*4
+                if bytes[i]>200 || bytes[i+1]>200 || bytes[i+2]>200{count+=1}
+            }
+        }
+        perCell[p.key]=count
+    }
+    return .init(rgb:pixels,submitted:submitted,perCell:perCell)
 }
-let expected=[staged.terrain.triangleCount,staged.roadReceipt.triangles,flat.triangles]
-for layer in 0..<3{
-    let f=try render([layer])
-    require(f.submitted[layer]==expected[layer] && f.rgb[layer]>0,"individual layer readback")
+func verify(_ cells:[GPUCell],layout:S.FrameLayout)throws->[Int]{
+    let expected=cells.reduce([0,0,0]){a,c in zip(a,c.expected).map{$0.0+$0.1}}
+    for layer in 0..<3{
+        let f=try render([layer],cells:cells,layout:layout)
+        require(f.submitted[layer]==expected[layer] && f.rgb[layer]>0,"individual layer readback")
+        if layer==0{
+            require(f.perCell.count==cells.count && f.perCell.values.allSatisfy{$0>0},"terrain visible in every cell")
+        }
+    }
+    let merged=try render([0,1,2],cells:cells,layout:layout)
+    require(merged.submitted==expected,"all original triangles submitted")
+    require(merged.perCell.count==cells.count && merged.perCell.values.allSatisfy{$0>0},"combined frame covers every cell")
+    return merged.rgb
 }
-let merged=try render([0,1,2])
-require(merged.submitted==expected,"all original triangles submitted")
-require(merged.rgb.reduce(0,+)>0,"combined nonempty frame")
-print("REGIONAL_VISUAL_METAL PASS sector=\(sector.rawValue) triangles=\(expected) pixels=\(merged.rgb) retainedBytes=\(staged.retainedBytes) reservedBytes=\(staged.plan.totalReservation) allocatedGPUBytes=\(charged)")
+let single=try GPUCell(staged)
+let singleLayout=try S.FrameLayout(keys:[staged.key],primaryKeys:[])
+let singlePixels=try verify([single],layout:singleLayout)
+print("REGIONAL_VISUAL_METAL PASS sector=\(sector.rawValue) triangles=\(single.expected) pixels=\(singlePixels) retainedBytes=\(staged.retainedBytes) reservedBytes=\(staged.plan.totalReservation) allocatedGPUBytes=\(charged)")
+let sharedLayout=try S.FrameLayout(keys:next.keys,primaryKeys:[])
+for edge in sharedLayout.edges{
+    guard let a=next.cells.first(where:{$0.key==edge.lower}),
+          let b=next.cells.first(where:{$0.key==edge.upper}) else{throw LabError.coverage}
+    let report=try S.compareSeam(edge,lower:a.terrain,upper:b.terrain)
+    print("REGIONAL_VISUAL_SEAM samples=\(report.matchedSamples) gaps=\(report.unmatchedSamples) unequal=\(report.unequalHeights) maxDelta=\(report.maximumHeightDelta)")
+    require(report.unequalHeights==0,"retained common seam sample heights agree")
+}
+let shared=try next.cells.map{try GPUCell($0)}
+let sharedPixels=try verify(shared,layout:sharedLayout)
+print("REGIONAL_VISUAL_SHARED_METAL PASS cells=\(shared.count) triangles=\(next.triangleCount) pixels=\(sharedPixels) allocatedGPUBytes=\(charged)")
