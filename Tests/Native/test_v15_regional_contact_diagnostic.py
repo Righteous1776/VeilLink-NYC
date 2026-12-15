@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent abstract fixtures for the road-only native ABI diagnostic."""
+"""Independent abstract fixtures for the combined terrain/road native ABI diagnostic."""
 import argparse
 from pathlib import Path
 import struct
@@ -11,30 +11,35 @@ BINARY = None
 
 
 def cell(x, z, *, degenerate=False, bad_coordinate=False,
-         nonfinite=False, shared_height=10):
-    # Abstract two adjacent cells with a deliberately missing half-cell.
-    # These fixtures are not NYC resource or traversal evidence.
+         nonfinite=False, shared_height=10, road_height=10,
+         base_height=9, base_width=32, road_width=32, road_offset=0):
+    # Abstract half-open cells. Every layer preserves its exact authored
+    # coverage; the reference must not invent the uncovered remainder.
     ox, oz = x*64, z*64
-    a = (ox, 10.0, oz)
-    b = (ox, 10.0, oz+64)
-    c = (ox+32, 10.0, oz+64)
-    d = (ox+32, 10.0, oz)
-    if degenerate:
-        c = b
-    if bad_coordinate:
-        a = (ox-1, 10.0, oz)
-    if nonfinite:
-        a = (ox, float("nan"), oz)
-    first = struct.pack("<9f", *(a+b+c))
-    second = struct.pack("<9f", *(a+c+d))
-    # Shared synthetic component on the boundary of the adjacent cells.
+
+    def surface(y, offset, width, corrupt=False):
+        a = (ox+offset, y, oz)
+        b = (ox+offset, y, oz+64)
+        c = (ox+offset+width, y, oz+64)
+        d = (ox+offset+width, y, oz)
+        if corrupt:
+            if degenerate:
+                c = b
+            if bad_coordinate:
+                a = (ox-1, y, oz)
+            if nonfinite:
+                a = (ox, float("nan"), oz)
+        return struct.pack("<18f", *(a+b+c+a+c+d))
+
+    terrain = surface(base_height, 0, base_width, True)
+    road = surface(road_height, road_offset, road_width)
     ground = struct.pack("<I5f", 42, 64, 32, 2, 2, 0)
     air = ground + struct.pack("<2f", shared_height, 20)
-    return struct.pack("<iiIII", x, z, 2, 1, 1)+first+second+ground+air
+    return struct.pack("<iiIIII", x, z, 2, 2, 1, 1)+terrain+road+ground+air
 
 
 def payload(*cells):
-    return b"NYCRCD01"+struct.pack("<I", len(cells))+b"".join(cells)
+    return b"NYCRCD02"+struct.pack("<I", len(cells))+b"".join(cells)
 
 
 class NativeDiagnosticTests(unittest.TestCase):
@@ -51,11 +56,35 @@ class NativeDiagnosticTests(unittest.TestCase):
         return result.stdout
 
     def test_actual_native_height_and_atomic_transfer(self):
-        result = self.run_case(payload(cell(0,0),cell(1,0)),0,"PASS cells=2 triangles=4")
+        result = self.run_case(payload(cell(0,0),cell(1,0)),0,"PASS cells=2 terrainTriangles=4 roadTriangles=4 totalGroundTriangles=8")
         self.assertIn("maxHeightDelta=0",result)
-        self.assertIn("roadOnly=true defaultActivation=false",result)
+        self.assertIn("terrainAndRoad=true padPrecedence=false defaultActivation=false",result)
         # Uncovered half-cells stay unknown, not flat filler.
         self.assertIn("missingProbes=256",result)
+
+    def test_layer_overlap_and_partial_coverage(self):
+        # Legacy highest-surface semantics are exercised in both orders;
+        # neither case qualifies authored pad/road precedence.
+        for base, road in ((9, 10), (12, 10), (10, 10)):
+            with self.subTest(base=base, road=road):
+                result = self.run_case(payload(
+                    cell(0,0,base_height=base,road_height=road),
+                    cell(1,0,base_height=base,road_height=road)),0,"PASS")
+                self.assertIn("maxHeightDelta=0",result)
+                self.assertIn("missingProbes=256",result)
+        result = self.run_case(payload(
+            cell(0,0,base_width=32,road_offset=32),
+            cell(1,0,base_width=32,road_offset=32)),0,"PASS")
+        self.assertIn("missingProbes=0",result)
+
+    def test_layer_header_bounds(self):
+        good=payload(cell(0,0),cell(1,0))
+        for offset, value in ((20,0),(24,0),(20,131072),(24,0xffffffff)):
+            with self.subTest(offset=offset,value=value):
+                bad=bytearray(good)
+                struct.pack_into("<I",bad,offset,value)
+                self.run_case(bad,1,"native terrain/road cell bounds")
+        self.run_case(b"NYCRCD01"+good[8:],1,"input ABI")
 
     def test_bad_geometry_is_hold_not_success(self):
         self.run_case(payload(cell(0,0,degenerate=True),cell(1,0)),2,"HOLD")
