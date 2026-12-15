@@ -6,7 +6,7 @@ func reject(_ label:String,_ body:()throws->Void){
     do{try body();fatalError("accepted "+label)}catch{}
 }
 func trace(_ label:String){
-    FileHandle.standardError.write(Data(("TRACE "+label+"\\n").utf8))
+    FileHandle.standardError.write(Data(("TRACE "+label+"\n").utf8))
 }
 func wordData(_ words:[UInt32])->Data{
     var d=Data()
