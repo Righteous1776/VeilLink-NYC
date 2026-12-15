@@ -116,12 +116,42 @@ def group_keys(group,field):
     return keys
 
 
+class SemanticCellMesh(CellMesh):
+    """Record source emission semantics, without altering visual bytes.
+
+    A run identifies the original group and actual successful emission
+    kind. Slivers dropped by CellMesh.add never receive a face ordinal.
+    The legacy NYCFND01 payload and its manifest remain unchanged.
+    """
+    def __init__(self, x, z, *, position_step, group_id):
+        super().__init__(x, z, position_step=position_step)
+        self.group_id = group_id
+        self.semantic_runs = []
+
+    def add(self, tri, rgb, kind, contact=False, preserve=False):
+        require(kind in ("pad", "skirt", "building") and not contact,
+                "regional foundation emission kind")
+        first = self.triangles
+        area = super().add(tri, rgb, kind, contact, preserve)
+        count = self.triangles-first
+        require(count in (0,1), "semantic emission extent")
+        if count:
+            if (self.semantic_runs and self.semantic_runs[-1][0:2] ==
+                    (self.group_id, kind) and
+                    self.semantic_runs[-1][2]+self.semantic_runs[-1][3] == first):
+                group, tag, start, n = self.semantic_runs[-1]
+                self.semantic_runs[-1] = (group, tag, start, n+1)
+            else:
+                self.semantic_runs.append((self.group_id, kind, first, 1))
+        return area
+
+
 def emitted_group(group,field):
     """Prepare a complete group transaction. Every cell succeeds or none."""
     keys=group_keys(group,field)
     cells={};component_ids=set();ground_ids=set()
     for key in sorted(keys):
-        c=CellMesh(*key,position_step=STEP)
+        c=SemanticCellMesh(*key,position_step=STEP,group_id=group.id)
         emit_level(c,group,field)
         for m in group.members:
             if m.footprint().intersects(c.cell_shape):
@@ -148,6 +178,11 @@ def fits(target,addition):
 
 def merge(target,addition):
     require(fits(target,addition) and (target.x,target.z)==(addition.x,addition.z),"foundation cell merge")
+    first=target.triangles
+    require(isinstance(target,SemanticCellMesh) and isinstance(addition,SemanticCellMesh),
+            "semantic cell merge")
+    target.semantic_runs.extend((group,kind,first+start,count)
+                                for group,kind,start,count in addition.semantic_runs)
     target.visual.extend(addition.visual)
     target.ground_boxes.update(addition.ground_boxes)
     target.air_boxes.update(addition.air_boxes)
@@ -208,9 +243,13 @@ def translate_record(raw,mass,offset):
     return bytes(output)
 
 
-def publish(world,terrain,domains,out):
+def publish(world,terrain,domains,out,*,semantic_output=None):
     world,terrain,domains,out=map(Path,(world,terrain,domains,out))
     require(not out.exists(),"foundation output exists")
+    if semantic_output is not None:
+        semantic_output=Path(semantic_output)
+        require(not semantic_output.exists() and not semantic_output.resolve().is_relative_to(out.resolve()),
+                "external new semantic sidecar required")
     masses,roads,source_members=load_masses(world,DOMAIN)
     lots=load_domains(world,domains)
     lanes,lane_hash=lane_hazards(world,DOMAIN)
@@ -272,6 +311,9 @@ def publish(world,terrain,domains,out):
             data=json_bytes(result)
             (stage/"regional-foundations.json").write_bytes(data)
             (stage/"regional-foundations.sha256").write_text(sha(data)+"\n")
+            if semantic_output is not None:
+                from v15_regional_foundation_semantics import capture
+                capture(stage,result,cells,semantic_output)
             os.rename(stage,out)
     print("REGIONAL_FOUNDATIONS_SHA256 "+sha(data),flush=True)
     print(json.dumps(dict(summary=summary,reasons=result["reasons"])),flush=True)
@@ -281,4 +323,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("world","terrain","domains","out"):
         p.add_argument(name,type=Path)
-    a=p.parse_args();publish(a.world,a.terrain,a.domains,a.out)
+    p.add_argument("--semantic-output",type=Path)
+    a=p.parse_args();publish(a.world,a.terrain,a.domains,a.out,semantic_output=a.semantic_output)
