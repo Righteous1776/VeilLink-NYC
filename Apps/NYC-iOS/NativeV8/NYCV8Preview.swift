@@ -449,7 +449,14 @@ final class NYCV8PreviewModel: ObservableObject {
         guard mobility.externalScene(owner:owner,active:ready,now:now) else{return .init()}
         return mobility.externalAxes(owner:owner,now:now)
     }
-    func suspendFixedSceneInput(){
+    func suspendFixedSceneInput(owner:V15ExternalMobilityOwner?){
+        lock.lock();defer{lock.unlock()}
+        guard let owner else{return}
+        _=mobility.externalScene(owner:owner,active:false,now:ProcessInfo.processInfo.systemUptime)
+    }
+    // Global lifecycle suspension is distinct from one domain losing
+    // scene readiness. It applies to the actual current owner.
+    func suspendAllExternalSceneInput(){
         lock.lock();defer{lock.unlock()}
         if let owner=mobility.externalOwner{
             _=mobility.externalScene(owner:owner,active:false,now:ProcessInfo.processInfo.systemUptime)
