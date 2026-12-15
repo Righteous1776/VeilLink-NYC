@@ -728,6 +728,29 @@ struct V15RailWorldService {
         return true
     }
 
+    /// Stage an attached-service rotation without mutating the live service.
+    /// A caller may publish this only together with the attached player
+    /// binding and rotated mobility owner. Offscreen coverage is inadmissible.
+    func stageAttachedEpoch(from previous:UInt64,to next:UInt64,frame:UInt64,
+                            coverage:V15RailWorldCoverage)->Self?{
+        guard suspended,qualified,previous>0,previous==lastEpoch,next>previous,
+              frame>0,let old=presentation(),old.paused else{return nil}
+        let ready=V15RailServiceCoverage(inventory:inventory,identity:identity,
+            epoch:next,frame:frame,local:coverage,remote:nil,playerAttached:true)
+        guard ready.classify(from:runtime.offset-runtime.profile.span,to:runtime.offset) == .local,
+              ready.local?.covers(from:runtime.offset-runtime.profile.span,to:runtime.offset)==true
+        else{return nil}
+        var value=self
+        value.lastEpoch=next;value.lastFrame=frame
+        value.residency = .local;value.qualified=true
+        value.platformQualified=ready.local?.stationReady(runtime.nextStop)==true
+        value.suspended=true
+        guard let fresh=value.presentation(),fresh.cars==old.cars,
+              fresh.tick==old.tick,fresh.speed==old.speed,fresh.station==old.station,
+              fresh.paused,!fresh.doorsOpen else{return nil}
+        return value
+    }
+
     var snapshot:V15RailSnapshot? { runtime.snapshot() }
 
     func presentation()->V15RailWorldServiceFrame? {

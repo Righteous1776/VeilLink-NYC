@@ -123,3 +123,17 @@ for _ in 0..<120{
 microTrain.advance(seconds:dt,input:.init()){_ in true}
 check(microTrain.checkpoint.phase == .moving,"source recovery")
 print("V15 rail exact short-span and layer seam coverage PASS")
+
+
+// Zero-duration lifecycle frames are still input/clock barriers.
+do{
+    var clock=try V15RailRuntime(route:route,profile:.shuttle)
+    let initial=clock.checkpoint
+    clock.advance(seconds:dt*0.75,input:.init()){_ in true}
+    clock.advance(seconds:0,input:.init(paused:true)){_ in true}
+    clock.advance(seconds:dt*0.75,input:.init()){_ in true}
+    check(clock.checkpoint==initial,"zero-duration pause clears old fraction")
+    clock.advance(seconds:dt*0.25,input:.init()){_ in true}
+    check(clock.checkpoint.tick==initial.tick+1,"fresh post-pause quantum only")
+}
+print("V15_RAIL_ZERO_DT_LIFECYCLE PASS")

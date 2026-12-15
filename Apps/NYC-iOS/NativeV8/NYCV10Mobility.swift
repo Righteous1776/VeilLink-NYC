@@ -635,6 +635,23 @@ struct V10MobilityState {
         externalInput.setSceneActive(true,now:0)
         return true
     }
+    /// Rotate the same occupied instance through a world lifecycle barrier.
+    /// Never open legacy control or a checkpoint fence between owners.
+    /// Call only in the joint scene/player transaction after fresh evidence.
+    mutating func rotateExternalEpoch(_ old:V15ExternalMobilityOwner,to next:V15ExternalMobilityOwner,
+                                      expectedGeneration:UInt64,now:Double)->Bool{
+        guard old.valid,next.valid,externalOwner==old,!externalRecoveryRequired,
+              active == .walk,pending==nil,generation==expectedGeneration,
+              generation<UInt64.max-1,externalHandoffRevision<UInt64.max-1,
+              next.slotID==old.slotID,next.revision==old.revision,
+              next.instanceGeneration==old.instanceGeneration,next.epoch>old.epoch,
+              next.serial==generation+1,next.serial>old.serial,now.isFinite,now>=0
+        else{return false}
+        release();generation+=1;externalHandoffRevision+=1
+        externalOwner=next;externalInput.bind(next)
+        externalInput.setSceneActive(false,now:now)
+        return true
+    }
     mutating func releaseExternal(_ owner:V15ExternalMobilityOwner)->Bool{
         guard externalOwner==owner,generation<UInt64.max,externalHandoffRevision<UInt64.max else{return false}
         release();generation+=1;externalHandoffRevision+=1;externalOwner=nil;externalInput.bind(nil)

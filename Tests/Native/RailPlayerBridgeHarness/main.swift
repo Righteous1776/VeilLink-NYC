@@ -201,3 +201,79 @@ check(binding.recoveryRequired && mobility.externalRecoveryRequired &&
 check(!V15RailPlayerBridge.retire(binding:&binding,mobility:&mobility),"no duplicate retirement")
 check(!V15RailPlayerBridge.suspend(binding:binding,mobility:&mobility,now:100),"no stale input gate")
 print("V15_RAIL_PLAYER_BRIDGE PASS movingFrames=\(movingFrames) atomicOwner=true syntheticOnly=true")
+
+
+// Joint attached-rider epoch migration. The original train, camera, car
+// and player pose survive; old controls and saves never reopen.
+do{
+    var train=try V15RailWorldService(identity:"fictional-epoch-test",district:district,inventory:inventory)
+    func proof(_ epoch:UInt64,_ frame:UInt64,complete:Bool=true)->V15RailWorldCoverage{
+        .init(worldRevision:revision,routeID:district.route.id,routeRevision:district.route.revision,
+              epoch:epoch,frame:frame,visual:complete ? all:[],contact:complete ? all:[])
+    }
+    check(train.advance(epoch:7,frame:10,seconds:0,coverage:proof(7,10),paused:false),"epoch fixture scene")
+    let first=train.presentation()!,car=first.car(0)!
+    var rider=V15RailPlayerPose(position:car.world(outside)!,view:initialView)
+    rider = .init(position:rider.position,view:V15RailCabinView(
+        eye:.init(x:1.5,y:2,z:0),target:.init(x:1.5,y:2,z:-2)).mapped(by:car)!)
+    var b=V15RailPlayerBinding(),m=walkingMobility()
+    let priorOwner=try V15RailPlayerBridge.board(binding:&b,mobility:&m,pose:&rider,
+        destination:car.world(inside)!,scope:scope(first),service:first,
+        portal:portal,evidence:access(first),expectedMobilityGeneration:m.generation,ownerAvailable:true)
+    let generation=m.generation,oldFence=m.checkpointFence
+    let retainedPose=rider
+    func migrationReceipt(_ epoch:UInt64,_ frame:UInt64,ready:Bool=true,car:Int=0)->V15RailCabinWalkReceipt{
+        .init(worldRevision:revision,service:train.identity,epoch:epoch,frame:frame,car:car,
+              visualReady:ready,contactReady:ready)
+    }
+    let liveReceipt=migrationReceipt(8,1)
+    fails(.staleScope){
+        _=try V15RailPlayerBridge.rebindEpoch(service:&train,binding:&b,mobility:&m,pose:rider,
+            nextEpoch:8,frame:1,coverage:proof(8,1),receipt:liveReceipt,expectedMobilityGeneration:generation,now:1)
+    }
+    check(train.advance(epoch:7,frame:11,seconds:0,coverage:proof(7,11),paused:true),"pause exact service")
+    let oldFrame=train.presentation()!,oldSave=train.runtime.checkpoint,oldBinding=b
+    check(!train.rebindEpoch(from:7,to:8,frame:1,coverage:proof(8,1),remote:nil,playerAttached:true),
+          "ordinary service rotation cannot bypass joint lease")
+    for bad in [migrationReceipt(7,1),migrationReceipt(8,2),migrationReceipt(8,1,ready:false),migrationReceipt(8,1,car:1)]{
+        fails(.unqualified){
+            _=try V15RailPlayerBridge.rebindEpoch(service:&train,binding:&b,mobility:&m,pose:rider,
+                nextEpoch:8,frame:1,coverage:proof(8,1),receipt:bad,expectedMobilityGeneration:generation,now:1)
+        }
+        check(train.presentation()==oldFrame && train.runtime.checkpoint==oldSave && b==oldBinding &&
+              m.externalOwner==priorOwner && m.generation==generation && m.checkpointFence==oldFence,"rollback on bad cabin receipt")
+    }
+    let denied=migrationReceipt(8,1)
+    fails(.unqualified){
+        _=try V15RailPlayerBridge.rebindEpoch(service:&train,binding:&b,mobility:&m,pose:rider,
+            nextEpoch:8,frame:1,coverage:proof(8,1,complete:false),receipt:denied,expectedMobilityGeneration:generation,now:1)
+    }
+    let moved=rider.translated(to:.init(x:rider.position.x+1,y:rider.position.y,z:rider.position.z))!
+    fails(.invalidPose){
+        _=try V15RailPlayerBridge.rebindEpoch(service:&train,binding:&b,mobility:&m,pose:moved,
+            nextEpoch:8,frame:1,coverage:proof(8,1),receipt:denied,expectedMobilityGeneration:generation,now:1)
+    }
+    check(b==oldBinding && train.presentation()==oldFrame && m.externalOwner==priorOwner,"no partial migration")
+    let freshOwner=try V15RailPlayerBridge.rebindEpoch(service:&train,binding:&b,mobility:&m,pose:rider,
+        nextEpoch:8,frame:1,coverage:proof(8,1),receipt:denied,expectedMobilityGeneration:generation,now:1)
+    check(freshOwner.epoch==8 && freshOwner.slotID==priorOwner.slotID &&
+          freshOwner.instanceGeneration==priorOwner.instanceGeneration && freshOwner.serial>priorOwner.serial,"same instance newer lease")
+    let fresh=train.presentation()!
+    check(fresh.cars==oldFrame.cars && fresh.paused && !fresh.doorsOpen &&
+          train.runtime.checkpoint==oldSave && rider==retainedPose,"same train and player pose")
+    check(b.attachment?.owner==freshOwner && b.lastFrame==1 && m.externalOwner==freshOwner &&
+          !b.checkpointAllowed && !m.checkpointAllowed && m.checkpointFence != oldFence,"joint fence remains closed")
+    check(!m.releaseExternal(priorOwner) && !m.submitLocalExternalInput(owner:priorOwner,source:.touch,axes:.init(),now:1.1),"old lease rejected")
+    check(!m.submitLocalExternalInput(owner:freshOwner,source:.touch,axes:.init(),now:1.1),"new lease scene closed")
+    check(!train.advance(epoch:7,frame:12,seconds:0.1,coverage:proof(7,12),paused:false),"old service epoch rejected")
+    check(train.advance(epoch:8,frame:2,seconds:0.1,coverage:proof(8,2),paused:false),"new service frame")
+    let current=train.presentation()!
+    try V15RailPlayerBridge.walk(binding:&b,mobility:&m,pose:&rider,destination:inside,
+        localView:nil,scope:scope(current),service:current,envelope:envelope,receipt:receipt(current),
+        now:1.2,contact:{_ in true})
+    check(b.attachment?.owner==freshOwner && m.externalOwner==freshOwner && !m.checkpointAllowed,"same passenger resumes")
+    check(m.submitLocalExternalInput(owner:freshOwner,source:.touch,axes:.init(),now:1.3),"fresh cabin receipt permits neutral input")
+    check(V15RailPlayerBridge.retire(binding:&b,mobility:&m) && b.recoveryRequired &&
+          !m.checkpointAllowed,"retirement still not a legal exit")
+}
+print("V15_RAIL_ATTACHED_EPOCH_TRANSACTION PASS sameTrain=true samePose=true staleLeaseDenied=true syntheticOnly=true")

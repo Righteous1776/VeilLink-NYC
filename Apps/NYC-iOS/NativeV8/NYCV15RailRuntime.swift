@@ -247,8 +247,11 @@ struct V15RailRuntime{
         route.covered(from:front-profile.span,to:front,limit:1024,resident:resident)
     }
     mutating func advance(seconds:Double,input:V15RailInput,resident:(V15RailRoute.Sample)->Bool){
-        guard seconds.isFinite,seconds>0 else{return}
+        guard seconds.isFinite,seconds>=0 else{return}
+        // A zero-duration lifecycle sample still closes the fractional
+        // clock. A later resume must not consume pre-pause time.
         if input.paused{accumulator=0;return}
+        guard seconds>0 else{return}
         guard phase != .finished else{accumulator=0;return}
         accumulator+=min(seconds,0.1)
         let command=input.clean
