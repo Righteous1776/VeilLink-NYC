@@ -1,0 +1,59 @@
+name: V15 foundation source emission semantics (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_regional_foundation_semantics.py'
+      - 'Tools/WorldCompiler/test_v15_regional_foundation_semantics.py'
+      - '.github/workflows/v15-foundation-emission-semantics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'shapely>=2.1,<2.2'
+      - name: Source emission and unchanged legacy bytes regression
+        run: |
+          python3 Tools/WorldCompiler/test_v15_regional_foundations.py
+          python3 Tools/WorldCompiler/test_v15_regional_foundation_semantics.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-foundations-candidate
+          run-id: 49306816803
+          github-token: ${{ github.token }}
+          path: Build/Retained
+      - name: Record true emission ordinals during original compilation
+        run: |
+          set -euo pipefail
+          mkdir -p Build/Semantics
+          node Tools/WorldCompiler/export-v15-buildable-domains.mjs Build/Original Build/RegionalDomains.json regional
+          python3 Tools/WorldCompiler/build_v15_regional_foundations.py Build/Original Build/RegionalMesh Build/RegionalDomains.json Build/Regenerated --semantic-output Build/Semantics/emission.json
+          python3 Tools/WorldCompiler/verify_v15_regional_foundations.py Build/Original Build/RegionalMesh Build/RegionalDomains.json Build/Regenerated Build/Regenerated/verification.json
+      - name: Require exact retained manifest and every cell, with no re-pin
+        run: python3 Tools/WorldCompiler/v15_regional_foundation_semantics.py Build/Retained Build/Regenerated Build/Semantics/emission.json --output Build/Semantics/verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-original-foundation-emission-semantics
+          path: Build/Semantics
+          retention-days: 30
+          if-no-files-found: error
