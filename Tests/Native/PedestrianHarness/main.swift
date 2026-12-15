@@ -581,7 +581,7 @@ do {
         let point=SIMD2(Double(i)*3,0)
         check(full.reserve(.init(actor:UInt32(i),start:point,end:point)),"bounded capacity")
     }
-    check(full.count==96)
+    check(full.count==96,"exact reservation capacity")
     check(!full.reserve(.init(actor:97,start:SIMD2(1000,0),end:SIMD2(1000,0))),"capacity cannot grow")
     check(full.reserve(.init(actor:1,start:SIMD2(3,0),end:SIMD2(3.1,0))),"existing owner can replace at capacity")
     print("V15_PEDESTRIAN_RESERVATION_VALUE PASS atomic movement, signed cells, overlap, continuous separation and capacity")
