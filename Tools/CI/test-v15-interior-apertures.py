@@ -154,3 +154,19 @@ with tempfile.TemporaryDirectory() as root:
     rejects(lambda: audit.read_source(archive), "traversal rejected")
 
 print("V15_INTERIOR_APERTURE_ANALYTIC_REGRESSION PASS")
+
+
+# The counterfactual report diagnoses a primitive; it never grants permission
+# to remove it. A named door mesh still requires object/animation review.
+parts = [
+    {"firstTriangle": 0, "triangles": len(wall), "name": "fixed-wall", "material": 0},
+    {"firstTriangle": len(wall), "triangles": 2, "name": "door-leaf", "material": 1},
+]
+breakdown = audit.blocker_breakdown(closed, parts, floor, 1.2)
+check(breakdown["allSourceFreeCenters"] == 0, "all original geometry retained")
+check(breakdown["primitiveDiagnostics"][1]["supportedCountWithoutPrimitive"] == 1,
+      "diagnose the separate blocking primitive")
+check(all(not p["movableDoorVerified"] for p in breakdown["primitiveDiagnostics"]),
+      "primitive separation alone is not movable-object qualification")
+check(not breakdown["productionAdmitted"], "no production admission")
+print("V15_INTERIOR_PRIMITIVE_BLOCKER_REGRESSION PASS")
