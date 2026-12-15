@@ -1,0 +1,5 @@
+# Regional joint visual diagnostic
+
+The same regional key must have pinned terrain, road and foundation receipts before CPU staging. The transaction reserves all retained bytes and transient work, reads the three authenticated visual resources, verifies exact original foundation corner order and publishes no partial result on failure. No source or gameplay authority is created.
+
+The macOS offscreen diagnostic selects a resource-complete sample by bounded cost, uploads original terrain positions/indices, road vertex/indices and foundation flat geometry, checks each original triangle census and obtains individual and combined depth-tested pixel readback. Fixed diagnostic colours distinguish the layers; they are not HDR materials or final game graphics. This is not ownership composition, contact installation, device performance or continuous traversal. Hosted Metal availability must be verified; no IPA. Credit row 07's actual frame subtask only after the real Metal job succeeds, not after CPU staging alone.

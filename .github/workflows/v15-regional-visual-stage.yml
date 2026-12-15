@@ -1,0 +1,65 @@
+name: V15 regional visual joint staging (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift'
+      - 'Tests/Native/RegionalVisualStageHarness/main.swift'
+      - 'Tests/Native/RegionalVisualMetalHarness/main.swift'
+      - '.github/workflows/v15-regional-visual-stage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift Apps/NYC-iOS/NativeV8/NYCV15FlatLayerPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift Tests/Native/RegionalVisualStageHarness/main.swift -o /tmp/visual-stage
+          /tmp/visual-stage
+  metal:
+    needs: native
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-nw
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/RegionalRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-face-nw
+          run-id: 49311826960
+          github-token: ${{ github.token }}
+          path: Build/RegionalFace
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-foundations-candidate
+          run-id: 49306816803
+          github-token: ${{ github.token }}
+          path: Build/RegionalFoundations
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - name: Offscreen Metal visual diagnostic with actual retained source bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationVisual.swift Apps/NYC-iOS/NativeV8/NYCV15FlatLayerPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFoundationIndex.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift Tests/Native/RegionalVisualMetalHarness/main.swift -o /tmp/visual-metal
+          /tmp/visual-metal Build/RegionalMesh Build/RegionalRoads Build/RegionalFace Build/RegionalFoundations Build/Original/world-static.index.json nw
