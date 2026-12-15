@@ -9,6 +9,7 @@ struct V15JourneyPanel: View {
     let language: V14Language
     let street: (SIMD2<Double>) -> String
     let observation: V15TransitObservation?
+    let transitHistory: [V15TransitHistory.Sample]
     let progress: V15JourneyProgress?
     let error: String?
     let start: (V15JourneyPlan) -> Void
@@ -229,7 +230,7 @@ struct V15JourneyPanel: View {
             station(row.destination.position,marker:"B",title:tr("Arrival","到达站"))
             Text(liveStatus(row)).font(.caption2).foregroundColor(V14ConsoleTheme.muted)
                 .accessibilityIdentifier("nyc.map.journey.live")
-            V15TransitObservationCard(leg:row,observation:observation,
+            V15TransitObservationCard(leg:row,observation:observation,history:transitHistory,
                 player:SIMD2(pose.x,pose.z),chinese:chinese)
             if let vehicle=observation?.vehicles(for:row).first(where:{$0.surveyedGround != nil}),
                let ground=vehicle.surveyedGround{
@@ -268,6 +269,7 @@ struct V15JourneyPanel: View {
 private struct V15TransitObservationCard: View {
     let leg: V15JourneyLeg
     let observation: V15TransitObservation?
+    let history: [V15TransitHistory.Sample]
     let player: SIMD2<Double>
     let chinese: Bool
 
@@ -308,6 +310,8 @@ private struct V15TransitObservationCard: View {
 
     var body: some View {
         let sample=report
+        let movement=V15TransitMovementReport.make(leg:leg,observation:observation,
+            history:history,player:player,limit:expanded ? 8:3)
         if sample.observed && sample.totalVehicles>0 {
             VStack(alignment:.leading,spacing:5) {
                 HStack(spacing:8) {
@@ -322,7 +326,7 @@ private struct V15TransitObservationCard: View {
                         .foregroundColor(.mint)
                 }
                 ForEach(sample.vehicles) { bus in
-                    vehicle(bus)
+                    vehicle(bus,movement:movement?.row(for:bus.id))
                 }
                 if sample.omitted>0 || expanded {
                     Button {
@@ -361,7 +365,8 @@ private struct V15TransitObservationCard: View {
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 
-    private func vehicle(_ bus:V15TransitLineReport.Vehicle)->some View {
+    private func vehicle(_ bus:V15TransitLineReport.Vehicle,
+                         movement:V15TransitMovementReport.Row?)->some View {
         VStack(alignment:.leading,spacing:3) {
             HStack(spacing:4) {
                 Text("#\(bus.id)").font(.caption2.monospacedDigit().bold())
@@ -382,6 +387,9 @@ private struct V15TransitObservationCard: View {
                     .font(.caption2)
                     .foregroundColor(V14ConsoleTheme.muted)
             }
+            if let movement {
+                movementRow(movement)
+            }
             if let door=bus.playerToDoor {
                 Text(tr("Direct to door","至车门直线")+" "+meters(door))
                     .font(.caption2)
@@ -390,6 +398,23 @@ private struct V15TransitObservationCard: View {
         .padding(5)
         .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:4))
         .accessibilityIdentifier("nyc.map.journey.live.bus.\(bus.id)")
+    }
+
+    private func movementRow(_ movement:V15TransitMovementReport.Row)->some View {
+        VStack(alignment:.leading,spacing:2) {
+            HStack(spacing:4) {
+                Image(systemName:movement.trend == .advancing ? "arrow.forward.circle":"minus.circle")
+                    .foregroundColor(movement.trend == .advancing ? .mint:V14ConsoleTheme.muted)
+                Text(movement.trend == .advancing ?
+                     tr("Observed advance","观测到线路前进"):tr("Little observed change","观测位置变化较小"))
+                Spacer(minLength:2)
+                Text("+"+meters(movement.advanceMeters)).monospacedDigit()
+            }
+            Text(tr("Local observations","局部观测")+" · "+
+                 String(movement.sampleCount)+" · "+String(format:"%.1f s",movement.windowSeconds))
+                .foregroundColor(V14ConsoleTheme.muted)
+        }.font(.caption2)
+        .accessibilityIdentifier("nyc.map.journey.live.movement.\(movement.id)")
     }
 }
 
