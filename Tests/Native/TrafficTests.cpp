@@ -173,6 +173,13 @@ int main(){
     assert(!nyc_traffic_try_crossing(crossingLease,-50,5,-50,15)); // occupied by car
     assert(!nyc_traffic_try_crossing(crossingLease,0,0,0,100));
     assert(nyc_traffic_crossing_count(crossingLease)==1);
+    assert(nyc_traffic_crossing_available(crossingLease,0,5,0,15));
+    assert(!nyc_traffic_crossing_available(crossingLease,-50,5,-50,15));
+    assert(!nyc_traffic_crossing_available(crossingLease,0,0,0,100));
+    assert(nyc_traffic_curb_clear(crossingLease,250,15));
+    assert(!nyc_traffic_curb_clear(crossingLease,-50,10));
+    assert(!nyc_traffic_curb_clear(nullptr,250,15));
+    assert(nyc_traffic_crossing_count(crossingLease)==1);
     // Failed renewal after a valid prefix must leave the *old* corridor
     // blocking the approaching vehicle, not the proposed distant corridor.
     const NYCTrafficCrossingSegment mixed[]={{250,5,250,15},{-50,5,-50,15}};

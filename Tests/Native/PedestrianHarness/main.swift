@@ -77,6 +77,48 @@ print("V12 pedestrian checkpoint round trip and continuation PASS")
  check(resumed.retireOutsideObserver(x:1000,z:1000)==0,"retirement idempotent")
  print("V15 pre-lease streaming retirement PASS")
 
+// Exact authored sidewalk exit recovery: preserve identity, distance,
+// passengers, scheduler and valid routes. No move or state publication
+// occurs when any blocked actor has not completed the crossing.
+do{
+    let recoveryRoutes:[[Double]]=[
+        [-10,0,0,0,1,1],[0,0,10,0,2,2],
+        [10,0,20,0,1,3],[20,0,-10,0,1,0],
+        [40,0,50,0,2,5],[50,0,60,0,1,6],
+        [60,0,40,0,1,4]
+    ]
+    let sim=try V12PedestrianSimulation(rows:recoveryRoutes)
+    let atExit=V12PedestrianCheckpoint.Person(id:1,route:1,s:10,speed:0,distance:27,visits:4,deferred:0)
+    let other=V12PedestrianCheckpoint.Person(id:2,route:4,s:3,speed:0,distance:9,visits:2,deferred:0)
+    let initial=V12PedestrianCheckpoint(people:[atExit,other],nextID:3,tick:7)
+    check(sim.restore(initial),"completed crossing recovery setup")
+    let oldPos=sim.poses
+    var calls=0
+    let available:(V12PedestrianRoute)->Bool={$0.ax==40}
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in false},renew:{_ in calls+=1;return true})==0,"occupied curb denied")
+    check(sim.capture()==initial && calls==0,"occupied curb is unchanged")
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in true},renew:{rows in calls+=1;return false})==0,"native renewal rejection")
+    check(sim.capture()==initial && calls==1,"failed renewal rolls back proposed Swift state")
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{x,z in x==10 && z==0},renew:{rows in
+        calls+=1;return rows.count==1 && rows[0].ax==40
+    })==1,"only completed conflicting actor corrected")
+    let result=sim.capture()
+    check(result.people[0].id==1 && result.people[0].route==2 && result.people[0].s==0,"same actor owns original sidewalk")
+    check(result.people[0].distance==27 && result.people[0].visits==5 && result.people[1]==other,"other actor and accumulated distance retained")
+    check(result.tick==7 && result.nextID==3 && sim.crossingCount==1,"no extra simulation tick or new identity")
+    check(zip(sim.poses,oldPos).allSatisfy{$0.0.id==$0.1.id && $0.0.x==$0.1.x && $0.0.z==$0.1.z},"no positional relocation")
+    check(sim.recoverCompletedCrossings(available:{_ in true},curbClear:{_,_ in true},renew:{_ in fatalError("unexpected renewal")})==0,"idempotent after correction")
+    for position in [0.0,5.0,9.999999]{
+        let mid=V12PedestrianCheckpoint.Person(id:1,route:1,s:position,speed:0,distance:27,visits:4,deferred:0)
+        let state=V12PedestrianCheckpoint(people:[mid,other],nextID:3,tick:7)
+        check(sim.restore(state),"midpoint restore")
+        check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in true},renew:{_ in fatalError("midpoint renewal")})==0 && sim.capture()==state,"incomplete crossing remains fail-closed")
+    }
+    check(sim.restore(initial),"multiple conflict restore")
+    check(sim.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},renew:{_ in fatalError("partial renewal")})==0 && sim.capture()==initial,"second unresolved route prevents partial commit")
+}
+print("V15_COMPLETED_CROSSING_RECOVERY PASS exact_exit=true same_identity=true rollback=true valid_lease_retained=true")
+
 let transit=try V12PedestrianSimulation(rows:routes)
 let passengerFixture=V12PedestrianCheckpoint(people:[.init(id:3,route:0,s:100,speed:0,distance:4,visits:0,deferred:0)],nextID:4,tick:1)
 check(transit.restore(passengerFixture),"transit fixture")

@@ -234,6 +234,10 @@ enum { NYC_TRAFFIC_CROSSING_CAPACITY=96 };
 typedef struct { double ax,az,bx,bz; } NYCTrafficCrossingSegment;
 int nyc_traffic_replace_crossings(NYCTraffic *traffic,const NYCTrafficCrossingSegment *segments,uint32_t count);
 uint32_t nyc_traffic_crossing_count(const NYCTraffic *traffic);
+// Nonmutating active-lease probe: ignores old deduplication and checks
+// current car/connector occupancy. Curb probe checks actual footprints.
+int nyc_traffic_crossing_available(const NYCTraffic *traffic,double ax,double az,double bx,double bz);
+int nyc_traffic_curb_clear(const NYCTraffic *traffic,double x,double z);
 // New entrants additionally require conflicting inferred signals to be red.
 // Existing active leases must use try_crossing to finish during phase changes.
 int nyc_traffic_try_crossing_entry(NYCTraffic *traffic,double ax,double az,double bx,double bz);

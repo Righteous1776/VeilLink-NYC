@@ -795,17 +795,14 @@ extern "C" int nyc_traffic_set_obstacles(NYCTraffic*t,const NYCDynamicCircle*cir
     t->obstacleCount=count;return 1;
 }
 extern "C" void nyc_traffic_clear_crossings(NYCTraffic*t){if(t)t->crossingCount=0;}
-extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double bx,double bz){
-    if(!t)return 0;
-    for(double v:{ax,az,bx,bz})if(!std::isfinite(v)||std::abs(v)>1e6)return 0;
+static bool crossingBox(double ax,double az,double bx,double bz,NYCTraffic::Crossing&out){
+    for(double v:{ax,az,bx,bz})if(!std::isfinite(v)||std::abs(v)>1e6)return false;
     const double length=std::hypot(bx-ax,bz-az);
-    if(length<.009||length>64)return 0;
-    const NYCTraffic::Crossing r{std::min(ax,bx)-2.8,std::max(ax,bx)+2.8,std::min(az,bz)-2.8,std::max(az,bz)+2.8};
-    for(size_t i=0;i<t->crossingCount;++i){
-        const auto&o=t->crossings[i];
-        if(r.minX==o.minX&&r.maxX==o.maxX&&r.minZ==o.minZ&&r.maxZ==o.maxZ)return 1;
-    }
-    if(t->crossingCount>=t->crossings.size())return 0;
+    if(length<.009||length>64)return false;
+    out={std::min(ax,bx)-2.8,std::max(ax,bx)+2.8,std::min(az,bz)-2.8,std::max(az,bz)+2.8};
+    return true;
+}
+static bool crossingClear(const NYCTraffic*t,const NYCTraffic::Crossing&r){
     for(const auto&c:t->cars)if(c.used){
         const auto p=t->pose(c);
         auto expanded=r;const double extra=std::max(0.0,t->radius(c.id)-2.2);
@@ -816,6 +813,39 @@ extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double 
             if(NYCTraffic::crossingConflicts(r,v,t->radius(c.id)))return 0;
         }
     }
+    return true;
+}
+extern "C" int nyc_traffic_crossing_available(const NYCTraffic*t,double ax,double az,double bx,double bz){
+    NYCTraffic::Crossing r{};
+    return t&&crossingBox(ax,az,bx,bz,r)&&crossingClear(t,r);
+}
+extern "C" int nyc_traffic_curb_clear(const NYCTraffic*t,double x,double z){
+    if(!t||!std::isfinite(x)||!std::isfinite(z)||std::abs(x)>1e6||std::abs(z)>1e6)return 0;
+    for(const auto&c:t->cars)if(c.used){
+        const auto p=t->pose(c);
+        if(std::hypot(x-p.x,z-p.z)<=t->radius(c.id)+.65)return 0;
+        // A connector already owned by a car is a future swept reservation.
+        // A curb point inside that expanded hull cannot be released early.
+        if(c.link>=0){
+            const auto&v=t->curves[size_t(c.link)];
+            const double margin=t->radius(c.id)+.65;
+            if(x>=v.minX-margin&&x<=v.maxX+margin&&z>=v.minZ-margin&&z<=v.maxZ+margin)return 0;
+        }
+    }
+    for(uint32_t i=0;i<t->obstacleCount;++i){
+        const auto&o=t->obstacles[i];
+        if(std::hypot(x-o.x,z-o.z)<=o.radius+.65)return 0;
+    }
+    return 1;
+}
+extern "C" int nyc_traffic_try_crossing(NYCTraffic*t,double ax,double az,double bx,double bz){
+    NYCTraffic::Crossing r{};
+    if(!t||!crossingBox(ax,az,bx,bz,r))return 0;
+    for(size_t i=0;i<t->crossingCount;++i){
+        const auto&o=t->crossings[i];
+        if(r.minX==o.minX&&r.maxX==o.maxX&&r.minZ==o.minZ&&r.maxZ==o.maxZ)return 1;
+    }
+    if(t->crossingCount>=t->crossings.size()||!crossingClear(t,r))return 0;
     t->crossings[t->crossingCount++]=r;return 1;
 }
 extern "C" int nyc_traffic_replace_crossings(NYCTraffic*t,const NYCTrafficCrossingSegment*segments,uint32_t count){

@@ -357,6 +357,52 @@ final class V12PedestrianSimulation {
         }
         return true
     }
+    // Recover only actors that have already reached the exact authored
+    // exit endpoint of a conflicting crossing. This is a zero-displacement
+    // route ownership correction, not a despawn, jump or new crossing.
+    // The native replacement callback must be an atomic all-or-nothing
+    // operation. No Swift state changes until that transaction succeeds.
+    @discardableResult func recoverCompletedCrossings(
+        available:(V12PedestrianRoute)->Bool,
+        curbClear:(Double,Double)->Bool,
+        renew:([V12PedestrianRoute])->Bool
+    )->Int{
+        let active=Set(people.map(\.route)).sorted().filter{routes[$0].crossing}
+        let blocked=Set(active.filter{!available(routes[$0])})
+        guard !blocked.isEmpty else{return 0}
+        let positions=people.map{pose($0)}
+        var proposed=people
+        var corrected=0
+        for i in people.indices where blocked.contains(people[i].route){
+            var p=people[i]
+            let r=routes[p.route]
+            // Reject even tiny spatial relocation, mid-crossing actors,
+            // occupied curb positions and nearby existing pedestrians.
+            guard p.s==r.length,positions[i].x==r.bx,positions[i].z==r.bz,
+                  curbClear(r.bx,r.bz),
+                  !positions.contains(where:{$0.id != p.id && hypot($0.x-r.bx,$0.z-r.bz)<0.65})
+            else{return 0}
+            let links=r.links.sorted().filter{
+                let n=routes[$0]
+                return n.spawnable && !n.crossing && n.ax==r.bx && n.az==r.bz
+            }
+            guard let first=links.first else{return 0}
+            let planned=p.itinerary.flatMap{$0.path.count>1 ? $0.path[1]:nil}
+            let next=planned.flatMap{links.contains($0) ? $0:nil} ?? first
+            p.route=next;p.s=0;p.speed=0;p.deferred=0;p.visits &+= 1
+            if var plan=p.itinerary{
+                if plan.path.count>1 && plan.path[1]==next{plan.path.removeFirst()}
+                else{plan.path=[];plan.dwell=0;plan.retry=tick}
+                p.itinerary=plan
+            }
+            proposed[i]=p;corrected+=1
+        }
+        guard corrected>0 else{return 0}
+        let remaining=Set(proposed.map(\.route)).sorted().compactMap{routes[$0].crossing ? routes[$0]:nil}
+        guard renew(remaining) else{return 0}
+        people=proposed;poseCache=people.map{pose($0)};transitions+=corrected
+        return corrected
+    }
     static let capacity=96
     init(rows:[[Double]],landUse:V13PopulationLandUse?=nil) throws {
         self.landUse=landUse

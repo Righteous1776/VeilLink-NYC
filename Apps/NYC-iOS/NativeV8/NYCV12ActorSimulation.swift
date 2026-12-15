@@ -457,6 +457,7 @@ final class V12ActorSimulation {
     private(set) var recoveredActorStalls:UInt64=0
     private(set) var rejectionLedger=V15ActorRejectionLedger()
     private(set) var preLeaseRetirements:UInt64=0
+    private(set) var completedCrossingRecoveries:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
     func resetFraction(){actorClock.resetFraction();previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
@@ -600,15 +601,28 @@ final class V12ActorSimulation {
             // Renew every active route as one transaction. A late conflict
             // must not erase the previous lease set or leave a partial prefix.
             // Invalid obstacles never enter the lease transaction.
-            let crossingsAccepted:Bool
+            var crossingsAccepted=false
             if accepted != 0{
-                let corridors=(assets.pedestrians?.activeCrossingRoutes ?? []).map{
-                    NYCTrafficCrossingSegment(ax:$0.ax,az:$0.az,bx:$0.bx,bz:$0.bz)
+                let renew:([V12PedestrianRoute])->Bool = {routes in
+                    let corridors=routes.map{
+                        NYCTrafficCrossingSegment(ax:$0.ax,az:$0.az,bx:$0.bx,bz:$0.bz)
+                    }
+                    return corridors.withUnsafeBufferPointer{
+                        nyc_traffic_replace_crossings(assets.traffic,$0.baseAddress,UInt32($0.count)) != 0
+                    }
                 }
-                crossingsAccepted=corridors.withUnsafeBufferPointer{
-                    nyc_traffic_replace_crossings(assets.traffic,$0.baseAddress,UInt32($0.count)) != 0
+                crossingsAccepted=renew(assets.pedestrians?.activeCrossingRoutes ?? [])
+                if !crossingsAccepted,let pedestrians=assets.pedestrians{
+                    let corrected=pedestrians.recoverCompletedCrossings(
+                        available:{r in nyc_traffic_crossing_available(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0},
+                        curbClear:{x,z in nyc_traffic_curb_clear(assets.traffic,x,z) != 0},
+                        renew:renew)
+                    if corrected>0{
+                        completedCrossingRecoveries &+= UInt64(corrected)
+                        crossingsAccepted=true
+                    }
                 }
-            }else{crossingsAccepted=false}
+            }
             if crossingsAccepted {
                 nyc_traffic_set_target(assets.traffic,target)
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
