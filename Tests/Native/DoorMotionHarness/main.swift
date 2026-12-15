@@ -6,7 +6,7 @@ let digest=String(repeating:"a",count:64)
 let identity=V15DoorPrimitiveIdentity(model:"test-door",name:"leaf",manifestSHA256:digest,
     meshSHA256:digest,firstVertex:6,vertexCount:6,totalVertices:12)
 let world=V15DoorWorldIdentity(door:"door-a",world:"nyc",revision:"r15",domain:"shop-a",epoch:1,generation:2)
-func spec(reviewed:Bool=true,motion:V15DoorMotionSpec.Motion = .hinge(pivot:p(-0.5,0,0),radians:.pi/2)) - >V15DoorMotionSpec{
+func spec(reviewed:Bool=true,motion:V15DoorMotionSpec.Motion = .hinge(pivot:p(-0.5,0,0),radians:.pi/2)) -> V15DoorMotionSpec {
     .init(identity:identity,motion:motion,duration:1,
         sourceMinimum:p(-0.5,0,-0.05),sourceMaximum:p(0.5,2.1,0.05),reviewedMechanism:reviewed)
 }
