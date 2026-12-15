@@ -185,3 +185,147 @@ final class V15RegionalFoundationVisual {
         return data.subdata(in:36..<(36+receipt.visualBytes))
     }
 }
+
+
+/// Exact authored obstacle sidecars. No fitted or inferred boxes are
+/// created from rendered buildings; the source manifest supplies identity.
+extension V15RegionalFoundationVisual{
+    struct ObstacleBox:Equatable{
+        let id:UInt32
+        let x,z,halfX,halfZ,yaw:Float
+        var valid:Bool{
+            id<1_000_000 && [x,z,halfX,halfZ,yaw].allSatisfy(\.isFinite) &&
+            abs(x)<=10000 && abs(z)<=10000 && halfX>0 && halfX<=5000 &&
+            halfZ>0 && halfZ<=5000 && abs(yaw)<=7
+        }
+        func intersects(_ key:Key)->Bool{
+            let c=abs(cos(yaw)),s=abs(sin(yaw))
+            let ex=c*halfX+s*halfZ,ez=s*halfX+c*halfZ
+            let ox=Float(key.x)*64,oz=Float(key.z)*64
+            return x+ex>=ox-0.001 && x-ex<=ox+64.001 &&
+                   z+ez>=oz-0.001 && z-ez<=oz+64.001
+        }
+        fileprivate var bits:[UInt32]{[id,x.bitPattern,z.bitPattern,halfX.bitPattern,halfZ.bitPattern,yaw.bitPattern]}
+    }
+    struct AirObstacle:Equatable{
+        let box:ObstacleBox
+        let minY,maxY:Float
+        var valid:Bool{
+            box.valid && minY.isFinite && maxY.isFinite &&
+            abs(minY)<=10000 && abs(maxY)<=10000 && minY<maxY
+        }
+        fileprivate var bits:[UInt32]{box.bits+[minY.bitPattern,maxY.bitPattern]}
+    }
+    struct ObstacleCandidate{
+        let receipt:Receipt
+        let ground:[ObstacleBox]
+        let air:[AirObstacle]
+        let groups:[Int]
+        var retainedBytes:Int{
+            ground.count*MemoryLayout<ObstacleBox>.stride+
+                air.count*MemoryLayout<AirObstacle>.stride+
+                groups.count*MemoryLayout<Int>.stride
+        }
+        var canInstallNativeObstacles:Bool{false}
+    }
+    enum ObstacleError:Error,Equatable{case identity,extent,geometry,budget,conflict}
+    static func obstacleReservation(_ receipt:Receipt,ground:Int,air:Int,groups:Int)throws->Int{
+        guard (0...8000).contains(ground),(ground...8000).contains(air),
+              (1...8000).contains(groups),(1...maximumRequest).contains(receipt.requestBytes),
+              receipt.payloadBytes==36+receipt.visualBytes+ground*24+air*32 else{throw ObstacleError.extent}
+        // Original visual validation copies plus decoded values and bounded
+        // ID lookup workspace. Separate from a render owner's live budget.
+        return receipt.requestBytes+ground*96+air*112+groups*16+65536
+    }
+    static func decodeObstacles(_ raw:Data,receipt:Receipt,
+                                groundIDs:[Int],airIDs:[Int],groups:[Int])throws->ObstacleCandidate{
+        guard sortedUnique(groundIDs,limit:8000),sortedUnique(airIDs,limit:8000),
+              sortedUnique(groups,limit:8000),!groups.isEmpty,
+              Set(groundIDs).isSubset(of:Set(airIDs)) else{throw ObstacleError.identity}
+        _=try obstacleReservation(receipt,ground:groundIDs.count,air:airIDs.count,groups:groups.count)
+        // The visual and obstacle receipt must be from the same validated
+        // payload; no suffix parsing from a mismatched cell/header.
+        _=try visual(raw,receipt:receipt,groundCount:groundIDs.count,airCount:airIDs.count)
+        return try raw.withUnsafeBytes{bytes in
+            var offset=36+receipt.visualBytes
+            func readWord()throws->UInt32{
+                guard offset<=bytes.count-4 else{throw ObstacleError.extent}
+                let v=UInt32(littleEndian:bytes.loadUnaligned(fromByteOffset:offset,as:UInt32.self))
+                offset+=4;return v
+            }
+            func f()throws->Float{Float(bitPattern:try readWord())}
+            func readBox()throws->ObstacleBox{
+                let b=ObstacleBox(id:try readWord(),x:try f(),z:try f(),
+                    halfX:try f(),halfZ:try f(),yaw:try f())
+                guard b.valid,b.intersects(receipt.key) else{throw ObstacleError.geometry}
+                return b
+            }
+            var ground=[ObstacleBox](),air=[AirObstacle]()
+            var byID=[UInt32:ObstacleBox]()
+            ground.reserveCapacity(groundIDs.count);air.reserveCapacity(airIDs.count)
+            for id in groundIDs{
+                let b=try readBox()
+                guard b.id==UInt32(id) else{throw ObstacleError.identity}
+                ground.append(b)
+            }
+            for id in airIDs{
+                let b=try readBox(),low=try f(),high=try f()
+                let candidate=AirObstacle(box:b,minY:low,maxY:high)
+                guard b.id==UInt32(id) else{throw ObstacleError.identity}
+                guard candidate.valid else{throw ObstacleError.geometry}
+                byID[b.id]=b;air.append(candidate)
+            }
+            guard offset==bytes.count,ground.allSatisfy({byID[$0.id]?.bits==$0.bits})
+            else{throw ObstacleError.conflict}
+            return .init(receipt:receipt,ground:ground,air:air,groups:groups)
+        }
+    }
+    func obstacleCandidate(_ key:Key,budget:Int)throws->ObstacleCandidate?{
+        guard let row=rows[key],let expected=receipts[key] else{return nil}
+        let required=try Self.obstacleReservation(expected,ground:row.groundIDs.count,
+            air:row.airIDs.count,groups:row.groupIDs.count)
+        guard budget>=required,budget<=32*1024*1024 else{throw ObstacleError.budget}
+        let url=root.appendingPathComponent("Cells",isDirectory:true).appendingPathComponent(row.file)
+        let raw=try Self.read(url,limit:Self.maximumPayload,exact:row.bytes)
+        guard verify(raw,row.sha256) else{throw Invalid.digest}
+        return try Self.decodeObstacles(raw,receipt:expected,groundIDs:row.groundIDs,
+                                       airIDs:row.airIDs,groups:row.groupIDs)
+    }
+
+    /// All overlapping component IDs refer to the same authored dimensions
+    /// and position across cells. Validate a whole transaction before
+    /// changing the census. Membership duplicates are not extra objects.
+    struct ObstacleCensus{
+        private var cells=Set<Key>()
+        private var ground=[UInt32:ObstacleBox]()
+        private var air=[UInt32:AirObstacle]()
+        private var groups=Set<Int>()
+        private(set) var groundMemberships=0,airMemberships=0
+        var cellCount:Int{cells.count}
+        var componentCount:Int{air.count}
+        var groupCount:Int{groups.count}
+        mutating func accept(_ value:ObstacleCandidate)throws{
+            guard value.receipt.key.valid,!cells.contains(value.receipt.key),
+                  cells.count<2304,
+                  value.ground.count<=8000,value.air.count<=8000
+            else{throw ObstacleError.identity}
+            // Validate cross-cell bit patterns before mutation, including
+            // the ground/air cross-reference when one appears later.
+            for b in value.ground{
+                if let old=ground[b.id],old.bits != b.bits{throw ObstacleError.conflict}
+                if let old=air[b.id],old.box.bits != b.bits{throw ObstacleError.conflict}
+            }
+            for b in value.air{
+                if let old=air[b.box.id],old.bits != b.bits{throw ObstacleError.conflict}
+                if let old=ground[b.box.id],old.bits != b.box.bits{throw ObstacleError.conflict}
+            }
+            let newAir=value.air.filter{air[$0.box.id]==nil}.count
+            guard newAir<=100_000-air.count,groups.union(value.groups).count<=100_000
+            else{throw ObstacleError.budget}
+            for b in value.ground{ground[b.id]=b}
+            for b in value.air{air[b.box.id]=b}
+            groups.formUnion(value.groups);cells.insert(value.receipt.key)
+            groundMemberships+=value.ground.count;airMemberships+=value.air.count
+        }
+    }
+}
