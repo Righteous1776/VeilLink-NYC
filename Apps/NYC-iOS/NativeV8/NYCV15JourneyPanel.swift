@@ -410,8 +410,8 @@ private struct V15TransitObservationCard: View {
                 Spacer(minLength:2)
                 Text("+"+meters(movement.advanceMeters)).monospacedDigit()
             }
-            Text(tr("Local observations","局部观测")+" · "+
-                 String(movement.sampleCount)+" · "+String(format:"%.1f s",movement.windowSeconds))
+            Text(tr("Local observations","局部观测") + " · " +
+                 String(movement.sampleCount) + " · " + String(format:"%.1f s",movement.windowSeconds))
                 .foregroundColor(V14ConsoleTheme.muted)
         }.font(.caption2)
         .accessibilityIdentifier("nyc.map.journey.live.movement.\(movement.id)")
