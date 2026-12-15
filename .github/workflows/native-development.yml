@@ -139,6 +139,7 @@ jobs:
           node --test Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs
           python3 Tests/Native/check-v14-vehicle-spans.py
           python3 Tools/WorldCompiler/test_v15_elevation_pack.py
+          python3 Tools/CI/audit-v15-release-inputs.py --self-test
   cpp:
     runs-on: ubuntu-24.04
     steps:
