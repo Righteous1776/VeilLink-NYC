@@ -304,10 +304,25 @@ extension V15RegionalFoundationVisual{
         var cellCount:Int{cells.count}
         var componentCount:Int{air.count}
         var groupCount:Int{groups.count}
+        private static func validCandidate(_ v:ObstacleCandidate)->Bool{
+            let groundIDs=v.ground.map{Int($0.id)},airIDs=v.air.map{Int($0.box.id)}
+            guard V15RegionalFoundationVisual.sortedUnique(groundIDs,limit:8000),
+                  V15RegionalFoundationVisual.sortedUnique(airIDs,limit:8000),
+                  V15RegionalFoundationVisual.sortedUnique(v.groups,limit:8000),
+                  !v.groups.isEmpty,
+                  (try? V15RegionalFoundationVisual.obstacleReservation(v.receipt,
+                    ground:groundIDs.count,air:airIDs.count,groups:v.groups.count)) != nil,
+                  v.ground.allSatisfy({$0.valid && $0.intersects(v.receipt.key)}),
+                  v.air.allSatisfy({$0.valid && $0.box.intersects(v.receipt.key)})
+            else{return false}
+            let byID=Dictionary(uniqueKeysWithValues:v.air.map{($0.box.id,$0.box)})
+            return v.ground.allSatisfy{byID[$0.id]?.bits==$0.bits}
+        }
         mutating func accept(_ value:ObstacleCandidate)throws{
             guard value.receipt.key.valid,!cells.contains(value.receipt.key),
                   cells.count<2304,
-                  value.ground.count<=8000,value.air.count<=8000
+                  value.ground.count<=8000,value.air.count<=8000,
+                  Self.validCandidate(value)
             else{throw ObstacleError.identity}
             // Validate cross-cell bit patterns before mutation, including
             // the ground/air cross-reference when one appears later.
