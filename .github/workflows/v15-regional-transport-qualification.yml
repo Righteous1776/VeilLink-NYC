@@ -1,0 +1,166 @@
+name: V15 shared regional transport qualification (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift'
+      - 'Tools/WorldCompiler/v15_regional_page_storage.py'
+      - 'Tools/WorldCompiler/v15_regional_terrain_storage.py'
+      - 'Tools/WorldCompiler/test_v15_regional_page_storage.py'
+      - 'Tools/WorldCompiler/test_v15_regional_terrain_storage.py'
+      - 'Tests/Native/RegionalTerrainStorageHarness/main.swift'
+      - 'Tests/Native/RegionalPageStorageHarness/main.swift'
+      - 'Tests/Native/RegionalFaceRealHarness/main.swift'
+      - '.github/workflows/v15-regional-transport-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test both original geometry ABIs
+        run: |
+          python3 Tools/WorldCompiler/test_v15_regional_page_storage.py
+          python3 Tools/WorldCompiler/test_v15_regional_terrain_storage.py
+      - name: Create cross-language test fixtures
+        run: |
+          python3 Tools/WorldCompiler/test_v15_regional_page_storage.py --swift-fixture Build/PageFixture
+          python3 Tools/WorldCompiler/test_v15_regional_terrain_storage.py --swift-fixture Build/TerrainFixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-shared-transport-fixtures
+          path: |
+            Build/PageFixture
+            Build/TerrainFixture
+          if-no-files-found: error
+          retention-days: 14
+  native:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-shared-transport-fixtures
+          path: Build
+      - name: Linux raw compatibility and table verification
+        run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV15RegionalTerrainPack.swift" Tests/Native/RegionalTerrainStorageHarness/main.swift -o /tmp/terrain-storage
+          /tmp/terrain-storage Build/TerrainFixture
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" Tests/Native/RegionalPageStorageHarness/main.swift -o /tmp/road-storage
+          /tmp/road-storage Build/PageFixture
+  apple-fixtures:
+    needs: fixtures
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-shared-transport-fixtures
+          path: Build
+      - name: Apple exact compressed ABI and corruption rejection
+        run: |
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV15RegionalTerrainPack.swift" Tests/Native/RegionalTerrainStorageHarness/main.swift -o /tmp/terrain-storage
+          /tmp/terrain-storage Build/TerrainFixture
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" Tests/Native/RegionalPageStorageHarness/main.swift -o /tmp/road-storage
+          /tmp/road-storage Build/PageFixture
+  terrain-measure:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/TerrainRaw
+      - name: Measure pinned original terrain and exact reconstructed bytes
+        run: |
+          python3 Tools/WorldCompiler/v15_regional_page_storage.py Build/TerrainRaw Build/TerrainCandidate terrain
+          python3 Tools/WorldCompiler/v15_regional_page_storage.py Build/TerrainRaw Build/TerrainCandidate terrain --verify-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-terrain-page-storage-evidence
+          path: Build/TerrainCandidate/storage-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-terrain-page-storage-candidate
+          path: Build/TerrainCandidate
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
+  apple-real-terrain:
+    needs: [apple-fixtures, terrain-measure]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/TerrainRaw
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-terrain-page-storage-candidate
+          path: Build/TerrainCandidate
+      - name: Exact native original-versus-compact mesh parity
+        run: |
+          swiftc -O Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Tests/Native/RegionalTerrainStorageHarness/main.swift -o /tmp/terrain-storage
+          /tmp/terrain-storage Build/TerrainRaw Build/TerrainCandidate
+  apple-real-roads:
+    needs: apple-fixtures
+    runs-on: macos-26
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/RegionalFace
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-roads-${{ matrix.sector }}
+          run-id: 49306024521
+          github-token: ${{ github.token }}
+          path: Build/RegionalRoads
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-terrain-mesh-candidate
+          run-id: 49301281225
+          github-token: ${{ github.token }}
+          path: Build/RegionalMesh
+      - uses: actions/download-artifact@v4
+        with:
+          name: NYC-V8-native-geographic-lines
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          path: Build/Original
+      - name: Verify every compact retained road page with the native reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" Tests/Native/RegionalFaceRealHarness/main.swift -o /tmp/real-regional-face
+          /tmp/real-regional-face Build/RegionalFace Build/RegionalRoads Build/RegionalMesh Build/Original/world-static.index.json ${{ matrix.sector }}
