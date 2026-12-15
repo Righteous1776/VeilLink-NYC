@@ -18,7 +18,7 @@ First established 2026-12-14 in response to the Owner's requirement to report ba
 | C4 | Integrated interaction transitions and camera continuity in default world | Open | Open | Missing authored actions/scene handoff |
 | D1 | Verified offline source inventory and original geometry for delivered character assets | PASS | PASS | 49289770676 exact walker inventory; 49300806322 source reference |
 | D2 | Rig/pose contract, state graph and original walker runtime binding | PASS | PASS | 49289770676 59,235 palettes; 49300806322 portable original mesh/presentation audit |
-| D3 | Actual upgraded character GPU and lighting readback | Open | Open | 49306977089 shared JourneyPanel compile error; latest SDK/GPU checks outstanding |
+| D3 | Actual upgraded character GPU and lighting readback | Open | PASS | 49426964981 job 152141740429: actual original 3-LOD/30-view GPU test, source pack before/after and evidence upload PASS; device visual/performance remains separate |
 | D4 | Matched required animation roles and reviewed live cross-rig bindings | Open | Open | Ten missing source roles and live mapping not admitted |
 | E1 | Original licensed civilian/science-fiction ride asset pack and isolated Metal readback | PASS | PASS | 49201314318 parking model pixels, 49200458421 original asset bundle |
 | E2 | Bounded parking identity, optional residency, frame accounting and portable owner interface | PASS | PASS | 49277713221 scope fence and parking plan regression; no main-world admission claimed |
@@ -59,3 +59,20 @@ Native run 49427814475 Swift job 152144727577 reached V15_CITY_PLAY_QUALIFIED_GA
 V14 original character intake lock has 13 CC0 skinned source models (416 clip entries) and seven motion-source files. These are candidates, not proven walker-compatible roles; actual cross-rig mappings and live bindings remain open. Joint issue #22 comment 7718559015 requests current Batch 01 world admission, ground and slot evidence and Batch 02 real owner entry/exit evidence. No candidate placement is upgraded to production authority.
 
 Current targeted acceptance remains 12/20 (60%); target 16/20 (80%) not reached. Single-turn code/test changes across three source commits: +344/-6 GitHub lines, not claimed as 1000 effective lines. This documentation commit is excluded from source count. No IPA, no quality changes, no release freeze.
+
+
+## Continuation — actual original walker GPU acceptance and source-role review (2026-12-15)
+
+**Current targeted implementation acceptance: 13/20 = 65%, +5 percentage points from the prior 60% snapshot.** D3 is newly passed, using the original XCTest acceptance, not a diagnostic substitute. Native simulator workflow 49426964981, job 152141740429, ran the real original GPU skinning/environment case successfully (66.814 seconds, one test, zero failures). The exact source pack before/after the Apple build was verified. Evidence artifact 16827942301 contains the actual test result and contact-sheet attachments. The required case asserts 3 LODs and 30 views, independently verified vertex comparisons, and day/night silhouette and lighting checks. This is not sustained device or default-crowd performance acceptance.
+
+City activity UI workflow 49426965099, job 152141740139, passed four existing cases with zero failures. These reconfirm existing C1/B2/B3 evidence, not additional gates. Native status implementation run 49428041395 passed. B4 remains open: actual main-world status and recovery evidence still required, rather than synthetic input fixtures.
+
+New source commits:
+- bbe02f6: simulator-only nonce-bound original raw Metal evidence export, +84/-3.
+- 9a91a1a: independent Python replay of actual HDR color, masks, source triangle counts, and complete sample identity, +186.
+- db5d35b: independent direct simulator launch CI (without XCTest assertion acquisition or IPA), +84.
+- ccc9a36: exact V14 source and original V15 rig audit, +348.
+- 1136a68: pinned source-review CI, +50.
+Total +752/-3 GitHub lines across five files, including 134 workflow lines; this is not a claim of 1000 effective runtime source lines. No app runtime quality reductions.
+
+Animation source workflow 49429052228, job 152149067454 PASS, repeated byte-identical receipt SHA-256 5928360788e45c355ee1ef793e2caed40a02b7fd5cf2af7b076cad9bb5a96178, artifact 16828615254. Inspected 13 skinned models, all 416 clip entries, seven real motion files; existing four walker roles remain bound. Under conservative explicit source-name and moving-joint checks, turn has candidate motion sources awaiting mapping review; the other unresolved roles have no admitted candidate in this pass. No new runtime bindings; D4 remains open. Direct GPU run 49428862724 was executing. Retail modal, integrated world entry/exit, camera continuity and fixed parking evidence remain unaccepted. No IPA, no freeze. Owner's 80% goal remains unmet (three further gates required).
