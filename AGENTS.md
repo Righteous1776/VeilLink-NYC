@@ -19,6 +19,10 @@ This repository is separate from VeilLink. The project Owner authorizes designat
 
 The target game renderer is native Metal, not WKWebView. Follow `Docs/ARCHITECTURE.md` for parallel migration lanes and acceptance gates. Existing web renderer is retained as a legacy implementation and parity reference until native real-device acceptance; do not claim migration completed or make an unvalidated default switch. Preserve full city assets and original gameplay/visual intent.
 
+## Global gameplay architecture — one continuous main world (2026-12-15)
+
+Owner clarification: every delivered gameplay location, interior, vehicle, civilian activity and authored expansion belongs to the same persistent NYC main world. Follow the controlling world architecture section in [Docs/V15_BATCH_PLAN.md](Docs/V15_BATCH_PLAN.md) across all batches. Internal streaming partitions, local coordinate frames and separate render passes are permitted, but must preserve spatial, player, entity and simulation continuity; no mandatory scene-selection menu, loading screen or teleport as a substitute for connected gameplay. Existing isolated interior render paths and diagnostic scenes do not establish completion. Require actual boundary-crossing and return evidence before counting the corresponding integration milestone. Preserve existing quality and offline requirements; no IPA authorization.
+
 ## V13 Batch 10 — performance and resource governance
 
 Owner has authorized the independent Batch 10 optimization program. Read [Docs/V13_PERF10.md](Docs/V13_PERF10.md) before performance, resource or settings changes. Batch 09 remains open; instrumentation may proceed in parallel on disjoint scopes, but final V13 acceptance requires full original-quality city assets and same-SHA evidence. Manual quality controls are explicit opt-in only; no default reduction or safety bypass. Distinguish planned, implemented, CI-tested and physical-device verified.
