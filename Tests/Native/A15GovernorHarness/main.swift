@@ -117,3 +117,90 @@ for _ in 0..<6{
 }
 check(alternating.fps==30,"alternating sustained backpressure demotes")
 print("V15 intermittent backpressure debt PASS")
+
+
+// Capability matrix: device facts constrain cadence without changing fidelity.
+func caps(_ hz:Int,_ ram:UInt64=6144*mib,_ buffer:UInt64=256*mib,
+          _ a6:Bool=true,_ a7:Bool=true)->V15DeviceCapabilities{
+    .init(displayMaximumFPS:hz,physicalMemory:ram,maximumBufferBytes:buffer,
+          apple6OrLater:a6,apple7OrLater:a7)
+}
+let hardware=V10FrameGovernor()
+let baseline=hardware.settings()
+let modern=caps(120)
+check(modern.valid && modern.displaySupports120 && modern.qualifiedCadenceCeiling==60,
+      "high-refresh capability does not imply qualified 120 Hz")
+hardware.setDeviceCapabilities(modern)
+let first=hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+for _ in 0..<120{
+    hardware.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:first.generation)
+}
+check(hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==60,
+      "supported high-refresh display qualifies existing 60 Hz policy")
+hardware.setDeviceCapabilities(modern)
+check(hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).generation==first.generation,
+      "identical facts must not reset cadence on every view update")
+hardware.setDeviceCapabilities(caps(30))
+let slow=hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+check(slow.fps==30 && slow.generation != first.generation,"display changes invalidate old evidence")
+for _ in 0..<180{
+    hardware.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:first.generation)
+    hardware.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:slow.generation)
+}
+check(hardware.snapshot().adaptiveFPS==30 && hardware.snapshot().limitReason=="displayCapability",
+      "30 Hz display cannot promote using stale or new samples")
+hardware.setDeviceCapabilities(caps(60))
+let again=hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+for _ in 0..<119{
+    hardware.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:again.generation)
+}
+check(hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,
+      "new display requires fresh hysteresis")
+hardware.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:again.generation)
+check(hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==60,"new display qualifies")
+hardware.deferFrame()
+check(hardware.snapshot().targetFPS==30,"deferred frame resets effective request evidence")
+hardware.setDeviceCapabilities(caps(0))
+check(!hardware.capabilities()!.valid && hardware.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,
+      "invalid display facts fail closed")
+check(!caps(60,4096*mib).permitsExpandedCache && caps(60,6144*mib).permitsExpandedCache,
+      "physical memory only permits cache expansion; runtime headroom still required")
+check(!caps(60,6144*mib,0).valid && !caps(60,6144*mib,256*mib,false,true).valid,
+      "contradictory hardware facts rejected")
+check(hardware.settings()==baseline && baseline.renderScale==100 && baseline.shadowSize==2048,
+      "all hardware transitions preserve user quality")
+let snapshotData=try JSONEncoder().encode(hardware.snapshot())
+let snapshotRoundTrip=try JSONDecoder().decode(V10FrameGovernor.Snapshot.self,from:snapshotData)
+check(snapshotRoundTrip.deviceCapabilities==hardware.capabilities(),"hardware facts export")
+var legacyJSON=try JSONSerialization.jsonObject(with:snapshotData) as! [String:Any]
+legacyJSON.removeValue(forKey:"deviceCapabilities")
+let legacyData=try JSONSerialization.data(withJSONObject:legacyJSON)
+let legacySnapshot=try JSONDecoder().decode(V10FrameGovernor.Snapshot.self,from:legacyData)
+check(legacySnapshot.deviceCapabilities==nil,"older trace schema remains decodable")
+print("V15_DEVICE_CAPABILITY PASS display bounds, generation, cache eligibility, visual parity and trace migration")
+
+var safety=V13LoadPolicy()
+let defaults=V13PerformanceSettings()
+let unknown=safety.decide(now:0,thermal:0,pressure:0,headroom:0,lowPower:false,settings:defaults)
+check(unknown.ceiling==30 && unknown.admissions==2 && !unknown.expansion && unknown.reason=="unknownHeadroom",
+      "unknown headroom does not grant expansion")
+_ = safety.decide(now:10,thermal:2,pressure:0,headroom:ample,lowPower:false,settings:defaults)
+for badTime in [Double.nan,Double.infinity,-1,9]{
+    let invalid=safety.decide(now:badTime,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:defaults)
+    check(invalid.ceiling==30 && !invalid.expansion && invalid.reason=="invalidSample",
+          "clock error cannot clear safety hold")
+}
+check(safety.decide(now:24,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:defaults).ceiling==30,
+      "original thermal hold preserved")
+check(safety.decide(now:25,thermal:0,pressure:0,headroom:ample,lowPower:false,settings:defaults).ceiling==60,
+      "valid monotonic recovery")
+check(safety.decide(now:26,thermal:-1,pressure:0,headroom:ample,lowPower:false,settings:defaults).ceiling==30,
+      "invalid thermal reading cannot promote")
+var guardedMemory=V10MemoryPolicy()
+check(!guardedMemory.update(now:1,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"start")
+check(guardedMemory.update(now:6,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"qualified")
+check(!guardedMemory.update(now:5,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"clock regression revokes expansion")
+check(!guardedMemory.update(now:7,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"fresh memory window")
+check(!guardedMemory.update(now:11,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"no early recovery")
+check(guardedMemory.update(now:12,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"five-second recovery")
+print("V15_RESOURCE_SAMPLE PASS unknown memory, invalid thermal and monotonic recovery")
