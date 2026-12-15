@@ -578,7 +578,10 @@ extension V15RegionalCandidateCatalog{
         let key:Key
         let road:V15RegionalContactGeometry.Candidate
         let obstacles:V15RegionalFoundationVisual.ObstacleCandidate
+        let roadReservation:Int
+        let obstacleReservation:Int
         var retainedBytes:Int{road.contact.count+obstacles.retainedBytes}
+        var stagingReservation:Int{roadReservation+obstacleReservation}
     }
     struct ContactBatch{
         let cells:[ContactCell]
@@ -617,10 +620,12 @@ extension V15RegionalCandidateCatalog{
                       visual.foundationReceipt.terrainSHA256==terrain.meshDigest(key)
                 else{throw Invalid.identity}
                 let roadCharge=try V15RegionalContactGeometry.reservation(visual.roadReceipt)
-                // Reserve the complete worst-case obstacle workspace before
-                // reading any sidecar. Existing output cannot be evicted
-                // behind its caller's back to make admission succeed.
-                let obstacleCharge=32*1024*1024
+                guard let obstacleCharge=try foundations.obstacleRequestReservation(for:key) else{
+                    throw Invalid.identity
+                }
+                // Both reservations come from authenticated page and sidecar
+                // counts. No blanket 32 MB guess and no uncharged decode.
+
                 guard roadCharge<=budget-reserved,
                       obstacleCharge<=budget-reserved-roadCharge else{throw Invalid.budget}
                 peak=max(peak,reserved+roadCharge+obstacleCharge)
@@ -631,8 +636,9 @@ extension V15RegionalCandidateCatalog{
                       !road.canInstallNativeContact,!obstacles.canInstallNativeObstacles
                 else{throw Invalid.identity}
                 try census.accept(obstacles)
-                let cell=ContactCell(key:key,road:road,obstacles:obstacles)
-                guard cell.retainedBytes<=roadCharge+obstacleCharge,
+                let cell=ContactCell(key:key,road:road,obstacles:obstacles,
+                    roadReservation:roadCharge,obstacleReservation:obstacleCharge)
+                guard cell.retainedBytes<=cell.stagingReservation,
                       cell.retainedBytes<=budget-reserved else{throw Invalid.budget}
                 reserved+=cell.retainedBytes
                 cells.append(cell)
