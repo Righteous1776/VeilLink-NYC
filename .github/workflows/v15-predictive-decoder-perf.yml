@@ -1,0 +1,91 @@
+name: V15 predictive decoder parity and host benchmark (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift'
+      - 'Tests/Native/PredictivePageStorageHarness/main.swift'
+      - 'Tests/Native/RegionalCandidateHarness/main.swift'
+      - 'Tools/CI/v15-predictive-decoder-benchmark.py'
+      - '.github/workflows/v15-predictive-decoder-perf.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  benchmark:
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [nw, ne, sw, se, terrain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: e63fe1d15c229b2f55a7298169a959ff85691ed4
+          path: BaselineSource
+      - uses: actions/download-artifact@v4
+        if: matrix.sector != 'terrain'
+        with:
+          name: v15-regional-page-candidate-${{ matrix.sector }}
+          run-id: 49441484370
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - uses: actions/download-artifact@v4
+        if: matrix.sector == 'terrain'
+        with:
+          name: v15-terrain-page-storage-candidate
+          run-id: 49443236626
+          github-token: ${{ github.token }}
+          path: Build/Previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-predictive-candidate-${{ matrix.sector }}
+          run-id: 49456909606
+          github-token: ${{ github.token }}
+          path: Build/Predictive
+      - name: Compile previous and current native readers with identical optimization
+        run: |
+          SRC=Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift
+          HARNESS=Tests/Native/PredictivePageStorageHarness/main.swift
+          swiftc -O "BaselineSource/$SRC" "$HARNESS" -o /tmp/predictive-before
+          swiftc -O "$SRC" "$HARNESS" -o /tmp/predictive-after
+      - name: Alternating order same-host full original page replay
+        env:
+          SECTOR: ${{ matrix.sector }}
+        run: |
+          mkdir -p Build/Benchmark
+          python3 Tools/CI/v15-predictive-decoder-benchmark.py /tmp/predictive-before /tmp/predictive-after Build/Previous Build/Predictive "$SECTOR" --output Build/Benchmark/result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-predictive-decoder-benchmark-${{ matrix.sector }}
+          path: Build/Benchmark
+          if-no-files-found: error
+          retention-days: 30
+  integrated-candidate:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-predictive-candidate
+          run-id: 49458105456
+          github-token: ${{ github.token }}
+          path: Build/V15RegionalCandidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-regional-predictive-evidence
+          run-id: 49458105456
+          github-token: ${{ github.token }}
+          path: Build/Evidence
+      - name: Recheck real V2 geometry and C++20 contact without repacking
+        run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" Tests/Native/RegionalCandidateHarness/main.swift -o /tmp/nyc-regional-candidate
+          /tmp/nyc-regional-candidate Build/V15RegionalCandidate Build/Evidence/receipt.json Build/NativeContactDiagnostic
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/V15RegionalContactDiagnostic.cpp -o /tmp/v15-native-contact
+          /tmp/v15-native-contact Build/NativeContactDiagnostic/ground-contact-diagnostic.bin
