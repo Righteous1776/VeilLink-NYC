@@ -1,0 +1,50 @@
+name: V15 original animation role source review (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/audit-v15-animation-roles.py'
+      - 'Tools/CI/v14-character-intake-lock.json'
+      - 'Tools/CI/audit-v14-character-intake.py'
+      - '.github/workflows/v15-animation-role-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 4a622a29ca0f80b38d70b62d4d24ac680252f77a
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/V14_BATCH07_MODELS.zip
+            third_party/asset_staging/V14_BATCH09_AUDIO_ANIMATION.zip
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16752101676
+          run-id: 49289770676
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: Build/NativeWorld/V15Walker
+      - name: Validate exact original target rig pack
+        run: |
+          mkdir -p Build/AnimationRoleEvidence
+          python3 Tools/CI/verify-v15-walker-pack.py Build/NativeWorld/V15Walker --lock Tools/CI/v15-scenes-lock.json --receipt Build/AnimationRoleEvidence/WalkerReceipt.json
+          echo "fce06d15804dbc93b2f6d171c2a9b9b806b9c0d21a0789f37f29c89760e31bfc  Build/AnimationRoleEvidence/WalkerReceipt.json" | sha256sum -c -
+      - name: Original source channel and topology review
+        run: |
+          python3 Tools/CI/audit-v15-animation-roles.py staging/third_party/asset_staging Build/NativeWorld/V15Walker Build/AnimationRoleEvidence/RoleReview.json
+          python3 Tools/CI/audit-v15-animation-roles.py staging/third_party/asset_staging Build/NativeWorld/V15Walker Build/AnimationRoleReplay.json
+          cmp Build/AnimationRoleEvidence/RoleReview.json Build/AnimationRoleReplay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-animation-role-review
+          path: Build/AnimationRoleEvidence/
+          if-no-files-found: warn
+          retention-days: 14
