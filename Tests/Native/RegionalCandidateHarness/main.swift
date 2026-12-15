@@ -234,6 +234,13 @@ check(contactBatch.cells.reduce(0){$0+$1.road.contactTriangles}==contactCount,
 reject("contact reservation cannot consume existing visible bytes"){
     _=try catalog.prepareContactCandidates(merged,existingContactBytes:cap,budget:cap)
 }
+reject("joint peak one byte below admission"){
+    _=try catalog.prepareContactCandidates(merged,budget:contactBatch.reservedBytes-1)
+}
+let retryAfterRejected=try catalog.prepareContactCandidates(merged,budget:cap)
+check(retryAfterRejected.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
+      retryAfterRejected.cells.map{$0.obstacles.air}==contactBatch.cells.map{$0.obstacles.air},
+      "failed joint preparation leaves retry unchanged")
 let repeatedContact=try catalog.prepareContactCandidates(merged,existingContactBytes:contactBatch.retainedBytes,budget:cap)
 check(repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road.contact} &&
       repeatedContact.cells.map{$0.obstacleReservation}==contactBatch.cells.map{$0.obstacleReservation} &&
