@@ -303,8 +303,11 @@ struct V12ActorPresentation {
 /// Worker validates the pack and transfers ownership exactly once. The
 /// simulation owner alone advances/destroys the CPU graph; render only gets mesh bytes.
 final class V12ActorSimulation {
-    private let lock=NSLock()
-    private var reply:Result<V12LoadedActors,Error>?
+    private let loadMailbox=V15ActorLoadMailbox<Result<V12LoadedActors,Error>>()
+    private var admission=V15ActorLoadAdmission()
+    private let assetDirectory:URL
+    private let reserveActor:((Int)->V8StreamPermit?)?
+    var loadAdmission:V15ActorLoadAdmission.Snapshot{admission.snapshot}
     private var assets:V12ActorCore?
     private var pendingMeshes:V12ActorMeshes?
     private var pendingRestore:V12ActorCheckpoint?
@@ -465,13 +468,32 @@ final class V12ActorSimulation {
     private(set) var error:String?
     init(directory:URL,restore:V12ActorCheckpoint?=nil,capturesCheckpoint:Bool=false,reserve:((Int)->V8StreamPermit?)?=nil,roadMask:UInt32=0){
         pendingRestore=restore;self.capturesCheckpoint=capturesCheckpoint;requestedRoadMask=roadMask
-        let permit=reserve?(0)
-        if reserve != nil && permit==nil{error="Asset worker admission rejected";return}
-        DispatchQueue.global(qos:.userInitiated).async{[weak self,permit] in
+        assetDirectory=directory;reserveActor=reserve
+        requestAssets(now:ProcessInfo.processInfo.systemUptime)
+    }
+    deinit{loadMailbox.close()}
+    private func requestAssets(now:Double){
+        guard assets==nil,let token=admission.begin(now:now) else{return}
+        let permit=reserveActor?(0)
+        if reserveActor != nil && permit==nil{
+            _=admission.denied(token,now:now)
+            error=admission.terminal ? "Actor asset admission exhausted":"Actor asset admission deferred"
+            if admission.terminal && pendingRestore != nil{restoreRejected=true;pendingRestore=nil}
+            return
+        }
+        guard loadMailbox.arm(token),admission.admitted(token) else{
+            permit?.finish()
+            loadMailbox.close();admission.retire()
+            error="Actor loader transaction rejected"
+            if pendingRestore != nil{restoreRejected=true;pendingRestore=nil}
+            return
+        }
+        let directory=assetDirectory
+        let mailbox=loadMailbox
+        DispatchQueue.global(qos:.userInitiated).async{[weak mailbox,permit] in
             defer{permit?.finish()}
             let result=Result{try V12LoadedActors(directory:directory)}
-            guard let self else{return}
-            self.lock.lock();self.reply=result;self.lock.unlock()
+            _=mailbox?.publish(result,token:token)
         }
     }
     private func capture(core:V12ActorCore)->V12ActorCheckpoint?{
@@ -521,21 +543,34 @@ final class V12ActorSimulation {
         return true
     }
     func advance(stats:NYCWorldStats,dt:Double,target:UInt32,pedestrianTarget:Int,playerRadius:Double,populationHour:Double?=nil,populationRain:Double=0,parkedRoads:[V12ParkedSedan]=[],parkedVehicles:[V13ParkedVehicle]=[]) -> [V12EntityObservation] {
-        lock.lock();let received=reply;reply=nil;lock.unlock()
+        requestAssets(now:ProcessInfo.processInfo.systemUptime)
         var restored=false
-        if let received {
+        if let (token,received)=loadMailbox.take(),admission.received(token) {
             switch received {
             case .success(let value):
-                assets=value.core;pendingMeshes=value.meshes;simulatedStops=value.meshes.simulatedStops;hasBusInterior=value.meshes.hasBusInterior;fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
-                if nyc_traffic_configure_road_families(value.core.traffic,requestedRoadMask)==0{
-                    error="V15 road family policy rejected";restoreRejected=true;return []
+                // Validate the native policy before making either the core
+                // or meshes visible. A failed policy must never resume on
+                // the next pulse using an accidentally published core.
+                guard nyc_traffic_configure_road_families(value.core.traffic,requestedRoadMask) != 0 else{
+                    _=admission.reject(token,reason:.nativePolicy)
+                    error="V15 road family policy rejected";restoreRejected=true;pendingRestore=nil
+                    return []
                 }
                 if let saved=pendingRestore {
                     restored=restore(saved,core:value.core)
                     restoreRejected = !restored
                     pendingRestore=nil
                 }
-            case .failure(let e): error=e.localizedDescription
+                guard admission.validated(token) else{return []}
+                assets=value.core;pendingMeshes=value.meshes
+                simulatedStops=value.meshes.simulatedStops
+                hasBusInterior=value.meshes.hasBusInterior
+                fleetEnabled=value.meshes.suvMesh != nil && value.meshes.busMesh != nil
+                error=nil
+            case .failure(let e):
+                _=admission.reject(token,reason:.invalidAsset)
+                error=e.localizedDescription
+                if pendingRestore != nil{restoreRejected=true;pendingRestore=nil}
             }
         }
         guard let assets else { return [] }
