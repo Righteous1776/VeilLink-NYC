@@ -16,7 +16,13 @@ permissions:
   contents: read
 jobs:
   ledger:
-    runs-on: macos-26
+    # These native Foundation harnesses require no Apple SDK, Metal or UI.
+    # Keep Apple-only interaction validation on the simulator runner below.
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
