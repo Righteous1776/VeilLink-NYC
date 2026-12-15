@@ -6,19 +6,36 @@ import CryptoKit
 /// each selected layer; orthographic diagnostic colours do not represent
 /// the game's HDR materials. Nothing is installed in the live world.
 enum LabError:Error{case arguments,device,allocation,budget,frame,coverage}
-func require(_ b:@autoclosure ()->Bool,_ s:String){precondition(b(),s)}
+func require(_ b:@autoclosure ()->Bool,_ s:String){
+    let passed=b()
+    if !passed{FileHandle.standardError.write(Data(("METAL_ASSERTION_FAIL "+s+"\n").utf8))}
+    precondition(passed,s)
+}
 func sha(_ d:Data,_ s:String)->Bool{
     SHA256.hash(data:d).map{String(format:"%02x",$0)}.joined()==s
 }
 typealias S=V15RegionalVisualStage
 let args=CommandLine.arguments
-guard args.count==7,let sector=V15RegionalRoadPack.Sector(rawValue:args[6]) else{throw LabError.arguments}
+guard args.count==7 || args.count==3 else{throw LabError.arguments}
+guard let sector=V15RegionalRoadPack.Sector(rawValue:args.last!) else{throw LabError.arguments}
 func folder(_ i:Int)->URL{URL(fileURLWithPath:args[i],isDirectory:true)}
-let terrain=try V15RegionalTerrainPack(root:folder(1),expectedRevision:V15RegionalRoadPack.terrainPin,
-    expectedVerification:V15RegionalRoadPack.terrainVerification)
-let original=try V15RegionalRoadPack(root:folder(2),sector:sector,originalIndex:URL(fileURLWithPath:args[5]),terrain:terrain)
-let roads=try V15RegionalFacePack(retained:folder(3),source:original)
-let foundation=try V15RegionalFoundationVisual(root:folder(4),terrain:terrain)
+let terrain:V15RegionalTerrainPack
+let roads:V15RegionalFacePack
+let foundation:V15RegionalFoundationVisual
+let stagedCatalog:V15RegionalCandidateCatalog?
+if args.count==3{
+    let catalog=try V15RegionalCandidateCatalog(root:folder(1))
+    guard let reader=catalog.roads[sector] else{throw LabError.coverage}
+    stagedCatalog=catalog
+    terrain=catalog.terrain;roads=reader;foundation=catalog.foundations
+}else{
+    stagedCatalog=nil
+    terrain=try V15RegionalTerrainPack(root:folder(1),expectedRevision:V15RegionalRoadPack.terrainPin,
+        expectedVerification:V15RegionalRoadPack.terrainVerification)
+    let original=try V15RegionalRoadPack(root:folder(2),sector:sector,originalIndex:URL(fileURLWithPath:args[5]),terrain:terrain)
+    roads=try V15RegionalFacePack(retained:folder(3),source:original)
+    foundation=try V15RegionalFoundationVisual(root:folder(4),terrain:terrain)
+}
 let staged=try S.sample(terrain:terrain,road:roads,foundation:foundation,budget:96*1024*1024)
 
  // Exercise a real two-cell boundary candidate before the original GPU test.
@@ -171,6 +188,7 @@ struct Frame{
     let rgb:[Int]
     let submitted:[Int]
     let perCell:[S.Key:Int]
+    let pixelSHA256:String
 }
 func render(_ layers:Set<Int>,cells:[GPUCell],layout:S.FrameLayout)throws->Frame{
     guard Set(cells.map{$0.source.key})==Set(layout.placements.map{$0.key}),
@@ -249,13 +267,15 @@ func render(_ layers:Set<Int>,cells:[GPUCell],layout:S.FrameLayout)throws->Frame
         }
         perCell[p.key]=count
     }
-    return .init(rgb:pixels,submitted:submitted,perCell:perCell)
+    let digest=SHA256.hash(data:Data(bytes)).map{String(format:"%02x",$0)}.joined()
+    return .init(rgb:pixels,submitted:submitted,perCell:perCell,pixelSHA256:digest)
 }
-func verify(_ cells:[GPUCell],layout:S.FrameLayout)throws->[Int]{
+func verify(_ cells:[GPUCell],layout:S.FrameLayout,label:String)throws->[Int]{
     let expected=cells.reduce([0,0,0]){a,c in zip(a,c.expected).map{$0.0+$0.1}}
     for layer in 0..<3{
         let f=try render([layer],cells:cells,layout:layout)
         require(f.submitted[layer]==expected[layer] && f.rgb[layer]>0,"individual layer readback")
+        print("V15_METAL_FRAME label=\(label) layer=\(layer) sha256=\(f.pixelSHA256) triangles=\(f.submitted.reduce(0,+))")
         if layer==0{
             require(f.perCell.count==cells.count && f.perCell.values.allSatisfy{$0>0},"terrain visible in every cell")
         }
@@ -263,11 +283,12 @@ func verify(_ cells:[GPUCell],layout:S.FrameLayout)throws->[Int]{
     let merged=try render([0,1,2],cells:cells,layout:layout)
     require(merged.submitted==expected,"all original triangles submitted")
     require(merged.perCell.count==cells.count && merged.perCell.values.allSatisfy{$0>0},"combined frame covers every cell")
+    print("V15_METAL_FRAME label=\(label) layer=all sha256=\(merged.pixelSHA256) triangles=\(merged.submitted.reduce(0,+))")
     return merged.rgb
 }
 let single=try GPUCell(staged,uploads:uploads)
 let singleLayout=try S.FrameLayout(keys:[staged.key],primaryKeys:[])
-let singlePixels=try verify([single],layout:singleLayout)
+let singlePixels=try verify([single],layout:singleLayout,label:"single")
 print("REGIONAL_VISUAL_METAL PASS sector=\(sector.rawValue) triangles=\(single.expected) pixels=\(singlePixels) retainedBytes=\(staged.retainedBytes) reservedBytes=\(staged.plan.totalReservation) allocatedGPUBytes=\(uploads.charged)")
 let sharedLayout=try S.FrameLayout(keys:next.keys,primaryKeys:[])
 for edge in sharedLayout.edges{
@@ -278,5 +299,36 @@ for edge in sharedLayout.edges{
     require(report.unequalHeights==0,"retained common seam sample heights agree")
 }
 let shared=try next.cells.map{try GPUCell($0,uploads:uploads)}
-let sharedPixels=try verify(shared,layout:sharedLayout)
+let sharedPixels=try verify(shared,layout:sharedLayout,label:"shared")
 print("REGIONAL_VISUAL_SHARED_METAL PASS cells=\(shared.count) triangles=\(next.triangleCount) pixels=\(sharedPixels) allocatedGPUBytes=\(uploads.charged)")
+
+
+// Select a deterministic true cross-sector edge using the real catalog.
+// The same input and renderer must produce identical complete readback
+// bytes regardless of the transport container. Not production HDR proof.
+if let catalog=stagedCatalog{
+    let ready=Set(catalog.coverage().statuses.filter{$0.availability == .ready}.map(\.key))
+    var connected:V15RegionalCandidateCatalog.ConnectedBatch?
+    for key in ready.sorted(by:{($0.x,$0.z)<($1.x,$1.z)}){
+        for side in [V15TerrainBoundaryTopology.Side.east,.south]{
+            let neighbor=side.neighbor(of:key)
+            guard ready.contains(neighbor),
+                  V15RegionalRoadPack.Sector.allCases.first(where:{$0.contains(key)}) !=
+                    V15RegionalRoadPack.Sector.allCases.first(where:{$0.contains(neighbor)})
+            else{continue}
+            // Explicitly continue past source-held seams, never synthesize
+            // geometry or claim an unverified edge.
+            do{
+                connected=try catalog.prepareConnected(keys:[key,neighbor],budget:batchBudget)
+                break
+            }catch V15RegionalCandidateCatalog.Invalid.seam{continue}
+            catch V15RegionalCandidateCatalog.Invalid.budget{continue}
+        }
+        if connected != nil{break}
+    }
+    guard let connected else{throw LabError.coverage}
+    require(connected.completeTerrainEdges && connected.keys.count==2,"exact cross-sector edge")
+    let gpu=try connected.visual.cells.map{try GPUCell($0,uploads:uploads)}
+    _=try verify(gpu,layout:connected.layout,label:"cross-sector")
+    print("V15_METAL_CROSS_SECTOR PASS keys=\(connected.keys) triangles=\(connected.visual.triangleCount) nativeActivation=false")
+}
