@@ -584,6 +584,33 @@ do{
     let invalid=V15FixedVehiclePresentationReceipt(scope:2,frame:4,observedAt:21.5,
         readySlots:[slot.id],status:status(2,4,replacement))
     check(!mailbox.accept(invalid,currentScope:2,owner:replacement),"simultaneous parked/occupied status invalid")
+    // Render sequence and simulation sequence are intentionally distinct.
+    var delayed=V15FixedVehiclePresentationMailbox()
+    let live=V15FixedVehiclePresentationReceipt(scope:7,frame:100,observedAt:50,
+        readySlots:[],status:status(7,20,replacement))
+    check(delayed.accept(live,currentScope:7,owner:replacement),"independent clocks accepted")
+    check(delayed.canReturn(owner:replacement,scope:7,now:50.1),"current simulation status")
+    let olderSimulation=V15FixedVehiclePresentationReceipt(scope:7,frame:101,observedAt:50.2,
+        readySlots:[],status:status(7,19,replacement))
+    check(delayed.accept(olderSimulation,currentScope:7,owner:replacement),"consume newer GPU ID")
+    check(delayed.current(scope:7,now:50.2)==nil,"regressed simulation revokes return")
+    let stillOlder=V15FixedVehiclePresentationReceipt(scope:7,frame:102,observedAt:50.3,
+        readySlots:[],status:status(7,18,replacement))
+    check(delayed.accept(stillOlder,currentScope:7,owner:replacement),"consume another delayed frame")
+    check(delayed.current(scope:7,now:50.3)==nil,"revocation does not reset simulation floor")
+    let newSimulation=V15FixedVehiclePresentationReceipt(scope:7,frame:103,observedAt:50.4,
+        readySlots:[],status:status(7,21,replacement))
+    check(delayed.accept(newSimulation,currentScope:7,owner:replacement),"current simulation recovers")
+    check(delayed.canReturn(owner:replacement,scope:7,now:50.5),"fresh controls recovered")
+    let olderObservation=V15FixedVehiclePresentationReceipt(scope:7,frame:104,observedAt:50.1,
+        readySlots:[],status:status(7,22,replacement))
+    check(delayed.accept(olderObservation,currentScope:7,owner:replacement),"consume regressed observation")
+    check(delayed.current(scope:7,now:50.5)==nil,"regressed wall clock revokes controls")
+    let newScope=V15FixedVehiclePresentationReceipt(scope:8,frame:1,observedAt:51,
+        readySlots:[],status:status(8,1,replacement))
+    check(delayed.accept(newScope,currentScope:8,owner:replacement),"new scope resets tick floor")
+    check(delayed.canReturn(owner:replacement,scope:8,now:51),"new scope current")
+    print("V15_FIXED_PRESENTATION_CLOCKS PASS separate render and simulation clocks")
     print("V15_FIXED_PRESENTATION PASS exact frame, scene loss, scope, stale lease and expiry")
 }
 
@@ -643,5 +670,35 @@ do{
     check(mailbox.capture(scope:1,now:103)==nil,"old world scope")
     check(mailbox.capture(scope:2,now:103)==refreshed,"new map")
     check(captured==initial,"paused map snapshot immutable")
+    // A delayed GPU callback can carry a newer render ID but an older
+    // map snapshot. It must not resurrect an occupied or old generation.
+    var delayedMap=V15FixedVehicleMapMailbox()
+    check(delayedMap.accept(.init(scope:7,frame:100,observedAt:110,index:refreshed),currentScope:7),"latest map accepted")
+    check(delayedMap.capture(scope:7,now:110)==refreshed,"latest generation visible")
+    check(delayedMap.accept(.init(scope:7,frame:101,observedAt:110.1,index:waiting),currentScope:7),"consume old simulation map")
+    check(delayedMap.capture(scope:7,now:110.1)==nil,"old refresh countdown revoked")
+    check(delayedMap.accept(.init(scope:7,frame:102,observedAt:110.2,index:nil),currentScope:7),"explicit revoke")
+    check(delayedMap.accept(.init(scope:7,frame:103,observedAt:110.3,index:initial),currentScope:7),"consume old generation")
+    check(delayedMap.capture(scope:7,now:110.3)==nil,"nil does not reset floor")
+    let regressedTime=V15FixedVehicleMapIndex(revision:refreshed.revision,worldEpoch:refreshed.worldEpoch,
+        tick:refreshed.tick+1,gameSeconds:refreshed.gameSeconds-1,markers:refreshed.markers)
+    check(regressedTime.valid,"valid isolated older game time fixture")
+    check(delayedMap.accept(.init(scope:7,frame:104,observedAt:110.4,index:regressedTime),currentScope:7),"consume time regression")
+    check(delayedMap.capture(scope:7,now:110.4)==nil,"game time cannot regress")
+    let differentWorld=V15FixedVehicleMapIndex(revision:refreshed.revision,worldEpoch:refreshed.worldEpoch+1,
+        tick:refreshed.tick+1,gameSeconds:refreshed.gameSeconds,markers:refreshed.markers)
+    check(delayedMap.accept(.init(scope:7,frame:105,observedAt:110.5,index:differentWorld),currentScope:7),"consume world mismatch")
+    check(delayedMap.capture(scope:7,now:110.5)==nil,"world epoch requires new presentation scope")
+    let differentRevision=V15FixedVehicleMapIndex(revision:String(repeating:"b",count:64),worldEpoch:refreshed.worldEpoch,
+        tick:refreshed.tick+1,gameSeconds:refreshed.gameSeconds,markers:refreshed.markers)
+    check(delayedMap.accept(.init(scope:7,frame:106,observedAt:110.6,index:differentRevision),currentScope:7),"consume revision mismatch")
+    check(delayedMap.capture(scope:7,now:110.6)==nil,"world revision cannot swap in place")
+    check(delayedMap.accept(.init(scope:7,frame:107,observedAt:110.7,index:refreshed),currentScope:7),"current world recovers")
+    check(delayedMap.capture(scope:7,now:110.7)==refreshed,"fresh map restored")
+    check(delayedMap.accept(.init(scope:7,frame:108,observedAt:110.2,index:refreshed),currentScope:7),"consume old observation")
+    check(delayedMap.capture(scope:7,now:110.8)==nil,"regressed wall time revoked")
+    check(delayedMap.accept(.init(scope:8,frame:1,observedAt:111,index:differentWorld),currentScope:8),"new scope admits new world")
+    check(delayedMap.capture(scope:8,now:111)==differentWorld,"new world map visible")
+    print("V15_FIXED_ATLAS_CLOCKS PASS scope, world identity, time, generation and delayed callbacks")
     print("V15_FIXED_ATLAS PASS exact admitted points, family/parcel filtering, occupied/refresh states and advisory-only navigation")
 }
