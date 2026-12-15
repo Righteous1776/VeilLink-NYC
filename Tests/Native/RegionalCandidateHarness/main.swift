@@ -41,7 +41,7 @@ func hash(_ url:URL)throws->String{
     return sha.finalize().map{String(format:"%02x",$0)}.joined()
 }
 let args=CommandLine.arguments
-guard args.count==3 else{throw Failure.args}
+guard args.count==3 || args.count==4 else{throw Failure.args}
 let root=URL(fileURLWithPath:args[1],isDirectory:true)
 let receiptURL=URL(fileURLWithPath:args[2])
 let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
@@ -235,3 +235,49 @@ check(repeatedContact.cells.map{$0.road.contact}==contactBatch.cells.map{$0.road
       repeatedContact.reservedBytes>=contactBatch.reservedBytes+contactBatch.retainedBytes,
       "preserve old contact reservation and exact replay")
 print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
+
+
+// Optional evidence export for the isolated C++ native ABI diagnostic.
+// No application bundle, default world state or save state is changed.
+// Export road-only contact; terrain/pad precedence remains unqualified.
+if args.count==4{
+    let out=URL(fileURLWithPath:args[3],isDirectory:true)
+    guard !FileManager.default.fileExists(atPath:out.path) else{throw Failure.inventory}
+    try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
+    func append(_ value:UInt32,to data:inout Data){
+        var word=value.littleEndian
+        withUnsafeBytes(of:&word){data.append(contentsOf:$0)}
+    }
+    var output=Data("NYCRCD01".utf8)
+    append(UInt32(contactBatch.cells.count),to:&output)
+    for cell in contactBatch.cells{
+        let key=cell.key,road=cell.road,obstacles=cell.obstacles
+        check(road.receipt.key==key && obstacles.receipt.key==key,"export source identity")
+        check(road.contact.count==road.contactTriangles*36,"contact span")
+        append(UInt32(bitPattern:Int32(key.x)),to:&output)
+        append(UInt32(bitPattern:Int32(key.z)),to:&output)
+        append(UInt32(road.contactTriangles),to:&output)
+        append(UInt32(obstacles.ground.count),to:&output)
+        append(UInt32(obstacles.air.count),to:&output)
+        output.append(road.contact)
+        for box in obstacles.ground{
+            for word in [box.id,box.x.bitPattern,box.z.bitPattern,box.halfX.bitPattern,
+                         box.halfZ.bitPattern,box.yaw.bitPattern]{
+                append(word,to:&output)
+            }
+        }
+        for air in obstacles.air{
+            let box=air.box
+            for word in [box.id,box.x.bitPattern,box.z.bitPattern,box.halfX.bitPattern,
+                         box.halfZ.bitPattern,box.yaw.bitPattern,
+                         air.minY.bitPattern,air.maxY.bitPattern]{
+                append(word,to:&output)
+            }
+        }
+    }
+    guard output.count<=32*1024*1024 else{throw Failure.budget}
+    let file=out.appendingPathComponent("road-contact-diagnostic.bin")
+    try output.write(to:file,options:.withoutOverwriting)
+    let sha=try hash(file)
+    print("V15_REGIONAL_NATIVE_DIAGNOSTIC_EXPORT bytes=\(output.count) sha256=\(sha) roadOnly=true defaultActivation=false")
+}
