@@ -1,0 +1,165 @@
+import Foundation
+import CryptoKit
+
+// The actual app-side catalog is opened from a minimal offline staging
+// directory. No raw road page directory is present. The result is CPU
+// visual evidence only, never a render/contact or traversal receipt.
+typealias Catalog=V15RegionalCandidateCatalog
+typealias Key=Catalog.Key
+typealias Sector=Catalog.Sector
+typealias Stage=V15RegionalVisualStage
+typealias Batch=Catalog.ConnectedBatch
+typealias Side=V15TerrainBoundaryTopology.Side
+enum Failure:Error{case args,inventory,missing,budget,coverage}
+func check(_ value:@autoclosure ()->Bool,_ label:String){precondition(value(),label)}
+func reject(_ label:String,_ body:()throws->Void){
+    do{try body();fatalError("accepted "+label)}catch{}
+}
+func expect(_ expected:Catalog.Invalid,_ label:String,_ body:()throws->Void){
+    do{try body();fatalError("accepted "+label)}
+    catch let error as Catalog.Invalid{check(error==expected,label+" rejection")}
+    catch{fatalError(label+" unexpected error \(error)")}
+}
+struct Receipt:Decodable{
+    struct Member:Decodable{
+        let path,sha256:String
+        let bytes:Int
+    }
+    let schema,status,inventorySHA256:String
+    let terrainCells,primaryCells,roadCells,foundationCells,jointVisualCandidates:Int
+    let memberCount,candidateBytes:Int
+    let sourceRoadPageBytesNotDuplicated:Int
+    let runtimeQualifiedCells:[Key]
+    let actualIPA,releaseAccepted,dependencyClosureAccepted:Bool
+    let members:[Member]
+}
+func hash(_ url:URL)throws->String{
+    let handle=try FileHandle(forReadingFrom:url)
+    defer{try? handle.close()}
+    var sha=SHA256()
+    while let data=try handle.read(upToCount:1024*1024),!data.isEmpty{sha.update(data:data)}
+    return sha.finalize().map{String(format:"%02x",$0)}.joined()
+}
+let args=CommandLine.arguments
+guard args.count==3 else{throw Failure.args}
+let root=URL(fileURLWithPath:args[1],isDirectory:true)
+let receiptURL=URL(fileURLWithPath:args[2])
+let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
+check(receipt.schema=="nyc-v15-regional-compact-candidate.v1" &&
+      receipt.status=="visual-candidate-not-active" && receipt.runtimeQualifiedCells.isEmpty &&
+      !receipt.actualIPA && !receipt.releaseAccepted && !receipt.dependencyClosureAccepted,
+      "candidate scope")
+check(receipt.terrainCells==2259 && receipt.primaryCells==110 &&
+      receipt.roadCells==2063 && receipt.foundationCells==1771,"original counts")
+var memberNames=Set<String>(),memberBytes=0
+for row in receipt.members{
+    let parts=row.path.split(separator:"/",omittingEmptySubsequences:false)
+    check(!parts.isEmpty && parts.allSatisfy{!$0.isEmpty && $0 != "." && $0 != ".."} &&
+          !row.path.hasPrefix("/") && !row.path.contains("\\"),"safe candidate path")
+    check(memberNames.insert(row.path).inserted,"duplicate member")
+    let url=root.appendingPathComponent(row.path)
+    let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+    check(attrs[.type] as? FileAttributeType == .typeRegular &&
+          (attrs[.size] as? NSNumber)?.intValue==row.bytes,"candidate member extent")
+    let observed=try hash(url)
+    check(observed==row.sha256,"candidate member digest")
+    memberBytes+=row.bytes
+    if row.path.hasPrefix("RoadAncestry/"){
+        check(row.path.hasSuffix("/regional-roads.json"),"no duplicated raw pages")
+    }
+}
+check(memberNames.count==receipt.memberCount && memberBytes==receipt.candidateBytes,
+      "candidate inventory totals")
+guard let enumerator=FileManager.default.enumerator(at:root,
+    includingPropertiesForKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey]) else{throw Failure.inventory}
+var actual=Set<String>()
+for case let url as URL in enumerator{
+    let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+    if attrs[.type] as? FileAttributeType == .typeDirectory{continue}
+    guard attrs[.type] as? FileAttributeType == .typeRegular,
+          url.path.hasPrefix(root.path+"/") else{throw Failure.inventory}
+    actual.insert(String(url.path.dropFirst(root.path.count+1)))
+}
+check(actual==memberNames,"no missing or extra staged bytes")
+let catalog=try Catalog(root:root)
+check(catalog.compactBytes==415983149 && catalog.logicalBytes==2394668816,
+      "measured shared transport payload")
+check(catalog.primaryKeys.count==110,"protected inherited primary ownership")
+let coverage=catalog.coverage()
+check(coverage.statuses.count==2304 && coverage.primary==110,"complete regional review")
+check(coverage.ready<=receipt.jointVisualCandidates && coverage.ready>0,"joint source availability")
+check(coverage.ready+coverage.primary+coverage.unavailable==2304,"availability partition")
+let reasons=coverage.statuses.reduce(into:[String:Int]()){out,row in
+    out[String(describing:row.availability),default:0]+=1
+}
+print("V15_REGIONAL_CANDIDATE_INVENTORY PASS members=\(memberNames.count) bytes=\(memberBytes) ready=\(coverage.ready) primary=\(coverage.primary) unavailable=\(coverage.unavailable) reasons=\(reasons) sourcePageBytesNotDuplicated=\(receipt.sourceRoadPageBytesNotDuplicated)")
+let inherited=Key(x:0,z:0)
+check(catalog.status(inherited).availability == .primary,"primary exclusion cannot be removed")
+check(catalog.status(.init(x:24,z:0)).availability == .outside,"outside cell denied")
+let ready=Set(coverage.statuses.filter{$0.availability == .ready}.map{$0.key})
+let cap=Stage.maximumBudget
+let ordered=ready.sorted{($0.x,$0.z)<($1.x,$1.z)}
+func sector(_ k:Key)->Sector?{Sector.allCases.first{$0.contains(k)}}
+var pair:(Key,Key)?
+var noncross:(Key,Key)?
+for key in ordered{
+    for side in [Side.east,Side.south]{
+        let next=side.neighbor(of:key)
+        guard ready.contains(next),let a=try catalog.terrain.load(key),
+              let b=try catalog.terrain.load(next) else{continue}
+        let pa=try V15TerrainBoundaryTopology.perimeter(a)
+        let pb=try V15TerrainBoundaryTopology.perimeter(b)
+        let proof=try V15TerrainBoundaryTopology.compare(pa,side:side,right:pb)
+        guard proof.fullyConnected else{continue}
+        if sector(key) != sector(next){
+            pair=(key,next);break
+        }else if noncross==nil{noncross=(key,next)}
+    }
+    if pair != nil{break}
+}
+guard let (a,b)=pair,sector(a) != sector(b) else{throw Failure.coverage}
+catalog.terrain.trim()
+let first=try catalog.prepareConnected(keys:[a],budget:cap)
+check(first.keys==[a] && !first.canActivateDefaultWorld,"first immutable candidate")
+let merged=try catalog.prepareConnected(keys:[a,b],previous:first,budget:cap)
+check(merged.keys==[a,b] && merged.seams.count==1 &&
+      merged.completeTerrainEdges && !merged.canActivateDefaultWorld,"exact cross-sector candidate seam")
+check(merged.visual.plan.existingRetainedBytes==first.visual.retainedBytes &&
+      merged.visual.plan.totalReservation<=cap,"old/new combined charge")
+let returned=try catalog.prepareConnected(keys:[b],previous:first,budget:cap)
+check(returned.keys==[b] && returned.transitionSeams.count==1 &&
+      returned.completeTerrainEdges,"adjacent nonoverlapping replacement")
+let reverse=try catalog.prepareConnected(keys:[a],previous:returned,budget:cap)
+check(reverse.keys==[a] && reverse.transitionSeams.count==1,"reverse adjacent replacement")
+check(first.keys==[a] && first.visual.retainedBytes>0,"old candidate preserved")
+reject("duplicate keys"){_=try catalog.prepareConnected(keys:[a,a],budget:cap)}
+reject("primary collision"){_=try catalog.prepareConnected(keys:[inherited],budget:cap)}
+reject("inadequate budget"){
+    _=try catalog.prepareConnected(keys:[a,b],previous:first,budget:first.visual.retainedBytes)
+}
+let far=ordered.first{abs($0.x-a.x)+abs($0.z-a.z)>5}
+if let far{
+    expect(.disconnected,"nonadjacent jump"){
+        _=try catalog.prepareConnected(keys:[far],previous:first,budget:cap)
+    }
+}
+let extra=try Catalog(root:root,additionalPrimary:[a])
+check(extra.status(a).availability == .primary && extra.primaryKeys.count==111,"additional primary restriction")
+expect(.identity,"foreign previous candidate"){
+    _=try extra.prepareConnected(keys:[b],previous:first,budget:cap)
+}
+let ancestry=try V15RegionalRoadPack(root:root.appendingPathComponent("RoadAncestry/"+sector(a)!.rawValue),
+    sector:sector(a)!,originalIndex:root.appendingPathComponent("world-static.index.json"),
+    terrain:catalog.terrain,ancestryOnly:true)
+check(ancestry.ancestryOnly && ancestry.receipt(a) != nil,"manifest-only ancestry usable")
+var callbacks=0
+reject("raw page read from ancestry-only reader"){
+    _=try ancestry.stream(a,requestBudget:V15RegionalRoadPack.maximumPageRequest){_ in callbacks+=1}
+}
+check(callbacks==0,"no raw page escaped")
+print("V15_REGIONAL_CANDIDATE_CONNECTED PASS sectors=\(sector(a)!.rawValue)/\(sector(b)!.rawValue) triangles=\(merged.visual.triangleCount) reservation=\(merged.visual.plan.totalReservation) prior=\(first.visual.retainedBytes) sharedMeters=\(merged.seams[0].comparison.sharedMeters) return=true primaryExcluded=true activation=false")
+if let (x,y)=noncross{
+    let sample=try catalog.prepareConnected(keys:[x,y],budget:cap)
+    check(sample.completeTerrainEdges && sample.seams.count==1,"same-sector parity")
+    print("V15_REGIONAL_CANDIDATE_SAME_SECTOR PASS triangles=\(sample.visual.triangleCount)")
+}
