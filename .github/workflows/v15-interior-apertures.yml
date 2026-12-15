@@ -5,6 +5,8 @@ on:
     paths:
       - 'Tools/CI/audit-v15-interior-apertures.py'
       - 'Tools/CI/test-v15-interior-apertures.py'
+      - 'Tools/CI/audit-v15-door-motion.py'
+      - 'Tools/CI/test-v15-door-motion.py'
       - 'Tools/CI/v14-environment-lock.json'
       - '.github/workflows/v15-interior-apertures.yml'
   workflow_dispatch:
@@ -18,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Analytic geometry regression
-        run: python3 Tools/CI/test-v15-interior-apertures.py
+        run: |
+          python3 Tools/CI/test-v15-interior-apertures.py
+          python3 Tools/CI/test-v15-door-motion.py
       - name: Verify exact retained original source provenance
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -41,6 +45,9 @@ jobs:
           python3 Tools/CI/audit-v15-interior-apertures.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorApertureEvidence/report.json
           python3 Tools/CI/audit-v15-interior-apertures.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorApertureReplay.json
           cmp Build/InteriorApertureEvidence/report.json Build/InteriorApertureReplay.json
+          python3 Tools/CI/audit-v15-door-motion.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorApertureEvidence/door-motion.json
+          python3 Tools/CI/audit-v15-door-motion.py Build/InteriorApertureInput/V8SimulatorApp.tar.gz Build/InteriorDoorMotionReplay.json
+          cmp Build/InteriorApertureEvidence/door-motion.json Build/InteriorDoorMotionReplay.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
