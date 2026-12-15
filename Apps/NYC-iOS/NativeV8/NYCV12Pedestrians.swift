@@ -8,6 +8,107 @@ struct V13PedestrianObstacle {
         contains(px,pz) && hypot(px-x,pz-z)<hypot(fromX-x,fromZ-z)-1e-8
     }
 }
+/// Same-tick reservations supplement the immutable start-of-tick
+/// pedestrian neighborhood. They prevent two accepted movements from
+/// claiming conflicting local space before either is published.
+/// All coordinates and bounds are in the fictional game simulation.
+struct V15PedestrianTickReservations {
+    static let separation=0.65
+    static let maximumMove=0.6
+    static let capacity=96
+
+    struct Movement: Equatable {
+        let actor:UInt32
+        let start,end:SIMD2<Double>
+        var valid:Bool{
+            actor>0 && [start.x,start.y,end.x,end.y].allSatisfy{
+                $0.isFinite && abs($0)<=1_000_000
+            } && hypot(end.x-start.x,end.y-start.y)<=V15PedestrianTickReservations.maximumMove
+        }
+    }
+
+    private struct Cell:Hashable{
+        let x,z:Int
+        init(_ point:SIMD2<Double>){
+            x=Int(floor(point.x/2))
+            z=Int(floor(point.y/2))
+        }
+        init(x:Int,z:Int){self.x=x;self.z=z}
+    }
+
+    private var moves=[UInt32:Movement]()
+    private var cells=[Cell:Set<UInt32>]()
+    private(set) var checks:UInt64=0
+    private(set) var rejected:UInt64=0
+    var count:Int{moves.count}
+
+    /// Closest separation if both actors interpolate their bounded
+    /// displacement over the same game tick. This is not a new physics
+    /// solver or an authority to cross a street.
+    static func minimumSeparation(_ a:Movement,_ b:Movement)->Double?{
+        guard a.valid,b.valid,a.actor != b.actor else{return nil}
+        let initial=a.start-b.start
+        let relative=(a.end-a.start)-(b.end-b.start)
+        let denom=relative.x*relative.x+relative.y*relative.y
+        let time=denom>1e-12 ?
+            max(0,min(1,-(initial.x*relative.x+initial.y*relative.y)/denom)):0
+        let at=initial+relative*time
+        return hypot(at.x,at.y)
+    }
+
+    private func conflicting(_ candidate:Movement,_ existing:Movement)->Bool{
+        guard let distance=Self.minimumSeparation(candidate,existing) else{return true}
+        let before=hypot(candidate.start.x-existing.start.x,candidate.start.y-existing.start.y)
+        let after=hypot(candidate.end.x-existing.end.x,candidate.end.y-existing.end.y)
+        // Existing overlapping legacy positions may separate. Never
+        // increase an existing overlap or create a new one.
+        if before<Self.separation{
+            return distance<before-1e-8 || after<before-1e-8
+        }
+        return distance<Self.separation-1e-8
+    }
+
+    /// Validate against previously committed movement candidates. Start
+    /// cells are sufficient: both displacements are at most .6 game m.
+    /// No mutation other than counters until the full move is accepted.
+    mutating func permits(_ candidate:Movement)->Bool{
+        guard candidate.valid,moves[candidate.actor] != nil || count<Self.capacity else{
+            rejected &+= 1
+            return false
+        }
+        let center=Cell(candidate.start)
+        for x in (center.x-1)...(center.x+1){
+            for z in (center.z-1)...(center.z+1){
+                for actor in cells[Cell(x:x,z:z)] ?? [] where actor != candidate.actor{
+                    guard let existing=moves[actor] else{continue}
+                    checks &+= 1
+                    if conflicting(candidate,existing){
+                        rejected &+= 1
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /// Atomic replacement for a route-end transfer; a rejected adjustment
+    /// preserves the original accepted curb reservation.
+    @discardableResult
+    mutating func reserve(_ candidate:Movement)->Bool{
+        if let existing=moves[candidate.actor],existing.start != candidate.start{
+            rejected &+= 1
+            return false
+        }
+        guard permits(candidate) else{return false}
+        moves[candidate.actor]=candidate
+        cells[Cell(candidate.start),default:[]].insert(candidate.actor)
+        return true
+    }
+
+    func accepted(_ actor:UInt32)->Movement?{moves[actor]}
+}
+
 struct V12PedestrianPose {
     let id:UInt32
     let x,z,heading,speed,distance:Double
@@ -224,6 +325,8 @@ final class V12PedestrianSimulation {
     private static func neighborCell(_ x:Double,_ z:Double)->V12SimulationCell {
         .init(x:Int32(floor(x/2)),z:Int32(floor(z/2)))
     }
+    private(set) var reservationChecks:UInt64=0
+    private(set) var reservationConflicts:UInt64=0
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
@@ -490,8 +593,15 @@ final class V12PedestrianSimulation {
             }
             planOne(policy,rain:rain)
         }
-        // Snapshot-based avoidance; no order-dependent position reads.
+        // Immutable start positions plus same-tick movement reservations.
+        // The rotating order is derived from the checkpointed tick, so
+        // competing actors get deterministic priority across save/restore.
         let old=people.map{pose($0)}
+        var reservations=V15PedestrianTickReservations()
+        defer{
+            reservationChecks &+= reservations.checks
+            reservationConflicts &+= reservations.rejected
+        }
         var neighbors:[V12SimulationCell:[Int]]=[:]
         for (i,p) in old.enumerated(){neighbors[Self.neighborCell(p.x,p.z),default:[]].append(i)}
         func occupied(_ px:Double,_ pz:Double,_ id:UInt32)->Bool{
@@ -506,7 +616,9 @@ final class V12PedestrianSimulation {
             }}
             return false
         }
-        for i in people.indices {
+        let first=people.isEmpty ? 0:Int(tick % UInt64(people.count))
+        for offset in people.indices {
+            let i=(first+offset)%people.count
             var p=people[i]
             let preferred=1.0+Double(p.id%9)*0.08
             let r=routes[p.route],point=old[i]
@@ -547,7 +659,10 @@ final class V12PedestrianSimulation {
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
             let approachingPlayer=playerRadius>0 && hypot(px-x,pz-z)<playerRadius+0.55 && hypot(px-x,pz-z)<hypot(point.x-x,point.z-z)
             let approachingParked=parkedObstacles.contains{$0.approaches(px,pz,fromX:point.x,fromZ:point.z)}
-            if approachingPlayer || approachingParked || occupied(px,pz,p.id) {
+            let start=SIMD2(point.x,point.z)
+            let motion=V15PedestrianTickReservations.Movement(actor:p.id,start:start,end:SIMD2(px,pz))
+            if approachingPlayer || approachingParked || occupied(px,pz,p.id) ||
+                !reservations.reserve(motion) {
                 p.speed=0
             } else {
                 let moved=proposed-p.s;p.s=proposed;p.speed=moved/elapsed;p.distance+=moved
@@ -567,7 +682,11 @@ final class V12PedestrianSimulation {
                     if policy != nil,let plan=p.itinerary,plan.path.count>1,plan.path.first==p.route,
                        r.links.contains(plan.path[1]){next=plan.path[1]}
                     let n=routes[next]
-                    if parkedObstacles.contains(where:{$0.approaches(n.ax,n.az,fromX:px,fromZ:pz)}){p.speed=0}
+                    let transfer=V15PedestrianTickReservations.Movement(
+                        actor:p.id,start:start,end:SIMD2(n.ax,n.az))
+                    let blockedTransfer=occupied(n.ax,n.az,p.id) ||
+                        !reservations.permits(transfer)
+                    if blockedTransfer || parkedObstacles.contains(where:{$0.approaches(n.ax,n.az,fromX:px,fromZ:pz)}){p.speed=0}
                     else if n.crossing {
                         // No opposing pedestrians on the same directed track pair.
                         let opposing=people.contains{q in
@@ -578,10 +697,12 @@ final class V12PedestrianSimulation {
                         }
                         if opposing || occupied(n.bx,n.bz,p.id) || !reserveCrossing(n) {
                             p.speed=0;crossingWaits &+= 1
-                        }else{
+                        }else if reservations.reserve(transfer){
                             p.route=next;p.s=0;p.visits &+= 1;transitions+=1;crossingEntries &+= 1
-                        }
-                    }else{p.route=next;p.s=0;p.visits &+= 1;transitions+=1}
+                        }else{p.speed=0;crossingWaits &+= 1}
+                    }else if reservations.reserve(transfer){
+                        p.route=next;p.s=0;p.visits &+= 1;transitions+=1
+                    }else{p.speed=0}
                 }
             }
             if p.route != people[i].route,var plan=p.itinerary {
