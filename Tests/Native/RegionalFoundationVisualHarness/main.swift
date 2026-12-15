@@ -109,6 +109,18 @@ let verify:(Data,String)->Bool={($0==m || $0==raw) && $1==digest}
 let lookup:(Key)->String?={$0==key ? digest:nil}
 let pack=try Pack(root:folder,expectedRevision:digest,expectedTotals:totals,terrainDigest:lookup,verify:verify)
 check(pack.keys==[key] && pack.triangleCount==1,"inventory")
+guard let obstacleRequest=try pack.obstacleRequestReservation(for:key) else{fatalError("missing obstacle reservation")}
+check(obstacleRequest==r.requestBytes+65536+MemoryLayout<Int>.stride,
+      "exact manifest-derived obstacle reservation")
+guard let emptyObstacle=try pack.obstacleCandidate(key,budget:obstacleRequest) else{
+    fatalError("missing empty obstacle candidate")
+}
+check(emptyObstacle.ground.isEmpty && emptyObstacle.air.isEmpty &&
+      emptyObstacle.groups==[1] && emptyObstacle.retainedBytes==MemoryLayout<Int>.stride,
+      "zero-obstacle exact source group")
+reject("obstacle reservation one byte short"){
+    _=try pack.obstacleCandidate(key,budget:obstacleRequest-1)
+}
 let loaded=try pack.load(key,budget:r.requestBytes)
 check(loaded?.bytes==decoded && loaded?.receipt==r,"visual load")
 let missing=try pack.load(.init(x:11,z:10),budget:r.requestBytes)
