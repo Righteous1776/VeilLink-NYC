@@ -46,6 +46,7 @@ jobs:
           github-token: ${{ github.token }}
           path: Build/Original
       - name: Verify every retained compact road page using the app's native reader
+        shell: bash
         run: |
           set -euo pipefail
           swiftc -O Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15FaceRoadPack.swift Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift Tests/Native/RegionalFaceRealHarness/main.swift -o /tmp/real-regional-face
