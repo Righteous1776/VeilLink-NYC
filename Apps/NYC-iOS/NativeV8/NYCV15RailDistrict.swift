@@ -266,3 +266,276 @@ struct V15RailJourneyState:Equatable {
         self.camera=camera
     }
 }
+
+
+// MARK: - Continuous-world fictional rail placement inventory
+
+/// Candidate-only rigid registration into the game's existing meter frame.
+/// Never derive placement from the original district's local origin or
+/// substitute bare-earth elevation for an elevated/tunnel track.
+struct V15RailWorldRegistration: Equatable {
+    let worldRevision: String
+    let routeID: String
+    let routeRevision: String
+    let origin: V15RailPoint
+    let yaw: Double
+
+    static func digest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    var valid: Bool {
+        Self.digest(worldRevision) && V15RailRoute.identity(routeID) &&
+        V15RailRoute.identity(routeRevision) && origin.valid &&
+        yaw.isFinite && abs(yaw) <= Double.pi
+    }
+
+    func matches(_ route: V15RailRoute) -> Bool {
+        valid && routeID == route.id && routeRevision == route.revision
+    }
+
+    func world(_ local: V15RailPoint) -> V15RailPoint? {
+        guard valid, local.valid else { return nil }
+        let c = cos(yaw), s = sin(yaw)
+        let result = V15RailPoint(
+            x: origin.x + local.x*c - local.z*s,
+            y: origin.y + local.y,
+            z: origin.z + local.x*s + local.z*c
+        )
+        return result.valid ? result:nil
+    }
+
+    func local(_ world: V15RailPoint) -> V15RailPoint? {
+        guard valid, world.valid else { return nil }
+        let c = cos(yaw), s = sin(yaw)
+        let x = world.x-origin.x, z = world.z-origin.z
+        let result = V15RailPoint(x:x*c+z*s,y:world.y-origin.y,z:-x*s+z*c)
+        return result.valid ? result:nil
+    }
+
+    func world(_ sample: V15RailRoute.Sample) -> V15RailRoute.Sample? {
+        guard let position = world(sample.position),
+              sample.heading.isFinite, sample.pitch.isFinite,
+              sample.offset.isFinite, sample.offset >= 0 else { return nil }
+        // Existing heading convention is atan2(dx,-dz). The positive
+        // rotation used above adds yaw to that heading.
+        let h = sample.heading+yaw
+        return .init(position:position,heading:atan2(sin(h),cos(h)),
+                     pitch:sample.pitch,layer:sample.layer,
+                     segment:sample.segment,offset:sample.offset)
+    }
+}
+
+struct V15RailWorldCell: Hashable, Comparable {
+    let x: Int
+    let z: Int
+
+    init(x:Int,z:Int){ self.x=x;self.z=z }
+
+    init?(_ point: V15RailPoint) {
+        guard point.valid else { return nil }
+        x=Int(floor(point.x/64))
+        z=Int(floor(point.z/64))
+    }
+
+    static func < (a:Self,b:Self)->Bool {
+        a.x == b.x ? a.z < b.z : a.x < b.x
+    }
+
+    /// Conservative cell inventory for a bounded original visual span.
+    /// Adjacent cells near a boundary remain explicit dependencies.
+    /// Includes a small authored game-scene margin; no collision authority.
+    static func enclosing(_ a:V15RailPoint,_ b:V15RailPoint,
+                          margin:Double)->Set<Self>? {
+        guard a.valid,b.valid,margin.isFinite,(0...8).contains(margin),
+              a.distance(b)<=12 else { return nil }
+        let lowX=Int(floor((min(a.x,b.x)-margin)/64))
+        let highX=Int(floor((max(a.x,b.x)+margin)/64))
+        let lowZ=Int(floor((min(a.z,b.z)-margin)/64))
+        let highZ=Int(floor((max(a.z,b.z)+margin)/64))
+        guard highX-lowX<=1,highZ-lowZ<=1 else { return nil }
+        var result=Set<Self>()
+        for x in lowX...highX {
+            for z in lowZ...highZ { result.insert(.init(x:x,z:z)) }
+        }
+        return result
+    }
+}
+
+/// A layer and source segment remain part of the membership identity;
+/// surface geometry in a cell cannot qualify a tunnel in the same cell.
+struct V15RailWorldMembership: Hashable {
+    let cell: V15RailWorldCell
+    let segment: String
+    let layer: V15RailLayer
+}
+
+struct V15RailWorldInventory {
+    struct Span {
+        let ordinal: Int
+        let start: V15RailRoute.Sample
+        let end: V15RailRoute.Sample
+        let memberships: Set<V15RailWorldMembership>
+    }
+
+    struct Station {
+        let index: Int
+        let id: String
+        let platformCenter: V15RailPoint
+        let layer: V15RailLayer
+        let memberships: Set<V15RailWorldMembership>
+    }
+
+    static let maximumMemberships=2048
+    let registration: V15RailWorldRegistration
+    let spans: [Span]
+    let stations: [Station]
+    let memberships: Set<V15RailWorldMembership>
+
+    init(district:V15RailDistrict,registration:V15RailWorldRegistration)throws {
+        guard registration.matches(district.route),
+              !district.spans.isEmpty,district.spans.count<=512 else {
+            throw V15RailDistrictFault.incompatible
+        }
+        var spans=[Span]()
+        var all=Set<V15RailWorldMembership>()
+        for (ordinal,source) in district.spans.enumerated() {
+            guard let a=registration.world(source.start),
+                  let b=registration.world(source.end),
+                  a.segment==b.segment,a.layer==b.layer,
+                  let cells=V15RailWorldCell.enclosing(a.position,b.position,margin:3) else {
+                throw V15RailDistrictFault.invalidCatalog
+            }
+            let keys=Set(cells.map {
+                V15RailWorldMembership(cell:$0,segment:a.segment,layer:a.layer)
+            })
+            all.formUnion(keys)
+            guard all.count<=Self.maximumMemberships else {
+                throw V15RailDistrictFault.invalidCatalog
+            }
+            spans.append(.init(ordinal:ordinal,start:a,end:b,memberships:keys))
+        }
+        var stations=[Station]()
+        for (index,platform) in district.platforms.enumerated() {
+            guard let center=registration.world(platform.center) else {
+                throw V15RailDistrictFault.invalidStation
+            }
+            let rows=spans.filter {
+                $0.start.offset<=platform.end && $0.end.offset>=platform.start &&
+                $0.start.segment==center.segment && $0.start.layer==center.layer
+            }
+            let keys=Set(rows.flatMap { $0.memberships })
+            guard !keys.isEmpty else { throw V15RailDistrictFault.invalidStation }
+            stations.append(.init(index:index,id:platform.info.id,
+                platformCenter:center.position,layer:center.layer,memberships:keys))
+        }
+        self.registration=registration
+        self.spans=spans
+        self.stations=stations
+        memberships=all
+    }
+
+    /// Exact interval membership includes both sides of a source seam.
+    /// This is a candidate dependency list, never a claim of residency.
+    func required(from a:Double,to b:Double)->Set<V15RailWorldMembership>? {
+        guard a.isFinite,b.isFinite,a>=0,b>=0,
+              let last=spans.last,a<=last.end.offset,b<=last.end.offset else { return nil }
+        let lower=min(a,b),upper=max(a,b)
+        var result=Set<V15RailWorldMembership>()
+        for span in spans where span.start.offset<=upper && span.end.offset>=lower {
+            result.formUnion(span.memberships)
+        }
+        return result.isEmpty ? nil:result
+    }
+
+    /// The exact source sample may lie on a seam shared by two spans.
+    /// Match the original segment and layer, then validate its mapped position.
+    func required(sample:V15RailRoute.Sample)->Set<V15RailWorldMembership>? {
+        guard let mapped=registration.world(sample) else { return nil }
+        var result=Set<V15RailWorldMembership>()
+        for span in spans where span.start.segment==sample.segment &&
+            span.start.layer==sample.layer &&
+            span.start.offset-1e-8<=sample.offset && span.end.offset+1e-8>=sample.offset {
+            let delta=span.end.offset-span.start.offset
+            guard delta>0 else { continue }
+            let t=max(0,min(1,(sample.offset-span.start.offset)/delta))
+            let expected=span.start.position.mix(span.end.position,t)
+            if expected.distance(mapped.position)<=0.002 {
+                result.formUnion(span.memberships)
+            }
+        }
+        return result.isEmpty ? nil:result
+    }
+
+    func station(_ index:Int)->Station? {
+        stations.indices.contains(index) ? stations[index]:nil
+    }
+}
+
+/// Read-only coverage proof supplied by the eventual main-world owner.
+/// Candidate inventory never creates these receipts. Visual and collision
+/// readiness are independent, must belong to the same epoch and frame,
+/// and must be refreshed when the main scene is retired.
+struct V15RailWorldCoverage: Equatable {
+    let worldRevision: String
+    let routeID: String
+    let routeRevision: String
+    let epoch: UInt64
+    let frame: UInt64
+    let visual: Set<V15RailWorldMembership>
+    let contact: Set<V15RailWorldMembership>
+
+    func valid(for inventory:V15RailWorldInventory,epoch current:UInt64,
+               frame currentFrame:UInt64)->Bool {
+        let registration=inventory.registration
+        return current>0 && currentFrame>0 && epoch==current && frame==currentFrame &&
+            worldRevision==registration.worldRevision && routeID==registration.routeID &&
+            routeRevision==registration.routeRevision &&
+            visual.count<=V15RailWorldInventory.maximumMemberships &&
+            contact.count<=V15RailWorldInventory.maximumMemberships &&
+            visual.isSubset(of:inventory.memberships) && contact.isSubset(of:inventory.memberships)
+    }
+
+    func covers(_ keys:Set<V15RailWorldMembership>)->Bool {
+        !keys.isEmpty && keys.isSubset(of:visual) && keys.isSubset(of:contact)
+    }
+}
+
+/// Adapter for an owner-driven fictional game train. No second game world,
+/// renderer, player owner, real-world railway placement or automatic entry.
+/// Existing isolated rail lab continues to use its own local coverage path.
+struct V15RailWorldResidency {
+    let inventory: V15RailWorldInventory
+    let coverage: V15RailWorldCoverage
+    let epoch: UInt64
+    let frame: UInt64
+
+    var valid:Bool {
+        coverage.valid(for:inventory,epoch:epoch,frame:frame)
+    }
+
+    func resident(_ sample:V15RailRoute.Sample)->Bool {
+        guard valid,let keys=inventory.required(sample:sample) else { return false }
+        return coverage.covers(keys)
+    }
+
+    func covers(from a:Double,to b:Double)->Bool {
+        guard valid,let keys=inventory.required(from:a,to:b) else { return false }
+        return coverage.covers(keys)
+    }
+
+    func stationReady(_ index:Int)->Bool {
+        guard valid,let station=inventory.station(index) else { return false }
+        return coverage.covers(station.memberships)
+    }
+
+    /// Continue the existing fixed-step controller only through admitted
+    /// track geometry; when a frame is missing, the runtime holds. This
+    /// adapter does not grant player boarding or an external owner lease.
+    func advance(_ runtime:inout V15RailRuntime,seconds:Double,input:V15RailInput) {
+        guard inventory.registration.matches(runtime.route) else { return }
+        runtime.advance(seconds:seconds,input:input,resident:resident)
+    }
+}
