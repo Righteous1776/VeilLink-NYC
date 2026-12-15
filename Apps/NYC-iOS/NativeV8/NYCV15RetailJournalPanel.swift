@@ -107,6 +107,7 @@ struct V15RetailJournalPanel:View{
         .onChange(of:query){_ in reconcile()}
         .onChange(of:account){_ in reconcile()}
         .onChange(of:pulse){if let key=$0.key{handle(key)}}
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyc.v15.journal.panel")
     }
     private func overview(_ value:V15RetailJournalSnapshot)->some View{
