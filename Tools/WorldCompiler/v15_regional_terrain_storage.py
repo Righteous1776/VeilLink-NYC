@@ -94,7 +94,7 @@ def displacement(value):
     return value
 
 
-def open_terrain(root, pin=None):
+def open_terrain(root, pin=None, *, raw_payload=True):
     """Check external source pins and complete disjoint cell census.
 
     Fixture pins are allowed only through this test-visible function.
@@ -168,5 +168,8 @@ def open_terrain(root, pin=None):
     if pin is None:
         need(len(pages) == 2259 and len(m["held"]) == 1 and len(m["absent"]) == 44 and
              triangles == 19664746, "retained real terrain totals")
-    regular(root/"mesh.bin", MAX_LOGICAL, exact=logical)
+    if raw_payload:
+        regular(root/"mesh.bin", MAX_LOGICAL, exact=logical)
+    else:
+        need(regular(root/"mesh.bin", MAX_LOGICAL)<=logical, "compact terrain extent")
     return TerrainSource(root, raw, proof, tuple(pages), logical)

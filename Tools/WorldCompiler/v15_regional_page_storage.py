@@ -180,7 +180,7 @@ class Source:
         return "regional-face-pages.sha256"
 
 
-def open_source(root, sector, pin=None):
+def open_source(root, sector, pin=None, *, raw_payload=True):
     root = Path(root)
     need(root.is_dir() and not root.is_symlink(), "source directory")
     expected_manifest, expected_proof, expected_pages, expected_bytes = (
@@ -247,7 +247,10 @@ def open_source(root, sector, pin=None):
     need(dict(totals) == m["totals"] and len(pages) == expected_pages and
          logical == m["byteCount"] == expected_bytes and logical <= MAX_LOGICAL,
          "complete pinned census")
-    regular(root / "pages.bin", MAX_LOGICAL, exact=logical)
+    if raw_payload:
+        regular(root / "pages.bin", MAX_LOGICAL, exact=logical)
+    else:
+        need(regular(root / "pages.bin", MAX_LOGICAL)<=logical, "compact payload extent")
     return Source(root, sector, manifest, proof, materials, tuple(pages), logical)
 
 
