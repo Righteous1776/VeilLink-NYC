@@ -3133,6 +3133,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
     }
     static func dismantleUIView(_ view: MTKView, coordinator: NYCV8Renderer) {
         view.isPaused = true; view.delegate = nil
+        coordinator.cancelConfiguration()
         coordinator.setSimulationPaused(true)
     }
 }
@@ -3633,6 +3634,99 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         command.commit()
     }
 
+    // Only immutable Metal pipeline objects cross the compiler lane.
+    // All view, journal and simulation changes remain on the original owner.
+    private final class PipelineTicket {
+        private let lock=NSLock()
+        private var cancelled=false
+        func cancel(){lock.lock();cancelled=true;lock.unlock()}
+        func check()throws{
+            lock.lock();let invalid=cancelled;lock.unlock()
+            if invalid{throw V8PackError.invalid("Cancelled Metal startup")}
+        }
+    }
+    private struct CorePipelines {
+        let pipeline,geo,staticMesh,interior,attribute,material,harbor,sky:MTLRenderPipelineState
+        let environmentInterior,environmentGlass:MTLRenderPipelineState?
+        let depth,skyDepth:MTLDepthStencilState
+        let environmentGlassDepth:MTLDepthStencilState?
+        let shadows:V9ShadowRenderer
+        let hdr:V9HDRRenderer
+    }
+    private static let pipelineCompiler=DispatchQueue(label:"nyc.v15.startup-pipelines",qos:.userInitiated)
+    // Main-thread confined. The ticket identity fences late completion after
+    // dismantle/reconfigure; no obsolete result can attach to a newer view.
+    private var pipelineTicket:PipelineTicket?
+    func cancelConfiguration(){
+        pipelineTicket?.cancel()
+        pipelineTicket=nil
+    }
+    private static func compileCore(device:MTLDevice,library:MTLLibrary,
+        depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:PipelineTicket)throws->CorePipelines{
+        try ticket.check()
+        func function(_ name:String)throws->MTLFunction{
+            guard let f=library.makeFunction(name:name) else{throw V8PackError.invalid("Missing shader "+name)}
+            return f
+        }
+        let desc=MTLRenderPipelineDescriptor()
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
+        desc.depthAttachmentPixelFormat=depthFormat
+        // Preserve descriptor mutations, blend factors, formats and ordering
+        // from the prior synchronous configuration. One compilation at a time.
+        func compile()throws->MTLRenderPipelineState{
+            try ticket.check()
+            return try device.makeRenderPipelineState(descriptor:desc)
+        }
+        desc.vertexFunction=try function("nycV8Vertex");desc.fragmentFunction=try function("nycV8Fragment")
+        let pipeline=try compile()
+        desc.vertexFunction=try function("nycV8MassVertex");desc.fragmentFunction=try function("nycV8MassFragment")
+        let geo=try compile()
+        let staticVS=try function("nycV8StaticVertex"),staticFS=try function("nycV8StaticFragment")
+        desc.vertexFunction=staticVS;desc.fragmentFunction=staticFS
+        let staticMesh=try compile()
+        desc.fragmentFunction=try function("nycV13InteriorFragment")
+        let interior=try compile()
+        var environmentInterior:MTLRenderPipelineState?,environmentGlass:MTLRenderPipelineState?
+        var environmentGlassDepth:MTLDepthStencilState?
+        if let vs=library.makeFunction(name:"nycV14EnvironmentInteriorVertex"),
+           let fs=library.makeFunction(name:"nycV14EnvironmentInteriorFragment"){
+            desc.vertexFunction=vs;desc.fragmentFunction=fs
+            environmentInterior=try? compile()
+            try ticket.check()
+            if let attachment=desc.colorAttachments[0]{
+                attachment.isBlendingEnabled=true
+                attachment.sourceRGBBlendFactor = .sourceAlpha;attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                attachment.sourceAlphaBlendFactor = .one;attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                environmentGlass=try? compile()
+                attachment.isBlendingEnabled=false
+            }
+            let gd=MTLDepthStencilDescriptor();gd.depthCompareFunction = .less;gd.isDepthWriteEnabled=false
+            environmentGlassDepth=device.makeDepthStencilState(descriptor:gd)
+        }
+        desc.fragmentFunction=staticFS
+        desc.vertexFunction=try function("nycV11AttributeVertex")
+        let attribute=try compile()
+        desc.vertexFunction=try function("nycV11MaterialVertex");desc.fragmentFunction=try function("nycV11MaterialFragment")
+        let material=try compile()
+        desc.vertexFunction=staticVS;desc.fragmentFunction=try function("nycV11HarborFragment")
+        let harbor=try compile()
+        desc.vertexFunction=try function("nycV9SkyVertex");desc.fragmentFunction=try function("nycV9SkyFragment")
+        let sky=try compile()
+        try ticket.check()
+        let shadows=try V9ShadowRenderer(device:device,library:library)
+        try ticket.check()
+        let hdr=try V9HDRRenderer(device:device,library:library,output:output)
+        try ticket.check()
+        let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
+        let dd=MTLDepthStencilDescriptor();dd.depthCompareFunction = .less;dd.isDepthWriteEnabled=true
+        guard let depth=device.makeDepthStencilState(descriptor:dd),
+              let skyDepth=device.makeDepthStencilState(descriptor:sd) else{throw V8PackError.invalid("depth state")}
+        return .init(pipeline:pipeline,geo:geo,staticMesh:staticMesh,interior:interior,
+            attribute:attribute,material:material,harbor:harbor,sky:sky,
+            environmentInterior:environmentInterior,environmentGlass:environmentGlass,
+            depth:depth,skyDepth:skyDepth,environmentGlassDepth:environmentGlassDepth,shadows:shadows,hdr:hdr)
+    }
+
     func configure(_ view: MTKView) {
         logger.notice("V8_RUNTIME_SESSION session=\(self.model.journal.session,privacy:.public)")
         model.journal.transition(.metal)
@@ -3650,66 +3744,46 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             logger.notice("V8_RUNTIME_RESTORE session=\(self.model.journal.session,privacy:.public) x=\(checkpoint.x,privacy:.public) z=\(checkpoint.z,privacy:.public)")
         }
         guard simulation.ready, let device = view.device, let q = device.makeCommandQueue(),
-              let library = device.makeDefaultLibrary(),
-              let vs = library.makeFunction(name:"nycV8Vertex"),
-              let fs = library.makeFunction(name:"nycV8Fragment"),
-              let geoVS = library.makeFunction(name:"nycV8MassVertex"),
-              let geoFS = library.makeFunction(name:"nycV8MassFragment"),
-              let staticVS = library.makeFunction(name:"nycV8StaticVertex"),
-              let staticFS = library.makeFunction(name:"nycV8StaticFragment"),
-              let attributeVS=library.makeFunction(name:"nycV11AttributeVertex"),
-              let materialVS=library.makeFunction(name:"nycV11MaterialVertex"),
-              let materialFS=library.makeFunction(name:"nycV11MaterialFragment"),
-              let harborFS=library.makeFunction(name:"nycV11HarborFragment"),
-              let skyVS=library.makeFunction(name:"nycV9SkyVertex"),
-              let skyFS=library.makeFunction(name:"nycV9SkyFragment") else {
+              let library = device.makeDefaultLibrary() else {
             fatal("native core / Metal device / shader library unavailable"); return
         }
         let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
         if let issue=V13OfflineAssets.issue(directory:directory){fatal(issue);return}
-        let desc = MTLRenderPipelineDescriptor()
-        desc.vertexFunction = vs; desc.fragmentFunction = fs
-        desc.colorAttachments[0].pixelFormat = .rgba16Float
-        desc.depthAttachmentPixelFormat = view.depthStencilPixelFormat
-        let dd = MTLDepthStencilDescriptor()
-        dd.depthCompareFunction = .less; dd.isDepthWriteEnabled = true
-        do {
-            pipeline = try device.makeRenderPipelineState(descriptor: desc)
-            desc.vertexFunction = geoVS; desc.fragmentFunction = geoFS
-            geoPipeline = try device.makeRenderPipelineState(descriptor:desc)
-            desc.vertexFunction = staticVS; desc.fragmentFunction = staticFS
-            staticPipeline = try device.makeRenderPipelineState(descriptor:desc)
-            guard let indoorFS=library.makeFunction(name:"nycV13InteriorFragment") else{fatal("Interior shader unavailable");return}
-            desc.fragmentFunction=indoorFS
-            interiorPipeline=try device.makeRenderPipelineState(descriptor:desc)
-            if let vs=library.makeFunction(name:"nycV14EnvironmentInteriorVertex"),let fs=library.makeFunction(name:"nycV14EnvironmentInteriorFragment"){
-                desc.vertexFunction=vs;desc.fragmentFunction=fs
-                environmentInteriorPipeline=try? device.makeRenderPipelineState(descriptor:desc)
-                if let attachment=desc.colorAttachments[0]{
-                    attachment.isBlendingEnabled=true
-                    attachment.sourceRGBBlendFactor = .sourceAlpha;attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                    attachment.sourceAlphaBlendFactor = .one;attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-                    environmentGlassPipeline=try? device.makeRenderPipelineState(descriptor:desc)
-                    attachment.isBlendingEnabled=false
-                }
-                let glassDepth=MTLDepthStencilDescriptor();glassDepth.depthCompareFunction = .less;glassDepth.isDepthWriteEnabled=false
-                environmentGlassDepth=device.makeDepthStencilState(descriptor:glassDepth)
+        // No Metal compiler service waits on the UIKit creation call.
+        // The view is not delegated until the complete old startup contract
+        // succeeds. An incomplete suite never publishes a render proof.
+        cancelConfiguration()
+        let ticket=PipelineTicket()
+        pipelineTicket=ticket
+        let depthFormat=view.depthStencilPixelFormat,output=view.colorPixelFormat
+        let began=ProcessInfo.processInfo.systemUptime
+        model.journal.record("v15CorePipeline","queued serial compiler")
+        Self.pipelineCompiler.async{ [weak self,weak view] in
+            let result:Result<CorePipelines,Error> = autoreleasepool{
+                Result{try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket)}
             }
-            desc.fragmentFunction=staticFS
-            desc.vertexFunction=attributeVS
-            attributePipeline=try device.makeRenderPipelineState(descriptor:desc)
-            desc.vertexFunction=materialVS;desc.fragmentFunction=materialFS
-            materialPipeline=try device.makeRenderPipelineState(descriptor:desc)
-            desc.vertexFunction=staticVS;desc.fragmentFunction=harborFS
-            harborPipeline=try device.makeRenderPipelineState(descriptor:desc)
-            desc.vertexFunction=skyVS;desc.fragmentFunction=skyFS
-            skyPipeline=try device.makeRenderPipelineState(descriptor:desc)
-            shadows=try V9ShadowRenderer(device:device,library:library)
-            hdr=try V9HDRRenderer(device:device,library:library,output:view.colorPixelFormat)
-            let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
-            skyDepth=device.makeDepthStencilState(descriptor:sd)
-            depth = device.makeDepthStencilState(descriptor: dd)
-            guard depth != nil,skyDepth != nil else { fatal("depth state"); return }
+            DispatchQueue.main.async{ [weak self,weak view] in
+                guard let self,let view,self.pipelineTicket === ticket else{return}
+                self.pipelineTicket=nil
+                switch result{
+                case .failure(let error):self.fatal("core pipeline "+error.localizedDescription)
+                case .success(let core):
+                    self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
+                    self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:core)
+                }
+            }
+        }
+    }
+    private func finishConfiguration(_ view:MTKView,device:MTLDevice,q:MTLCommandQueue,
+        library:MTLLibrary,directory:URL,core:CorePipelines){
+        // Delegate is still nil; no draw can observe a partially installed suite.
+        pipeline=core.pipeline;geoPipeline=core.geo;staticPipeline=core.staticMesh
+        interiorPipeline=core.interior;attributePipeline=core.attribute;materialPipeline=core.material
+        harborPipeline=core.harbor;skyPipeline=core.sky
+        environmentInteriorPipeline=core.environmentInterior;environmentGlassPipeline=core.environmentGlass
+        environmentGlassDepth=core.environmentGlassDepth;depth=core.depth;skyDepth=core.skyDepth
+        shadows=core.shadows;hdr=core.hdr
+        do {
             urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
             streetMaterials=try V14StreetMaterials(device:device,directory:directory)
             sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
