@@ -83,6 +83,17 @@ final class V10OfflineMap:ObservableObject {
         if liveTransit.accept(sample,at:ProcessInfo.processInfo.systemUptime){transitObservation=sample}
     }
 
+    // Called on the existing main-thread health pulse even when simulation
+    // and the full map's view updates are paused.
+    func expireTransit(now:Double=ProcessInfo.processInfo.systemUptime){
+        if liveTransit.expire(at:now){transitObservation=nil}
+    }
+
+    func invalidateTransit(){
+        liveTransit.invalidate()
+        if transitObservation != nil{transitObservation=nil}
+    }
+
     func currentTransit()->V15TransitObservation?{
         liveTransit.current(at:ProcessInfo.processInfo.systemUptime)
     }
