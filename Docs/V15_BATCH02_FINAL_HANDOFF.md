@@ -585,3 +585,22 @@ P0/P1 inherited maintenance: [V15_FIELD_BASELINE.md](V15_FIELD_BASELINE.md) + [V
 | 795b6724731d629f9562d30f1e2a47a9625632e0 | [48197576766](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48197576766) Native Development Checks — completed/success |
 | 13e536768b6deec5446faf46dc19ff97a4de33f6 | [48196899582](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48196899582) V14 Nova Pro Apple SDK source check (no IPA) — completed/success; [48196899630](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48196899630) Native Development Checks — completed/success |
 | 6feeb5ce4e2b6e01b76674cd85e172fce47f598e | [48195544835](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48195544835) Native Development Checks — completed/success; [48195544829](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48195544829) V14 Nova Pro Apple SDK source check (no IPA) — completed/success |
+
+
+### 附录 B — 8 个已定位的未标记早期关键提交
+
+| Commit | Run / workflow / status |
+|---|---|
+| 2d662cf97c5b306f25760251a8f215b288699ff3 | [48078055980](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48078055980) Native Development Checks — completed/success |
+| bafdc787f6a76e0586a386a8812a590d2bb642d6 | [48079341470](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48079341470) Native Development Checks — completed/success |
+| 2bcf0393484c892c8865ff7d80910ffa165d1186 | [48079690624](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48079690624) Native Development Checks — completed/success; [48079690520](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48079690520) V14 Nova Pro Apple SDK source check (no IPA) — completed/failure |
+| f97c28d2cfd53f85aee27327216749e48b890ef1 | [48080224115](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48080224115) Native Development Checks — completed/success |
+| 1ff336bc6d84a39dca94faf57b979b384010ab35 | [48209277485](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48209277485) Native Development Checks — completed/success; [48209277644](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48209277644) V15 Road Source Binding — completed/success |
+| 5aa97aace895d2016df788878031a0ce71c061d2 | [48329052619](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48329052619) V15 Road Runtime Pack — completed/success; [48329052774](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48329052774) Native Development Checks — completed/success; [48329052914](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48329052914) V14 Nova Pro Apple SDK source check (no IPA) — completed/cancelled; [48329052717](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48329052717) V15 Road Source Binding — completed/success |
+| e2f08980411a04d2c6792efca107bdbdd6acdf81 | [48619980676](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48619980676) Native Development Checks — completed/success; [48619978285](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48619978285) .github/workflows/v15-road-asset-binding.yml — completed/failure |
+| 9012040c682c68173509ff937ac6907c49c59b51 | [48208399568](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48208399568) V15 Imported Rail Runtime Pack — completed/success; [48208399440](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48208399440) V14 Nova Pro Apple SDK source check (no IPA) — completed/failure; [48208399860](https://github.com/Righteous1776/VeilLink-NYC/actions/runs/48208399860) Native Development Checks — completed/failure |
+
+
+### 附录 C — 审计范围与核验结论
+
+逐提交查询已覆盖 108 个带批次标记及 8 个早期关键提交（116 个查询入口）；查询失败 0 个。按附录 A/B 可解析的唯一 run ID 数：262，状态分布 queued=4；success=155；cancelled=65；in_progress=2；failure=36。状态快照取各查询时点，排队/运行中保留，后续结果归第四批跟踪。GitHub API 不提供通过本连接器穷尽所有历史触发、每个 rerun attempt 或所有无批次标记的混合提交；不可将此限制解释为无其他失败。原始 issue、commit、Actions 与 artifact 均保留。最新 49432816944 已明确核实真实 native log。该交接仅文档改动，无生产代码、取消 CI 或 IPA 操作。
