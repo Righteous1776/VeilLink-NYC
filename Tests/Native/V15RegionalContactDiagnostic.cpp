@@ -149,11 +149,21 @@ int install(NYCWorld* w,const Cell& c){
         c.triangles.data(),uint32_t(c.triangles.size()),a.data(),uint32_t(a.size()),1);
 }
 // Independent exhaustive reference for the native binned highest-surface
-// query on the exact same road-only input. No fitted missing coverage.
+// query. Keep layer identity through the entire calculation so a correct
+// native result cannot be mistaken for a validated precedence policy.
 struct Height{bool present=false;double y=0;};
-Height reference(const Cell& c,double x,double z){
-    Height out;
-    for(const auto& t:c.triangles){
+struct LayerHeights{
+    Height terrain,road;
+    Height combined()const{
+        if(!terrain.present)return road;
+        if(!road.present)return terrain;
+        return {true,std::max(terrain.y,road.y)};
+    }
+};
+LayerHeights reference(const Cell& c,double x,double z){
+    LayerHeights out;
+    for(size_t i=0;i<c.triangles.size();++i){
+        const auto& t=c.triangles[i];
         const double ux=t.bx-t.ax,uz=t.bz-t.az,vx=t.cx-t.ax,vz=t.cz-t.az;
         const double det=ux*vz-uz*vx;
         if(std::abs(det)<1e-9)continue;
@@ -161,15 +171,48 @@ Height reference(const Cell& c,double x,double z){
         const double b=(dx*vz-dz*vx)/det,d=(ux*dz-uz*dx)/det;
         if(b < -1e-6||d < -1e-6||b+d>1.000001)continue;
         const double y=t.ay+b*(t.by-t.ay)+d*(t.cy-t.ay);
-        if(!out.present||y>out.y)out={true,y};
+        auto& layer=i<c.terrainTriangles?out.terrain:out.road;
+        if(!layer.present||y>layer.y)layer={true,y};
     }
     return out;
 }
-struct ProbeStats{size_t known=0,missing=0;double delta=0;};
+// Sampled observations, not geometric area or a unique-position census.
+// "terrainHigher" identifies a precedence review case under the existing
+// highest-surface semantics; it is not permission to remove geometry.
+struct ProbeStats{
+    size_t known=0,missing=0;
+    size_t terrainOnly=0,roadOnly=0,overlap=0;
+    size_t terrainHigher=0,roadHigher=0,coincident=0;
+    double delta=0,maxLayerSeparation=0;
+    void observe(const LayerHeights& v){
+        if(v.terrain.present&&v.road.present){
+            ++overlap;
+            const double gap=v.road.y-v.terrain.y;
+            maxLayerSeparation=std::max(maxLayerSeparation,std::abs(gap));
+            if(gap>1e-6)++roadHigher;
+            else if(gap< -1e-6)++terrainHigher;
+            else ++coincident;
+        }else if(v.terrain.present)++terrainOnly;
+        else if(v.road.present)++roadOnly;
+    }
+    void merge(const ProbeStats& v){
+        known+=v.known;missing+=v.missing;
+        terrainOnly+=v.terrainOnly;roadOnly+=v.roadOnly;overlap+=v.overlap;
+        terrainHigher+=v.terrainHigher;roadHigher+=v.roadHigher;coincident+=v.coincident;
+        delta=std::max(delta,v.delta);
+        maxLayerSeparation=std::max(maxLayerSeparation,v.maxLayerSeparation);
+    }
+    void validate()const{
+        require(known==terrainOnly+roadOnly+overlap,"layer coverage partition");
+        require(overlap==terrainHigher+roadHigher+coincident,"overlap precedence partition");
+        require(std::isfinite(maxLayerSeparation)&&maxLayerSeparation>=0,"layer separation");
+    }
+};
 void probe(NYCWorld* w,const Cell& c,double x,double z,ProbeStats& stats){
     require(x>=64.0*c.key.first&&x<64.0*(c.key.first+1)&&
             z>=64.0*c.key.second&&z<64.0*(c.key.second+1),"half-open query cell");
-    const auto expected=reference(c,x,z);
+    const auto layers=reference(c,x,z);
+    const auto expected=layers.combined();
     double y=0;
     const auto got=nyc_world_actor_ground(w,x,z,&y);
     if(expected.present){
@@ -181,6 +224,7 @@ void probe(NYCWorld* w,const Cell& c,double x,double z,ProbeStats& stats){
         require(got==NYC_ACTOR_GROUND_UNKNOWN,"invented coverage");
         ++stats.missing;
     }
+    stats.observe(layers);
 }
 ProbeStats scan(NYCWorld* w,const Cell& c){
     ProbeStats s;
@@ -243,9 +287,11 @@ bool run(const std::vector<Cell>& cells){
     ProbeStats total;
     for(const auto& c:cells){
         const auto s=scan(target.get(),c);
-        total.known+=s.known;total.missing+=s.missing;total.delta=std::max(total.delta,s.delta);
+        s.validate();
+        total.merge(s);
     }
     require(total.known>0,"no sampled source coverage");
+    total.validate();
     for(const auto& c:cells){
         nyc_world_remove_physics_cell(target.get(),c.key.first,c.key.second);
         require(!receipt(target.get(),c.key).present,"retired native cell");
@@ -253,7 +299,12 @@ bool run(const std::vector<Cell>& cells){
     std::cout<<"V15_REGIONAL_NATIVE_DIAGNOSTIC PASS cells=2 terrainTriangles="<<terrainTriangles
              <<" roadTriangles="<<roadTriangles<<" totalGroundTriangles="<<triangles
              <<" nativeBytes="<<bytes<<" knownProbes="<<total.known<<" missingProbes="<<total.missing
-             <<" maxHeightDelta="<<total.delta<<" terrainAndRoad=true padPrecedence=false defaultActivation=false\n";
+             <<" maxHeightDelta="<<total.delta
+             <<" terrainOnlyProbes="<<total.terrainOnly<<" roadOnlyProbes="<<total.roadOnly
+             <<" overlapProbes="<<total.overlap<<" terrainHigherProbes="<<total.terrainHigher
+             <<" roadHigherProbes="<<total.roadHigher<<" coincidentProbes="<<total.coincident
+             <<" maxLayerSeparation="<<total.maxLayerSeparation
+             <<" terrainAndRoad=true padPrecedence=false defaultActivation=false\n";
     return true;
 }
 }

@@ -72,10 +72,23 @@ class NativeDiagnosticTests(unittest.TestCase):
                     cell(1,0,base_height=base,road_height=road)),0,"PASS")
                 self.assertIn("maxHeightDelta=0",result)
                 self.assertIn("missingProbes=256",result)
+                metrics = dict(word.split("=",1) for word in result.split() if "=" in word)
+                overlap = int(metrics["overlapProbes"])
+                self.assertGreater(overlap,0)
+                self.assertEqual(int(metrics["terrainOnlyProbes"]),0)
+                self.assertEqual(int(metrics["roadOnlyProbes"]),0)
+                self.assertEqual(int(metrics["terrainHigherProbes"]),overlap if base>road else 0)
+                self.assertEqual(int(metrics["roadHigherProbes"]),overlap if road>base else 0)
+                self.assertEqual(int(metrics["coincidentProbes"]),overlap if base==road else 0)
+                self.assertAlmostEqual(float(metrics["maxLayerSeparation"]),abs(base-road))
         result = self.run_case(payload(
             cell(0,0,base_width=32,road_offset=32),
             cell(1,0,base_width=32,road_offset=32)),0,"PASS")
         self.assertIn("missingProbes=0",result)
+        metrics = dict(word.split("=",1) for word in result.split() if "=" in word)
+        self.assertGreater(int(metrics["terrainOnlyProbes"]),0)
+        self.assertGreater(int(metrics["roadOnlyProbes"]),0)
+        self.assertEqual(int(metrics["overlapProbes"]),0)
 
     def test_layer_header_bounds(self):
         good=payload(cell(0,0),cell(1,0))
