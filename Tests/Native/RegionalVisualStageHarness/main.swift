@@ -153,3 +153,92 @@ for edge in layout.edges{
     reject{_=try S.compareSeam(edge,lower:conflict,upper:b)}
 }
 print("REGIONAL_FRAME_LAYOUT PASS cardinalPairs=\(layouts)")
+
+
+// Exercise the same preflight used by the compact catalog before any IO.
+// Distinct old/new residency generations are never joined across a gap.
+typealias Transition=V15RegionalCandidateCatalog.TransitionLayout
+typealias Catalog=V15RegionalCandidateCatalog
+let protected=Catalog.inheritedKeys
+check(protected.count==110,"all inherited primary cells protected")
+let left=S.Key(x:-1,z:-8),right=S.Key(x:0,z:-8)
+let below=S.Key(x:-1,z:-7),diagonal=S.Key(x:0,z:-7)
+let across=try Transition(old:[left,below],next:[right,diagonal],primary:protected)
+check(across.shared.isEmpty && across.departing==Set([left,below]) &&
+      across.arriving==Set([right,diagonal]) && across.requiresBridge,
+      "old/new residency partition")
+check(across.bridgeEdges.count==2,"all bridge edges included")
+for edge in across.bridgeEdges{
+    check(edge.axis == .x && edge.lower.x == -1 && edge.upper.x==0 &&
+          edge.lower.z==edge.upper.z,"canonical cross-sector edge")
+}
+let backwards=try Transition(old:[diagonal,right],next:[below,left],primary:protected)
+check(backwards.bridgeEdges==across.bridgeEdges,"reverse route identical bridge topology")
+let overlapping=try Transition(old:[left,right],next:[right,diagonal],primary:protected)
+check(overlapping.shared==Set([right]) && overlapping.departing==Set([left]) &&
+      overlapping.arriving==Set([diagonal]) && !overlapping.requiresBridge &&
+      overlapping.bridgeEdges.isEmpty,"shared identity instead of manufactured bridge")
+let identical=try Transition(old:[left],next:[left],primary:protected)
+check(identical.shared==Set([left]) && identical.departing.isEmpty &&
+      identical.arriving.isEmpty,"idempotent residency")
+reject{_=try Transition(old:[left],next:[diagonal],primary:protected)}
+reject{_=try Transition(old:[left,left],next:[right],primary:protected)}
+reject{_=try Transition(old:[left],next:[right,right],primary:protected)}
+reject{_=try Transition(old:[],next:[right],primary:protected)}
+reject{_=try Transition(old:[left],next:[],primary:protected)}
+reject{_=try Transition(old:[.init(x:0,z:0)],next:[right],primary:protected)}
+reject{_=try Transition(old:[left],next:[right],primary:protected.union([right]))}
+reject{_=try Transition(old:[left,diagonal],next:[right],primary:protected)}
+var bridgeCases=0
+for x in -24..<24{
+    for z in -24..<24{
+        let a=S.Key(x:x,z:z)
+        guard !protected.contains(a) else{continue}
+        for b in [S.Key(x:x+1,z:z),S.Key(x:x,z:z+1)] where b.valid && !protected.contains(b){
+            let p=try Transition(old:[a],next:[b],primary:protected)
+            let q=try Transition(old:[b],next:[a],primary:protected)
+            check(p.requiresBridge && q.requiresBridge &&
+                  p.bridgeEdges==q.bridgeEdges && p.bridgeEdges.count==1,
+                  "bidirectional canonical adjacent edge")
+            check(p.bridgeEdges[0].lower==a && p.bridgeEdges[0].upper==b,
+                  "signed coordinate orientation")
+            bridgeCases+=1
+        }
+    }
+}
+// Actual triangle topology (not merely a list of matching samples) is
+// required by the catalog's connected stage.
+func fullTile(_ key:S.Key,height:Float=20)->V15RegionalTerrainPack.Cell{
+    .init(key:key,inherited:false,sourceTileSHA256:digest,
+        vertices:[.init(0,height,0),.init(64,height,0),
+                  .init(0,height,64),.init(64,height,64)],
+        indices:[0,3,1,0,2,3])
+}
+let pairLayout=try S.FrameLayout(keys:[left,right],primaryKeys:protected)
+let seamProof=try Catalog.checkedSeams(layout:pairLayout,cells:[
+    left:fullTile(left),right:fullTile(right)
+])
+check(seamProof.count==1 && seamProof[0].comparison.fullyConnected &&
+      seamProof[0].comparison.sharedMeters==64,"full indexed edge")
+reject{_=try Catalog.checkedSeams(layout:pairLayout,cells:[left:fullTile(left)])}
+reject{_=try Catalog.checkedSeams(layout:pairLayout,cells:[
+    left:fullTile(left),right:fullTile(left)
+])}
+reject{_=try Catalog.checkedSeams(layout:pairLayout,cells:[
+    left:fullTile(left),right:fullTile(right,height:21)
+])}
+let gap=V15RegionalTerrainPack.Cell(key:right,inherited:false,sourceTileSHA256:digest,
+    vertices:[.init(0,20,0),.init(64,20,0),.init(0,20,32),.init(64,20,32)],
+    indices:[0,3,1,0,2,3])
+reject{_=try Catalog.checkedSeams(layout:pairLayout,cells:[left:fullTile(left),right:gap])}
+let subdivided=V15RegionalTerrainPack.Cell(key:right,inherited:false,sourceTileSHA256:digest,
+    vertices:[.init(0,20,0),.init(64,20,0),.init(0,20,32),.init(64,20,32),
+              .init(0,20,64),.init(64,20,64)],
+    indices:[0,3,1,0,2,3,2,5,3,2,4,5])
+reject{_=try Catalog.checkedSeams(layout:pairLayout,cells:[left:fullTile(left),right:subdivided])}
+let square=try S.FrameLayout(keys:[left,right,below,diagonal],primaryKeys:protected)
+let all=try Catalog.checkedSeams(layout:square,cells:Dictionary(uniqueKeysWithValues:
+    [left,right,below,diagonal].map{($0,fullTile($0))}))
+check(all.count==4 && all.allSatisfy{$0.comparison.fullyConnected},
+      "four-cell actual topology")
+print("V15_REGIONAL_TRANSITION_PREFLIGHT PASS adjacentPairs=\(bridgeCases) old-new identity, exact indexed seam, primary exclusion and gap rejection")
