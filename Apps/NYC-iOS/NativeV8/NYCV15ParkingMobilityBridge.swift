@@ -85,9 +85,20 @@ enum V15ParkingMobilityBridge {
     /// retire the external controller and inhibit persistence until restore.
     /// No automatic replacement or stale-world pedestrian pose is invented.
     static func invalidate(registry:inout V15ParkingRegistry,mobility:inout V10MobilityState){
+        // Parking retirement is scoped to the exact registry lease.
+        // An unrelated rail cabin owner shares the same mobility state
+        // but must not be retired by a parking-only invalidation.
+        let lease=registry.activeLease
+        let instance=lease.flatMap { value in
+            registry.display.first { $0.id==value.slotID }?.generation
+        }
         registry.invalidateWorld()
-        if let owner=mobility.externalOwner{_ = mobility.retireExternal(owner)}
-        else{mobility.release()}
+        if let owner=mobility.externalOwner {
+            if let lease,owner.slotID==lease.slotID,owner.epoch==lease.epoch,
+               owner.serial==lease.serial,owner.instanceGeneration==instance {
+                _ = mobility.retireExternal(owner)
+            }
+        } else { mobility.release() }
     }
 }
 
