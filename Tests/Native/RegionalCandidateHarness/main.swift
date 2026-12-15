@@ -216,7 +216,10 @@ func independentTerrain(_ cell:Stage.Result)throws->Data{
             throw Failure.inventory
         }
         let a=source.vertices[Int(ia)],b=source.vertices[Int(ib)],c=source.vertices[Int(ic)]
-        let u=b-a,v=c-a
+        let wa=SIMD3(a.x+ox,a.y,a.z+oz)
+        let wb=SIMD3(b.x+ox,b.y,b.z+oz)
+        let wc=SIMD3(c.x+ox,c.y,c.z+oz)
+        let u=wb-wa,v=wc-wa
         let det=Double(u.x)*Double(v.z)-Double(u.z)*Double(v.x)
         guard det < -1e-9 else{throw Failure.inventory}
         for j in 0..<3{
