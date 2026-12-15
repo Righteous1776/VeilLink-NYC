@@ -163,3 +163,58 @@ if let (x,y)=noncross{
     check(sample.completeTerrainEdges && sample.seams.count==1,"same-sector parity")
     print("V15_REGIONAL_CANDIDATE_SAME_SECTOR PASS triangles=\(sample.visual.triangleCount)")
 }
+
+
+// Reconstruct native-contact candidate bytes directly from the very
+// indexed pages already staged for rendering. Independently expand the
+// visual ABI to verify selection, ordering and Float32 world translation.
+typealias Contact=V15RegionalContactGeometry
+func independentContact(_ cell:Stage.Result,table:[V11MaterialDescriptor])throws->Data{
+    var result=Data()
+    for page in cell.road{
+        let original=page.expand().positions
+        try page.materials.withUnsafeBytes{m in
+            try original.withUnsafeBytes{raw in
+                for i in 0..<page.triangles{
+                    let id=Int(UInt16(littleEndian:m.loadUnaligned(fromByteOffset:i*2,as:UInt16.self)))
+                    guard table.indices.contains(id) else{throw Failure.inventory}
+                    if table[id].family=="curb"{continue}
+                    for j in 0..<3{
+                        let at=i*48+j*16
+                        for axis in 0..<3{
+                            let bits=UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:at+axis*4,as:UInt32.self))
+                            let value=Float(bitPattern:bits)
+                            var word=(axis==0 ? (value+Float(cell.key.x)*64).bitPattern :
+                                      axis==2 ? (value+Float(cell.key.z)*64).bitPattern : bits).littleEndian
+                            withUnsafeBytes(of:&word){result.append(contentsOf:$0)}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return result
+}
+var contactCount=0,roadCount=0,walkCount=0,curbCount=0,maxReservation=0
+for cell in merged.visual.cells{
+    guard let s=sector(cell.key),let reader=catalog.roads[s] else{throw Failure.missing}
+    let required=try Contact.reservation(cell.roadReceipt)
+    reject("contact budget one byte below admission"){
+        _=try reader.deriveContactCandidate(cell.key,budget:required-1)
+    }
+    guard let derived=try reader.deriveContactCandidate(cell.key,budget:required)
+    else{throw Failure.missing}
+    let independent=try independentContact(cell,table:reader.materialTable)
+    check(derived.receipt==cell.roadReceipt && derived.contact==independent,
+          "exact render-contact candidate parity")
+    check(derived.contactTriangles==cell.roadReceipt.contactCandidates &&
+          derived.contact.count==derived.contactTriangles*36 &&
+          derived.contactTriangles+derived.curbTriangles==cell.roadReceipt.triangles,
+          "original contact and non-contact partition")
+    check(!derived.canInstallNativeContact,"candidate cannot authorize native installation")
+    contactCount+=derived.contactTriangles
+    roadCount+=derived.roadTriangles;walkCount+=derived.sidewalkTriangles
+    curbCount+=derived.curbTriangles;maxReservation=max(maxReservation,required)
+}
+check(contactCount>0 && contactCount==roadCount+walkCount,"real road contact census")
+print("V15_REGIONAL_CONTACT_CANDIDATE PASS cells=\(merged.keys.count) contact=\(contactCount) road=\(roadCount) sidewalk=\(walkCount) curb=\(curbCount) maxReservation=\(maxReservation) originalWorldDigest=true nativeInstallation=false")
