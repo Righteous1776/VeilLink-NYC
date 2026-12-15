@@ -635,8 +635,8 @@ extension V15RegionalCandidateCatalog{
                 else{throw Invalid.identity}
                 let terrainCharge=try V15RegionalContactGeometry.terrainReservation(visual.terrain)
                 let roadCharge=try V15RegionalContactGeometry.reservation(visual.roadReceipt)
-                guard visual.terrain.sourceTileSHA256==visual.roadReceipt.terrainSHA256,
-                      visual.terrain.sourceTileSHA256==visual.foundationReceipt.terrainSHA256,
+                guard visual.terrain.key==key,
+                      visual.terrain.sourceTileSHA256==terrain.sourceTileDigest(key),
                       visual.terrain.triangleCount+visual.roadReceipt.contactCandidates<=131072
                 else{throw Invalid.identity}
                 guard let obstacleCharge=try foundations.obstacleRequestReservation(for:key) else{
@@ -655,7 +655,7 @@ extension V15RegionalCandidateCatalog{
                 else{throw Invalid.budget}
                 peak=max(peak,reserved+censusCharge+terrainCharge+roadCharge+obstacleCharge)
                 let terrain=try V15RegionalContactGeometry.projectTerrain(visual.terrain)
-                guard terrain.key==key,terrain.sourceTileSHA256==visual.roadReceipt.terrainSHA256,
+                guard terrain.key==key,terrain.sourceTileSHA256==visual.terrain.sourceTileSHA256,
                       terrain.triangles+visual.roadReceipt.contactCandidates<=131072 else{
                     throw Invalid.identity
                 }

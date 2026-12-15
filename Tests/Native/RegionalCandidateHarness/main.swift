@@ -259,7 +259,9 @@ check(contactBatch.visualKeys==merged.keys && contactBatch.cells.count==merged.k
 check(contactBatch.retainedBytes==contactBatch.cells.reduce(0){$0+$1.retainedBytes} &&
       contactBatch.cells.allSatisfy({$0.stagingReservation==$0.terrainReservation+$0.roadReservation+$0.obstacleReservation &&
           $0.terrain.contact.count==$0.terrain.triangles*36 &&
-          $0.terrain.sourceTileSHA256==$0.road.receipt.terrainSHA256 &&
+          $0.terrain.sourceTileSHA256==catalog.terrain.sourceTileDigest($0.key) &&
+          $0.road.receipt.terrainSHA256==catalog.terrain.meshDigest($0.key) &&
+          $0.obstacles.receipt.terrainSHA256==catalog.terrain.meshDigest($0.key) &&
           $0.retainedBytes<=$0.stagingReservation}) &&
       contactBatch.reservedBytes >= (merged.totalVisualStagingBytes +
           contactBatch.retainedBytes + contactBatch.censusWorkspaceBytes) &&

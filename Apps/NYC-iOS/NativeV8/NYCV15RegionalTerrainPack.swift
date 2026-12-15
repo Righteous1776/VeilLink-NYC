@@ -177,6 +177,8 @@ final class V15RegionalTerrainPack {
     deinit{try? file.close()}
     /// Geometry ancestry only; never an authorization to install collision.
     func meshDigest(_ key:Key)->String?{rows[key]?.sha256}
+    /// Original source-tile ancestry is distinct from the derived mesh payload digest.
+    func sourceTileDigest(_ key:Key)->String?{rows[key]?.sourceTileSHA256}
     func contains(_ key:Key)->Bool{rows[key] != nil}
     private func request(_ row:Row)->Int{
         row.requestBytes+(storage.isPacked ? V15RegionalPageStorage.workspace(row.bytes):0)
