@@ -201,13 +201,17 @@ final class NYCV10UITests:XCTestCase {
                 return pair.count==2 ? (String(pair[0]),String(pair[1])):nil
             })
         }
-        func requireCheckpoint(room:String,after previousSession:String?=nil,restored:Bool=false){
+        func requireCheckpoint(room:String,after previousSession:String?=nil,restored:Bool=false,view:String?=nil){
             let predicate=NSPredicate{_,_ in
                 let value=fields()
                 return value["proof"]=="1" && value["checkpoint"]=="1" && value["checkpointRoom"]==room &&
                     value["proofEpoch"]==value["epoch"] && value["checkpointFrame"] != "none" &&
                     (previousSession.map{value["session"] != $0} ?? true) &&
-                    (!restored || value["restored"]=="1")
+                    (!restored || value["restored"]=="1") &&
+                    (view.map{value["checkpointView"]==$0} ?? true) &&
+                    value["checkpointX"].flatMap(Double.init)?.isFinite==true &&
+                    value["checkpointZ"].flatMap(Double.init)?.isFinite==true &&
+                    value["checkpointHeading"].flatMap(Double.init)?.isFinite==true
             }
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100),.completed,"Readback-qualified domain "+room+"; last evidence: "+(evidence.exists ? evidence.label:"absent"))
         }
@@ -233,6 +237,29 @@ final class NYCV10UITests:XCTestCase {
             return interact.isHittable
         }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:outdoor,object:nil)],timeout:25),.completed,app.debugDescription)
+        // Exercise the actual touch camera, and require the same mode in
+        // each readback-qualified checkpoint across the scene handoff.
+        let camera=app.buttons["nyc.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout:10))
+        if camera.value as? String != "1P"{camera.tap()}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
+            camera.value as? String=="1P"
+        },object:nil)],timeout:12),.completed)
+        requireCheckpoint(room:"outdoor",view:"1P")
+        let exterior=fields()
+        func requireAnchor(_ value:[String:String],_ label:String){
+            guard let x=exterior["checkpointX"].flatMap(Double.init),
+                  let z=exterior["checkpointZ"].flatMap(Double.init),
+                  let actualX=value["checkpointX"].flatMap(Double.init),
+                  let actualZ=value["checkpointZ"].flatMap(Double.init),
+                  let heading=exterior["checkpointHeading"].flatMap(Double.init),
+                  let actualHeading=value["checkpointHeading"].flatMap(Double.init)
+            else{XCTFail("Missing real checkpoint coordinates: "+label);return}
+            XCTAssertLessThanOrEqual(hypot(actualX-x,actualZ-z),0.10,label+" outdoor anchor")
+            let delta=atan2(sin(actualHeading-heading),cos(actualHeading-heading))
+            XCTAssertLessThanOrEqual(abs(delta),0.10,label+" camera/body heading")
+            XCTAssertEqual(value["checkpointView"],"1P",label+" perspective")
+        }
         interact.tap()
         let indoor=NSPredicate{_,_ in room.exists && room.label=="CITY PAVILION" && interact.label=="Return outdoors"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
@@ -241,7 +268,8 @@ final class NYCV10UITests:XCTestCase {
         let pavilionMap=app.descendants(matching:.any)["nyc.interior.map"]
         XCTAssertTrue(pavilionMap.exists)
         // Wait for an actual indoor disk readback, not a previous outdoor save.
-        requireCheckpoint(room:"0")
+        requireCheckpoint(room:"0",view:"1P")
+        requireAnchor(fields(),"Entered pavilion")
         guard let previousSession=fields()["session"] else{XCTFail("Missing indoor owner identity");return}
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.isHittable);settings.tap()
@@ -249,7 +277,8 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(resume.waitForExistence(timeout:8));XCTAssertTrue(resume.isEnabled);resume.tap()
         // The old owner must retire; the new owner must restore native motion
         // and the indoor state, then produce a new qualified GPU+disk receipt.
-        requireCheckpoint(room:"0",after:previousSession,restored:true)
+        requireCheckpoint(room:"0",after:previousSession,restored:true,view:"1P")
+        requireAnchor(fields(),"Restored pavilion")
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:20),.completed,"Restored indoor GPU receipt did not publish")
         XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
         interact.tap()
@@ -258,8 +287,10 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(app.buttons["nyc.mode.sedan"].isEnabled)
         XCTAssertFalse(pavilionMap.exists)
         XCTAssertTrue(app.buttons["nyc.map.minimap"].exists)
-        requireCheckpoint(room:"outdoor")
-        let attachment=XCTAttachment(string:evidence.label)
+        requireCheckpoint(room:"outdoor",view:"1P")
+        requireAnchor(fields(),"Returned outdoors")
+        XCTAssertEqual(camera.value as? String,"1P")
+        let attachment=XCTAttachment(string:"before="+String(describing:exterior)+"\nreturn="+evidence.label)
         attachment.name="Pavilion entry, readback, new-owner indoor restore and outdoor readback"
         attachment.lifetime = .keepAlways;add(attachment)
     }

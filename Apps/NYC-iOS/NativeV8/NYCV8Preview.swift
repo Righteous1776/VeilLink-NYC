@@ -261,10 +261,16 @@ final class NYCV8PreviewModel: ObservableObject {
         let saved=proof ? recoveryRecord(epoch:snapshot.epoch):nil
         let checkpointRoom=saved.map{$0.state.interior.map{String($0.room.rawValue)} ?? "outdoor"} ?? "none"
         let checkpointFrame=saved.map{String($0.frameID)} ?? "none"
+        // Readback of the actual stored world anchor and view mode. No
+        // observer mutation, QA teleport or synthetic checkpoint.
+        let checkpointX=saved.map{String($0.state.observer.x)} ?? "none"
+        let checkpointZ=saved.map{String($0.state.observer.z)} ?? "none"
+        let checkpointView=saved.map{$0.state.firstPerson ? "1P":"3P"} ?? "none"
+        let checkpointHeading=saved.map{String($0.state.heading)} ?? "none"
         let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
         let freeze=snapshot.pendingFreezeEpoch.map{String($0)} ?? "none"
         let proofEpoch=snapshot.renderProofEpoch.map{String($0)} ?? "none"
-        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
+        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) checkpointX=\(checkpointX) checkpointZ=\(checkpointZ) checkpointView=\(checkpointView) checkpointHeading=\(checkpointHeading) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
         if qaEvidence != value{qaEvidence=value}
     }
     func exportData() throws -> Data {
