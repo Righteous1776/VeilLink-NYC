@@ -371,6 +371,65 @@ final class NYCV8PreviewModel: ObservableObject {
         mobilityDeadline.clear()
         return owner
     }
+    // Rail ownership and pose must commit on the existing simulation lane.
+    // The caller supplies the authoritative player pose and current train
+    // evidence. These entrypoints are inactive until a qualified native
+    // main-world producer calls them; the rail lab cannot use them.
+    func claimRailPassenger(binding:inout V15RailPlayerBinding,pose:inout V15RailPlayerPose,
+                            destination:V15RailPoint,scope:V15RailPlayerScope,
+                            service:V15RailWorldServiceFrame,portal:V15RailCabinPortal,
+                            evidence:V15RailCabinAccessEvidence,
+                            generation:UInt64)throws->V15ExternalMobilityOwner {
+        lock.lock();defer{lock.unlock()}
+        let available = !interiorOccupied && !passengerOccupied && !passengerTransaction &&
+            passengerRequest==nil && interiorRequest==nil && interiorProbeRequest==nil
+        let owner=try V15RailPlayerBridge.board(binding:&binding,mobility:&mobility,pose:&pose,
+            destination:destination,scope:scope,service:service,portal:portal,evidence:evidence,
+            expectedMobilityGeneration:generation,ownerAvailable:available)
+        mobilityDeadline.clear()
+        return owner
+    }
+
+    func moveRailPassenger(binding:inout V15RailPlayerBinding,pose:inout V15RailPlayerPose,
+                           destination:V15RailPoint,localView:V15RailCabinView?,
+                           scope:V15RailPlayerScope,service:V15RailWorldServiceFrame,
+                           envelope:V15RailCabinWalkEnvelope,receipt:V15RailCabinWalkReceipt,
+                           contact:(V15RailPoint)->Bool)throws {
+        lock.lock();defer{lock.unlock()}
+        let now=ProcessInfo.processInfo.systemUptime
+        do {
+            try V15RailPlayerBridge.walk(binding:&binding,mobility:&mobility,pose:&pose,
+                destination:destination,localView:localView,scope:scope,service:service,
+                envelope:envelope,receipt:receipt,now:now,contact:contact)
+        } catch {
+            _=V15RailPlayerBridge.suspend(binding:binding,mobility:&mobility,now:now)
+            throw error
+        }
+    }
+
+    func returnRailPassenger(binding:inout V15RailPlayerBinding,pose:inout V15RailPlayerPose,
+                             destination:V15RailPoint,scope:V15RailPlayerScope,
+                             service:V15RailWorldServiceFrame,portal:V15RailCabinPortal,
+                             evidence:V15RailCabinAccessEvidence)throws {
+        lock.lock();defer{lock.unlock()}
+        try V15RailPlayerBridge.exit(binding:&binding,mobility:&mobility,pose:&pose,
+            destination:destination,scope:scope,service:service,portal:portal,evidence:evidence)
+    }
+
+    func suspendRailPassenger(binding:V15RailPlayerBinding){
+        lock.lock();defer{lock.unlock()}
+        _=V15RailPlayerBridge.suspend(binding:binding,mobility:&mobility,
+            now:ProcessInfo.processInfo.systemUptime)
+    }
+
+    func retireRailPassenger(binding:inout V15RailPlayerBinding){
+        lock.lock();defer{lock.unlock()}
+        if V15RailPlayerBridge.retire(binding:&binding,mobility:&mobility){
+            passengerRequest=nil;interiorRequest=nil;interiorProbeRequest=nil
+            mobilityDeadline.clear()
+        }
+    }
+
     /// Owner-lane readiness and input read are one locked transaction.
     /// UI resume cannot independently reopen the scene barrier.
     func fixedSceneAxes(owner:V15ExternalMobilityOwner,ready:Bool,now:Double)->V15ExternalInputAxes{
