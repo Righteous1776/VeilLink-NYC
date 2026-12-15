@@ -222,9 +222,78 @@ struct V15TransitRouteGeometry {
         case rejected(Rejection)
     }
 
+    /// Bounded spatial acceleration of the exact existing geometric
+    /// search. Every segment whose projection could be within maximumOffset
+    /// appears in the point's bucket or in the global fallback list.
+    private struct ProjectionIndex {
+        struct Cell: Hashable {
+            let x:Int
+            let z:Int
+
+            init(_ point:SIMD2<Double>) {
+                x=Int(floor(point.x/64))
+                z=Int(floor(point.y/64))
+            }
+            init(x:Int,z:Int){self.x=x;self.z=z}
+        }
+
+        static let maximumReferences=65_536
+        static let maximumCellsPerSegment=128
+        let buckets:[Cell:[Int]]
+        let global:[Int]
+        let segmentCount:Int
+
+        init(_ segments:[Segment]) {
+            var buckets=[Cell:[Int]]()
+            var global=[Int]()
+            var references=0
+            let pad=V15TransitRouteGeometry.maximumOffset+1e-6
+            for (ordinal,row) in segments.enumerated() {
+                let lo=Cell(SIMD2(min(row.start.x,row.end.x)-pad,min(row.start.y,row.end.y)-pad))
+                let hi=Cell(SIMD2(max(row.start.x,row.end.x)+pad,max(row.start.y,row.end.y)+pad))
+                let cells=(hi.x-lo.x+1)*(hi.z-lo.z+1)
+                // Long or very diagonal segments are still searched exactly,
+                // but they cannot expand the hash table without bound.
+                if cells>Self.maximumCellsPerSegment ||
+                    cells>Self.maximumReferences-references {
+                    global.append(ordinal)
+                    continue
+                }
+                for x in lo.x...hi.x {
+                    for z in lo.z...hi.z {
+                        buckets[Cell(x:x,z:z),default:[]].append(ordinal)
+                    }
+                }
+                references+=cells
+            }
+            self.buckets=buckets
+            self.global=global
+            segmentCount=segments.count
+        }
+
+        func candidates(_ point:SIMD2<Double>)->[Int] {
+            let local=buckets[Cell(point)] ?? []
+            if global.isEmpty{return local}
+            if local.isEmpty{return global}
+            // Both lists contain increasing, disjoint source ordinals.
+            // Preserve source ordering for deterministic exact ties.
+            var result=[Int]()
+            result.reserveCapacity(local.count+global.count)
+            var i=0,j=0
+            while i<local.count && j<global.count {
+                if local[i]<global[j]{result.append(local[i]);i+=1}
+                else{result.append(global[j]);j+=1}
+            }
+            if i<local.count{result.append(contentsOf:local[i...])}
+            if j<global.count{result.append(contentsOf:global[j...])}
+            return result
+        }
+    }
+
     let leg: V15JourneyLeg
     let segments: [Segment]
     let total: Double
+    private let projectionIndex:ProjectionIndex
 
     init?(_ leg: V15JourneyLeg) {
         guard (2...Self.maximumPoints).contains(leg.points.count),
@@ -255,6 +324,7 @@ struct V15TransitRouteGeometry {
         self.leg=leg
         segments=rows
         total=meters
+        projectionIndex=ProjectionIndex(rows)
     }
 
     private func projection(_ p: SIMD2<Double>, _ segment: Segment,
@@ -294,6 +364,11 @@ struct V15TransitRouteGeometry {
     }
 
     func locate(_ vehicle: V15TransitVehicle) -> Match {
+        locate(vehicle,indexed:true)
+    }
+
+    // Test-visible reference path; production uses the bounded index.
+    func locate(_ vehicle: V15TransitVehicle,indexed:Bool) -> Match {
         guard vehicle.valid else { return .rejected(.invalidVehicle) }
         guard vehicle.matches(leg) else { return .rejected(.wrongDirection) }
 
@@ -317,9 +392,11 @@ struct V15TransitRouteGeometry {
 
         let forward: SIMD2<Double>? = vehicle.speed>=0.5 ?
             SIMD2(sin(vehicle.heading),-cos(vehicle.heading)):nil
+        let ordinals=indexed ? projectionIndex.candidates(vehicle.position):Array(segments.indices)
         var nearby=[Projection]()
-        nearby.reserveCapacity(min(segments.count,64))
-        for segment in segments {
+        nearby.reserveCapacity(min(ordinals.count,64))
+        for ordinal in ordinals {
+            let segment=segments[ordinal]
             let sample=projection(vehicle.position,segment,forward:forward)
             if sample.valid && sample.offset<=Self.maximumOffset {
                 nearby.append(sample)
