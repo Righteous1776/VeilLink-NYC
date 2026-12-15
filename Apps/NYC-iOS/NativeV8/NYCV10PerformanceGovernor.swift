@@ -30,6 +30,26 @@ struct V13PerformanceSettings:Codable,Equatable {
     static var selected:Self{decode(UserDefaults.standard.data(forKey:key))}
     func save(){if valid,let data=try? JSONEncoder().encode(self){UserDefaults.standard.set(data,forKey:Self.key)}}
 }
+/// Hardware capability evidence, never a device-model allowlist. The
+/// current runtime still qualifies only 30/60 Hz: a 120 Hz screen is not
+/// proof of sustainable 120 Hz rendering. No quality setting is derived
+/// from these values.
+struct V15DeviceCapabilities:Codable,Equatable {
+    let displayMaximumFPS:Int
+    let physicalMemory:UInt64
+    let maximumBufferBytes:UInt64
+    let apple6OrLater,apple7OrLater:Bool
+
+    var valid:Bool {
+        (1...240).contains(displayMaximumFPS) && physicalMemory>0 &&
+        maximumBufferBytes>0 && (!apple7OrLater || apple6OrLater)
+    }
+    var permitsSixty:Bool {valid && displayMaximumFPS>=60}
+    var permitsExpandedCache:Bool {valid && physicalMemory>=5*1024*1_048_576}
+    var displaySupports120:Bool {valid && displayMaximumFPS>=120}
+    var qualifiedCadenceCeiling:Int {permitsSixty ? 60:30}
+}
+
 // Safety overrides are independent of preference. A sustained fair state
 // limits work before serious; serious/critical enforce a cooldown.
 struct V13LoadPolicy {
@@ -40,13 +60,22 @@ struct V13LoadPolicy {
     }
     private var fairSince:Double?
     private var thermalHoldUntil:Double=0
+    private var lastTime:Double?
     mutating func decide(now:Double,thermal:Int,pressure:UInt32,headroom:UInt64,lowPower:Bool,settings:V13PerformanceSettings)->Decision{
+        guard now.isFinite,now>=0,(0...3).contains(thermal),
+              lastTime.map({now >= $0}) ?? true else {
+            // Invalid/regressed timing cannot grant a new promotion or
+            // end an existing safety hold.
+            return .init(ceiling:30,admissions:min(2,settings.maxAdmissions),
+                         expansion:false,reason:"invalidSample")
+        }
+        lastTime=now
         if thermal>=2{thermalHoldUntil=max(thermalHoldUntil,now+15)}
         if thermal==1{if fairSince==nil{fairSince=now}}else{fairSince=nil}
         let warm=thermal==1 && now-(fairSince ?? now)>=15
         let thermalLimited=thermal>=2 || now<thermalHoldUntil || warm
-        let memoryLimited=pressure>0 || (headroom>0 && headroom<384*1024*1024)
-        let reason=thermalLimited ? "thermal":memoryLimited ? "memory":lowPower ? "lowPower":settings.requestedFPS==30 ? "profile":"adaptive"
+        let memoryLimited=pressure>0 || headroom<384*1024*1024
+        let reason=thermalLimited ? "thermal":memoryLimited ? (headroom==0 ? "unknownHeadroom":"memory"):lowPower ? "lowPower":settings.requestedFPS==30 ? "profile":"adaptive"
         let limited=thermalLimited || memoryLimited || lowPower
         return .init(ceiling:limited ? 30:settings.requestedFPS,
             admissions:limited ? min(2,settings.maxAdmissions):settings.maxAdmissions,
@@ -98,6 +127,7 @@ final class V10FrameGovernor {
         let deferredFrames,retrySkippedTicks:UInt64?
         let renderScale,shadowSize:Int?
         let submitted,completed,backpressure:UInt64
+        let deviceCapabilities:V15DeviceCapabilities?
     }
     private let lock=NSLock()
     private var policy=V10FramePolicy()
@@ -106,10 +136,24 @@ final class V10FrameGovernor {
     private var generation:UInt64=0
     private var effectiveFPS=30
     private var preferences:V13PerformanceSettings
+    private var deviceCapabilities:V15DeviceCapabilities?
     private var limitReason="startup",ioAdmissions=4
     private var deferredFrames:UInt64=0,retrySkippedTicks:UInt64=0
     private var submitted:UInt64=0,completed:UInt64=0,backpressure:UInt64=0
     init(settings:V13PerformanceSettings = .init()){preferences=settings.valid ? settings:.init()}
+    /// Main-thread display observation may change on external display or
+    /// window reattachment. Invalidate previous GPU timing generation,
+    /// without touching persistent visual preferences.
+    func setDeviceCapabilities(_ value:V15DeviceCapabilities){
+        lock.lock();defer{lock.unlock()}
+        guard deviceCapabilities != value else{return}
+        deviceCapabilities=value
+        policy.reset();promotionAllowed=false;effectiveFPS=30;generation &+= 1
+        limitReason=value.valid ? "deviceCapabilityChange":"invalidDeviceCapability"
+    }
+    func capabilities()->V15DeviceCapabilities?{
+        lock.lock();defer{lock.unlock()};return deviceCapabilities
+    }
     func settings()->V13PerformanceSettings{lock.lock();defer{lock.unlock()};return preferences}
     func setSettings(_ value:V13PerformanceSettings){
         lock.lock();defer{lock.unlock()}
@@ -118,15 +162,17 @@ final class V10FrameGovernor {
     }
     func deferFrame(){
         lock.lock();defer{lock.unlock()}
-        deferredFrames &+= 1;policy.reset();promotionAllowed=false;generation &+= 1
+        deferredFrames &+= 1;policy.reset();promotionAllowed=false;generation &+= 1;effectiveFPS=30
     }
     func skipRetryTick(){lock.lock();defer{lock.unlock()};retrySkippedTicks &+= 1}
     // Render owner applies constraints before setting the MTKView cadence.
     // Older completion evidence cannot promote a new constraint generation.
     func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool,reason:String="adaptive",admissions:Int=4)->Cadence{
         lock.lock();defer{lock.unlock()}
-        let allowed=canPromote && thermal<2 && pressure==0 && !lowPower && preferences.requestedFPS==60
-        limitReason=reason;ioAdmissions=max(2,min(6,admissions))
+        let displayAllows=deviceCapabilities?.permitsSixty ?? true
+        let allowed=canPromote && displayAllows && (0...1).contains(thermal) && pressure==0 && !lowPower && preferences.requestedFPS==60
+        limitReason=reason=="adaptive" && !displayAllows ? "displayCapability":reason
+        ioAdmissions=max(2,min(6,admissions))
         if allowed != promotionAllowed{
             promotionAllowed=allowed;generation &+= 1;policy.reset()
         }
@@ -140,7 +186,7 @@ final class V10FrameGovernor {
         lock.lock();defer{lock.unlock()}
         completed &+= 1
         if let evidence,evidence != generation{return}
-        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (evidence==nil || promotionAllowed),promotionFrames:preferences.promotionFrames)
+        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (deviceCapabilities?.permitsSixty ?? true) && (evidence==nil || promotionAllowed),promotionFrames:preferences.promotionFrames)
     }
     func resetCadence(){
         lock.lock();defer{lock.unlock()}
@@ -148,7 +194,7 @@ final class V10FrameGovernor {
     }
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
-        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,profile:preferences.profile.rawValue,requestedFPS:preferences.requestedFPS,limitReason:limitReason,ioAdmissions:ioAdmissions,deferredFrames:deferredFrames,retrySkippedTicks:retrySkippedTicks,renderScale:preferences.renderScale,shadowSize:preferences.shadowSize,submitted:submitted,completed:completed,backpressure:backpressure)
+        return .init(targetFPS:effectiveFPS,adaptiveFPS:policy.fps,profile:preferences.profile.rawValue,requestedFPS:preferences.requestedFPS,limitReason:limitReason,ioAdmissions:ioAdmissions,deferredFrames:deferredFrames,retrySkippedTicks:retrySkippedTicks,renderScale:preferences.renderScale,shadowSize:preferences.shadowSize,submitted:submitted,completed:completed,backpressure:backpressure,deviceCapabilities:deviceCapabilities)
     }
 }
 
@@ -156,8 +202,13 @@ final class V10FrameGovernor {
 struct V10MemoryPolicy {
     private(set) var expanded=false
     private var goodSince:Double?
+    private var lastTime:Double?
     mutating func update(now:Double,headroom:UInt64,physical:UInt64,pressure:UInt32,allowExpansion:Bool)->Bool {
         let mib:UInt64=1_048_576
+        guard now.isFinite,now>=0,lastTime.map({now >= $0}) ?? true else{
+            expanded=false;goodSince=nil;return false
+        }
+        lastTime=now
         if !allowExpansion || physical<5*1024*mib || pressure>0 || headroom==0 || headroom<384*mib {
             expanded=false;goodSince=nil;return expanded
         }
