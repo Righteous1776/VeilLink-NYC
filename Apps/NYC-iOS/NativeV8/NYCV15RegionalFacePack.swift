@@ -310,8 +310,8 @@ enum V15RegionalContactGeometry{
         else{throw Invalid.extent}
         // Full ordered world digest stream, filtered contact output, one
         // decoded page and two bounded temporary projection streams.
-        let result=receipt.requestBytes+36*(receipt.triangles+receipt.contactCandidates)
-            +72*V15RegionalRoadPack.pageLimit+65536
+        let result=receipt.requestBytes + 36*(receipt.triangles+receipt.contactCandidates) +
+            72*V15RegionalRoadPack.pageLimit + 65536
         guard result<=maximumReservation else{throw Invalid.budget}
         return result
     }
