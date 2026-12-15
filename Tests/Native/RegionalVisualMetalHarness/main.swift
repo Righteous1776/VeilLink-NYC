@@ -111,16 +111,25 @@ c.usage=[.renderTarget];c.storageMode = .shared
 let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:size,height:size,mipmapped:false)
 d.usage=[.renderTarget];d.storageMode = .private
 guard let color=device.makeTexture(descriptor:c),let depthTexture=device.makeTexture(descriptor:d) else{throw LabError.allocation}
-var charged=0
-func upload(_ data:Data)throws->MTLBuffer{
-    guard !data.isEmpty,let buffer=data.withUnsafeBytes({p -> MTLBuffer? in
-        guard let address=p.baseAddress else{return nil}
-        return device.makeBuffer(bytes:address,length:p.count,options:.storageModeShared)
-    }),buffer.length==data.count else{throw LabError.allocation}
-    charged+=buffer.allocatedSize
-    guard charged<=96*1024*1024 else{throw LabError.budget}
-    return buffer
+// Explicit dependency injection: a type initializer cannot capture the
+// top-level guard binding of an executable's Metal device.
+final class UploadLedger{
+    let device:MTLDevice
+    let limit:Int
+    private(set) var charged=0
+    init(device:MTLDevice,limit:Int){self.device=device;self.limit=limit}
+    func upload(_ data:Data)throws->MTLBuffer{
+        guard !data.isEmpty,data.count<=limit-charged,
+              let buffer=data.withUnsafeBytes({p -> MTLBuffer? in
+            guard let address=p.baseAddress else{return nil}
+            return device.makeBuffer(bytes:address,length:p.count,options:.storageModeShared)
+        }),buffer.length==data.count else{throw LabError.allocation}
+        guard buffer.allocatedSize<=limit-charged else{throw LabError.budget}
+        charged+=buffer.allocatedSize
+        return buffer
+    }
 }
+let uploads=UploadLedger(device:device,limit:96*1024*1024)
 struct RoadPage{let vertex,index:MTLBuffer;let count:Int}
 struct GPUCell {
     let source:S.Result
@@ -128,15 +137,15 @@ struct GPUCell {
     let roads:[RoadPage]
     let foundationVertex:MTLBuffer
     let foundationIndex:MTLBuffer?
-    init(_ source:S.Result)throws{
+    init(_ source:S.Result,uploads:UploadLedger)throws{
         self.source=source
-        terrainVertex=try source.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
-        terrainIndex=try source.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+        terrainVertex=try source.terrain.vertices.withUnsafeBufferPointer{try uploads.upload(Data(buffer:$0))}
+        terrainIndex=try source.terrain.indices.withUnsafeBufferPointer{try uploads.upload(Data(buffer:$0))}
         roads=try source.road.map{p in
-            try RoadPage(vertex:upload(p.vertices),index:upload(p.indices),count:p.triangles*3)
+            try RoadPage(vertex:uploads.upload(p.vertices),index:uploads.upload(p.indices),count:p.triangles*3)
         }
-        foundationVertex=try upload(source.foundation.vertices)
-        foundationIndex=source.foundation.indices.isEmpty ? nil:try upload(source.foundation.indices)
+        foundationVertex=try uploads.upload(source.foundation.vertices)
+        foundationIndex=source.foundation.indices.isEmpty ? nil:try uploads.upload(source.foundation.indices)
     }
     var expected:[Int]{[source.terrain.triangleCount,source.roadReceipt.triangles,source.foundation.triangles]}
 }
@@ -256,10 +265,10 @@ func verify(_ cells:[GPUCell],layout:S.FrameLayout)throws->[Int]{
     require(merged.perCell.count==cells.count && merged.perCell.values.allSatisfy{$0>0},"combined frame covers every cell")
     return merged.rgb
 }
-let single=try GPUCell(staged)
+let single=try GPUCell(staged,uploads:uploads)
 let singleLayout=try S.FrameLayout(keys:[staged.key],primaryKeys:[])
 let singlePixels=try verify([single],layout:singleLayout)
-print("REGIONAL_VISUAL_METAL PASS sector=\(sector.rawValue) triangles=\(single.expected) pixels=\(singlePixels) retainedBytes=\(staged.retainedBytes) reservedBytes=\(staged.plan.totalReservation) allocatedGPUBytes=\(charged)")
+print("REGIONAL_VISUAL_METAL PASS sector=\(sector.rawValue) triangles=\(single.expected) pixels=\(singlePixels) retainedBytes=\(staged.retainedBytes) reservedBytes=\(staged.plan.totalReservation) allocatedGPUBytes=\(uploads.charged)")
 let sharedLayout=try S.FrameLayout(keys:next.keys,primaryKeys:[])
 for edge in sharedLayout.edges{
     guard let a=next.cells.first(where:{$0.key==edge.lower}),
@@ -268,6 +277,6 @@ for edge in sharedLayout.edges{
     print("REGIONAL_VISUAL_SEAM samples=\(report.matchedSamples) gaps=\(report.unmatchedSamples) unequal=\(report.unequalHeights) maxDelta=\(report.maximumHeightDelta)")
     require(report.unequalHeights==0,"retained common seam sample heights agree")
 }
-let shared=try next.cells.map{try GPUCell($0)}
+let shared=try next.cells.map{try GPUCell($0,uploads:uploads)}
 let sharedPixels=try verify(shared,layout:sharedLayout)
-print("REGIONAL_VISUAL_SHARED_METAL PASS cells=\(shared.count) triangles=\(next.triangleCount) pixels=\(sharedPixels) allocatedGPUBytes=\(charged)")
+print("REGIONAL_VISUAL_SHARED_METAL PASS cells=\(shared.count) triangles=\(next.triangleCount) pixels=\(sharedPixels) allocatedGPUBytes=\(uploads.charged)")
