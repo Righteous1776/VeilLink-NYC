@@ -13,6 +13,7 @@ struct V13VisitSample:Equatable {
     let mode:String
     let indoors:Bool
     var pavilionUsed:UInt32=0
+    var indoorDiscovery:V15IndoorDiscovery?=nil
     var gameStatus:V15GameStatusObservation?=nil
     var ground:Bool{!indoors && ["walk","sedan","bicycle","motorcycle"].contains(mode) && x.isFinite && z.isFinite && speed.isFinite && abs(x)<=1e6 && abs(z)<=1e6}
 }
@@ -47,11 +48,63 @@ struct V13Mission:Codable,Equatable {
     }
     var target:String{stops[stage]}
 }
+/// Fictional game-space discovery identity, not a real address or route.
+/// Only the completed authored interior frame produces an observation.
+struct V15IndoorDiscovery:Codable,Equatable,Hashable {
+    enum Kind:String,Codable,CaseIterable{case pavilion,market}
+    let kind:Kind
+    let id:String
+    static let pavilion=Self(kind:.pavilion,id:"pavilion")
+    static func market(_ id:String)->Self?{
+        let value=Self(kind:.market,id:id)
+        return value.valid ? value:nil
+    }
+    var valid:Bool{
+        switch kind{
+        case .pavilion:return id=="pavilion"
+        case .market:
+            guard id.utf8.count<=24 else{return false}
+            let fields=id.split(separator:"-",omittingEmptySubsequences:false)
+            guard fields.count==3,fields[0]=="market",
+                  let building=UInt32(fields[1]),building<=16777215,
+                  let face=UInt8(fields[2]),face<=3 else{return false}
+            // Canonical spelling prevents multiple IDs for the same
+            // authored entrance, including leading zeros and signs.
+            return id=="market-\(building)-\(face)"
+        }
+    }
+    static func observed(layout:Int?,directMarket:Bool,portal:String?,authored:Bool)->Self?{
+        guard authored,layout==15 else{return nil}
+        if directMarket{
+            guard let portal else{return nil}
+            return market(portal)
+        }
+        guard portal==nil else{return nil}
+        return pavilion
+    }
+}
+struct V15IndoorDiscoveryBook:Codable,Equatable {
+    static let capacity=256
+    private(set) var sites:[V15IndoorDiscovery]=[]
+    var valid:Bool{
+        sites.count<=Self.capacity && sites.allSatisfy(\.valid) &&
+            Set(sites).count==sites.count
+    }
+    var marketCount:Int{sites.filter{$0.kind == .market}.count}
+    var pavilionVisited:Bool{sites.contains(.pavilion)}
+    @discardableResult mutating func record(_ site:V15IndoorDiscovery)->Bool{
+        guard valid,site.valid,!sites.contains(site),sites.count<Self.capacity else{return false}
+        sites.append(site)
+        return true
+    }
+}
 struct V13PlayerProfile:Codable,Equatable {
     var schema=1
     var visited:[String]=[]
     var taxiCompleted=0,tourCompleted=0,photos=0,credits=0
     var pavilionActivities:UInt32=0
+    // Optional so schema-1 saves written before V15 remain readable.
+    var indoorDiscoveries:V15IndoorDiscoveryBook?
     var waypoint:V13Destination?
     var mission:V13Mission?
     static let maxCount=100_000
@@ -59,7 +112,7 @@ struct V13PlayerProfile:Codable,Equatable {
     var valid:Bool{
         schema==1 && visited.count<=256 && Set(visited).count==visited.count && visited.allSatisfy(Self.validID) &&
         [taxiCompleted,tourCompleted,photos,credits].allSatisfy{(0...Self.maxCount).contains($0)} &&
-        pavilionActivities<32 && (waypoint?.valid ?? true) && (mission?.valid ?? true)
+        pavilionActivities<32 && (indoorDiscoveries?.valid ?? true) && (waypoint?.valid ?? true) && (mission?.valid ?? true)
     }
     var achievements:[String]{
         var result=[String]()
@@ -69,6 +122,8 @@ struct V13PlayerProfile:Codable,Equatable {
         if tourCompleted>0{result.append("City guide")}
         if photos>0{result.append("First photograph")}
         if pavilionActivities==31{result.append("Pavilion curator")}
+        if (indoorDiscoveries?.marketCount ?? 0) >= 1{result.append("Market explorer")}
+        if (indoorDiscoveries?.marketCount ?? 0) >= 5{result.append("Neighborhood explorer")}
         return result
     }
     mutating func begin(_ kind:V13MissionKind,stops:[String])->Bool{
@@ -104,6 +159,20 @@ struct V13PlayerProfile:Codable,Equatable {
         return self != before
     }
     mutating func recordPavilion(_ used:UInt32){if used<32{pavilionActivities |= used}}
+    /// The map model owns frame high-water and profile persistence.
+    /// A direct market does not earn unrelated pavilion tour activities.
+    @discardableResult mutating func observeInterior(_ sample:V13VisitSample)->Bool{
+        guard sample.indoors,sample.mode=="walk",sample.epoch>0,sample.frame>0,
+              sample.x.isFinite,sample.z.isFinite,sample.speed.isFinite,abs(sample.speed)<=0.01
+        else{return false}
+        let before=self
+        if sample.indoorDiscovery?.kind != .market{recordPavilion(sample.pavilionUsed)}
+        if let site=sample.indoorDiscovery,site.valid{
+            var book=indoorDiscoveries ?? .init()
+            if book.record(site){indoorDiscoveries=book}
+        }
+        return self != before
+    }
     mutating func recordPhoto(){photos=min(Self.maxCount,photos+1)}
 }
 // Personal progression is deliberately separate from exact-build V3 world

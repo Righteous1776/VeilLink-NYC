@@ -4935,7 +4935,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if publish{
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    let visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
+                    var visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
+                    if candidate{
+                        visit.indoorDiscovery=V15IndoorDiscovery.observed(layout:indoor.sourceLayout,
+                            directMarket:indoor.directRetail,portal:indoor.retailPortalID,
+                            authored:authored && submittedSource>0)
+                    }
                     if model.publishInterior(indoor,notice:frame.interiorNotice,receipt:receipt,visit:visit,retailReady:authored && submittedSource>0 && indoor.room == .cafe && indoor.sourceLayout==15,retailSeconds:frame.seconds,lodgingReady:authored && submittedSource>0,careReady:careFixture && submittedSource>0,hospitalReady:authored && submittedSource>0,courtReady:authored && submittedSource>0){
                         model.speedKPH=0
                         model.publishInteriorGPUProbe(room:indoor.room.rawValue,sourceTriangles:submittedSource,receipt:receipt)

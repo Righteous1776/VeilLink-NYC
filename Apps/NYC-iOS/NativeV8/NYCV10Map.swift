@@ -163,7 +163,7 @@ final class V10OfflineMap:ObservableObject {
         var next=profile
         if sample.indoors{
             guard sample.mode=="walk" else{return}
-            next.recordPavilion(sample.pavilionUsed)
+            _ = next.observeInterior(sample)
             commitProfile(next)
             return
         }
@@ -894,6 +894,10 @@ struct V10FullMap:View{
                     }label:{Image(systemName:"mappin.and.ellipse")}.accessibilityLabel(tr("Landmarks")).accessibilityIdentifier("nyc.map.landmarks")
                     Menu{
                         Text(language == .simplifiedChinese ? "积分：\(map.profile.credits) · 已发现：\(map.profile.visited.count)":"Credits: \(map.profile.credits) · Discoveries: \(map.profile.visited.count)")
+                        if let book=map.profile.indoorDiscoveries{
+                            Text(language == .simplifiedChinese ? "室内探索：\(book.sites.count) · 城市商店：\(book.marketCount)":"Indoor discoveries: \(book.sites.count) · Markets: \(book.marketCount)")
+                                .accessibilityIdentifier("nyc.map.profile.indoorDiscoveries")
+                        }
                         Text(language == .simplifiedChinese ? "出租车：\(map.profile.taxiCompleted) · 观光：\(map.profile.tourCompleted) · 摄影：\(map.profile.photos)":"Taxi: \(map.profile.taxiCompleted) · Tours: \(map.profile.tourCompleted) · Photos: \(map.profile.photos)")
                         if let mission=map.localizedMissionTitle(language){
                             Text(mission)

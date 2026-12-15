@@ -61,3 +61,60 @@ do{try protectedStore.save(profile);fatalError("Protected profile overwritten")}
 let unchanged=try Data(contentsOf:url)
 precondition(unchanged==protectedBytes)
 print("V13 gameplay: ground-proof admission, taxi pickup/drop-off, tours, repeat protection, achievements and atomic profile PASS")
+
+
+// Old profile optional field, authenticated fictional site identity and
+// idempotent progression. The profile does not store world coordinates.
+var discoveries=V13PlayerProfile()
+precondition(discoveries.indoorDiscoveries==nil)
+var inside=sample(0,"walk",indoors:true)
+inside.indoorDiscovery=V15IndoorDiscovery.observed(layout:15,directMarket:true,portal:"market-12-3",authored:true)
+inside.pavilionUsed=31
+precondition(discoveries.observeInterior(inside))
+precondition(discoveries.pavilionActivities==0 && discoveries.indoorDiscoveries?.marketCount==1)
+precondition(!discoveries.observeInterior(inside))
+precondition(discoveries.achievements.contains("Market explorer"))
+for invalid in ["market-01-0","market-1-4","market-16777216-1","market--1-0","market-1-0-extra","real-address","market-+1-0","market-1-00"]{
+    precondition(V15IndoorDiscovery.market(invalid)==nil)
+}
+precondition(V15IndoorDiscovery.observed(layout:15,directMarket:true,portal:nil,authored:true)==nil)
+precondition(V15IndoorDiscovery.observed(layout:14,directMarket:false,portal:nil,authored:true)==nil)
+precondition(V15IndoorDiscovery.observed(layout:15,directMarket:false,portal:nil,authored:false)==nil)
+precondition(V15IndoorDiscovery.observed(layout:15,directMarket:false,portal:"market-12-3",authored:true)==nil)
+inside.indoorDiscovery = .pavilion
+inside.pavilionUsed=5
+precondition(discoveries.observeInterior(inside))
+precondition(discoveries.indoorDiscoveries?.pavilionVisited==true && discoveries.pavilionActivities==5)
+for n in 1...4{
+    inside.indoorDiscovery=V15IndoorDiscovery.market("market-\(n)-0")
+    precondition(discoveries.observeInterior(inside))
+}
+precondition(discoveries.achievements.contains("Neighborhood explorer"))
+var wrong=inside;wrong.indoors=false
+wrong.indoorDiscovery=V15IndoorDiscovery.market("market-44-0")
+precondition(!discoveries.observeInterior(wrong))
+wrong=inside;wrong.x = .nan
+precondition(!discoveries.observeInterior(wrong))
+wrong=inside;wrong.mode="sedan"
+precondition(!discoveries.observeInterior(wrong))
+wrong=inside;wrong.frame=0
+precondition(!discoveries.observeInterior(wrong))
+let indoorURL=root.appendingPathComponent("indoor.json")
+let indoorStore=V13ProfileStore(url:indoorURL)
+try indoorStore.save(discoveries)
+let retained=try V13ProfileStore(url:indoorURL).load()
+precondition(retained==discoveries && retained.valid)
+try previousPartialProfile.write(to:indoorURL,options:.atomic)
+let legacy=try V13ProfileStore(url:indoorURL).load()
+precondition(legacy.indoorDiscoveries==nil && legacy.pavilionActivities==5 && legacy.valid)
+var bounded=V15IndoorDiscoveryBook()
+for i in 0..<V15IndoorDiscoveryBook.capacity{
+    precondition(bounded.record(V15IndoorDiscovery.market("market-\(i)-0")!))
+}
+precondition(bounded.valid && !bounded.record(.pavilion) && bounded.marketCount==256)
+let invalidBook=Data(#"{"sites":[{"kind":"market","id":"market-1-0"},{"kind":"market","id":"market-1-0"}]}"#.utf8)
+let duplicate=try JSONDecoder().decode(V15IndoorDiscoveryBook.self,from:invalidBook)
+precondition(!duplicate.valid)
+var corrupt=discoveries;corrupt.indoorDiscoveries=duplicate
+do{try indoorStore.save(corrupt);fatalError("duplicate discovery accepted")}catch{}
+print("V15_INDOOR_DISCOVERY PASS: fictional identity, authored evidence, unique discoveries, 256 cap, legacy save and atomic roundtrip")
