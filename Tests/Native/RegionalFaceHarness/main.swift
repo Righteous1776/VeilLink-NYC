@@ -120,7 +120,11 @@ try manifestData.write(to:folder.appendingPathComponent("regional-face-pages.jso
 try proofData.write(to:folder.appendingPathComponent("verification.json"))
 try raw.write(to:folder.appendingPathComponent("pages.bin"))
 try matData.write(to:folder.appendingPathComponent("materials.json"))
-let known:Set<Data>=[originalData,roadData,raw,matData,expectedGeometry,expectedAttributes,ids]
+func expectedWorld(_ key:Key)->Data{
+    words(order.flatMap{[(points[$0].x+Float(key.x)*64).bitPattern,
+                         points[$0].y.bitPattern,(points[$0].z+Float(key.z)*64).bitPattern]})
+}
+let known:Set<Data>=[originalData,roadData,raw,matData,expectedGeometry,expectedAttributes,ids,expectedWorld(target)]
 let verifier:(Data,String)->Bool={d,h in
     if d==manifestData{return h==faceHash}
     if d==proofData{return h==proofHash}
@@ -142,6 +146,68 @@ reject("insufficient reservation"){_=try pack.stream(target,budget:1){_ in fatal
 reject("wrong verification pin"){_=try Pack(root:folder,source:roads,expectedRevision:faceHash,expectedVerification:hash,verify:verifier)}
 enum Callback:Error{case failure}
 reject("consumer error"){_=try pack.stream(target,budget:1024*1024){_ in throw Callback.failure}}
+typealias C=V15RegionalContactGeometry
+func replacing(_ p:V15FaceRoadPage,vertices:Data?=nil,indices:Data?=nil,
+               materials:Data?=nil,faces:Data?=nil)->V15FaceRoadPage{
+    .init(vertices:vertices ?? p.vertices,indices:indices ?? p.indices,
+          faces:faces ?? p.faces,materials:materials ?? p.materials,
+          vertexCount:p.vertexCount,triangles:p.triangles)
+}
+var contactCases=0
+for x in -24..<24{for z in -24..<24{
+    let key=Key(x:x,z:z)
+    let actual=try C.project(page,key:key,families:["road-surface"])
+    check(actual.world==expectedWorld(key) && actual.contact==actual.world &&
+          actual.contactTriangles==2 && actual.roadTriangles==2 &&
+          actual.sidewalkTriangles==0 && actual.curbTriangles==0,
+          "all regional origin translations")
+    contactCases+=1
+}}
+let mixed=replacing(page,materials:shorts([0,1]))
+for (first,second) in [("road-surface","curb"),("curb","sidewalk"),
+                       ("sidewalk","road-surface"),("curb","curb")]{
+    let result=try C.project(mixed,key:target,families:[first,second])
+    let expected=expectedWorld(target)
+    var selected=Data()
+    if first != "curb"{selected.append(expected.prefix(36))}
+    if second != "curb"{selected.append(expected.suffix(36))}
+    check(result.world==expected && result.contact==selected &&
+          result.contactTriangles==selected.count/36 &&
+          result.triangles==2,"exact order and material classification")
+    contactCases+=1
+}
+for bad in [replacing(page,vertices:Data(v.dropLast())),
+            replacing(page,indices:shorts([0,1,4,0,2,3])),
+            replacing(page,indices:shorts([0,2,1,0,2,3])),
+            replacing(page,indices:shorts([0,0,1,0,2,3])),
+            replacing(page,vertices:invalid),
+            replacing(page,materials:shorts([0,2])),
+            replacing(page,faces:Data(faces.dropLast()))]{
+    reject("invalid contact source"){_=try C.project(bad,key:target,families:["road-surface"])}
+    contactCases+=1
+}
+reject("unsupported material family"){_=try C.project(page,key:target,families:["building"])}
+reject("outside region"){_=try C.project(page,key:.init(x:24,z:0),families:["road-surface"])}
+guard let originalReceipt=receipt else{fatalError("missing original receipt")}
+let contactBudget=try C.reservation(originalReceipt)
+reject("contact budget"){_=try pack.deriveContactCandidate(target,budget:contactBudget-1)}
+let candidate=try pack.deriveContactCandidate(target,budget:contactBudget)
+check(candidate?.receipt==originalReceipt && candidate?.contact==expectedWorld(target) &&
+      candidate?.canInstallNativeContact==false,"verified world digest and contact candidate")
+let heldContact=try pack.deriveContactCandidate(.init(x:22,z:23),budget:C.maximumReservation)
+check(heldContact==nil,"no held contact candidate")
+// A verifier that authenticates the page and attributes but refuses the
+// independently reconstructed world coordinate bytes must fail closed.
+let rejectWorld=try Pack(root:folder,source:roads,expectedRevision:faceHash,
+                         expectedVerification:proofHash,verify:{d,h in
+    d != expectedWorld(target) && verifier(d,h)
+})
+do{
+    _=try rejectWorld.deriveContactCandidate(target,budget:contactBudget)
+    fatalError("accepted world digest mismatch")
+}catch C.Invalid.digest{}
+print("REGIONAL_CONTACT_PROJECTION PASS cases=\(contactCases) world digest, budget, material order and held rows")
+
 var corrupt=raw;corrupt[corrupt.count-1]^=1
 try corrupt.write(to:folder.appendingPathComponent("pages.bin"))
 reject("corrupted pack"){_=try pack.stream(target,budget:1024*1024){_ in fatalError("corrupt payload")}}
