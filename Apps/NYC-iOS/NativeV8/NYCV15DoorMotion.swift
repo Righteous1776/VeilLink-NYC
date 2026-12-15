@@ -134,7 +134,7 @@ struct V15DoorMotionProposal:Equatable{
     var valid:Bool{
         prior.valid && next.valid && prior.world==next.world &&
         prior.primitive==next.primitive &&
-        next.tick>prior.tick && next.tick-prior.tick==1 &&
+        next.tick>prior.tick &&
         next.poseVersion>=prior.poseVersion &&
         sampleTransforms.count>=2 && sampleTransforms.count<=65 &&
         sampleTransforms.allSatisfy{$0.valid} &&
@@ -180,7 +180,9 @@ struct V15DoorMotionController{
     func prepare(tick:UInt64,dt:Double,eligible:Bool,
                  readiness:V15DoorMotionReadiness?,now:Double,
                  clear:(V15DoorRigidPose)->Bool)->V15DoorAdvance{
-        guard !retired,eligible,tick>frame.tick,tick-frame.tick==1,
+        // A held tick may be skipped; use only the current bounded dt, never
+        // catch up by jumping the mesh through elapsed paused time.
+        guard !retired,eligible,tick>frame.tick,
               dt.isFinite,(0.001...0.1).contains(dt),
               let readiness,readiness.matches(frame,now:now),
               readiness.renderFrame>=lastRenderFrame else{return .held}
