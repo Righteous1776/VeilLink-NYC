@@ -90,7 +90,7 @@ struct V15TransitObservation:Equatable{
     let vehicles:[V15TransitVehicle]
 
     var valid:Bool{
-        frame>0 && vehicles.count<=48 && Set(vehicles.map(\.id)).count==vehicles.count &&
+        epoch>0 && frame>0 && vehicles.count<=48 && Set(vehicles.map(\.id)).count==vehicles.count &&
         vehicles.allSatisfy(\.valid)
     }
 
@@ -138,6 +138,8 @@ struct V15TransitLiveState{
     private(set) var receivedAt:TimeInterval?
     private(set) var lastEpoch:UInt64?
     private(set) var lastFrame:UInt64=0
+    private(set) var history=V15TransitHistory()
+    private var timeFloor:Double = -1
 
     @discardableResult
     mutating func accept(_ sample:V15TransitObservation,at time:TimeInterval)->Bool{
@@ -145,7 +147,9 @@ struct V15TransitLiveState{
         if let lastEpoch{
             guard sample.epoch>lastEpoch || (sample.epoch==lastEpoch && sample.frame>lastFrame) else{return false}
         }
-        if let receivedAt,time<receivedAt{return false}
+        guard time>=timeFloor else{return false}
+        guard history.accept(sample,at:time) else{return false}
+        timeFloor=time
         lastEpoch=sample.epoch
         lastFrame=sample.frame
         observation=sample
@@ -156,6 +160,7 @@ struct V15TransitLiveState{
     mutating func invalidate(){
         observation=nil
         receivedAt=nil
+        history.invalidate()
     }
 
     func current(at time:TimeInterval,timeout:TimeInterval=2)->V15TransitObservation?{
@@ -454,5 +459,208 @@ struct V15TransitLineReport: Equatable {
             }
             return $0.id<$1.id
         }
+    }
+}
+
+
+// MARK: - Bounded local service observation history
+
+/// Reception timestamps are monotonic UI observation times, not game time.
+/// Never infer a timetable, ETA, traffic speed or a native boarding lease.
+struct V15TransitHistory: Equatable {
+    struct Sample: Equatable {
+        let observation: V15TransitObservation
+        let receivedAt: Double
+
+        var valid: Bool {
+            observation.valid && receivedAt.isFinite && receivedAt >= 0
+        }
+    }
+
+    static let maximumSamples = 12
+    static let maximumWindow: Double = 8
+    static let maximumGap: Double = 2
+    static let maximumFreshness: Double = 2
+    private(set) var samples: [Sample] = []
+    private var epoch: UInt64 = 0
+    private var frame: UInt64 = 0
+    private var timeFloor: Double = -1
+
+    @discardableResult
+    mutating func accept(_ observation: V15TransitObservation, at time: Double) -> Bool {
+        let next = Sample(observation: observation, receivedAt: time)
+        guard next.valid, time >= timeFloor,
+              observation.epoch > epoch ||
+                (observation.epoch == epoch && observation.frame > frame) else {
+            return false
+        }
+        // A new world or extended interruption cannot continue a local
+        // movement chain across unseen scene transitions.
+        if observation.epoch != epoch ||
+            (samples.last.map { time - $0.receivedAt > Self.maximumGap } ?? false) {
+            samples.removeAll(keepingCapacity: true)
+        }
+        epoch = observation.epoch
+        frame = observation.frame
+        timeFloor = time
+
+        // Keep the exact latest snapshot. Identical reception timestamps
+        // offer no independently measured observation interval.
+        if samples.last?.receivedAt == time {
+            // Do not drop an intervening empty/mismatched observation to
+            // falsely join two runs. Start again at this exact receipt.
+            samples.removeAll(keepingCapacity: true)
+        }
+        samples.append(next)
+        samples.removeAll { time - $0.receivedAt > Self.maximumWindow }
+        if samples.count > Self.maximumSamples {
+            samples.removeFirst(samples.count - Self.maximumSamples)
+        }
+        return true
+    }
+
+    mutating func invalidate() {
+        // Retain ordering floors so a delayed callback cannot resurrect a
+        // cleared observation, even when the sample array is empty.
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    func current(at time: Double, matching observation: V15TransitObservation?) -> [Sample] {
+        guard let observation, observation.valid, time.isFinite,
+              let latest = samples.last,
+              latest.observation == observation,
+              time >= latest.receivedAt,
+              time - latest.receivedAt <= Self.maximumFreshness else { return [] }
+        return samples
+    }
+}
+
+/// Qualify a contiguous chain for each locally observed game bus, using
+/// the installed directed route geometry. A disappearance, route change,
+/// ambiguous projection or inconsistent cursor breaks continuity.
+struct V15TransitMovementReport: Equatable {
+    enum Trend: String, Equatable {
+        case advancing
+        case littleChange
+    }
+
+    struct Row: Equatable, Identifiable {
+        let id: UInt32
+        let sampleCount: Int
+        let firstFrame: UInt64
+        let lastFrame: UInt64
+        let windowSeconds: Double
+        let advanceMeters: Double
+        let trend: Trend
+
+        var valid: Bool {
+            id > 0 && (2...V15TransitHistory.maximumSamples).contains(sampleCount) &&
+            firstFrame > 0 && lastFrame > firstFrame &&
+            windowSeconds.isFinite && windowSeconds >= 0.1 &&
+            windowSeconds <= V15TransitHistory.maximumWindow &&
+            advanceMeters.isFinite && advanceMeters >= 0 &&
+            advanceMeters <= 2_000_000 &&
+            trend == (advanceMeters >= 2 ? .advancing : .littleChange)
+        }
+    }
+
+    private struct Located {
+        let bus: V15TransitVehicle
+        let frame: UInt64
+        let time: Double
+        let meters: Double
+    }
+
+    let epoch: UInt64
+    let frame: UInt64
+    let rows: [Row]
+
+    func row(for id: UInt32) -> Row? { rows.first { $0.id == id } }
+
+    /// Reject unrelated or reordered sample collections. This function
+    /// accepts only the bounded copy of already qualified native observations.
+    private static func validChain(_ history: [V15TransitHistory.Sample],
+                                   current: V15TransitObservation) -> Bool {
+        guard (2...V15TransitHistory.maximumSamples).contains(history.count),
+              let first = history.first, let last = history.last,
+              last.observation == current,
+              last.receivedAt - first.receivedAt <= V15TransitHistory.maximumWindow,
+              history.allSatisfy({ $0.valid && $0.observation.epoch == current.epoch }) else {
+            return false
+        }
+        return zip(history,history.dropFirst()).allSatisfy { pair in
+            let gap = pair.1.receivedAt - pair.0.receivedAt
+            return pair.1.observation.frame > pair.0.observation.frame &&
+                gap > 0 && gap <= V15TransitHistory.maximumGap
+        }
+    }
+
+    private static func locate(id: UInt32, sample: V15TransitHistory.Sample,
+                               geometry: V15TransitRouteGeometry) -> Located? {
+        guard let bus = sample.observation.vehicles.first(where: { $0.id == id }),
+              case .located(let point) = geometry.locate(bus),
+              point.valid else { return nil }
+        return .init(bus: bus, frame: sample.observation.frame,
+                     time: sample.receivedAt, meters: point.meters)
+    }
+
+    private static func continues(_ earlier: Located, _ later: Located) -> Bool {
+        let a = earlier.bus, b = later.bus
+        let gap = later.time - earlier.time
+        guard gap > 0, gap <= V15TransitHistory.maximumGap,
+              a.id == b.id,
+              a.originLane == b.originLane, a.destinationLane == b.destinationLane,
+              a.routeCount == b.routeCount, b.routeCursor >= a.routeCursor,
+              later.frame > earlier.frame else { return false }
+        // Projection noise may move a point slightly backwards. Larger
+        // reversals or discontinuities mean the chain cannot be confirmed.
+        let advance = later.meters - earlier.meters
+        let displacement = V15TransitGuide.distance(a.position,b.position)
+        return advance >= -1.5 && advance <= 100 * gap + 10 &&
+            displacement <= 100 * gap + 10
+    }
+
+    private static func movement(id: UInt32, history: [V15TransitHistory.Sample],
+                                 geometry: V15TransitRouteGeometry) -> Row? {
+        guard let latest = history.last,
+              let end = locate(id: id, sample: latest, geometry: geometry) else { return nil }
+        var start = end
+        var count = 1
+        // Stop at the first broken link. Never jump over an absent bus,
+        // missing projection or a previous directed trip with the same ID.
+        for sample in history.dropLast().reversed() {
+            guard let before = locate(id: id, sample: sample, geometry: geometry),
+                  continues(before,start) else { break }
+            start = before
+            count += 1
+        }
+        let elapsed = end.time - start.time
+        let advance = max(0,end.meters - start.meters)
+        let row = Row(id: id, sampleCount: count,
+                      firstFrame: start.frame, lastFrame: end.frame,
+                      windowSeconds: elapsed, advanceMeters: advance,
+                      trend: advance >= 2 ? .advancing : .littleChange)
+        return row.valid ? row : nil
+    }
+
+    static func make(leg: V15JourneyLeg, observation: V15TransitObservation?,
+                     history: [V15TransitHistory.Sample], player: SIMD2<Double>,
+                     limit: Int = 8) -> Self? {
+        guard let observation, observation.valid,
+              V15JourneyNetwork.valid(player), (1...8).contains(limit),
+              validChain(history,current:observation),
+              let geometry = V15TransitRouteGeometry(leg) else { return nil }
+        // Same selection order as the existing visible line report; CPU
+        // work remains bounded by eight buses and twelve snapshots.
+        let candidates = observation.vehicles(for: leg).sorted { a,b in
+            if a.readyAtOrigin != b.readyAtOrigin { return a.readyAtOrigin }
+            let da = V15TransitGuide.distance(a.position,player)
+            let db = V15TransitGuide.distance(b.position,player)
+            return da == db ? a.id < b.id : da < db
+        }
+        let rows = candidates.prefix(limit).compactMap {
+            movement(id:$0.id,history:history,geometry:geometry)
+        }
+        return .init(epoch:observation.epoch,frame:observation.frame,rows:rows)
     }
 }
