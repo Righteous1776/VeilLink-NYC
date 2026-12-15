@@ -395,12 +395,24 @@ final class NYCV8PreviewModel: ObservableObject {
                            scope:V15RailPlayerScope,service:V15RailWorldServiceFrame,
                            envelope:V15RailCabinWalkEnvelope,receipt:V15RailCabinWalkReceipt,
                            contact:(V15RailPoint)->Bool)throws {
+        // Query the simulation-owned contact geometry before taking the
+        // short model input lock. Never invoke arbitrary geometry callbacks
+        // under that lock. The bridge replays only these immutable witnesses.
+        var witnesses=[V15RailPoint]()
+        let swept=binding.attachment.map { attachment in
+            envelope.sweep(from:attachment.localPosition,to:destination) { point in
+                guard contact(point) else { return false }
+                witnesses.append(point)
+                return true
+            }
+        } ?? false
         lock.lock();defer{lock.unlock()}
         let now=ProcessInfo.processInfo.systemUptime
         do {
+            guard swept else { throw V15RailPlayerFault.unqualified }
             try V15RailPlayerBridge.walk(binding:&binding,mobility:&mobility,pose:&pose,
                 destination:destination,localView:localView,scope:scope,service:service,
-                envelope:envelope,receipt:receipt,now:now,contact:contact)
+                envelope:envelope,receipt:receipt,now:now,contact:{witnesses.contains($0)})
         } catch {
             _=V15RailPlayerBridge.suspend(binding:binding,mobility:&mobility,now:now)
             throw error
