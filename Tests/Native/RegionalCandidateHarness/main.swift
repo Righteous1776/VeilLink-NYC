@@ -130,9 +130,13 @@ check(merged.visual.plan.existingRetainedBytes==first.visual.retainedBytes &&
       merged.visual.plan.totalReservation<=cap,"old/new combined charge")
 let returned=try catalog.prepareConnected(keys:[b],previous:first,budget:cap)
 check(returned.keys==[b] && returned.transitionSeams.count==1 &&
-      returned.completeTerrainEdges,"adjacent nonoverlapping replacement")
+      returned.completeTerrainEdges &&
+      returned.transitionPriorRetainedBytes==first.visual.retainedBytes,
+      "adjacent nonoverlapping replacement retains prior visual charge")
 let reverse=try catalog.prepareConnected(keys:[a],previous:returned,budget:cap)
-check(reverse.keys==[a] && reverse.transitionSeams.count==1,"reverse adjacent replacement")
+check(reverse.keys==[a] && reverse.transitionSeams.count==1 &&
+      reverse.transitionPriorRetainedBytes==returned.visual.retainedBytes,
+      "reverse replacement retains current predecessor charge")
 check(first.keys==[a] && first.visual.retainedBytes>0,"old candidate preserved")
 reject("duplicate keys"){_=try catalog.prepareConnected(keys:[a,a],budget:cap)}
 reject("primary collision"){_=try catalog.prepareConnected(keys:[inherited],budget:cap)}
