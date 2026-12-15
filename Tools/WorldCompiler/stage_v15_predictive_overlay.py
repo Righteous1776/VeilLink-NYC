@@ -122,7 +122,8 @@ def restage(baseline, baseline_receipt, inputs, destination):
         receipt = load_receipt(replacement/"predictive-receipt.json")
         reports[sector], measurements[sector] = verify_replacement(
             source, replacement, receipt, baseline_receipt["transports"][sector])
-        verified[relative] = replacement/source.payload_name
+        payload = replacement/source.payload_name
+        verified[relative] = (payload, *stage.hash_file(payload))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         out = Path(tmp)/"candidate"
@@ -130,7 +131,8 @@ def restage(baseline, baseline_receipt, inputs, destination):
         for row in baseline_receipt["members"]:
             path = row["path"]
             if path in verified:
-                stage.copy_file(verified[path], out/path)
+                payload, size, digest = verified[path]
+                stage.copy_file(payload, out/path, size, digest)
             else:
                 stage.copy_file(baseline/path, out/path, row["bytes"], row["sha256"])
         members = stage.inventory(out)
