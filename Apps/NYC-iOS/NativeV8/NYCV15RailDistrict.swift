@@ -624,7 +624,7 @@ struct V15RailWorldService {
         return .init(identity:identity,worldRevision:inventory.registration.worldRevision,
                      epoch:lastEpoch,frame:lastFrame,tick:rail.tick,station:rail.nextStop,
                      speed:rail.speed,doorsOpen:rail.doorsOpen && !suspended && platformQualified,
-                     cars:cars,phase:rail.phase)
+                     cars:cars,phase:rail.phase,paused:suspended)
     }
 }
 
@@ -677,6 +677,7 @@ struct V15RailWorldServiceFrame:Equatable {
     let doorsOpen:Bool
     let cars:[V15RailWorldCarFrame]
     let phase:V15RailPhase
+    let paused:Bool
 
     func car(_ index:Int)->V15RailWorldCarFrame? {
         guard cars.indices.contains(index),cars[index].index==index else { return nil }
@@ -856,7 +857,7 @@ struct V15RailCabinWalkReceipt:Equatable {
     func matches(_ current:V15RailWorldServiceFrame,car index:Int)->Bool {
         worldRevision==current.worldRevision && service==current.identity &&
         epoch==current.epoch && frame==current.frame && epoch>0 && frame>0 &&
-        car==index && visualReady && contactReady
+        car==index && visualReady && contactReady && !current.paused
     }
 }
 
