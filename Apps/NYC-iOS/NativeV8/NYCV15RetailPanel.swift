@@ -39,14 +39,21 @@ struct V15RetailPanel:View{
                         }
                         .frame(maxWidth:.infinity,alignment:.leading)
                     }
-                    .onAppear{if controller,let id=model.focusedRowID{proxy.scrollTo(id,anchor:.center)}}
+                    .onAppear{if controller,let id=model.focusedRowID,!fixedAction(id){proxy.scrollTo(id,anchor:.center)}}
                     .onChange(of:model.focusedRowID){id in
-                        guard controller,let id else{return}
+                        guard controller,let id,!fixedAction(id) else{return}
                         withAnimation(.easeOut(duration:0.15)){proxy.scrollTo(id,anchor:.center)}
                     }
                     .onChange(of:controller){enabled in
-                        if enabled,let id=model.focusedRowID{proxy.scrollTo(id,anchor:.center)}
+                        if enabled,let id=model.focusedRowID,!fixedAction(id){proxy.scrollTo(id,anchor:.center)}
                     }
+                    }
+                    // The list can overflow on landscape phones. Payment
+                    // actions stay in the fixed footer, never clipped by
+                    // cart rows or dependent on automatic XCTest scrolling.
+                    if station == .checkout{
+                        V15RetailCheckoutActions(model:model,account:account,catalog:catalog,
+                                                  chinese:chinese,controller:controller)
                     }
                     HStack{
                         if controller{
@@ -74,6 +81,9 @@ struct V15RetailPanel:View{
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyc.v15.retail.panel")
+    }
+    private func fixedAction(_ id:String)->Bool{
+        id=="checkout" || id=="clear" || id=="refund"
     }
     private func header(_ station:V15RetailStation)->some View{
         HStack(spacing:8){
@@ -176,34 +186,12 @@ struct V15RetailCheckoutPanel:View{
                         .id("cart-"+product.id)
                     }
                 }
-                HStack{
-                    Button(tr("Review payment","核对结算")+" · \(model.basketTotal)"){model.perform(.checkout)}
-                        .buttonStyle(.borderedProminent).tint(.mint)
-                        .disabled(model.basketTotal>model.credits)
-                        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                            controller && model.focusedRowID=="checkout" ? Color.white:Color.clear))
-                        .id("checkout")
-                        .accessibilityIdentifier("nyc.v15.retail.checkout")
-                    Button(tr("Empty basket","清空购物篮")){model.perform(.clear)}
-                        .buttonStyle(.bordered)
-                        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                            controller && model.focusedRowID=="clear" ? Color.mint:Color.clear))
-                        .id("clear")
-                }
                 if model.basketTotal>model.credits{
                     Text(tr("Not enough game credits","游戏积分不足"))
                         .font(.caption).foregroundColor(.orange)
                 }
             }
-            if model.cart.empty,let receipt=account.refundable(context:model.context,catalog:catalog){
-                Button(tr("Return last purchase","退回最近一笔购买")+" · "+String(receipt.total)){
-                    model.perform(.refund(receipt.id))
-                }
-                .buttonStyle(.bordered)
-                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                    controller && model.focusedRowID=="refund" ? Color.mint:Color.clear))
-                .id("refund")
-                .accessibilityIdentifier("nyc.v15.retail.refund")
+            if model.cart.empty,account.refundable(context:model.context,catalog:catalog) != nil{
                 Text(tr("Only the intact latest purchase at this store can be returned.",
                         "仅可退回本店最近一笔完整、未使用的购买。"))
                     .font(.caption2).foregroundColor(.secondary)
@@ -211,6 +199,53 @@ struct V15RetailCheckoutPanel:View{
             Divider()
             V15RetailInventoryView(account:account,catalog:catalog,chinese:chinese,
                 hp:model.wellbeing,selected:controller ? model.focusedRowID:nil,use:{model.perform(.consume($0))})
+        }
+    }
+}
+/// Visible, independent transaction controls. Uses the same review gate
+/// and exact existing identifiers; no payment can bypass confirmation.
+private struct V15RetailCheckoutActions:View{
+    @ObservedObject var model:V15RetailModel
+    let account:V15RetailAccount
+    let catalog:V15RetailCatalog
+    let chinese:Bool
+    let controller:Bool
+    private func tr(_ en:String,_ zh:String)->String{chinese ? zh:en}
+    private func focus(_ id:String)->Color{
+        controller && model.focusedRowID==id ? Color.white:Color.clear
+    }
+    var body:some View{
+        if !model.cart.empty{
+            HStack(spacing:8){
+                Button{
+                    model.perform(.checkout)
+                }label:{
+                    Text(tr("Review payment","核对结算")+" · "+String(model.basketTotal))
+                        .frame(maxWidth:.infinity,minHeight:34)
+                }
+                .buttonStyle(.borderedProminent).tint(.mint)
+                .disabled(model.basketTotal>model.credits)
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(focus("checkout")).allowsHitTesting(false))
+                .accessibilityIdentifier("nyc.v15.retail.checkout")
+                Button{
+                    model.perform(.clear)
+                }label:{
+                    Text(tr("Empty basket","清空购物篮")).frame(minHeight:34)
+                }
+                .buttonStyle(.bordered)
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(focus("clear")).allowsHitTesting(false))
+                .accessibilityIdentifier("nyc.v15.retail.clear")
+            }
+        }else if let receipt=account.refundable(context:model.context,catalog:catalog){
+            Button{
+                model.perform(.refund(receipt.id))
+            }label:{
+                Text(tr("Return last purchase","退回最近一笔购买")+" · "+String(receipt.total))
+                    .frame(maxWidth:.infinity,minHeight:34)
+            }
+            .buttonStyle(.bordered)
+            .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(focus("refund")).allowsHitTesting(false))
+            .accessibilityIdentifier("nyc.v15.retail.refund")
         }
     }
 }
