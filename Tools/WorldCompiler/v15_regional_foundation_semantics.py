@@ -117,7 +117,10 @@ def capture(root,manifest,cells,output):
     """Called only by the generator after original payloads are emitted."""
     root=Path(root)
     raw=read(root/"regional-foundations.json",MAX_JSON)
-    require(load(raw)==manifest,"emission manifest mismatch")
+    # JSON normalizes generator tuples to arrays. Compare canonical JSON
+    # rather than Python container types; the original manifest digest and
+    # full retained file equality remain independently required.
+    require(canonical(load(raw))==canonical(manifest),"emission manifest mismatch")
     rows=manifest_rows(manifest)
     require(set(cells)==set(rows),"emission cell census")
     entries=[]

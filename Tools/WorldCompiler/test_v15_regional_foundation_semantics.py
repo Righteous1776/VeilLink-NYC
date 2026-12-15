@@ -61,7 +61,8 @@ class SemanticsTests(unittest.TestCase):
                           status="candidate-not-active",runtimeQualifiedCells=[],
                           sourceTerrainSHA256="a"*64,sourceDomainsSHA256="b"*64,
                           translatedMassingSHA256=sem.sha(mass),cells=[row],
-                          summary=dict(cells=1,triangles=6))
+                          summary=dict(cells=1,triangles=6),
+                          groups=[dict(id=1,bounds=(640,0,704,64),members=(1,2))])
             encoded=sem.canonical(manifest)
             for directory in (old,new):
                 (directory/"Cells").mkdir(parents=True)
