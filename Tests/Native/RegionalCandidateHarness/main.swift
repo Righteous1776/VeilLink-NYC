@@ -404,20 +404,31 @@ do{
     let firstKey=merged.keys[0],secondKey=merged.keys[1]
     check(owner.request([inherited])==nil,"protected source request")
     check(owner.request([firstKey,firstKey])==nil,"duplicate demand")
-    let first=try owner.prepare(owner.request([firstKey])!)
+    let firstDemand=owner.request([firstKey])!
+    let first=try owner.prepare(firstDemand)
+    reject("one outstanding staged payload"){_=try owner.prepare(firstDemand)}
     check(first.verifiesGPU(),"actual Metal buffer exact bytes")
     let initial=try owner.commit(first,occupied:[])
+    check(!first.hasPayload && owner.verifiesCurrentGPU(),"committed prepared payload released")
     check(initial.keys==Set([firstKey]) && initial.totalResidentBytes<=limit &&
           initial.triangles==first.visualTriangles && !initial.defaultWorldActive,"joint initial publication")
     let abandoned=try owner.prepare(owner.request([firstKey,secondKey])!)
-    let second=try owner.prepare(owner.request([firstKey,secondKey])!)
+    let secondDemand=owner.request([firstKey,secondKey])!
+    check(!abandoned.hasPayload,"superseded payload revoked even when metadata retained")
+    let second=try owner.prepare(secondDemand)
     reject("superseded prepared joint snapshot"){_=try owner.commit(abandoned,occupied:[])}
     check(owner.snapshot?.generation==initial.generation,"superseded owner unchanged")
     let leases=(0..<V15RegionalJointOwner.maximumFrames).map{_ in owner.acquireFrame()!}
     check(owner.acquireFrame()==nil,"bounded frames in flight")
     reject("in-flight render generation cannot retire"){_=try owner.commit(second,occupied:[])}
     check(!owner.stop(),"cannot destroy a leased generation")
-    for lease in leases{check(owner.completeFrame(lease),"frame release")}
+    for lease in leases{
+        check(owner.withFrameCells(lease){rows in
+            check(rows.count==initial.cells.count && rows.allSatisfy{$0.verifies()},"borrow exact leased buffers")
+        },"current frame borrow")
+        check(owner.completeFrame(lease),"frame release")
+        check(!owner.withFrameCells(lease){_ in fatalError("retired lease") },"retired lease cannot borrow")
+    }
     check(!owner.completeFrame(leases[0]),"duplicate completion rejected")
     let joined=try owner.commit(second,occupied:[firstKey])
     check(joined.keys==keys && joined.generation==initial.generation+1 && joined.peakBytes<=limit &&
@@ -430,6 +441,7 @@ do{
     check(single.keys==Set([secondKey]),"continuous departure")
     let old=try owner.prepare(owner.request([firstKey,secondKey])!)
     check(owner.suspend(nextEpoch:2),"new lifecycle")
+    check(!old.hasPayload,"suspension releases staged resources")
     check(owner.acquireFrame()==nil && owner.request([secondKey])==nil,"suspension rejects demand")
     check(owner.resume(epoch:2) && owner.acquireFrame()==nil,"no old-epoch frame on resume")
     reject("pre-suspend batch rejected"){_=try owner.commit(old,occupied:[])}
@@ -437,8 +449,8 @@ do{
     let final=try owner.commit(returned,occupied:[secondKey])
     check(final.epoch==2 && final.keys==keys && final.cells.map(\.contact)==joined.cells.map(\.contact),
           "cross-sector return exact source binding")
+    check(owner.verifiesCurrentGPU(),"resident buffer parity")
     for cell in final.cells{
-        check(cell.verifies(),"resident buffer parity")
         let x=Double(cell.key.x)*64+32,z=Double(cell.key.z)*64+32
         check(owner.diagnosticGround(x:x,z:z)?.isFinite==true,"native ground in joint snapshot")
     }

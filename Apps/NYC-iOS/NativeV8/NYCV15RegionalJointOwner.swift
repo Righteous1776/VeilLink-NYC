@@ -59,9 +59,18 @@ final class V15RegionalJointOwner {
         var triangles:Int{terrainTriangles+road.reduce(0){$0+$1.triangles}+foundationTriangles}
         func verifies()->Bool{buffers.allSatisfy{$0.verifies()}}
     }
+    // Public snapshots contain only immutable receipts. Retaining a
+    // historical snapshot cannot retain native or GPU payload allocations.
+    struct CellSummary:Equatable {
+        let key:Key
+        let contact:Receipt
+        let visualSHA256:String
+        let triangles:Int
+        let bytes:UInt64
+    }
     struct Snapshot {
         let epoch,generation:UInt64
-        let cells:[GPUCell]
+        let cells:[CellSummary]
         let cpuBytes,nativeBytes,gpuBytes:UInt64
         let peakBytes:UInt64
         let sourceIdentity:String
@@ -82,31 +91,33 @@ final class V15RegionalJointOwner {
     }
     struct Demand {
         let request:Request
-        let previous:Visual?
-        let oldNative,oldGPU:UInt64
     }
-    /// Immutable worker output, consumed once. The native stage's
-    /// isolated world remains private until owner-side commit.
+    fileprivate struct Payload {
+        let visual:Visual
+        let native:V15RegionalNativeStage
+        let cells:[GPUCell]
+        let cpuBytes,gpuBytes,peakBytes:UInt64
+        let identity:String
+    }
+    /// Metadata may outlive a request, but the owner revokes its payload
+    /// on supersession, suspension, successful commit or teardown.
     final class Prepared {
         fileprivate let request:Request
-        fileprivate let visual:Visual
-        fileprivate let native:V15RegionalNativeStage
-        fileprivate let cells:[GPUCell]
-        fileprivate let cpuBytes,gpuBytes,peakBytes:UInt64
-        fileprivate let identity:String
-        fileprivate var consumed=false
-        fileprivate init(request:Request,visual:Visual,native:V15RegionalNativeStage,
-            cells:[GPUCell],cpuBytes:UInt64,gpuBytes:UInt64,peakBytes:UInt64,identity:String){
-            self.request=request;self.visual=visual;self.native=native;self.cells=cells
-            self.cpuBytes=cpuBytes;self.gpuBytes=gpuBytes;self.peakBytes=peakBytes
-            self.identity=identity
+        fileprivate var payload:Payload?
+        let keys:Set<Key>
+        let visualTriangles,nativeTriangles:Int
+        let combinedPeak:UInt64
+        let visualIdentity:String
+        fileprivate init(request:Request,payload:Payload){
+            self.request=request;self.payload=payload
+            keys=Set(payload.cells.map(\.key))
+            visualTriangles=payload.cells.reduce(0){$0+$1.triangles}
+            nativeTriangles=payload.native.originalReceipts.reduce(0){$0+$1.triangles}
+            combinedPeak=payload.peakBytes;visualIdentity=payload.identity
         }
-        var keys:Set<Key>{Set(cells.map(\.key))}
-        var visualTriangles:Int{cells.reduce(0){$0+$1.triangles}}
-        var nativeTriangles:Int{native.originalReceipts.reduce(0){$0+$1.triangles}}
-        var combinedPeak:UInt64{peakBytes}
-        var visualIdentity:String{identity}
-        func verifiesGPU()->Bool{cells.allSatisfy{$0.verifies()}}
+        var hasPayload:Bool{payload != nil}
+        func verifiesGPU()->Bool{payload?.cells.allSatisfy{$0.verifies()} ?? false}
+        fileprivate func discard(){payload=nil}
     }
     private let identity=UUID()
     private let world:OpaquePointer
@@ -115,6 +126,8 @@ final class V15RegionalJointOwner {
     private let device:MTLDevice
     private let budget:UInt64
     private var previous:Visual?
+    private var liveCells=[GPUCell]()
+    private var prepared:Prepared?
     private(set) var snapshot:Snapshot?
     private(set) var epoch:UInt64
     private(set) var generation:UInt64=0
@@ -152,26 +165,31 @@ final class V15RegionalJointOwner {
               Set(keys).isDisjoint(with:catalog.primaryKeys) else{
             rejections+=1;return nil
         }
+        // Only one outstanding staged payload. Supersession immediately
+        // releases it even if an external diagnostic retains its metadata.
+        prepared?.discard();prepared=nil
         sequence+=1
         let value=Request(owner:identity,epoch:epoch,baseGeneration:generation,sequence:sequence,keys:keys)
         pending=value
-        return .init(request:value,previous:previous,oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0)
+        return .init(request:value)
     }
     /// The worker consumes a captured demand, not mutable owner state.
     /// The old CPU payload is charged by existing catalog preparation;
     /// old native allocations and old GPU residency remain charged.
-    static func prepare(_ demand:Demand,catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
+    private static func prepare(_ request:Request,previous:Visual?,oldNative:UInt64,oldGPU:UInt64,
+        catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
         guard budget>0,budget<=maximumBudget else{throw Failure.budget}
-        let visual=try catalog.prepareConnected(keys:demand.request.keys,previous:demand.previous,budget:Int(budget))
+        let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:Int(budget))
         let contact=try catalog.prepareContactCandidates(visual,budget:Int(budget))
-        var oldCharge=demand.oldNative
-        try charge(demand.oldGPU,to:&oldCharge,limit:budget)
+        var oldCharge=oldNative
+        try charge(oldGPU,to:&oldCharge,limit:budget)
         let native=try V15RegionalNativeStage.prepare(catalog:catalog,visual:visual,contact:contact,
             budget:budget,existingNativeBytes:oldCharge)
         let nativeReceipts=Dictionary(uniqueKeysWithValues:native.originalReceipts.map{($0.key,$0)})
         // Conservatively retain the complete native-stage peak while GPU
         // allocation proceeds, rather than assuming transient release.
         var accounted=native.peakAccountedBytes
+        var peak=accounted
         var gpuBytes:UInt64=0
         func upload(_ data:Data)throws->Buffer{
             guard !data.isEmpty else{throw Failure.identity}
@@ -179,6 +197,10 @@ final class V15RegionalJointOwner {
             let allowance=raw+65536
             var reserved=accounted
             try charge(allowance,to:&reserved,limit:budget)
+            // Charge the possible Data copy and native buffer alignment
+            // before upload; report the larger provisional peak.
+            try charge(raw,to:&reserved,limit:budget)
+            peak=max(peak,reserved)
             guard let object=data.withUnsafeBytes({p -> MTLBuffer? in
                 guard let base=p.baseAddress else{return nil}
                 return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
@@ -223,27 +245,36 @@ final class V15RegionalJointOwner {
         guard cells.map(\.key)==visual.keys,
               cells.reduce(UInt64(0),{$0+$1.bytes})==gpuBytes else{throw Failure.identity}
         let combined=sha(Data(cells.map(\.visualSHA256).joined(separator:"\n").utf8))
-        return Prepared(request:demand.request,visual:visual,native:native,cells:cells,
+        return Prepared(request:request,payload:.init(visual:visual,native:native,cells:cells,
             cpuBytes:UInt64(visual.visual.retainedBytes),gpuBytes:gpuBytes,
-            peakBytes:accounted,identity:combined)
+            peakBytes:peak,identity:combined))
     }
+    // Synchronous exclusive-owner candidate entry; production worker
+    // admission must preserve this single-staging contract.
     func prepare(_ demand:Demand)throws->Prepared{
-        try Self.prepare(demand,catalog:catalog,device:device,budget:budget)
+        guard !stopped,!suspended,pending==demand.request else{throw Failure.stale}
+        guard prepared==nil else{throw Failure.busy}
+        let value=try Self.prepare(demand.request,previous:previous,
+            oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0,
+            catalog:catalog,device:device,budget:budget)
+        prepared=value
+        return value
     }
     /// Keep the old render snapshot until all old-frame leases complete.
     /// No GPU wait is performed here. The caller can retry once drained.
     /// Changed occupied cells may never retire or be replaced.
     @discardableResult func commit(_ value:Prepared,occupied:Set<Key>)throws->Snapshot{
         guard !stopped,!suspended else{throw Failure.scope}
-        guard !value.consumed,pending==value.request,value.request.owner==identity,
+        guard prepared===value,let payload=value.payload,
+              pending==value.request,value.request.owner==identity,
               value.request.epoch==epoch,value.request.baseGeneration==generation,
               generation<UInt64.max else{throw Failure.stale}
         guard frames.isEmpty else{throw Failure.busy}
-        guard value.keys==Set(value.request.keys),value.peakBytes<=budget,
+        guard value.keys==Set(value.request.keys),payload.peakBytes<=budget,
               value.keys.isDisjoint(with:catalog.primaryKeys),
               occupied.allSatisfy({$0.valid}) else{throw Failure.identity}
         let prior=Dictionary(uniqueKeysWithValues:(snapshot?.cells ?? []).map{($0.key,$0)})
-        let proposed=Dictionary(uniqueKeysWithValues:value.cells.map{($0.key,$0)})
+        let proposed=Dictionary(uniqueKeysWithValues:payload.cells.map{($0.key,$0)})
         let oldKeys=Set(prior.keys),newKeys=Set(proposed.keys)
         let shared=oldKeys.intersection(newKeys)
         // Reuse exact unchanged collision nodes, including occupied
@@ -252,7 +283,7 @@ final class V15RegionalJointOwner {
         let incoming=newKeys.subtracting(oldKeys).union(replacements)
         let retiring=oldKeys.subtracting(newKeys).union(replacements)
         guard incoming.union(retiring).isDisjoint(with:occupied) else{throw Failure.occupied}
-        guard incoming.isEmpty || value.native.validates(incoming) else{throw Failure.native}
+        guard incoming.isEmpty || payload.native.validates(incoming) else{throw Failure.native}
         // Verify that existing source and capacity match the Swift bridge
         // before allowing a same-key cell to retain native ownership.
         let installed=bridge.surveyedResidents
@@ -265,23 +296,26 @@ final class V15RegionalJointOwner {
                   resident.identity.sourceSHA256==cell.contact.sourceSHA256,
                   resident.nativeBytes==cell.contact.nativeBytes else{throw Failure.native}
         }
-        let nativeBytes=value.cells.reduce(UInt64(0)){$0+$1.contact.nativeBytes}
-        var residentBytes=value.cpuBytes
-        try Self.charge(value.gpuBytes,to:&residentBytes,limit:budget)
+        let nativeBytes=payload.cells.reduce(UInt64(0)){$0+$1.contact.nativeBytes}
+        var residentBytes=payload.cpuBytes
+        try Self.charge(payload.gpuBytes,to:&residentBytes,limit:budget)
         try Self.charge(nativeBytes,to:&residentBytes,limit:budget)
-        let next=Snapshot(epoch:epoch,generation:generation+1,cells:value.cells,
-            cpuBytes:value.cpuBytes,nativeBytes:nativeBytes,gpuBytes:value.gpuBytes,
-            peakBytes:value.peakBytes,sourceIdentity:value.identity)
+        let summaries=payload.cells.map{CellSummary(key:$0.key,contact:$0.contact,
+            visualSHA256:$0.visualSHA256,triangles:$0.triangles,bytes:$0.bytes)}
+        let next=Snapshot(epoch:epoch,generation:generation+1,cells:summaries,
+            cpuBytes:payload.cpuBytes,nativeBytes:nativeBytes,gpuBytes:payload.gpuBytes,
+            peakBytes:payload.peakBytes,sourceIdentity:payload.identity)
         if !incoming.isEmpty || !retiring.isEmpty{
-            guard value.native.commitDiagnosticResidency(to:world,bridge:bridge,epoch:epoch,
+            guard payload.native.commitDiagnosticResidency(to:world,bridge:bridge,epoch:epoch,
                 baseRevision:bridge.surveyedRevision,incoming:incoming,retiring:retiring,
                 protected:catalog.primaryKeys,occupied:occupied,budget:budget)
             else{throw Failure.native}
         }
         // No fallible operations after native commit. No world step
         // occurs between the native transaction and the visual swap.
-        value.consumed=true
-        snapshot=next;previous=value.visual;generation=next.generation
+        liveCells=payload.cells
+        snapshot=next;previous=payload.visual;generation=next.generation
+        value.discard();prepared=nil
         pending=nil;commits+=1
         return next
     }
@@ -290,6 +324,18 @@ final class V15RegionalJointOwner {
               frames.count<Self.maximumFrames,frameSequence<UInt64.max else{return nil}
         frameSequence+=1;frames[frameSequence]=snapshot.generation
         return .init(owner:identity,token:frameSequence,snapshot:snapshot)
+    }
+    /// Borrow live buffers only under a current lease. The closure must
+    /// not retain buffer objects outside encoding; the command buffer
+    /// retains GPU resources until the matching completion is delivered.
+    @discardableResult func withFrameCells(_ lease:FrameLease,_ encode:([GPUCell])->Void)->Bool{
+        guard lease.owner==identity,frames[lease.token]==generation,
+              lease.snapshot.generation==generation else{return false}
+        encode(liveCells);return true
+    }
+    func verifiesCurrentGPU()->Bool{
+        guard !stopped,!suspended,let snapshot,snapshot.epoch==epoch,!liveCells.isEmpty else{return false}
+        return liveCells.allSatisfy{$0.verifies()}
     }
     @discardableResult func completeFrame(_ lease:FrameLease)->Bool{
         guard lease.owner==identity,frames[lease.token]==lease.snapshot.generation else{return false}
@@ -300,6 +346,7 @@ final class V15RegionalJointOwner {
     /// epoch-matching joint snapshot may authorize another render lease.
     @discardableResult func suspend(nextEpoch:UInt64)->Bool{
         guard !stopped,nextEpoch>epoch else{return false}
+        prepared?.discard();prepared=nil
         suspended=true;pending=nil;epoch=nextEpoch
         return true
     }
@@ -319,13 +366,12 @@ final class V15RegionalJointOwner {
     /// frames or requests are accepted afterwards.
     @discardableResult func stop()->Bool{
         guard !stopped,frames.isEmpty else{return false}
-        stopped=true;suspended=true;pending=nil
         // Destroy native collision state before releasing its visual owner.
-        guard nyc_world_restore_observer(world,0,0) != 0 else{
-            stopped=false;return false
-        }
+        guard nyc_world_restore_observer(world,0,0) != 0 else{return false}
+        stopped=true;suspended=true;pending=nil
+        prepared?.discard();prepared=nil
         bridge.resetAfterWorldRestore()
-        snapshot=nil;previous=nil
+        snapshot=nil;previous=nil;liveCells.removeAll()
         return true
     }
 }
