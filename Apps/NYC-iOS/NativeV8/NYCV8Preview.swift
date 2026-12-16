@@ -109,6 +109,7 @@ final class NYCV8PreviewModel: ObservableObject {
     }
     let journal=V8RuntimeJournal()
     let performance=V8PerformanceWindow()
+    let frameEvidence=V15FrameEvidenceWindow()
     let frameGovernor=V10FrameGovernor(settings:V13PerformanceSettings.selected)
     private var watchdog=V8StartupWatchdog()
     let checkpoint:V8ObserverCheckpoint?
@@ -180,9 +181,10 @@ final class NYCV8PreviewModel: ObservableObject {
         mobility.externalPresentation(active:active,now:ProcessInfo.processInfo.systemUptime)
         lock.unlock()
         journal.deviceTrace.presentationLifecycle(active:active)
+        if !active{frameEvidence.lifecycle(active:false,epoch:journal.snapshot().epoch)}
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
-        if active {journal.resume();resumeStartup?()}else{journal.transition(.suspended)}
+        if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.snapshot().epoch);resumeStartup?()}else{journal.transition(.suspended)}
         persist()
     }
     func checkStartup(active:Bool) {
@@ -284,6 +286,7 @@ final class NYCV8PreviewModel: ObservableObject {
             let checkpointV3Error:String?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
+            let frameEvidence:V15FrameEvidenceWindow.Summary
             let cadence:V10FrameGovernor.Snapshot
             let device:DeviceInfo
             let candidateRuntime:Bool
@@ -302,7 +305,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),frameEvidence:frameEvidence.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
     }
     private let lock = NSLock()
     private var photoPending:UUID?
@@ -5233,6 +5236,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
                 self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && (resourcesReady || (continuityPresentation && cadence.fps==60)) && issue==nil,generation:cadence.generation)
+                self.model.frameEvidence.complete(epoch:receipt.epoch,frame:receipt.id,cpuMS:cpuMS,gpuMS:gpuMS)
                 journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressureLevel)
                 if logMetrics {
                     let pacing=self.model.frameGovernor.snapshot()
@@ -5352,6 +5356,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard journal.accepts(receipt.epoch) else{return}
             let time=d.presentedTime
             model?.recordHUDPresentation(time:time)
+            model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:time,targetFPS:presentationTarget)
             }
@@ -5508,6 +5513,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard qualified,journal.accepts(epoch) else{return}
             let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
             self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressure,canPromote:false,generation:cadence.generation)
+            self.model.frameEvidence.complete(epoch:receipt.epoch,frame:receipt.id,cpuMS:cpuMS,gpuMS:gpuMS)
             journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressure)
             if sample || newEpoch{
                 journal.record("interiorFrame","room=\(indoor.room.rawValue) triangles=\(encoded) labels=\(labelTriangles) exteriorDraws=0")
@@ -5544,6 +5550,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard journal.accepts(receipt.epoch) else{return}
             let time=d.presentedTime
             model?.recordHUDPresentation(time:time)
+            model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{
                 journal.deviceTrace.presented(token:token,epoch:receipt.epoch,frame:receipt.id,time:time,targetFPS:presentationTarget)
             }
