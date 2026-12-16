@@ -209,7 +209,7 @@ struct NYCTraffic {
     }
     // Clip a single tick's displacement against copied dynamic footprints.
     // An already-overlapping vehicle may escape outward, never move deeper.
-    double clearFraction(double x,double z,double nx,double nz,double radius=2.2) const {
+    double clearFraction(double x,double z,double nx,double nz,double radius=2.2,bool includeCrossings=true) const {
         const double dx=nx-x,dz=nz-z,a=dx*dx+dz*dz;
         if(a<=1e-12)return 1;
         double fraction=1;
@@ -224,7 +224,7 @@ struct NYCTraffic {
             const double enter=(-b-std::sqrt(disc))/a;
             if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
         }
-        for(size_t i=0;i<crossingCount;++i){
+        if(includeCrossings)for(size_t i=0;i<crossingCount;++i){
             auto box=crossings[i];const double extra=std::max(0.0,radius-2.2);
             box.minX-=extra;box.maxX+=extra;box.minZ-=extra;box.maxZ+=extra;
             const double enter=entry(box,x,z,nx,nz);
@@ -301,10 +301,21 @@ struct NYCTraffic {
                     }else gap=std::min(gap,std::max(0.0,stopAt-c.s));
                 }
             }
-            const double desired=std::min(limit(c.id),std::sqrt(2.0*(kind(c.id)==3?2.0:3.0)*gap));
+            const double braking=kind(c.id)==3?2.0:3.0;
+            const auto p=pose(c);
+            // Anticipate the already validated player/parked footprint over
+            // the bounded braking horizon, rather than waiting for the next
+            // 100 ms displacement to intersect it. Preserve crossing lease
+            // admission and the final swept collision guard independently.
+            if(obstacleCount>0 && gap>0){
+                const double referenceSpeed=std::max(c.v,limit(c.id));
+                const double horizon=std::min(gap,referenceSpeed*referenceSpeed/(2.0*braking)+referenceSpeed*.1);
+                const double fraction=clearFraction(p.x,p.z,p.x+l.dx*horizon,p.z+l.dz*horizon,radius(c.id),false);
+                if(fraction<1.0)gap=std::min(gap,horizon*fraction);
+            }
+            const double desired=std::min(limit(c.id),std::sqrt(2.0*braking*gap));
             velocities[i]=std::clamp(desired,c.v-.45,c.v+accelerate(c.id));
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
-            const auto p=pose(c);
             advances[i]*=clearFraction(p.x,p.z,p.x+l.dx*advances[i],p.z+l.dz*advances[i],radius(c.id));
         }
         for(size_t i=0;i<cars.size();++i)if(cars[i].used&&cars[i].link<0){cars[i].s+=advances[i];cars[i].v=advances[i]*10;}
