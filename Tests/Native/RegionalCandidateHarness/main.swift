@@ -352,6 +352,53 @@ check(repeatedContact.cells.map{$0.terrain.contact}==contactBatch.cells.map{$0.t
 print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) terrainTriangles=\(contactBatch.terrainTriangles) roadTriangles=\(contactBatch.roadContactTriangles) totalGround=\(contactBatch.totalGroundTriangles) components=\(contactBatch.componentCount) retained=\(contactBatch.retainedBytes) peakReservation=\(contactBatch.reservedBytes) nativeInstallation=false")
 
 
+// Real Swift-to-C++ staging is a separately compiled retained V2 job.
+#if V15_NATIVE_STAGE_HARNESS
+do{
+    let limit:UInt64=128*1024*1024
+    check(transportSizes==expectedPredictive,"real native-stage job requires retained V2")
+    check(catalog.matchesContact(contactBatch,to:merged),"exact visual/contact identity")
+    let freshVisual=try catalog.prepareConnected(keys:merged.keys,budget:cap)
+    check(!catalog.matchesContact(contactBatch,to:freshVisual),"same keys are not the same preparation")
+    reject("wrong visual preparation native stage"){
+        _=try V15RegionalNativeStage.prepare(catalog:catalog,visual:freshVisual,contact:contactBatch,budget:limit)
+    }
+    reject("insufficient combined input and native staging budget"){
+        _=try V15RegionalNativeStage.prepare(catalog:catalog,visual:merged,contact:contactBatch,
+            budget:UInt64(contactBatch.reservedBytes))
+    }
+    let staged=try V15RegionalNativeStage.prepare(catalog:catalog,visual:merged,contact:contactBatch,budget:limit)
+    let keys=Set(merged.keys)
+    check(staged.validates(keys) && staged.originalReceipts.count==2 &&
+          !staged.canActivateDefaultWorld && staged.peakAccountedBytes<=limit,"native capacity and scope")
+    check(staged.originalReceipts.reduce(0){$0+$1.triangles}==contactBatch.totalGroundTriangles,
+          "real native triangle identity")
+    check(Set(staged.originalReceipts.map(\.sourceSHA256)).count==2 &&
+          staged.originalReceipts.allSatisfy{$0.sourceSHA256.count==64},"canonical source digests")
+    guard let target=nyc_world_create() else{throw Failure.missing}
+    defer{nyc_world_destroy(target)}
+    let before=nyc_world_stats(target)
+    check(staged.diagnosticTransfer(to:target,incoming:keys,retiring:[]),"real initial transfer")
+    check(staged.resident.isEmpty && !staged.validates(keys),"consumed ownership")
+    let nativeBytes=staged.originalReceipts.reduce(UInt64(0)){$0+$1.nativeBytes}
+    let repeatStage=try V15RegionalNativeStage.prepare(catalog:catalog,visual:merged,contact:contactBatch,
+        budget:limit,existingNativeBytes:nativeBytes)
+    check(repeatStage.originalReceipts==staged.originalReceipts,"exact repeat source and capacity")
+    check(!repeatStage.diagnosticTransfer(to:target,incoming:keys,retiring:[]),"no implicit overwrite")
+    check(repeatStage.validates(keys),"failed transfer preserves staging")
+    check(repeatStage.diagnosticTransfer(to:target,incoming:keys,retiring:keys),"real atomic replacement")
+    for row in repeatStage.originalReceipts{
+        let r=nyc_world_physics_memory(target,Int32(row.key.x),Int32(row.key.z))
+        check(r.present != 0 && r.groundCount==UInt32(row.triangles),"native committed triangle count")
+    }
+    check(repeatStage.diagnosticTransfer(to:target,incoming:[],retiring:keys),"real atomic retirement")
+    for key in keys{check(nyc_world_physics_memory(target,Int32(key.x),Int32(key.z)).present==0,"retired exact cell")}
+    let after=nyc_world_stats(target)
+    check(before.tick==after.tick && before.x==after.x && before.z==after.z,"no world advancement or teleport")
+    print("V15_REGIONAL_V2_SWIFT_NATIVE_STAGE PASS cells=\(keys.count) triangles=\(contactBatch.totalGroundTriangles) nativeBytes=\(nativeBytes) peak=\(repeatStage.peakAccountedBytes) exactReplacement=true padPrecedence=false defaultActivation=false")
+}
+#endif
+
 // Optional original source semantic proof: the combined candidate must
 // preserve all prior contact layers and charge the platform data separately.
 if args.count==7{

@@ -6,6 +6,7 @@ on:
       - 'Tools/WorldCompiler/stage_v15_regional_candidate.py'
       - 'Tools/WorldCompiler/test_v15_regional_candidate.py'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalNativeStage.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalTerrainPack.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalFacePack.swift'
@@ -173,5 +174,42 @@ jobs:
         with:
           name: v15-native-ground-road-contact-diagnostic-evidence
           path: Build/NativeContactDiagnostic/result.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  retained-v2-native-stage:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse exact qualified V2 candidate
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16841158186
+          run-id: 49458105456
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/V15RegionalCandidate
+      - name: Reuse exact candidate receipt
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16841087524
+          run-id: 49458105456
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/CandidateEvidence
+      - name: Real V2 Swift native staged residency transaction
+        run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v15-region-core.o
+          swiftc -O -D V15_NATIVE_STAGE_HARNESS -import-objc-header Engine/Native/Interop/NYCNativeCore.h "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" "$SRC/NYCV15RegionalNativeStage.swift" Tests/Native/RegionalCandidateHarness/main.swift /tmp/v15-region-core.o -Xlinker -lc++ -o /tmp/nyc-v2-native-stage
+          mkdir -p Build/NativeStageEvidence
+          /tmp/nyc-v2-native-stage Build/V15RegionalCandidate Build/CandidateEvidence/receipt.json | tee Build/NativeStageEvidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-v2-native-stage-evidence
+          path: Build/NativeStageEvidence/result.txt
           if-no-files-found: warn
           retention-days: 30

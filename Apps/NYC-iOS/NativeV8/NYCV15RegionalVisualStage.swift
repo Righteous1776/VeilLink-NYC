@@ -491,6 +491,7 @@ final class V15RegionalCandidateCatalog {
         let seams:[Seam]
         let transitionSeams:[Seam]
         fileprivate let catalog:ObjectIdentifier
+        fileprivate let batchIdentity:UUID
         /// Prior visual payload remains resident until the transition commits.
         let transitionPriorRetainedBytes:Int
         var keys:[Key]{visual.keys}
@@ -561,7 +562,7 @@ final class V15RegionalCandidateCatalog {
             }
         }
         return .init(visual:staged,layout:layout,seams:seams,transitionSeams:transition,
-                     catalog:ObjectIdentifier(self),
+                     catalog:ObjectIdentifier(self),batchIdentity:UUID(),
                      transitionPriorRetainedBytes:previous?.visual.retainedBytes ?? 0)
     }
     /// Serialized candidate preparation keeps independently bounded readers
@@ -600,6 +601,8 @@ extension V15RegionalCandidateCatalog{
         let censusWorkspaceBytes:Int
         let semanticResidentBytes:Int
         let semanticRevision:String?
+        fileprivate let catalogIdentity:ObjectIdentifier
+        fileprivate let visualIdentity:UUID
         var platformTriangles:Int{cells.reduce(0){$0+($1.platform?.padTriangles ?? 0)}}
         var totalCandidateTriangles:Int{totalGroundTriangles+platformTriangles}
         var padPrecedenceQualified:Bool{false}
@@ -607,6 +610,21 @@ extension V15RegionalCandidateCatalog{
         var roadContactTriangles:Int{cells.reduce(0){$0+$1.road.contactTriangles}}
         var totalGroundTriangles:Int{terrainTriangles+roadContactTriangles}
         var canActivateDefaultWorld:Bool{false}
+    }
+    /// Bind an immutable contact batch to the exact visual preparation, not
+    /// merely the same coordinate list. No native-world admission is implied.
+    func matchesContact(_ contact:ContactBatch,to visual:ConnectedBatch)->Bool{
+        guard visual.catalog==ObjectIdentifier(self),contact.catalogIdentity==visual.catalog,
+              contact.visualIdentity==visual.batchIdentity,visual.completeTerrainEdges,
+              contact.visualKeys==visual.keys,contact.cells.map(\.key)==visual.keys,
+              contact.cells.count==visual.visual.cells.count else{return false}
+        return zip(contact.cells,visual.visual.cells).allSatisfy{pair in
+            let (c,v)=pair
+            return c.key==v.key && c.terrain.sourceTileSHA256==v.terrain.sourceTileSHA256 &&
+                c.road.receipt==v.roadReceipt && c.obstacles.receipt==v.foundationReceipt &&
+                c.terrain.triangles==v.terrain.triangleCount &&
+                c.road.contactTriangles==v.roadReceipt.contactCandidates
+        }
     }
     /// Use the same serialized worker lane as prepareConnected. Existing
     /// visuals and previously returned candidates must remain charged.
@@ -713,7 +731,8 @@ extension V15RegionalCandidateCatalog{
             return .init(cells:cells,visualKeys:batch.keys,reservedBytes:peak,
                          retainedBytes:reserved-existing,componentCount:census.componentCount,
                          censusWorkspaceBytes:census.workspaceReservation,
-                         semanticResidentBytes:semanticCharge,semanticRevision:semantics?.revision)
+                         semanticResidentBytes:semanticCharge,semanticRevision:semantics?.revision,
+                         catalogIdentity:ObjectIdentifier(self),visualIdentity:batch.batchIdentity)
         }
     }
 }
