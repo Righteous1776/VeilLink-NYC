@@ -350,3 +350,31 @@ do{
     precondition(V15TerrainUploadGate.ready([shaded,empty],installed:[id:"v2"],materialReady:[id]))
 }
 print("V15 TERRAIN exact geometry and material receipt gate PASS")
+
+
+// Candidate borough residency is independent of the camera. Duplicate
+// membership must carry the exact same four-vector original record.
+do{
+    func record(_ id:UInt32,_ tag:Float)->[SIMD4<Float>]{
+        [SIMD4(tag,0,0,0),SIMD4(1,2,3,0),SIMD4(Float(id),0,0,0),.zero]
+    }
+    let a=V8LineChunk(id:.init(x:0,z:0),vertices:record(1,10)+record(2,20),revision:"a")
+    let b=V8LineChunk(id:.init(x:1,z:0),vertices:record(2,20)+record(3,30),revision:"b")
+    let empty=V8LineChunk(id:.init(x:2,z:0),vertices:[])
+    let bad=V8LineChunk(id:b.id,vertices:record(2,99)+record(3,30),revision:"bad")
+    let selected=V15BoroughResidentSource.select([a,empty,b])
+    precondition(V15BoroughSourceKey(selected)==V15BoroughSourceKey([a,b]))
+    precondition(V15BoroughResidentSource.assemble(selected)==record(1,10)+record(2,20)+record(3,30))
+    precondition(V15BoroughResidentSource.assemble([b,a])==record(2,20)+record(3,30)+record(1,10))
+    precondition(V15BoroughResidentSource.assemble([a,bad])==nil)
+    precondition(V15BoroughResidentSource.assemble([])==[])
+    let malformed=V8LineChunk(id:a.id,vertices:[.zero],revision:"malformed")
+    precondition(V15BoroughResidentSource.assemble([malformed])==nil)
+    let key=V15BoroughSourceKey(selected)
+    for _ in 0..<360{
+        // Same decoded residency even when the view direction changes.
+        precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([a,empty,b]))==key)
+    }
+    precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([b])) != key)
+}
+print("V15 BOROUGH camera-independent residency, original record equality and invalidation PASS")

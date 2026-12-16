@@ -58,6 +58,7 @@ final class V8BoroughRenderer {
         let buffer:MTLBuffer?
         let count:Int
         let succeeded:Bool
+        let sourceConflict:Bool
         let reservation:V15PrimaryAllocationLease
     }
     private let sourceQueue=DispatchQueue(label:"nyc.v15.borough-source",qos:.userInitiated)
@@ -134,22 +135,33 @@ final class V8BoroughRenderer {
         let snapshot=store.reconcile(demands,trim:pressure>=2,readHints:readHints)
         cpuBytes=snapshot.bytes;pending=snapshot.pending;error=snapshot.error
         opened=snapshot.opened;openFailure=snapshot.openFailure
-        let current=Set(snapshot.chunks.map(\.id))
-        bounds=bounds.filter{current.contains($0.key)}
-        let frustum=V8ViewFrustum(params:params,mode:mode)
-        var visible=[V8LineChunk]()
-        for chunk in snapshot.chunks where !chunk.vertices.isEmpty {
-            if bounds[chunk.id]?.revision != chunk.revision {
-                var lo=SIMD3<Float>(repeating:.greatestFiniteMagnitude),hi = -lo
-                for i in stride(from:0,to:chunk.vertices.count,by:4) {
-                    let a=chunk.vertices[i],b=chunk.vertices[i+1]
-                    let center=SIMD3(a.x,a.y+b.y*0.5,a.z)
-                    let extent=SIMD3<Float>(repeating:simd_length(SIMD3(b.x,b.y,b.z))*0.5)
-                    lo=simd_min(lo,center-extent);hi=simd_max(hi,center+extent)
+        let visible:[V8LineChunk]
+        if epoch != nil{
+            // The GPU already evaluates the actual camera for every
+            // original instance. Retain the same decoded residency set
+            // across yaw/pitch changes, avoiding CPU cell-frustum scans
+            // and camera-driven source regeneration. No new cells admitted.
+            visible=V15BoroughResidentSource.select(snapshot.chunks)
+            bounds.removeAll(keepingCapacity:true)
+        }else{
+            let current=Set(snapshot.chunks.map(\.id))
+            bounds=bounds.filter{current.contains($0.key)}
+            let frustum=V8ViewFrustum(params:params,mode:mode)
+            var legacyVisible=[V8LineChunk]()
+            for chunk in snapshot.chunks where !chunk.vertices.isEmpty {
+                if bounds[chunk.id]?.revision != chunk.revision {
+                    var lo=SIMD3<Float>(repeating:.greatestFiniteMagnitude),hi = -lo
+                    for i in stride(from:0,to:chunk.vertices.count,by:4) {
+                        let a=chunk.vertices[i],b=chunk.vertices[i+1]
+                        let center=SIMD3(a.x,a.y+b.y*0.5,a.z)
+                        let extent=SIMD3<Float>(repeating:simd_length(SIMD3(b.x,b.y,b.z))*0.5)
+                        lo=simd_min(lo,center-extent);hi=simd_max(hi,center+extent)
+                    }
+                    bounds[chunk.id]=(chunk.revision,(lo+hi)*0.5,simd_length(hi-lo)*0.5)
                 }
-                bounds[chunk.id]=(chunk.revision,(lo+hi)*0.5,simd_length(hi-lo)*0.5)
+                if let b=bounds[chunk.id],frustum.intersects(center:b.center,radius:b.radius){legacyVisible.append(chunk)}
             }
-            if let b=bounds[chunk.id],frustum.intersects(center:b.center,radius:b.radius){visible.append(chunk)}
+            visible=legacyVisible
         }
         let key=V15BoroughSourceKey(visible)
         if let epoch{
@@ -157,7 +169,10 @@ final class V8BoroughRenderer {
                 // A changed visibility set or world epoch is not the
                 // same immutable source generation. Drop stale replies.
                 if reply.key==key && reply.epoch==epoch{
-                    guard reply.succeeded else{error="Borough GPU allocation failed";return nil}
+                    guard reply.succeeded else{
+                        error=reply.sourceConflict ? "Borough conflicting source instance records":"Borough GPU allocation failed"
+                        return nil
+                    }
                     buffer=reply.buffer;count=reply.count;previous=reply.key;sourceEpoch=epoch
                     // Keep the reservation until the render owner has
                     // published this buffer into the current generation.
@@ -173,24 +188,30 @@ final class V8BoroughRenderer {
                         let bytes=visible.reduce(0){$0+$1.residentBytes}
                         // Input retention, deduplication array and output
                         // Metal storage. This is a bounded estimate, not RSS.
-                        let charge=max(1,bytes*3)
+                        // Include a conservative per-instance offset map charge
+                        // in addition to the retained source and output copies.
+                        let records=visible.reduce(0){$0+$1.vertices.count/4}
+                        let charge=max(1,bytes*3+records*32)
                         let finish:(() -> Void)?
                         if let reserveGPU{finish=reserveGPU(charge)}else{finish={}}
                         guard let finish else{error="Borough GPU allocation failed";return nil}
                         let lease=V15PrimaryAllocationLease(finish)
                         let admitted=sourceMailbox.start(on:sourceQueue){
-                            let vertices=V15BoroughSourceAssembly.build(visible)
+                            guard let vertices=V15BoroughResidentSource.assemble(visible) else{
+                                return .init(key:key,epoch:epoch,buffer:nil,count:0,succeeded:false,
+                                    sourceConflict:true,reservation:lease)
+                            }
                             let next=vertices.withUnsafeBufferPointer{p->MTLBuffer? in
                                 guard let base=p.baseAddress,!p.isEmpty else{return nil}
                                 return device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)
                             }
                             return .init(key:key,epoch:epoch,buffer:next,count:vertices.count/4,
-                                succeeded:vertices.isEmpty || next != nil,reservation:lease)
+                                succeeded:vertices.isEmpty || next != nil,sourceConflict:false,reservation:lease)
                         }
                         if !admitted{error="Borough GPU allocation failed";return nil}
                     }
-                    // Never use a different source set as if it were the
-                    // current frustum selection. Caller polls next draw.
+                    // Do not certify a different resident source set.
+                    // Camera-only changes no longer restart preparation.
                     sourcePending=true;return nil
                 }
             }

@@ -1102,3 +1102,34 @@ enum V15TerrainUploadGate {
         }
     }
 }
+
+
+/// Camera-independent source identity for the candidate GPU culler.
+/// A rotation must not invalidate a finished source preparation. Exact
+/// residency order and immutable pack revisions still define the source.
+enum V15BoroughResidentSource {
+    static func select(_ chunks:[V8LineChunk])->[V8LineChunk]{
+        chunks.filter{!$0.vertices.isEmpty}
+    }
+    /// A repeated ID represents one authored instance. Verify equality of
+    /// all four records rather than allowing visibility-dependent selection
+    /// of different geometry. Pack decoding already checks record ranges.
+    static func assemble(_ chunks:[V8LineChunk])->[SIMD4<Float>]?{
+        var offsets=[UInt32:Int](),records=[SIMD4<Float>]()
+        for chunk in chunks{
+            guard chunk.vertices.count%4==0 else{return nil}
+            for i in stride(from:0,to:chunk.vertices.count,by:4){
+                let raw=chunk.vertices[i+2].x
+                guard raw.isFinite,raw>=0,Double(raw)<=Double(UInt32.max),raw.rounded()==raw else{return nil}
+                let id=UInt32(raw)
+                if let offset=offsets[id]{
+                    for j in 0..<4 where records[offset+j] != chunk.vertices[i+j]{return nil}
+                }else{
+                    offsets[id]=records.count
+                    for j in 0..<4{records.append(chunk.vertices[i+j])}
+                }
+            }
+        }
+        return records
+    }
+}
