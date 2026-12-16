@@ -77,6 +77,31 @@ do {
     precondition(live.accept(.init(epoch:2,frame:3,vehicles:[]),at:206))
 }
 print("V15_TRANSIT_EXPIRY PASS publication retirement, exact TTL boundary, history and high-water marks")
+do {
+    var live=V15TransitLiveState()
+    let captured=V15TransitObservation(epoch:3,frame:1,vehicles:[open],observedAt:300)
+    precondition(live.accept(captured,at:301.5))
+    precondition(live.receivedAt==300 && live.history.samples.last?.receivedAt==300)
+    precondition(live.current(at:302)==captured)
+    precondition(live.expire(at:302.001),"source timestamp owns TTL, not callback arrival")
+    let delayed=V15TransitObservation(epoch:3,frame:2,vehicles:[moving],observedAt:301)
+    precondition(!live.accept(delayed,at:304),"delayed callback cannot resurrect marker")
+    let future=V15TransitObservation(epoch:3,frame:3,vehicles:[moving],observedAt:306)
+    precondition(!live.accept(future,at:305))
+    let badClock=V15TransitObservation(epoch:3,frame:4,vehicles:[moving],observedAt:.nan)
+    precondition(!live.accept(badClock,at:305))
+    let first=V15TransitObservation(epoch:4,frame:1,vehicles:[moving],observedAt:305)
+    precondition(live.accept(first,at:305.8))
+    let second=V15TransitObservation(epoch:4,frame:2,vehicles:[moving],observedAt:305.5)
+    precondition(live.accept(second,at:306.7))
+    precondition(live.history.samples.map(\.receivedAt)==[305,305.5],"motion interval uses captured frame times")
+    let regressed=V15TransitObservation(epoch:4,frame:3,vehicles:[],observedAt:305.4)
+    precondition(!live.accept(regressed,at:306.8))
+    live.invalidate()
+    precondition(live.observation==nil && live.history.samples.isEmpty)
+    precondition(!live.accept(second,at:306.9))
+}
+print("V15_TRANSIT_SOURCE_FRESHNESS PASS delayedFutureRegressedRejected=true capturedClock=true")
 print("V15 live transit: exact service direction, door admission, invalid data, stale epoch rejection PASS")
 
 

@@ -733,7 +733,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var qualifiedCare:V15CareObservation?
     @Published private(set) var qualifiedHospital:V15HospitalEvidence?
     @Published private(set) var qualifiedCourt:V15CourtEvidence?
-    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false,civilian:V15CivilianAreaObservation?=nil)->Bool{
+    @discardableResult func publishInterior(_ state:V13InteriorState?,notice:String?,receipt:V8RuntimeJournal.GPUReceipt,visit:V13VisitSample?=nil,transit:[V15TransitVehicle]=[],passenger:V15JourneyPassengerEvidence?=nil,retailReady:Bool=false,retailEntrance:V15RetailPortal?=nil,retailSeconds:Double=0,lodgingReady:Bool=false,retailNearby:[V15RetailPortal]=[],careReady:Bool=false,hospitalReady:Bool=false,courtReady:Bool=false,civilian:V15CivilianAreaObservation?=nil,transitObservedAt:Double?=nil)->Bool{
         guard journal.accepts(receipt.epoch),domainReceipts.accept(epoch:receipt.epoch,frame:receipt.id) else{return false}
         let stamp=V15InteriorActionStamp(epoch:receipt.epoch,frame:receipt.id,
             observedAt:ProcessInfo.processInfo.systemUptime,room:state?.room.rawValue,
@@ -793,7 +793,7 @@ final class NYCV8PreviewModel: ObservableObject {
                 qualifiedRideEvidence=(visit.epoch,visit.frame,visit.indoors ? nil:passenger)
                 qualifiedVisit=visit
                 if !visit.indoors,state==nil{
-                    let observation=V15TransitObservation(epoch:visit.epoch,frame:visit.frame,vehicles:transit)
+                    let observation=V15TransitObservation(epoch:visit.epoch,frame:visit.frame,vehicles:transit,observedAt:transitObservedAt)
                     qualifiedTransit=observation.valid ? observation:nil
                 }else if qualifiedTransit != nil{qualifiedTransit=nil}
             }
@@ -1649,6 +1649,10 @@ private struct NYCV8SessionScreen: View {
         }
     }
     private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto}
+    private var transitDomainBlocked:Bool {
+        phase != .active || model.indoorRoom != nil || model.retiring ||
+        settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto
+    }
     var body:some View {
         GeometryReader{geometry in
         let layout=V10HUDLayout(width:geometry.size.width,height:geometry.size.height)
@@ -2016,8 +2020,8 @@ private struct NYCV8SessionScreen: View {
                 map.invalidateTransit()
             }
         }
-        .onChange(of:model.indoorRoom){room in
-            if room != nil{map.invalidateTransit()}
+        .onChange(of:transitDomainBlocked){blocked in
+            if blocked{map.invalidateTransit()}
         }
         .onChange(of:model.lastPhotoURL){url in if url != nil{map.recordPhoto()}}
         .onChange(of:phase){value in
@@ -2030,10 +2034,8 @@ private struct NYCV8SessionScreen: View {
             // Full-map presentation pauses the world; the last qualified
             // observation may be inspected only until its original TTL.
             // Other suspended domains invalidate immediately.
-            if phase != .active || model.indoorRoom != nil || model.retiring ||
-                settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto{
-                map.invalidateTransit()
-            }else{map.expireTransit()}
+            if transitDomainBlocked{map.invalidateTransit()}
+            else{map.expireTransit()}
             if retailOpen{retail.setModalEligible(retailModalEligible,epoch:model.journal.scope())}
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
@@ -3087,6 +3089,9 @@ private struct NYCV8SessionScreen: View {
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=true}
     }
     private func closeMap(){
+        // Closing the map starts a new world epoch; no old marker or
+        // movement history may masquerade as a current observation.
+        map.invalidateTransit()
         fixedVehicleMapSnapshot=nil
         startExplorationWalk=false
         resetInput(cancel:true)
@@ -5499,7 +5504,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     feed:V15CivilianEventFeed(snapshot:source,observer:observer,ready:cells))
                                 return result.valid ? result:nil
                             }()
-                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby,civilian:civilian)
+                            model.publishInterior(nil,notice:frame.interiorNotice,receipt:receipt,visit:self.libertyCapture || facadeComparison ? nil:visit,transit:frame.actors.transitVehicles,passenger:frame.passenger.rideEvidence,retailEntrance:entrance,retailNearby:nearby,civilian:civilian,transitObservedAt:now)
                         }
                     }
                     self.report((hasLines && issue == nil ? message.replacingOccurrences(of:"GPU submitted",with:"GPU completed") : message) +

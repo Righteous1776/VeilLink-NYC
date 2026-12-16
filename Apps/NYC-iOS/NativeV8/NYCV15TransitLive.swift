@@ -88,8 +88,12 @@ struct V15TransitObservation:Equatable{
     let epoch:UInt64
     let frame:UInt64
     let vehicles:[V15TransitVehicle]
+    // The production renderer supplies the monotonic frame capture time.
+    // Legacy fixtures may omit it; no wall-clock or new receipt is invented.
+    var observedAt:Double?=nil
 
     var valid:Bool{
+        (observedAt.map{$0.isFinite && $0>=0} ?? true) &&
         epoch>0 && frame>0 && vehicles.count<=48 && Set(vehicles.map(\.id)).count==vehicles.count &&
         vehicles.allSatisfy(\.valid)
     }
@@ -144,16 +148,19 @@ struct V15TransitLiveState{
     @discardableResult
     mutating func accept(_ sample:V15TransitObservation,at time:TimeInterval)->Bool{
         guard sample.valid,time.isFinite,time>=0 else{return false}
+        let captured=sample.observedAt ?? time
+        // A delayed main-queue callback must not extend source freshness.
+        guard captured<=time,time-captured<=V15TransitHistory.maximumFreshness else{return false}
         if let lastEpoch{
             guard sample.epoch>lastEpoch || (sample.epoch==lastEpoch && sample.frame>lastFrame) else{return false}
         }
-        guard time>=timeFloor else{return false}
-        guard history.accept(sample,at:time) else{return false}
-        timeFloor=time
+        guard captured>=timeFloor else{return false}
+        guard history.accept(sample,at:captured) else{return false}
+        timeFloor=captured
         lastEpoch=sample.epoch
         lastFrame=sample.frame
         observation=sample
-        receivedAt=time
+        receivedAt=captured
         return true
     }
 
