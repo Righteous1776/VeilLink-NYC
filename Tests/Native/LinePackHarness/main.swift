@@ -378,3 +378,32 @@ do{
     precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([b])) != key)
 }
 print("V15 BOROUGH camera-independent residency, original record equality and invalidation PASS")
+
+
+// Production item construction and exact GPU receipt checks use one tested
+// portable contract. A revision alone cannot claim a missing buffer.
+do{
+    let id=V8CellID(x:10,z:11)
+    let descriptor=V11MaterialDescriptor(family:"standard",baseRGB:0,legacyRGB:0,emissiveRGB:0,
+        roughness:0.5,metalness:0,opacity:1,alphaTest:0,emissiveIntensity:0,side:0,
+        transparent:false,nodeColor:false,nodeEmission:false,textureReferenced:false,parameters:[:])
+    let chunk=V8LineChunk(id:id,vertices:Array(repeating:SIMD4<Float>.zero,count:3),
+        materialIDs:[0],materialTable:[descriptor],attributes:Data(repeating:0,count:36),
+        revision:"mesh",materialRevision:"table")
+    let empty=V8LineChunk(id:.init(x:0,z:0),vertices:[])
+    let items=V15MeshUploadBatch.items(ground:[chunk,empty],scenery:[chunk],street:[chunk])
+    precondition(items.map(\.layer)==[.ground,.ground,.scenery,.street])
+    precondition(items.map{$0.chunk.id}==[id,empty.id,id,id])
+    precondition(V15MeshUploadBatch.items(ground:[],scenery:[],street:[]).isEmpty)
+    let tables=V15MeshUploadBatch.tableKeys(items)
+    precondition(tables==[.init(layer:.ground,revision:"table"),.init(layer:.scenery,revision:"table")])
+    precondition(V15MeshUploadBatch.tableKeys([items[3]]).isEmpty)
+    precondition(V15MeshUploadBatch.ready(items[0],revision:"mesh",geometry:true,attributes:true,material:true))
+    precondition(!V15MeshUploadBatch.ready(items[0],revision:"stale",geometry:true,attributes:true,material:true))
+    precondition(!V15MeshUploadBatch.ready(items[0],revision:"mesh",geometry:false,attributes:true,material:true))
+    precondition(!V15MeshUploadBatch.ready(items[0],revision:"mesh",geometry:true,attributes:false,material:true))
+    precondition(!V15MeshUploadBatch.ready(items[0],revision:"mesh",geometry:true,attributes:true,material:false))
+    precondition(V15MeshUploadBatch.ready(items[1],revision:nil,geometry:false,attributes:false,material:false))
+    precondition(V15MeshUploadBatch.ready(items[3],revision:"mesh",geometry:true,attributes:false,material:false))
+}
+print("V15 MESH production ordered construction, table capture and exact buffer readiness PASS")

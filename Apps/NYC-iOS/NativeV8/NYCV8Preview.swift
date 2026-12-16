@@ -4245,9 +4245,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 sceneryBuffers.removeValue(forKey:chunk.id);sceneryAttributeBuffers.removeValue(forKey:chunk.id)
                 if sceneryRevisions.removeValue(forKey:chunk.id) != nil{sceneryMaterials.clear()}
             }
-            let items=staticSnapshot.chunks.map{V15MeshUploadItem(layer:.ground,chunk:$0)}
-                +scenery.chunks.map{V15MeshUploadItem(layer:.scenery,chunk:$0)}
-                +street.chunks.map{V15MeshUploadItem(layer:.street,chunk:$0)}
+            let items=V15MeshUploadBatch.items(ground:staticSnapshot.chunks,scenery:scenery.chunks,street:street.chunks)
             let itemByKey=Dictionary(uniqueKeysWithValues:items.map{($0.key,$0)})
             let wanted=Set(itemByKey.keys)
             if let reply=meshUploadMailbox.take(){
@@ -4284,14 +4282,23 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     }
                     continue
                 }
-                let ready:Bool
+                let installedRevision:String?,geometry:Bool,attributes:Bool,materialReady:Bool
                 switch item.layer{
-                case .ground:ready=staticRevisions[id]==revision
-                case .scenery:ready=sceneryRevisions[id]==revision
-                case .street:ready=streetRevisions[id]==revision
+                case .ground:
+                    installedRevision=staticRevisions[id];geometry=staticBuffers[id] != nil
+                    attributes=staticAttributeBuffers[id] != nil
+                    materialReady=staticMaterials.candidateReady(item.chunk)
+                case .scenery:
+                    installedRevision=sceneryRevisions[id];geometry=sceneryBuffers[id] != nil
+                    attributes=sceneryAttributeBuffers[id] != nil
+                    materialReady=sceneryMaterials.candidateReady(item.chunk)
+                case .street:
+                    installedRevision=streetRevisions[id];geometry=streetBuffers[id] != nil
+                    attributes=true;materialReady=true
                 }
-                let materialReady = !item.needsMaterial || (item.layer == .ground ? staticMaterials:sceneryMaterials).candidateReady(item.chunk)
-                if !ready || !materialReady{missing.append(item)}
+                if !V15MeshUploadBatch.ready(item,revision:installedRevision,geometry:geometry,attributes:attributes,material:materialReady){
+                    missing.append(item)
+                }
             }
             meshUploadPending = !missing.isEmpty
             if meshUploadPending && !allocationError && !meshUploadMailbox.busy{
@@ -4302,8 +4309,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 var residentTables=[V15MeshTableKey:MTLBuffer]()
                 for (key,buffer) in groundTables{residentTables[.init(layer:.ground,revision:key)]=buffer}
                 for (key,buffer) in sceneryTables{residentTables[.init(layer:.scenery,revision:key)]=buffer}
-                let charge=V15MeshUploadBatch.reservation(batch,residentTables:Set(residentTables.keys))
-                let initialTables=residentTables
+                // Capture only tables referenced by this bounded batch.
+                // An evicted source table can remain alive in the worker,
+                // so charge its retained length through reply consumption.
+                let requiredTables=V15MeshUploadBatch.tableKeys(batch)
+                let initialTables=residentTables.filter{requiredTables.contains($0.key)}
+                let charge=V15MeshUploadBatch.reservation(batch,residentTables:Set(initialTables.keys)) +
+                    initialTables.values.reduce(0){$0+$1.length}
                 if let finish=reserveAllocation(charge){
                     let lease=V15MassingAllocation(finish)
                     let admitted=meshUploadMailbox.start(on:meshUploadWorker){
@@ -4627,6 +4639,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if boroughRenderer?.sourcePending==true{
             startupBlocked("waiting exact borough source")
             model.frameGovernor.skipRetryTick();return
+        }
+        if separateSimulation,let fault=boroughRenderer?.error{
+            if fault=="Borough conflicting source instance records"{fatal(fault);return}
+            if fault.contains("GPU allocation failed") || fault=="Borough compute scratch allocation failed"{
+                deferResourceFrame(now:now,urgent:!allocationDeferred);return
+            }
         }
         if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
         // The same simulation snapshot and authored joint overrides feed both

@@ -990,6 +990,28 @@ struct V15MeshUploadItem{
     var bytes:Int{chunk.bytes+(layer == .street ? 0:chunk.attributes.count)+materialIDBytes}
 }
 enum V15MeshUploadBatch{
+    // Keep the production layer order explicit and exercise the same
+    // construction in the portable harness. No leading infix operator.
+    static func items(ground:[V8LineChunk],scenery:[V8LineChunk],street:[V8LineChunk])->[V15MeshUploadItem]{
+        var result=[V15MeshUploadItem]()
+        result.reserveCapacity(ground.count+scenery.count+street.count)
+        result.append(contentsOf:ground.map{V15MeshUploadItem(layer:.ground,chunk:$0)})
+        result.append(contentsOf:scenery.map{V15MeshUploadItem(layer:.scenery,chunk:$0)})
+        result.append(contentsOf:street.map{V15MeshUploadItem(layer:.street,chunk:$0)})
+        return result
+    }
+    static func tableKeys(_ batch:[V15MeshUploadItem])->Set<V15MeshTableKey>{
+        Set(batch.compactMap{item -> V15MeshTableKey? in
+            guard item.needsMaterial,let revision=item.chunk.materialRevision else{return nil}
+            return .init(layer:item.layer,revision:revision)
+        })
+    }
+    static func ready(_ item:V15MeshUploadItem,revision:String?,geometry:Bool,attributes:Bool,material:Bool)->Bool{
+        if item.bytes==0{return true}
+        guard revision==item.chunk.revision,item.chunk.vertices.isEmpty || geometry else{return false}
+        guard item.layer == .street || item.chunk.attributes.isEmpty || attributes else{return false}
+        return !item.needsMaterial || material
+    }
     static let softBytes=8*1024*1024
     static let maxItems=8
     /// Prioritize physical ground, retaining stable original order within
