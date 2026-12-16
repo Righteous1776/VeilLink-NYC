@@ -114,6 +114,36 @@ do{
         check(sim.restore(state),"midpoint restore")
         check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in true},renew:{_ in fatalError("midpoint renewal")})==0 && sim.capture()==state,"incomplete crossing remains fail-closed")
     }
+    // The live owner additionally permits exact entry rollback. Old
+    // completed-only callers keep their prior semantics.
+    let entry=V12PedestrianCheckpoint.Person(id:1,route:1,s:0,speed:0,distance:27,visits:4,deferred:0)
+    let entryState=V12PedestrianCheckpoint(people:[entry,other],nextID:3,tick:7)
+    check(sim.restore(entryState),"entry rollback setup")
+    let entryPose=sim.poses[0]
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in false},
+        renew:{_ in fatalError("occupied entry renewal")},allowEntryRollback:true)==0,"occupied entry rejected")
+    check(sim.capture()==entryState,"occupied entry unchanged")
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in true},
+        renew:{_ in false},allowEntryRollback:true)==0 && sim.capture()==entryState,"entry native rejection atomic")
+    check(sim.recoverCompletedCrossings(available:available,curbClear:{x,z in x==0 && z==0},
+        renew:{rows in rows.count==1 && rows[0].ax==40},allowEntryRollback:true)==1,"exact entry returns to authored incoming sidewalk")
+    let rollback=sim.capture()
+    check(rollback.people[0].route==0 && rollback.people[0].s==10 && rollback.people[0].id==entry.id,"incoming route endpoint retained")
+    check(rollback.people[0].distance==entry.distance && rollback.people[0].visits==entry.visits && rollback.people[1]==other,"entry rollback preserves identity and distance")
+    check(sim.poses[0].x==entryPose.x && sim.poses[0].z==entryPose.z && rollback.tick==entryState.tick,"entry rollback has zero displacement and no extra tick")
+    for position in [0.000001,5.0,9.999999]{
+        let mid=V12PedestrianCheckpoint.Person(id:1,route:1,s:position,speed:0,distance:27,visits:4,deferred:0)
+        let state=V12PedestrianCheckpoint(people:[mid,other],nextID:3,tick:7)
+        check(sim.restore(state),"partial crossing setup")
+        check(sim.recoverCompletedCrossings(available:available,curbClear:{_,_ in true},
+            renew:{_ in fatalError("partial crossing renewal")},allowEntryRollback:true)==0 && sim.capture()==state,"partial crossing never relocated")
+    }
+    let unlinked=try V12PedestrianSimulation(rows:[[0,0,10,0,2,1],[10,0,0,0,1,2],[0,0,-10,0,1,3],[-10,0,0,0,0,0]])
+    let unlinkedState=V12PedestrianCheckpoint(people:[.init(id:1,route:0,s:0,speed:0,distance:0,visits:0,deferred:0)],nextID:2,tick:1)
+    check(unlinked.restore(unlinkedState),"no incoming spawnable source route")
+    check(unlinked.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},
+        renew:{_ in fatalError("unlinked recovery")},allowEntryRollback:true)==0 && unlinked.capture()==unlinkedState,"no source-linked sidewalk rejects")
+    print("V15_ENTRY_CROSSING_ROLLBACK PASS zeroDisplacement=true nativeAtomic=true midCrossingRejected=true")
     check(sim.restore(initial),"multiple conflict restore")
     check(sim.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},renew:{_ in fatalError("partial renewal")})==0 && sim.capture()==initial,"second unresolved route prevents partial commit")
 }

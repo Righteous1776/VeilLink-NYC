@@ -616,7 +616,7 @@ final class V12ActorSimulation {
                     let corrected=pedestrians.recoverCompletedCrossings(
                         available:{r in nyc_traffic_crossing_available(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0},
                         curbClear:{x,z in nyc_traffic_curb_clear(assets.traffic,x,z) != 0},
-                        renew:renew)
+                        renew:renew,allowEntryRollback:true)
                     if corrected>0{
                         completedCrossingRecoveries &+= UInt64(corrected)
                         crossingsAccepted=true

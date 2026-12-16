@@ -357,15 +357,19 @@ final class V12PedestrianSimulation {
         }
         return true
     }
-    // Recover only actors that have already reached the exact authored
-    // exit endpoint of a conflicting crossing. This is a zero-displacement
-    // route ownership correction, not a despawn, jump or new crossing.
+    // Recover actors at an exact authored endpoint of a conflicting
+    // crossing. Entry rollback is opt-in for the live simulation owner:
+    // the actor has not advanced along the crossing at all and can own
+    // an original incoming sidewalk ending at that same point.
+    // Both cases are zero-displacement route ownership corrections,
+    // not despawns, jumps or new crossing admissions.
     // The native replacement callback must be an atomic all-or-nothing
     // operation. No Swift state changes until that transaction succeeds.
     @discardableResult func recoverCompletedCrossings(
         available:(V12PedestrianRoute)->Bool,
         curbClear:(Double,Double)->Bool,
-        renew:([V12PedestrianRoute])->Bool
+        renew:([V12PedestrianRoute])->Bool,
+        allowEntryRollback:Bool=false
     )->Int{
         let active=Set(people.map(\.route)).sorted().filter{routes[$0].crossing}
         let blocked=Set(active.filter{!available(routes[$0])})
@@ -376,25 +380,50 @@ final class V12PedestrianSimulation {
         for i in people.indices where blocked.contains(people[i].route){
             var p=people[i]
             let r=routes[p.route]
-            // Reject even tiny spatial relocation, mid-crossing actors,
-            // occupied curb positions and nearby existing pedestrians.
-            guard p.s==r.length,positions[i].x==r.bx,positions[i].z==r.bz,
-                  curbClear(r.bx,r.bz),
-                  !positions.contains(where:{$0.id != p.id && hypot($0.x-r.bx,$0.z-r.bz)<0.65})
+            // Reject even tiny relocation, mid-crossing actors, occupied
+            // curb positions and other nearby pedestrians. Source route
+            // links, not spatial proximity alone, authorize a transfer.
+            let atExit=p.s==r.length && positions[i].x==r.bx && positions[i].z==r.bz
+            let atEntry=allowEntryRollback && p.s==0 && positions[i].x==r.ax && positions[i].z==r.az
+            guard atExit || atEntry else{return 0}
+            let x=positions[i].x,z=positions[i].z
+            guard curbClear(x,z),
+                  !positions.contains(where:{$0.id != p.id && hypot($0.x-x,$0.z-z)<0.65})
             else{return 0}
-            let links=r.links.sorted().filter{
-                let n=routes[$0]
-                return n.spawnable && !n.crossing && n.ax==r.bx && n.az==r.bz
+            if atExit{
+                let links=r.links.sorted().filter{
+                    let n=routes[$0]
+                    return n.spawnable && !n.crossing && n.ax==r.bx && n.az==r.bz
+                }
+                guard let first=links.first else{return 0}
+                let planned=p.itinerary.flatMap{$0.path.count>1 ? $0.path[1]:nil}
+                let next=planned.flatMap{links.contains($0) ? $0:nil} ?? first
+                p.route=next;p.s=0;p.visits &+= 1
+                if var plan=p.itinerary{
+                    if plan.path.count>1 && plan.path[1]==next{plan.path.removeFirst()}
+                    else{plan.path=[];plan.dwell=0;plan.retry=tick}
+                    p.itinerary=plan
+                }
+            }else{
+                // The existing spawnable-route spatial index includes
+                // endpoints. Require an exact directed incoming link,
+                // and verify the actual computed endpoint before publish.
+                let incoming=(cells[Self.cell(x,z)] ?? []).filter{index in
+                    let n=routes[index]
+                    return n.spawnable && !n.crossing && n.bx==x && n.bz==z &&
+                        n.links.contains(p.route)
+                }.sorted()
+                guard let predecessor=incoming.first else{return 0}
+                p.route=predecessor;p.s=routes[predecessor].length
+                // This is a rollback before any crossing displacement,
+                // not a new visit or a rewind of accumulated distance.
+                if var plan=p.itinerary{
+                    plan.path=[];plan.dwell=0;plan.retry=tick;p.itinerary=plan
+                }
             }
-            guard let first=links.first else{return 0}
-            let planned=p.itinerary.flatMap{$0.path.count>1 ? $0.path[1]:nil}
-            let next=planned.flatMap{links.contains($0) ? $0:nil} ?? first
-            p.route=next;p.s=0;p.speed=0;p.deferred=0;p.visits &+= 1
-            if var plan=p.itinerary{
-                if plan.path.count>1 && plan.path[1]==next{plan.path.removeFirst()}
-                else{plan.path=[];plan.dwell=0;plan.retry=tick}
-                p.itinerary=plan
-            }
+            p.speed=0;p.deferred=0
+            let correctedPose=pose(p)
+            guard correctedPose.x==x,correctedPose.z==z else{return 0}
             proposed[i]=p;corrected+=1
         }
         guard corrected>0 else{return 0}
