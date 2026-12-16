@@ -1118,6 +1118,7 @@ do{
     let files=try fm.contentsOfDirectory(atPath:folder.path)
     precondition(files.filter{UUID(uuidString:URL(fileURLWithPath:$0).deletingPathExtension().lastPathComponent) != nil}.count==5)
     precondition(files.filter{$0.hasSuffix(".segment.json")}.count<=20)
-    precondition(try Data(contentsOf:unrelated)==Data("keep".utf8))
+    let unrelatedBytes=try Data(contentsOf:unrelated)
+    precondition(unrelatedBytes==Data("keep".utf8))
 }
 print("V15 DIAGNOSTIC real segment persistence, stale snapshot rejection and bounded retention PASS")

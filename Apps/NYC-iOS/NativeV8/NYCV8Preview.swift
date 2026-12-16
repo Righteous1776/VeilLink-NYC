@@ -184,11 +184,11 @@ final class NYCV8PreviewModel: ObservableObject {
         if !active{
             // Seal the outgoing epoch before suspend rotates the journal.
             V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
-            frameEvidence.lifecycle(active:false,epoch:journal.snapshot().epoch)
+            frameEvidence.lifecycle(active:false,epoch:journal.scope())
         }
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
-        if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.snapshot().epoch);resumeStartup?()}else{journal.transition(.suspended)}
+        if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.scope());resumeStartup?()}else{journal.transition(.suspended)}
         persist()
     }
     func checkStartup(active:Bool) {
