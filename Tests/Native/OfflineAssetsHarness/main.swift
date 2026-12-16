@@ -37,3 +37,39 @@ try FileManager.default.removeItem(at:file)
 try FileManager.default.createDirectory(at:file,withIntermediateDirectories:false)
 precondition(V13OfflineAssets.issue(directory:folder)?.hasSuffix("steam.rgba")==true)
 print("V13 offline assets: 9 files, 27 invalid size/missing cases and actual filesystem preflight PASS")
+
+
+// Same cheap required-file gate used by the serial startup compiler.
+// Survey mode retains the existing source-art requirements but does not
+// require unrelated main-world payloads. No original assets are modified.
+do{
+    let required=V15StartupOfflineGate.worldFiles
+    precondition(required.count==37 && Set(required).count==required.count)
+    var full=sizes
+    for name in required{full[name]=1}
+    precondition(V15StartupOfflineGate.issue(surveyOnly:false,size:{full[$0]})==nil)
+    precondition(V15StartupOfflineGate.issue(surveyOnly:true,size:{sizes[$0]})==nil)
+    for name in required{
+        var missing=full;missing.removeValue(forKey:name)
+        precondition(V15StartupOfflineGate.issue(surveyOnly:false,size:{missing[$0]})?.hasSuffix(name)==true)
+        missing[name]=0
+        precondition(V15StartupOfflineGate.issue(surveyOnly:false,size:{missing[$0]})?.hasSuffix(name)==true)
+        precondition(V15StartupOfflineGate.issue(surveyOnly:true,size:{missing[$0]})==nil)
+    }
+    let source=folder.appendingPathComponent("steam.rgba")
+    try FileManager.default.removeItem(at:source)
+    precondition(FileManager.default.createFile(atPath:source.path,contents:Data(repeating:0,count:sizes["steam.rgba"]!)))
+    for name in required{
+        precondition(FileManager.default.createFile(atPath:folder.appendingPathComponent(name).path,contents:Data([1])))
+    }
+    precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:false)==nil)
+    let absent=folder.appendingPathComponent(required[0])
+    try FileManager.default.removeItem(at:absent)
+    try FileManager.default.createDirectory(at:absent,withIntermediateDirectories:false)
+    precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:false)?.hasSuffix(required[0])==true)
+    try FileManager.default.removeItem(at:absent)
+    try FileManager.default.createSymbolicLink(at:absent,withDestinationURL:source)
+    precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:false)?.hasSuffix(required[0])==true)
+    precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:true)==nil)
+}
+print("V15 startup offline preflight: 37 world files, 74 missing/empty cases, survey isolation and filesystem identity PASS")

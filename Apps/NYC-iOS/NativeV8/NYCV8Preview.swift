@@ -3758,9 +3758,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let trees:V9TreeRenderer
         let person:V10PersonRenderer
         let actors:V8ActorRenderer
+        let facade:V15FacadeGrades?
     }
     private struct PreparedStartup {
         let core:CorePipelines
+        let environment:V11UrbanEnvironment
+        let streetMaterials:V14StreetMaterials
+        let artwork:V13SourceArtwork
+        let water:V13WaterWave
         let world:PreparedWorldRenderers?
     }
     private static let pipelineCompiler=DispatchQueue(label:"nyc.v15.startup-pipelines",qos:.userInitiated)
@@ -3870,7 +3875,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             fatal("native core / Metal device / shader library unavailable"); return
         }
         let directory = Bundle.main.bundleURL.appendingPathComponent("NativeWorld",isDirectory:true)
-        if let issue=V13OfflineAssets.issue(directory:directory){fatal(issue);return}
         // No Metal compiler service waits on the UIKit creation call.
         // The view is not delegated until the complete old startup contract
         // succeeds. An incomplete suite never publishes a render proof.
@@ -3881,6 +3885,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let began=ProcessInfo.processInfo.systemUptime
         let journal=model.journal,ledger=journal.resources
         let surveyOnly=V15PrimarySurfaceReview.enabled
+        let useFacade=ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades")
         let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? {bytes in
             guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
             return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
@@ -3913,8 +3918,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             throw error
                         }
                     }
+                    try stage("offlinePreflight"){
+                        if let issue=V15StartupOfflineGate.issue(directory:directory,surveyOnly:surveyOnly){
+                            throw V8PackError.invalid(issue)
+                        }
+                    }
                     let core=try stage("core"){try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket)}
-                    if surveyOnly{return .init(core:core,world:nil)}
+                    let environment=try stage("landUse"){try V11UrbanEnvironment(device:device,directory:directory)}
+                    let materials=try stage("streetMaterialFallback"){try V14StreetMaterials(device:device,directory:directory)}
+                    let artwork=try stage("sourceArtwork"){try V13SourceArtwork(device:device,directory:directory)}
+                    let water=try stage("waterWave"){try V13WaterWave(device:device,directory:directory)}
+                    if surveyOnly{
+                        return .init(core:core,environment:environment,streetMaterials:materials,artwork:artwork,water:water,world:nil)
+                    }
                     let steam=try stage("steam"){try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:depthFormat)}
                     let furniture=try stage("furniture"){
                         try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:depthFormat,
@@ -3932,7 +3948,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             reserve:reserve,reserveBootstrap:reserveBootstrap,startBootstrap:false)
                     }
                     let actors=try stage("actors"){try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:depthFormat)}
-                    return .init(core:core,world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors))
+                    let facade:V15FacadeGrades?
+                    if useFacade{facade=try stage("facadeGrades"){try V15FacadeGrades(directory:directory)}}
+                    else{facade=nil}
+                    return .init(core:core,environment:environment,streetMaterials:materials,artwork:artwork,water:water,
+                        world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors,facade:facade))
                 }
             }
             DispatchQueue.main.async{ [weak self,weak view] in
@@ -3946,8 +3966,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     case .success(let prepared):
                         self.model.journal.transition(.metal)
                         self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
-                        self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:prepared.core,
-                            world:prepared.world,reserve:reserve,reserveBootstrap:reserveBootstrap)
+                        self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,prepared:prepared,
+                            reserve:reserve,reserveBootstrap:reserveBootstrap)
                     }
                 }
                 if accepted{self.publishPendingConfiguration()}
@@ -3955,7 +3975,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
     }
     private func finishConfiguration(_ view:MTKView,device:MTLDevice,q:MTLCommandQueue,
-        library:MTLLibrary,directory:URL,core:CorePipelines,world:PreparedWorldRenderers?,
+        library:MTLLibrary,directory:URL,prepared:PreparedStartup,
         reserve:((Int)->V8StreamPermit?)?,reserveBootstrap:((Int)->(() -> Void)?)?){
         let mainBegan=ProcessInfo.processInfo.systemUptime
         defer{
@@ -3963,6 +3983,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             V12DiagnosticArchive.shared.submit(model.journal.diagnosticSnapshot())
         }
         // Delegate is still nil; no draw can observe a partially installed suite.
+        let core=prepared.core,world=prepared.world
         pipeline=core.pipeline;geoPipeline=core.geo;staticPipeline=core.staticMesh
         interiorPipeline=core.interior;attributePipeline=core.attribute;materialPipeline=core.material
         harborPipeline=core.harbor;skyPipeline=core.sky
@@ -3970,10 +3991,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         environmentGlassDepth=core.environmentGlassDepth;depth=core.depth;skyDepth=core.skyDepth
         shadows=core.shadows;hdr=core.hdr
         do {
-            urbanEnvironment=try V11UrbanEnvironment(device:device,directory:directory)
-            streetMaterials=try V14StreetMaterials(device:device,directory:directory)
-            sourceArtwork=try V13SourceArtwork(device:device,directory:directory)
-            waterWave=try V13WaterWave(device:device,directory:directory)
+            urbanEnvironment=prepared.environment
+            streetMaterials=prepared.streetMaterials
+            sourceArtwork=prepared.artwork
+            waterWave=prepared.water
             if V15PrimarySurfaceReview.enabled {
                 queue=q
                 model.journal.transition(.streaming)
@@ -3983,16 +4004,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             guard let world else{fatal("Prepared world renderer suite missing");return}
             steamRenderer=world.steam
-            if ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades") {
-                facadeGrades = try V15FacadeGrades(directory: directory)
-            }
-            let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
-            let files=stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","suv.bin","bus.bin","bus-sign.rgba","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
-            for name in files {
-                let url=directory.appendingPathComponent(name)
-                let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
-                guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
-            }
+            facadeGrades=world.facade
             if simulation.candidate{parkingRenderLane.configure(root:directory.appendingPathComponent("V15ParkingMetal",isDirectory:true),library:library,depth:view.depthStencilPixelFormat)}
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)

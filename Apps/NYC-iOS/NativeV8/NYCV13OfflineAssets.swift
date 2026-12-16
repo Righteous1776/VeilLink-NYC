@@ -34,3 +34,29 @@ enum V13OfflineAssets {
         }
     }
 }
+
+
+/// Cheap, common startup inventory. No file payload is decoded here.
+/// Existing exact content/hash validation remains with the individual
+/// resource owners; this gate only avoids needless compilation on failure.
+enum V15StartupOfflineGate {
+    static let worldFiles:[String] = {
+        let stems=["world-lines","world-massing","world-static","world-scenery","world-boroughs","world-terrain","world-skyline","world-street"]
+        return stems.flatMap{[$0+".index.json",$0+".bin"]}+["actors.index.json","sedan.bin","taxi.bin","suv.bin","bus.bin","bus-sign.rgba","person-mesh.bin","person-poses.bin","bike.bin","motorcycle.bin","rider-poses.bin","helicopter.bin","world-tree-sites.json","world-lamps.json","furniture.index.json","furniture-mesh.bin","furniture-poses.bin","trees.index.json","trees-mesh.bin","trees-atlas.bin","trees-placements.json"]
+    }()
+    static func issue(surveyOnly:Bool,size:(String)->Int?)->String?{
+        if let issue=V13OfflineAssets.issue(size:size){return issue}
+        guard !surveyOnly else{return nil}
+        for name in worldFiles{
+            guard let bytes=size(name),bytes>0 else{return "Required offline asset missing or empty: "+name}
+        }
+        return nil
+    }
+    static func issue(directory:URL,surveyOnly:Bool)->String?{
+        issue(surveyOnly:surveyOnly){name in
+            guard let values=try? directory.appendingPathComponent(name).resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                  values.isRegularFile==true,values.isSymbolicLink != true else{return nil}
+            return values.fileSize
+        }
+    }
+}
