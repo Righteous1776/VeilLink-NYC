@@ -138,6 +138,58 @@ class AppEvidenceTests(unittest.TestCase):
             a.inspect(self.app,SHA,region=self.region,region_receipt=bad,
                       require_predictive_v2=True)
 
+    def test_exact_embedded_membership_no_double_count(self):
+        import shutil
+        receipt=region_receipt(self.region)
+        with self.assertRaisesRegex(ValueError,"embedded regional subtree"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                      require_installed_region=True)
+        shutil.copytree(self.region,self.app/a.REGIONAL)
+        report,records=a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                                 require_installed_region=True)
+        self.assertTrue(report["installedRegion"]["exactSourceMembership"])
+        self.assertTrue(report["installedRegion"]["bundledInSimulatorApp"])
+        self.assertTrue(report["regionEvidence"]["candidateInstalled"])
+        self.assertEqual(report["installedRegion"]["memberCount"],2)
+        self.assertEqual(report["installedRegion"]["inventorySHA256"],receipt["inventorySHA256"])
+        self.assertEqual(report["overlay"]["exactPathMatches"],2)
+        self.assertEqual(report["overlay"]["addedMembers"],0)
+        self.assertEqual(report["overlay"]["modeledZIP"],records["base-size"]["modeledZIP"])
+        self.assertFalse(report["installedRegion"]["defaultActivation"])
+        self.assertFalse(report["installedRegion"]["dependencyClosureAccepted"])
+        self.assertFalse(report["actualIPA"])
+        extra=self.app/a.REGIONAL/"unlisted.bin"
+        extra.write_bytes(b"extra")
+        with self.assertRaisesRegex(ValueError,"embedded regional subtree"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                      require_installed_region=True)
+        extra.unlink()
+        (self.app/a.REGIONAL/"manifest.json").unlink()
+        with self.assertRaisesRegex(ValueError,"embedded regional subtree"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                      require_installed_region=True)
+
+    def test_actual_embedded_transport_magic(self):
+        import shutil
+        for sector,path in a.PREDICTIVE_PATHS.items():
+            target=self.region/path
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(b"NYCRPG02"+sector.encode()*50)
+        target=self.app/a.REGIONAL
+        shutil.copytree(self.region,target)
+        base=a.c.census(self.app,prefix=a.PREFIX)
+        regional=a.c.census(self.region,prefix=a.PREFIX+a.REGIONAL+"/")
+        result=a.verify_installed_region(self.app,base,regional,True)
+        self.assertEqual(result["memberCount"],7)
+        # An internally consistent inventory with legacy transport bytes
+        # cannot be represented as an embedded predictive V2 candidate.
+        for root in (self.region,target):
+            (root/a.PREDICTIVE_PATHS["terrain"]).write_bytes(b"NYCRPG01"+b"legacy")
+        base=a.c.census(self.app,prefix=a.PREFIX)
+        regional=a.c.census(self.region,prefix=a.PREFIX+a.REGIONAL+"/")
+        with self.assertRaisesRegex(ValueError,"predictive magic"):
+            a.verify_installed_region(self.app,base,regional,True)
+
     def test_method_mismatch(self):
         base=a.c.census(self.app,level=6)
         other=a.c.census(self.region,level=9)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only app inventory and optional, non-installed regional overlay model.
+"""Read-only app inventory, exact embedded region verification and overlay model.
 
 This reuses the existing app provenance and ZIP census contracts. No
 files in the application or candidate are written, removed or signed.
-The overlay models additive resource cost, NOT dependency closure.
+The overlay models additive resource cost; exact embedded membership does
+not imply default runtime activation, complete release dependencies or IPA.
 """
 from __future__ import annotations
 import argparse
@@ -156,8 +157,35 @@ def describe_region(receipt,require_predictive_v2=False,artifact_source=None):
                 producerArchiveSavingsBytes=saved,artifactSource=artifact_source,
                 candidateInstalled=False,dependencyClosureAccepted=False)
 
+def verify_installed_region(app,base,regional,require_predictive_v2=False):
+    """Verify the actual Xcode-built bundle's candidate subtree.
+
+    Compare the complete normalized member set and exact identities from
+    the original staged inventory; reject missing, additional or changed
+    members. The existing complete app census also includes the embedded
+    bytes in the ZIP model, so never add the candidate twice.
+    """
+    prefix=REGIONAL+"/"
+    actual=[dict(path=r["path"][len(prefix):],bytes=r["logicalBytes"],sha256=r["sha256"])
+            for r in base["files"] if r["path"].startswith(prefix)]
+    expected=[dict(path=r["path"],bytes=r["logicalBytes"],sha256=r["sha256"])
+              for r in regional["files"]]
+    require(actual==expected,"embedded regional subtree differs from staged inventory")
+    require(actual,"embedded regional subtree is empty")
+    if require_predictive_v2:
+        for path in PREDICTIVE_PATHS.values():
+            with (Path(app)/REGIONAL/path).open("rb") as stream:
+                require(stream.read(8)==b"NYCRPG02","embedded predictive magic mismatch: "+path)
+    return dict(schema="nyc-v15-embedded-regional-membership.v1",
+                root=REGIONAL,memberCount=len(actual),
+                logicalBytes=sum(r["bytes"] for r in actual),
+                inventorySHA256=pin(actual),exactSourceMembership=True,
+                candidateInstalled=True,bundledInSimulatorApp=True,
+                defaultActivation=False,dependencyClosureAccepted=False,
+                actualIPA=False,releaseAccepted=False)
+
 def inspect(app,source,dsym=None,region=None,region_receipt=None,
-            require_predictive_v2=False,artifact_source=None):
+            require_predictive_v2=False,artifact_source=None,require_installed_region=False):
     base=c.census(app,prefix=PREFIX)
     provenance=p.inspect(app,source,dsym=dsym)
     checked_scope(provenance,source)
@@ -175,8 +203,23 @@ def inspect(app,source,dsym=None,region=None,region_receipt=None,
         result["regionEvidence"]=describe_region(region_receipt,require_predictive_v2,artifact_source)
         result["overlay"]=overlay_model(base,regional)
         receipts["regional-size"]=regional
+        if require_installed_region:
+            require(provenance["bundle"]["platform"]=="iPhoneSimulator",
+                    "embedded diagnostic evidence requires simulator app")
+            installed=verify_installed_region(app,base,regional,require_predictive_v2)
+            require(installed["inventorySHA256"]==region_receipt["inventorySHA256"],
+                    "embedded receipt identity")
+            overlay=result["overlay"]
+            require(overlay["exactPathMatches"]==len(regional["files"]) and
+                    overlay["addedMembers"]==0 and overlay["memberCount"]==len(base["files"]) and
+                    overlay["modeledZIP"]==base["modeledZIP"],
+                    "embedded ZIP model double counted candidate")
+            result["installedRegion"]=installed
+            result["regionEvidence"]["candidateInstalled"]=True
+            overlay["candidateInstalled"]=True
+            receipts["embedded-regional-membership"]=installed
     else:
-        require(not require_predictive_v2 and artifact_source is None,
+        require(not require_predictive_v2 and artifact_source is None and not require_installed_region,
                 "regional candidate required")
     return result,receipts
 
@@ -188,6 +231,8 @@ def main():
     a.add_argument("--region",type=Path)
     a.add_argument("--region-receipt",type=Path)
     a.add_argument("--require-predictive-v2",action="store_true")
+    a.add_argument("--require-installed-region",action="store_true",
+                   help="require exact embedded regional subtree in actual simulator .app")
     a.add_argument("--region-producer-run",type=int)
     a.add_argument("--region-artifact-id",type=int)
     a.add_argument("--region-receipt-artifact-id",type=int)
@@ -206,7 +251,7 @@ def main():
         artifact_source=dict(producerRun=source_ids[0],candidateArtifact=source_ids[1],
                              receiptArtifact=source_ids[2])
     result,receipts=inspect(args.app,args.source_commit,args.dsym,args.region,region_receipt,
-                            args.require_predictive_v2,artifact_source)
+                            args.require_predictive_v2,artifact_source,args.require_installed_region)
     output.mkdir(parents=True)
     for name,value in {**receipts,"summary":result}.items():
         with (output/(name+".json")).open("x",encoding="utf-8") as stream:
