@@ -200,7 +200,7 @@ final class V15RegionalJointOwner {
         guard epoch>0,budget>0,budget<=Self.maximumBudget else{throw Failure.budget}
         let semanticBytes=semantics?.residentReservation ?? 0
         guard semanticBytes>=0,UInt64(semanticBytes)<budget,
-              allowedSupport>0,allowedSupport&~UInt32(7)==0 else{throw Failure.budget}
+              allowedSupport>0,(allowedSupport & ~UInt32(7))==0 else{throw Failure.budget}
         if let observer{
             if semantics != nil{
                 guard let reference=observer.supportReference,reference.isFinite,abs(reference)<=10000,

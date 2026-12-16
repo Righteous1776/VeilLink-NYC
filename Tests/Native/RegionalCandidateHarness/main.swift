@@ -651,6 +651,14 @@ if args.count==7{
     // but choose an explicit base-only walking policy for this regression.
     guard let device=MTLCreateSystemDefaultDevice(),let seed=layeredWalkSeed else{throw Failure.missing}
     let limit=UInt64(cap)
+    reject("unknown native support mask"){
+        _=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:29,budget:limit,
+            semantics:semantics,allowedSupport:8)
+    }
+    reject("layered observer requires authored height"){
+        _=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:29,budget:limit,
+            observer:.init(x:seed.x,z:seed.z),semantics:semantics)
+    }
     let layered=try V15RegionalNativeStage.prepare(catalog:catalog,visual:merged,contact:joint,budget:limit)
     check(layered.originalReceipts.reduce(0){$0+$1.triangles}==joint.totalCandidateTriangles &&
           layered.originalReceipts.allSatisfy{$0.layered && $0.semanticRevision==semantics.revision},
