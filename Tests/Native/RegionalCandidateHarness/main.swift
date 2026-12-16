@@ -490,7 +490,70 @@ do{
         let x=Double(cell.key.x)*64+32,z=Double(cell.key.z)*64+32
         check(owner.diagnosticGround(x:x,z:z)?.isFinite==true,"native ground in joint snapshot")
     }
+    // Find a short actual clear corridor across the qualified seam.
+    // Native walk radius and ground samples are authoritative. Search
+    // uses no generated collision data and never moves the observer.
+    struct Corridor {
+        let x,z,dx,dz:Double
+    }
+    func corridor()->Corridor?{
+        let a=merged.keys[0],b=merged.keys[1]
+        let dx=Double(b.x-a.x),dz=Double(b.z-a.z)
+        for lateral in stride(from:1.0,through:63.0,by:0.5){
+            let seamX=Double(a.x)*64+(dx>0 ? 64:dx<0 ? 0:lateral)
+            let seamZ=Double(a.z)*64+(dz>0 ? 64:dz<0 ? 0:lateral)
+            let x=seamX-dx*1.5,z=seamZ-dz*1.5
+            var previous:Double?,clear=true
+            for i in 0...80{
+                let p=Double(i)*0.05
+                guard let height=owner.probeWalk(x:x+dx*p,z:z+dz*p),
+                      previous.map({abs(height-$0)<=0.10}) ?? true else{clear=false;break}
+                previous=height
+            }
+            if clear{return .init(x:x,z:z,dx:dx,dz:dz)}
+        }
+        return nil
+    }
+    guard let route=corridor() else{throw Failure.coverage}
     check(owner.stop() && owner.snapshot==nil && owner.acquireFrame()==nil,"joint teardown")
+    let walkOwner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:20,budget:limit,
+        observer:.init(x:route.x,z:route.z))
+    let walkPlanner=V15RegionalDemandPlanner(available:keys,primary:catalog.primaryKeys,maximumCells:2)
+    let walkStream=V15RegionalStreamSession(owner:walkOwner,planner:walkPlanner)
+    let walk=V15RegionalWalkSession(stream:walkStream)
+    var walkClock=1.0
+    let walkDeadline=ProcessInfo.processInfo.systemUptime+30
+    while walkOwner.snapshot==nil && ProcessInfo.processInfo.systemUptime<walkDeadline{
+        _=walk.update(.init(x:0,z:0,seconds:1.0/60,now:walkClock))
+        walkClock+=0.01
+        if walkOwner.snapshot==nil{Thread.sleep(forTimeInterval:0.002)}
+    }
+    check(walkOwner.snapshot?.keys==keys,"actual walk footprint loaded")
+    // Caller supplies no occupied cells. Native observer protection
+    // independently rejects retirement of the cell under the player.
+    let invalidRetire=try walkOwner.prepare(walkOwner.request([merged.keys[1]])!)
+    reject("automatic actual observer retirement protection"){_=try walkOwner.commit(invalidRetire,occupied:[])}
+    walkOwner.cancelDemand()
+    let seed=walkOwner.observer!
+    var last=seed
+    var reached=false
+    for _ in 0..<240{
+        let result=walk.update(.init(x:route.dx,z:route.dz,seconds:1.0/60,now:walkClock))
+        walkClock+=1.0/60
+        guard let result else{throw Failure.coverage}
+        let next=result.observer
+        check(hypot(next.x-last.x,next.z-last.z)<=0.071,
+            "native movement per fixed step; no teleport")
+        check(next.tick>=last.tick && next.distance>=last.distance,"native motion clock continuity")
+        last=next
+        let progress=(next.x-route.x)*route.dx+(next.z-route.z)*route.dz
+        if progress>=3{reached=true;break}
+    }
+    check(reached && walk.metrics.crossedCells>=1 &&
+          walk.metrics.distance>=3 && last.tick>seed.tick,
+          "actual native observer walked across a real sector boundary")
+    check(walkStream.stop(),"native walk candidate teardown")
+    print("V15_REGIONAL_NATIVE_WALK PASS distance=\(walk.metrics.distance) crossed=\(walk.metrics.crossedCells) nativeSteps=\(walk.metrics.nativeSteps) noTeleport=true actualFootprintProtection=true defaultActivation=false")
     // The worker/controller uses the actual two-cell cross-sector source,
     // but an intentionally bounded coverage subset for deterministic demand.
     let planner=V15RegionalDemandPlanner(available:keys,primary:catalog.primaryKeys,maximumCells:2)

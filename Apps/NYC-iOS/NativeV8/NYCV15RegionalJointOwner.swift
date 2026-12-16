@@ -122,6 +122,18 @@ final class V15RegionalJointOwner {
     }
     private let identity=UUID()
     private let world:OpaquePointer
+    // Opt-in isolated observer. Never restore or move the application's
+    // live player through this candidate world.
+    struct ObserverSeed {
+        let x,z:Double
+    }
+    struct Observer:Equatable {
+        let x,z,vx,vz,groundY,distance:Double
+        let tick:UInt64
+        let ready:Bool
+        let blocked:UInt32
+    }
+    private let observerEnabled:Bool
     private let bridge=V8PhysicsBridge()
     private let catalog:Catalog
     private let device:MTLDevice
@@ -169,9 +181,18 @@ final class V15RegionalJointOwner {
     var outstandingFrames:Int{frames.count}
     var pendingRequest:Request?{pending}
 
-    init(catalog:Catalog,device:MTLDevice,epoch:UInt64,budget:UInt64)throws{
+    init(catalog:Catalog,device:MTLDevice,epoch:UInt64,budget:UInt64,
+        observer:ObserverSeed?=nil)throws{
         guard epoch>0,budget>0,budget<=Self.maximumBudget else{throw Failure.budget}
+        if let observer{
+            guard let cells=Self.observerFootprint(x:observer.x,z:observer.z),
+                  cells.isDisjoint(with:catalog.primaryKeys) else{throw Failure.identity}
+        }
         guard let world=nyc_world_create() else{throw Failure.allocation}
+        if let observer,nyc_world_restore_observer(world,observer.x,observer.z)==0{
+            nyc_world_destroy(world);throw Failure.native
+        }
+        observerEnabled=observer != nil
         self.world=world;self.catalog=catalog;self.device=device
         self.epoch=epoch;self.budget=budget
     }
@@ -179,6 +200,19 @@ final class V15RegionalJointOwner {
     private static func charge(_ bytes:UInt64,to total:inout UInt64,limit:UInt64)throws{
         guard total<=limit,bytes<=limit-total else{throw Failure.budget}
         total+=bytes
+    }
+    // Match the existing native walking footprint (0.30 m).
+    static func observerFootprint(x:Double,z:Double)->Set<Key>?{
+        let r=0.30
+        guard x.isFinite,z.isFinite,x-r>=(-1536),x+r<1536,
+              z-r>=(-1536),z+r<1536 else{return nil}
+        var keys=Set<Key>()
+        for cx in Int(floor((x-r)/64))...Int(floor((x+r)/64)){
+            for cz in Int(floor((z-r)/64))...Int(floor((z+r)/64)){
+                keys.insert(.init(x:cx,z:cz))
+            }
+        }
+        return keys
     }
     private static func sha(_ data:Data)->String{
         SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
@@ -376,7 +410,19 @@ final class V15RegionalJointOwner {
         let replacements=Set(shared.filter{prior[$0]?.contact != proposed[$0]?.contact})
         let incoming=newKeys.subtracting(oldKeys).union(replacements)
         let retiring=oldKeys.subtracting(newKeys).union(replacements)
-        guard incoming.union(retiring).isDisjoint(with:occupied) else{throw Failure.occupied}
+        var protectedOccupancy=occupied
+        if observerEnabled{
+            let position=nyc_world_stats(world)
+            guard let footprint=Self.observerFootprint(x:position.x,z:position.z),
+                  footprint.isSubset(of:newKeys) else{throw Failure.occupied}
+            // A seed needs initial coverage, not an already-resident
+            // lease. Once published, it is protected by actual position.
+            if !oldKeys.isEmpty{
+                guard footprint.isSubset(of:oldKeys) else{throw Failure.native}
+                protectedOccupancy.formUnion(footprint)
+            }
+        }
+        guard incoming.union(retiring).isDisjoint(with:protectedOccupancy) else{throw Failure.occupied}
         guard incoming.isEmpty || payload.native.validates(incoming) else{throw Failure.native}
         // Verify that existing source and capacity match the Swift bridge
         // before allowing a same-key cell to retain native ownership.
@@ -402,7 +448,7 @@ final class V15RegionalJointOwner {
         if !incoming.isEmpty || !retiring.isEmpty{
             guard payload.native.commitDiagnosticResidency(to:world,bridge:bridge,epoch:epoch,
                 baseRevision:bridge.surveyedRevision,incoming:incoming,retiring:retiring,
-                protected:catalog.primaryKeys,occupied:occupied,budget:budget)
+                protected:catalog.primaryKeys,occupied:protectedOccupancy,budget:budget)
             else{throw Failure.native}
         }
         // No fallible operations after native commit. No world step
@@ -480,6 +526,39 @@ final class V15RegionalJointOwner {
               x.isFinite,z.isFinite else{return nil}
         var y=0.0
         return nyc_world_actor_ground(world,x,z,&y)==UInt32(NYC_ACTOR_GROUND_SURVEYED) ? y:nil
+    }
+    /// Native collision/ground query used for the isolated walk candidate.
+    /// No arbitrary coordinate changes are accepted after initialization.
+    func probeWalk(x:Double,z:Double)->Double?{
+        guard !stopped,!suspended,let snapshot,snapshot.epoch==epoch,
+              let cells=Self.observerFootprint(x:x,z:z),cells.isSubset(of:snapshot.keys) else{return nil}
+        let result=nyc_world_probe_walk(world,x,z)
+        return result.ready != 0 && result.groundY.isFinite ? result.groundY:nil
+    }
+    var observer:Observer?{
+        guard observerEnabled,!stopped else{return nil}
+        let position=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
+        return .init(x:position.x,z:position.z,vx:position.vx,vz:position.vz,
+            groundY:walk.groundY,distance:walk.distance,tick:position.tick,
+            ready:walk.ready != 0,blocked:walk.blocked)
+    }
+    /// Real fixed-step native walking. A missing current footprint
+    /// produces a hold, not a relocation or synthetic movement.
+    @discardableResult func walk(x:Double,z:Double,seconds:Double)->Observer?{
+        guard observerEnabled,!stopped,!suspended,let snapshot,snapshot.epoch==epoch,
+              x.isFinite,z.isFinite,abs(x)<=1,abs(z)<=1,seconds.isFinite,
+              seconds>0,seconds<=0.1,let before=observer,
+              let footprint=Self.observerFootprint(x:before.x,z:before.z),
+              footprint.isSubset(of:snapshot.keys) else{return nil}
+        nyc_world_walk_step(world,x,z,seconds)
+        guard let after=observer,
+              let final=Self.observerFootprint(x:after.x,z:after.z),
+              final.isSubset(of:snapshot.keys) else{
+            // Native walking must never exit its installed footprint.
+            // Do not conceal an invariant failure by teleporting back.
+            preconditionFailure("Native walking escaped committed coverage")
+        }
+        return after
     }
     /// Full teardown is explicit and requires GPU retirement; no new
     /// frames or requests are accepted afterwards.
