@@ -35,7 +35,7 @@ for _ in 0..<200 where result.chunks.isEmpty {
 precondition(result.error == nil && result.chunks.count == 1 && result.pending == 0)
 result = store.reconcile([],trim:false)
 precondition(result.resident == 0 && result.bytes == 0 && result.chunks.isEmpty)
-print("V8 real line pack: indexed read, checksum rejection, async residency and eviction PASS")
+print("V8 \(CommandLine.arguments.contains("--fixture") ? "checksum fixture" : "real line pack"): indexed read, checksum rejection, async residency and eviction PASS")
 
 // A demand larger than the decoded-byte budget must be rejected before I/O.
 let small = V8LineStore(directory:root,budget:1)

@@ -7,6 +7,11 @@ on:
       - '.github/workflows/v14-nova-controller-sdk.yml'
       - 'Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV8Preview.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Boroughs.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV8Terrain.swift'
+      - 'Tests/Native/LinePackHarness/**'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Rail*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15Aerospace*.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
@@ -61,6 +66,25 @@ jobs:
         run: |
           swiftc Apps/NYC-iOS/NativeV8/NYCV10HUDLayout.swift Apps/NYC-iOS/NativeV8/NYCV10Mobility.swift Tests/Native/MobilityHarness/main.swift -o /tmp/v14-nova
           /tmp/v14-nova
+      - name: Streaming policy and checksum fixture (no IPA)
+        run: |
+          set -euo pipefail
+          FIXTURE="$(mktemp -d)"
+          export FIXTURE
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, struct
+          root = pathlib.Path(os.environ["FIXTURE"])
+          data = struct.pack("<IIIIdddd", 1, 0, 0, 0, 1.0, 2.0, 3.0, 4.0)
+          assert len(data) == 48
+          (root / "world-lines.bin").write_bytes(data)
+          index = {"schema":"nyc-native-lines.v1","cellMeters":64,"recordBytes":48,
+                   "sourceCount":1,"fragments":1,"bytes":len(data),
+                   "chunks":[{"x":0,"z":0,"offset":0,"bytes":len(data),"count":1,
+                              "sha256":hashlib.sha256(data).hexdigest()}]}
+          (root / "world-lines.index.json").write_text(json.dumps(index))
+          PY
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v15-stream-harness
+          /tmp/v15-stream-harness "$FIXTURE" --fixture
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
         run: mkdir -p Build/NativeWorld Build/V15TransportRuntime
