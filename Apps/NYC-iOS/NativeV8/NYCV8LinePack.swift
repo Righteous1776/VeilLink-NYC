@@ -1133,25 +1133,57 @@ enum V15BoroughResidentSource {
     static func select(_ chunks:[V8LineChunk])->[V8LineChunk]{
         chunks.filter{!$0.vertices.isEmpty}
     }
-    /// A repeated ID represents one authored instance. Verify equality of
-    /// all four records rather than allowing visibility-dependent selection
-    /// of different geometry. Pack decoding already checks record ranges.
-    static func assemble(_ chunks:[V8LineChunk])->[SIMD4<Float>]?{
-        var offsets=[UInt32:Int](),records=[SIMD4<Float>]()
-        for chunk in chunks{
+    struct Record:Equatable{
+        let chunk:Int
+        let vector:Int
+    }
+    // Immutable first-occurrence index into original decoded arrays.
+    // No intermediate complete geometry array is required.
+    struct Plan{
+        fileprivate let chunks:[V8LineChunk]
+        fileprivate let records:[Record]
+        var count:Int{records.count}
+        var vectorCount:Int{count*4}
+        var bytes:Int{vectorCount*MemoryLayout<SIMD4<Float>>.stride}
+        @discardableResult
+        func write(to destination:UnsafeMutableBufferPointer<SIMD4<Float>>)->Bool{
+            guard destination.count==vectorCount else{return false}
+            for (i,record) in records.enumerated(){
+                let vertices=chunks[record.chunk].vertices
+                let from=record.vector,to=i*4
+                destination[to]=vertices[from]
+                destination[to+1]=vertices[from+1]
+                destination[to+2]=vertices[from+2]
+                destination[to+3]=vertices[from+3]
+            }
+            return true
+        }
+    }
+    // Verify duplicate records against their first original source.
+    static func plan(_ chunks:[V8LineChunk])->Plan?{
+        var offsets=[UInt32:Record](),records=[Record]()
+        for (index,chunk) in chunks.enumerated(){
             guard chunk.vertices.count%4==0 else{return nil}
             for i in stride(from:0,to:chunk.vertices.count,by:4){
                 let raw=chunk.vertices[i+2].x
                 guard raw.isFinite,raw>=0,Double(raw)<=Double(UInt32.max),raw.rounded()==raw else{return nil}
                 let id=UInt32(raw)
-                if let offset=offsets[id]{
-                    for j in 0..<4 where records[offset+j] != chunk.vertices[i+j]{return nil}
+                if let first=offsets[id]{
+                    let previous=chunks[first.chunk].vertices
+                    for j in 0..<4 where previous[first.vector+j] != chunk.vertices[i+j]{return nil}
                 }else{
-                    offsets[id]=records.count
-                    for j in 0..<4{records.append(chunk.vertices[i+j])}
+                    let entry=Record(chunk:index,vector:i)
+                    offsets[id]=entry;records.append(entry)
                 }
             }
         }
-        return records
+        return .init(chunks:chunks,records:records)
+    }
+    // Regression adapter; Metal writes directly into shared storage.
+    static func assemble(_ chunks:[V8LineChunk])->[SIMD4<Float>]?{
+        guard let plan=plan(chunks) else{return nil}
+        var result=Array(repeating:SIMD4<Float>.zero,count:plan.vectorCount)
+        guard result.withUnsafeMutableBufferPointer({plan.write(to:$0)}) else{return nil}
+        return result
     }
 }

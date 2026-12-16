@@ -407,3 +407,37 @@ do{
     precondition(V15MeshUploadBatch.ready(items[3],revision:"mesh",geometry:true,attributes:false,material:false))
 }
 print("V15 MESH production ordered construction, table capture and exact buffer readiness PASS")
+
+
+// Exact production direct-write contract and capacity guards.
+do{
+    func record(_ id:UInt32,_ tag:Float)->[SIMD4<Float>]{
+        [SIMD4(tag,0,0,0),SIMD4(1,2,3,0),SIMD4(Float(id),0,0,0),.zero]
+    }
+    let a=V8LineChunk(id:.init(x:0,z:0),vertices:record(1,10)+record(2,20),revision:"a")
+    let b=V8LineChunk(id:.init(x:1,z:0),vertices:record(2,20)+record(3,30),revision:"b")
+    let expected=record(1,10)+record(2,20)+record(3,30)
+    let plan=V15BoroughResidentSource.plan([a,b])!
+    precondition(plan.count==3 && plan.vectorCount==12 && plan.bytes==192)
+    let sentinel=SIMD4<Float>(-9,-8,-7,-6)
+    for size in [plan.vectorCount-1,plan.vectorCount+1]{
+        var wrong=Array(repeating:sentinel,count:size)
+        precondition(!wrong.withUnsafeMutableBufferPointer{plan.write(to:$0)})
+        precondition(wrong.allSatisfy{$0==sentinel})
+    }
+    var output=Array(repeating:sentinel,count:plan.vectorCount)
+    precondition(output.withUnsafeMutableBufferPointer{plan.write(to:$0)})
+    precondition(output==expected)
+    precondition(output.withUnsafeBytes{Data($0)}==expected.withUnsafeBytes{Data($0)})
+    let reverse=V15BoroughResidentSource.plan([b,a])!
+    precondition(output.withUnsafeMutableBufferPointer{reverse.write(to:$0)})
+    precondition(output==record(2,20)+record(3,30)+record(1,10))
+    let empty=V15BoroughResidentSource.plan([])!
+    var zero=[SIMD4<Float>]()
+    precondition(empty.count==0 && empty.bytes==0 && zero.withUnsafeMutableBufferPointer{empty.write(to:$0)})
+    let conflict=V8LineChunk(id:b.id,vertices:record(2,99),revision:"conflict")
+    precondition(V15BoroughResidentSource.plan([a,conflict])==nil)
+    let invalid=V8LineChunk(id:b.id,vertices:[.zero,.zero,SIMD4(Float.nan,0,0,0),.zero],revision:"invalid")
+    precondition(V15BoroughResidentSource.plan([invalid])==nil)
+}
+print("V15 BOROUGH direct shared-storage write, exact bytes and bounded destination PASS")

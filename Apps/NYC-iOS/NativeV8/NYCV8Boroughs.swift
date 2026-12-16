@@ -204,16 +204,21 @@ final class V8BoroughRenderer {
                         guard let finish else{error="Borough GPU allocation failed";return false}
                         let lease=V15PrimaryAllocationLease(finish)
                         let admitted=sourceMailbox.start(on:sourceQueue){
-                            guard let vertices=V15BoroughResidentSource.assemble(visible) else{
+                            guard let plan=V15BoroughResidentSource.plan(visible) else{
                                 return .init(key:key,epoch:epoch,buffer:nil,count:0,succeeded:false,
                                     sourceConflict:true,reservation:lease)
                             }
-                            let next=vertices.withUnsafeBufferPointer{p->MTLBuffer? in
-                                guard let base=p.baseAddress,!p.isEmpty else{return nil}
-                                return device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)
-                            }
-                            return .init(key:key,epoch:epoch,buffer:next,count:vertices.count/4,
-                                succeeded:vertices.isEmpty || next != nil,sourceConflict:false,reservation:lease)
+                            let next:MTLBuffer?
+                            if plan.count==0{next=nil}
+                            else if let target=device.makeBuffer(length:plan.bytes,options:.storageModeShared){
+                                // Exclusively owned shared storage; publish
+                                // only after all original records are written.
+                                let pointer=target.contents().bindMemory(to:SIMD4<Float>.self,capacity:plan.vectorCount)
+                                let destination=UnsafeMutableBufferPointer(start:pointer,count:plan.vectorCount)
+                                next=plan.write(to:destination) ? target:nil
+                            }else{next=nil}
+                            return .init(key:key,epoch:epoch,buffer:next,count:plan.count,
+                                succeeded:plan.count==0 || next != nil,sourceConflict:false,reservation:lease)
                         }
                         if !admitted{error="Borough GPU allocation failed";return false}
                     }
