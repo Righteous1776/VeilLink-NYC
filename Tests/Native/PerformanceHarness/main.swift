@@ -49,3 +49,22 @@ do{
     precondition(roundTrip==bounded)
 }
 print("V15 FRAME actual per-frame evidence, presentation separation, epoch and bounded ring PASS")
+
+// Lifecycle seal retains exact-epoch observations and rejects late callbacks.
+do {
+    let window=V15FrameEvidenceWindow()
+    window.complete(epoch:7,frame:1,cpuMS:10,gpuMS:11)
+    window.present(epoch:7,frame:1,time:10)
+    window.present(epoch:7,frame:2,time:10.016)
+    let sealed=window.seal(epoch:7)
+    precondition(sealed?.epoch==7 && sealed?.completed==1 && sealed?.presented==2)
+    window.complete(epoch:7,frame:3,cpuMS:1,gpuMS:1)
+    precondition(window.snapshot().epoch==nil && window.snapshot().completed==0)
+    window.lifecycle(active:true,epoch:8)
+    window.present(epoch:7,frame:4,time:11)
+    precondition(window.snapshot().epoch==nil)
+    window.complete(epoch:8,frame:5,cpuMS:2,gpuMS:3)
+    precondition(window.snapshot().epoch==8 && window.snapshot().completed==1)
+    precondition(window.seal(epoch:9)==nil)
+    print("V15_FRAME_EVIDENCE_SEAL PASS")
+}

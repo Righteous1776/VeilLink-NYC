@@ -149,13 +149,27 @@ final class NYCV8PreviewModel: ObservableObject {
         journal.record("launch",checkpoint == nil ? "fresh observer" : "explicit observer restore")
         persist()
     }
+    private func attachFrameEvidence(_ summary:V15FrameEvidenceWindow.Summary?,
+                                     to snapshot:V8RuntimeJournal.Diagnostics)->V8RuntimeJournal.Diagnostics{
+        guard let summary,summary.epoch==snapshot.epoch else{return snapshot}
+        func distribution(_ value:V15FrameEvidenceWindow.Distribution)->V8RuntimeJournal.FrameEvidenceRecord.Distribution{
+            .init(samples:value.samples,p50MS:value.p50MS,p95MS:value.p95MS,p99MS:value.p99MS,
+                  maximumMS:value.maximumMS,overBudget:value.overBudget,over100MS:value.over100MS)
+        }
+        var result=snapshot
+        result.frameEvidence = .init(epoch:snapshot.epoch,completed:summary.completed,invalidGPU:summary.invalidGPU,
+            presented:summary.presented,invalidPresentation:summary.invalidPresentation,
+            cpu:distribution(summary.cpu),gpu:distribution(summary.gpu),presentation:distribution(summary.presentation),
+            presentedFPS:summary.presentedFPS)
+        return result
+    }
     // Called on main. A retired session cannot overwrite its successor.
     func persist(checkpoint next:V8ObserverCheckpoint?=nil,scope:UInt64?=nil,
                  mobilityFence:V15MobilityCheckpointFence?=nil) {
         guard UserDefaults.standard.string(forKey:Self.ownerKey)==journal.session,scope.map({journal.accepts($0)}) ?? true else{return}
         let snapshot=journal.snapshot()
         phaseLabel=snapshot.phase.rawValue
-        V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+        V12DiagnosticArchive.shared.submit(attachFrameEvidence(frameEvidence.snapshot(),to:journal.diagnosticSnapshot()))
         if let bytes=try? JSONEncoder().encode(snapshot),bytes.count<=256*1024 {
             UserDefaults.standard.set(bytes,forKey:Self.journalKey)
         }
@@ -183,8 +197,9 @@ final class NYCV8PreviewModel: ObservableObject {
         journal.deviceTrace.presentationLifecycle(active:active)
         if !active{
             // Seal the outgoing epoch before suspend rotates the journal.
-            V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
-            frameEvidence.lifecycle(active:false,epoch:journal.scope())
+            let outgoing=journal.diagnosticSnapshot()
+            let sealed=frameEvidence.seal(epoch:outgoing.epoch)
+            V12DiagnosticArchive.shared.submit(attachFrameEvidence(sealed,to:outgoing))
         }
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}

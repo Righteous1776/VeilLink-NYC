@@ -135,8 +135,18 @@ final class V15FrameEvidenceWindow {
         }
         lastPresentationTime=time;presented &+= 1
     }
+    /// Capture and close under one lock, rejecting late callbacks.
+    func seal(epoch current:UInt64)->Summary?{
+        lock.lock();defer{lock.unlock()}
+        let result=active && epoch==current ? snapshotLocked():nil
+        active=false;floor=max(floor,current);clear()
+        return result
+    }
     func snapshot()->Summary{
         lock.lock();defer{lock.unlock()}
+        return snapshotLocked()
+    }
+    private func snapshotLocked()->Summary{
         let intervals=presentation.values
         let mean=intervals.isEmpty ? 0:intervals.reduce(0,+)/Double(intervals.count)
         return .init(epoch:epoch,completed:completed,invalidGPU:invalidGPU,presented:presented,

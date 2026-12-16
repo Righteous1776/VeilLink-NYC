@@ -224,6 +224,22 @@ final class V8RuntimeJournal {
         let sequence:UInt64?
         let epoch:UInt64?
     }
+    /// Additive on-disk DTO, independent of the live frame sampler.
+    struct FrameEvidenceRecord:Codable,Equatable {
+        struct Distribution:Codable,Equatable {
+            let samples:Int
+            let p50MS,p95MS,p99MS,maximumMS:Double?
+            let overBudget,over100MS:Int
+        }
+        let epoch:UInt64
+        let completed,invalidGPU,presented,invalidPresentation:UInt64
+        let cpu,gpu,presentation:Distribution
+        let presentedFPS:Double?
+        func dominates(_ old:Self)->Bool {
+            epoch==old.epoch && completed>=old.completed && presented>=old.presented &&
+            invalidGPU>=old.invalidGPU && invalidPresentation>=old.invalidPresentation
+        }
+    }
     struct Diagnostics:Codable {
         let schema:Int
         let session:String
@@ -239,6 +255,7 @@ final class V8RuntimeJournal {
         let retirement:RetirementStatus
         let lastSceneEvidence:SceneEvidence?
         let lastSceneReceipt:UInt64?
+        var frameEvidence:FrameEvidenceRecord?=nil
     }
     /// Encoded geometry from this command, never a CPU-only readiness claim.
     /// Counts certify geometry submission/completion, not pixel visibility.
@@ -721,12 +738,26 @@ enum V15DiagnosticSegments {
         next.session==old.session &&
         (next.epoch>old.epoch || (next.epoch==old.epoch && sequence(next)>=sequence(old)))
     }
+    /// Keep event ordering independent of the exact-epoch frame summary.
+    static func merge(_ next:Snapshot,with old:Snapshot)->Snapshot {
+        guard identity(next)==identity(old) else{return next}
+        var selected=newer(next,than:old) ? next:old
+        let prior=old.frameEvidence.flatMap{$0.epoch==old.epoch ? $0:nil}
+        let incoming=next.frameEvidence.flatMap{$0.epoch==next.epoch ? $0:nil}
+        if let incoming,prior.map({incoming.dominates($0)}) ?? true{
+            selected.frameEvidence=incoming
+        }else{
+            selected.frameEvidence=prior
+        }
+        return selected
+    }
     /// Coalesce only within an epoch; retain the latest four epochs per
     /// session. Bounded backlog independent of disk speed.
     static func enqueue(_ snapshot:Snapshot,into pending:inout [Snapshot]){
-        guard UUID(uuidString:snapshot.session) != nil else{return}
+        guard UUID(uuidString:snapshot.session) != nil,
+              snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{return}
         if let index=pending.firstIndex(where:{identity($0)==identity(snapshot)}){
-            if newer(snapshot,than:pending[index]){pending[index]=snapshot}
+            pending[index]=merge(snapshot,with:pending[index])
         }else{pending.append(snapshot)}
         let sessions=Array(Set(pending.map(\.session)))
         for session in sessions{
@@ -750,7 +781,9 @@ enum V15DiagnosticSegments {
         }
         let data=try Data(contentsOf:url)
         guard data.count<=byteLimit else{throw CocoaError(.fileReadCorruptFile)}
-        return try JSONDecoder().decode(Snapshot.self,from:data)
+        let snapshot=try JSONDecoder().decode(Snapshot.self,from:data)
+        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
+        return snapshot
     }
     private static func parseSegment(_ url:URL)->Identity?{
         let name=url.lastPathComponent
@@ -765,18 +798,28 @@ enum V15DiagnosticSegments {
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         let latest=folder.appendingPathComponent(snapshot.session+".json")
         let segment=folder.appendingPathComponent(snapshot.session+"."+String(snapshot.epoch)+".segment.json")
-        let data=try JSONEncoder().encode(snapshot)
-        guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
-        // Preserve the newer snapshot even when an older background
-        // completion reaches the archive after the lifecycle boundary.
+        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
+        func store(_ value:Snapshot,to url:URL)throws{
+            let data=try JSONEncoder().encode(value)
+            guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
+            try data.write(to:url,options:.atomic)
+        }
+        // Each file is atomic, not a two-file transaction. Reconcile
+        // matching evidence from both copies on the next write.
+        var retained=snapshot
         if let old=try read(segment){
-            guard old.session==snapshot.session,old.epoch==snapshot.epoch else{throw CocoaError(.fileReadCorruptFile)}
-            if newer(snapshot,than:old){try data.write(to:segment,options:.atomic)}
-        }else{try data.write(to:segment,options:.atomic)}
-        if let old=try read(latest){
-            guard old.session==snapshot.session else{throw CocoaError(.fileReadCorruptFile)}
-            if newer(snapshot,than:old){try data.write(to:latest,options:.atomic)}
-        }else{try data.write(to:latest,options:.atomic)}
+            guard identity(old)==identity(snapshot) else{throw CocoaError(.fileReadCorruptFile)}
+            retained=merge(snapshot,with:old)
+        }
+        let previous=try read(latest)
+        if let previous{
+            guard previous.session==snapshot.session else{throw CocoaError(.fileReadCorruptFile)}
+            if identity(previous)==identity(retained){retained=merge(retained,with:previous)}
+        }
+        try store(retained,to:segment)
+        if let previous{
+            if newer(retained,than:previous){try store(retained,to:latest)}
+        }else{try store(retained,to:latest)}
         try prune(folder:folder,preserving:snapshot.session)
     }
     static func prune(folder:URL,preserving:String)throws{
