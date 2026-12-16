@@ -441,7 +441,7 @@ final class V9FurnitureRenderer {
         let base=(assets?.mesh.length ?? 0)+(assets?.poses.length ?? 0)
         return base+trackedResources.reduce(0){$0+$1.bytes}
     }
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,canReload:((Set<ObjectIdentifier>)->Bool)?=nil,startBootstrap:Bool=true)throws{
         self.canReload=canReload
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV9FurnitureVertex"),let fs=library.makeFunction(name:"nycV13FurnitureFragment") else{throw V8PackError.invalid("Furniture shader")}
@@ -478,7 +478,7 @@ final class V9FurnitureRenderer {
                 return try V13BootstrapBudget.estimate([(bytes:indexBytes,multiplier:4),(bytes:meshBytes,multiplier:2),(bytes:poseBytes,multiplier:2),(bytes:3*V14BlockFile.blockBytes+1,multiplier:1)])
             }
         },admit:nil,trackedAdmit:admission,load:{Result{try V9FurnitureAssets(device:device,directory:directory)}})
-        _=loader.poll()
+        if startBootstrap{_=loader.poll()}
         if !ProcessInfo.processInfo.arguments.contains("--nyc-v14-disable-street-props") && FileManager.default.fileExists(atPath:directory.appendingPathComponent("V14Infrastructure/INFRASTRUCTURE.json").path){
             makePropLoader={id,bytes in
                 V13BootstrapLoader(candidate:reserve != nil,estimate:{.success(bytes)},admit:reserveBootstrap,load:{Result{try V14StreetPropGeometry(device:device,directory:directory,id:id)}})
@@ -515,6 +515,7 @@ final class V9FurnitureRenderer {
         hydrant=nil;hydrantLoader=nil;lamp=nil;lampLoader=nil;signalLens=nil;signalLensLoader=nil;escapeGuard=nil;escapeLoader=nil
         reloadAfter=max(reloadAfter,now+5)
     }
+    func startBootstrap(){_=loader.poll()}
     func serviceBootstrap(){
         if let r=loader.poll(){pending=0;switch r{case .success(let a):assets=a;case .failure(let e):error=e.localizedDescription}}
     }

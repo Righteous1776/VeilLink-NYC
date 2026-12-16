@@ -518,11 +518,12 @@ final class V8LineStore {
         let next=max(0,bytes),slots=max(1,min(8,admissions))
         if next != budget || slots != maxPending {budget=next;maxPending=slots;lastSnapshot=nil}
     }
-    init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines,reserve:((Int)->V8StreamPermit?)?=nil) {
+    init(directory: URL, budget: Int = 8*1024*1024, kind: V8PackKind = .lines,reserve:((Int)->V8StreamPermit?)?=nil,startOpen:Bool=true) {
         self.budget = max(0,budget);self.reserve=reserve
         self.directory=directory;self.kind=kind
-        beginOpen(now:ProcessInfo.processInfo.systemUptime)
+        if startOpen{startOpening()}
     }
+    func startOpening(){beginOpen(now:ProcessInfo.processInfo.systemUptime)}
     private func beginOpen(now:Double){
         guard pack==nil,fatal==nil,!opening,now>=openRetryAt else{return}
         // The existing zero-byte admission remains for raw mapped indices.

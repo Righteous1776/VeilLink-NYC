@@ -116,7 +116,7 @@ final class V9TreeRenderer {
     private(set) var cpuBytes=0
     private(set) var triangleCount=0
     var ready:Bool {assets != nil && error==nil}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws {
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,startBootstrap:Bool=true)throws {
         let d=MTLRenderPipelineDescriptor()
         d.vertexFunction=library.makeFunction(name:"nycV9TreeVertex")
         d.fragmentFunction=library.makeFunction(name:"nycV9TreeFragment")
@@ -140,9 +140,10 @@ final class V9TreeRenderer {
                 return try V13BootstrapBudget.estimate(files)
             }
         },admit:nil,trackedAdmit:admission,load:{Result{try V9TreeAssets(device:device,directory:directory)}})
-        _=loader.poll()
+        if startBootstrap{_=loader.poll()}
     }
     // Consume completed bootstrap work even if no render command can be admitted.
+    func startBootstrap(){_=loader.poll()}
     func serviceBootstrap(){
         if let r=loader.poll(){
             pending=0

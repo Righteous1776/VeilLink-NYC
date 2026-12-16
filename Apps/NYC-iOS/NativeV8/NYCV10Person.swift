@@ -97,7 +97,7 @@ final class V10PersonRenderer{
     private(set) var error:String?
     var ready:Bool{assets != nil && error==nil}
     var gpuBytes:Int{guard let a=assets else{return 0};return a.mesh.length+a.poses.length+a.bike.length+a.motorcycle.length+a.rider.length+a.helicopter.length+(walkerFamily?.bytes ?? 0)}
-    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil)throws{
+    init(device:MTLDevice,library:MTLLibrary,directory:URL,depth:MTLPixelFormat,reserve:((Int)->V8StreamPermit?)?=nil,reserveBootstrap:((Int)->(() -> Void)?)?=nil,startBootstrap:Bool=true)throws{
         let d=MTLRenderPipelineDescriptor()
         guard let vs=library.makeFunction(name:"nycV10PersonVertex"),let fs=library.makeFunction(name:"nycV13DetailedActorFragment") else{throw V8PackError.invalid("Person shader")}
         d.vertexFunction=vs;d.fragmentFunction=fs;d.colorAttachments[0].pixelFormat = .rgba16Float;d.depthAttachmentPixelFormat=depth
@@ -131,8 +131,9 @@ final class V10PersonRenderer{
            FileManager.default.fileExists(atPath:root.appendingPathComponent("WALKER.json").path){
             walkerLoader=V13BootstrapLoader(candidate:true,estimate:{.success(V15WalkerFamily.budget*2)},admit:nil,trackedAdmit:admission,load:{Result{try V15WalkerFamily(device:device,root:root)}})
         }else{walkerLoader=nil}
-        _=loader.poll()
+        if startBootstrap{_=loader.poll()}
     }
+    func startBootstrap(){_=loader.poll()}
     func serviceBootstrap(){
         if let r=loader.poll(){switch r{case .success(let a):assets=a;plantedRig=V13PlantedRig(authoredGait:a.authoredGait,authoredTurns:a.authoredTurns);case .failure(let e):error=e.localizedDescription}}
     }

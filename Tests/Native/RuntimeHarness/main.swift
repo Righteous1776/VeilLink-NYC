@@ -1122,3 +1122,32 @@ do{
     precondition(unrelatedBytes==Data("keep".utf8))
 }
 print("V15 DIAGNOSTIC real segment persistence, stale snapshot rejection and bounded retention PASS")
+
+
+// Deferred startup owners cannot reserve memory or start a decoder
+// before the main publication gate. A cancelled unpublished owner remains
+// terminal even when another configuration is admitted later.
+do{
+    let authority=V12ResourceAuthority()
+    let unpublished=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:{
+        authority.reserveAllocation(bytes:$0,headroom:0)
+    },load:{.success(11)})
+    for _ in 0..<10{precondition(unpublished.poll(allowStart:false)==nil)}
+    drainBootstrapLane()
+    precondition(authority.snapshot().allocationTickets==0)
+    unpublished.cancel()
+    precondition(unpublished.poll()==nil)
+    drainBootstrapLane()
+    precondition(authority.snapshot().allocationTickets==0)
+    let published=V13BootstrapLoader<Int>(candidate:true,estimate:{.success(4096)},admit:{
+        authority.reserveAllocation(bytes:$0,headroom:0)
+    },load:{.success(12)})
+    precondition(published.poll(allowStart:false)==nil)
+    _=published.poll()
+    drainBootstrapLane()
+    precondition(authority.snapshot().allocationReservedBytes==4096)
+    let value=published.poll(allowStart:false)
+    precondition((try? value?.get())==12)
+    precondition(authority.snapshot().allocationTickets==0)
+}
+print("V15 deferred unpublished startup asset cancellation and publication PASS")

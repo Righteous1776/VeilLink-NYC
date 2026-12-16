@@ -3748,6 +3748,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let shadows:V9ShadowRenderer
         let hdr:V9HDRRenderer
     }
+    // These renderers have exclusive ownership until the main-thread
+    // publication barrier. Their deferred loaders must not start on the
+    // compiler lane or hold resource tickets while a view is suspended.
+    private struct PreparedWorldRenderers {
+        let steam:V13SteamRenderer
+        let furniture:V9FurnitureRenderer
+        let borough:V8BoroughRenderer
+        let trees:V9TreeRenderer
+        let person:V10PersonRenderer
+        let actors:V8ActorRenderer
+    }
+    private struct PreparedStartup {
+        let core:CorePipelines
+        let world:PreparedWorldRenderers?
+    }
     private static let pipelineCompiler=DispatchQueue(label:"nyc.v15.startup-pipelines",qos:.userInitiated)
     // Main-thread confined. The ticket identity fences late completion after
     // dismantle/reconfigure; no obsolete result can attach to a newer view.
@@ -3864,10 +3879,61 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pipelineTicket=ticket
         let depthFormat=view.depthStencilPixelFormat,output=view.colorPixelFormat
         let began=ProcessInfo.processInfo.systemUptime
-        model.journal.record("v15CorePipeline","queued serial compiler")
+        let journal=model.journal,ledger=journal.resources
+        let surveyOnly=V15PrimarySurfaceReview.enabled
+        let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? {bytes in
+            guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
+            return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
+        }:nil
+        let reserveBootstrap:((Int)->(() -> Void)?)? = simulation.candidate ? {bytes in
+            ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
+        }:nil
+        journal.record("v15CorePipeline","queued serial compiler")
+        V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
         Self.pipelineCompiler.async{ [weak self,weak view] in
-            let result:Result<CorePipelines,Error> = autoreleasepool{
-                Result{try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket)}
+            let result:Result<PreparedStartup,Error> = autoreleasepool{
+                Result{
+                    // Stage records precede first render proof. Headroom
+                    // is this app's available memory, not compiler RSS.
+                    func stage<T>(_ name:String,_ work:()throws->T)throws->T{
+                        try ticket.check()
+                        let start=ProcessInfo.processInfo.systemUptime
+                        journal.record("v15StartupStage","begin \(name) headroom=\(os_proc_available_memory()) metal=\(device.currentAllocatedSize)")
+                        V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+                        do{
+                            let value=try autoreleasepool{try work()}
+                            try ticket.check()
+                            let ms=Int(max(0,ProcessInfo.processInfo.systemUptime-start)*1000)
+                            journal.record("v15StartupStage","end \(name) elapsedMS=\(ms) headroom=\(os_proc_available_memory()) metal=\(device.currentAllocatedSize)")
+                            V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+                            return value
+                        }catch{
+                            journal.record("v15StartupStage","failure \(name) "+error.localizedDescription)
+                            V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+                            throw error
+                        }
+                    }
+                    let core=try stage("core"){try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket)}
+                    if surveyOnly{return .init(core:core,world:nil)}
+                    let steam=try stage("steam"){try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:depthFormat)}
+                    let furniture=try stage("furniture"){
+                        try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:depthFormat,
+                            reserve:reserve,reserveBootstrap:reserveBootstrap,canReload:{keys in !ledger.hasTrackedInFlight(keys)},startBootstrap:false)
+                    }
+                    let borough=try stage("borough"){
+                        try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:depthFormat,reserve:reserve,startOpen:false)
+                    }
+                    let trees=try stage("trees"){
+                        try V9TreeRenderer(device:device,library:library,directory:directory,depth:depthFormat,
+                            reserve:reserve,reserveBootstrap:reserveBootstrap,startBootstrap:false)
+                    }
+                    let person=try stage("person"){
+                        try V10PersonRenderer(device:device,library:library,directory:directory,depth:depthFormat,
+                            reserve:reserve,reserveBootstrap:reserveBootstrap,startBootstrap:false)
+                    }
+                    let actors=try stage("actors"){try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:depthFormat)}
+                    return .init(core:core,world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors))
+                }
             }
             DispatchQueue.main.async{ [weak self,weak view] in
                 guard let self,let view,self.pipelineTicket === ticket else{return}
@@ -3877,10 +3943,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     guard let self,let view,!self.model.retiring else{return}
                     switch result{
                     case .failure(let error):self.fatal("core pipeline "+error.localizedDescription)
-                    case .success(let core):
+                    case .success(let prepared):
                         self.model.journal.transition(.metal)
                         self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
-                        self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:core)
+                        self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,core:prepared.core,
+                            world:prepared.world,reserve:reserve,reserveBootstrap:reserveBootstrap)
                     }
                 }
                 if accepted{self.publishPendingConfiguration()}
@@ -3888,7 +3955,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
     }
     private func finishConfiguration(_ view:MTKView,device:MTLDevice,q:MTLCommandQueue,
-        library:MTLLibrary,directory:URL,core:CorePipelines){
+        library:MTLLibrary,directory:URL,core:CorePipelines,world:PreparedWorldRenderers?,
+        reserve:((Int)->V8StreamPermit?)?,reserveBootstrap:((Int)->(() -> Void)?)?){
+        let mainBegan=ProcessInfo.processInfo.systemUptime
+        defer{
+            model.journal.record("v15StartupStage","mainPublish elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-mainBegan)*1000))")
+            V12DiagnosticArchive.shared.submit(model.journal.diagnosticSnapshot())
+        }
         // Delegate is still nil; no draw can observe a partially installed suite.
         pipeline=core.pipeline;geoPipeline=core.geo;staticPipeline=core.staticMesh
         interiorPipeline=core.interior;attributePipeline=core.attribute;materialPipeline=core.material
@@ -3908,7 +3981,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 view.delegate=self
                 return
             }
-            steamRenderer=try V13SteamRenderer(device:device,library:library,directory:directory,depthFormat:view.depthStencilPixelFormat)
+            guard let world else{fatal("Prepared world renderer suite missing");return}
+            steamRenderer=world.steam
             if ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades") {
                 facadeGrades = try V15FacadeGrades(directory: directory)
             }
@@ -3919,27 +3993,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? nil
                 guard let size,size>0 else {fatal("Required offline asset missing or empty: "+name);return}
             }
-            let ledger=model.journal.resources
-            let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? { bytes in
-                guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
-                return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
-            }:nil
-            let reserveBootstrap:((Int)->(() -> Void)?)? = simulation.candidate ? {bytes in
-                ledger.reserveAllocation(bytes:bytes,headroom:UInt64(os_proc_available_memory()))
-            }:nil
             if simulation.candidate{parkingRenderLane.configure(root:directory.appendingPathComponent("V15ParkingMetal",isDirectory:true),library:library,depth:view.depthStencilPixelFormat)}
             lineStore = V8LineStore(directory:directory,budget:24*1024*1024,kind:.massing,reserve:reserve)
             staticStore = V8LineStore(directory:directory,budget:32*1024*1024,kind:.staticMesh,reserve:reserve)
             sceneryStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.scenery,reserve:reserve)
-            furnitureRenderer=try V9FurnitureRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap,canReload:{[weak model] keys in guard let model else{return false};return !model.journal.resources.hasTrackedInFlight(keys)})
+            furnitureRenderer=world.furniture;world.furniture.startBootstrap()
             streetLights=V9StreetLights(directory:directory,reserve:reserve)
             streetStore=V8LineStore(directory:directory,budget:32*1024*1024,kind:.street,reserve:reserve)
             skylineStore=V8LineStore(directory:directory,budget:16*1024*1024,kind:.skyline,reserve:reserve)
             terrainRenderer=V8TerrainRenderer(directory:directory,reserve:reserve)
-            boroughRenderer=try V8BoroughRenderer(device:device,library:library,directory:directory,color:.rgba16Float,depth:view.depthStencilPixelFormat,reserve:reserve)
-            treeRenderer=try V9TreeRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
-            personRenderer=try V10PersonRenderer(device:device,library:library,directory:directory,depth:view.depthStencilPixelFormat,reserve:reserve,reserveBootstrap:reserveBootstrap)
-            actorRenderer=try V8ActorRenderer(device:device,library:library,color:.rgba16Float,depth:view.depthStencilPixelFormat)
+            boroughRenderer=world.borough;world.borough.startOpening()
+            treeRenderer=world.trees;world.trees.startBootstrap()
+            personRenderer=world.person;world.person.startBootstrap()
+            actorRenderer=world.actors
             let arguments=ProcessInfo.processInfo.arguments
             let policy=V14AuthoredVehiclePolicy.inspect(candidate:simulation.candidate,args:arguments,directory:directory)
             authoredPolicy=policy
