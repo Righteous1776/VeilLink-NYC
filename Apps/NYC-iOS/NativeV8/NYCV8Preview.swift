@@ -3136,7 +3136,7 @@ private struct NYCV8MetalView: UIViewRepresentable {
     // Read UIKit display state only on the representable's main owner.
     // The governor shares a value snapshot with the render/GPU threads.
     private func sampleCapabilities(_ view:MTKView){
-        guard let device=view.device else{return}
+        guard let device=view.device else{model.frameGovernor.setDeviceCapabilities(nil);return}
         let capabilities=V15DeviceCapabilities(
             displayMaximumFPS:(view.window?.screen ?? UIScreen.main).maximumFramesPerSecond,
             physicalMemory:ProcessInfo.processInfo.physicalMemory,

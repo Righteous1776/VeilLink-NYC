@@ -38,6 +38,20 @@ Threat model: casual redistribution, exposed debug artifacts/symbols, accidental
 Use ordinary production compiler/linker optimization, dead-code stripping and removal of nonessential debug symbols for release only; preserve private dSYM and crash-symbolication mapping with access controls and exact UUID/commit. Audit exported symbols and required reflection/ObjC/C ABI and Swift metadata so functional contracts remain intact. Exclude source maps, tests, build credentials and unused debug artifacts from shipment after dependency audit. Keep required runtime JS/legacy compatibility, notices and attribution until qualified removal; do not embed signing keys, API secrets or private certificates.
 Use Apple's authorized signing and entitlements for distribution, exact artifact SHA256 and verified provenance/inventory, signature verification on actual signed artifact, and clear ownership/licensing notice respecting third-party terms. Unsigned test IPA is not signed protection. No hostile anti-debugging, destructive response, OS security bypass, or stealth monitoring. No network requirement or fragile startup self-checks introduced. Preserve diagnostics and controller/device compatibility. Validate optimized artifact against same source, asset inventory, ABI, crash symbolication and behavior. No actual packaging or security applied in prestart.
 
+## Owner-approved Batch 04 execution phases (2026-12-16)
+
+These are five internal execution phases of Batch 04, not the five V15 batches. Retain the original 20 gates and all inherited scope; do not change their weights or mark any as complete from planning alone. Phase percentages are targets, not credited progress. Batch 05 remains the independent integrated/device acceptance phase.
+
+| Phase | Grouped closure scope | Existing gates principally addressed | Cumulative planning target |
+|---|---|---|---:|
+| 1 | Startup, cadence, streaming, bounded GPU resources and measurement | A1/A2, R1/R2/R3/R4 | 35% |
+| 2 | Continuous world, matching render/contact, entrances and transport | I1/I2/I3, A3 | 60% |
+| 3 | NPC, civilian vehicles, animation, interactions and save/UI regression | A4/I4 and remaining inherited U05/U06 | 75% |
+| 4 | Actual runtime dependency inventory, lossless storage, offline completeness and prepack evidence | S1/S2/S3/S4 and residual integration | 90% |
+| 5 | IPA intellectual-property protection and release-equivalent integrity preparation | P1/P2/P3/P4 | 100% |
+
+Targets are scheduling milestones only; exact gate credit remains evidence-driven. Existing passes S2/P1/P3 are retained, not counted twice. Phase 5 explicitly covers the Owner's requested anti-decompilation objective through lawful release build optimization, minimal nonessential symbols, private dSYM and UUID parity, ABI/reflection preservation, resource/source/secret inventory, third-party license and ownership notices, verified provenance and authorized signature checks, and release-equivalent regression. Audit changes on ordinary source/simulator checks and existing staged inputs; do not produce, modify, sign or distribute an IPA without the separate Owner authorization. No hostile anti-analysis, system bypass, loss of diagnostics or unsupported protection guarantee. Publicly available source cannot be protected by binary-only measures. Do not alter repository visibility or credentials. Actual final archive and physical device/signature acceptance remain separately authorized.
+
 ## Evidence ledger (equal weight, 5 points each, prestart excluded)
 Only mark PASS with implemented canonical source and scoped successful evidence. No credit for written plans, queued runs or fixture-only production claims. Track release acceptance separately.
 I1 intake exact-source manifest and dependency closure; I2 shared world render/contact seam; I3 mobility/scene owner integration; I4 save/UI/offline integrated regression.

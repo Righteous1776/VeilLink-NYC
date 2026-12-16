@@ -144,12 +144,12 @@ final class V10FrameGovernor {
     /// Main-thread display observation may change on external display or
     /// window reattachment. Invalidate previous GPU timing generation,
     /// without touching persistent visual preferences.
-    func setDeviceCapabilities(_ value:V15DeviceCapabilities){
+    func setDeviceCapabilities(_ value:V15DeviceCapabilities?){
         lock.lock();defer{lock.unlock()}
         guard deviceCapabilities != value else{return}
         deviceCapabilities=value
         policy.reset();promotionAllowed=false;effectiveFPS=30;generation &+= 1
-        limitReason=value.valid ? "deviceCapabilityChange":"invalidDeviceCapability"
+        limitReason=value.map{$0.valid ? "deviceCapabilityChange":"invalidDeviceCapability"} ?? "unknownDeviceCapability"
     }
     func capabilities()->V15DeviceCapabilities?{
         lock.lock();defer{lock.unlock()};return deviceCapabilities
@@ -164,14 +164,21 @@ final class V10FrameGovernor {
         lock.lock();defer{lock.unlock()}
         deferredFrames &+= 1;policy.reset();promotionAllowed=false;generation &+= 1;effectiveFPS=30
     }
-    func skipRetryTick(){lock.lock();defer{lock.unlock()};retrySkippedTicks &+= 1}
+    // Resource waits are missed presentation opportunities too. Do not
+    // let a retry-only tick preserve a continuous 60 Hz promotion streak.
+    // Keep the prior effective request until the render owner applies it.
+    func skipRetryTick(){
+        lock.lock();defer{lock.unlock()}
+        retrySkippedTicks &+= 1
+        policy.noteBackpressure()
+    }
     // Render owner applies constraints before setting the MTKView cadence.
     // Older completion evidence cannot promote a new constraint generation.
     func applyConstraints(canPromote:Bool,thermal:Int,pressure:UInt32,lowPower:Bool,reason:String="adaptive",admissions:Int=4)->Cadence{
         lock.lock();defer{lock.unlock()}
-        let displayAllows=deviceCapabilities?.permitsSixty ?? true
+        let displayAllows=deviceCapabilities?.permitsSixty ?? false
         let allowed=canPromote && displayAllows && (0...1).contains(thermal) && pressure==0 && !lowPower && preferences.requestedFPS==60
-        limitReason=reason=="adaptive" && !displayAllows ? "displayCapability":reason
+        limitReason=reason=="adaptive" && !displayAllows ? (deviceCapabilities==nil ? "unknownDeviceCapability":"displayCapability"):reason
         ioAdmissions=max(2,min(6,admissions))
         if allowed != promotionAllowed{
             promotionAllowed=allowed;generation &+= 1;policy.reset()
@@ -186,7 +193,7 @@ final class V10FrameGovernor {
         lock.lock();defer{lock.unlock()}
         completed &+= 1
         if let evidence,evidence != generation{return}
-        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (deviceCapabilities?.permitsSixty ?? true) && (evidence==nil || promotionAllowed),promotionFrames:preferences.promotionFrames)
+        policy.observe(cpu:cpu,gpu:gpu,thermal:thermal,pressure:pressure,canPromote:canPromote && (deviceCapabilities?.permitsSixty ?? false) && promotionAllowed,promotionFrames:preferences.promotionFrames)
     }
     func resetCadence(){
         lock.lock();defer{lock.unlock()}

@@ -34,6 +34,7 @@ check(missing.fps==60,"fresh timing window qualifies")
 print("V13 A15 timing evidence regression PASS")
 
 let constrained=V10FrameGovernor()
+constrained.setDeviceCapabilities(V15DeviceCapabilities(displayMaximumFPS:60,physicalMemory:6*1024*1024*1024,maximumBufferBytes:256*1024*1024,apple6OrLater:true,apple7OrLater:true))
 let normal=constrained.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
 for _ in 0..<120{constrained.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:normal.generation)}
 check(constrained.snapshot().targetFPS==30 && constrained.snapshot().adaptiveFPS==60,"effective request changes only on render application")
@@ -85,6 +86,7 @@ check(visual.promotionFrames==90 && visual.renderScale==100,"performance profile
 visual.profile = .balanced
 check(visual.promotionFrames==180 && visual.shadowSize==2048,"balanced profile")
 let deferred=V10FrameGovernor()
+deferred.setDeviceCapabilities(V15DeviceCapabilities(displayMaximumFPS:60,physicalMemory:6*1024*1024*1024,maximumBufferBytes:256*1024*1024,apple6OrLater:true,apple7OrLater:true))
 let old=deferred.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
 deferred.deferFrame();deferred.skipRetryTick()
 for _ in 0..<130{deferred.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:old.generation)}
@@ -204,3 +206,40 @@ check(!guardedMemory.update(now:7,headroom:ample,physical:6144*mib,pressure:0,al
 check(!guardedMemory.update(now:11,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"no early recovery")
 check(guardedMemory.update(now:12,headroom:ample,physical:6144*mib,pressure:0,allowExpansion:true),"five-second recovery")
 print("V15_RESOURCE_SAMPLE PASS unknown memory, invalid thermal and monotonic recovery")
+
+
+// Unknown device information and missing draw opportunities cannot be
+// evidence for promotion. Loss of capability rotates the generation.
+do{
+    let governor=V10FrameGovernor()
+    let unknown=governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+    for _ in 0..<180{
+        governor.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:unknown.generation)
+    }
+    check(governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,"unknown device cannot promote")
+    check(governor.snapshot().limitReason=="unknownDeviceCapability","unknown capability reason")
+    governor.setDeviceCapabilities(caps(60))
+    let fresh=governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+    for _ in 0..<119{
+        governor.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:fresh.generation)
+    }
+    governor.skipRetryTick()
+    governor.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:fresh.generation)
+    check(governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,"retry wait breaks promotion streak")
+    for _ in 0..<119{
+        governor.complete(cpu:8,gpu:10,thermal:0,pressure:0,canPromote:true,generation:fresh.generation)
+    }
+    check(governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==60,"fresh complete window promotes")
+    for _ in 0..<4{governor.skipRetryTick()}
+    check(governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false).fps==30,"repeated resource waits demote")
+    governor.setDeviceCapabilities(nil)
+    let lost=governor.applyConstraints(canPromote:true,thermal:0,pressure:0,lowPower:false)
+    check(lost.generation != fresh.generation && lost.fps==30,"lost device invalidates generation")
+    for _ in 0..<180{
+        governor.complete(cpu:1,gpu:1,thermal:0,pressure:0,canPromote:true,generation:fresh.generation)
+    }
+    check(governor.snapshot().adaptiveFPS==30,"stale device evidence ignored")
+    check(governor.snapshot().retrySkippedTicks==5,"actual retry counter")
+    check(governor.settings().renderScale==100 && governor.settings().shadowSize==2048,"fidelity unchanged")
+}
+print("V15 DEVICE unknown capability and resource-wait cadence regression PASS")
