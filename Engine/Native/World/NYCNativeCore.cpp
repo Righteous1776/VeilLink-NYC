@@ -163,7 +163,7 @@ struct NYCWorld {
     double rideAccumulator=0;
     NYCFlightStats flight{};
     double flightAccumulator=0;
-    uint32_t check(double x,double z,double &height,double radius=carRadius) const {
+    uint32_t checkFootprint(double x,double z,double radius) const {
         // All intersecting cells must be decoded before moving the footprint.
         for(int cx=tileIndex(x-radius);cx<=tileIndex(x+radius);++cx)
           for(int cz=tileIndex(z-radius);cz<=tileIndex(z+radius);++cz){
@@ -176,7 +176,11 @@ struct NYCWorld {
                 if(ox*ox+oz*oz<radius*radius)return NYC_DRIVE_COLLISION;
             }
           }
-        return groundAt(x,z,height);
+        return NYC_DRIVE_CLEAR;
+    }
+    uint32_t check(double x,double z,double &height,double radius=carRadius) const {
+        const auto clearance=checkFootprint(x,z,radius);
+        return clearance==NYC_DRIVE_CLEAR?groundAt(x,z,height):clearance;
     }
     uint32_t groundAt(double x,double z,double&height)const {
         const auto it=physics.find({tileIndex(x),tileIndex(z)});
@@ -890,7 +894,7 @@ extern "C" NYCWalkStats nyc_world_probe_walk(const NYCWorld*w,double x,double z)
     result.ready=result.blocked==NYC_DRIVE_CLEAR;
     return result;
 }
-extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
+static void walkStep(NYCWorld*w,double x,double z,double dt,NYCSupportChoice*support,uint32_t allowed){
     if(!w||w->passenger.token||!std::isfinite(dt)||dt<=0)return;
     x=safe(x);z=safe(z);
     const double magnitude=std::min(1.0,std::hypot(x,z));
@@ -902,10 +906,23 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
         auto&s=w->stats;auto&p=w->walk;
         constexpr double radius=walkRadius;
         double ground=p.groundY;
-        p.blocked=w->check(s.x,s.z,ground,radius);p.ready=p.blocked==NYC_DRIVE_CLEAR;
+        // Only the explicit layered path uses height continuity. The
+        // ordinary game path retains its original highest-surface query.
+        auto query=[&](double nx,double nz,double&y,NYCSupportChoice&candidate){
+            if(!support)return w->check(nx,nz,y,radius);
+            const auto clearance=w->checkFootprint(nx,nz,radius);
+            if(clearance!=NYC_DRIVE_CLEAR)return clearance;
+            if(!nyc_world_resolve_support(w,nx,nz,support->height,.35,.35,
+                                         allowed,support->layer,&candidate))
+                return uint32_t(NYC_DRIVE_NO_GROUND);
+            y=candidate.height;return uint32_t(NYC_DRIVE_CLEAR);
+        };
+        NYCSupportChoice current{};
+        p.blocked=query(s.x,s.z,ground,current);p.ready=p.blocked==NYC_DRIVE_CLEAR;
         const double oldX=s.x,oldZ=s.z;
         if(p.ready){
             p.groundY=ground;
+            if(support)*support=current;
             // Analog stick: gradual walk, full deflection jog/run.
             const double target=magnitude<=.65 ? magnitude/0.65*1.55 : 1.55+(magnitude-.65)/.35*2.65;
             const double velocity=p.speed+std::clamp(target-p.speed,-9*step,7*step);
@@ -915,11 +932,14 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
                 const double dx=x/std::max(magnitude,1e-6)*velocity*step,dz=z/std::max(magnitude,1e-6)*velocity*step;
                 auto attempt=[&](double nx,double nz){
                     double y=p.groundY;
-                    auto blocked=w->check(nx,nz,y,radius);
+                    NYCSupportChoice candidate{};
+                    auto blocked=query(nx,nz,y,candidate);
                     if(blocked==NYC_DRIVE_CLEAR&&!w->dynamicClear(s.x,s.z,nx,nz,radius))blocked=NYC_DRIVE_COLLISION;
                     if(blocked!=NYC_DRIVE_CLEAR){p.blocked=blocked;return false;}
                     if(std::abs(y-p.groundY)>.35){p.blocked=NYC_DRIVE_NO_GROUND;return false;}
-                    s.x=nx;s.z=nz;p.groundY=y;return true;
+                    s.x=nx;s.z=nz;p.groundY=y;
+                    if(support)*support=candidate;
+                    return true;
                 };
                 if(!attempt(std::clamp(s.x+dx,-worldLimit,worldLimit),std::clamp(s.z+dz,-worldLimit,worldLimit))){
                     // Slide along a wall without bypassing residency/ground checks.
@@ -932,6 +952,24 @@ extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
         p.speed=std::hypot(s.vx,s.vz);p.distance+=p.speed*step;
         ++s.tick;w->plan();
     }
+}
+
+extern "C" void nyc_world_walk_step(NYCWorld*w,double x,double z,double dt){
+    walkStep(w,x,z,dt,nullptr,0);
+}
+extern "C" uint32_t nyc_world_walk_step_layered(NYCWorld*w,double x,double z,double dt,
+    uint32_t allowed,NYCSupportChoice*support){
+    if(!w||w->passenger.token||!support||!std::isfinite(x)||!std::isfinite(z)||
+       std::abs(x)>1||std::abs(z)>1||!std::isfinite(dt)||dt<=0||dt>.1||
+       !support->layer||!(allowed&support->layer))return 0;
+    NYCSupportChoice verified{};
+    // The owner must seed from an actual current-position layer query.
+    // Never silently use a stale, moved, or invented support receipt.
+    if(!nyc_world_resolve_support(w,w->stats.x,w->stats.z,support->height,1e-6,1e-6,
+        allowed,support->layer,&verified)||verified.layer!=support->layer||
+        verified.ordinal!=support->ordinal)return 0;
+    walkStep(w,x,z,dt,support,allowed);
+    return 1;
 }
 
 extern "C" void nyc_world_reset_ride(NYCWorld*w,double heading){

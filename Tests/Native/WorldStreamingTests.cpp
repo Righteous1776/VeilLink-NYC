@@ -711,7 +711,32 @@ int main(){
         assert(!nyc_world_support_layers(live,64,10,&layers));
         assert(nyc_world_set_complete_physics_cell(live,0,0,nullptr,0,rows.data(),2,nullptr,0,1));
         assert(!nyc_world_support_layers(live,10,10,&layers));
+        // A real movement step must use the selected low support even
+        // though the old query selects the five-meter pad above it.
+        assert(nyc_world_restore_observer(live,10,10));
+        assert(nyc_world_set_layered_physics_cell(live,0,0,nullptr,0,rows.data(),8,2,4,2,nullptr,0));
+        NYCSupportChoice walkSupport{};
+        assert(nyc_world_resolve_support(live,10,10,.1,.001,.001,7,NYC_SUPPORT_ROAD,&walkSupport));
+        auto forged=walkSupport;forged.ordinal=99;
+        const auto old=nyc_world_stats(live);
+        assert(!nyc_world_walk_step_layered(live,1,0,1.0/60,7,&forged));
+        assert(nyc_world_stats(live).tick==old.tick);
+        assert(!nyc_world_walk_step_layered(live,1,0,1.0/60,NYC_SUPPORT_PAD,&walkSupport));
+        for(int i=0;i<120;i++){
+            assert(nyc_world_walk_step_layered(live,1,0,1.0/60,7,&walkSupport));
+            assert(walkSupport.layer==NYC_SUPPORT_ROAD&&std::abs(walkSupport.height-.1)<1e-6);
+            assert(std::abs(nyc_world_walk_stats(live).groundY-.1)<1e-6);
+        }
+        const auto moved=nyc_world_stats(live);
+        assert(moved.x>15&&moved.tick==old.tick+120);
+        assert(nyc_world_actor_ground(live,moved.x,moved.z,&legacy)==NYC_ACTOR_GROUND_SURVEYED&&legacy==5);
+        NYCObstacle wall{float(moved.x+1),float(moved.z),.25f,2,0};
+        assert(nyc_world_set_layered_physics_cell(live,0,0,&wall,1,rows.data(),8,2,4,2,nullptr,0));
+        for(int i=0;i<120;i++)assert(nyc_world_walk_step_layered(live,1,0,1.0/60,7,&walkSupport));
+        assert(nyc_world_stats(live).x<moved.x+1);
+        assert(nyc_world_walk_stats(live).blocked==NYC_DRIVE_COLLISION);
         nyc_world_destroy(stage);nyc_world_destroy(live);
+        std::cout<<"V15_LAYERED_WALK PASS shared_integrator=true original_collision=true stale_receipt_rejected=true\n";
         std::cout<<"V15_LAYERED_SUPPORT PASS native_partition=true bounded_continuity=true original_highest_unchanged=true\n";
     }
     auto*roof=nyc_world_create();assert(roof);

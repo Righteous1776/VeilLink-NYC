@@ -172,6 +172,13 @@ uint32_t nyc_world_support_layers(const NYCWorld *world,double x,double z,NYCSup
 // movement or gameplay activation implied. Output untouched on failure.
 uint32_t nyc_world_resolve_support(const NYCWorld *world,double x,double z,double reference,
     double maxRise,double maxDrop,uint32_t allowed,uint32_t preferred,NYCSupportChoice *out);
+// Explicit opt-in layered walking using the original fixed-step integrator.
+// Seed support from the current-position resolver; subsequent calls use
+// its returned receipt. No implicit fallback to a higher layer. Returns
+// zero on invalid/stale receipt without advancing the world. A successful
+// call may still be blocked by ordinary collision or unavailable support.
+uint32_t nyc_world_walk_step_layered(NYCWorld *world,double x,double z,double seconds,
+    uint32_t allowed,NYCSupportChoice *support);
 // Read-only shelter: 0 exposed, 1 overhead solid mass, 2 unknown residency/invalid.
 uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);
