@@ -55,7 +55,8 @@ permissions:
   actions: read
 concurrency:
   group: v14-nova-sdk-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve an in-flight exact-head source check; newer checks queue.
+  cancel-in-progress: false
 jobs:
   controller-sdk:
     runs-on: macos-26
@@ -164,18 +165,24 @@ jobs:
         if: steps.road-runtime.outcome == 'success'
         run: python3 Tools/CI/verify-v15-road-bundle.py Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app/NativeWorld/V15RoadRuntime
 
-      - name: Reuse verified regional candidate for additive size evidence only
+      # V2 producer stage/receipt retained; native replay and Metal parity
+      # were independently accepted in 49459915697/49461214470/49460921912.
+      # The producer's overall historical run was not a clean PASS.
+      - name: Reuse pinned V2 regional candidate for additive size evidence only
         uses: actions/download-artifact@v4
         with:
-          name: v15-regional-compact-candidate
-          run-id: 49444789737
+          artifact-ids: 16841158186
+          run-id: 49458105456
           github-token: ${{ github.token }}
+          merge-multiple: true
           path: Build/RegionalEvidenceOnly
-      - uses: actions/download-artifact@v4
+      - name: Reuse matching pinned V2 regional receipt
+        uses: actions/download-artifact@v4
         with:
-          name: v15-regional-compact-candidate-evidence
-          run-id: 49444789737
+          artifact-ids: 16841087524
+          run-id: 49458105456
           github-token: ${{ github.token }}
+          merge-multiple: true
           path: Build/RegionalEvidenceReceipt
       - name: Read-only actual simulator app and additive regional size audit
         run: |
@@ -184,7 +191,7 @@ jobs:
           DSYM="$APP.dSYM"
           args=()
           if [ -d "$DSYM" ]; then args+=(--dsym "$DSYM"); fi
-          python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" "${args[@]}" --region Build/RegionalEvidenceOnly --region-receipt Build/RegionalEvidenceReceipt/receipt.json --output-dir Build/ActualAppEvidence
+          python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" "${args[@]}" --region Build/RegionalEvidenceOnly --region-receipt Build/RegionalEvidenceReceipt/receipt.json --require-predictive-v2 --region-producer-run 49458105456 --region-artifact-id 16841158186 --region-receipt-artifact-id 16841087524 --output-dir Build/ActualAppEvidence
       - uses: actions/upload-artifact@v4
         with:
           name: v15-actual-simulator-app-evidence

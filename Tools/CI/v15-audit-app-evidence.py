@@ -25,6 +25,8 @@ j=load("v15-release-inventory-join")
 SCHEMA="nyc-v15-app-evidence.v1"
 REGIONAL="NativeWorld/V15RegionalCandidate"
 PREFIX="Payload/VeilLinkNYC.app/"
+PREDICTIVE_PATHS={s:"RoadVisual/"+s+"/pages.bin" for s in ("nw","ne","sw","se")}
+PREDICTIVE_PATHS["terrain"]="Terrain/mesh.bin"
 
 def pin(value):
     return hashlib.sha256(p.canonical(value)).hexdigest()
@@ -113,7 +115,49 @@ def verify_staged_region(census,receipt):
             "regional candidate inventory mismatch")
     require(pin(rows)==receipt["inventorySHA256"],"regional inventory identity")
 
-def inspect(app,source,dsym=None,region=None,region_receipt=None):
+def describe_region(receipt,require_predictive_v2=False,artifact_source=None):
+    """Label the measured transport explicitly; do not infer generation
+    from archive size or silently downgrade a required predictive candidate.
+    Actual staged bytes are authenticated separately by verify_staged_region.
+    """
+    measures=receipt.get("predictiveTransportMeasurements")
+    if require_predictive_v2 or measures is not None:
+        require(isinstance(measures,dict) and set(measures)==set(PREDICTIVE_PATHS),
+                "exact five predictive transports required")
+        require(receipt.get("defaultActivation") is False and
+                receipt.get("dependencyClosureAccepted") is False and
+                receipt.get("nativeDecoderQualified") is False,
+                "predictive candidate receipt scope")
+        require(p.digest(receipt.get("baselineInventorySHA256")),
+                "predictive baseline identity required")
+        changed=receipt.get("changedTransportMembers")
+        require(isinstance(changed,list) and sorted(changed)==sorted(PREDICTIVE_PATHS.values()),
+                "exact five V2 replacement members required")
+        members={row["path"]:row for row in receipt["members"]}
+        saved=0
+        for sector,path in PREDICTIVE_PATHS.items():
+            m=measures[sector]
+            require(isinstance(m,dict) and m.get("version")==2 and path in members,
+                    "predictive V2 transport required: "+sector)
+            counts=[m.get(k) for k in ("previousStoredBytes","storedBytes",
+                        "previousZIPPayloadBytes","newZIPPayloadBytes","archiveSavingsBytes")]
+            require(all(type(n) is int and n>0 for n in counts),
+                    "invalid predictive size measurement")
+            before,after,old_zip,new_zip,savings=counts
+            require(before>after==members[path]["bytes"] and old_zip-new_zip==savings and
+                    p.digest(m.get("logicalSHA256")),"predictive member receipt mismatch: "+sector)
+            saved+=savings
+        generation="NYCRPG02"
+    else:
+        generation="legacy-or-unspecified"
+        saved=None
+    return dict(transportGeneration=generation,receiptSHA256=pin(receipt),
+                inventorySHA256=receipt["inventorySHA256"],
+                producerArchiveSavingsBytes=saved,artifactSource=artifact_source,
+                candidateInstalled=False,dependencyClosureAccepted=False)
+
+def inspect(app,source,dsym=None,region=None,region_receipt=None,
+            require_predictive_v2=False,artifact_source=None):
     base=c.census(app,prefix=PREFIX)
     provenance=p.inspect(app,source,dsym=dsym)
     checked_scope(provenance,source)
@@ -128,8 +172,12 @@ def inspect(app,source,dsym=None,region=None,region_receipt=None):
         require(region_receipt is not None,"regional inventory receipt required")
         regional=c.census(region,prefix=PREFIX+REGIONAL+"/")
         verify_staged_region(regional,region_receipt)
+        result["regionEvidence"]=describe_region(region_receipt,require_predictive_v2,artifact_source)
         result["overlay"]=overlay_model(base,regional)
         receipts["regional-size"]=regional
+    else:
+        require(not require_predictive_v2 and artifact_source is None,
+                "regional candidate required")
     return result,receipts
 
 def main():
@@ -139,6 +187,10 @@ def main():
     a.add_argument("--dsym",type=Path)
     a.add_argument("--region",type=Path)
     a.add_argument("--region-receipt",type=Path)
+    a.add_argument("--require-predictive-v2",action="store_true")
+    a.add_argument("--region-producer-run",type=int)
+    a.add_argument("--region-artifact-id",type=int)
+    a.add_argument("--region-receipt-artifact-id",type=int)
     a.add_argument("--output-dir",required=True,type=Path)
     args=a.parse_args()
     require((args.region is None)==(args.region_receipt is None),"paired region arguments")
@@ -147,7 +199,14 @@ def main():
         require(root is None or not output.is_relative_to(root.resolve()),"external output only")
     require(not output.exists(),"evidence directory already exists")
     region_receipt=p.read_json(args.region_receipt) if args.region_receipt else None
-    result,receipts=inspect(args.app,args.source_commit,args.dsym,args.region,region_receipt)
+    source_ids=(args.region_producer_run,args.region_artifact_id,args.region_receipt_artifact_id)
+    artifact_source=None
+    if any(n is not None for n in source_ids):
+        require(all(type(n) is int and n>0 for n in source_ids),"complete artifact source required")
+        artifact_source=dict(producerRun=source_ids[0],candidateArtifact=source_ids[1],
+                             receiptArtifact=source_ids[2])
+    result,receipts=inspect(args.app,args.source_commit,args.dsym,args.region,region_receipt,
+                            args.require_predictive_v2,artifact_source)
     output.mkdir(parents=True)
     for name,value in {**receipts,"summary":result}.items():
         with (output/(name+".json")).open("x",encoding="utf-8") as stream:

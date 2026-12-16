@@ -98,6 +98,46 @@ class AppEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"receipt required"):
             a.inspect(self.app,SHA,region=self.region)
 
+    def test_predictive_generation_must_be_explicit_and_complete(self):
+        import copy
+        for sector,path in a.PREDICTIVE_PATHS.items():
+            target=self.region/path
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes((sector.encode()+b"\x00")*50)
+        receipt=region_receipt(self.region)
+        with self.assertRaisesRegex(ValueError,"exact five predictive"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                      require_predictive_v2=True)
+        members={r["path"]:r for r in receipt["members"]}
+        receipt.update(defaultActivation=False,dependencyClosureAccepted=False,
+                       nativeDecoderQualified=False,baselineInventorySHA256="a"*64,
+                       changedTransportMembers=sorted(a.PREDICTIVE_PATHS.values()),
+                       predictiveTransportMeasurements={
+                           s:dict(version=2,previousStoredBytes=members[path]["bytes"]+100,
+                                  storedBytes=members[path]["bytes"],
+                                  previousZIPPayloadBytes=120,newZIPPayloadBytes=20,
+                                  archiveSavingsBytes=100,logicalSHA256="b"*64)
+                           for s,path in a.PREDICTIVE_PATHS.items()})
+        source=dict(producerRun=1,candidateArtifact=2,receiptArtifact=3)
+        report,_=a.inspect(self.app,SHA,region=self.region,region_receipt=receipt,
+                           require_predictive_v2=True,artifact_source=source)
+        self.assertEqual(report["regionEvidence"]["transportGeneration"],"NYCRPG02")
+        self.assertEqual(report["regionEvidence"]["producerArchiveSavingsBytes"],500)
+        self.assertEqual(report["regionEvidence"]["receiptSHA256"],a.pin(receipt))
+        self.assertEqual(report["regionEvidence"]["artifactSource"],source)
+        self.assertFalse(report["overlay"]["candidateInstalled"])
+        for key,value in (("version",1),("storedBytes",1),("archiveSavingsBytes",99)):
+            bad=copy.deepcopy(receipt)
+            bad["predictiveTransportMeasurements"]["terrain"][key]=value
+            with self.assertRaises(ValueError):
+                a.inspect(self.app,SHA,region=self.region,region_receipt=bad,
+                          require_predictive_v2=True)
+        bad=copy.deepcopy(receipt)
+        bad["changedTransportMembers"].pop()
+        with self.assertRaisesRegex(ValueError,"replacement members"):
+            a.inspect(self.app,SHA,region=self.region,region_receipt=bad,
+                      require_predictive_v2=True)
+
     def test_method_mismatch(self):
         base=a.c.census(self.app,level=6)
         other=a.c.census(self.region,level=9)
