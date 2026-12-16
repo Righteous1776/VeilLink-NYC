@@ -183,3 +183,51 @@ do{
     precondition(cache.demands(layer:.skyline,near:near,x:.infinity,z:0,radius:0,pressure:0).isEmpty)
 }
 print("V15 STREAM fast retry and exact visual coverage memoization PASS")
+
+
+// Read ordering is independent of geometry membership, never promotes a
+// predicted tile into native active/resident or invents a read demand.
+do{
+    let active=V8LineStore.Demand(id:.init(x:0,z:0),priority:1)
+    let resident=V8LineStore.Demand(id:.init(x:-2,z:0),priority:2)
+    let visual=V8LineStore.Demand(id:.init(x:-4,z:0),priority:2)
+    let forward=V8LineStore.Demand(id:.init(x:3,z:0),priority:3)
+    let forwardVisual=V8LineStore.Demand(id:.init(x:2,z:0),priority:2)
+    let cached=V8LineStore.Demand(id:.init(x:4,z:0),priority:4)
+    let baseline=[active,visual,forwardVisual,resident,forward,cached]
+    let hints=V15StreamReadHints(resident:[resident.id],
+        corridor:[forward.id:2,forwardVisual.id:1,cached.id:0])
+    precondition(hints.ordered(baseline)==[active,resident,forwardVisual,forward,visual,cached])
+    precondition(V15StreamReadHints().ordered(baseline)==baseline)
+    precondition(hints.ordered([active])==[active])
+    var planner=V15StreamReadPlanner()
+    let east=planner.hints(x:32,z:32,vx:64,vz:0,native:[resident],pressure:0)
+    precondition(east.resident==[resident.id])
+    precondition(east.corridor[.init(x:3,z:0)] != nil)
+    precondition(east.corridor[.init(x:-3,z:0)]==nil)
+    precondition(east.corridor.count<=81)
+    let same=planner.hints(x:33,z:33,vx:65,vz:0,native:[resident],pressure:0)
+    precondition(same==east && planner.hits==1 && planner.rebuilds==1)
+    let west=planner.hints(x:32,z:32,vx:-64,vz:0,native:[resident],pressure:0)
+    precondition(west.corridor[.init(x:-3,z:0)] != nil)
+    precondition(west.corridor[.init(x:3,z:0)]==nil)
+    let stop=planner.hints(x:32,z:32,vx:0,vz:0,native:[resident],pressure:0)
+    precondition(stop.resident==[resident.id] && stop.corridor.isEmpty)
+    let diagonal=planner.hints(x:-0.01,z:-0.01,vx:-48,vz:-48,native:[],pressure:0)
+    precondition(diagonal.corridor[.init(x:-3,z:-3)] != nil)
+    let coarse=planner.hints(x:32,z:32,vx:64,vz:0,native:[resident],pressure:0,coarse:true)
+    precondition(coarse.resident.isEmpty && coarse.corridor.count<=81)
+    precondition(planner.hints(x:32,z:32,vx:64,vz:0,native:[resident],pressure:1) == .init())
+    precondition(planner.hints(x:.nan,z:0,vx:0,vz:0,native:[],pressure:0) == .init())
+    precondition(planner.hints(x:0,z:0,vx:.infinity,vz:0,native:[],pressure:0) == .init())
+    for x in [-999999.0,-64,-0.01,0,63.99,999999]{
+        for vx in [-1000.0,-64,0,64,1000]{
+            let next=planner.hints(x:x,z:-x,vx:vx,vz:vx,native:[],pressure:0)
+            precondition(next.corridor.count<=81)
+            let order=next.ordered(baseline)
+            precondition(order.count==baseline.count && order.first==active)
+            precondition(Set(order.map(\.id))==Set(baseline.map(\.id)))
+        }
+    }
+}
+print("V15 STREAM native-resident precedence, directional IO hints, reversal, pressure and bounded prediction PASS")

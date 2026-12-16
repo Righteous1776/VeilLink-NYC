@@ -3354,6 +3354,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var loadPolicy=V13LoadPolicy()
     private var lastAdmissions=4
     private var visualCoverage=V15VisualCoverageCache()
+    private var streamReadPlanner=V15StreamReadPlanner()
     private var retryRenderAt:Double=0
     private var lastStartupBlockLog:Double = -100
     // Rate-limited, session-scoped diagnostics before a command exists.
@@ -4142,12 +4143,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         let massDemands=visualCoverage.demands(layer:.mass,near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 12:10):(expandedCache ? 10:9),pressure:pressureLevel)
         let groundDemands=visualCoverage.demands(layer:.ground,near:demands,x:stats.x,z:stats.z,radius:flying ? (expandedCache ? 10:8):(expandedCache ? 9:7),pressure:pressureLevel)
-        let snapshot = lineStore.reconcile(massDemands,trim:trimmed)
-        let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed)
-        let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed)
-        let skyline=skylineStore.reconcile(visualCoverage.demands(layer:.skyline,near:[],x:stats.x,z:stats.z,radius:0,pressure:pressureLevel),trim:trimmed)
+        // Native velocity is the actual movement vector, including reverse,
+        // not camera yaw or requested throttle. Keep original demand sets.
+        let nearReadHints=separateSimulation && frame.interior==nil ?
+            streamReadPlanner.hints(x:stats.x,z:stats.z,vx:stats.vx,vz:stats.vz,native:demands,pressure:pressureLevel):.init()
+        let farReadHints=separateSimulation && frame.interior==nil ?
+            streamReadPlanner.hints(x:stats.x,z:stats.z,vx:stats.vx,vz:stats.vz,native:[],pressure:pressureLevel,coarse:true):.init()
+        let snapshot = lineStore.reconcile(massDemands,trim:trimmed,readHints:nearReadHints)
+        let staticSnapshot = staticStore.reconcile(groundDemands,trim:trimmed,readHints:nearReadHints)
+        let scenery=sceneryStore.reconcile(groundDemands,trim:trimmed,readHints:nearReadHints)
+        let skyline=skylineStore.reconcile(visualCoverage.demands(layer:.skyline,near:[],x:stats.x,z:stats.z,radius:0,pressure:pressureLevel),trim:trimmed,readHints:farReadHints)
         let skylineVisible=Set(skyline.chunks.map(\.id))
-        let street=streetStore.reconcile(visualCoverage.demands(layer:.street,near:demands,x:stats.x,z:stats.z,radius:expandedCache ? 6:4,pressure:pressureLevel),trim:trimmed)
+        let street=streetStore.reconcile(visualCoverage.demands(layer:.street,near:demands,x:stats.x,z:stats.z,radius:expandedCache ? 6:4,pressure:pressureLevel),trim:trimmed,readHints:nearReadHints)
         let streetIDs=Set(street.chunks.map(\.id))
         streetBuffers=streetBuffers.filter{streetIDs.contains($0.key)}
         let physicalIDs=Set(demands.filter{$0.priority<=2}.map(\.id))

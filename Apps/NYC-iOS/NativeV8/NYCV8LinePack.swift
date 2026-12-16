@@ -502,6 +502,7 @@ final class V8LineStore {
     private var maxPending = 4
     private var budget: Int
     private var lastDemands:[Demand]=[]
+    private var lastReadHints=V15StreamReadHints()
     private var lastTrim=false
     private var lastSnapshot:Snapshot?
     // Warm data is never a render/physics demand and never displaces one.
@@ -565,14 +566,15 @@ final class V8LineStore {
         lock.lock(); defer { lock.unlock() }
         let result = replies; replies.removeAll(keepingCapacity:true); return result
     }
-    func reconcile(_ demands:[Demand], trim:Bool,now:Double=ProcessInfo.processInfo.systemUptime) -> Snapshot {
+    func reconcile(_ demands:[Demand], trim:Bool,now:Double=ProcessInfo.processInfo.systemUptime,
+                   readHints:V15StreamReadHints = .init()) -> Snapshot {
         let incoming=drain()
         beginOpen(now:now)
         let warmExpired=warmUntil.values.contains{$0<=now}
-        if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,trim==lastTrim,!warmExpired,
+        if incoming.isEmpty,let previous=lastSnapshot,demands==lastDemands,readHints==lastReadHints,trim==lastTrim,!warmExpired,
            (pack != nil || fatal != nil || opening || now<openRetryAt),
            (retry.deadline==0 || now<retry.deadline) {return previous}
-        lastDemands=demands;lastTrim=trim;lastSnapshot=nil
+        lastDemands=demands;lastReadHints=readHints;lastTrim=trim;lastSnapshot=nil
         let ordered = demands.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
             if $0.rank != $1.rank {return $0.rank < $1.rank}
@@ -659,7 +661,11 @@ final class V8LineStore {
         var admissionDeferred=false
         assert(bytes <= budget && reserved+warmBytes <= budget)
         if let pack {
-            for demand in sorted where wanted.contains(demand.id) {
+            // Admission priority is independent of residency selection and
+            // draw order: prediction cannot evict or hide any desired cell.
+            let missingReads=sorted.filter{wanted.contains($0.id) && cache[$0.id]==nil && failed[$0.id]==nil && !pending.contains($0.id)}
+            let reads=trim ? missingReads:readHints.ordered(missingReads)
+            for demand in reads {
                 let id = demand.id
                 if cache[id] != nil || failed[id] != nil || pending.contains(id) { continue }
                 // Absence is authenticated by the opened immutable index. Do
@@ -860,5 +866,107 @@ final class V15MassingMailbox<Value>{
         lock.unlock()
         // Resource release must not run under the mailbox lock.
         withExtendedLifetime(discarded){}
+    }
+}
+
+
+/// A hint can reorder reads only. The store computes wanted bytes and
+/// visible IDs from the original demand order before applying these hints.
+/// Active collision coverage stays first, then native resident coverage,
+/// then forward predicted optional reads, then ordinary background work.
+struct V15StreamReadHints:Equatable {
+    var resident:Set<V8CellID>=[]
+    var corridor:[V8CellID:Int]=[:]
+
+    private func tier(_ demand:V8LineStore.Demand)->Int{
+        if demand.priority==1{return 0}
+        if demand.priority==2 && resident.contains(demand.id){return 1}
+        if demand.priority<=3 && corridor[demand.id] != nil{return 2}
+        if demand.priority==2{return 3}
+        if demand.priority==3{return 4}
+        return 5
+    }
+
+    func ordered(_ baseline:[V8LineStore.Demand])->[V8LineStore.Demand]{
+        guard !resident.isEmpty || !corridor.isEmpty else{return baseline}
+        // Keep the old deterministic ordering within equal hint classes.
+        return baseline.enumerated().sorted{a,b in
+            let ta=tier(a.element),tb=tier(b.element)
+            if ta != tb{return ta<tb}
+            if ta==1 || ta==2{
+                let ra=corridor[a.element.id] ?? Int.max
+                let rb=corridor[b.element.id] ?? Int.max
+                if ra != rb{return ra<rb}
+            }
+            return a.offset<b.offset
+        }.map(\.element)
+    }
+}
+
+/// A bounded estimate of arrival along the actual velocity vector.
+/// Position/velocity quantization affects IO priority only. It does not
+/// alter player pose, visible geometry, physics, or memory limits.
+struct V15StreamReadPlanner {
+    private struct Key:Equatable{
+        let x,z,vx,vz:Int
+        let resident:Set<V8CellID>
+        let coarse:Bool
+    }
+    private struct Entry{
+        let key:Key
+        let hints:V15StreamReadHints
+    }
+    private var nearEntry:Entry?
+    private var farEntry:Entry?
+    private(set) var hits:UInt64=0
+    private(set) var rebuilds:UInt64=0
+
+    mutating func hints(x:Double,z:Double,vx:Double,vz:Double,
+                        native:[V8LineStore.Demand],pressure:UInt32,
+                        coarse:Bool=false)->V15StreamReadHints{
+        guard pressure==0,x.isFinite,z.isFinite,vx.isFinite,vz.isFinite,
+              abs(x)<=1_000_000,abs(z)<=1_000_000,
+              abs(vx)<=1000,abs(vz)<=1000 else{
+            if coarse{farEntry=nil}else{nearEntry=nil}
+            return .init()
+        }
+        let resident=coarse ? []:Set(native.filter{$0.priority==2}.map(\.id))
+        let key=Key(x:Int(floor(x/16)),z:Int(floor(z/16)),
+            vx:Int((vx/4).rounded()),vz:Int((vz/4).rounded()),
+            resident:resident,coarse:coarse)
+        let entry=coarse ? farEntry:nearEntry
+        if let entry,entry.key==key{
+            hits &+= 1
+            return entry.hints
+        }
+        var result=V15StreamReadHints(resident:resident)
+        let dx=Double(key.vx)*4,dz=Double(key.vz)*4
+        let speed=hypot(dx,dz)
+        if speed>=4{
+            let sx=Double(key.x)*16+8,sz=Double(key.z)*16+8
+            let width=coarse ? 256.0:64.0
+            let originX=Int(floor(sx/width)),originZ=Int(floor(sz/width))
+            let horizon=min(3.0,192.0/speed)
+            // At most 13 sample positions and a 3x3 neighborhood. No
+            // unbounded enumeration at extreme speeds or world edges.
+            for sample in 0...12{
+                let time=horizon*Double(sample)/12
+                let cx=Int(floor((sx+dx*time)/width))
+                let cz=Int(floor((sz+dz*time)/width))
+                for oz in -1...1{for ox in -1...1{
+                    let ix=cx+ox,iz=cz+oz
+                    guard abs(ix-originX)<=4,abs(iz-originZ)<=4 else{continue}
+                    let id=V8CellID(x:Int32(ix),z:Int32(iz))
+                    let rank=sample*16+abs(ox)+abs(oz)
+                    if rank < (result.corridor[id] ?? Int.max){
+                        result.corridor[id]=rank
+                    }
+                }}
+            }
+        }
+        let next=Entry(key:key,hints:result)
+        if coarse{farEntry=next}else{nearEntry=next}
+        rebuilds &+= 1
+        return result
     }
 }
