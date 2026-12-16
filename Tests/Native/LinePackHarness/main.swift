@@ -231,3 +231,33 @@ do{
     }
 }
 print("V15 STREAM native-resident precedence, directional IO hints, reversal, pressure and bounded prediction PASS")
+
+
+// Exact layer/cell/revision identity, stable physical-first batches and
+// bounded bytes. Large valid chunks retain a dedicated full reservation
+// rather than losing geometry or falling into an unserviceable queue.
+do{
+    func item(_ layer:V15MeshUploadLayer,_ x:Int32,_ revision:String="v1",_ count:Int=3)->V15MeshUploadItem{
+        .init(layer:layer,chunk:.init(id:.init(x:x,z:0),
+            vertices:Array(repeating:SIMD4<Float>(0,0,0,0),count:count),revision:revision))
+    }
+    let g=item(.ground,1),s=item(.scenery,1),road=item(.street,1),old=item(.ground,1,"old")
+    let keys=Set([g.key,s.key,road.key])
+    precondition(keys.count==3)
+    precondition(V15MeshUploadBatch.accepts(g.key,epoch:8,currentEpoch:8,wanted:keys))
+    precondition(!V15MeshUploadBatch.accepts(old.key,epoch:8,currentEpoch:8,wanted:keys))
+    precondition(!V15MeshUploadBatch.accepts(g.key,epoch:7,currentEpoch:8,wanted:keys))
+    precondition(!V15MeshUploadBatch.accepts(g.key,epoch:8,currentEpoch:8,wanted:[s.key]))
+    let ordered=V15MeshUploadBatch.select([s,road,g],physical:[g.chunk.id])
+    precondition(ordered.map(\.key)==[g.key,s.key,road.key])
+    let many=(0..<20).map{item(.ground,Int32($0))}
+    precondition(V15MeshUploadBatch.select(many,physical:[]).count==8)
+    let large=item(.ground,0,"large",600_000)
+    let dedicated=V15MeshUploadBatch.select([large,s],physical:[])
+    precondition(dedicated.count==1 && dedicated.first?.key==large.key)
+    let half=item(.scenery,2,"half",300_000)
+    let bounded=V15MeshUploadBatch.select([half,half,s],physical:[])
+    precondition(bounded.count==1 && bounded.reduce(0){$0+$1.bytes}<=V15MeshUploadBatch.softBytes)
+    precondition(V15MeshUploadBatch.select([],physical:[]).isEmpty)
+}
+print("V15 MESH exact layer/revision admission and bounded physical-first upload batches PASS")

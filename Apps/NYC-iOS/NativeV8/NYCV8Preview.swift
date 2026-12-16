@@ -3257,6 +3257,17 @@ private struct V15MassingFrameReply{
     let nearIDs:Set<UInt32>
 }
 
+private struct V15MeshUploadResult{
+    let key:V15MeshUploadKey
+    let geometry,attributes:MTLBuffer?
+    let succeeded:Bool
+}
+private struct V15MeshUploadReply{
+    let epoch:UInt64
+    let allocation:V15MassingAllocation
+    let results:[V15MeshUploadResult]
+}
+
 private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
     private let runtime:V12RuntimeComposition
@@ -3283,6 +3294,10 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var massingContinuityWindow=V15MassingContinuity()
     private let massingWorker=DispatchQueue(label:"nyc.v15.massing-stage",qos:.userInitiated)
     private let massingMailbox=V15MassingMailbox<V15MassingFrameReply>()
+    private let meshUploadWorker=DispatchQueue(label:"nyc.v15.mesh-upload",qos:.userInitiated)
+    private let meshUploadMailbox=V15MassingMailbox<V15MeshUploadReply>()
+    private var sceneryRevisions=[V8CellID:String]()
+    private var streetRevisions=[V8CellID:String]()
     private var facadeGrades: V15FacadeGrades?
     private var nearIDs=Set<UInt32>()
     private var expectedUniqueMassing=0
@@ -3533,7 +3548,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     parkingRenderLane.close()
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
-                    massingMailbox.close()
+                    massingMailbox.close();meshUploadMailbox.close()
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
                     interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0;interiorAuthored=false;releaseCafe()
@@ -4179,7 +4194,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal,active:frame.interior==nil)
         if let indoor=frame.interior{
             // Exterior prepared generations cannot become an indoor publication.
-            _ = massingMailbox.take()
+            _ = massingMailbox.take();_ = meshUploadMailbox.take()
             massingContinuityWindow.reset();massingPublishedEpoch=nil
             furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
@@ -4215,41 +4230,129 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             defer{finish()}
             return device.makeBuffer(bytes:pointer,length:bytes,options:.storageModeShared)
         }
-        for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
-            streetBuffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
-                guard let p=ptr.baseAddress else{return nil}
-                return admittedBuffer(p,chunk.bytes)
+        var meshUploadPending=false
+        if separateSimulation{
+            // Evict by immutable layer/cell/revision, not cell ID alone.
+            // Never pair a new attribute sidecar with an old geometry buffer.
+            streetRevisions=streetRevisions.filter{streetIDs.contains($0.key)}
+            sceneryRevisions=sceneryRevisions.filter{sceneryIDs.contains($0.key)}
+            for chunk in street.chunks where streetRevisions[chunk.id] != chunk.revision{
+                streetBuffers.removeValue(forKey:chunk.id);streetRevisions.removeValue(forKey:chunk.id)
             }
-            if streetBuffers[chunk.id]==nil {allocationError=true}
-        }
-        for chunk in staticSnapshot.chunks where !chunk.vertices.isEmpty && staticBuffers[chunk.id] == nil {
-            let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
-                guard let base = ptr.baseAddress else { return nil }
-                return admittedBuffer(base,chunk.bytes)
+            for chunk in scenery.chunks where sceneryRevisions[chunk.id] != chunk.revision{
+                sceneryBuffers.removeValue(forKey:chunk.id);sceneryAttributeBuffers.removeValue(forKey:chunk.id)
+                if sceneryRevisions.removeValue(forKey:chunk.id) != nil{sceneryMaterials.clear()}
             }
-            if let buffer { staticBuffers[chunk.id]=buffer } else { allocationError=true }
-        }
-        for chunk in scenery.chunks where !chunk.vertices.isEmpty && sceneryBuffers[chunk.id]==nil {
-            let buffer=chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
-                guard let p=ptr.baseAddress else {return nil}
-                return admittedBuffer(p,chunk.bytes)
+            let items=staticSnapshot.chunks.map{V15MeshUploadItem(layer:.ground,chunk:$0)}
+                +scenery.chunks.map{V15MeshUploadItem(layer:.scenery,chunk:$0)}
+                +street.chunks.map{V15MeshUploadItem(layer:.street,chunk:$0)}
+            let wanted=Set(items.map(\.key))
+            if let reply=meshUploadMailbox.take(){
+                for result in reply.results where V15MeshUploadBatch.accepts(result.key,epoch:reply.epoch,currentEpoch:frameEpoch,wanted:wanted){
+                    guard result.succeeded else{allocationError=true;continue}
+                    let id=result.key.id,revision=result.key.revision
+                    switch result.key.layer{
+                    case .ground:
+                        staticBuffers[id]=result.geometry;staticAttributeBuffers[id]=result.attributes;staticRevisions[id]=revision
+                    case .scenery:
+                        sceneryBuffers[id]=result.geometry;sceneryAttributeBuffers[id]=result.attributes;sceneryRevisions[id]=revision
+                    case .street:
+                        streetBuffers[id]=result.geometry;streetRevisions[id]=revision
+                    }
+                }
+                // The allocation lease remains owned by the reply until
+                // the actual published buffers are visible to the ledger.
+                model.journal.resources.updateTrackedGPUResident(trackedStreamResources())
             }
-            if let buffer {sceneryBuffers[chunk.id]=buffer}else{allocationError=true}
-        }
-        // Attribute sidecars are immutable and evicted with their geometry.
-        for chunk in staticSnapshot.chunks where !chunk.attributes.isEmpty && staticAttributeBuffers[chunk.id]==nil {
-            staticAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
-                guard let base=raw.baseAddress else{return nil}
-                return admittedBuffer(base,raw.count)
+            var missing=[V15MeshUploadItem]()
+            for item in items{
+                let id=item.chunk.id,revision=item.chunk.revision
+                if item.bytes==0{
+                    switch item.layer{
+                    case .ground:staticRevisions[id]=revision
+                    case .scenery:sceneryRevisions[id]=revision
+                    case .street:streetRevisions[id]=revision
+                    }
+                    continue
+                }
+                let ready:Bool
+                switch item.layer{
+                case .ground:ready=staticRevisions[id]==revision
+                case .scenery:ready=sceneryRevisions[id]==revision
+                case .street:ready=streetRevisions[id]==revision
+                }
+                if !ready{missing.append(item)}
             }
-            if staticAttributeBuffers[chunk.id]==nil{allocationError=true}
-        }
-        for chunk in scenery.chunks where !chunk.attributes.isEmpty && sceneryAttributeBuffers[chunk.id]==nil {
-            sceneryAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
-                guard let base=raw.baseAddress else{return nil}
-                return admittedBuffer(base,raw.count)
+            meshUploadPending = !missing.isEmpty
+            if meshUploadPending && !allocationError && !meshUploadMailbox.busy{
+                let batch=V15MeshUploadBatch.select(missing,physical:physicalIDs)
+                // Bound source retention and the complete GPU copies. No
+                // new residency allowance and no split of a geometry/attribute pair.
+                let charge=batch.reduce(0){$0+$1.chunk.residentBytes+$1.bytes}
+                if let finish=reserveAllocation(charge){
+                    let lease=V15MassingAllocation(finish)
+                    let admitted=meshUploadMailbox.start(on:meshUploadWorker){
+                        var results=[V15MeshUploadResult]()
+                        for item in batch{
+                            let chunk=item.chunk
+                            let geometry=chunk.vertices.withUnsafeBufferPointer{pointer->MTLBuffer? in
+                                guard let base=pointer.baseAddress,chunk.bytes>0 else{return nil}
+                                return device.makeBuffer(bytes:base,length:chunk.bytes,options:.storageModeShared)
+                            }
+                            let attributes:MTLBuffer?
+                            if item.layer != .street && !chunk.attributes.isEmpty{
+                                attributes=chunk.attributes.withUnsafeBytes{raw->MTLBuffer? in
+                                    guard let base=raw.baseAddress else{return nil}
+                                    return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
+                                }
+                            }else{attributes=nil}
+                            let success=(chunk.vertices.isEmpty || geometry != nil) &&
+                                (item.layer == .street || chunk.attributes.isEmpty || attributes != nil)
+                            results.append(.init(key:item.key,geometry:success ? geometry:nil,
+                                attributes:success ? attributes:nil,succeeded:success))
+                        }
+                        return .init(epoch:frameEpoch,allocation:lease,results:results)
+                    }
+                    if !admitted{allocationDeferred=true}
+                }
             }
-            if sceneryAttributeBuffers[chunk.id]==nil{allocationError=true}
+        }else{
+            for chunk in street.chunks where !chunk.vertices.isEmpty && streetBuffers[chunk.id]==nil {
+                streetBuffers[chunk.id]=chunk.vertices.withUnsafeBufferPointer{ptr in
+                    guard let p=ptr.baseAddress else{return nil}
+                    return admittedBuffer(p,chunk.bytes)
+                }
+                if streetBuffers[chunk.id]==nil {allocationError=true}
+            }
+            for chunk in staticSnapshot.chunks where !chunk.vertices.isEmpty && staticBuffers[chunk.id] == nil {
+                let buffer = chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
+                    guard let base = ptr.baseAddress else { return nil }
+                    return admittedBuffer(base,chunk.bytes)
+                }
+                if let buffer { staticBuffers[chunk.id]=buffer } else { allocationError=true }
+            }
+            for chunk in scenery.chunks where !chunk.vertices.isEmpty && sceneryBuffers[chunk.id]==nil {
+                let buffer=chunk.vertices.withUnsafeBufferPointer { ptr -> MTLBuffer? in
+                    guard let p=ptr.baseAddress else {return nil}
+                    return admittedBuffer(p,chunk.bytes)
+                }
+                if let buffer {sceneryBuffers[chunk.id]=buffer}else{allocationError=true}
+            }
+            // Attribute sidecars are immutable and evicted with their geometry.
+            for chunk in staticSnapshot.chunks where !chunk.attributes.isEmpty && staticAttributeBuffers[chunk.id]==nil {
+                staticAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
+                    guard let base=raw.baseAddress else{return nil}
+                    return admittedBuffer(base,raw.count)
+                }
+                if staticAttributeBuffers[chunk.id]==nil{allocationError=true}
+            }
+            for chunk in scenery.chunks where !chunk.attributes.isEmpty && sceneryAttributeBuffers[chunk.id]==nil {
+                sceneryAttributeBuffers[chunk.id]=chunk.attributes.withUnsafeBytes{ (raw:UnsafeRawBufferPointer) in
+                    guard let base=raw.baseAddress else{return nil}
+                    return admittedBuffer(base,raw.count)
+                }
+                if sceneryAttributeBuffers[chunk.id]==nil{allocationError=true}
+            }
         }
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
@@ -4346,6 +4449,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         committedNear:massRevisions,committedFar:skylineRevisions,
                         desiredGround:groundVersions,installed:frame.physicsVersions)
                 if !massingContinuity{
+                    if allocationDeferred || allocationError{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
                     startupBlocked("waiting massing generation")
                     model.frameGovernor.skipRetryTick()
                     return
@@ -4389,6 +4493,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
                 expectedUniqueMassing=nextExpected;skylineRevisions=nextSkylineRevisions
             }
+        }
+        if meshUploadPending{
+            if allocationDeferred || allocationError{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+            startupBlocked("waiting exact mesh upload")
+            model.frameGovernor.skipRetryTick();return
         }
         // Preallocate physical static material resources before requesting native
         // installation. Existing far-only draw bindings may still be lazy.

@@ -970,3 +970,42 @@ struct V15StreamReadPlanner {
         return result
     }
 }
+
+
+/// Immutable mesh upload identity. A cell can occur in several distinct
+/// source layers; revision and layer must both match the render owner.
+enum V15MeshUploadLayer:Hashable{case ground,scenery,street}
+struct V15MeshUploadKey:Hashable{
+    let layer:V15MeshUploadLayer
+    let id:V8CellID
+    let revision:String
+}
+struct V15MeshUploadItem{
+    let layer:V15MeshUploadLayer
+    let chunk:V8LineChunk
+    var key:V15MeshUploadKey{.init(layer:layer,id:chunk.id,revision:chunk.revision)}
+    var bytes:Int{chunk.bytes+(layer == .street ? 0:chunk.attributes.count)}
+}
+enum V15MeshUploadBatch{
+    static let softBytes=8*1024*1024
+    static let maxItems=8
+    /// Prioritize physical ground, retaining stable original order within
+    /// each priority. A single larger item may use a dedicated admission:
+    /// the caller must still obtain its full resource-ledger reservation.
+    static func select(_ missing:[V15MeshUploadItem],physical:Set<V8CellID>)->[V15MeshUploadItem]{
+        let first=missing.filter{$0.layer == .ground && physical.contains($0.chunk.id)}
+        let other=missing.filter{!($0.layer == .ground && physical.contains($0.chunk.id))}
+        var result=[V15MeshUploadItem](),bytes=0
+        for item in first+other{
+            if result.count>=maxItems{break}
+            if !result.isEmpty && item.bytes>softBytes-bytes{break}
+            result.append(item);bytes+=item.bytes
+            if bytes>=softBytes{break}
+        }
+        return result
+    }
+    static func accepts(_ key:V15MeshUploadKey,epoch:UInt64,currentEpoch:UInt64,
+                        wanted:Set<V15MeshUploadKey>)->Bool{
+        epoch==currentEpoch && wanted.contains(key)
+    }
+}
