@@ -4196,7 +4196,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal,active:frame.interior==nil)
         if let indoor=frame.interior{
             // Exterior prepared generations cannot become an indoor publication.
-            _ = massingMailbox.take();_ = meshUploadMailbox.take();terrainRenderer?.suspendCandidate()
+            _ = massingMailbox.take();_ = meshUploadMailbox.take();terrainRenderer?.suspendCandidate();boroughRenderer?.suspendCandidate()
             massingContinuityWindow.reset();massingPublishedEpoch=nil
             furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
@@ -4407,6 +4407,20 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let nearChanged=visible != lastVisible || nextMassRevisions != massRevisions
         let farChanged=nearChanged || skylineVisible != lastSkylineVisible || nextSkylineRevisions != skylineRevisions
         var massingContinuity=false
+        var coarsePrepared=false
+        var terrainPrepared=false,boroughPrepared=false
+        let publishCoarseResidency={self.model.journal.resources.updateTrackedGPUResident(self.trackedStreamResources())}
+        func prepareCoarseSources(){
+            guard separateSimulation,!coarsePrepared else{return}
+            coarsePrepared=true
+            // Candidate source selection depends on x/z and pressure only.
+            // Actual camera is supplied later to the GPU culling encoder.
+            let position=SIMD4<Float>(Float(stats.x),Float(stats.z),1,0)
+            terrainPrepared=terrainRenderer?.prepareCandidate(device:device,params:position,pressure:pressureLevel,
+                epoch:frameEpoch,readHints:farReadHints,reserveGPU:reserveAllocation,publish:publishCoarseResidency) ?? false
+            boroughPrepared=boroughRenderer?.prepareSource(device:device,params:position,mode:.zero,pressure:pressureLevel,
+                reserveGPU:reserveAllocation,epoch:frameEpoch,readHints:farReadHints,publish:publishCoarseResidency) ?? false
+        }
         if separateSimulation{
             let key=V15MassingFrameKey(epoch:frameEpoch,near:nextMassRevisions,far:nextSkylineRevisions)
             var published=false
@@ -4479,6 +4493,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     }
                     if !admitted{deferResourceFrame(now:now,urgent:false);return}
                 }
+                // Admit near resources first, then service independent outer
+                // lanes even if this attempt cannot publish the near generation.
+                prepareCoarseSources()
                 // Do not stop drawing simply because optional massing
                 // is being assembled. Continue with the complete prior
                 // pair only while current physical coverage is exact.
@@ -4540,6 +4557,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 expectedUniqueMassing=nextExpected;skylineRevisions=nextSkylineRevisions
             }
         }
+        prepareCoarseSources()
         if meshUploadPending{
             if allocationDeferred || allocationError{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
             startupBlocked("waiting exact mesh upload")
@@ -4616,6 +4634,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }else{audio.setActive(false,epoch:frameEpoch);audioMixer.reset();audioElapsed=0}
         }
+        if separateSimulation{
+            if let failure=terrainRenderer?.openFailure ?? boroughRenderer?.openFailure{fatal(failure);return}
+            if let fault=boroughRenderer?.error,fault=="Borough conflicting source instance records"{fatal(fault);return}
+            if !terrainPrepared || !boroughPrepared{
+                let pending=(terrainRenderer?.uploadPending==true || boroughRenderer?.sourcePending==true)
+                if allocationDeferred || !pending{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+                startupBlocked("waiting exact outer sources")
+                model.frameGovernor.skipRetryTick();return
+            }
+        }
         guard let hdr,let scene=hdr.acquire(device:device,width:drawable.texture.width,height:drawable.texture.height,reserve:reserveAllocation) else {
             if allocationDeferred {deferResourceFrame(now:now,urgent:false);return}
             fatal("HDR scene allocation failed");return
@@ -4627,21 +4655,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
-        let publishCoarseResidency={self.model.journal.resources.updateTrackedGPUResident(self.trackedStreamResources())}
-        let terrainPrepared = !separateSimulation || (terrainRenderer?.prepareCandidate(device:device,params:params,pressure:pressureLevel,epoch:frameEpoch,readHints:farReadHints,reserveGPU:reserveAllocation,publish:publishCoarseResidency) ?? false)
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation,epoch:separateSimulation ? frameEpoch:nil,readHints:farReadHints,publish:publishCoarseResidency)
-        if !terrainPrepared{
-            if let failure=terrainRenderer?.openFailure{fatal(failure);return}
-            if allocationDeferred || terrainRenderer?.uploadPending != true{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
-            startupBlocked("waiting exact outer terrain upload")
-            model.frameGovernor.skipRetryTick();return
-        }
-        if boroughRenderer?.sourcePending==true{
-            startupBlocked("waiting exact borough source")
-            model.frameGovernor.skipRetryTick();return
+        let boroughDraw:V8BoroughRenderer.Draw?
+        if separateSimulation{
+            boroughDraw=boroughRenderer?.encodePrepared(device:device,command:command,params:params,mode:cameraMode,
+                frameSlot:scene.slot,reserveGPU:reserveAllocation)
+        }else{
+            boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,
+                frameSlot:scene.slot,reserveGPU:reserveAllocation,readHints:farReadHints)
         }
         if separateSimulation,let fault=boroughRenderer?.error{
-            if fault=="Borough conflicting source instance records"{fatal(fault);return}
             if fault.contains("GPU allocation failed") || fault=="Borough compute scratch allocation failed"{
                 deferResourceFrame(now:now,urgent:!allocationDeferred);return
             }

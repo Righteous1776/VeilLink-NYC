@@ -64,8 +64,10 @@ final class V8BoroughRenderer {
     private let sourceQueue=DispatchQueue(label:"nyc.v15.borough-source",qos:.userInitiated)
     private let sourceMailbox=V15MassingMailbox<SourceReply>()
     private(set) var sourcePending=false
+    private var sourceReady=false
     var trackedBuffers:[MTLBuffer]{(buffer.map{[$0]} ?? [])+scratchIndices.compactMap{$0}+scratchArgs.compactMap{$0}}
-    func close(){sourceMailbox.close()}
+    func close(){sourceReady=false;sourceMailbox.close()}
+    func suspendCandidate(){sourceReady=false;_ = sourceMailbox.take()}
     private var count=0
     private var bounds=[V8CellID:(revision:String,center:SIMD3<Float>,radius:Float)]()
     private(set) var error:String?
@@ -122,9 +124,14 @@ final class V8BoroughRenderer {
         }
         command.commit()
     }
-    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil,
-                 epoch:UInt64?=nil,readHints:V15StreamReadHints = .init(),publish:(()->Void)?=nil)->Draw? {
+    // Preparation is intentionally command-buffer independent. Call once
+    // per draw attempt using the same immutable simulation position.
+    // Only the caller that receives true may encode this prepared source.
+    func prepareSource(device:MTLDevice,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,
+                       reserveGPU:((Int)->(() -> Void)?)?=nil,epoch:UInt64?=nil,
+                       readHints:V15StreamReadHints = .init(),publish:(()->Void)?=nil)->Bool{
         sourcePending=false
+        sourceReady=false
         func allocate(_ bytes:Int,_ make:()->MTLBuffer?)->MTLBuffer?{
             let finish:(() -> Void)?
             if let reserveGPU{guard let admitted=reserveGPU(bytes) else{return nil};finish=admitted}else{finish=nil}
@@ -171,7 +178,7 @@ final class V8BoroughRenderer {
                 if reply.key==key && reply.epoch==epoch{
                     guard reply.succeeded else{
                         error=reply.sourceConflict ? "Borough conflicting source instance records":"Borough GPU allocation failed"
-                        return nil
+                        return false
                     }
                     buffer=reply.buffer;count=reply.count;previous=reply.key;sourceEpoch=epoch
                     // Keep the reservation until the render owner has
@@ -194,7 +201,7 @@ final class V8BoroughRenderer {
                         let charge=max(1,bytes*3+records*32)
                         let finish:(() -> Void)?
                         if let reserveGPU{finish=reserveGPU(charge)}else{finish={}}
-                        guard let finish else{error="Borough GPU allocation failed";return nil}
+                        guard let finish else{error="Borough GPU allocation failed";return false}
                         let lease=V15PrimaryAllocationLease(finish)
                         let admitted=sourceMailbox.start(on:sourceQueue){
                             guard let vertices=V15BoroughResidentSource.assemble(visible) else{
@@ -208,11 +215,11 @@ final class V8BoroughRenderer {
                             return .init(key:key,epoch:epoch,buffer:next,count:vertices.count/4,
                                 succeeded:vertices.isEmpty || next != nil,sourceConflict:false,reservation:lease)
                         }
-                        if !admitted{error="Borough GPU allocation failed";return nil}
+                        if !admitted{error="Borough GPU allocation failed";return false}
                     }
                     // Do not certify a different resident source set.
                     // Camera-only changes no longer restart preparation.
-                    sourcePending=true;return nil
+                    sourcePending=true;return false
                 }
             }
         }else if previous != key{
@@ -223,9 +230,25 @@ final class V8BoroughRenderer {
                     guard let base=p.baseAddress else{return nil}
                     return allocate(p.count*16){device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)}
                 }
-                guard let next else{error="Borough GPU allocation failed";return nil}
+                guard let next else{error="Borough GPU allocation failed";return false}
                 buffer=next;count=vertices.count/4;previous=key
             }
+        }
+        sourceReady=true
+        return true
+    }
+
+    // The HDR lease and actual camera are needed only here, not during
+    // source residency reconciliation or background assembly.
+    func encodePrepared(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,
+                        frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil)->Draw?{
+        guard sourceReady else{return nil}
+        sourceReady=false
+        func allocate(_ bytes:Int,_ make:()->MTLBuffer?)->MTLBuffer?{
+            let finish:(() -> Void)?
+            if let reserveGPU{guard let admitted=reserveGPU(bytes) else{return nil};finish=admitted}else{finish=nil}
+            defer{finish?()}
+            return make()
         }
         gpuBytes=(buffer?.length ?? 0)+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}
         guard let buffer,count>0 else{return nil}
@@ -259,6 +282,14 @@ final class V8BoroughRenderer {
         gpuBytes=buffer.length+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}
         return Draw(source:buffer,indices:indices,args:args,candidates:count)
     }
+    // Preserve the legacy diagnostic/preview entrypoint.
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil,
+                 epoch:UInt64?=nil,readHints:V15StreamReadHints = .init(),publish:(()->Void)?=nil)->Draw?{
+        guard prepareSource(device:device,params:params,mode:mode,pressure:pressure,reserveGPU:reserveGPU,
+                            epoch:epoch,readHints:readHints,publish:publish) else{return nil}
+        return encodePrepared(device:device,command:command,params:params,mode:mode,frameSlot:frameSlot,reserveGPU:reserveGPU)
+    }
+
     func draw(_ prepared:Draw,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>) {
         var u=params,m=mode
         encoder.setRenderPipelineState(pipeline)
