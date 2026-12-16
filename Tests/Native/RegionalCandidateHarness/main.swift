@@ -1,5 +1,8 @@
 import Foundation
 import CryptoKit
+#if V15_NATIVE_STAGE_HARNESS
+import Metal
+#endif
 
 // The actual app-side catalog is opened from a minimal offline staging
 // directory. No raw road page directory is present. The result is CPU
@@ -396,6 +399,51 @@ do{
     let after=nyc_world_stats(target)
     check(before.tick==after.tick && before.x==after.x && before.z==after.z,"no world advancement or teleport")
     print("V15_REGIONAL_V2_SWIFT_NATIVE_STAGE PASS cells=\(keys.count) triangles=\(contactBatch.totalGroundTriangles) nativeBytes=\(nativeBytes) peak=\(repeatStage.peakAccountedBytes) exactReplacement=true padPrecedence=false defaultActivation=false")
+    guard let device=MTLCreateSystemDefaultDevice() else{throw Failure.missing}
+    let owner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:1,budget:limit)
+    let firstKey=merged.keys[0],secondKey=merged.keys[1]
+    check(owner.request([inherited])==nil,"protected source request")
+    check(owner.request([firstKey,firstKey])==nil,"duplicate demand")
+    let first=try owner.prepare(owner.request([firstKey])!)
+    check(first.verifiesGPU(),"actual Metal buffer exact bytes")
+    let initial=try owner.commit(first,occupied:[])
+    check(initial.keys==Set([firstKey]) && initial.totalResidentBytes<=limit &&
+          initial.triangles==first.visualTriangles && !initial.defaultWorldActive,"joint initial publication")
+    let abandoned=try owner.prepare(owner.request([firstKey,secondKey])!)
+    let second=try owner.prepare(owner.request([firstKey,secondKey])!)
+    reject("superseded prepared joint snapshot"){_=try owner.commit(abandoned,occupied:[])}
+    check(owner.snapshot?.generation==initial.generation,"superseded owner unchanged")
+    let leases=(0..<V15RegionalJointOwner.maximumFrames).map{_ in owner.acquireFrame()!}
+    check(owner.acquireFrame()==nil,"bounded frames in flight")
+    reject("in-flight render generation cannot retire"){_=try owner.commit(second,occupied:[])}
+    check(!owner.stop(),"cannot destroy a leased generation")
+    for lease in leases{check(owner.completeFrame(lease),"frame release")}
+    check(!owner.completeFrame(leases[0]),"duplicate completion rejected")
+    let joined=try owner.commit(second,occupied:[firstKey])
+    check(joined.keys==keys && joined.generation==initial.generation+1 && joined.peakBytes<=limit &&
+          joined.cells.first(where:{$0.key==firstKey})?.contact==initial.cells[0].contact,
+          "shared occupied source native identity preserved")
+    let departure=try owner.prepare(owner.request([secondKey])!)
+    reject("occupied departing cell cannot retire"){_=try owner.commit(departure,occupied:[firstKey])}
+    check(owner.snapshot?.keys==keys,"blocked retirement unchanged")
+    let single=try owner.commit(departure,occupied:[secondKey])
+    check(single.keys==Set([secondKey]),"continuous departure")
+    let old=try owner.prepare(owner.request([firstKey,secondKey])!)
+    check(owner.suspend(nextEpoch:2),"new lifecycle")
+    check(owner.acquireFrame()==nil && owner.request([secondKey])==nil,"suspension rejects demand")
+    check(owner.resume(epoch:2) && owner.acquireFrame()==nil,"no old-epoch frame on resume")
+    reject("pre-suspend batch rejected"){_=try owner.commit(old,occupied:[])}
+    let returned=try owner.prepare(owner.request([firstKey,secondKey])!)
+    let final=try owner.commit(returned,occupied:[secondKey])
+    check(final.epoch==2 && final.keys==keys && final.cells.map(\.contact)==joined.cells.map(\.contact),
+          "cross-sector return exact source binding")
+    for cell in final.cells{
+        check(cell.verifies(),"resident buffer parity")
+        let x=Double(cell.key.x)*64+32,z=Double(cell.key.z)*64+32
+        check(owner.diagnosticGround(x:x,z:z)?.isFinite==true,"native ground in joint snapshot")
+    }
+    check(owner.stop() && owner.snapshot==nil && owner.acquireFrame()==nil,"joint teardown")
+    print("V15_REGIONAL_JOINT_OWNER PASS visualTriangles=\(final.triangles) nativeBytes=\(final.nativeBytes) gpuBytes=\(final.gpuBytes) peak=\(final.peakBytes) generations=\(final.generation) epoch=\(final.epoch) exactShared=true gpuFence=true defaultActivation=false")
 }
 #endif
 

@@ -161,6 +161,31 @@ final class V15RegionalNativeStage {
             return actual.groundCount==UInt32(row.triangles) && (try? Self.bytes(actual))==row.nativeBytes
         }
     }
+    /// Transfer the exact staged identities through the existing Swift
+    /// physics owner. Shared unchanged cells may remain in the destination;
+    /// their duplicate staging nodes are released with this stage.
+    /// The caller must separately fence render publication.
+    @discardableResult func commitDiagnosticResidency(to target:OpaquePointer,
+        bridge:V8PhysicsBridge,epoch:UInt64,baseRevision:UInt64,
+        incoming:Set<Key>,retiring:Set<Key>,protected:Set<Key>,
+        occupied:Set<Key>,budget:UInt64)->Bool{
+        guard incoming.count<=9,retiring.count<=9,
+              incoming.isEmpty || validates(incoming),
+              incoming.allSatisfy({$0.valid}),retiring.allSatisfy({$0.valid}),
+              protected.allSatisfy({$0.valid}),occupied.allSatisfy({$0.valid}) else{return false}
+        func id(_ key:Key)->V8CellID{.init(x:Int32(key.x),z:Int32(key.z))}
+        let rows=incoming.sorted{($0.x,$0.z)<($1.x,$1.z)}.compactMap{key -> V8PhysicsBridge.SurveyedCellIdentity? in
+            guard let value=resident[key] else{return nil}
+            return .init(id:id(key),sourceSHA256:value.sourceSHA256,triangles:UInt32(value.triangles))
+        }
+        guard rows.count==incoming.count else{return false}
+        let delta=V8PhysicsBridge.SurveyedDelta(epoch:epoch,baseRevision:baseRevision,
+            incoming:rows,retiring:Set(retiring.map(id)))
+        guard bridge.transitionSurveyed(world:target,staging:world,delta:delta,currentEpoch:epoch,
+            protected:Set(protected.map(id)),occupied:Set(occupied.map(id)),nativeBudget:budget) else{return false}
+        for key in incoming{resident.removeValue(forKey:key)}
+        return true
+    }
     /// Only the standalone diagnostic may exercise a complete native
     /// replacement. Production still needs the verified joint render/contact
     /// publication owner and platform precedence.

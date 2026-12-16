@@ -1,0 +1,332 @@
+#if canImport(Metal)
+import Foundation
+import Metal
+import CryptoKit
+
+/// Joint regional candidate residency. No default-world activation is
+/// permitted here: platform precedence and primary/outer transitions
+/// remain unqualified. All state is owned by one serial caller; only
+/// immutable buffer references cross a render lease.
+final class V15RegionalJointOwner {
+    typealias Catalog=V15RegionalCandidateCatalog
+    typealias Key=Catalog.Key
+    typealias Visual=Catalog.ConnectedBatch
+    typealias Receipt=V15RegionalNativeStage.CellReceipt
+    enum Failure:Error,Equatable {
+        case scope,stale,identity,budget,allocation,occupied,busy,native,notReady
+    }
+    static let maximumBudget:UInt64=128*1024*1024
+    static let maximumCells=9
+    static let maximumFrames=3
+
+    struct BufferReceipt:Equatable {
+        let bytes:Int
+        let allocated:UInt64
+        let sha256:String
+    }
+    struct Buffer {
+        let object:MTLBuffer
+        let receipt:BufferReceipt
+        /// Read-only diagnostic verification of shared storage; not
+        /// invoked by normal render submission.
+        func verifies() -> Bool {
+            guard object.length==receipt.bytes,
+                  UInt64(object.allocatedSize)==receipt.allocated else{return false}
+            let value=Data(bytes:object.contents(),count:object.length)
+            return SHA256.hash(data:value).map{String(format:"%02x",$0)}.joined()==receipt.sha256
+        }
+    }
+    struct RoadPage {
+        let vertices,indices,faces,materials:Buffer
+        let triangles:Int
+        var buffers:[Buffer]{[vertices,indices,faces,materials]}
+    }
+    struct GPUCell {
+        let key:Key
+        let contact:Receipt
+        let terrainVertices,terrainIndices:Buffer
+        let terrainTriangles:Int
+        let road:[RoadPage]
+        let foundationVertices:Buffer
+        let foundationIndices:Buffer?
+        let foundationMode:V15FlatLayer.Mode
+        let foundationTriangles:Int
+        let visualSHA256:String
+        var buffers:[Buffer]{
+            [terrainVertices,terrainIndices]+road.flatMap(\.buffers)+[foundationVertices]+(foundationIndices.map{[$0]} ?? [])
+        }
+        var bytes:UInt64{buffers.reduce(0){$0+$1.receipt.allocated}}
+        var triangles:Int{terrainTriangles+road.reduce(0){$0+$1.triangles}+foundationTriangles}
+        func verifies()->Bool{buffers.allSatisfy{$0.verifies()}}
+    }
+    struct Snapshot {
+        let epoch,generation:UInt64
+        let cells:[GPUCell]
+        let cpuBytes,nativeBytes,gpuBytes:UInt64
+        let peakBytes:UInt64
+        let sourceIdentity:String
+        var keys:Set<Key>{Set(cells.map(\.key))}
+        var triangles:Int{cells.reduce(0){$0+$1.triangles}}
+        var totalResidentBytes:UInt64{cpuBytes+nativeBytes+gpuBytes}
+        let defaultWorldActive=false
+    }
+    struct FrameLease {
+        fileprivate let owner:UUID
+        fileprivate let token:UInt64
+        let snapshot:Snapshot
+    }
+    struct Request:Equatable {
+        fileprivate let owner:UUID
+        let epoch,baseGeneration,sequence:UInt64
+        let keys:[Key]
+    }
+    struct Demand {
+        let request:Request
+        let previous:Visual?
+        let oldNative,oldGPU:UInt64
+    }
+    /// Immutable worker output, consumed once. The native stage's
+    /// isolated world remains private until owner-side commit.
+    final class Prepared {
+        fileprivate let request:Request
+        fileprivate let visual:Visual
+        fileprivate let native:V15RegionalNativeStage
+        fileprivate let cells:[GPUCell]
+        fileprivate let cpuBytes,gpuBytes,peakBytes:UInt64
+        fileprivate let identity:String
+        fileprivate var consumed=false
+        fileprivate init(request:Request,visual:Visual,native:V15RegionalNativeStage,
+            cells:[GPUCell],cpuBytes:UInt64,gpuBytes:UInt64,peakBytes:UInt64,identity:String){
+            self.request=request;self.visual=visual;self.native=native;self.cells=cells
+            self.cpuBytes=cpuBytes;self.gpuBytes=gpuBytes;self.peakBytes=peakBytes
+            self.identity=identity
+        }
+        var keys:Set<Key>{Set(cells.map(\.key))}
+        var visualTriangles:Int{cells.reduce(0){$0+$1.triangles}}
+        var nativeTriangles:Int{native.originalReceipts.reduce(0){$0+$1.triangles}}
+        var combinedPeak:UInt64{peakBytes}
+        var visualIdentity:String{identity}
+        func verifiesGPU()->Bool{cells.allSatisfy{$0.verifies()}}
+    }
+    private let identity=UUID()
+    private let world:OpaquePointer
+    private let bridge=V8PhysicsBridge()
+    private let catalog:Catalog
+    private let device:MTLDevice
+    private let budget:UInt64
+    private var previous:Visual?
+    private(set) var snapshot:Snapshot?
+    private(set) var epoch:UInt64
+    private(set) var generation:UInt64=0
+    private var sequence:UInt64=0
+    private var frameSequence:UInt64=0
+    private var frames=[UInt64:UInt64]()
+    private var pending:Request?
+    private(set) var suspended=false
+    private(set) var stopped=false
+    private(set) var commits:UInt64=0
+    private(set) var rejections:UInt64=0
+    var outstandingFrames:Int{frames.count}
+    var pendingRequest:Request?{pending}
+
+    init(catalog:Catalog,device:MTLDevice,epoch:UInt64,budget:UInt64)throws{
+        guard epoch>0,budget>0,budget<=Self.maximumBudget else{throw Failure.budget}
+        guard let world=nyc_world_create() else{throw Failure.allocation}
+        self.world=world;self.catalog=catalog;self.device=device
+        self.epoch=epoch;self.budget=budget
+    }
+    deinit{nyc_world_destroy(world)}
+    private static func charge(_ bytes:UInt64,to total:inout UInt64,limit:UInt64)throws{
+        guard total<=limit,bytes<=limit-total else{throw Failure.budget}
+        total+=bytes
+    }
+    private static func sha(_ data:Data)->String{
+        SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+    }
+    /// Request only a connected bounded source set. A later request
+    /// supersedes the previous one without altering committed residency.
+    func request(_ keys:[Key])->Demand?{
+        guard !stopped,!suspended,sequence<UInt64.max,
+              !keys.isEmpty,keys.count<=Self.maximumCells,
+              Set(keys).count==keys.count,keys.allSatisfy({$0.valid}),
+              Set(keys).isDisjoint(with:catalog.primaryKeys) else{
+            rejections+=1;return nil
+        }
+        sequence+=1
+        let value=Request(owner:identity,epoch:epoch,baseGeneration:generation,sequence:sequence,keys:keys)
+        pending=value
+        return .init(request:value,previous:previous,oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0)
+    }
+    /// The worker consumes a captured demand, not mutable owner state.
+    /// The old CPU payload is charged by existing catalog preparation;
+    /// old native allocations and old GPU residency remain charged.
+    static func prepare(_ demand:Demand,catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
+        guard budget>0,budget<=maximumBudget else{throw Failure.budget}
+        let visual=try catalog.prepareConnected(keys:demand.request.keys,previous:demand.previous,budget:Int(budget))
+        let contact=try catalog.prepareContactCandidates(visual,budget:Int(budget))
+        var oldCharge=demand.oldNative
+        try charge(demand.oldGPU,to:&oldCharge,limit:budget)
+        let native=try V15RegionalNativeStage.prepare(catalog:catalog,visual:visual,contact:contact,
+            budget:budget,existingNativeBytes:oldCharge)
+        let nativeReceipts=Dictionary(uniqueKeysWithValues:native.originalReceipts.map{($0.key,$0)})
+        // Conservatively retain the complete native-stage peak while GPU
+        // allocation proceeds, rather than assuming transient release.
+        var accounted=native.peakAccountedBytes
+        var gpuBytes:UInt64=0
+        func upload(_ data:Data)throws->Buffer{
+            guard !data.isEmpty else{throw Failure.identity}
+            let raw=UInt64(data.count)
+            let allowance=raw+65536
+            var reserved=accounted
+            try charge(allowance,to:&reserved,limit:budget)
+            guard let object=data.withUnsafeBytes({p -> MTLBuffer? in
+                guard let base=p.baseAddress else{return nil}
+                return device.makeBuffer(bytes:base,length:p.count,options:.storageModeShared)
+            }),object.length==data.count else{throw Failure.allocation}
+            let actual=UInt64(object.allocatedSize)
+            guard actual>=raw,actual<=allowance else{throw Failure.budget}
+            try charge(actual,to:&accounted,limit:budget)
+            try charge(actual,to:&gpuBytes,limit:budget)
+            return .init(object:object,receipt:.init(bytes:data.count,allocated:actual,sha256:sha(data)))
+        }
+        var cells=[GPUCell]()
+        for cell in visual.visual.cells{
+            guard let binding=nativeReceipts[cell.key],
+                  cell.terrain.triangleCount==binding.terrainTriangles,
+                  cell.roadReceipt.contactCandidates==binding.roadTriangles else{throw Failure.identity}
+            let tv=try cell.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+            let ti=try cell.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+            var road=[RoadPage]()
+            for page in cell.road{
+                let row=try RoadPage(vertices:upload(page.vertices),indices:upload(page.indices),
+                    faces:upload(page.faces),materials:upload(page.materials),triangles:page.triangles)
+                road.append(row)
+            }
+            let fv=try upload(cell.foundation.vertices)
+            let fi=cell.foundation.indices.isEmpty ? nil:try upload(cell.foundation.indices)
+            guard road.count==cell.roadReceipt.pageCount,
+                  road.reduce(0,{$0+$1.triangles})==cell.roadReceipt.triangles,
+                  (fi==nil)==(cell.foundation.mode == .raw) else{throw Failure.identity}
+            // Bind every uploaded buffer, in its exact role order, to
+            // the native source identity and source cell.
+            let buffers=[tv,ti]+road.flatMap(\.buffers)+[fv]+(fi.map{[$0]} ?? [])
+            let bytes=Data((["regional-joint-visual-v1",binding.sourceSHA256,
+                String(cell.key.x),String(cell.key.z),String(cell.foundation.mode.rawValue)]
+                + buffers.map{$0.receipt.sha256}).joined(separator:"\n").utf8)
+            let row=GPUCell(key:cell.key,contact:binding,terrainVertices:tv,terrainIndices:ti,
+                terrainTriangles:cell.terrain.triangleCount,road:road,foundationVertices:fv,
+                foundationIndices:fi,foundationMode:cell.foundation.mode,
+                foundationTriangles:cell.foundation.triangles,visualSHA256:sha(bytes))
+            guard row.triangles==cell.triangleCount else{throw Failure.identity}
+            cells.append(row)
+        }
+        guard cells.map(\.key)==visual.keys,
+              cells.reduce(UInt64(0),{$0+$1.bytes})==gpuBytes else{throw Failure.identity}
+        let combined=sha(Data(cells.map(\.visualSHA256).joined(separator:"\n").utf8))
+        return Prepared(request:demand.request,visual:visual,native:native,cells:cells,
+            cpuBytes:UInt64(visual.visual.retainedBytes),gpuBytes:gpuBytes,
+            peakBytes:accounted,identity:combined)
+    }
+    func prepare(_ demand:Demand)throws->Prepared{
+        try Self.prepare(demand,catalog:catalog,device:device,budget:budget)
+    }
+    /// Keep the old render snapshot until all old-frame leases complete.
+    /// No GPU wait is performed here. The caller can retry once drained.
+    /// Changed occupied cells may never retire or be replaced.
+    @discardableResult func commit(_ value:Prepared,occupied:Set<Key>)throws->Snapshot{
+        guard !stopped,!suspended else{throw Failure.scope}
+        guard !value.consumed,pending==value.request,value.request.owner==identity,
+              value.request.epoch==epoch,value.request.baseGeneration==generation,
+              generation<UInt64.max else{throw Failure.stale}
+        guard frames.isEmpty else{throw Failure.busy}
+        guard value.keys==Set(value.request.keys),value.peakBytes<=budget,
+              value.keys.isDisjoint(with:catalog.primaryKeys),
+              occupied.allSatisfy({$0.valid}) else{throw Failure.identity}
+        let prior=Dictionary(uniqueKeysWithValues:(snapshot?.cells ?? []).map{($0.key,$0)})
+        let proposed=Dictionary(uniqueKeysWithValues:value.cells.map{($0.key,$0)})
+        let oldKeys=Set(prior.keys),newKeys=Set(proposed.keys)
+        let shared=oldKeys.intersection(newKeys)
+        // Reuse exact unchanged collision nodes, including occupied
+        // shared cells. A different contact identity needs replacement.
+        let replacements=Set(shared.filter{prior[$0]?.contact != proposed[$0]?.contact})
+        let incoming=newKeys.subtracting(oldKeys).union(replacements)
+        let retiring=oldKeys.subtracting(newKeys).union(replacements)
+        guard incoming.union(retiring).isDisjoint(with:occupied) else{throw Failure.occupied}
+        guard incoming.isEmpty || value.native.validates(incoming) else{throw Failure.native}
+        // Verify that existing source and capacity match the Swift bridge
+        // before allowing a same-key cell to retain native ownership.
+        let installed=bridge.surveyedResidents
+        guard installed.count==prior.count else{throw Failure.native}
+        for (key,cell) in prior{
+            let id=V8CellID(x:Int32(key.x),z:Int32(key.z))
+            let native=nyc_world_physics_memory(world,id.x,id.z)
+            guard let resident=installed[id],native.present != 0,
+                  native.groundCount==UInt32(cell.contact.triangles),
+                  resident.identity.sourceSHA256==cell.contact.sourceSHA256,
+                  resident.nativeBytes==cell.contact.nativeBytes else{throw Failure.native}
+        }
+        let nativeBytes=value.cells.reduce(UInt64(0)){$0+$1.contact.nativeBytes}
+        var residentBytes=value.cpuBytes
+        try Self.charge(value.gpuBytes,to:&residentBytes,limit:budget)
+        try Self.charge(nativeBytes,to:&residentBytes,limit:budget)
+        let next=Snapshot(epoch:epoch,generation:generation+1,cells:value.cells,
+            cpuBytes:value.cpuBytes,nativeBytes:nativeBytes,gpuBytes:value.gpuBytes,
+            peakBytes:value.peakBytes,sourceIdentity:value.identity)
+        if !incoming.isEmpty || !retiring.isEmpty{
+            guard value.native.commitDiagnosticResidency(to:world,bridge:bridge,epoch:epoch,
+                baseRevision:bridge.surveyedRevision,incoming:incoming,retiring:retiring,
+                protected:catalog.primaryKeys,occupied:occupied,budget:budget)
+            else{throw Failure.native}
+        }
+        // No fallible operations after native commit. No world step
+        // occurs between the native transaction and the visual swap.
+        value.consumed=true
+        snapshot=next;previous=value.visual;generation=next.generation
+        pending=nil;commits+=1
+        return next
+    }
+    func acquireFrame()->FrameLease?{
+        guard !stopped,!suspended,let snapshot,snapshot.epoch==epoch,
+              frames.count<Self.maximumFrames,frameSequence<UInt64.max else{return nil}
+        frameSequence+=1;frames[frameSequence]=snapshot.generation
+        return .init(owner:identity,token:frameSequence,snapshot:snapshot)
+    }
+    @discardableResult func completeFrame(_ lease:FrameLease)->Bool{
+        guard lease.owner==identity,frames[lease.token]==lease.snapshot.generation else{return false}
+        frames.removeValue(forKey:lease.token);return true
+    }
+    /// Lifecycle changes discard prepared requests, not committed native
+    /// ownership or in-flight buffer references. On resume only a new
+    /// epoch-matching joint snapshot may authorize another render lease.
+    @discardableResult func suspend(nextEpoch:UInt64)->Bool{
+        guard !stopped,nextEpoch>epoch else{return false}
+        suspended=true;pending=nil;epoch=nextEpoch
+        return true
+    }
+    @discardableResult func resume(epoch value:UInt64)->Bool{
+        guard !stopped,suspended,value==epoch,frames.isEmpty else{return false}
+        suspended=false;return true
+    }
+    /// Query for the isolated candidate regression only. No player,
+    /// vehicle, map or actor admission can derive from this result.
+    func diagnosticGround(x:Double,z:Double)->Double?{
+        guard !stopped,!suspended,snapshot?.epoch==epoch,
+              x.isFinite,z.isFinite else{return nil}
+        var y=0.0
+        return nyc_world_actor_ground(world,x,z,&y)==UInt32(NYC_ACTOR_GROUND_SURVEYED) ? y:nil
+    }
+    /// Full teardown is explicit and requires GPU retirement; no new
+    /// frames or requests are accepted afterwards.
+    @discardableResult func stop()->Bool{
+        guard !stopped,frames.isEmpty else{return false}
+        stopped=true;suspended=true;pending=nil
+        // Destroy native collision state before releasing its visual owner.
+        guard nyc_world_restore_observer(world,0,0) != 0 else{
+            stopped=false;return false
+        }
+        bridge.resetAfterWorldRestore()
+        snapshot=nil;previous=nil
+        return true
+    }
+}
+#endif
