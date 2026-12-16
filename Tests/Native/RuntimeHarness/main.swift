@@ -233,6 +233,53 @@ precondition(!completeSceneFixture(scene(currentScene,terrain:10)).newEpoch)
 precondition(sceneJournal.hasCurrentRenderProof())
 print("V12 scene evidence: dense/sparse/airborne land, missing geometry and stale/duplicate receipts PASS")
 
+// Device callbacks are simulated here only to exercise identity and ordering.
+// No synthetic timestamp is accepted as physical presentation evidence.
+for presentationFirst in [true,false] {
+    let owner=V8RuntimeJournal()
+    owner.transition(.streaming)
+    let epoch=owner.scope()
+    let bad=owner.beginGPUFrame(epoch:epoch)!
+    precondition(owner.registerStartupPresentation(bad))
+    precondition(!owner.observeStartupPresentation(bad,time:ProcessInfo.processInfo.systemUptime))
+    precondition(!owner.completeScene(bad,evidence:scene(epoch,session:owner.session),issue:nil).qualified)
+    precondition(owner.diagnosticSnapshot().startupPresentation==nil)
+    let receipt=owner.beginGPUFrame(epoch:epoch)!
+    precondition(owner.registerStartupPresentation(receipt))
+    precondition(!owner.registerStartupPresentation(receipt))
+    precondition(!owner.observeStartupPresentation(receipt,time:Double.nan))
+    if presentationFirst{
+        precondition(!owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
+        precondition(owner.diagnosticSnapshot().startupPresentation==nil)
+    }
+    precondition(owner.completeScene(receipt,evidence:scene(epoch,mass:200,ground:200,session:owner.session),issue:nil).qualified)
+    if !presentationFirst{
+        precondition(owner.diagnosticSnapshot().startupPresentation==nil)
+        precondition(owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
+    }
+    let proof=owner.diagnosticSnapshot().startupPresentation!
+    precondition(proof.receipt==receipt.id && proof.epoch==epoch && proof.elapsedMS>=0 && proof.scene=="urban")
+    precondition(!owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
+    let snapshot=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:JSONEncoder().encode(owner.diagnosticSnapshot()))
+    precondition(snapshot.startupPresentation==proof)
+}
+do{
+    let owner=V8RuntimeJournal()
+    owner.transition(.streaming)
+    let epoch=owner.scope()
+    let receipt=owner.beginGPUFrame(epoch:epoch)!
+    precondition(owner.registerStartupPresentation(receipt))
+    precondition(owner.completeScene(receipt,evidence:scene(epoch,terrain:10,session:owner.session),issue:nil).qualified)
+    owner.setSurfacePaused(true);owner.setSurfacePaused(false)
+    precondition(!owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
+    precondition(owner.diagnosticSnapshot().startupPresentation==nil)
+    let next=owner.beginGPUFrame(epoch:owner.scope())!
+    precondition(owner.registerStartupPresentation(next))
+    precondition(owner.finishGPUFrame(next))
+    precondition(!owner.observeStartupPresentation(next,time:ProcessInfo.processInfo.systemUptime))
+}
+print("V15_STARTUP_PRESENTATION_PAIR PASS bothOrders=true invalidAndStaleRejected=true exactReceipt=true")
+
 let recoveryPolicy=V12RecoveryBudget()
 let ample:UInt64=768*1024*1024
 recoveryPolicy.sample(now:0,active:true,healthy:false)

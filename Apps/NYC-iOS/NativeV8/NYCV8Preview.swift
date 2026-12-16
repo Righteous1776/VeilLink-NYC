@@ -5512,10 +5512,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Leave presentation evidence unavailable there; never substitute GPU completion.
         #if os(iOS) && !targetEnvironment(simulator)
         let presentationToken=journal.deviceTrace.registerPresentation()
+        let startupPresentationRegistered=journal.registerStartupPresentation(receipt)
         let presentationTarget=cadence.fps
         drawable.addPresentedHandler{[weak model=self.model] d in
             guard journal.accepts(receipt.epoch) else{return}
             let time=d.presentedTime
+            if startupPresentationRegistered,
+               journal.observeStartupPresentation(receipt,time:time){
+                V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            }
             model?.recordHUDPresentation(time:time)
             model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{
@@ -5706,10 +5711,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Leave presentation evidence unavailable there; never substitute GPU completion.
         #if os(iOS) && !targetEnvironment(simulator)
         let presentationToken=journal.deviceTrace.registerPresentation()
+        let startupPresentationRegistered=journal.registerStartupPresentation(receipt)
         let presentationTarget=cadence.fps
         drawable.addPresentedHandler{[weak model=self.model] d in
             guard journal.accepts(receipt.epoch) else{return}
             let time=d.presentedTime
+            if startupPresentationRegistered,
+               journal.observeStartupPresentation(receipt,time:time){
+                V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            }
             model?.recordHUDPresentation(time:time)
             model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{

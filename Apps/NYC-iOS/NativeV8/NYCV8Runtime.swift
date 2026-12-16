@@ -240,6 +240,12 @@ final class V8RuntimeJournal {
             invalidGPU>=old.invalidGPU && invalidPresentation>=old.invalidPresentation
         }
     }
+    // Session milestone, not a frame cadence estimate or process launch time.
+    struct StartupPresentationRecord:Codable,Equatable {
+        let epoch,receipt:UInt64
+        let elapsedMS:Double
+        let scene:String
+    }
     struct Diagnostics:Codable {
         let schema:Int
         let session:String
@@ -256,6 +262,7 @@ final class V8RuntimeJournal {
         let lastSceneEvidence:SceneEvidence?
         let lastSceneReceipt:UInt64?
         var frameEvidence:FrameEvidenceRecord?=nil
+        var startupPresentation:StartupPresentationRecord?=nil
     }
     /// Encoded geometry from this command, never a CPU-only readiness claim.
     /// Counts certify geometry submission/completion, not pixel visibility.
@@ -326,7 +333,7 @@ final class V8RuntimeJournal {
     func beginRetirement()->UInt64{
         lock.lock();defer{lock.unlock()}
         if let retirementEpoch{return retirementEpoch}
-        epoch &+= 1;retirementEpoch=epoch;pendingFreezeEpoch=nil
+        epoch &+= 1;retirementEpoch=epoch;pendingFreezeEpoch=nil;startupPresentationPending.removeAll()
         resources.closeAdmission()
         append("scope","retirement requested epoch \(epoch)")
         return epoch
@@ -342,6 +349,52 @@ final class V8RuntimeJournal {
         return .init(epoch:retirementEpoch,acknowledged:RetirementOwner.allCases.filter{retirementACK.contains($0)},gpuOutstanding:outstanding.count,leases:sample.leases,ioTickets:sample.ioTickets,allocationTickets:sample.allocationTickets)
     }
     func retirementStatus()->RetirementStatus{lock.lock();defer{lock.unlock()};return retirementStatusLocked()}
+    private struct StartupPresentationPending {
+        let receipt:GPUReceipt
+        var scene:String?
+        var presentedAt:Double?
+    }
+    private var startupPresentation:StartupPresentationRecord?
+    private var startupPresentationPending=[UInt64:StartupPresentationPending]()
+    private let startupPresentationCapacity=8
+    // Register only actual device drawable callbacks, before commit.
+    // A GPU completion alone or an unqualified presented frame never counts.
+    @discardableResult func registerStartupPresentation(_ receipt:GPUReceipt)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard startupPresentation==nil,outstanding[receipt.id]==receipt,
+              receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,
+              !surfacePaused,phase != .failed,phase != .suspended else{return false}
+        startupPresentationPending=startupPresentationPending.filter{$0.value.receipt.epoch==epoch}
+        guard startupPresentationPending[receipt.id]==nil else{return false}
+        if startupPresentationPending.count>=startupPresentationCapacity,
+           let oldest=startupPresentationPending.keys.min(){startupPresentationPending.removeValue(forKey:oldest)}
+        startupPresentationPending[receipt.id] = .init(receipt:receipt)
+        return true
+    }
+    // The callbacks may be delivered in either order. The first observed
+    // exact pair is a milestone; it is not claimed to be the earliest
+    // physical display timestamp among callbacks delayed or never delivered.
+    private func matchStartupPresentationLocked(_ receipt:GPUReceipt)->Bool{
+        guard startupPresentation==nil,let pair=startupPresentationPending[receipt.id],
+              pair.receipt==receipt,receipt.epoch==epoch,let scene=pair.scene,
+              let time=pair.presentedAt else{return false}
+        let value=StartupPresentationRecord(epoch:epoch,receipt:receipt.id,
+                                            elapsedMS:(time-start)*1000,scene:scene)
+        startupPresentation=value;startupPresentationPending.removeAll()
+        append("startupPresented","receipt=\(receipt.id) scene=\(scene) presentedMS=\(value.elapsedMS)")
+        return true
+    }
+    @discardableResult func observeStartupPresentation(_ receipt:GPUReceipt,time:Double,
+        now:Double=ProcessInfo.processInfo.systemUptime)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard startupPresentation==nil,receipt.epoch==epoch,retirementEpoch==nil,
+              pendingFreezeEpoch==nil,!surfacePaused,phase != .failed,phase != .suspended,
+              now.isFinite,time.isFinite,time>=start,time<=now+0.05,
+              var pair=startupPresentationPending[receipt.id],pair.receipt==receipt,
+              pair.presentedAt==nil else{return false}
+        pair.presentedAt=time;startupPresentationPending[receipt.id]=pair
+        return matchStartupPresentationLocked(receipt)
+    }
     private var nextGPU:UInt64=0
     private var outstanding:[UInt64:GPUReceipt]=[:]
     private var lastGPUProgress:Double?
@@ -437,7 +490,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -449,7 +502,7 @@ final class V8RuntimeJournal {
     func setSurfacePaused(_ paused:Bool,now:Double=ProcessInfo.processInfo.systemUptime) {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,surfacePaused != paused else{return}
-        surfacePaused=paused;epoch &+= 1;lastGPUProgress=outstanding.isEmpty ? nil:now
+        surfacePaused=paused;epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=outstanding.isEmpty ? nil:now
         if paused && simulationExpected {pendingFreezeEpoch=epoch}
         append("scope",paused ? "surface paused":"surface resumed")
     }
@@ -467,6 +520,7 @@ final class V8RuntimeJournal {
         guard outstanding[receipt.id]==receipt else{return false}
         outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
+        startupPresentationPending.removeValue(forKey:receipt.id)
         let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
         return current
@@ -480,16 +534,22 @@ final class V8RuntimeJournal {
         outstanding.removeValue(forKey:receipt.id)
         lastGPUProgress=outstanding.isEmpty ? nil:now
         guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed else{
+            startupPresentationPending.removeValue(forKey:receipt.id)
             staleCallbacks &+= 1;return (false,false,false,false)
         }
         frames+=1
         guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{
+            startupPresentationPending.removeValue(forKey:receipt.id)
             // Bounded diagnostic output; preserve evidence on startup/reproof
             // even when successful GPU commands do not qualify.
             if renderProofEpoch != epoch && (frames==1 || frames%60==0) {
                 append("sceneProof","rejected ready=\(evidence.resourcesReady) terrainReady=\(evidence.terrainReady) mass=\(evidence.encodedMassing)/\(evidence.expectedMassing) static=\(evidence.encodedStatic)/\(evidence.expectedStatic) terrain=\(evidence.encodedTerrain)/\(evidence.expectedTerrain) buildLength=\(evidence.build.utf8.count) issue=\(issue ?? "none")")
             }
             return (true,false,false,false)
+        }
+        if var pair=startupPresentationPending[receipt.id],pair.receipt==receipt{
+            pair.scene=scene;startupPresentationPending[receipt.id]=pair
+            _=matchStartupPresentationLocked(receipt)
         }
         // Out-of-order completions may retire their own leases but never
         // replace a newer proof record.
@@ -532,7 +592,7 @@ final class V8RuntimeJournal {
         events.append(row)
         let fault=kind=="phase" && detail.hasPrefix("failed")
         if fault && firstFault==nil{firstFault=row}
-        if fault || ["phase","scope","restore","launch","gpuSelfTest","screenSelfTest","hdrSelfTest","shadowSelfTest"].contains(kind){
+        if fault || ["phase","scope","restore","launch","startupPresented","gpuSelfTest","screenSelfTest","hdrSelfTest","shadowSelfTest"].contains(kind){
             if critical.count==128{critical.removeFirst();droppedCritical &+= 1}
             critical.append(row)
         }else{
@@ -544,14 +604,14 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,phase != .failed, phase != next else{return}
         // A late GPU completion must never revive a failed or suspended session.
-        if next == .suspended {beforeSuspend=phase;epoch &+= 1;lastGPUProgress=nil;if simulationExpected{pendingFreezeEpoch=epoch}}
+        if next == .suspended {beforeSuspend=phase;epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=nil;if simulationExpected{pendingFreezeEpoch=epoch}}
         else if phase == .suspended && next != .failed {return}
         phase=next;append("phase",next.rawValue+" "+detail)
     }
     func resume() {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,phase == .suspended else{return}
-        epoch &+= 1;lastGPUProgress=outstanding.isEmpty ? nil:ProcessInfo.processInfo.systemUptime
+        epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=outstanding.isEmpty ? nil:ProcessInfo.processInfo.systemUptime
         phase=beforeSuspend;append("phase","resume "+phase.rawValue)
     }
     func record(_ kind:String,_ detail:String) {
@@ -742,6 +802,7 @@ enum V15DiagnosticSegments {
     static func merge(_ next:Snapshot,with old:Snapshot)->Snapshot {
         guard identity(next)==identity(old) else{return next}
         var selected=newer(next,than:old) ? next:old
+        selected.startupPresentation=old.startupPresentation ?? next.startupPresentation
         let prior=old.frameEvidence.flatMap{$0.epoch==old.epoch ? $0:nil}
         let incoming=next.frameEvidence.flatMap{$0.epoch==next.epoch ? $0:nil}
         if let incoming,prior.map({incoming.dominates($0)}) ?? true{
