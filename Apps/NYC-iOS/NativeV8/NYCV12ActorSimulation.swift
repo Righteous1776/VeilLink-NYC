@@ -458,6 +458,7 @@ final class V12ActorSimulation {
     private(set) var rejectionLedger=V15ActorRejectionLedger()
     private(set) var preLeaseRetirements:UInt64=0
     private(set) var completedCrossingRecoveries:UInt64=0
+    private(set) var remainingCrossingRecoveries:UInt64=0
     private(set) var pedestrianWork=(near:UInt64(0),far:UInt64(0),checks:UInt64(0),rebuilds:UInt64(0),candidates:UInt64(0))
     func resetFraction(){actorClock.resetFraction();previousPedestrians.removeAll(keepingCapacity:true)}
     private(set) var dynamicCircles:[NYCDynamicCircle]=[]
@@ -603,13 +604,16 @@ final class V12ActorSimulation {
             // Invalid obstacles never enter the lease transaction.
             var crossingsAccepted=false
             if accepted != 0{
-                let renew:([V12PedestrianRoute])->Bool = {routes in
-                    let corridors=routes.map{
+                let renewSegments:([V12PedestrianSimulation.CrossingSegment])->Bool = {segments in
+                    let corridors=segments.map{
                         NYCTrafficCrossingSegment(ax:$0.ax,az:$0.az,bx:$0.bx,bz:$0.bz)
                     }
                     return corridors.withUnsafeBufferPointer{
                         nyc_traffic_replace_crossings(assets.traffic,$0.baseAddress,UInt32($0.count)) != 0
                     }
+                }
+                let renew:([V12PedestrianRoute])->Bool = {routes in
+                    renewSegments(routes.map{.init($0)})
                 }
                 crossingsAccepted=renew(assets.pedestrians?.activeCrossingRoutes ?? [])
                 if !crossingsAccepted,let pedestrians=assets.pedestrians{
@@ -620,6 +624,18 @@ final class V12ActorSimulation {
                     if corrected>0{
                         completedCrossingRecoveries &+= UInt64(corrected)
                         crossingsAccepted=true
+                    }else{
+                        // An occupied segment behind every crossing actor
+                        // need not block the remaining route. Renew the
+                        // still-required corridor transaction atomically;
+                        // native rejection preserves the previous set and
+                        // the original fail-closed tick behavior.
+                        let full=pedestrians.activeCrossingRoutes.map{V12PedestrianSimulation.CrossingSegment($0)}
+                        let remaining=pedestrians.remainingCrossingSegments
+                        if remaining != full,renewSegments(remaining){
+                            remainingCrossingRecoveries &+= 1
+                            crossingsAccepted=true
+                        }
                     }
                 }
             }

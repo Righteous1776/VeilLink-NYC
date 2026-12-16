@@ -203,6 +203,24 @@ int main(){
     assert(nyc_traffic_crossing_count(crossingLease)==0);
     assert(!nyc_traffic_replace_crossings(nullptr,nullptr,0));
     nyc_traffic_destroy(crossingLease);
+    // A car occupies only the already-traversed crossing prefix. The
+    // real native transaction may reserve the remaining segment without
+    // granting a new full-route entry or moving the car through the lease.
+    auto*receding=nyc_traffic_create(lanes,3);assert(receding);
+    assert(nyc_traffic_restore(receding,&bm,&bc,1));
+    const NYCTrafficCrossingSegment fullCrossing[]={{-50,10,0,10}};
+    const NYCTrafficCrossingSegment remainingCrossing[]={{-35,10,0,10}};
+    assert(!nyc_traffic_replace_crossings(receding,fullCrossing,1));
+    assert(nyc_traffic_replace_crossings(receding,remainingCrossing,1));
+    assert(nyc_traffic_crossing_count(receding)==1);
+    assert(!nyc_traffic_try_crossing_entry(receding,-50,10,0,10));
+    assert(!nyc_traffic_replace_crossings(receding,fullCrossing,1));
+    assert(nyc_traffic_crossing_count(receding)==1);
+    for(int i=0;i<300;++i)nyc_traffic_step(receding,0,0,.1);
+    assert(nyc_traffic_copy(receding,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].x<-37.79f&&poses[0].x>-39.0f);
+    nyc_traffic_destroy(receding);
+    std::cout<<"V15_RECEDING_CROSSING_NATIVE PASS retained_suffix=true blocked_new_entry=true\n";
     // Regression: the corner of a conservative connector hull can overlap
     // an active crossing even when every sampled centerline segment misses it.
     // New connector admission must not invalidate the renewed lease.

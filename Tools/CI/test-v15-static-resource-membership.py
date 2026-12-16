@@ -42,6 +42,12 @@ def fixture(repo):
                      runtimeRequiresInternet=False), regions=regions))
     put(repo/s.ORIGINAL_LICENSE, b"fixture license")
     put(repo/s.NOTICES/"Slop-New-York-LICENSE.txt", b"fixture license")
+    # The exact freely redistributable upstream notice is a real checked
+    # fixture, not synthetic bytes with a mocked digest.
+    put(repo/s.NOTICES/s.THREE_LICENSE,
+        (Path(__file__).resolve().parents[2]/s.NOTICES/s.THREE_LICENSE).read_bytes())
+    manifest(repo/"package-lock.json", {"packages":{"node_modules/three":{
+        "version":"0.187.0","resolved":"https://registry.npmjs.org/three/-/three-0.187.0.tgz"}}})
     put(repo/s.NOTICES/"Attribution.txt",
         b"Slop New York, Three.js, NYC Open Data, OpenStreetMap, ODbL; not a complete review.")
 
@@ -59,8 +65,9 @@ class StaticTests(unittest.TestCase):
 
     def test_actual_source_membership(self):
         result = s.inspect(self.repo, self.app, "a"*40)
-        self.assertEqual(result["memberCount"],10)
+        self.assertEqual(result["memberCount"],11)
         self.assertTrue(result["originalLicenseExact"])
+        self.assertTrue(result["threeLicenseExact"])
         self.assertTrue(result["appMembershipVerified"])
         self.assertFalse(result["noticeLicenseComplete"])
         self.assertFalse(result["releaseAccepted"])
@@ -92,6 +99,18 @@ class StaticTests(unittest.TestCase):
     def test_original_license_mismatch(self):
         (self.repo/s.NOTICES/"Slop-New-York-LICENSE.txt").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"original license bytes changed"):
+            s.inspect(self.repo)
+
+    def test_three_license_and_lock_provenance(self):
+        path = self.repo/s.NOTICES/s.THREE_LICENSE
+        original = path.read_bytes()
+        path.write_bytes(original+b"\n")
+        with self.assertRaisesRegex(ValueError,"Three.js r187 upstream license bytes changed"):
+            s.inspect(self.repo)
+        path.write_bytes(original)
+        manifest(self.repo/"package-lock.json", {"packages":{"node_modules/three":{
+            "version":"0.188.0","resolved":"https://registry.npmjs.org/three/-/three-0.187.0.tgz"}}})
+        with self.assertRaisesRegex(ValueError,"Three.js lock provenance"):
             s.inspect(self.repo)
 
     def test_attribution_incomplete(self):

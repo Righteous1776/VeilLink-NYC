@@ -23,9 +23,10 @@ BOROUGHS = "Assets/NYC/Boroughs"
 NOTICES = "Assets/Notices"
 ORIGINAL_LICENSE = "Engine/Scene/LICENSE"
 REGIONS = frozenset(("manhattan", "brooklyn", "queens", "bronx", "staten-island"))
-EXPECTED_NOTICES = frozenset(("Slop-New-York-LICENSE.txt", "Attribution.txt"))
+THREE_LICENSE = "Three.js-LICENSE.txt"
+THREE_LICENSE_IDENTITY = (1081, "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc")
+EXPECTED_NOTICES = frozenset(("Slop-New-York-LICENSE.txt", "Attribution.txt", THREE_LICENSE))
 PENDING = (
-    "Three.js exact standalone license preservation review",
     "NYC Open Data and ODbL dataset-specific redistribution review",
     "NativeWorld generated and third-party model/audio/animation inventory",
     "Original project and third-party source-to-runtime dependency closure",
@@ -119,6 +120,13 @@ def inspect(repo, app=None, source_commit=None):
     require(regular(original_license, NOTICE_LIMIT) ==
             regular(notices / "Slop-New-York-LICENSE.txt", NOTICE_LIMIT),
             "original license bytes changed")
+    require(notice_rows[THREE_LICENSE] == THREE_LICENSE_IDENTITY,
+            "Three.js r187 upstream license bytes changed")
+    lock = read_manifest(repo / "package-lock.json")
+    three = lock["packages"]["node_modules/three"]
+    require(three["version"] == "0.187.0" and
+            three["resolved"] == "https://registry.npmjs.org/three/-/three-0.187.0.tgz",
+            "Three.js lock provenance")
     attribution = notices / "Attribution.txt"
     identity = regular(attribution, NOTICE_LIMIT)
     attribution_bytes = attribution.read_bytes()
@@ -167,7 +175,8 @@ def inspect(repo, app=None, source_commit=None):
                 sourceInventoryVerified=True, appMembershipVerified=app is not None,
                 members=rows, memberCount=len(rows),
                 totalBytes=sum(row["bytes"] for row in rows),
-                originalLicenseExact=True, geographicAttributionPresent=True,
+                originalLicenseExact=True, threeLicenseExact=True,
+                threeLicenseVersion="0.187.0", geographicAttributionPresent=True,
                 pendingLicenseReviews=list(PENDING), noticeLicenseComplete=False,
                 offlineRuntimeAccepted=False, dependencyClosureAccepted=False,
                 actualIPA=False, releaseAccepted=False)

@@ -144,6 +144,26 @@ do{
     check(unlinked.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},
         renew:{_ in fatalError("unlinked recovery")},allowEntryRollback:true)==0 && unlinked.capture()==unlinkedState,"no source-linked sidewalk rejects")
     print("V15_ENTRY_CROSSING_ROLLBACK PASS zeroDisplacement=true nativeAtomic=true midCrossingRejected=true")
+    // Receding lease retains the rearmost actor plus margin; a new
+    // entrant restores the full corridor, and end-of-route stays valid.
+    let front=V12PedestrianCheckpoint.Person(id:1,route:1,s:8,speed:0,distance:27,visits:4,deferred:0)
+    let rear=V12PedestrianCheckpoint.Person(id:2,route:1,s:3,speed:0,distance:9,visits:2,deferred:0)
+    let third=V12PedestrianCheckpoint.Person(id:3,route:4,s:4,speed:0,distance:12,visits:1,deferred:0)
+    let moving=V12PedestrianCheckpoint(people:[front,rear,third],nextID:4,tick:8)
+    check(sim.restore(moving),"receding lease setup")
+    let trimmed=sim.remainingCrossingSegments
+    check(trimmed.count==2 && abs(trimmed[0].ax-2.5)<1e-9 && trimmed[0].bx==10 &&
+          abs(trimmed[1].ax-43.5)<1e-9 && trimmed[1].bx==50,"rearmost actor governs every route")
+    check(sim.capture()==moving,"lease computation never moves actors or advances clock")
+     let newEntry=V12PedestrianCheckpoint.Person(id:2,route:1,s:0,speed:0,distance:0,visits:0,deferred:0)
+    let entering=V12PedestrianCheckpoint(people:[front,newEntry,third],nextID:4,tick:8)
+    check(sim.restore(entering),"new entrant fixture")
+    check(sim.remainingCrossingSegments[0].ax==0,"entry restores exact full route")
+    let endOnly=V12PedestrianCheckpoint(people:[atExit,third],nextID:4,tick:8)
+    check(sim.restore(endOnly),"exit lease fixture")
+    check(sim.remainingCrossingSegments[0].ax==9.5 && sim.remainingCrossingSegments[0].bx==10,
+          "endpoint retains nondegenerate protected corridor")
+    print("V15_RECEDING_CROSSING_LEASE PASS rearActor=true entryFull=true immutableState=true")
     check(sim.restore(initial),"multiple conflict restore")
     check(sim.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},renew:{_ in fatalError("partial renewal")})==0 && sim.capture()==initial,"second unresolved route prevents partial commit")
 }

@@ -350,6 +350,32 @@ final class V12PedestrianSimulation {
     var activeCrossingRoutes:[V12PedestrianRoute] {
         Set(people.map(\.route)).sorted().compactMap{routes[$0].crossing ? routes[$0]:nil}
     }
+    struct CrossingSegment:Equatable{
+        let ax,az,bx,bz:Double
+        init(_ r:V12PedestrianRoute){ax=r.ax;az=r.az;bx=r.bx;bz=r.bz}
+        init(ax:Double,az:Double,bx:Double,bz:Double){self.ax=ax;self.az=az;self.bx=bx;self.bz=bz}
+    }
+    /// Only forward route progress may release a crossing prefix. Use the
+    /// rearmost actor, not the leading actor or an average. Keep an extra
+    /// half meter behind that actor in addition to the native corridor's
+    /// unchanged 2.8 m expansion. No route ownership or actor pose changes.
+    /// Full crossing entry continues through the original signal/native
+    /// admission, so a new actor can never inherit a shortened reservation.
+    var remainingCrossingSegments:[CrossingSegment]{
+        var earliest=[Int:Double]()
+        for person in people where routes[person.route].crossing{
+            earliest[person.route]=min(earliest[person.route] ?? person.s,person.s)
+        }
+        return earliest.keys.sorted().map{index in
+            let r=routes[index],progress=earliest[index]!
+            guard progress.isFinite,progress>=0,progress<=r.length,r.length>=0.02 else{return .init(r)}
+            let released=max(0,min(progress-0.5,r.length-0.02))
+            // Keep exact source endpoints for unchanged reservations.
+            guard released>0 else{return .init(r)}
+            let f=released/r.length
+            return .init(ax:r.ax+(r.bx-r.ax)*f,az:r.az+(r.bz-r.az)*f,bx:r.bx,bz:r.bz)
+        }
+    }
     // Keep the per-route interface for independent fixture validation.
     func reserveActiveCrossings(_ reserve:(V12PedestrianRoute)->Bool)->Bool {
         for route in activeCrossingRoutes {
